@@ -7,6 +7,8 @@ import {
   Layer,
   Logger,
   Option,
+  Result,
+  Scheduler,
   Schema,
 } from "effect";
 
@@ -674,6 +676,32 @@ describe("a save that cannot be loaded", () => {
       expect(error.message).toContain("x: f32");
       expect(error.message).toContain("x: f64");
     })
+  );
+
+  it.effect(
+    "says that a count is no flag, where a Field.u8 became a Field.bool",
+    () =>
+      Effect.gen(function* () {
+        const Count = Component.define("sv/Lamp", { lit: Field.u8 });
+        const Then = Plugin.make("sv/LampThen", {
+          setup: Effect.map(Commands.spawns(Count), (commands) => {
+            commands.spawn(Count.of({ lit: 3 }));
+          }),
+        });
+        const save = yield* withApp(
+          App.make(App.define({ plugins: [Then] })),
+          (app) =>
+            Effect.gen(function* () {
+              return unwrap(yield* Effect.exit(Save.make(app)));
+            })
+        );
+        Component.define("sv/Lamp", { lit: Field.bool });
+        const error = refusal(yield* load(save, App.define({})));
+        expect(error.problem).toBe("component changed");
+        expect(error.message).toMatch(
+          /^"sv\/Lamp\.lit" is a Field\.bool, and the snapshot holds 3 there/
+        );
+      })
   );
 
   it.effect("is refused when its world is damaged", () =>
@@ -1380,6 +1408,42 @@ describe("a save the rules ask for", () => {
   );
 
   it.effect(
+    "adds no step of Effect's to a tick in which the rules ask for none",
+    () =>
+      Effect.gen(function* () {
+        // The fiber asks its scheduler whether to yield once a step.
+        const outer = yield* Scheduler.Scheduler;
+        let steps = 0;
+        const counting: Scheduler.Scheduler = {
+          executionMode: outer.executionMode,
+          shouldYield: () => {
+            steps++;
+            return false;
+          },
+          makeDispatcher: () => outer.makeDispatcher(),
+        };
+        const stepsOf = <A, E>(effect: Effect.Effect<A, E>) =>
+          Effect.suspend(() => {
+            steps = 0;
+            return effect.pipe(
+              Effect.provideService(Scheduler.Scheduler, counting),
+              Effect.map(() => steps)
+            );
+          });
+        const plain = yield* App.make(Levels);
+        const saved = yield* App.make(Levels);
+        yield* Save.autosave(saved);
+        expect(yield* stepsOf(saved.tick(1 / 60))).toBe(
+          yield* stepsOf(plain.tick(1 / 60))
+        );
+        // A dispatch whose handler asks runs the save.
+        expect(yield* stepsOf(saved.dispatch(Finish, {}))).toBeGreaterThan(
+          yield* stepsOf(plain.dispatch(Finish, {}))
+        );
+      }).pipe(Effect.provide(Save.layer(Save.makeMemory())), Effect.scoped)
+  );
+
+  it.effect(
     "that can't be kept is logged as an error, and the game goes on",
     () =>
       Effect.gen(function* () {
@@ -1524,39 +1588,46 @@ describe("a save the rules ask for", () => {
   });
 
   it.effect(
-    "that a store of the game's own throws for is told as Save.StoreFailed",
+    "that a store of the game's own throws for is a defect: the game stops, and Driver.run dies with what it threw",
     () =>
       Effect.gen(function* () {
-        const game = yield* Test.make(Told);
-        const told: Save.SlotStatus[] = [];
-        game.ui.subscribe(Status, (status) => {
-          told.push(status);
-        });
-        yield* Save.autosave(game.app);
-        yield* game.app.dispatch(Finish, {});
-        yield* game.step();
-        expect(told.at(-1)).toEqual({
-          _tag: "Failed",
-          error: new Save.StoreFailed({
-            slot: "finished",
-            message: "The quota is exceeded.",
-          }),
-        });
-      }).pipe(
-        Effect.provide(
-          Layer.merge(
-            Save.layer({
-              ...Save.makeMemory(),
-              set: () =>
-                Effect.sync(() => {
-                  throw new Error("The quota is exceeded.");
+        const quota = new Error("The quota is exceeded.");
+        const logged: string[] = [];
+        const display = Driver.makeManualDisplay();
+        const running = yield* Effect.forkScoped(
+          Driver.run(Levels, {
+            hz: 60,
+            ready: (app) => Save.autosave(app),
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Driver.layer(display),
+                Save.layer({
+                  ...Save.makeMemory(),
+                  set: () =>
+                    Effect.sync(() => {
+                      throw quota;
+                    }),
                 }),
-            }),
-            Logger.layer([])
-          )
-        ),
-        Effect.scoped
-      )
+                Logger.layer([
+                  Logger.make((entry) => {
+                    logged.push(String(entry.message));
+                  }),
+                ])
+              )
+            )
+          ),
+          { startImmediately: true }
+        );
+        // The rules ask for "auto" at one second of the game's time.
+        for (let i = 0; i < 70; i++) {
+          display.frame((i * 1000) / 60);
+        }
+        expect(logged).toEqual([]);
+        const exit = running.pollUnsafe();
+        assert(exit !== undefined, "Driver.run is still running");
+        expect(Result.getOrThrow(Exit.findDefect(exit))).toBe(quota);
+      }).pipe(Effect.scoped)
   );
 
   it("whose slot's status is not for the code of the tick to read", () => {
