@@ -295,6 +295,7 @@ export default defineConfig({
         "arcadekit/no-member-only-for-a-type": "error",
         "arcadekit/no-unused-internal": "error",
         "arcadekit/names": "error",
+        "arcadekit/no-renamed-import": "error",
       },
     },
     {
