@@ -412,15 +412,10 @@ const expectDrawn = (
   );
   for (let i = 0; i < wanted.length; i++) {
     for (let k = 0; k < 16; k++) {
-      // The comparison toBeCloseTo makes, and expect only for a number that
-      // fails it: the tests that draw hundreds of entities a frame for a
-      // hundred frames spent most of their time in expect.
-      if (!(Math.abs(drawnRows[i]![k]! - wanted[i]![k]!) < 10 ** -5 / 2)) {
-        expect(drawnRows[i]![k], `instance ${i}, element ${k}`).toBeCloseTo(
-          wanted[i]![k]!,
-          5
-        );
-      }
+      expect(drawnRows[i]![k], `instance ${i}, element ${k}`).toBeCloseTo(
+        wanted[i]![k]!,
+        5
+      );
     }
   }
 };
