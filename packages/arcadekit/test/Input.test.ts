@@ -363,51 +363,49 @@ describe("the input stage", () => {
           );
         }
         // Nor can it be reached around: the app says where it is.
-        {
-          let app: App.App<never, typeof bump> | undefined;
-          let reach: Effect.Effect<unknown> = Effect.void;
-          const Reach = System.input("Reach", function* () {
-            yield* reach;
-          });
-          app = yield* App.make(
-            App.define({ handlers: [bump], systems: [Reach] })
-          );
-          const made = app;
-          reach = Effect.orDie(made.dispatch(Bump, {}));
-          expect(yield* thrown(made.input())).toThrow(
-            /dispatch\("in\/Bump"\) was called during the input stage/
-          );
-          reach = made.tick(1);
-          expect(yield* thrown(made.input())).toThrow(
-            /App\.tick was called from inside a run of the input stage/
-          );
-          reach = made.input();
-          expect(yield* thrown(made.input())).toThrow(
-            /App\.input was called from inside a run of the input stage/
-          );
-          reach = made.frame();
-          expect(yield* thrown(made.input())).toThrow(
-            /App\.frame was called from inside a run of the input stage/
-          );
-          reach = Effect.orDie(Save.make(made));
-          expect(yield* thrown(made.input())).toThrow(
-            /Save\.make\(\) was called during/
-          );
-          reach = Effect.void;
-          yield* made.input();
-          expect(yield* pointsOf(made)).toBe(0);
-          // And the input stage is not run from inside a tick.
-          let nested: App.App | undefined;
-          const Nested = System.tick("Nested", function* () {
-            if (nested !== undefined) {
-              yield* nested.input();
-            }
-          });
-          nested = yield* App.make(App.define({ systems: [Nested, Reach] }));
-          expect(yield* thrown(nested!.tick(1))).toThrow(
-            /App\.input was called from inside a tick/
-          );
-        }
+        let app: App.App<never, typeof bump> | undefined;
+        let reach: Effect.Effect<unknown> = Effect.void;
+        const Reach = System.input("Reach", function* () {
+          yield* reach;
+        });
+        app = yield* App.make(
+          App.define({ handlers: [bump], systems: [Reach] })
+        );
+        const made = app;
+        reach = Effect.orDie(made.dispatch(Bump, {}));
+        expect(yield* thrown(made.input())).toThrow(
+          /dispatch\("in\/Bump"\) was called during the input stage/
+        );
+        reach = made.tick(1);
+        expect(yield* thrown(made.input())).toThrow(
+          /App\.tick was called from inside a run of the input stage/
+        );
+        reach = made.input();
+        expect(yield* thrown(made.input())).toThrow(
+          /App\.input was called from inside a run of the input stage/
+        );
+        reach = made.frame();
+        expect(yield* thrown(made.input())).toThrow(
+          /App\.frame was called from inside a run of the input stage/
+        );
+        reach = Effect.orDie(Save.make(made));
+        expect(yield* thrown(made.input())).toThrow(
+          /Save\.make\(\) was called during/
+        );
+        reach = Effect.void;
+        yield* made.input();
+        expect(yield* pointsOf(made)).toBe(0);
+        // And the input stage is not run from inside a tick.
+        let nested: App.App | undefined;
+        const Nested = System.tick("Nested", function* () {
+          if (nested !== undefined) {
+            yield* nested.input();
+          }
+        });
+        nested = yield* App.make(App.define({ systems: [Nested, Reach] }));
+        expect(yield* thrown(nested!.tick(1))).toThrow(
+          /App\.input was called from inside a tick/
+        );
       })
   );
 
@@ -700,79 +698,77 @@ describe("the input stage", () => {
             ? System.input(name, body)
             : System.frame(name, body);
         };
-        {
-          // An app with an input stage and no frame stage; one with both;
-          // and one with neither, which is the game they must not change.
-          const heard: number[] = [];
-          const refused: string[] = [];
-          const both: number[] = [];
-          const drawn: number[] = [];
-          const drawnRefused: string[] = [];
-          const alone = yield* App.make(
-            App.define({
-              handlers: [attempt],
-              systems: [hear("Hear", "input", heard, refused)],
-            })
-          );
-          const together = yield* App.make(
-            App.define({
-              handlers: [attempt],
-              systems: [
-                hear("Hear", "input", both, []),
-                hear("Draw", "frame", drawn, drawnRefused),
-              ],
-            })
-          );
-          const bare = yield* App.make(App.define({ handlers: [attempt] }));
-          // And one with a frame stage and no input stage.
-          const onlyDrawn: number[] = [];
-          const shown = yield* App.make(
-            App.define({
-              handlers: [attempt],
-              systems: [hear("Draw", "frame", onlyDrawn, [])],
-            })
-          );
-          for (const by of [1, 9, 3]) {
-            for (const app of [alone, together, bare, shown]) {
-              // What the action emits, it emits before the tick's systems
-              // run: the oldest events of the tick.
-              yield* app.input();
-              yield* app.enqueue(Try, { by });
-              yield* app.tick(1);
-              yield* app.frame();
-            }
+        // An app with an input stage and no frame stage; one with both;
+        // and one with neither, which is the game they must not change.
+        const heard: number[] = [];
+        const refused: string[] = [];
+        const both: number[] = [];
+        const drawn: number[] = [];
+        const drawnRefused: string[] = [];
+        const alone = yield* App.make(
+          App.define({
+            handlers: [attempt],
+            systems: [hear("Hear", "input", heard, refused)],
+          })
+        );
+        const together = yield* App.make(
+          App.define({
+            handlers: [attempt],
+            systems: [
+              hear("Hear", "input", both, []),
+              hear("Draw", "frame", drawn, drawnRefused),
+            ],
+          })
+        );
+        const bare = yield* App.make(App.define({ handlers: [attempt] }));
+        // And one with a frame stage and no input stage.
+        const onlyDrawn: number[] = [];
+        const shown = yield* App.make(
+          App.define({
+            handlers: [attempt],
+            systems: [hear("Draw", "frame", onlyDrawn, [])],
+          })
+        );
+        for (const by of [1, 9, 3]) {
+          for (const app of [alone, together, bare, shown]) {
+            // What the action emits, it emits before the tick's systems
+            // run: the oldest events of the tick.
+            yield* app.input();
+            yield* app.enqueue(Try, { by });
+            yield* app.tick(1);
+            yield* app.frame();
           }
-          yield* alone.input();
-          yield* together.input();
-          // Each event once, the first tick's among them, and the refusal.
-          expect(heard).toEqual([1, 3]);
-          expect(refused).toEqual(["in/Try TooMuch"]);
-          expect(both).toEqual([1, 3]);
-          expect(drawn).toEqual([1, 3]);
-          expect(drawnRefused).toEqual(["in/Try TooMuch"]);
-          expect(onlyDrawn).toEqual([1, 3]);
-          // And the game cannot tell that anyone was listening.
-          expect(yield* hashOf(alone)).toBe(yield* hashOf(bare));
-          const saves = yield* Effect.forEach([alone, together, bare], (app) =>
-            Effect.exit(Save.make(app))
-          );
-          const events = saves.map((save) => {
-            assert(Exit.isSuccess(save));
-            return waitingIn(save.value);
-          });
-          expect(events[0]).toEqual(events[2]);
-          expect(events[1]).toEqual(events[2]);
-          // Heard, they are kept no longer.
-          for (let i = 0; i < 3; i++) {
-            yield* alone.input();
-            yield* alone.tick(1);
-          }
-          expect((yield* alone.inspect()).stores).not.toHaveProperty([
-            Event.STORE,
-            Done.name,
-          ]);
-          expect(heard).toEqual([1, 3]);
         }
+        yield* alone.input();
+        yield* together.input();
+        // Each event once, the first tick's among them, and the refusal.
+        expect(heard).toEqual([1, 3]);
+        expect(refused).toEqual(["in/Try TooMuch"]);
+        expect(both).toEqual([1, 3]);
+        expect(drawn).toEqual([1, 3]);
+        expect(drawnRefused).toEqual(["in/Try TooMuch"]);
+        expect(onlyDrawn).toEqual([1, 3]);
+        // And the game cannot tell that anyone was listening.
+        expect(yield* hashOf(alone)).toBe(yield* hashOf(bare));
+        const saves = yield* Effect.forEach([alone, together, bare], (app) =>
+          Effect.exit(Save.make(app))
+        );
+        const events = saves.map((save) => {
+          assert(Exit.isSuccess(save));
+          return waitingIn(save.value);
+        });
+        expect(events[0]).toEqual(events[2]);
+        expect(events[1]).toEqual(events[2]);
+        // Heard, they are kept no longer.
+        for (let i = 0; i < 3; i++) {
+          yield* alone.input();
+          yield* alone.tick(1);
+        }
+        expect((yield* alone.inspect()).stores).not.toHaveProperty([
+          Event.STORE,
+          Done.name,
+        ]);
+        expect(heard).toEqual([1, 3]);
       })
   );
 
@@ -1564,30 +1560,28 @@ describe("the picture of the devices in the world", () => {
         // The same game with no devices, given those reports as they came,
         // and run by the same driver, which runs its input stage too: as a
         // peer on another machine is, or a recording played back at speed.
-        {
-          const app = yield* App.make(App.define({ plugins: [Flying] }), {
-            hashEvery: 0,
-          });
-          const step = Driver.fixedStep(app, { hz: 10 });
-          for (let tick = 0; tick < hashes.length; tick++) {
-            for (const entry of log.filter((one) => one.tick === tick)) {
-              yield* app.enqueueByName(entry.name, entry.payload);
-            }
-            yield* step(0.1);
-            expect(yield* hashOf(app), `tick ${tick + 1}`).toBe(hashes[tick]);
+        const app = yield* App.make(App.define({ plugins: [Flying] }), {
+          hashEvery: 0,
+        });
+        const step = Driver.fixedStep(app, { hz: 10 });
+        for (let tick = 0; tick < hashes.length; tick++) {
+          for (const entry of log.filter((one) => one.tick === tick)) {
+            yield* app.enqueueByName(entry.name, entry.payload);
           }
-          // Nothing was reported of devices that are not there.
-          expect(reports(app)).toEqual(log.map((entry) => entry.payload));
-          // And a key said to be held stays held, however often it is read.
-          yield* app.dispatch(Input.Report, { down: ["ArrowLeft"] });
-          const before = (yield* ship(app)).x;
           yield* step(0.1);
-          yield* app.input();
-          yield* app.input();
-          yield* step(0.1);
-          expect((yield* ship(app)).x).toBeCloseTo(before - 2, 5);
-          expect(reports(app).length).toBe(log.length + 1);
+          expect(yield* hashOf(app), `tick ${tick + 1}`).toBe(hashes[tick]);
         }
+        // Nothing was reported of devices that are not there.
+        expect(reports(app)).toEqual(log.map((entry) => entry.payload));
+        // And a key said to be held stays held, however often it is read.
+        yield* app.dispatch(Input.Report, { down: ["ArrowLeft"] });
+        const before = (yield* ship(app)).x;
+        yield* step(0.1);
+        yield* app.input();
+        yield* app.input();
+        yield* step(0.1);
+        expect((yield* ship(app)).x).toBeCloseTo(before - 2, 5);
+        expect(reports(app).length).toBe(log.length + 1);
       })
   );
 
@@ -1678,14 +1672,12 @@ describe("the picture of the devices in the world", () => {
           return taken.value;
         }).pipe(withSource(source));
         // Loaded with no devices and never asked to read any: the key is held.
-        {
-          const app = yield* App.make(App.define({ plugins: [Flying] }), {
-            save,
-          });
-          yield* app.tick(1);
-          yield* app.tick(1);
-          expect((yield* ship(app)).x).toBe(30);
-        }
+        const app = yield* App.make(App.define({ plugins: [Flying] }), {
+          save,
+        });
+        yield* app.tick(1);
+        yield* app.tick(1);
+        expect((yield* ship(app)).x).toBe(30);
         // Loaded where the key is no longer down: the first read lets it go.
         const later = Input.makeManualSource();
         later.move(Input.pointerX, 50);

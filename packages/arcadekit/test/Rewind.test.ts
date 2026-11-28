@@ -47,12 +47,6 @@ import {
 } from "./peers.ts";
 import type { Game, SteeredGame } from "./peers.ts";
 
-/** Runs `use` with what `make` makes: a build, a sync test. */
-const withMade = <T, A, E2 = never>(
-  make: Effect.Effect<T, never>,
-  use: (made: T) => Effect.Effect<A, E2>
-) => Effect.flatMap(make, use);
-
 /** A stretch of a game, played by a seed: the same moves for the same seed. */
 const stretch = Effect.fnUntraced(function* (
   app: Game,
@@ -96,41 +90,39 @@ describe("a game that is put back to a moment", () => {
   it.effect("is the game it was, and goes on as that game did", () =>
     Effect.gen(function* () {
       for (const seed of [1, 2, 3]) {
-        yield* withApp(game(), (app, world) =>
-          Effect.gen(function* () {
-            yield* stretch(app, seed, 40);
-            // Something is waiting at this moment: an action for the next tick.
-            yield* app.enqueue(Drop, { by: "ada", value: 4 });
-            const moment = yield* captured(app);
-            expect(moment.tick).toBe(40);
-            const then = {
-              save: yield* Effect.exit(Save.make(app)),
-              log: structuredClone(app.actionLog),
-              time: { ...app.time },
-              settled: app.settled,
-            };
-            const first = yield* stretch(app, seed + 10, 30);
-            const firstLog = structuredClone(app.actionLog);
-            // Another way from the same moment, and back again.
-            yield* Timeline.rewind(app, moment);
-            yield* stretch(app, seed + 20, 45);
-            expect(world.hash()).not.toBe(first.at(-1));
-            yield* Timeline.rewind(app, moment);
-            expect({
-              save: yield* Effect.exit(Save.make(app)),
-              log: app.actionLog,
-              time: { ...app.time },
-              settled: app.settled,
-            }).toEqual(then);
-            // The same moves from there give the same game, tick for tick,
-            // and the same log, the refusals in it among them.
-            expect(yield* stretch(app, seed + 10, 30)).toEqual(first);
-            expect(app.actionLog).toEqual(firstLog);
-            expect(
-              moves(app.actionLog).some((entry) => entry.refused !== undefined)
-            ).toBe(true);
-          })
-        );
+        const app = yield* game();
+        const world = yield* app.read(World);
+        yield* stretch(app, seed, 40);
+        // Something is waiting at this moment: an action for the next tick.
+        yield* app.enqueue(Drop, { by: "ada", value: 4 });
+        const moment = yield* captured(app);
+        expect(moment.tick).toBe(40);
+        const then = {
+          save: yield* Effect.exit(Save.make(app)),
+          log: structuredClone(app.actionLog),
+          time: { ...app.time },
+          settled: app.settled,
+        };
+        const first = yield* stretch(app, seed + 10, 30);
+        const firstLog = structuredClone(app.actionLog);
+        // Another way from the same moment, and back again.
+        yield* Timeline.rewind(app, moment);
+        yield* stretch(app, seed + 20, 45);
+        expect(world.hash()).not.toBe(first.at(-1));
+        yield* Timeline.rewind(app, moment);
+        expect({
+          save: yield* Effect.exit(Save.make(app)),
+          log: app.actionLog,
+          time: { ...app.time },
+          settled: app.settled,
+        }).toEqual(then);
+        // The same moves from there give the same game, tick for tick,
+        // and the same log, the refusals in it among them.
+        expect(yield* stretch(app, seed + 10, 30)).toEqual(first);
+        expect(app.actionLog).toEqual(firstLog);
+        expect(
+          moves(app.actionLog).some((entry) => entry.refused !== undefined)
+        ).toBe(true);
       }
     })
   );
@@ -141,55 +133,50 @@ describe("a game that is put back to a moment", () => {
       Effect.gen(function* () {
         for (const seed of [1, 2, 3]) {
           const dice = new EcsWorld({ seed: seed + 100 }).random;
-          yield* withApp(game(seed), (app, world) =>
-            Effect.gen(function* () {
-              const moments: {
-                readonly moment: Timeline.Moment;
-                readonly log: unknown;
-                readonly hash: number;
-              }[] = [];
-              for (let step = 0; step < 60; step++) {
-                const roll = dice.int(1, 6);
-                if (roll <= 3) {
-                  // Some of it refused, which the log says.
-                  yield* stretch(app, dice.int(1, 99), dice.int(1, 4));
-                } else if (roll === 4) {
-                  moments.push({
-                    moment: yield* captured(app),
-                    log: structuredClone(app.actionLog),
-                    hash: world.hash(),
-                  });
-                } else if (moments.length > 0) {
-                  const to = dice.pick(moments);
-                  yield* Timeline.rewind(app, to.moment, {
-                    again: roll === 6,
-                  });
-                  expect(app.actionLog).toEqual(to.log);
-                  expect(world.hash()).toBe(to.hash);
-                }
-              }
-              const replayed = yield* Replay.verify(
-                yield* Replay.record(app),
-                CoinGame,
-                { hashEvery: 1 }
-              );
-              expect((yield* replayed.read(World)).hash()).toBe(world.hash());
-            })
+          const app = yield* game(seed);
+          const world = yield* app.read(World);
+          const moments: {
+            readonly moment: Timeline.Moment;
+            readonly log: unknown;
+            readonly hash: number;
+          }[] = [];
+          for (let step = 0; step < 60; step++) {
+            const roll = dice.int(1, 6);
+            if (roll <= 3) {
+              // Some of it refused, which the log says.
+              yield* stretch(app, dice.int(1, 99), dice.int(1, 4));
+            } else if (roll === 4) {
+              moments.push({
+                moment: yield* captured(app),
+                log: structuredClone(app.actionLog),
+                hash: world.hash(),
+              });
+            } else if (moments.length > 0) {
+              const to = dice.pick(moments);
+              yield* Timeline.rewind(app, to.moment, {
+                again: roll === 6,
+              });
+              expect(app.actionLog).toEqual(to.log);
+              expect(world.hash()).toBe(to.hash);
+            }
+          }
+          const replayed = yield* Replay.verify(
+            yield* Replay.record(app),
+            CoinGame,
+            { hashEvery: 1 }
           );
+          expect((yield* replayed.read(World)).hash()).toBe(world.hash());
         }
       })
   );
 
   it.effect("is the same game as one that never went anywhere else", () =>
     Effect.gen(function* () {
-      const straight = yield* withApp(game(), (app) =>
-        Effect.gen(function* () {
-          return [
-            ...(yield* stretch(app, 5, 25)),
-            ...(yield* stretch(app, 6, 25)),
-          ];
-        })
-      );
+      const app = yield* game();
+      const straight = [
+        ...(yield* stretch(app, 5, 25)),
+        ...(yield* stretch(app, 6, 25)),
+      ];
       const wandering = yield* withApp(game(), (app) =>
         Effect.gen(function* () {
           const before = yield* stretch(app, 5, 25);
@@ -204,21 +191,20 @@ describe("a game that is put back to a moment", () => {
   );
 
   it.effect("can be a moment before the game had started", () =>
-    withApp(game(), (app) =>
-      Effect.gen(function* () {
-        const moment = yield* captured(app);
-        expect(app.actionLog).toEqual([]);
-        const first = yield* stretch(app, 8, 5);
-        const log = structuredClone(app.actionLog);
-        // The log begins with the hash of the state the game starts from.
-        expect(log[0]).toEqual({ tick: 0, hash: expect.any(Number) });
-        yield* Timeline.rewind(app, moment);
-        expect(app.actionLog).toEqual([]);
-        expect(yield* stretch(app, 8, 5)).toEqual(first);
-        // It starts again, and says so again.
-        expect(app.actionLog).toEqual(log);
-      })
-    )
+    Effect.gen(function* () {
+      const app = yield* game();
+      const moment = yield* captured(app);
+      expect(app.actionLog).toEqual([]);
+      const first = yield* stretch(app, 8, 5);
+      const log = structuredClone(app.actionLog);
+      // The log begins with the hash of the state the game starts from.
+      expect(log[0]).toEqual({ tick: 0, hash: expect.any(Number) });
+      yield* Timeline.rewind(app, moment);
+      expect(app.actionLog).toEqual([]);
+      expect(yield* stretch(app, 8, 5)).toEqual(first);
+      // It starts again, and says so again.
+      expect(app.actionLog).toEqual(log);
+    })
   );
 
   it.effect("is as settled as it was", () =>
@@ -235,63 +221,58 @@ describe("a game that is put back to a moment", () => {
           left.ticks -= 1;
         }
       });
-      yield* withApp(App.make(App.define({ systems: [Clock] })), (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(DELTA);
-          expect(app.settled).toBe(false);
-          const moment = yield* captured(app);
-          yield* app.tick(DELTA);
-          yield* app.tick(DELTA);
-          expect(app.settled).toBe(true);
-          yield* Timeline.rewind(app, moment);
-          // The clock had changed in the tick before, and is owed the next again.
-          expect(app.settled).toBe(false);
-        })
-      );
+      const app = yield* App.make(App.define({ systems: [Clock] }));
+      yield* app.tick(DELTA);
+      expect(app.settled).toBe(false);
+      const moment = yield* captured(app);
+      yield* app.tick(DELTA);
+      yield* app.tick(DELTA);
+      expect(app.settled).toBe(true);
+      yield* Timeline.rewind(app, moment);
+      // The clock had changed in the tick before, and is owed the next again.
+      expect(app.settled).toBe(false);
     })
   );
 
   it.effect("keeps an action that is waiting for the next tick", () =>
-    withApp(game(), (app) =>
-      Effect.gen(function* () {
-        yield* app.dispatch(Drop, { by: "ada", value: 1 });
-        yield* app.enqueue(Whisper, { to: "grace" });
-        const moment = yield* captured(app);
-        yield* app.tick(DELTA);
-        expect(moves(app.actionLog).map((entry) => entry.name)).toEqual([
-          "ls/Drop",
-          "ls/Whisper",
-        ]);
-        yield* Timeline.rewind(app, moment);
-        // It is waiting again, to be applied by the tick that follows.
-        expect(app.settled).toBe(false);
-        yield* app.tick(DELTA);
-        expect(app.time.tick).toBe(1);
-      })
-    )
+    Effect.gen(function* () {
+      const app = yield* game();
+      yield* app.dispatch(Drop, { by: "ada", value: 1 });
+      yield* app.enqueue(Whisper, { to: "grace" });
+      const moment = yield* captured(app);
+      yield* app.tick(DELTA);
+      expect(moves(app.actionLog).map((entry) => entry.name)).toEqual([
+        "ls/Drop",
+        "ls/Whisper",
+      ]);
+      yield* Timeline.rewind(app, moment);
+      // It is waiting again, to be applied by the tick that follows.
+      expect(app.settled).toBe(false);
+      yield* app.tick(DELTA);
+      expect(app.time.tick).toBe(1);
+    })
   );
 
   it.effect("takes back what became of an action that was waiting", () =>
-    withApp(game(), (app) =>
-      Effect.gen(function* () {
-        yield* app.tick(DELTA);
-        // No such coin: the tick that applies it will refuse it.
-        yield* app.enqueue(Take, { by: "ada", coin: entityOf(77) });
-        const moment = yield* captured(app);
-        const entry = () => moves(app.actionLog).at(-1)!;
-        expect(entry().refused).toBeUndefined();
-        const logged = app.actionLog.length;
-        yield* app.tick(DELTA);
-        expect(entry().refused).toBeDefined();
-        expect(app.actionLog.length).toBeGreaterThan(logged);
-        yield* Timeline.rewind(app, moment);
-        // Not yet applied, so not yet refused, and the log is as long as it was.
-        expect(entry().refused).toBeUndefined();
-        expect(app.actionLog.length).toBe(logged);
-        yield* app.tick(DELTA);
-        expect(entry().refused).toBeDefined();
-      })
-    )
+    Effect.gen(function* () {
+      const app = yield* game();
+      yield* app.tick(DELTA);
+      // No such coin: the tick that applies it will refuse it.
+      yield* app.enqueue(Take, { by: "ada", coin: entityOf(77) });
+      const moment = yield* captured(app);
+      const entry = () => moves(app.actionLog).at(-1)!;
+      expect(entry().refused).toBeUndefined();
+      const logged = app.actionLog.length;
+      yield* app.tick(DELTA);
+      expect(entry().refused).toBeDefined();
+      expect(app.actionLog.length).toBeGreaterThan(logged);
+      yield* Timeline.rewind(app, moment);
+      // Not yet applied, so not yet refused, and the log is as long as it was.
+      expect(entry().refused).toBeUndefined();
+      expect(app.actionLog.length).toBe(logged);
+      yield* app.tick(DELTA);
+      expect(entry().refused).toBeDefined();
+    })
   );
 
   it.effect(
@@ -307,24 +288,19 @@ describe("a game that is put back to a moment", () => {
         const Ring = System.tick("rw/Ring", function* () {
           (yield* Event.Emitter(Rang)).emit({ n: (yield* Time).tick });
         });
-        yield* withApp(
-          App.make(App.define({ systems: [Listen, Ring] })),
-          (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(DELTA);
-              yield* app.tick(DELTA);
-              const moment = yield* captured(app);
-              yield* app.tick(DELTA);
-              yield* app.tick(DELTA);
-              expect(heard).toEqual([[], [1], [2], [3]]);
-              yield* Timeline.rewind(app, moment);
-              heard.length = 0;
-              yield* app.tick(DELTA);
-              yield* app.tick(DELTA);
-              // Each once, from where it was: 2 was waiting, and 3 is rung again.
-              expect(heard).toEqual([[2], [3]]);
-            })
-        );
+        const app = yield* App.make(App.define({ systems: [Listen, Ring] }));
+        yield* app.tick(DELTA);
+        yield* app.tick(DELTA);
+        const moment = yield* captured(app);
+        yield* app.tick(DELTA);
+        yield* app.tick(DELTA);
+        expect(heard).toEqual([[], [1], [2], [3]]);
+        yield* Timeline.rewind(app, moment);
+        heard.length = 0;
+        yield* app.tick(DELTA);
+        yield* app.tick(DELTA);
+        // Each once, from where it was: 2 was waiting, and 3 is rung again.
+        expect(heard).toEqual([[2], [3]]);
       })
   );
 
@@ -350,26 +326,23 @@ describe("a game that is put back to a moment", () => {
           // @ts-expect-error a watcher listed ahead of what it watches, on purpose
           { systems: [Count, Draw, Grow] }
         );
-        yield* withApp(App.make(game), (app) =>
-          Effect.gen(function* () {
-            for (let i = 0; i < 3; i++) {
-              yield* app.tick(DELTA);
-              yield* app.frame();
-            }
-            const moment = yield* captured(app);
-            yield* app.tick(DELTA);
-            yield* app.frame();
-            expect(seen).toEqual({ tick: [0, 1, 1, 1], frame: [1, 1, 1, 1] });
-            yield* Timeline.rewind(app, moment);
-            seen.tick.length = 0;
-            seen.frame.length = 0;
-            yield* app.tick(DELTA);
-            yield* app.frame();
-            // The system of the tick sees the one dot it had yet to see. What
-            // draws sees every dot again: all four are new to it.
-            expect(seen).toEqual({ tick: [1], frame: [4] });
-          })
-        );
+        const app = yield* App.make(game);
+        for (let i = 0; i < 3; i++) {
+          yield* app.tick(DELTA);
+          yield* app.frame();
+        }
+        const moment = yield* captured(app);
+        yield* app.tick(DELTA);
+        yield* app.frame();
+        expect(seen).toEqual({ tick: [0, 1, 1, 1], frame: [1, 1, 1, 1] });
+        yield* Timeline.rewind(app, moment);
+        seen.tick.length = 0;
+        seen.frame.length = 0;
+        yield* app.tick(DELTA);
+        yield* app.frame();
+        // The system of the tick sees the one dot it had yet to see. What
+        // draws sees every dot again: all four are new to it.
+        expect(seen).toEqual({ tick: [1], frame: [4] });
       })
   );
 
@@ -377,48 +350,46 @@ describe("a game that is put back to a moment", () => {
     "is refused with a moment of another app, and in the middle of a tick",
     () =>
       Effect.gen(function* () {
-        const moment = yield* withApp(game(), (app) => captured(app));
-        yield* withApp(game(), (app) =>
-          Effect.gen(function* () {
-            expect(yield* thrown(Timeline.rewind(app, moment))).toThrow(
-              /a moment that this app did not capture.*save it and load the save/u
-            );
-            expect(yield* thrown(Timeline.rewind(app, { tick: 0 }))).toThrow(
-              /did not capture/u
-            );
-          })
-        );
+        const app = yield* game();
+        const moment = yield* captured(app);
+        {
+          const app = yield* game();
+          expect(yield* thrown(Timeline.rewind(app, moment))).toThrow(
+            /a moment that this app did not capture.*save it and load the save/u
+          );
+          expect(yield* thrown(Timeline.rewind(app, { tick: 0 }))).toThrow(
+            /did not capture/u
+          );
+        }
         let inside: App.Any | undefined;
         const Meddle = System.tick("rw/Meddle", function* () {
           if (inside !== undefined && inside.time.tick === 2) {
             yield* Timeline.capture(inside);
           }
         });
-        yield* withApp(App.make(App.define({ systems: [Meddle] })), (app) =>
-          Effect.gen(function* () {
-            inside = app;
-            yield* app.tick(DELTA);
-            expect(yield* thrown(app.tick(DELTA))).toThrow(
-              /Timeline\.capture\(\) was called during a tick/u
-            );
-          })
-        );
+        {
+          const app = yield* App.make(App.define({ systems: [Meddle] }));
+          inside = app;
+          yield* app.tick(DELTA);
+          expect(yield* thrown(app.tick(DELTA))).toThrow(
+            /Timeline\.capture\(\) was called during a tick/u
+          );
+        }
         const taken: Timeline.Moment[] = [];
         const Undo = System.tick("rw/Undo", function* () {
           if (inside !== undefined && taken.length > 0) {
             yield* Timeline.rewind(inside, taken[0]!);
           }
         });
-        yield* withApp(App.make(App.define({ systems: [Undo] })), (app) =>
-          Effect.gen(function* () {
-            inside = app;
-            yield* app.tick(DELTA);
-            taken.push(yield* captured(app));
-            expect(yield* thrown(app.tick(DELTA))).toThrow(
-              /Timeline\.rewind\(\) was called during a tick/u
-            );
-          })
-        );
+        {
+          const app = yield* App.make(App.define({ systems: [Undo] }));
+          inside = app;
+          yield* app.tick(DELTA);
+          taken.push(yield* captured(app));
+          expect(yield* thrown(app.tick(DELTA))).toThrow(
+            /Timeline\.rewind\(\) was called during a tick/u
+          );
+        }
       })
   );
 
@@ -441,21 +412,18 @@ describe("a game that is put back to a moment", () => {
             sprite.x += 1;
           });
         });
-        yield* withApp(App.make(App.define({ handlers: [move] })), (app) =>
-          Effect.gen(function* () {
-            const world = partsOf(app).world;
-            const sprite = world.spawn(Sprite.of({ x: 0, handle: "sprite" }));
-            const lamp = world.spawn(Lamp.of({ on: 1, handle: "lamp" }));
-            const moment = yield* captured(app);
-            yield* app.dispatch(Move, {});
-            yield* Timeline.rewind(app, moment);
-            expect(world.get(sprite, Sprite)).toEqual({
-              x: 0,
-              handle: undefined,
-            });
-            expect(world.get(lamp, Lamp)).toEqual({ on: 1, handle: "lamp" });
-          })
-        );
+        const app = yield* App.make(App.define({ handlers: [move] }));
+        const world = partsOf(app).world;
+        const sprite = world.spawn(Sprite.of({ x: 0, handle: "sprite" }));
+        const lamp = world.spawn(Lamp.of({ on: 1, handle: "lamp" }));
+        const moment = yield* captured(app);
+        yield* app.dispatch(Move, {});
+        yield* Timeline.rewind(app, moment);
+        expect(world.get(sprite, Sprite)).toEqual({
+          x: 0,
+          handle: undefined,
+        });
+        expect(world.get(lamp, Lamp)).toEqual({ on: 1, handle: "lamp" });
       })
   );
 
@@ -471,18 +439,15 @@ describe("a game that is put back to a moment", () => {
           Holder.of({ thing: () => 1 })
         );
       });
-      yield* withApp(App.make(App.define({ handlers: [hold] })), (app) =>
-        Effect.gen(function* () {
-          expect(
-            Exit.isSuccess(yield* Effect.exit(Timeline.capture(app)))
-          ).toBe(true);
-          yield* app.dispatch(Hold, {});
-          const refused = yield* Effect.exit(Timeline.capture(app));
-          expect(Exit.isFailure(refused)).toBe(true);
-          expect(String(Exit.isFailure(refused) ? refused.cause : "")).toMatch(
-            /rw\/Holder/u
-          );
-        })
+      const app = yield* App.make(App.define({ handlers: [hold] }));
+      expect(Exit.isSuccess(yield* Effect.exit(Timeline.capture(app)))).toBe(
+        true
+      );
+      yield* app.dispatch(Hold, {});
+      const refused = yield* Effect.exit(Timeline.capture(app));
+      expect(Exit.isFailure(refused)).toBe(true);
+      expect(String(Exit.isFailure(refused) ? refused.cause : "")).toMatch(
+        /rw\/Holder/u
       );
     })
   );
@@ -495,16 +460,13 @@ describe("a game that is put back to a moment", () => {
       const back = Action.handler(Back, function* () {
         yield* Timeline.rewind(inside!, taken[0]!);
       });
-      yield* withApp(App.make(App.define({ handlers: [back] })), (app) =>
-        Effect.gen(function* () {
-          inside = app;
-          taken.push(yield* captured(app));
-          const exit = yield* Effect.exit(app.dispatch(Back, {}));
-          expect(Exit.isFailure(exit)).toBe(true);
-          expect(String(Exit.isFailure(exit) ? exit.cause : "")).toMatch(
-            /Timeline\.rewind\(\) was called during an action's handler/u
-          );
-        })
+      const app = yield* App.make(App.define({ handlers: [back] }));
+      inside = app;
+      taken.push(yield* captured(app));
+      const exit = yield* Effect.exit(app.dispatch(Back, {}));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(Exit.isFailure(exit) ? exit.cause : "")).toMatch(
+        /Timeline\.rewind\(\) was called during an action's handler/u
       );
     })
   );
@@ -530,58 +492,48 @@ describe("what the input stage issues, across a rewind and a save", () => {
   it.effect("is taken back by a rewind to a moment before the stage ran", () =>
     Effect.gen(function* () {
       const { fired, game: Pressed } = pressing();
-      yield* withApp(App.make(Pressed), (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(DELTA);
-          fired.length = 0;
-          const moment = yield* captured(app);
-          yield* app.input();
-          yield* Timeline.rewind(app, moment);
-          yield* app.tick(DELTA);
-          expect(fired).toEqual([]);
-        })
-      );
+      const app = yield* App.make(Pressed);
+      yield* app.tick(DELTA);
+      fired.length = 0;
+      const moment = yield* captured(app);
+      yield* app.input();
+      yield* Timeline.rewind(app, moment);
+      yield* app.tick(DELTA);
+      expect(fired).toEqual([]);
     })
   );
 
   it.effect("is kept by a moment taken after the stage ran", () =>
     Effect.gen(function* () {
       const { fired, game: Pressed } = pressing();
-      yield* withApp(App.make(Pressed), (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(DELTA);
-          fired.length = 0;
-          yield* app.input();
-          const moment = yield* captured(app);
-          yield* Timeline.rewind(app, moment);
-          yield* app.tick(DELTA);
-          expect(fired).toEqual([1]);
-        })
-      );
+      const app = yield* App.make(Pressed);
+      yield* app.tick(DELTA);
+      fired.length = 0;
+      yield* app.input();
+      const moment = yield* captured(app);
+      yield* Timeline.rewind(app, moment);
+      yield* app.tick(DELTA);
+      expect(fired).toEqual([1]);
     })
   );
 
   it.effect("is kept by a save taken after the stage ran", () =>
     Effect.gen(function* () {
       const { fired, game: Pressed } = pressing();
-      const saved = yield* withApp(App.make(Pressed), (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(DELTA);
-          yield* app.input();
-          const save = yield* Effect.exit(Save.make(app));
-          if (Exit.isFailure(save)) {
-            throw new Error("the game could not be saved");
-          }
-          return save.value;
-        })
-      );
+      const app = yield* App.make(Pressed);
+      yield* app.tick(DELTA);
+      yield* app.input();
+      const save = yield* Effect.exit(Save.make(app));
+      if (Exit.isFailure(save)) {
+        throw new Error("the game could not be saved");
+      }
+      const saved = save.value;
       fired.length = 0;
-      yield* withApp(Effect.orDie(App.make(Pressed, { save: saved })), (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(DELTA);
-          expect(fired).toEqual([1]);
-        })
-      );
+      {
+        const app = yield* Effect.orDie(App.make(Pressed, { save: saved }));
+        yield* app.tick(DELTA);
+        expect(fired).toEqual([1]);
+      }
     })
   );
 
@@ -590,20 +542,16 @@ describe("what the input stage issues, across a rewind and a save", () => {
     () =>
       Effect.gen(function* () {
         const Idle = System.input("rw/Idle", function* () {});
-        yield* withApp(
-          App.make(App.define({ systems: [Idle] })),
-          (app, world) =>
-            Effect.gen(function* () {
-              const before = world.hash();
-              yield* app.input();
-              expect(world.hash()).toBe(before);
-              const save = yield* Effect.exit(Save.make(app));
-              if (Exit.isFailure(save)) {
-                throw new Error("the game could not be saved");
-              }
-              expect(readSnapshot(save.value.world).stores).toEqual([]);
-            })
-        );
+        const app = yield* App.make(App.define({ systems: [Idle] }));
+        const world = yield* app.read(World);
+        const before = world.hash();
+        yield* app.input();
+        expect(world.hash()).toBe(before);
+        const save = yield* Effect.exit(Save.make(app));
+        if (Exit.isFailure(save)) {
+          throw new Error("the game could not be saved");
+        }
+        expect(readSnapshot(save.value.world).stores).toEqual([]);
       })
   );
 });
@@ -662,37 +610,34 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          yield* withMade(Build.build(Ringing, {}), (built) =>
-            Effect.gen(function* () {
-              const session = steered(built);
-              const { app } = session;
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              const back = yield* session.capture();
-              yield* session.tick(DELTA);
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([1, 1, 2, 2, 3, 3]);
-              heard.frame.length = 0;
-              heard.input.length = 0;
-              // Run again with a bell that rings on tick 3: only that is new.
-              yield* session.rewind(back);
-              yield* session.tick(DELTA);
-              yield* app.enqueue(Louder, { by: 7 });
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([307]);
-              // Past where the game had got to, every event is new again. The input
-              // stage runs before each tick, so it had not heard the third tick's
-              // events before the rewind, and hears them now, before the fourth.
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(heard).toEqual({
-                frame: [307, 4, 4, 407],
-                input: [3, 3, 307],
-              });
-            })
-          );
+          const built = yield* Build.build(Ringing, {});
+          const session = steered(built);
+          const { app } = session;
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          const back = yield* session.capture();
+          yield* session.tick(DELTA);
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([1, 1, 2, 2, 3, 3]);
+          heard.frame.length = 0;
+          heard.input.length = 0;
+          // Run again with a bell that rings on tick 3: only that is new.
+          yield* session.rewind(back);
+          yield* session.tick(DELTA);
+          yield* app.enqueue(Louder, { by: 7 });
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([307]);
+          // Past where the game had got to, every event is new again. The input
+          // stage runs before each tick, so it had not heard the third tick's
+          // events before the rewind, and hears them now, before the fourth.
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(heard).toEqual({
+            frame: [307, 4, 4, 407],
+            input: [3, 3, 307],
+          });
         })
     );
 
@@ -701,30 +646,27 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          yield* withMade(Build.build(Ringing, {}), (built) =>
-            Effect.gen(function* () {
-              const session = steered(built);
-              const { app } = session;
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              const back = yield* session.capture();
-              // Every stage hears each tick, so each tick drops the one before.
-              for (let i = 0; i < 4; i++) {
-                yield* session.tick(DELTA);
-                yield* app.frame();
-              }
-              expect((yield* app.inspect()).stores[Event.STORE]).toEqual({
-                "rw/Rang": [{ n: 5 }, { n: 5 }],
-              });
-              heard.frame.length = 0;
-              yield* session.rewind(back);
-              for (let i = 0; i < 4; i++) {
-                yield* session.tick(DELTA);
-                yield* app.frame();
-              }
-              expect(heard.frame).toEqual([]);
-            })
-          );
+          const built = yield* Build.build(Ringing, {});
+          const session = steered(built);
+          const { app } = session;
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          const back = yield* session.capture();
+          // Every stage hears each tick, so each tick drops the one before.
+          for (let i = 0; i < 4; i++) {
+            yield* session.tick(DELTA);
+            yield* app.frame();
+          }
+          expect((yield* app.inspect()).stores[Event.STORE]).toEqual({
+            "rw/Rang": [{ n: 5 }, { n: 5 }],
+          });
+          heard.frame.length = 0;
+          yield* session.rewind(back);
+          for (let i = 0; i < 4; i++) {
+            yield* session.tick(DELTA);
+            yield* app.frame();
+          }
+          expect(heard.frame).toEqual([]);
         })
     );
 
@@ -733,27 +675,24 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          yield* withMade(Build.build(Ringing, {}), (built) =>
-            Effect.gen(function* () {
-              const session = steered(built);
-              const { app } = session;
-              // Taken before anything between ticks has run.
-              const back = yield* session.capture();
-              yield* session.tick(DELTA);
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              const first = [...heard.frame];
-              yield* session.rewind(back);
-              yield* session.tick(DELTA);
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(first).toEqual([1, 1, 2, 2]);
-              expect(heard.frame).toEqual([1, 1, 2, 2]);
-              // The input stage runs before each tick, and heard what came before
-              // the second, once.
-              expect(heard.input).toEqual([1, 1]);
-            })
-          );
+          const built = yield* Build.build(Ringing, {});
+          const session = steered(built);
+          const { app } = session;
+          // Taken before anything between ticks has run.
+          const back = yield* session.capture();
+          yield* session.tick(DELTA);
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          const first = [...heard.frame];
+          yield* session.rewind(back);
+          yield* session.tick(DELTA);
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(first).toEqual([1, 1, 2, 2]);
+          expect(heard.frame).toEqual([1, 1, 2, 2]);
+          // The input stage runs before each tick, and heard what came before
+          // the second, once.
+          expect(heard.input).toEqual([1, 1]);
         })
     );
 
@@ -762,23 +701,20 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          yield* withMade(Build.build(Ringing, {}), (built) =>
-            Effect.gen(function* () {
-              const session = steered(built);
-              const { app } = session;
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              const back = yield* session.capture();
-              // Ticks run with no frame: the frame stage heard none of them.
-              yield* session.tick(DELTA);
-              yield* session.tick(DELTA);
-              yield* session.rewind(back);
-              yield* session.tick(DELTA);
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([1, 1, 2, 2, 3, 3]);
-            })
-          );
+          const built = yield* Build.build(Ringing, {});
+          const session = steered(built);
+          const { app } = session;
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          const back = yield* session.capture();
+          // Ticks run with no frame: the frame stage heard none of them.
+          yield* session.tick(DELTA);
+          yield* session.tick(DELTA);
+          yield* session.rewind(back);
+          yield* session.tick(DELTA);
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([1, 1, 2, 2, 3, 3]);
         })
     );
 
@@ -787,27 +723,24 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Chiming } = listening(Chimed);
-          yield* withMade(Build.build(Chiming, {}), (built) =>
-            Effect.gen(function* () {
-              const session = steered(built);
-              const { app } = session;
-              yield* session.tick(DELTA);
-              const back = yield* session.capture();
-              // As predicted: the chime on the second tick.
-              yield* app.enqueue(Chime, { n: 5 });
-              yield* session.tick(DELTA);
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([5]);
-              // As it was: the second tick has none, and the third rings the same.
-              yield* session.rewind(back);
-              yield* session.tick(DELTA);
-              yield* app.enqueue(Chime, { n: 5 });
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([5, 5]);
-            })
-          );
+          const built = yield* Build.build(Chiming, {});
+          const session = steered(built);
+          const { app } = session;
+          yield* session.tick(DELTA);
+          const back = yield* session.capture();
+          // As predicted: the chime on the second tick.
+          yield* app.enqueue(Chime, { n: 5 });
+          yield* session.tick(DELTA);
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([5]);
+          // As it was: the second tick has none, and the third rings the same.
+          yield* session.rewind(back);
+          yield* session.tick(DELTA);
+          yield* app.enqueue(Chime, { n: 5 });
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([5, 5]);
         })
     );
 
@@ -816,27 +749,24 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Chiming } = listening(Chimed);
-          yield* withMade(Build.build(Chiming, {}), (built) =>
-            Effect.gen(function* () {
-              const session = steered(built);
-              const { app } = session;
-              yield* session.tick(DELTA);
-              const back = yield* session.capture();
-              // As predicted: the chime on the third tick.
-              yield* session.tick(DELTA);
-              yield* app.enqueue(Chime, { n: 5 });
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([5]);
-              // As it was: on the second, which is not the tick it was heard of.
-              yield* session.rewind(back);
-              yield* app.enqueue(Chime, { n: 5 });
-              yield* session.tick(DELTA);
-              yield* session.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([5, 5]);
-            })
-          );
+          const built = yield* Build.build(Chiming, {});
+          const session = steered(built);
+          const { app } = session;
+          yield* session.tick(DELTA);
+          const back = yield* session.capture();
+          // As predicted: the chime on the third tick.
+          yield* session.tick(DELTA);
+          yield* app.enqueue(Chime, { n: 5 });
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([5]);
+          // As it was: on the second, which is not the tick it was heard of.
+          yield* session.rewind(back);
+          yield* app.enqueue(Chime, { n: 5 });
+          yield* session.tick(DELTA);
+          yield* session.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([5, 5]);
         })
     );
 
@@ -844,33 +774,29 @@ describe("what the stages between ticks hear across a rewind", () => {
       Effect.gen(function* () {
         const one = listening();
         const other = listening();
-        yield* withMade(Build.build(one.game, {}), (built) =>
-          withApp(other.make, (straight) =>
-            Effect.gen(function* () {
-              const session = steered(built);
-              const back = session.app;
-              yield* session.tick(DELTA);
-              yield* back.frame();
-              const at = yield* session.capture();
-              yield* session.tick(DELTA);
-              yield* back.frame();
-              yield* session.rewind(at);
-              yield* session.tick(DELTA);
-              yield* back.frame();
-              for (let i = 0; i < 2; i++) {
-                yield* straight.tick(DELTA);
-                yield* straight.frame();
-              }
-              expect((yield* back.read(World)).hash()).toBe(
-                (yield* straight.read(World)).hash()
-              );
-              expect(yield* Effect.exit(Save.make(back))).toEqual(
-                yield* Effect.exit(Save.make(straight))
-              );
-              expect(one.heard.frame).toEqual(other.heard.frame);
-            })
-          )
+        const built = yield* Build.build(one.game, {});
+        const straight = yield* other.make;
+        const session = steered(built);
+        const back = session.app;
+        yield* session.tick(DELTA);
+        yield* back.frame();
+        const at = yield* session.capture();
+        yield* session.tick(DELTA);
+        yield* back.frame();
+        yield* session.rewind(at);
+        yield* session.tick(DELTA);
+        yield* back.frame();
+        for (let i = 0; i < 2; i++) {
+          yield* straight.tick(DELTA);
+          yield* straight.frame();
+        }
+        expect((yield* back.read(World)).hash()).toBe(
+          (yield* straight.read(World)).hash()
         );
+        expect(yield* Effect.exit(Save.make(back))).toEqual(
+          yield* Effect.exit(Save.make(straight))
+        );
+        expect(one.heard.frame).toEqual(other.heard.frame);
       })
     );
   });
@@ -881,27 +807,24 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, make } = listening(Chimed);
-          yield* withApp(make, (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(DELTA);
-              const back = yield* captured(app);
-              yield* app.enqueue(Chime, { n: 5 });
-              yield* app.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([5]);
-              // The move is undone, and made again: it is a new one.
-              yield* Timeline.rewind(app, back);
-              yield* app.enqueue(Chime, { n: 5 });
-              yield* app.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([5, 5]);
-              // Between two ticks as well.
-              yield* Timeline.rewind(app, back);
-              yield* app.dispatch(Chime, { n: 5 });
-              yield* app.frame();
-              expect(heard.frame).toEqual([5, 5, 5]);
-            })
-          );
+          const app = yield* make;
+          yield* app.tick(DELTA);
+          const back = yield* captured(app);
+          yield* app.enqueue(Chime, { n: 5 });
+          yield* app.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([5]);
+          // The move is undone, and made again: it is a new one.
+          yield* Timeline.rewind(app, back);
+          yield* app.enqueue(Chime, { n: 5 });
+          yield* app.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([5, 5]);
+          // Between two ticks as well.
+          yield* Timeline.rewind(app, back);
+          yield* app.dispatch(Chime, { n: 5 });
+          yield* app.frame();
+          expect(heard.frame).toEqual([5, 5, 5]);
         })
     );
 
@@ -910,22 +833,19 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, make } = listening();
-          yield* withApp(make, (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(DELTA);
-              yield* app.frame();
-              const back = yield* captured(app);
-              // Run ahead with no frame, as a search does, and come back.
-              yield* app.tick(DELTA);
-              yield* app.tick(DELTA);
-              yield* Timeline.rewind(app, back);
-              yield* app.frame();
-              expect(heard.frame).toEqual([1, 1]);
-              yield* app.tick(DELTA);
-              yield* app.frame();
-              expect(heard.frame).toEqual([1, 1, 2, 2]);
-            })
-          );
+          const app = yield* make;
+          yield* app.tick(DELTA);
+          yield* app.frame();
+          const back = yield* captured(app);
+          // Run ahead with no frame, as a search does, and come back.
+          yield* app.tick(DELTA);
+          yield* app.tick(DELTA);
+          yield* Timeline.rewind(app, back);
+          yield* app.frame();
+          expect(heard.frame).toEqual([1, 1]);
+          yield* app.tick(DELTA);
+          yield* app.frame();
+          expect(heard.frame).toEqual([1, 1, 2, 2]);
         })
     );
   });
@@ -951,24 +871,21 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { game, listen } = kept();
-          yield* withMade(Build.build(game, {}), (built) =>
-            Effect.gen(function* () {
-              const session = steered(built);
-              yield* session.tick(DELTA);
-              const heard = listen();
-              const back = yield* session.capture();
-              yield* session.tick(DELTA);
-              yield* session.tick(DELTA);
-              expect(heard()).toEqual([2, 2, 3, 3]);
-              yield* session.rewind(back);
-              yield* session.tick(DELTA);
-              yield* session.app.enqueue(Louder, { by: 7 });
-              yield* session.tick(DELTA);
-              expect(heard()).toEqual([307]);
-              yield* session.tick(DELTA);
-              expect(heard()).toEqual([4, 4, 407]);
-            })
-          );
+          const built = yield* Build.build(game, {});
+          const session = steered(built);
+          yield* session.tick(DELTA);
+          const heard = listen();
+          const back = yield* session.capture();
+          yield* session.tick(DELTA);
+          yield* session.tick(DELTA);
+          expect(heard()).toEqual([2, 2, 3, 3]);
+          yield* session.rewind(back);
+          yield* session.tick(DELTA);
+          yield* session.app.enqueue(Louder, { by: 7 });
+          yield* session.tick(DELTA);
+          expect(heard()).toEqual([307]);
+          yield* session.tick(DELTA);
+          expect(heard()).toEqual([4, 4, 407]);
         })
     );
 
@@ -977,18 +894,15 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { game, listen } = kept();
-          yield* withApp(App.make(game), (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(DELTA);
-              const heard = listen();
-              const back = yield* captured(app);
-              yield* app.tick(DELTA);
-              yield* app.tick(DELTA);
-              yield* Timeline.rewind(app, back);
-              yield* app.tick(DELTA);
-              expect(heard()).toEqual([2, 2]);
-            })
-          );
+          const app = yield* App.make(game);
+          yield* app.tick(DELTA);
+          const heard = listen();
+          const back = yield* captured(app);
+          yield* app.tick(DELTA);
+          yield* app.tick(DELTA);
+          yield* Timeline.rewind(app, back);
+          yield* app.tick(DELTA);
+          expect(heard()).toEqual([2, 2]);
         })
     );
   });
@@ -1069,43 +983,39 @@ describe("what the stages between ticks visit across a rewind", () => {
         for (const seed of [1, 2, 3, 4, 5, 6]) {
           const dice = new EcsWorld({ seed }).random;
           shown.clear();
-          yield* withApp(App.make(game), (app, world) =>
-            Effect.gen(function* () {
-              const moments: Timeline.Moment[] = [];
-              for (let step = 0; step < 300; step++) {
-                const roll = dice.int(1, 10);
-                if (roll <= 5) {
-                  for (let i = dice.int(0, 2); i > 0; i--) {
-                    yield* app.enqueue(Act, {
-                      op: dice.int(0, 2),
-                      pick: dice.int(0, 99),
-                      x: dice.int(0, 999),
-                    });
-                  }
-                  yield* app.tick(DELTA);
-                } else if (roll <= 8) {
-                  moments.push(yield* captured(app));
-                } else if (moments.length > 0) {
-                  // To a moment of this future or of one given up, to run the
-                  // same ticks again or to play on.
-                  yield* Timeline.rewind(app, dice.pick(moments), {
-                    again: roll !== 10,
-                  });
-                }
-                if (dice.int(0, 2) > 0) {
-                  yield* app.frame(0);
-                  const dots = (yield* app.read(Query.View(Dots))).entities();
-                  for (const dot of dots) {
-                    if (shown.get(dot) !== world.get(dot, Dot)?.x) {
-                      wrong.push(
-                        `seed ${seed}, step ${step}, dot ${idOf(dot)}`
-                      );
-                    }
-                  }
+          const app = yield* App.make(game);
+          const world = yield* app.read(World);
+          const moments: Timeline.Moment[] = [];
+          for (let step = 0; step < 300; step++) {
+            const roll = dice.int(1, 10);
+            if (roll <= 5) {
+              for (let i = dice.int(0, 2); i > 0; i--) {
+                yield* app.enqueue(Act, {
+                  op: dice.int(0, 2),
+                  pick: dice.int(0, 99),
+                  x: dice.int(0, 999),
+                });
+              }
+              yield* app.tick(DELTA);
+            } else if (roll <= 8) {
+              moments.push(yield* captured(app));
+            } else if (moments.length > 0) {
+              // To a moment of this future or of one given up, to run the
+              // same ticks again or to play on.
+              yield* Timeline.rewind(app, dice.pick(moments), {
+                again: roll !== 10,
+              });
+            }
+            if (dice.int(0, 2) > 0) {
+              yield* app.frame(0);
+              const dots = (yield* app.read(Query.View(Dots))).entities();
+              for (const dot of dots) {
+                if (shown.get(dot) !== world.get(dot, Dot)?.x) {
+                  wrong.push(`seed ${seed}, step ${step}, dot ${idOf(dot)}`);
                 }
               }
-            })
-          );
+            }
+          }
         }
         expect(wrong).toEqual([]);
       })
@@ -1128,17 +1038,14 @@ describe("Session.syncTest", () => {
       const After = System.tick("vr/After", function* () {
         (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: 0 }));
       });
-      yield* withMade(
-        Session.syncTest(App.define({ systems: [Steady, Leaky, After] })),
-        (test) =>
-          Effect.gen(function* () {
-            const error = yield* Effect.flip(test.tick(DELTA));
-            expect(error).toBeInstanceOf(Session.RewindDiverged);
-            expect(error).toMatchObject({ tick: 1, system: "vr/Leaky" });
-            expect(String((error as Error).message)).toContain(
-              'after system "vr/Leaky" ran'
-            );
-          })
+      const test = yield* Session.syncTest(
+        App.define({ systems: [Steady, Leaky, After] })
+      );
+      const error = yield* Effect.flip(test.tick(DELTA));
+      expect(error).toBeInstanceOf(Session.RewindDiverged);
+      expect(error).toMatchObject({ tick: 1, system: "vr/Leaky" });
+      expect(String((error as Error).message)).toContain(
+        'after system "vr/Leaky" ran'
       );
     })
   );
@@ -1151,16 +1058,13 @@ describe("Session.syncTest", () => {
         outside++;
         (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: outside }));
       });
-      yield* withMade(
-        Session.syncTest(App.define({ systems: [Steady], handlers: [bump] })),
-        (test) =>
-          Effect.gen(function* () {
-            yield* test.tick(DELTA);
-            yield* test.app.enqueue(Bump, {});
-            const error = yield* Effect.flip(test.tick(DELTA));
-            expect(error).toMatchObject({ tick: 2, system: undefined });
-          })
+      const test = yield* Session.syncTest(
+        App.define({ systems: [Steady], handlers: [bump] })
       );
+      yield* test.tick(DELTA);
+      yield* test.app.enqueue(Bump, {});
+      const error = yield* Effect.flip(test.tick(DELTA));
+      expect(error).toMatchObject({ tick: 2, system: undefined });
     })
   );
 
@@ -1173,14 +1077,11 @@ describe("Session.syncTest", () => {
           return yield* Effect.fail("the second time");
         }
       });
-      yield* withMade(
-        Session.syncTest(App.define({ systems: [Steady, Once] })),
-        (test) =>
-          Effect.gen(function* () {
-            const error = yield* Effect.flip(test.tick(DELTA));
-            expect(error).toMatchObject({ tick: 1, system: "vr/Once" });
-          })
+      const test = yield* Session.syncTest(
+        App.define({ systems: [Steady, Once] })
       );
+      const error = yield* Effect.flip(test.tick(DELTA));
+      expect(error).toMatchObject({ tick: 1, system: "vr/Once" });
     })
   );
 
@@ -1214,9 +1115,8 @@ describe("Session.syncTest", () => {
         });
         const played = Effect.fnUntraced(function* (checked: boolean) {
           return checked
-            ? yield* withMade(
-                Session.syncTest(CoinGame, { seed: 5, hashEvery: 1 }),
-                stepped
+            ? yield* stepped(
+                yield* Session.syncTest(CoinGame, { seed: 5, hashEvery: 1 })
               )
             : yield* withApp(game(5, 1), (app) =>
                 stepped({
@@ -1251,20 +1151,17 @@ describe("Session.syncTest", () => {
       const Keys = System.input("vr/Keys", function* () {
         keys.push(...(yield* Event.Reader(Rang)).read().map((rang) => rang.n));
       });
-      yield* withMade(
-        Session.syncTest(App.define({ systems: [Steady, Ring, Draw, Keys] })),
-        (test) =>
-          Effect.gen(function* () {
-            for (let i = 0; i < 3; i++) {
-              yield* test.tick(DELTA);
-              yield* test.frame();
-            }
-            expect(seen).toEqual({ heard: [1, 2, 3], added: [1, 1, 1] });
-            // The input stage runs before each tick: it has heard the first two.
-            expect(keys).toEqual([1, 2]);
-            expect((yield* test.app.read(Query.View(Marks))).count()).toBe(3);
-          })
+      const test = yield* Session.syncTest(
+        App.define({ systems: [Steady, Ring, Draw, Keys] })
       );
+      for (let i = 0; i < 3; i++) {
+        yield* test.tick(DELTA);
+        yield* test.frame();
+      }
+      expect(seen).toEqual({ heard: [1, 2, 3], added: [1, 1, 1] });
+      // The input stage runs before each tick: it has heard the first two.
+      expect(keys).toEqual([1, 2]);
+      expect((yield* test.app.read(Query.View(Marks))).count()).toBe(3);
     })
   );
 
@@ -1281,25 +1178,20 @@ describe("Session.syncTest", () => {
             Held.of({ thing: () => 1 })
           );
         });
-        yield* withMade(
-          Session.syncTest(App.define({ systems: [Hold] })),
-          (test) =>
-            Effect.gen(function* () {
-              expect(
-                yield* thrown<unknown, unknown, never>(
-                  // @ts-expect-error the app of a sync test has no tick: the test steps it
-                  test.app.tick(DELTA)
-                )
-              ).toThrow(/taken over/u);
-              yield* test.tick(DELTA);
-              const exit = yield* Effect.exit(test.tick(DELTA));
-              expect(Exit.isFailure(exit)).toBe(true);
-              expect(String(Exit.isFailure(exit) ? exit.cause : "")).toMatch(
-                /vr\/Held/u
-              );
-              expect(test.app.time.tick).toBe(1);
-            })
+        const test = yield* Session.syncTest(App.define({ systems: [Hold] }));
+        expect(
+          yield* thrown<unknown, unknown, never>(
+            // @ts-expect-error the app of a sync test has no tick: the test steps it
+            test.app.tick(DELTA)
+          )
+        ).toThrow(/taken over/u);
+        yield* test.tick(DELTA);
+        const exit = yield* Effect.exit(test.tick(DELTA));
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(String(Exit.isFailure(exit) ? exit.cause : "")).toMatch(
+          /vr\/Held/u
         );
+        expect(test.app.time.tick).toBe(1);
       })
   );
 });
@@ -1461,8 +1353,10 @@ describe("the turns of a game kept by Timeline.keep", () => {
   it.effect(
     "go back a turn of moves dispatched or enqueued from outside, and are given up by a load",
     () =>
-      withApp(App.make(Puzzle), (app, world) =>
-        Effect.gen(function* () {
+      Effect.gen(function* () {
+        const app = yield* App.make(Puzzle);
+        const world = yield* app.read(World);
+        yield* Effect.gen(function* () {
           yield* Timeline.keep(app);
           const start = world.hash();
           yield* app.dispatch(Step, { dx: 1, dy: 0 });
@@ -1484,15 +1378,17 @@ describe("the turns of a game kept by Timeline.keep", () => {
           yield* Save.load(app, save);
           expect(yield* Timeline.undo(app)).toBe(false);
           expect(yield* Timeline.redo(app)).toBe(false);
-        }).pipe(Effect.scoped)
-      )
+        }).pipe(Effect.scoped);
+      })
   );
 
   it.effect(
     "go back to a turn a save was taken after, and the game records since that save read back from its bytes",
     () =>
-      withApp(App.make(Puzzle), (app, world) =>
-        Effect.gen(function* () {
+      Effect.gen(function* () {
+        const app = yield* App.make(Puzzle);
+        const world = yield* app.read(World);
+        yield* Effect.gen(function* () {
           yield* Timeline.keep(app);
           yield* app.dispatch(Step, { dx: 1, dy: 0 });
           const save = unwrap(yield* Effect.exit(Save.make(app)));
@@ -1507,15 +1403,17 @@ describe("the turns of a game kept by Timeline.keep", () => {
             Puzzle
           );
           expect((yield* replayed.read(World)).hash()).toBe(world.hash());
-        }).pipe(Effect.scoped)
-      )
+        }).pipe(Effect.scoped);
+      })
   );
 
   it.effect(
     "keep a turn to go forward to across the ticks a game runs at rest, until the next move",
     () =>
-      withApp(App.make(Puzzle), (app, world) =>
-        Effect.gen(function* () {
+      Effect.gen(function* () {
+        const app = yield* App.make(Puzzle);
+        const world = yield* app.read(World);
+        yield* Effect.gen(function* () {
           yield* Timeline.keep(app);
           /** Ticks with nothing from outside, as a game that ticks by itself runs. */
           const rest = Effect.fnUntraced(function* () {
@@ -1571,8 +1469,8 @@ describe("the turns of a game kept by Timeline.keep", () => {
           expect(yield* Timeline.undo(app)).toBe(true);
           yield* Timeline.rewind(app, moment);
           expect(yield* Timeline.redo(app)).toBe(false);
-        }).pipe(Effect.scoped)
-      )
+        }).pipe(Effect.scoped);
+      })
   );
 
   it.effect(
@@ -1593,8 +1491,9 @@ describe("the turns of a game kept by Timeline.keep", () => {
           }),
         ],
       });
-      return withApp(App.make(Taken), (app) =>
-        Effect.gen(function* () {
+      return Effect.gen(function* () {
+        const app = yield* App.make(Taken);
+        return yield* Effect.gen(function* () {
           yield* Timeline.keep(app);
           yield* app.enqueue(Oops);
           yield* app.tick(1 / 60);
@@ -1613,16 +1512,17 @@ describe("the turns of a game kept by Timeline.keep", () => {
           expect(yield* app.read(Singleton.Read(Cell))).toMatchObject({
             y: 10,
           });
-        }).pipe(Effect.scoped)
-      );
+        }).pipe(Effect.scoped);
+      });
     }
   );
 
   it.effect(
     "are kept once, of an app that ticks by itself, between ticks",
     () =>
-      withApp(App.make(Puzzle), (app) =>
-        Effect.gen(function* () {
+      Effect.gen(function* () {
+        const app = yield* App.make(Puzzle);
+        yield* Effect.gen(function* () {
           expect(yield* thrown(Timeline.undo(app))).toThrow(
             "Timeline.undo() was called on an app whose turns nothing keeps. Keep them with Timeline.keep(app), as Driver.run's ready can."
           );
@@ -1634,7 +1534,7 @@ describe("the turns of a game kept by Timeline.keep", () => {
           const steered: Omit<typeof app, "tick"> = app;
           // @ts-expect-error an app a session steps has no tick of its own
           expect(Timeline.keep(steered)).toBeDefined();
-        }).pipe(Effect.scoped)
-      )
+        }).pipe(Effect.scoped);
+      })
   );
 });

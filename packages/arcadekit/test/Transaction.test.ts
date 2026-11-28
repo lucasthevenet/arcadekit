@@ -698,14 +698,11 @@ const game = (hashEvery = 1) =>
 
 /** The hash of the game after `ticks` ticks with no action: the time is in it. */
 const untouched = Effect.fnUntraced(function* (ticks: number) {
-  return yield* withApp(game(), ({ app, world }) =>
-    Effect.gen(function* () {
-      for (let tick = 0; tick < ticks; tick++) {
-        yield* app.tick(1);
-      }
-      return world.hash();
-    })
-  );
+  const { app, world } = yield* game();
+  for (let tick = 0; tick < ticks; tick++) {
+    yield* app.tick(1);
+  }
+  return world.hash();
 });
 
 /** The names of the events waiting to be read, as `app.inspect()` has them. */
@@ -746,49 +743,48 @@ const everyStep: Steps = [
 describe("an action that is refused", () => {
   for (const step of everyStep) {
     it.effect(`leaves nothing behind after "${step}"`, () =>
-      withApp(game(), ({ app, world, entities }) =>
-        Effect.gen(function* () {
-          echoes.length = 0;
-          notes.length = 0;
-          yield* app.tick(1);
-          const before = world.hash();
-          const log = app.actionLog.length;
-          const exit = yield* Effect.exit(
-            app.dispatch(Act, {
-              target: entities[0]!,
-              steps: [step],
-              refuse: true,
-            })
-          );
-          expect(exit).toEqual(Exit.fail(Refused.make({})));
-          expect(world.hash()).toBe(before);
-          expect(yield* waiting(app)).not.toContain(Noted.name);
-          expect(app.actionLog.length).toBe(log);
-          // Nor does it show up later: no queued action or command, no event,
-          // no entity.
-          yield* app.tick(1);
-          expect(echoes).toEqual([]);
-          expect(notes).toEqual([]);
-          expect(world.hash()).toBe(yield* untouched(2));
+      Effect.gen(function* () {
+        const { app, world, entities } = yield* game();
+        echoes.length = 0;
+        notes.length = 0;
+        yield* app.tick(1);
+        const before = world.hash();
+        const log = app.actionLog.length;
+        const exit = yield* Effect.exit(
+          app.dispatch(Act, {
+            target: entities[0]!,
+            steps: [step],
+            refuse: true,
+          })
+        );
+        expect(exit).toEqual(Exit.fail(Refused.make({})));
+        expect(world.hash()).toBe(before);
+        expect(yield* waiting(app)).not.toContain(Noted.name);
+        expect(app.actionLog.length).toBe(log);
+        // Nor does it show up later: no queued action or command, no event,
+        // no entity.
+        yield* app.tick(1);
+        expect(echoes).toEqual([]);
+        expect(notes).toEqual([]);
+        expect(world.hash()).toBe(yield* untouched(2));
 
-          // The same steps in an action that is accepted do change the game.
-          const accepted = yield* Effect.exit(
-            app.dispatch(Act, {
-              target: entities[0]!,
-              steps: [step],
-              refuse: false,
-            })
-          );
-          expect(accepted).toEqual(Exit.succeed(1));
-          yield* app.tick(1);
-          yield* app.tick(1);
-          const changed =
-            world.hash() !== (yield* untouched(4)) ||
-            notes.length > 0 ||
-            echoes.length > 0;
-          expect(changed).toBe(true);
-        })
-      )
+        // The same steps in an action that is accepted do change the game.
+        const accepted = yield* Effect.exit(
+          app.dispatch(Act, {
+            target: entities[0]!,
+            steps: [step],
+            refuse: false,
+          })
+        );
+        expect(accepted).toEqual(Exit.succeed(1));
+        yield* app.tick(1);
+        yield* app.tick(1);
+        const changed =
+          world.hash() !== (yield* untouched(4)) ||
+          notes.length > 0 ||
+          echoes.length > 0;
+        expect(changed).toBe(true);
+      })
     );
   }
 
@@ -797,77 +793,69 @@ describe("an action that is refused", () => {
     () =>
       Effect.gen(function* () {
         const set = { steps: ["set" as const], refuse: false };
-        const plain = yield* withApp(game(), ({ app, world, entities }) =>
-          Effect.gen(function* () {
-            yield* app.dispatch(Act, { ...set, target: entities[0]! });
-            yield* app.tick(1);
-            return world.hash();
-          })
-        );
-        yield* withApp(game(), ({ app, world, entities }) =>
-          Effect.gen(function* () {
-            const before = world.hash();
-            const exit = yield* Effect.exit(
-              app.dispatch(Act, {
-                target: entities[0]!,
-                steps: [...everyStep, "bug"],
-                refuse: false,
-              })
-            );
-            expect(Exit.isFailure(exit)).toBe(true);
-            expect(world.hash()).toBe(before);
-            expect(yield* waiting(app)).not.toContain(Noted.name);
-            // And the app goes on: the next action runs in a transaction of its own,
-            // with no command or event of the one that died.
-            expect(
-              yield* Effect.exit(
-                app.dispatch(Act, { ...set, target: entities[0]! })
-              )
-            ).toEqual(Exit.succeed(1));
-            yield* app.tick(1);
-            expect(world.hash()).toBe(plain);
-          })
-        );
+        const { app, world, entities } = yield* game();
+        yield* app.dispatch(Act, { ...set, target: entities[0]! });
+        yield* app.tick(1);
+        const plain = world.hash();
+        {
+          const { app, world, entities } = yield* game();
+          const before = world.hash();
+          const exit = yield* Effect.exit(
+            app.dispatch(Act, {
+              target: entities[0]!,
+              steps: [...everyStep, "bug"],
+              refuse: false,
+            })
+          );
+          expect(Exit.isFailure(exit)).toBe(true);
+          expect(world.hash()).toBe(before);
+          expect(yield* waiting(app)).not.toContain(Noted.name);
+          // And the app goes on: the next action runs in a transaction of its own,
+          // with no command or event of the one that died.
+          expect(
+            yield* Effect.exit(
+              app.dispatch(Act, { ...set, target: entities[0]! })
+            )
+          ).toEqual(Exit.succeed(1));
+          yield* app.tick(1);
+          expect(world.hash()).toBe(plain);
+        }
       })
   );
 
   it.effect(
     "leaves nothing behind when it was queued and is refused at the start of a tick",
     () =>
-      withApp(game(), ({ app, world, entities }) =>
-        Effect.gen(function* () {
-          echoes.length = 0;
-          const before = world.hash();
-          // Three queued actions: the refused one in the middle enqueues another
-          // and dirties everything, and neither of its neighbours is disturbed.
-          yield* app.enqueue(Echo, { by: 2 });
-          yield* app.enqueue(Act, {
-            target: entities[0]!,
-            steps: everyStep,
-            refuse: true,
-          });
-          yield* app.enqueue(Echo, { by: 3 });
-          yield* app.tick(1);
-          expect(echoes).toEqual([2, 3]);
-          const after = world.hash();
-          expect(after).not.toBe(before);
-          yield* app.tick(1);
-          expect(echoes).toEqual([2, 3]);
+      Effect.gen(function* () {
+        const { app, world, entities } = yield* game();
+        echoes.length = 0;
+        const before = world.hash();
+        // Three queued actions: the refused one in the middle enqueues another
+        // and dirties everything, and neither of its neighbours is disturbed.
+        yield* app.enqueue(Echo, { by: 2 });
+        yield* app.enqueue(Act, {
+          target: entities[0]!,
+          steps: everyStep,
+          refuse: true,
+        });
+        yield* app.enqueue(Echo, { by: 3 });
+        yield* app.tick(1);
+        expect(echoes).toEqual([2, 3]);
+        const after = world.hash();
+        expect(after).not.toBe(before);
+        yield* app.tick(1);
+        expect(echoes).toEqual([2, 3]);
 
-          // The same two actions with nothing between them give the same world.
-          const plain = yield* withApp(game(), (other) =>
-            Effect.gen(function* () {
-              yield* other.app.enqueue(Echo, { by: 2 });
-              yield* other.app.enqueue(Echo, { by: 3 });
-              yield* other.app.tick(1);
-              const first = other.world.hash();
-              yield* other.app.tick(1);
-              return [first, other.world.hash()];
-            })
-          );
-          expect([after, world.hash()]).toEqual(plain);
-        })
-      )
+        // The same two actions with nothing between them give the same world.
+        const other = yield* game();
+        yield* other.app.enqueue(Echo, { by: 2 });
+        yield* other.app.enqueue(Echo, { by: 3 });
+        yield* other.app.tick(1);
+        const first = other.world.hash();
+        yield* other.app.tick(1);
+        const plain = [first, other.world.hash()];
+        expect([after, world.hash()]).toEqual(plain);
+      })
   );
 
   it.effect(
@@ -877,71 +865,63 @@ describe("an action that is refused", () => {
         const heardBy = Effect.fnUntraced(function* (
           attempts: readonly ("refused" | "queued")[]
         ) {
-          return yield* withApp(game(), ({ app, world, entities }) =>
-            Effect.gen(function* () {
-              const target = entities[0]!;
-              const y = (): number => world.get(target, Body)!.y;
-              const before = y();
+          const { app, world, entities } = yield* game();
+          const target = entities[0]!;
+          const y = (): number => world.get(target, Body)!.y;
+          const before = y();
+          yield* app.tick(1);
+          const dispatched: Exit.Exit<unknown, unknown>[] = [];
+          for (const attempt of attempts) {
+            const payload = {
+              target,
+              steps: ["read" as const],
+              refuse: true,
+            };
+            if (attempt === "refused") {
+              dispatched.push(yield* Effect.exit(app.dispatch(Act, payload)));
+            } else {
+              // Refused when its turn comes, at the start of the next tick.
+              yield* app.enqueue(Act, payload);
               yield* app.tick(1);
-              const dispatched: Exit.Exit<unknown, unknown>[] = [];
-              for (const attempt of attempts) {
-                const payload = {
-                  target,
-                  steps: ["read" as const],
-                  refuse: true,
-                };
-                if (attempt === "refused") {
-                  dispatched.push(
-                    yield* Effect.exit(app.dispatch(Act, payload))
-                  );
-                } else {
-                  // Refused when its turn comes, at the start of the next tick.
-                  yield* app.enqueue(Act, payload);
-                  yield* app.tick(1);
-                }
-                expect(y()).toBe(before);
-              }
-              expect(dispatched).toEqual(
-                attempts
-                  .filter((attempt) => attempt === "refused")
-                  .map(() => Exit.fail(Refused.make({})))
-              );
-              yield* app.dispatch(Act, {
-                target,
-                steps: ["read"],
-                refuse: false,
-              });
-              const heard = y() - before;
-              // And what was read by an action that was accepted stays read.
-              yield* app.dispatch(Act, {
-                target,
-                steps: ["read"],
-                refuse: false,
-              });
-              expect(y() - before).toBe(heard);
-              return heard;
-            })
+            }
+            expect(y()).toBe(before);
+          }
+          expect(dispatched).toEqual(
+            attempts
+              .filter((attempt) => attempt === "refused")
+              .map(() => Exit.fail(Refused.make({})))
           );
+          yield* app.dispatch(Act, {
+            target,
+            steps: ["read"],
+            refuse: false,
+          });
+          const heard = y() - before;
+          // And what was read by an action that was accepted stays read.
+          yield* app.dispatch(Act, {
+            target,
+            steps: ["read"],
+            refuse: false,
+          });
+          expect(y() - before).toBe(heard);
+          return heard;
         });
         // The event of tick 1, whether or not anything was refused before.
         expect(yield* heardBy([])).toBe(101);
         expect(yield* heardBy(["refused"])).toBe(101);
         expect(yield* heardBy(["refused", "refused", "refused"])).toBe(101);
         // After a refusal that took a tick: the events of ticks 1 and 2.
-        const afterATick = yield* withApp(game(), ({ app, world, entities }) =>
-          Effect.gen(function* () {
-            const target = entities[0]!;
-            const before = world.get(target, Body)!.y;
-            yield* app.tick(1);
-            yield* app.tick(1);
-            yield* app.dispatch(Act, {
-              target,
-              steps: ["read"],
-              refuse: false,
-            });
-            return world.get(target, Body)!.y - before;
-          })
-        );
+        const { app, world, entities } = yield* game();
+        const target = entities[0]!;
+        const before = world.get(target, Body)!.y;
+        yield* app.tick(1);
+        yield* app.tick(1);
+        yield* app.dispatch(Act, {
+          target,
+          steps: ["read"],
+          refuse: false,
+        });
+        const afterATick = world.get(target, Body)!.y - before;
         expect(yield* heardBy(["queued"])).toBe(afterATick);
       })
   );
@@ -949,99 +929,91 @@ describe("an action that is refused", () => {
   it.effect(
     "unreads only what its own handler read, however often it read",
     () =>
-      withApp(game(), ({ app, world, entities }) =>
-        Effect.gen(function* () {
-          const target = entities[0]!;
-          const y = (): number => world.get(target, Body)!.y;
-          const act = Effect.fnUntraced(function* (
-            steps: Steps,
-            refuse: boolean
-          ) {
-            expect(
-              yield* Effect.exit(app.dispatch(Act, { target, steps, refuse }))
-            ).toEqual(
-              refuse ? Exit.fail(Refused.make({})) : Exit.succeed(steps.length)
-            );
-          });
-          rings.length = 0;
-          yield* app.tick(1);
-          const before = y();
-          // Reads, rings and reads again, and is refused: both reads are undone.
-          yield* act(["read", "ring", "read"], true);
-          expect(y()).toBe(before);
-          yield* act(["read"], false);
-          expect(y() - before).toBe(101);
-          // What an accepted action read stays read through a later refusal.
-          yield* act(["set"], true);
-          yield* act(["read"], true);
-          yield* act(["read"], false);
-          expect(y() - before).toBe(101);
-          // And a system's reads are no action's to take back: it hears each
-          // ring once, with refusals and acceptances between its ticks.
-          yield* app.tick(1);
-          yield* act(["read"], true);
-          yield* app.tick(1);
-          yield* act(["read"], false);
-          yield* act(["emit"], true);
-          yield* app.tick(1);
-          yield* app.enqueue(Act, { target, steps: ["read"], refuse: true });
-          yield* app.tick(1);
-          expect(rings).toEqual([1, 2, 3, 4, 5]);
-        })
-      )
+      Effect.gen(function* () {
+        const { app, world, entities } = yield* game();
+        const target = entities[0]!;
+        const y = (): number => world.get(target, Body)!.y;
+        const act = Effect.fnUntraced(function* (
+          steps: Steps,
+          refuse: boolean
+        ) {
+          expect(
+            yield* Effect.exit(app.dispatch(Act, { target, steps, refuse }))
+          ).toEqual(
+            refuse ? Exit.fail(Refused.make({})) : Exit.succeed(steps.length)
+          );
+        });
+        rings.length = 0;
+        yield* app.tick(1);
+        const before = y();
+        // Reads, rings and reads again, and is refused: both reads are undone.
+        yield* act(["read", "ring", "read"], true);
+        expect(y()).toBe(before);
+        yield* act(["read"], false);
+        expect(y() - before).toBe(101);
+        // What an accepted action read stays read through a later refusal.
+        yield* act(["set"], true);
+        yield* act(["read"], true);
+        yield* act(["read"], false);
+        expect(y() - before).toBe(101);
+        // And a system's reads are no action's to take back: it hears each
+        // ring once, with refusals and acceptances between its ticks.
+        yield* app.tick(1);
+        yield* act(["read"], true);
+        yield* app.tick(1);
+        yield* act(["read"], false);
+        yield* act(["emit"], true);
+        yield* app.tick(1);
+        yield* app.enqueue(Act, { target, steps: ["read"], refuse: true });
+        yield* app.tick(1);
+        expect(rings).toEqual([1, 2, 3, 4, 5]);
+      })
   );
 
   it.effect(
     "replays when the refused action had read events, as if it had not",
     () =>
       Effect.gen(function* () {
-        const { hash, recording } = yield* withApp(
-          game(),
-          ({ app, world, entities }) =>
-            Effect.gen(function* () {
-              const target = entities[0]!;
-              yield* app.tick(1);
-              expect(
-                yield* Effect.exit(
-                  app.dispatch(Act, {
-                    target,
-                    steps: ["read"],
-                    refuse: true,
-                  })
-                )
-              ).toEqual(Exit.fail(Refused.make({})));
-              yield* app.dispatch(Act, {
-                target,
-                steps: ["read"],
-                refuse: false,
-              });
-              yield* app.tick(1);
-              expect(
-                yield* Effect.exit(
-                  app.dispatch(Act, {
-                    target,
-                    steps: ["emit", "read"],
-                    refuse: true,
-                  })
-                )
-              ).toEqual(Exit.fail(Refused.make({})));
-              yield* app.enqueue(Act, {
-                target,
-                steps: ["read"],
-                refuse: true,
-              });
-              yield* app.enqueue(Act, {
-                target,
-                steps: ["read"],
-                refuse: false,
-              });
-              yield* app.tick(1);
-              return {
-                recording: yield* Replay.record(app),
-                hash: world.hash(),
-              };
+        const { app, world, entities } = yield* game();
+        const target = entities[0]!;
+        yield* app.tick(1);
+        expect(
+          yield* Effect.exit(
+            app.dispatch(Act, {
+              target,
+              steps: ["read"],
+              refuse: true,
             })
-        );
+          )
+        ).toEqual(Exit.fail(Refused.make({})));
+        yield* app.dispatch(Act, {
+          target,
+          steps: ["read"],
+          refuse: false,
+        });
+        yield* app.tick(1);
+        expect(
+          yield* Effect.exit(
+            app.dispatch(Act, {
+              target,
+              steps: ["emit", "read"],
+              refuse: true,
+            })
+          )
+        ).toEqual(Exit.fail(Refused.make({})));
+        yield* app.enqueue(Act, {
+          target,
+          steps: ["read"],
+          refuse: true,
+        });
+        yield* app.enqueue(Act, {
+          target,
+          steps: ["read"],
+          refuse: false,
+        });
+        yield* app.tick(1);
+        const recording = yield* Replay.record(app);
+        const hash = world.hash();
         const replayed = yield* withApp(
           Replay.verify(recording, Game, { hashEvery: 1 }).pipe(
             Effect.flatMap((app) => app.read(World))
@@ -1058,29 +1030,26 @@ describe("an action that is refused", () => {
       Effect.gen(function* () {
         const refused: Exit.Exit<unknown, unknown>[] = [];
         const next = Effect.fnUntraced(function* (dirty: boolean) {
-          return yield* withApp(game(), ({ app, bodies, entities }) =>
-            Effect.gen(function* () {
-              if (dirty) {
-                refused.push(
-                  yield* Effect.exit(
-                    app.dispatch(Act, {
-                      target: entities[0]!,
-                      steps: ["spawn", "spawn", "spawn", "despawn"],
-                      refuse: true,
-                    })
-                  )
-                );
-              }
-              yield* app.dispatch(Act, {
-                target: entities[0]!,
-                steps: ["spawn", "spawn", "spawn"],
-                refuse: false,
-              });
-              return bodies
-                .entities()
-                .filter((entity) => !entities.includes(entity));
-            })
-          );
+          const { app, bodies, entities } = yield* game();
+          if (dirty) {
+            refused.push(
+              yield* Effect.exit(
+                app.dispatch(Act, {
+                  target: entities[0]!,
+                  steps: ["spawn", "spawn", "spawn", "despawn"],
+                  refuse: true,
+                })
+              )
+            );
+          }
+          yield* app.dispatch(Act, {
+            target: entities[0]!,
+            steps: ["spawn", "spawn", "spawn"],
+            refuse: false,
+          });
+          return bodies
+            .entities()
+            .filter((entity) => !entities.includes(entity));
         });
         expect(yield* next(false)).toHaveLength(3);
         expect(yield* next(true)).toEqual(yield* next(false));
@@ -1110,19 +1079,17 @@ describe("an action that is accepted", () => {
         return [world.get(target, Body)!.x, total] as const;
       });
       const { ids, plugin } = bodiesAt({ x: 1, y: 5 }, { x: 1, y: 5 });
-      {
-        const app = yield* App.make(
-          App.define({ plugins: [plugin], handlers: [twice] })
-        );
-        const world = yield* app.read(World);
-        const [id] = ids;
-        assert(id !== undefined);
-        const target = placedIn(world, id);
-        expect(yield* Effect.exit(app.dispatch(Twice, { target }))).toEqual(
-          Exit.succeed([20, 2])
-        );
-        expect(world.get(target, Body)).toEqual({ x: 20, y: 1 });
-      }
+      const app = yield* App.make(
+        App.define({ plugins: [plugin], handlers: [twice] })
+      );
+      const world = yield* app.read(World);
+      const [id] = ids;
+      assert(id !== undefined);
+      const target = placedIn(world, id);
+      expect(yield* Effect.exit(app.dispatch(Twice, { target }))).toEqual(
+        Exit.succeed([20, 2])
+      );
+      expect(world.get(target, Body)).toEqual({ x: 20, y: 1 });
     })
   );
 
@@ -1141,19 +1108,17 @@ describe("an action that is accepted", () => {
           (yield* Commands).despawn(target);
         });
         const { ids, plugin } = bodiesAt({ x: 1, y: 1 });
-        {
-          const app = yield* App.make(
-            App.define({ plugins: [plugin], handlers: [direct] })
-          );
-          const world = yield* app.read(World);
-          const [id] = ids;
-          assert(id !== undefined);
-          const target = placedIn(world, id);
-          expect(
-            Exit.isSuccess(yield* Effect.exit(app.dispatch(Direct, { target })))
-          ).toBe(true);
-          expect(world.isAlive(target)).toBe(false);
-        }
+        const app = yield* App.make(
+          App.define({ plugins: [plugin], handlers: [direct] })
+        );
+        const world = yield* app.read(World);
+        const [id] = ids;
+        assert(id !== undefined);
+        const target = placedIn(world, id);
+        expect(
+          Exit.isSuccess(yield* Effect.exit(app.dispatch(Direct, { target })))
+        ).toBe(true);
+        expect(world.isAlive(target)).toBe(false);
       })
   );
 
@@ -1204,43 +1169,40 @@ describe("a game full of refused actions", () => {
         const steps = everyStep;
         const checks = makeChecks();
         for (const seed of [1, 2, 3]) {
-          const recorded = yield* withApp(game(), ({ app, world, entities }) =>
-            Effect.gen(function* () {
-              const dice = new EcsWorld({ seed }).random;
-              let refusedCount = 0;
-              for (let tick = 0; tick < 60; tick++) {
-                for (let n = dice.int(0, 3); n > 0; n--) {
-                  const chosen = Array.from({ length: dice.int(1, 6) }, () =>
-                    dice.pick(steps)
-                  );
-                  const refuse = dice.int(0, 1) === 1;
-                  const payload = {
-                    target: dice.pick(entities),
-                    steps: chosen,
-                    refuse,
-                  };
-                  if (dice.int(0, 2) === 0) {
-                    yield* app.enqueue(Act, payload);
-                  } else {
-                    checks.check(
-                      `seed ${seed}, tick ${tick}`,
-                      yield* Effect.exit(app.dispatch(Act, payload)),
-                      refuse
-                        ? Exit.fail(Refused.make({}))
-                        : Exit.succeed(chosen.length)
-                    );
-                  }
-                  refusedCount += refuse ? 1 : 0;
-                }
-                yield* app.tick(1 / 60);
-              }
-              return {
-                recording: yield* Replay.record(app),
-                refusedCount,
-                hash: world.hash(),
+          const { app, world, entities } = yield* game();
+          const dice = new EcsWorld({ seed }).random;
+          let refusedCount = 0;
+          for (let tick = 0; tick < 60; tick++) {
+            for (let n = dice.int(0, 3); n > 0; n--) {
+              const chosen = Array.from({ length: dice.int(1, 6) }, () =>
+                dice.pick(steps)
+              );
+              const refuse = dice.int(0, 1) === 1;
+              const payload = {
+                target: dice.pick(entities),
+                steps: chosen,
+                refuse,
               };
-            })
-          );
+              if (dice.int(0, 2) === 0) {
+                yield* app.enqueue(Act, payload);
+              } else {
+                checks.check(
+                  `seed ${seed}, tick ${tick}`,
+                  yield* Effect.exit(app.dispatch(Act, payload)),
+                  refuse
+                    ? Exit.fail(Refused.make({}))
+                    : Exit.succeed(chosen.length)
+                );
+              }
+              refusedCount += refuse ? 1 : 0;
+            }
+            yield* app.tick(1 / 60);
+          }
+          const recorded = {
+            recording: yield* Replay.record(app),
+            refusedCount,
+            hash: world.hash(),
+          };
           expect(recorded.refusedCount).toBeGreaterThan(20);
 
           const replayed = yield* withApp(

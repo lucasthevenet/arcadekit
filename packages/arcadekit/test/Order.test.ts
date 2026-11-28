@@ -17,7 +17,6 @@ import {
   World,
 } from "../src/index.ts";
 import type { Adds } from "../src/Query.ts";
-import { withApp } from "./peers.ts";
 import { placedIn } from "./placed.ts";
 
 const Position = Component.define("or/Position", { x: Field.f32 });
@@ -84,11 +83,10 @@ describe("the order of systems", () => {
         // Listed after what it watches: all of it on its first visit, then the
         // move in the tick it is made.
         const seen: number[] = [];
-        yield* withApp(
-          App.make(
+        yield* play(
+          yield* App.make(
             App.define({ plugins: [One], systems: [Move, trail(seen)] })
-          ),
-          play
+          )
         );
         expect(seen).toEqual([1, 1, 0]);
 
@@ -109,7 +107,7 @@ describe("the order of systems", () => {
           // @ts-expect-error a watcher listed ahead of what it watches
           { plugins: [One], systems: [trail(late), Move] }
         );
-        yield* withApp(App.make(refused), play);
+        yield* play(yield* App.make(refused));
         expect(late).toEqual([1, 0, 1]);
       })
   );
@@ -340,17 +338,13 @@ describe("what a system spawns and sets", () => {
             Dot
           );
         });
-        yield* withApp(
-          App.make(App.define({ systems: [Shoot, Reap] })),
-          (app, world) =>
-            Effect.gen(function* () {
-              yield* app.tick(1);
-              assert(spawned !== undefined);
-              const shot = placedIn(world, spawned);
-              expect(world.get(shot, Position)).toEqual({ x: 4 });
-              expect(world.has(shot, Dot)).toBe(false);
-            })
-        );
+        const app = yield* App.make(App.define({ systems: [Shoot, Reap] }));
+        const world = yield* app.read(World);
+        yield* app.tick(1);
+        assert(spawned !== undefined);
+        const shot = placedIn(world, spawned);
+        expect(world.get(shot, Position)).toEqual({ x: 4 });
+        expect(world.has(shot, Dot)).toBe(false);
       })
   );
 
@@ -359,9 +353,8 @@ describe("what a system spawns and sets", () => {
     () =>
       Effect.gen(function* () {
         const seen: number[] = [];
-        yield* withApp(
-          App.make(App.define({ systems: [Grow, count(seen)] })),
-          tick3
+        yield* tick3(
+          yield* App.make(App.define({ systems: [Grow, count(seen)] }))
         );
         expect(seen).toEqual([1, 1, 1]);
 
@@ -378,7 +371,7 @@ describe("what a system spawns and sets", () => {
           // @ts-expect-error a watcher of what is added, listed ahead of what spawns it
           { systems: [count(late), Grow] }
         );
-        yield* withApp(App.make(refused), tick3);
+        yield* tick3(yield* App.make(refused));
         expect(late).toEqual([0, 1, 1]);
 
         // A component an entity gains counts as written, so Query.changed
@@ -435,17 +428,15 @@ describe("what a system spawns and sets", () => {
             );
           }),
         });
-        yield* withApp(
-          App.make(App.define({ plugins: [Patient], systems: [Heal] })),
-          (app, world) =>
-            Effect.gen(function* () {
-              yield* app.tick(1);
-              assert(target !== undefined);
-              expect(world.get(placedIn(world, target), Health)).toEqual({
-                hp: 2,
-              });
-            })
+        const app = yield* App.make(
+          App.define({ plugins: [Patient], systems: [Heal] })
         );
+        const world = yield* app.read(World);
+        yield* app.tick(1);
+        assert(target !== undefined);
+        expect(world.get(placedIn(world, target), Health)).toEqual({
+          hp: 2,
+        });
       })
   );
 
@@ -493,10 +484,10 @@ describe("what a spawn fills in", () => {
           Commands | Adds<"or/Rock"> | Adds<"or/Position"> | Adds<"or/Size">
         >();
         const seen: number[] = [];
-        yield* withApp(
-          App.make(App.define({ systems: [Quarry, watches(seen)] })),
-          (app) => app.tick(1)
+        const app = yield* App.make(
+          App.define({ systems: [Quarry, watches(seen)] })
         );
+        yield* app.tick(1);
         expect(seen).toEqual([1]);
         App.define(
           // @ts-expect-error the watcher would see the filled position a tick late
@@ -527,10 +518,10 @@ describe("what a spawn fills in", () => {
           inPlay.push((yield* Query.View(NewInPlay)).entities().length);
         });
         const seen: number[] = [];
-        yield* withApp(
-          App.make(App.define({ systems: [Scoped, watches(seen), WatchPlay] })),
-          (app) => app.tick(1)
+        const app = yield* App.make(
+          App.define({ systems: [Scoped, watches(seen), WatchPlay] })
         );
+        yield* app.tick(1);
         expect([seen, inPlay]).toEqual([[1], [1]]);
         App.define(
           // @ts-expect-error the filled position, watched ahead of the spawn

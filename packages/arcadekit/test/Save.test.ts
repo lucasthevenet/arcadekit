@@ -195,15 +195,6 @@ const Game = Plugin.make("sv/Game", {
 const Played = App.define({ plugins: [Game] });
 const start = { seed: 21, hashEvery: 1 } as const;
 
-/** Runs `use` with an app and its world, as `app.read(World)` gives it. */
-const withApp = <T extends Pick<App.Any, "read">, E, A, E2 = never>(
-  make: Effect.Effect<T, E>,
-  use: (app: T, world: Effect.Success<typeof World>) => Effect.Effect<A, E2>
-) =>
-  Effect.flatMap(make, (app) =>
-    Effect.flatMap(app.read(World), (world) => use(app, world))
-  );
-
 /** Each tally of a game, read from outside it. */
 const talliesOf = (app: Pick<App.Any, "read">) =>
   app.read(
@@ -253,33 +244,31 @@ const refusal = <E>(exit: Exit.Exit<unknown, E>): E => {
 
 /** Plays `ticks` ticks, saving after tick `saveAt`. */
 const record = Effect.fnUntraced(function* (ticks: number, saveAt: number) {
-  return yield* withApp(App.make(Played, start), (app, world) =>
-    Effect.gen(function* () {
-      let save: Save.Save | undefined;
-      let saved: { tick: number; elapsed: number; delta: number } | undefined;
-      const hashes: number[] = [];
-      for (let tick = 0; tick < ticks; tick++) {
-        if (tick === saveAt) {
-          // After this tick's moves have arrived, so that some are waiting.
-          yield* move(app, tick);
-          save = unwrap(yield* Effect.exit(Save.make(app)));
-          saved = { ...app.time };
-        } else {
-          yield* move(app, tick);
-        }
-        yield* app.tick(1 / 60);
-        hashes.push(world.hash());
-      }
-      return {
-        save: save!,
-        saved: saved!,
-        hashes,
-        tail: yield* Replay.record(app, save!),
-        tally: yield* talliesOf(app),
-        time: { ...app.time },
-      };
-    })
-  );
+  const app = yield* App.make(Played, start);
+  const world = yield* app.read(World);
+  let save: Save.Save | undefined;
+  let saved: { tick: number; elapsed: number; delta: number } | undefined;
+  const hashes: number[] = [];
+  for (let tick = 0; tick < ticks; tick++) {
+    if (tick === saveAt) {
+      // After this tick's moves have arrived, so that some are waiting.
+      yield* move(app, tick);
+      save = unwrap(yield* Effect.exit(Save.make(app)));
+      saved = { ...app.time };
+    } else {
+      yield* move(app, tick);
+    }
+    yield* app.tick(1 / 60);
+    hashes.push(world.hash());
+  }
+  return {
+    save: save!,
+    saved: saved!,
+    hashes,
+    tail: yield* Replay.record(app, save!),
+    tally: yield* talliesOf(app),
+    time: { ...app.time },
+  };
 });
 
 describe("a saved game", () => {
@@ -290,28 +279,25 @@ describe("a saved game", () => {
         const { save, saved } = recorded;
         expect(saved.tick).toBe(saveAt);
         expect(saved.delta).toBe(saveAt === 0 ? 0 : 1 / 60);
-        yield* withApp(App.make(Played, { save, hashEvery: 1 }), (app) =>
-          Effect.gen(function* () {
-            // The world holds the game's time, so the save brings it back.
-            expect(app.time).toEqual(saved);
-            // The log starts again.
-            expect(app.actionLog).toEqual([]);
-          })
-        );
+        {
+          const app = yield* App.make(Played, { save, hashEvery: 1 });
+          // The world holds the game's time, so the save brings it back.
+          expect(app.time).toEqual(saved);
+          // The log starts again.
+          expect(app.actionLog).toEqual([]);
+        }
         // What the game logged after the save is replayed from the save, which
         // the recording holds, against the hash checks it took after every tick.
-        const resumed = yield* withApp(
-          Replay.verify(recorded.tail, Played, { hashEvery: 1 }),
-          (app, world) =>
-            Effect.gen(function* () {
-              return {
-                hash: world.hash(),
-                tally: yield* talliesOf(app),
-                time: { ...app.time },
-                log: [...app.actionLog],
-              };
-            })
-        );
+        const app = yield* Replay.verify(recorded.tail, Played, {
+          hashEvery: 1,
+        });
+        const world = yield* app.read(World);
+        const resumed = {
+          hash: world.hash(),
+          tally: yield* talliesOf(app),
+          time: { ...app.time },
+          log: [...app.actionLog],
+        };
         expect(resumed.hash).toBe(recorded.hashes.at(-1));
         expect(resumed.tally).toEqual(recorded.tally);
         expect(resumed.time.tick).toBe(90);
@@ -367,35 +353,31 @@ describe("a saved game", () => {
   it.effect(
     "holds the actions that were waiting, the simulation's own among them, and applies them in order",
     () =>
-      withApp(App.make(Played, { seed: 21, hashEvery: 0 }), (app, world) =>
-        Effect.gen(function* () {
-          for (let i = 0; i < 12; i++) {
-            yield* app.tick(1);
-          }
-          // Tick 12 divides by 3 and by 4: the bot has enqueued an Add and a
-          // Double. Then two more arrive from outside.
-          yield* app.enqueue(Add, { by: 100 });
-          yield* app.enqueueByName("sv/Double", {});
-          const save = unwrap(yield* Effect.exit(Save.make(app)));
-          expect(queuedIn(save)).toEqual([
-            { name: "sv/Add", payload: { by: 7 } },
-            { name: "sv/Double", payload: {} },
-            { name: "sv/Add", payload: { by: 100 } },
-            { name: "sv/Double", payload: {} },
-          ]);
+      Effect.gen(function* () {
+        const app = yield* App.make(Played, { seed: 21, hashEvery: 0 });
+        const world = yield* app.read(World);
+        for (let i = 0; i < 12; i++) {
           yield* app.tick(1);
-          const expected = world.hash();
-          const loaded = yield* withApp(
-            App.make(Played, { save, hashEvery: 1 }),
-            (other, itsWorld) =>
-              Effect.gen(function* () {
-                yield* other.tick(1);
-                return itsWorld.hash();
-              })
-          );
-          expect(loaded).toBe(expected);
-        })
-      )
+        }
+        // Tick 12 divides by 3 and by 4: the bot has enqueued an Add and a
+        // Double. Then two more arrive from outside.
+        yield* app.enqueue(Add, { by: 100 });
+        yield* app.enqueueByName("sv/Double", {});
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        expect(queuedIn(save)).toEqual([
+          { name: "sv/Add", payload: { by: 7 } },
+          { name: "sv/Double", payload: {} },
+          { name: "sv/Add", payload: { by: 100 } },
+          { name: "sv/Double", payload: {} },
+        ]);
+        yield* app.tick(1);
+        const expected = world.hash();
+        const other = yield* App.make(Played, { save, hashEvery: 1 });
+        const itsWorld = yield* other.read(World);
+        yield* other.tick(1);
+        const loaded = itsWorld.hash();
+        expect(loaded).toBe(expected);
+      })
   );
 
   it.effect(
@@ -416,21 +398,21 @@ describe("a saved game", () => {
           });
         });
         const Stamped = App.define({ systems: [Issue], handlers: [stamp] });
-        const save = yield* withApp(App.make(Stamped), (app) =>
-          Effect.gen(function* () {
-            yield* app.tick(1);
-            const taken = unwrap(yield* Effect.exit(Save.make(app)));
-            expect(queuedIn(taken)).toEqual([
-              {
-                name: "sv/Stamp",
-                payload: { at: "1970-01-02T00:00:00.000Z", big: "5" },
-              },
-            ]);
-            return taken;
-          })
-        );
+        const app = yield* App.make(Stamped);
+        yield* app.tick(1);
+        const taken = unwrap(yield* Effect.exit(Save.make(app)));
+        expect(queuedIn(taken)).toEqual([
+          {
+            name: "sv/Stamp",
+            payload: { at: "1970-01-02T00:00:00.000Z", big: "5" },
+          },
+        ]);
+        const save = taken;
         stamps.length = 0;
-        yield* withApp(App.make(Stamped, { save }), (app) => app.tick(1));
+        {
+          const app = yield* App.make(Stamped, { save });
+          yield* app.tick(1);
+        }
         expect(stamps).toEqual([[86_400_000, "bigint", 5n]]);
       })
   );
@@ -438,72 +420,64 @@ describe("a saved game", () => {
   it.effect(
     "holds the events that were waiting, and how far each system had read them",
     () =>
-      withApp(App.make(Played, { seed: 21, hashEvery: 0 }), (app, world) =>
-        Effect.gen(function* () {
-          for (let i = 0; i < 4; i++) {
-            yield* app.tick(1);
-          }
-          const save = unwrap(yield* Effect.exit(Save.make(app)));
-          // The event of tick 4 is waiting, in the world: Echo has read it,
-          // Listen has not.
-          expect(stored(save, Event.STORE)).toEqual([
-            {
-              name: "sv/Sounded",
-              waiting: [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
-              read: { Echo: 1 },
-            },
-          ]);
-          const heard = Effect.fnUntraced(function* (of: GameApp) {
-            return (yield* talliesOf(of)).map((tally) => tally?.heard);
-          });
-          expect(yield* heard(app)).toEqual([1 + 2 + 3]);
+      Effect.gen(function* () {
+        const app = yield* App.make(Played, { seed: 21, hashEvery: 0 });
+        const world = yield* app.read(World);
+        for (let i = 0; i < 4; i++) {
           yield* app.tick(1);
-          yield* app.tick(1);
-          const expected = yield* heard(app);
-          expect(expected).toEqual([1 + 2 + 3 + 4 + 5]);
-          // Loaded, Listen hears tick 4 once, on the next tick, and no more.
-          yield* withApp(
-            App.make(Played, { save, hashEvery: 1 }),
-            (other, itsWorld) =>
-              Effect.gen(function* () {
-                expect((yield* other.inspect()).stores[Event.STORE]).toEqual({
-                  "sv/Sounded": [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
-                });
-                yield* other.tick(1);
-                expect(yield* heard(other)).toEqual([1 + 2 + 3 + 4]);
-                yield* other.tick(1);
-                expect(yield* heard(other)).toEqual(expected);
-                expect(itsWorld.hash()).toBe(world.hash());
-              })
-          );
-        })
-      )
+        }
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        // The event of tick 4 is waiting, in the world: Echo has read it,
+        // Listen has not.
+        expect(stored(save, Event.STORE)).toEqual([
+          {
+            name: "sv/Sounded",
+            waiting: [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
+            read: { Echo: 1 },
+          },
+        ]);
+        const heard = Effect.fnUntraced(function* (of: GameApp) {
+          return (yield* talliesOf(of)).map((tally) => tally?.heard);
+        });
+        expect(yield* heard(app)).toEqual([1 + 2 + 3]);
+        yield* app.tick(1);
+        yield* app.tick(1);
+        const expected = yield* heard(app);
+        expect(expected).toEqual([1 + 2 + 3 + 4 + 5]);
+        // Loaded, Listen hears tick 4 once, on the next tick, and no more.
+        const other = yield* App.make(Played, { save, hashEvery: 1 });
+        const itsWorld = yield* other.read(World);
+        expect((yield* other.inspect()).stores[Event.STORE]).toEqual({
+          "sv/Sounded": [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
+        });
+        yield* other.tick(1);
+        expect(yield* heard(other)).toEqual([1 + 2 + 3 + 4]);
+        yield* other.tick(1);
+        expect(yield* heard(other)).toEqual(expected);
+        expect(itsWorld.hash()).toBe(world.hash());
+      })
   );
 
   it.effect("does not run setup again, and the game goes on", () =>
     Effect.gen(function* () {
       setups = 0;
-      const save = yield* withApp(App.make(Played, start), (app) =>
-        Effect.gen(function* () {
-          expect(setups).toBe(1);
+      const app = yield* App.make(Played, start);
+      expect(setups).toBe(1);
+      yield* app.tick(1);
+      const save = unwrap(yield* Effect.exit(Save.make(app)));
+      {
+        const app = yield* App.make(Played, { save, hashEvery: 1 });
+        expect(setups).toBe(1);
+        // One tally and whatever motes the game had: none spawned twice.
+        expect(yield* talliesOf(app)).toHaveLength(1);
+        // It goes on: on the fifth tick it fires a pulse.
+        for (let i = 0; i < 6; i++) {
           yield* app.tick(1);
-          return unwrap(yield* Effect.exit(Save.make(app)));
-        })
-      );
-      yield* withApp(App.make(Played, { save, hashEvery: 1 }), (app) =>
-        Effect.gen(function* () {
-          expect(setups).toBe(1);
-          // One tally and whatever motes the game had: none spawned twice.
-          expect(yield* talliesOf(app)).toHaveLength(1);
-          // It goes on: on the fifth tick it fires a pulse.
-          for (let i = 0; i < 6; i++) {
-            yield* app.tick(1);
-          }
-          expect((yield* talliesOf(app)).map((tally) => tally?.pulses)).toEqual(
-            [1]
-          );
-        })
-      );
+        }
+        expect((yield* talliesOf(app)).map((tally) => tally?.pulses)).toEqual([
+          1,
+        ]);
+      }
     })
   );
 
@@ -519,13 +493,10 @@ describe("a saved game", () => {
         ) {
           const recorded = yield* record(ticks, saveAt);
           ticksRun = 0;
-          yield* withApp(
-            Replay.verify(recorded.tail, Played, { hashEvery: 1 }),
-            (_, world) =>
-              Effect.gen(function* () {
-                expect(world.hash()).toBe(recorded.hashes.at(-1));
-              })
-          );
+          const world = yield* (yield* Replay.verify(recorded.tail, Played, {
+            hashEvery: 1,
+          })).read(World);
+          expect(world.hash()).toBe(recorded.hashes.at(-1));
           return ticksRun;
         });
         expect(yield* ticksToLoad(20, 10)).toBe(10);
@@ -546,15 +517,14 @@ describe("a saved game", () => {
       // that was written.
       const { tail } = recorded;
       assert(tail.save !== undefined);
-      yield* withApp(
-        Replay.verify({ ...tail, save: decoded }, Played, {
+      const world = yield* (yield* Replay.verify(
+        { ...tail, save: decoded },
+        Played,
+        {
           hashEvery: 1,
-        }),
-        (_, world) =>
-          Effect.gen(function* () {
-            expect(world.hash()).toBe(recorded.hashes.at(-1));
-          })
-      );
+        }
+      )).read(World);
+      expect(world.hash()).toBe(recorded.hashes.at(-1));
       // A view into a larger buffer reads as itself.
       const padded = new Uint8Array(bytes.length + 9);
       padded.set(bytes, 5);
@@ -581,17 +551,12 @@ describe("a game that cannot be saved as it stands", () => {
         const Issue = System.tick("Issue", function* () {
           (yield* Action.Actions).enqueue(Small, { n: 9 });
         });
-        yield* withApp(
-          App.make(App.define({ systems: [Issue], handlers: [small] })),
-          (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(1);
-              expect(
-                refusal(yield* Effect.exit(Save.make(app))).message
-              ).toMatch(
-                /^Can't save the actions queued for the next tick: the action "sv\/Small" has a payload its schema does not take/
-              );
-            })
+        const app = yield* App.make(
+          App.define({ systems: [Issue], handlers: [small] })
+        );
+        yield* app.tick(1);
+        expect(refusal(yield* Effect.exit(Save.make(app))).message).toMatch(
+          /^Can't save the actions queued for the next tick: the action "sv\/Small" has a payload its schema does not take/
         );
       })
   );
@@ -613,19 +578,14 @@ describe("a game that cannot be saved as it stands", () => {
           );
         }),
       });
-      yield* withApp(
-        App.make(App.define({ plugins: [Spill], handlers: [mend] })),
-        (app) =>
-          Effect.gen(function* () {
-            expect(
-              refusal(yield* Effect.exit(Save.make(app))).message
-            ).toContain('"sv/Blob.v"');
-            yield* app.dispatch(Mend, {});
-            expect(Exit.isSuccess(yield* Effect.exit(Save.make(app)))).toBe(
-              true
-            );
-          })
+      const app = yield* App.make(
+        App.define({ plugins: [Spill], handlers: [mend] })
       );
+      expect(refusal(yield* Effect.exit(Save.make(app))).message).toContain(
+        '"sv/Blob.v"'
+      );
+      yield* app.dispatch(Mend, {});
+      expect(Exit.isSuccess(yield* Effect.exit(Save.make(app)))).toBe(true);
     })
   );
 
@@ -637,12 +597,9 @@ describe("a game that cannot be saved as it stands", () => {
         const saved = yield* Effect.exit(Save.make(app!));
         thrown = Exit.isFailure(saved) ? Cause.squash(saved.cause) : undefined;
       });
-      yield* withApp(App.make(App.define({ systems: [Greedy] })), (made) =>
-        Effect.gen(function* () {
-          app = made;
-          yield* made.tick(1);
-        })
-      );
+      const made = yield* App.make(App.define({ systems: [Greedy] }));
+      app = made;
+      yield* made.tick(1);
       expect(String(thrown)).toMatch(/Save\.make\(\) was called during a tick/);
     })
   );
@@ -661,13 +618,8 @@ describe("a save that cannot be loaded", () => {
           commands.spawn(Before.of({ x: 1 }));
         }),
       });
-      const save = yield* withApp(
-        App.make(App.define({ plugins: [Then] })),
-        (app) =>
-          Effect.gen(function* () {
-            return unwrap(yield* Effect.exit(Save.make(app)));
-          })
-      );
+      const app = yield* App.make(App.define({ plugins: [Then] }));
+      const save = unwrap(yield* Effect.exit(Save.make(app)));
       Component.define("sv/Shifting", { x: Field.f64 });
       const error = refusal(yield* load(save, App.define({})));
       expect(error.problem).toBe("component changed");
@@ -852,49 +804,41 @@ describe("a save loaded in place", () => {
     () =>
       Effect.gen(function* () {
         for (const saveAt of [0, 7, 30]) {
-          yield* withApp(App.make(Played, start), (app, world) =>
-            Effect.gen(function* () {
-              yield* played(app, 0, saveAt);
-              // Some of what was asked for is waiting when it is saved.
-              yield* move(app, saveAt);
-              const save = unwrap(yield* Effect.exit(Save.make(app)));
-              const then = { hash: world.hash(), time: { ...app.time } };
-              yield* played(app, saveAt, 20);
-              expect(world.hash()).not.toBe(then.hash);
+          const app = yield* App.make(Played, start);
+          const world = yield* app.read(World);
+          yield* played(app, 0, saveAt);
+          // Some of what was asked for is waiting when it is saved.
+          yield* move(app, saveAt);
+          const save = unwrap(yield* Effect.exit(Save.make(app)));
+          const then = { hash: world.hash(), time: { ...app.time } };
+          yield* played(app, saveAt, 20);
+          expect(world.hash()).not.toBe(then.hash);
 
-              yield* Save.load(app, save);
-              expect(world.hash()).toBe(then.hash);
-              expect(app.time).toEqual(then.time);
-              // Its log starts again, as an app made from the save starts.
-              expect(app.actionLog).toEqual([]);
-              yield* withApp(
-                App.make(Played, { save, hashEvery: 1 }),
-                (fresh, freshWorld) =>
-                  Effect.gen(function* () {
-                    expect(freshWorld.hash()).toBe(then.hash);
-                    for (let tick = 100; tick < 140; tick++) {
-                      yield* move(app, tick);
-                      yield* move(fresh, tick);
-                      yield* app.tick(1 / 60);
-                      yield* fresh.tick(1 / 60);
-                      expect(world.hash()).toBe(freshWorld.hash());
-                    }
-                    expect(yield* talliesOf(app)).toEqual(
-                      yield* talliesOf(fresh)
-                    );
-                    expect(app.actionLog).toEqual(fresh.actionLog);
-                  })
-              );
-              // What it played since the load is recorded from the save, and
-              // replays to where it is.
-              const replayed = yield* Replay.verify(
-                yield* Replay.record(app),
-                Played,
-                { hashEvery: 1 }
-              );
-              expect((yield* replayed.read(World)).hash()).toBe(world.hash());
-            })
+          yield* Save.load(app, save);
+          expect(world.hash()).toBe(then.hash);
+          expect(app.time).toEqual(then.time);
+          // Its log starts again, as an app made from the save starts.
+          expect(app.actionLog).toEqual([]);
+          const fresh = yield* App.make(Played, { save, hashEvery: 1 });
+          const freshWorld = yield* fresh.read(World);
+          expect(freshWorld.hash()).toBe(then.hash);
+          for (let tick = 100; tick < 140; tick++) {
+            yield* move(app, tick);
+            yield* move(fresh, tick);
+            yield* app.tick(1 / 60);
+            yield* fresh.tick(1 / 60);
+            expect(world.hash()).toBe(freshWorld.hash());
+          }
+          expect(yield* talliesOf(app)).toEqual(yield* talliesOf(fresh));
+          expect(app.actionLog).toEqual(fresh.actionLog);
+          // What it played since the load is recorded from the save, and
+          // replays to where it is.
+          const replayed = yield* Replay.verify(
+            yield* Replay.record(app),
+            Played,
+            { hashEvery: 1 }
           );
+          expect((yield* replayed.read(World)).hash()).toBe(world.hash());
         }
       })
   );
@@ -915,29 +859,24 @@ describe("a save loaded in place", () => {
           ],
         });
         // Saved with the move to "playing" asked for, and not made yet.
-        const save = yield* withApp(App.make(Phased), (app) =>
-          Effect.gen(function* () {
-            yield* app.dispatch(Begin, {});
-            return unwrap(yield* Effect.exit(Save.make(app)));
-          })
-        );
-        yield* withApp(App.make(Phased), (app, world) =>
-          Effect.gen(function* () {
-            yield* app.tick(1 / 60);
-            yield* Save.load(app, save);
-            const fresh = yield* App.make(Phased, { save });
-            const freshWorld = yield* fresh.read(World);
-            yield* app.tick(1 / 60);
-            yield* fresh.tick(1 / 60);
-            expect((yield* app.read(State.Reader(Phase))).value).toBe(
-              "playing"
-            );
-            expect((yield* fresh.read(State.Reader(Phase))).value).toBe(
-              "playing"
-            );
-            expect(world.hash()).toBe(freshWorld.hash());
-          })
-        );
+        const app = yield* App.make(Phased);
+        yield* app.dispatch(Begin, {});
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        {
+          const app = yield* App.make(Phased);
+          const world = yield* app.read(World);
+          yield* app.tick(1 / 60);
+          yield* Save.load(app, save);
+          const fresh = yield* App.make(Phased, { save });
+          const freshWorld = yield* fresh.read(World);
+          yield* app.tick(1 / 60);
+          yield* fresh.tick(1 / 60);
+          expect((yield* app.read(State.Reader(Phase))).value).toBe("playing");
+          expect((yield* fresh.read(State.Reader(Phase))).value).toBe(
+            "playing"
+          );
+          expect(world.hash()).toBe(freshWorld.hash());
+        }
       })
   );
 
@@ -964,23 +903,20 @@ describe("a save loaded in place", () => {
             }),
           ],
         });
-        yield* withApp(App.make(Rings), (app) =>
-          Effect.gen(function* () {
-            yield* app.enqueue(Ring, { n: 1 });
-            yield* app.tick(1 / 60);
-            yield* app.frame();
-            const save = unwrap(yield* Effect.exit(Save.make(app)));
-            // Rung, and not heard yet when the save is loaded.
-            yield* app.enqueue(Ring, { n: 2 });
-            yield* app.tick(1 / 60);
-            yield* Save.load(app, save);
-            yield* app.frame();
-            yield* app.enqueue(Ring, { n: 3 });
-            yield* app.tick(1 / 60);
-            yield* app.frame();
-            expect(heard).toEqual([1, 3]);
-          })
-        );
+        const app = yield* App.make(Rings);
+        yield* app.enqueue(Ring, { n: 1 });
+        yield* app.tick(1 / 60);
+        yield* app.frame();
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        // Rung, and not heard yet when the save is loaded.
+        yield* app.enqueue(Ring, { n: 2 });
+        yield* app.tick(1 / 60);
+        yield* Save.load(app, save);
+        yield* app.frame();
+        yield* app.enqueue(Ring, { n: 3 });
+        yield* app.tick(1 / 60);
+        yield* app.frame();
+        expect(heard).toEqual([1, 3]);
       })
   );
 
@@ -1004,39 +940,34 @@ describe("a save loaded in place", () => {
         ];
         const twin = yield* App.make(Played, start);
         const twinWorld = yield* twin.read(World);
-        yield* withApp(App.make(Played, start), (app, world) =>
-          Effect.gen(function* () {
-            yield* played(app, 0, 20);
-            yield* played(twin, 0, 20);
-            const before = {
-              hash: world.hash(),
-              time: { ...app.time },
-              log: structuredClone(app.actionLog),
-            };
-            const problems = [];
-            for (const one of refused) {
-              const error = refusal(yield* Effect.exit(Save.load(app, one)));
-              expect(error).toBeInstanceOf(Save.LoadRefused);
-              problems.push(error.problem);
-            }
-            expect(["truncated", "corrupt"]).toContain(problems[0]);
-            expect(problems.slice(1)).toEqual([
-              "store changed",
-              "newer version",
-            ]);
-            expect({
-              hash: world.hash(),
-              time: { ...app.time },
-              log: app.actionLog,
-            }).toEqual(before);
-            // And it plays on as the game that never tried does.
-            for (let tick = 20; tick < 40; tick++) {
-              yield* played(app, tick, 1);
-              yield* played(twin, tick, 1);
-              expect(world.hash()).toBe(twinWorld.hash());
-            }
-          })
-        );
+        const app = yield* App.make(Played, start);
+        const world = yield* app.read(World);
+        yield* played(app, 0, 20);
+        yield* played(twin, 0, 20);
+        const before = {
+          hash: world.hash(),
+          time: { ...app.time },
+          log: structuredClone(app.actionLog),
+        };
+        const problems = [];
+        for (const one of refused) {
+          const error = refusal(yield* Effect.exit(Save.load(app, one)));
+          expect(error).toBeInstanceOf(Save.LoadRefused);
+          problems.push(error.problem);
+        }
+        expect(["truncated", "corrupt"]).toContain(problems[0]);
+        expect(problems.slice(1)).toEqual(["store changed", "newer version"]);
+        expect({
+          hash: world.hash(),
+          time: { ...app.time },
+          log: app.actionLog,
+        }).toEqual(before);
+        // And it plays on as the game that never tried does.
+        for (let tick = 20; tick < 40; tick++) {
+          yield* played(app, tick, 1);
+          yield* played(twin, tick, 1);
+          expect(world.hash()).toBe(twinWorld.hash());
+        }
       })
   );
 
@@ -1053,12 +984,9 @@ describe("a save loaded in place", () => {
             ? Cause.squash(loaded.cause)
             : undefined;
         });
-        yield* withApp(App.make(App.define({ systems: [Greedy] })), (made) =>
-          Effect.gen(function* () {
-            app = made;
-            yield* made.tick(1);
-          })
-        );
+        const made = yield* App.make(App.define({ systems: [Greedy] }));
+        app = made;
+        yield* made.tick(1);
         expect(String(inTick)).toMatch(/load\(\) was called during a tick/);
 
         const steered = yield* Build.build(Played, start);
@@ -1067,21 +995,20 @@ describe("a save loaded in place", () => {
           /load\(\) was called on an app that a session has taken over/
         );
 
-        yield* withApp(App.make(Played, start), (made) =>
-          Effect.gen(function* () {
-            const before = unwrap(yield* Effect.exit(Timeline.capture(made)));
-            yield* made.tick(1 / 60);
-            yield* Save.load(made, save);
-            expect(yield* thrown(Timeline.rewind(made, before))).toThrow(
-              "Timeline.rewind() was given a moment captured before the app loaded a save, of the game the load replaced. To go back there, save that game and load the save."
-            );
-            const since = unwrap(yield* Effect.exit(Timeline.capture(made)));
-            const loaded = yield* talliesOf(made);
-            yield* played(made, 0, 3);
-            yield* Timeline.rewind(made, since);
-            expect(yield* talliesOf(made)).toEqual(loaded);
-          })
-        );
+        {
+          const made = yield* App.make(Played, start);
+          const before = unwrap(yield* Effect.exit(Timeline.capture(made)));
+          yield* made.tick(1 / 60);
+          yield* Save.load(made, save);
+          expect(yield* thrown(Timeline.rewind(made, before))).toThrow(
+            "Timeline.rewind() was given a moment captured before the app loaded a save, of the game the load replaced. To go back there, save that game and load the save."
+          );
+          const since = unwrap(yield* Effect.exit(Timeline.capture(made)));
+          const loaded = yield* talliesOf(made);
+          yield* played(made, 0, 3);
+          yield* Timeline.rewind(made, since);
+          expect(yield* talliesOf(made)).toEqual(loaded);
+        }
       })
   );
 });
@@ -1417,8 +1344,10 @@ describe("a save the rules ask for", () => {
     it.effect(
       `is recorded from, read from its slot, once the turn after it is undone, with ${first} asked first`,
       () =>
-        withApp(App.make(Levels), (app, world) =>
-          Effect.gen(function* () {
+        Effect.gen(function* () {
+          const app = yield* App.make(Levels);
+          const world = yield* app.read(World);
+          yield* Effect.gen(function* () {
             const keep = Timeline.keep(app);
             const autosave = Save.autosave(app);
             yield* first === "Timeline.keep"
@@ -1441,8 +1370,8 @@ describe("a save the rules ask for", () => {
               Levels
             );
             expect((yield* replayed.read(World)).hash()).toBe(world.hash());
-          }).pipe(Effect.provide(Save.layer(Save.makeMemory())), Effect.scoped)
-        )
+          }).pipe(Effect.provide(Save.layer(Save.makeMemory())), Effect.scoped);
+        })
     );
   }
   it.effect(

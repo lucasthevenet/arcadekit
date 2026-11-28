@@ -50,16 +50,9 @@ import {
   untaken,
   untilStopped,
   whisper,
-  withApp,
   withPeers,
 } from "./peers.ts";
 import type { Peer } from "./peers.ts";
-
-/** Runs `use` with what `make` makes. */
-const withMade = <T, A, E = never, E2 = never>(
-  make: Effect.Effect<T, E>,
-  use: (made: T) => Effect.Effect<A, E2>
-) => Effect.flatMap(make, use);
 
 /** When a coin is minted, a Date that goes over the network as text. */
 const MINTED = new Date("2026-11-17T00:00:00.000Z");
@@ -135,13 +128,10 @@ describe("a lockstep session", () => {
         const [ada] = peers as [Peer];
         const recording = yield* Replay.record(ada.app);
         expect(recording.end).toBe(ticks);
-        yield* withApp(
-          Replay.verify(recording, CoinGame, { hashEvery: 1 }),
-          (_, alone) =>
-            Effect.gen(function* () {
-              expect(alone.hash()).toBe(ada.world.hash());
-            })
-        );
+        const alone = yield* (yield* Replay.verify(recording, CoinGame, {
+          hashEvery: 1,
+        })).read(World);
+        expect(alone.hash()).toBe(ada.world.hash());
       })
     )
   );
@@ -690,24 +680,18 @@ describe("a lockstep session", () => {
         delay: 0,
         ahead: 0,
       };
-      yield* withMade(Session.make(Fused, alone), (session) =>
-        Effect.gen(function* () {
-          expect(yield* Effect.exit(session.tick())).toEqual(
-            Exit.succeed(true)
-          );
-          expect(yield* Effect.exit(session.tick())).toEqual(
-            Exit.fail(new Blown({ at: 2 }))
-          );
-          expect(yield* session.tick()).toBe(true);
-          expect(session.app.time.tick).toBe(3);
-        })
+      const session = yield* Session.make(Fused, alone);
+      expect(yield* Effect.exit(session.tick())).toEqual(Exit.succeed(true));
+      expect(yield* Effect.exit(session.tick())).toEqual(
+        Exit.fail(new Blown({ at: 2 }))
       );
-      yield* withMade(Session.make(Fused, alone), (session) =>
-        Effect.gen(function* () {
-          yield* session.tick();
-          expect(yield* thrown(session.tick())).toThrow(Blown);
-        })
-      );
+      expect(yield* session.tick()).toBe(true);
+      expect(session.app.time.tick).toBe(3);
+      {
+        const session = yield* Session.make(Fused, alone);
+        yield* session.tick();
+        expect(yield* thrown(session.tick())).toThrow(Blown);
+      }
     })
   );
 
@@ -720,29 +704,22 @@ describe("a lockstep session", () => {
           return yield* new Jammed();
         }
       });
-      yield* withMade(
-        Session.make(App.define({ systems: [Keys] }), {
-          me: "ada",
-          others: [],
-          hz: HZ,
-          delay: 0,
-          ahead: 0,
-        }),
-        (session) =>
-          Effect.gen(function* () {
-            expect(yield* Effect.exit(session.tick())).toEqual(
-              Exit.fail(new Jammed())
-            );
-            expect(session.app.time.tick).toBe(0);
-            // It said nothing for a tick it did not get to.
-            expect(session.outgoing()).toEqual([]);
-            jam = false;
-            expect(yield* Effect.exit(session.tick())).toEqual(
-              Exit.succeed(true)
-            );
-            expect(session.app.time.tick).toBe(1);
-          })
+      const session = yield* Session.make(App.define({ systems: [Keys] }), {
+        me: "ada",
+        others: [],
+        hz: HZ,
+        delay: 0,
+        ahead: 0,
+      });
+      expect(yield* Effect.exit(session.tick())).toEqual(
+        Exit.fail(new Jammed())
       );
+      expect(session.app.time.tick).toBe(0);
+      // It said nothing for a tick it did not get to.
+      expect(session.outgoing()).toEqual([]);
+      jam = false;
+      expect(yield* Effect.exit(session.tick())).toEqual(Exit.succeed(true));
+      expect(session.app.time.tick).toBe(1);
     })
   );
 
@@ -878,14 +855,9 @@ describe("a lockstep session", () => {
         })
       );
       // Nor is an app taken over twice.
-      yield* withMade(
-        Build.build(CoinGame, { seed: 5, hashEvery: 1 }),
-        ({ take }) =>
-          Effect.gen(function* () {
-            take(() => {});
-            expect(() => take(() => {})).toThrow(/taken over already/u);
-          })
-      );
+      const { take } = yield* Build.build(CoinGame, { seed: 5, hashEvery: 1 });
+      take(() => {});
+      expect(() => take(() => {})).toThrow(/taken over already/u);
     })
   );
 
@@ -918,25 +890,25 @@ describe("a lockstep session", () => {
   it.effect(
     "tells whoever stepped a tick of its systems, and nobody of the next",
     () =>
-      withMade(
-        Build.build(CoinGame, { seed: 5, hashEvery: 1 }),
-        ({ app, take }) =>
-          Effect.gen(function* () {
-            const reins = take(() => {});
-            const told: (string | undefined)[] = [];
-            expect(
-              yield* Effect.exit(
-                reins.tick(DELTA, (system) => {
-                  told.push(system);
-                })
-              )
-            ).toEqual(Exit.void);
-            // Before the first system, then after each.
-            expect(told).toEqual([undefined, ...app.systemOrder]);
-            expect(yield* Effect.exit(reins.tick(DELTA))).toEqual(Exit.void);
-            expect(told).toHaveLength(1 + app.systemOrder.length);
-          })
-      )
+      Effect.gen(function* () {
+        const { app, take } = yield* Build.build(CoinGame, {
+          seed: 5,
+          hashEvery: 1,
+        });
+        const reins = take(() => {});
+        const told: (string | undefined)[] = [];
+        expect(
+          yield* Effect.exit(
+            reins.tick(DELTA, (system) => {
+              told.push(system);
+            })
+          )
+        ).toEqual(Exit.void);
+        // Before the first system, then after each.
+        expect(told).toEqual([undefined, ...app.systemOrder]);
+        expect(yield* Effect.exit(reins.tick(DELTA))).toEqual(Exit.void);
+        expect(told).toHaveLength(1 + app.systemOrder.length);
+      })
   );
 
   it.effect("refuses options that could not be a game", () =>
@@ -944,18 +916,15 @@ describe("a lockstep session", () => {
       const attempt = Effect.fnUntraced(function* (
         options: Partial<Session.Options>
       ) {
-        return yield* withMade(
-          Session.make(CoinGame, {
-            seed: 5,
-            hashEvery: 1,
-            me: "ada",
-            others: ["grace"],
-            hz: HZ,
-            ...options,
-            ahead: 0,
-          }),
-          (session) => Effect.sync(() => session)
-        );
+        return yield* Session.make(CoinGame, {
+          seed: 5,
+          hashEvery: 1,
+          me: "ada",
+          others: ["grace"],
+          hz: HZ,
+          ...options,
+          ahead: 0,
+        });
       });
       // Names the compiler knows only as text, which it cannot refuse.
       expect(yield* thrown(attempt({ others: ["grace", "ada"] }))).toThrow(
@@ -1185,24 +1154,19 @@ describe("peers that have come apart", () => {
           })
         );
         // Nobody answers a peer that plays alone.
-        yield* withMade(
-          Session.make(CoinGame, {
-            seed: 5,
-            hashEvery: 1,
-            me: "ada",
-            others: [],
-            hz: HZ,
-            ahead: 0,
-          }),
-          (session) =>
-            Effect.gen(function* () {
-              for (let i = 0; i < 700; i++) {
-                yield* session.tick();
-              }
-              expect(session.app.time.tick).toBe(700);
-              expect(session.stats.unanswered).toBe(601);
-            })
-        );
+        const session = yield* Session.make(CoinGame, {
+          seed: 5,
+          hashEvery: 1,
+          me: "ada",
+          others: [],
+          hz: HZ,
+          ahead: 0,
+        });
+        for (let i = 0; i < 700; i++) {
+          yield* session.tick();
+        }
+        expect(session.app.time.tick).toBe(700);
+        expect(session.stats.unanswered).toBe(601);
       })
   );
 
@@ -1528,16 +1492,13 @@ describe("peers that were not made alike", () => {
     "stop, where they would have waited for each other for ever, when they begin at other ticks",
     () =>
       Effect.gen(function* () {
-        const saved = yield* withApp(game(), (going) =>
-          Effect.gen(function* () {
-            for (let i = 0; i < 9; i++) {
-              yield* going.tick(DELTA);
-            }
-            const save = yield* Effect.exit(Save.make(going));
-            assert(Exit.isSuccess(save));
-            return save.value;
-          })
-        );
+        const going = yield* game();
+        for (let i = 0; i < 9; i++) {
+          yield* going.tick(DELTA);
+        }
+        const save = yield* Effect.exit(Save.make(going));
+        assert(Exit.isSuccess(save));
+        const saved = save.value;
         for (const ahead of [0, 8]) {
           const { stopped, ticks, confirmed } = yield* madeApart([
             [

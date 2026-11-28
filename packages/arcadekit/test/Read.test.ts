@@ -185,16 +185,14 @@ describe("the world a system is handed", () => {
             commands.spawn(Aim.of({ at: rock }));
           }),
         });
-        {
-          const app = yield* App.make(App.define({ plugins: [Setup] }));
-          yield* app.tick(1 / 60);
-          const world = yield* app.read(World);
-          const [rock] = (yield* app.read(Query.View(Placed))).entities();
-          const [aim] = (yield* app.read(Query.View(Aimed))).entities();
-          const ref = world.get(aim!, Aim)!.at;
-          expect(seen).toEqual([rock]);
-          expect(world.live(ref)).toBe(rock);
-        }
+        const app = yield* App.make(App.define({ plugins: [Setup] }));
+        yield* app.tick(1 / 60);
+        const world = yield* app.read(World);
+        const [rock] = (yield* app.read(Query.View(Placed))).entities();
+        const [aim] = (yield* app.read(Query.View(Aimed))).entities();
+        const ref = world.get(aim!, Aim)!.at;
+        expect(seen).toEqual([rock]);
+        expect(world.live(ref)).toBe(rock);
       })
   );
 

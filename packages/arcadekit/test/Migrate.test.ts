@@ -32,14 +32,6 @@ import {
 import type { Entity } from "../src/index.ts";
 import { placedIn } from "./placed.ts";
 
-/** Runs `use` with an app and its world, as `app.read(World)` gives it. */
-const withApp = <T extends Pick<App.Any, "read">, E, A, E2 = never>(
-  make: Effect.Effect<T, E>,
-  use: (app: T, world: Effect.Success<typeof World>) => Effect.Effect<A, E2>
-) =>
-  Effect.flatMap(make, (app) =>
-    Effect.flatMap(app.read(World), (world) => use(app, world))
-  );
 const unwrap = <A, E>(exit: Exit.Exit<A, E>): A => {
   if (Exit.isFailure(exit)) {
     throw Cause.squash(exit.cause);
@@ -101,16 +93,12 @@ const savedByVersion0 = Effect.fnUntraced(function* () {
       }
     }),
   });
-  return yield* withApp(
-    App.make(App.define({ plugins: [Game0, Units0] })),
-    (app, world) =>
-      Effect.gen(function* () {
-        yield* app.tick(1);
-        yield* app.enqueue(Heal0, { amount: 3 });
-        const entities = spawned.map((id) => placedIn(world, id));
-        return { save: unwrap(yield* Effect.exit(Save.make(app))), entities };
-      })
-  );
+  const app = yield* App.make(App.define({ plugins: [Game0, Units0] }));
+  const world = yield* app.read(World);
+  yield* app.tick(1);
+  yield* app.enqueue(Heal0, { amount: 3 });
+  const entities = spawned.map((id) => placedIn(world, id));
+  return { save: unwrap(yield* Effect.exit(Save.make(app))), entities };
 });
 
 // --- version 2 of the same game -----------------------------------------------------
@@ -366,13 +354,10 @@ describe("a save from another version of the game", () => {
   it.effect("records the version of the game that wrote it", () =>
     Effect.gen(function* () {
       expect((yield* savedByVersion0()).save.version).toBe(0);
-      yield* withApp(App.make(App.define({ version: 7 })), (app) =>
-        Effect.gen(function* () {
-          const save = unwrap(yield* Effect.exit(Save.make(app)));
-          expect(save.version).toBe(7);
-          expect(unwrap(Save.decode(Save.encode(save))).version).toBe(7);
-        })
-      );
+      const app = yield* App.make(App.define({ version: 7 }));
+      const save = unwrap(yield* Effect.exit(Save.make(app)));
+      expect(save.version).toBe(7);
+      expect(unwrap(Save.decode(Save.encode(save))).version).toBe(7);
       // Refused where the game is defined, before any app is made of it.
       for (const bad of [-1, 1.5, Number.NaN]) {
         expect(() => App.define({ version: bad })).toThrow(
@@ -387,109 +372,97 @@ describe("a save from another version of the game", () => {
     () =>
       Effect.gen(function* () {
         const { entities, save } = yield* savedByVersion0();
-        yield* withApp(App.make(Version2, { save }), (app, world) =>
-          Effect.gen(function* () {
-            expect(world.entityCount).toBe(8);
-            for (const entity of entities) {
-              const n = world.get(entity, Name2)!.value.slice("unit ".length);
-              // Hp became Health: points a quarter of what they were, as a float,
-              // behind an armor of 5 that every unit was given.
-              expect(world.get(entity, Health2)).toEqual({
-                armor: 5,
-                points: (10 * Number(n)) / 4,
-              });
-              // Pos kept x under its new name and lost y.
-              expect(world.get(entity, Pos2)).toEqual({ px: Number(n) });
-            }
-            // The sparse component kept its members, with power a hundredfold.
-            const buffed = entities.filter((entity) =>
-              world.has(entity, Buff2)
-            );
-            expect(buffed.map((entity) => world.get(entity, Buff2))).toEqual([
-              { power: 0, note: "buff 0", fresh: undefined },
-              { power: 300, note: "buff 3", fresh: undefined },
-              { power: 600, note: "buff 6", fresh: undefined },
-            ]);
-            const known = readSnapshot(
-              unwrap(yield* Effect.exit(Save.make(app))).world
-            ).components.map(({ name }) => name);
-            expect(known).toContain("mg/Health");
-            expect(known).not.toContain("mg/Old");
-            expect(known).not.toContain("mg/Hp");
+        const app = yield* App.make(Version2, { save });
+        const world = yield* app.read(World);
+        expect(world.entityCount).toBe(8);
+        for (const entity of entities) {
+          const n = world.get(entity, Name2)!.value.slice("unit ".length);
+          // Hp became Health: points a quarter of what they were, as a float,
+          // behind an armor of 5 that every unit was given.
+          expect(world.get(entity, Health2)).toEqual({
+            armor: 5,
+            points: (10 * Number(n)) / 4,
+          });
+          // Pos kept x under its new name and lost y.
+          expect(world.get(entity, Pos2)).toEqual({ px: Number(n) });
+        }
+        // The sparse component kept its members, with power a hundredfold.
+        const buffed = entities.filter((entity) => world.has(entity, Buff2));
+        expect(buffed.map((entity) => world.get(entity, Buff2))).toEqual([
+          { power: 0, note: "buff 0", fresh: undefined },
+          { power: 300, note: "buff 3", fresh: undefined },
+          { power: 600, note: "buff 6", fresh: undefined },
+        ]);
+        const known = readSnapshot(
+          unwrap(yield* Effect.exit(Save.make(app))).world
+        ).components.map(({ name }) => name);
+        expect(known).toContain("mg/Health");
+        expect(known).not.toContain("mg/Old");
+        expect(known).not.toContain("mg/Hp");
 
-            // The ids are the ones the old game handed out, and dead ones stay dead.
-            expect(
-              (yield* app.read(Query.View(Query.all(Health2))))
-                .entities()
-                .toSorted((a, b) => idOf(a) - idOf(b))
-            ).toEqual(entities.toSorted((a, b) => idOf(a) - idOf(b)));
+        // The ids are the ones the old game handed out, and dead ones stay dead.
+        expect(
+          (yield* app.read(Query.View(Query.all(Health2))))
+            .entities()
+            .toSorted((a, b) => idOf(a) - idOf(b))
+        ).toEqual(entities.toSorted((a, b) => idOf(a) - idOf(b)));
 
-            // The action that was waiting is applied under its new name.
-            const before = world.get(entities[1]!, Health2)!.points;
-            yield* app.tick(1);
-            expect(world.get(entities[1]!, Health2)!.points).toBe(before + 3);
-            expect(app.time.tick).toBe(2);
+        // The action that was waiting is applied under its new name.
+        const before = world.get(entities[1]!, Health2)!.points;
+        yield* app.tick(1);
+        expect(world.get(entities[1]!, Health2)!.points).toBe(before + 3);
+        expect(app.time.tick).toBe(2);
 
-            // What it saves now is a save of version 2, which loads as it is.
-            const again = unwrap(yield* Effect.exit(Save.make(app)));
-            expect(again.version).toBe(2);
-            yield* withApp(App.make(Version2, { save: again }), (_, reloaded) =>
-              Effect.gen(function* () {
-                expect(reloaded.hash()).toBe(world.hash());
-              })
-            );
+        // What it saves now is a save of version 2, which loads as it is.
+        const again = unwrap(yield* Effect.exit(Save.make(app)));
+        expect(again.version).toBe(2);
+        const reloaded = yield* (yield* App.make(Version2, {
+          save: again,
+        })).read(World);
+        expect(reloaded.hash()).toBe(world.hash());
 
-            // The next entity gets the id the old game would have given.
-            const next = yield* Effect.exit(app.dispatch(Recruit2, {}));
-            assert(Exit.isSuccess(next));
-            expect(entityIndex(next.value)).toBe(4);
-            expect(entityGeneration(next.value)).toBe(1);
-          })
-        );
+        // The next entity gets the id the old game would have given.
+        const next = yield* Effect.exit(app.dispatch(Recruit2, {}));
+        assert(Exit.isSuccess(next));
+        expect(entityIndex(next.value)).toBe(4);
+        expect(entityGeneration(next.value)).toBe(1);
       })
   );
 
   it.effect("joins two tables that a removed component had kept apart", () =>
     Effect.gen(function* () {
       const { entities, save } = yield* savedByVersion0();
-      yield* withApp(App.make(Version2, { save }), (app, world) =>
-        Effect.gen(function* () {
-          // One table now: the units that never had the tag, then those that did.
-          const named = yield* app.read(Query.View(Query.all(Name2)));
-          const order = named.entities();
-          const names = order.map((entity) => world.get(entity, Name2)?.value);
-          expect(names).toEqual([
-            "unit 1",
-            "unit 3",
-            "unit 5",
-            "unit 7",
-            "unit 0",
-            "unit 2",
-            "unit 8",
-            "unit 6",
-          ]);
-          expect(order.toSorted((a, b) => idOf(a) - idOf(b))).toEqual(
-            entities.toSorted((a, b) => idOf(a) - idOf(b))
-          );
-          let chunks = 0;
-          named.eachChunk(() => {
-            chunks++;
-          });
-          expect(chunks).toBe(1);
-        })
+      const app = yield* App.make(Version2, { save });
+      const world = yield* app.read(World);
+      // One table now: the units that never had the tag, then those that did.
+      const named = yield* app.read(Query.View(Query.all(Name2)));
+      const order = named.entities();
+      const names = order.map((entity) => world.get(entity, Name2)?.value);
+      expect(names).toEqual([
+        "unit 1",
+        "unit 3",
+        "unit 5",
+        "unit 7",
+        "unit 0",
+        "unit 2",
+        "unit 8",
+        "unit 6",
+      ]);
+      expect(order.toSorted((a, b) => idOf(a) - idOf(b))).toEqual(
+        entities.toSorted((a, b) => idOf(a) - idOf(b))
       );
+      let chunks = 0;
+      named.eachChunk(() => {
+        chunks++;
+      });
+      expect(chunks).toBe(1);
     })
   );
 
   it.effect("is refused when a later version of the game wrote it", () =>
     Effect.gen(function* () {
-      const save = yield* withApp(
-        App.make(App.define({ plugins: [Game2], version: 3 })),
-        (app) =>
-          Effect.gen(function* () {
-            return unwrap(yield* Effect.exit(Save.make(app)));
-          })
-      );
+      const app = yield* App.make(App.define({ plugins: [Game2], version: 3 }));
+      const save = unwrap(yield* Effect.exit(Save.make(app)));
       const error = refusal(yield* Effect.exit(App.make(Version2, { save })));
       expect(error).toBeInstanceOf(Save.LoadRefused);
       expect(error.problem).toBe("newer version");
@@ -911,13 +884,10 @@ describe("a save's events, actions and states", () => {
       Effect.gen(function* () {
         // A tick of version 0: the event is waiting, the move is queued, and
         // the sparks are scoped to the state's "play".
-        const save = yield* withApp(App.make(Version0Moves), (app) =>
-          Effect.gen(function* () {
-            yield* app.tick(1);
-            yield* app.enqueue(Move0, { dx: 3 });
-            return unwrap(yield* Effect.exit(Save.make(app)));
-          })
-        );
+        const app = yield* App.make(Version0Moves);
+        yield* app.tick(1);
+        yield* app.enqueue(Move0, { dx: 3 });
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
         const heard: number[] = [];
         const stepped: { dx: number; run: boolean }[] = [];
         const game = (migrations: readonly Migrate.Migration[]) =>
@@ -958,37 +928,32 @@ describe("a save's events, actions and states", () => {
             one.renameStateValue(Phase1, "play", "playing");
           }),
         ]);
-        yield* withApp(App.make(Carried, { save }), (app, world) =>
-          Effect.gen(function* () {
-            expect((yield* app.read(State.Reader(Phase1))).value).toBe(
-              "playing"
-            );
-            expect(
-              (yield* app.read(Query.View(Sparks))).entities().length
-            ).toBe(2);
-            yield* app.tick(1);
-            // The event that was waiting is heard under its new name, and the
-            // move applied with the payload it has now.
-            expect(heard).toEqual([2]);
-            expect(stepped).toEqual([{ dx: 3, run: false }]);
-            // The sparks are still the state's: leaving it takes them.
-            yield* app.dispatch(End1, {});
-            yield* app.tick(1);
-            expect((yield* app.read(State.Reader(Phase1))).value).toBe("over");
-            expect(world.entityCount).toBe(0);
-          })
-        );
+        {
+          const app = yield* App.make(Carried, { save });
+          const world = yield* app.read(World);
+          expect((yield* app.read(State.Reader(Phase1))).value).toBe("playing");
+          expect((yield* app.read(Query.View(Sparks))).entities().length).toBe(
+            2
+          );
+          yield* app.tick(1);
+          // The event that was waiting is heard under its new name, and the
+          // move applied with the payload it has now.
+          expect(heard).toEqual([2]);
+          expect(stepped).toEqual([{ dx: 3, run: false }]);
+          // The sparks are still the state's: leaving it takes them.
+          yield* app.dispatch(End1, {});
+          yield* app.tick(1);
+          expect((yield* app.read(State.Reader(Phase1))).value).toBe("over");
+          expect(world.entityCount).toBe(0);
+        }
       })
   );
 
   it.effect("are renamed with a state, its scoped tags among them", () =>
     Effect.gen(function* () {
-      const save = yield* withApp(App.make(Version0Moves), (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(1);
-          return unwrap(yield* Effect.exit(Save.make(app)));
-        })
-      );
+      const app = yield* App.make(Version0Moves);
+      yield* app.tick(1);
+      const save = unwrap(yield* Effect.exit(Save.make(app)));
       const Stage = State.define("mv/Stage", ["menu", "play", "over"]);
       const moved = yield* Migrate.migrate(save, 1, [
         Migrate.step(0, (one) => {

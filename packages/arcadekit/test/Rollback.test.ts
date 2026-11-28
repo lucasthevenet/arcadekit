@@ -36,16 +36,9 @@ import {
   round,
   setGlitch,
   untilStopped,
-  withApp,
   withPeers,
 } from "./peers.ts";
 import type { Network, Peer } from "./peers.ts";
-
-/** Runs `use` with what `make` makes: a session. */
-const withMade = <T, A, E2 = never>(
-  make: Effect.Effect<T, never>,
-  use: (made: T) => Effect.Effect<A, E2>
-) => Effect.flatMap(make, use);
 
 /**
  * Lets a game come to rest: rounds in which nobody issues anything, long
@@ -177,16 +170,13 @@ describe("a rollback session", () => {
               // on those ticks and never goes back: the replay holds every
               // tick's hash against the log's, and ends on the same one.
               const played = yield* Replay.record(ada.app);
-              yield* withApp(
-                Replay.verify(played, CoinGame, { hashEvery: 1 }),
-                (_, alone) =>
-                  Effect.gen(function* () {
-                    expect(alone.hash(), where).toBe(ada.world.hash());
-                    expect({ ...alone.singleton(Purse) }, where).toEqual({
-                      ...purse,
-                    });
-                  })
-              );
+              const alone = yield* (yield* Replay.verify(played, CoinGame, {
+                hashEvery: 1,
+              })).read(World);
+              expect(alone.hash(), where).toBe(ada.world.hash());
+              expect({ ...alone.singleton(Purse) }, where).toEqual({
+                ...purse,
+              });
             })
           );
         }
@@ -240,15 +230,16 @@ describe("a rollback session", () => {
           yield* play(20);
           yield* settle([ada!, grace!], net, 3);
           expect(ada!.session.stats.rewinds).toBeGreaterThan(after);
-          yield* withApp(
-            Replay.verify(yield* Replay.record(ada!.app, final), CoinGame, {
+          const alone = yield* (yield* Replay.verify(
+            yield* Replay.record(ada!.app, final),
+            CoinGame,
+            {
               hashEvery: 1,
-            }),
-            (_, alone) =>
-              Effect.sync(() => {
-                expect(alone.hash()).toBe(ada!.world.hash());
-              })
-          );
+            }
+          )).read(World);
+          yield* Effect.sync(() => {
+            expect(alone.hash()).toBe(ada!.world.hash());
+          });
         })
       )
   );
@@ -273,13 +264,10 @@ describe("a rollback session", () => {
         expect(first.session.stats.rewinds).toBeGreaterThan(5);
         const recording = yield* Replay.record(first.app);
         expect(recording.end).toBe(ticks);
-        yield* withApp(
-          Replay.verify(recording, CoinGame, { hashEvery: 1 }),
-          (_, alone) =>
-            Effect.gen(function* () {
-              expect(alone.hash()).toBe(first.world.hash());
-            })
-        );
+        const alone = yield* (yield* Replay.verify(recording, CoinGame, {
+          hashEvery: 1,
+        })).read(World);
+        expect(alone.hash()).toBe(first.world.hash());
       })
     )
   );
@@ -401,35 +389,30 @@ describe("a rollback session", () => {
           );
         });
         const Ringing = App.define({ systems: [Listen], handlers: [ring] });
-        yield* withMade(
-          Session.make(Ringing, {
-            me: "ada",
-            others: ["grace"],
-            hz: HZ,
-            ahead: 8,
-          }),
-          (ada) =>
-            Effect.gen(function* () {
-              expect(yield* ada.tick()).toBe(true);
-              yield* ada.frame(0);
-              yield* ada.app.enqueue(Ring, {});
-              expect(yield* ada.tick()).toBe(true);
-              yield* ada.frame(0);
-              expect(heard).toEqual(["ada"]);
-              // Grace rang on the first tick: ada goes back, and runs ada's ring
-              // again after grace's.
-              ada.receive({
-                from: "grace",
-                tick: 0,
-                actions: [{ name: "rb/Ring", payload: {} }],
-              });
-              ada.receive({ from: "grace", tick: 1, actions: [] });
-              expect(yield* ada.tick()).toBe(true);
-              yield* ada.frame(0);
-              expect(ada.stats.rewinds).toBe(1);
-              expect(heard).toEqual(["ada", "grace"]);
-            })
-        );
+        const ada = yield* Session.make(Ringing, {
+          me: "ada",
+          others: ["grace"],
+          hz: HZ,
+          ahead: 8,
+        });
+        expect(yield* ada.tick()).toBe(true);
+        yield* ada.frame(0);
+        yield* ada.app.enqueue(Ring, {});
+        expect(yield* ada.tick()).toBe(true);
+        yield* ada.frame(0);
+        expect(heard).toEqual(["ada"]);
+        // Grace rang on the first tick: ada goes back, and runs ada's ring
+        // again after grace's.
+        ada.receive({
+          from: "grace",
+          tick: 0,
+          actions: [{ name: "rb/Ring", payload: {} }],
+        });
+        ada.receive({ from: "grace", tick: 1, actions: [] });
+        expect(yield* ada.tick()).toBe(true);
+        yield* ada.frame(0);
+        expect(ada.stats.rewinds).toBe(1);
+        expect(heard).toEqual(["ada", "grace"]);
       })
   );
 
@@ -498,39 +481,31 @@ describe("a rollback session", () => {
     "runs eight ticks ahead unless told, and none with a delay of its own",
     () =>
       Effect.gen(function* () {
-        yield* withMade(
-          Session.make(CoinGame, {
-            seed: 5,
-            hashEvery: 1,
-            me: "ada",
-            others: ["grace"],
-            hz: HZ,
-          }),
-          (session) =>
-            Effect.gen(function* () {
-              expect(session.ahead).toBe(8);
-              expect(session.delay).toBe(0);
-              let ran = 0;
-              while (yield* session.tick()) {
-                ran++;
-              }
-              expect(ran).toBe(8);
-            })
-        );
+        const session = yield* Session.make(CoinGame, {
+          seed: 5,
+          hashEvery: 1,
+          me: "ada",
+          others: ["grace"],
+          hz: HZ,
+        });
+        expect(session.ahead).toBe(8);
+        expect(session.delay).toBe(0);
+        let ran = 0;
+        while (yield* session.tick()) {
+          ran++;
+        }
+        expect(ran).toBe(8);
         for (const ahead of [-1, 1.5, Number.NaN]) {
           expect(
             yield* thrown(
-              withMade(
-                Session.make(CoinGame, {
-                  seed: 5,
-                  hashEvery: 1,
-                  me: "ada",
-                  others: [],
-                  hz: HZ,
-                  ahead,
-                }),
-                (session) => Effect.sync(() => session)
-              )
+              Session.make(CoinGame, {
+                seed: 5,
+                hashEvery: 1,
+                me: "ada",
+                others: [],
+                hz: HZ,
+                ahead,
+              })
             )
           ).toThrow(/runs ahead is a whole number of ticks, 0 or more/u);
         }
@@ -686,30 +661,24 @@ describe("a rollback session", () => {
             commands.spawn(Holder.of({ thing: "fine" }));
           }),
         });
-        yield* withMade(
-          Session.make(App.define({ plugins: [Hold], systems: [Spoil] }), {
+        const session = yield* Session.make(
+          App.define({ plugins: [Hold], systems: [Spoil] }),
+          {
             me: "ada",
             others: ["grace"],
             hz: HZ,
-          }),
-          (session) =>
-            Effect.gen(function* () {
-              const { app } = session;
-              expect(yield* Effect.exit(session.tick())).toEqual(
-                Exit.succeed(true)
-              );
-              expect(yield* Effect.exit(session.tick())).toEqual(
-                Exit.succeed(true)
-              );
-              const exit = yield* Effect.exit(session.tick());
-              expect(Exit.isFailure(exit)).toBe(true);
-              const refused = Exit.isFailure(exit) ? exit.cause : undefined;
-              expect(String(refused)).toMatch(/rb\/Holder/u);
-              expect(yield* thrown(session.tick())).toThrow(Save.Refused);
-              // The tick did not run.
-              expect(app.time.tick).toBe(2);
-            })
+          }
         );
+        const { app } = session;
+        expect(yield* Effect.exit(session.tick())).toEqual(Exit.succeed(true));
+        expect(yield* Effect.exit(session.tick())).toEqual(Exit.succeed(true));
+        const exit = yield* Effect.exit(session.tick());
+        expect(Exit.isFailure(exit)).toBe(true);
+        const refused = Exit.isFailure(exit) ? exit.cause : undefined;
+        expect(String(refused)).toMatch(/rb\/Holder/u);
+        expect(yield* thrown(session.tick())).toThrow(Save.Refused);
+        // The tick did not run.
+        expect(app.time.tick).toBe(2);
       })
   );
 
@@ -760,48 +729,43 @@ describe("a rollback session", () => {
             added: (yield* Query.View(Added)).entities(),
           });
         });
-        yield* withMade(
-          Session.make(
-            App.define({
-              plugins: [Lay],
-              systems: [Play, Draw],
-              handlers: [halt],
-            }),
-            { me: "ada", others: ["grace"], hz: HZ, ahead: 10 }
-          ),
-          (session) =>
-            Effect.gen(function* () {
-              const { app } = session;
-              const dots = (yield* app.read(Query.View(Dots))).entities();
-              // Ahead of grace, who has said nothing: every tick is a guess.
-              for (let tick = 0; tick < 5; tick++) {
-                yield* session.tick();
-                yield* app.frame(0);
-              }
-              expect(drawn.map(({ changed }) => changed.length)).toEqual([
-                10, 0, 2, 0, 0,
-              ]);
-              // Grace halted the game on tick 2: ada goes back there, and runs
-              // ticks 2 to 4 again, and then tick 5.
-              for (let tick = 0; tick < 5; tick++) {
-                session.receive({
-                  from: "grace",
-                  tick,
-                  actions: tick === 2 ? [{ name: "rb/Halt", payload: {} }] : [],
-                });
-              }
-              drawn.length = 0;
-              yield* session.tick();
-              yield* app.frame(0);
-              expect(session.stats.rewinds).toBe(1);
-              // The dot moved in the future given up and the one moved in the ticks
-              // run again changed, and the despawned one is back: the dot spawned
-              // in the future given up is no more.
-              expect(drawn).toEqual([
-                { changed: [dots[1], dots[2], dots[5]], added: [dots[1]] },
-              ]);
-            })
+        const session = yield* Session.make(
+          App.define({
+            plugins: [Lay],
+            systems: [Play, Draw],
+            handlers: [halt],
+          }),
+          { me: "ada", others: ["grace"], hz: HZ, ahead: 10 }
         );
+        const { app } = session;
+        const dots = (yield* app.read(Query.View(Dots))).entities();
+        // Ahead of grace, who has said nothing: every tick is a guess.
+        for (let tick = 0; tick < 5; tick++) {
+          yield* session.tick();
+          yield* app.frame(0);
+        }
+        expect(drawn.map(({ changed }) => changed.length)).toEqual([
+          10, 0, 2, 0, 0,
+        ]);
+        // Grace halted the game on tick 2: ada goes back there, and runs
+        // ticks 2 to 4 again, and then tick 5.
+        for (let tick = 0; tick < 5; tick++) {
+          session.receive({
+            from: "grace",
+            tick,
+            actions: tick === 2 ? [{ name: "rb/Halt", payload: {} }] : [],
+          });
+        }
+        drawn.length = 0;
+        yield* session.tick();
+        yield* app.frame(0);
+        expect(session.stats.rewinds).toBe(1);
+        // The dot moved in the future given up and the one moved in the ticks
+        // run again changed, and the despawned one is back: the dot spawned
+        // in the future given up is no more.
+        expect(drawn).toEqual([
+          { changed: [dots[1], dots[2], dots[5]], added: [dots[1]] },
+        ]);
       })
   );
 });

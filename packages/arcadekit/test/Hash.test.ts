@@ -686,14 +686,6 @@ const KNOWN_HASH = 522_063_573;
 
 // --- through an app --------------------------------------------------------------
 
-const withApp = <T extends Pick<App.Any, "read">, A, E2 = never>(
-  make: Effect.Effect<T, never>,
-  use: (app: T, world: Effect.Success<typeof World>) => Effect.Effect<A, E2>
-) =>
-  Effect.flatMap(make, (app) =>
-    Effect.flatMap(app.read(World), (world) => use(app, world))
-  );
-
 const capture = Effect.fnUntraced(function* (app: Timeline.Game) {
   const moment = yield* Effect.exit(Timeline.capture(app));
   if (moment._tag !== "Success") {
@@ -718,16 +710,14 @@ describe("the hash of an app's world", () => {
   const hashes = Effect.fnUntraced(function* (
     make: Effect.Effect<App.Any<never>, never>
   ) {
-    return yield* withApp(make, (app, world) =>
-      Effect.gen(function* () {
-        const out: number[] = [];
-        for (let i = 0; i < 100; i++) {
-          yield* app.tick(1 / 60);
-          out.push(world.hash());
-        }
-        return out;
-      })
-    );
+    const app = yield* make;
+    const world = yield* app.read(World);
+    const out: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      yield* app.tick(1 / 60);
+      out.push(world.hash());
+    }
+    return out;
   });
 
   it.effect(
@@ -785,16 +775,12 @@ describe("the hash of an app's world", () => {
   it.effect("covers the game's time, which the world holds", () =>
     Effect.gen(function* () {
       const after = Effect.fnUntraced(function* (deltas: readonly number[]) {
-        return yield* withApp(
-          App.make(App.define({}), { seed: 5 }),
-          (app, world) =>
-            Effect.gen(function* () {
-              for (const delta of deltas) {
-                yield* app.tick(delta);
-              }
-              return world.hash();
-            })
-        );
+        const app = yield* App.make(App.define({}), { seed: 5 });
+        const world = yield* app.read(World);
+        for (const delta of deltas) {
+          yield* app.tick(delta);
+        }
+        return world.hash();
       });
       const twice = yield* after([1 / 60, 1 / 60]);
       expect(yield* after([1 / 60, 1 / 60])).toBe(twice);
@@ -814,18 +800,14 @@ describe("the hash of an app's world", () => {
           deltas: readonly number[],
           seed = 5
         ) {
-          return yield* withApp(
-            drifts
-              ? App.make(App.define({ systems: [Drift] }), { seed })
-              : App.make(App.define({}), { seed }),
-            (app, world) =>
-              Effect.gen(function* () {
-                for (const delta of deltas) {
-                  yield* app.tick(delta);
-                }
-                return [world.hash({ time: false }), world.hash()];
-              })
-          );
+          const app = yield* drifts
+            ? App.make(App.define({ systems: [Drift] }), { seed })
+            : App.make(App.define({}), { seed });
+          const world = yield* app.read(World);
+          for (const delta of deltas) {
+            yield* app.tick(delta);
+          }
+          return [world.hash({ time: false }), world.hash()];
         });
         const [still, whole] = yield* after(false, [1 / 60]);
         // Only the time tells these apart.
@@ -889,14 +871,12 @@ describe("the hash of an app's world", () => {
         app: Effect.Success<ReturnType<typeof make>>
       ) => Effect.Effect<unknown, Action.InvalidPayload> = () => Effect.void
     ) {
-      return yield* withApp(make(), (app, world) =>
-        Effect.gen(function* () {
-          ringing = ring;
-          yield* app.tick(1 / 60);
-          yield* act(app);
-          return world.hash();
-        })
-      );
+      const app = yield* make();
+      const world = yield* app.read(World);
+      ringing = ring;
+      yield* app.tick(1 / 60);
+      yield* act(app);
+      return world.hash();
     });
 
     it.effect("the events the simulation has yet to read", () =>
@@ -966,46 +946,45 @@ describe("the hash of an app's world", () => {
             (yield* Event.Emitter(Rang)).emit({ n: 1 });
           }
         });
-        yield* withApp(
-          App.make(App.define({ systems: [Hear, Ring], handlers: [push] }), {
+        const app = yield* App.make(
+          App.define({ systems: [Hear, Ring], handlers: [push] }),
+          {
             seed: 5,
-          }),
-          (app, world) =>
-            Effect.gen(function* () {
-              yield* app.tick(1 / 60);
-              ringing = false;
-              yield* app.enqueue(Push, { by: 7 });
-              const hash = world.hash();
-              const moment = yield* capture(app);
-              yield* app.tick(1 / 60);
-              expect([heard, pushed]).toEqual([[1], [7]]);
-              yield* Timeline.rewind(app, moment);
-              expect(world.hash()).toBe(hash);
-              yield* app.tick(1 / 60);
-              expect([heard, pushed]).toEqual([
-                [1, 1],
-                [7, 7],
-              ]);
-            })
+          }
         );
+        const world = yield* app.read(World);
+        yield* app.tick(1 / 60);
+        ringing = false;
+        yield* app.enqueue(Push, { by: 7 });
+        const hash = world.hash();
+        const moment = yield* capture(app);
+        yield* app.tick(1 / 60);
+        expect([heard, pushed]).toEqual([[1], [7]]);
+        yield* Timeline.rewind(app, moment);
+        expect(world.hash()).toBe(hash);
+        yield* app.tick(1 / 60);
+        expect([heard, pushed]).toEqual([
+          [1, 1],
+          [7, 7],
+        ]);
       })
   );
 
   it.effect("is put back with the game's time by a rewind", () =>
-    withApp(
-      App.make(App.define({ systems: [Drift] }), { seed: 5 }),
-      (app, world) =>
-        Effect.gen(function* () {
-          yield* app.tick(1 / 60);
-          yield* app.tick(1 / 30);
-          const time = { ...app.time };
-          const hash = world.hash();
-          const moment = yield* capture(app);
-          yield* app.tick(1 / 60);
-          yield* Timeline.rewind(app, moment);
-          expect(app.time).toEqual(time);
-          expect(world.hash()).toBe(hash);
-        })
-    )
+    Effect.gen(function* () {
+      const app = yield* App.make(App.define({ systems: [Drift] }), {
+        seed: 5,
+      });
+      const world = yield* app.read(World);
+      yield* app.tick(1 / 60);
+      yield* app.tick(1 / 30);
+      const time = { ...app.time };
+      const hash = world.hash();
+      const moment = yield* capture(app);
+      yield* app.tick(1 / 60);
+      yield* Timeline.rewind(app, moment);
+      expect(app.time).toEqual(time);
+      expect(world.hash()).toBe(hash);
+    })
   );
 });

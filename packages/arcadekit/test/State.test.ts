@@ -340,91 +340,89 @@ describe("a run condition", () => {
     "lets a system say what it does in place of running, each time it does not hold",
     () =>
       Effect.gen(function* () {
-        {
-          const ran: string[] = [];
-          const say = (what: string) =>
-            Effect.sync(() => {
-              ran.push(what);
-            });
-          const app = yield* App.make(
-            App.define({
-              systems: [
-                noting("Hud", ran).pipe(
-                  System.runIf(State.is(Phase, "playing")),
-                  System.otherwise(say("Hud hidden"))
-                ),
-                // Given twice, both, in the order given; and before its
-                // condition or after it, the same.
-                System.otherwise(noting("Music", ran), say("Music off")).pipe(
-                  System.runIf(State.is(Phase, "playing", "paused")),
-                  System.otherwise(say("Music gone"))
-                ),
-                // In a tick it is the system in every way: what it asks of
-                // the commands is done when it is.
-                noting("Spawner", ran).pipe(
-                  System.runIf(State.is(Phase, "playing")),
-                  System.otherwise(
-                    Effect.map(Commands.spawns(Ball), (commands) => {
-                      commands.spawn(Ball.of({ x: 1 }));
-                    })
-                  )
-                ),
-                System.tick("Count", function* () {
-                  ran.push(`${(yield* Query.View(Balls)).count()} balls`);
-                }),
-                // With no condition there is no time it is not run, and
-                // nothing is done in its place.
-                noting("Always", ran).pipe(System.otherwise(say("Never"))),
-                // In the frame it is held to what a frame system is: what
-                // would change the game throws.
-                drawing("Draw", ran).pipe(
-                  System.runIf(State.is(Phase, "playing")),
-                  System.otherwise(say("Draw nothing"))
-                ),
-              ],
-              handlers: [go],
-            })
-          );
-          const tick = Effect.fnUntraced(function* () {
-            ran.length = 0;
-            yield* app.tick(1);
-            yield* app.frame();
-            return [...ran];
+        const ran: string[] = [];
+        const say = (what: string) =>
+          Effect.sync(() => {
+            ran.push(what);
           });
-          expect(yield* tick()).toEqual([
-            "Hud hidden",
-            "Music off",
-            "Music gone",
-            "1 balls",
-            "Always",
-            "Draw nothing",
-          ]);
-          yield* app.dispatch(Go, { to: "playing", refuse: false });
-          expect(yield* tick()).toEqual([
-            "Hud",
-            "Music",
-            "Spawner",
-            "1 balls",
-            "Always",
-            "Draw",
-          ]);
-          yield* app.dispatch(Go, { to: "paused", refuse: false });
-          expect(yield* tick()).toEqual([
-            "Hud hidden",
-            "Music",
-            "2 balls",
-            "Always",
-            "Draw nothing",
-          ]);
-          // It is asked for every time, not once.
-          expect(yield* tick()).toEqual([
-            "Hud hidden",
-            "Music",
-            "3 balls",
-            "Always",
-            "Draw nothing",
-          ]);
-        }
+        const app = yield* App.make(
+          App.define({
+            systems: [
+              noting("Hud", ran).pipe(
+                System.runIf(State.is(Phase, "playing")),
+                System.otherwise(say("Hud hidden"))
+              ),
+              // Given twice, both, in the order given; and before its
+              // condition or after it, the same.
+              System.otherwise(noting("Music", ran), say("Music off")).pipe(
+                System.runIf(State.is(Phase, "playing", "paused")),
+                System.otherwise(say("Music gone"))
+              ),
+              // In a tick it is the system in every way: what it asks of
+              // the commands is done when it is.
+              noting("Spawner", ran).pipe(
+                System.runIf(State.is(Phase, "playing")),
+                System.otherwise(
+                  Effect.map(Commands.spawns(Ball), (commands) => {
+                    commands.spawn(Ball.of({ x: 1 }));
+                  })
+                )
+              ),
+              System.tick("Count", function* () {
+                ran.push(`${(yield* Query.View(Balls)).count()} balls`);
+              }),
+              // With no condition there is no time it is not run, and
+              // nothing is done in its place.
+              noting("Always", ran).pipe(System.otherwise(say("Never"))),
+              // In the frame it is held to what a frame system is: what
+              // would change the game throws.
+              drawing("Draw", ran).pipe(
+                System.runIf(State.is(Phase, "playing")),
+                System.otherwise(say("Draw nothing"))
+              ),
+            ],
+            handlers: [go],
+          })
+        );
+        const tick = Effect.fnUntraced(function* () {
+          ran.length = 0;
+          yield* app.tick(1);
+          yield* app.frame();
+          return [...ran];
+        });
+        expect(yield* tick()).toEqual([
+          "Hud hidden",
+          "Music off",
+          "Music gone",
+          "1 balls",
+          "Always",
+          "Draw nothing",
+        ]);
+        yield* app.dispatch(Go, { to: "playing", refuse: false });
+        expect(yield* tick()).toEqual([
+          "Hud",
+          "Music",
+          "Spawner",
+          "1 balls",
+          "Always",
+          "Draw",
+        ]);
+        yield* app.dispatch(Go, { to: "paused", refuse: false });
+        expect(yield* tick()).toEqual([
+          "Hud hidden",
+          "Music",
+          "2 balls",
+          "Always",
+          "Draw nothing",
+        ]);
+        // It is asked for every time, not once.
+        expect(yield* tick()).toEqual([
+          "Hud hidden",
+          "Music",
+          "3 balls",
+          "Always",
+          "Draw nothing",
+        ]);
         // What a frame system does in place of running may not change the
         // game either.
         System.frame("Vandal", function* () {}).pipe(

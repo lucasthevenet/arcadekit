@@ -16,8 +16,6 @@ import {
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
 import { partsOf } from "../src/internal/parts.ts";
-import { withApp } from "./peers.ts";
-
 const Position = Component.define("mb/Position", { x: Field.f32 });
 const Rotation = Component.define("mb/Rotation", { a: Field.f32 });
 const Scale = Component.define("mb/Scale", { s: Field.f32 });
@@ -209,30 +207,27 @@ describe("a term an entity may lack", () => {
             }
           );
         });
-        yield* withApp(App.make(App.define({ handlers: [turn] })), (app) =>
-          Effect.gen(function* () {
-            const { world } = partsOf(app);
-            const placed = world.spawn(Position.of({ x: 0 }));
-            const turned = world.spawn(
-              Position.of({ x: 1 }),
-              Rotation.of({ a: 1 })
-            );
-            const before = world.hash();
-            const moment = yield* Effect.exit(Timeline.capture(app));
-            if (Exit.isFailure(moment)) {
-              throw new Error("the game could not be captured");
-            }
-            yield* app.dispatch(Turn, {});
-            expect(world.get(turned, Rotation)).toEqual({ a: 12 });
-            expect(world.hash()).not.toBe(before);
-            expect(world.hash()).toBe(world._fullHash());
-            yield* Timeline.rewind(app, moment.value);
-            expect(world.get(turned, Rotation)).toEqual({ a: 1 });
-            expect(world.get(placed, Rotation)).toBeUndefined();
-            expect(world.hash()).toBe(before);
-            expect(world.hash()).toBe(world._fullHash());
-          })
+        const app = yield* App.make(App.define({ handlers: [turn] }));
+        const { world } = partsOf(app);
+        const placed = world.spawn(Position.of({ x: 0 }));
+        const turned = world.spawn(
+          Position.of({ x: 1 }),
+          Rotation.of({ a: 1 })
         );
+        const before = world.hash();
+        const moment = yield* Effect.exit(Timeline.capture(app));
+        if (Exit.isFailure(moment)) {
+          throw new Error("the game could not be captured");
+        }
+        yield* app.dispatch(Turn, {});
+        expect(world.get(turned, Rotation)).toEqual({ a: 12 });
+        expect(world.hash()).not.toBe(before);
+        expect(world.hash()).toBe(world._fullHash());
+        yield* Timeline.rewind(app, moment.value);
+        expect(world.get(turned, Rotation)).toEqual({ a: 1 });
+        expect(world.get(placed, Rotation)).toBeUndefined();
+        expect(world.hash()).toBe(before);
+        expect(world.hash()).toBe(world._fullHash());
       })
   );
 
