@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Context, Effect } from "effect";
 import type { Exit, Layer } from "effect";
 
+import { entriesOf } from "../../../tooling/lint/entries.ts";
 import * as Action from "../src/Action.ts";
 import * as Assets from "../src/Assets.ts";
 import * as BrowserEntry from "../src/browser/index.ts";
@@ -127,76 +128,59 @@ const reach = (
   };
 };
 
+/** The entries the manifest names, each with its source as `sources` has it: `../src/Sound.ts`. */
+const entries = entriesOf(manifest).map(({ subpath, file }) => ({
+  subpath,
+  file: `../${file}`,
+}));
+const subpaths = entries.map(({ subpath }) => subpath);
 const sourceOf = (subpath: string): string =>
-  `../${manifest.exports[subpath]!.source.slice("./".length)}`;
+  entries.find((entry) => entry.subpath === subpath)!.file;
+/** The entries' sources directly in a folder of the package: "../src/" gives Action.ts and the rest. */
+const entriesIn = (folder: string): string[] =>
+  entries
+    .map(({ file }) => file)
+    .filter(
+      (file) =>
+        file.startsWith(folder) && !file.slice(folder.length).includes("/")
+    )
+    .toSorted();
 const isEffect = (name: string): boolean =>
   name === "effect" || name.startsWith("effect/");
-const entries = Object.keys(manifest.exports);
 
 describe("the package's entries", () => {
-  it("are the package itself, every module, the storage core, and the folder of what plays on several machines", () => {
-    // What the sources say the entries are: a module's is named as its
-    // file is, and built to the same path in dist/.
+  it("are named and built as their sources are: the package itself, every module, the storage core, and the folder of what plays on several machines", () => {
+    // A file is an entry when the manifest names it by its source, and by
+    // no other mark. Its source names it: a module as its file is, and a
+    // folder by its index. It is built to the same path in dist/.
     const expected: Record<string, Target> = {};
-    const entry = (name: string, source: string): void => {
-      const built = source.slice("../src/".length, -".ts".length);
-      expected[name] = {
-        source: `./${source.slice("../".length)}`,
+    for (const { file } of entries) {
+      const built = file.slice("../src/".length, -".ts".length);
+      const name = built.replace(/(?:^|\/)index$/u, "");
+      expected[name === "" ? "." : `./${name}`] = {
+        source: `./${file.slice("../".length)}`,
         types: `./dist/${built}.d.ts`,
         default: `./dist/${built}.js`,
       };
-    };
-    entry(".", "../src/index.ts");
-    for (const file of Object.keys(sources)) {
-      // A module is PascalCase, as it is imported, at its path, and a folder
-      // is an entry by its index. Any other file, and any file of an
-      // internal/ folder, is what a module keeps to itself, and no entry.
-      if (file.includes("/internal/")) {
-        continue;
-      }
-      const module = /^\.\.\/src\/((?:\w+\/)*[A-Z]\w*)\.ts$/u.exec(file);
-      const folder = /^\.\.\/src\/((?:\w+\/)*\w+)\/index\.ts$/u.exec(file);
-      const name = (module ?? folder)?.[1];
-      if (name !== undefined) {
-        entry(`./${name}`, file);
-      }
     }
     expect(manifest.exports).toEqual(expected);
     // In order, the package first, so that the list reads.
-    expect(entries).toEqual([".", ...entries.slice(1).toSorted()]);
+    expect(subpaths).toEqual([".", ...subpaths.slice(1).toSorted()]);
     // A few by name, so that this test does not only agree with itself.
-    expect(entries).toContain("./App");
-    expect(entries).toContain("./Input");
-    expect(entries).toContain("./browser");
-    expect(entries).toContain("./browser/Browser");
-    expect(entries).toContain("./browser/Audio");
-    expect(entries).toContain("./net");
-    expect(entries).toContain("./net/Session");
-    expect(entries).toContain("./ecs");
-    expect(entries.length).toBe(43);
+    expect(subpaths).toContain("./App");
+    expect(subpaths).toContain("./Input");
+    expect(subpaths).toContain("./browser");
+    expect(subpaths).toContain("./browser/Browser");
+    expect(subpaths).toContain("./browser/Audio");
+    expect(subpaths).toContain("./net");
+    expect(subpaths).toContain("./net/Session");
+    expect(subpaths).toContain("./ecs");
+    expect(subpaths.length).toBe(43);
     // Every source file is behind some entry.
-    const reached = new Set(
-      entries.flatMap((name) => reach(sourceOf(name)).files)
-    );
+    const reached = new Set(entries.flatMap(({ file }) => reach(file).files));
     expect(Object.keys(sources).filter((file) => !reached.has(file))).toEqual(
       []
     );
-  });
-
-  it("are the files of src/ but the storage core's and those of an internal/ folder: each a module, or the index of a folder that has one", () => {
-    const misplaced = Object.keys(sources).filter((file) => {
-      if (file.startsWith("../src/ecs/") || file.includes("/internal/")) {
-        return false;
-      }
-      const placed =
-        /^\.\.\/src\/(?:([a-z]\w*)\/)?(?:[A-Z]\w*|index)\.ts$/u.exec(file);
-      const folder = placed?.[1];
-      return (
-        placed === null ||
-        (folder !== undefined && !(`../src/${folder}/index.ts` in sources))
-      );
-    });
-    expect(misplaced).toEqual([]);
   });
 
   // What a source may import or name, by the entry it is behind, is held by
@@ -233,7 +217,7 @@ describe("the package's entries", () => {
         .toSorted(),
     ]);
     // A game with one player loads none of what several play with.
-    expect(Object.keys(netModules).toSorted()).toEqual([
+    expect(entriesIn("../src/net/")).toEqual([
       "../src/net/Drift.ts",
       "../src/net/Lobby.ts",
       "../src/net/Message.ts",
@@ -302,13 +286,13 @@ describe("the package's entries", () => {
     expect(Main.EntityId).toBe(modules["../src/Schemas.ts"]!.EntityId);
     expect(Main.Time).toBe(modules["../src/Services.ts"]!.Time);
     expect(Main.World).toBe(modules["../src/Services.ts"]!.World);
-    // Every module of src/ is one or the other. What only a page can use
-    // is in src/browser/, which the package's own entry leaves out.
+    // Every module of src/, which an entry is, is one or the other. What
+    // only a page can use is in src/browser/, which the package's own entry
+    // leaves out.
     expect(
-      Object.keys(modules)
+      entriesIn("../src/")
         .map((file) => file.slice("../src/".length, -".ts".length))
         .filter((name) => name !== "index" && !namespaces.includes(name))
-        .toSorted()
     ).toEqual(["Schemas", "Services"]);
     expect("Browser" in main).toBe(false);
     expect("browser" in main).toBe(false);
@@ -488,7 +472,7 @@ const byTheApp: readonly unknown[] = [
 ];
 
 /** Every module an entry gives by its own name, as `arcadekit/Input`, and what it exports. */
-const named = Object.keys(manifest.exports)
+const named = subpaths
   .filter((subpath) => /\/[A-Z]\w*$/u.test(subpath))
   .map((subpath) => ({
     entry: `arcadekit${subpath.slice(1)}`,

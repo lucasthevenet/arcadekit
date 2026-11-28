@@ -11,6 +11,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
+import { entriesOf } from "../../../tooling/lint/entries.ts";
 import type { ReferencePackage } from "./reference.ts";
 import { REPO_ROOT, WEBSITE_DIR } from "./site.ts";
 
@@ -117,19 +118,18 @@ const sitePages = (): DocPage[] =>
 interface Manifest {
   readonly name: string;
   readonly description?: string;
-  readonly exports?: Record<string, { readonly source?: string }>;
 }
 
 const manifestOf = (folder: string): Manifest =>
   JSON.parse(read(`${PACKAGES}/${folder}/package.json`)) as Manifest;
 
-/** Its entries but its own, each a module: `./Sound` with its source. */
-const entriesOf = (manifest: Manifest) =>
-  Object.entries(manifest.exports ?? {})
-    .filter(([key, entry]) => key !== "." && entry.source !== undefined)
-    .map(([key, entry]) => ({
-      name: key.replace(/^\.\//u, ""),
-      source: String(entry.source).replace(/^\.\//u, ""),
+/** Its entries but its own, each a module: `Sound` with its source, `src/Sound.ts`. */
+const modulesOf = (manifest: Manifest) =>
+  entriesOf(manifest)
+    .filter(({ subpath }) => subpath !== ".")
+    .map(({ subpath, file }) => ({
+      name: subpath.slice("./".length),
+      source: file,
     }));
 
 /** Each package that exports a module, at `/reference/<folder>`. */
@@ -141,7 +141,7 @@ const packagePages = (): PackagePage[] =>
     )
     .flatMap((folder) => {
       const manifest = manifestOf(folder);
-      const modules = entriesOf(manifest).map((entry) => entry.name);
+      const modules = modulesOf(manifest).map((entry) => entry.name);
       if (modules.length === 0) {
         return [];
       }
@@ -175,7 +175,7 @@ export interface ModulePage extends SitePage {
  */
 const modulePages = (packages: readonly PackagePage[]): ModulePage[] =>
   packages.flatMap((page) =>
-    entriesOf(manifestOf(page.folder)).map(({ name, source }) => {
+    modulesOf(manifestOf(page.folder)).map(({ name, source }) => {
       const slug = `${REFERENCE}/${page.folder}/${name}`;
       return {
         file: `${PACKAGES}/${page.folder}/${source}`,

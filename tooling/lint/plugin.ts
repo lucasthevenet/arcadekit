@@ -1,9 +1,15 @@
 // The Oxlint plugin `arcadekit`: the rules of what a file of a published package may import,
 // contain or export. oxlint.config.ts turns them on for packages/*/src, no-outside-state and
-// no-empty-payload for the benchmarks and examples/ too, and no-run-in-tests and no-dropped-exit
-// for the tests of both.
+// no-empty-payload for the benchmarks and examples/ too, entry-imports for examples/, and
+// no-run-in-tests and no-dropped-exit for the tests of both.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import {
+  basename,
+  dirname,
+  join,
+  relative,
+  resolve as resolvePath,
+} from "node:path";
 
 import { parseSync, visitorKeys } from "oxc-parser";
 import type {
@@ -21,7 +27,13 @@ import type {
 } from "oxc-parser";
 import type { RuleTester } from "oxlint/plugins-dev";
 
-import { mayReach, packages } from "./entries.ts";
+import {
+  entriesOf,
+  mayReach,
+  packages,
+  specifierOf,
+  standingsOf,
+} from "./entries.ts";
 import type { EntryRule, PackageRules } from "./entries.ts";
 
 type Rule = Parameters<RuleTester["run"]>[1];
@@ -62,16 +74,20 @@ const entryImports: Rule = {
     type: "problem",
     docs: {
       description:
-        "A source file imports only what the entry it is behind may import (tooling/lint/entries.ts).",
+        "A source file imports only what the entry it is behind may import, and a source or an example names a package of the workspace by one of its entries (tooling/lint/entries.ts).",
     },
   },
   create: (context) => {
     const source = sourceOf(context.filename);
-    if (source === undefined) {
+    const example = /(?:^|\/)(examples\/.+)$/u.exec(
+      context.filename.replaceAll("\\", "/")
+    )?.[1];
+    const file = source?.file ?? example;
+    if (file === undefined) {
       return {};
     }
-    const { rules, file } = source;
-    const own: EntryRule = rules.ofFile(file);
+    const own: EntryRule | undefined = source?.rules.ofFile(source.file);
+    const workspaces = workspacesOf(context.cwd);
     const check = (node: ImportSource): void => {
       if (node.type !== "Literal") {
         return;
@@ -81,17 +97,32 @@ const entryImports: Rule = {
         return;
       }
       if (specifier.startsWith(".")) {
+        if (source === undefined || own === undefined) {
+          return;
+        }
         const target = resolve(file, specifier);
-        if (!mayReach(own, rules.ofFile(target))) {
+        if (!mayReach(own, source.rules.ofFile(target))) {
           context.report({
             node,
             message: `${file} must not import ${specifier} (${target}): ${own.says}.`,
           });
         }
-      } else if (!own.may(specifier)) {
+        return;
+      }
+      if (own !== undefined && !own.may(specifier)) {
         context.report({
           node,
           message: `${file} must not import "${specifier}": ${own.says}.`,
+        });
+        return;
+      }
+      const named = workspaces.find(
+        ({ name }) => specifier === name || specifier.startsWith(`${name}/`)
+      );
+      if (named !== undefined && !named.specifiers.has(specifier)) {
+        context.report({
+          node,
+          message: `${file} must not import "${specifier}": the exports of ${named.name}'s package.json name no such entry, so no program can import it. Import one of the entries it names.`,
         });
       }
     };
@@ -679,7 +710,9 @@ interface Source {
   /** The file a namespace imported whole is. */
   readonly namespaces: Map<string, string>;
   readonly internals: Map<string, Internal[]>;
-  /** The exports of a file outside internal/ that are not @internal: what a game sees. */
+  /** The files it re-exports names from, with `export { … } from` or `export type { … } from`. */
+  readonly reexports: string[];
+  /** Its exports that are not @internal: what a game sees, if the file is public. */
   readonly publics: (
     | ExportNamedDeclaration
     | ExportAllDeclaration
@@ -695,11 +728,15 @@ interface Problem {
   readonly message: string;
 }
 
-/** A package under packages/: its name, its folder, and the source file of each of its entries. */
+/**
+ * A package under packages/: its name, its folder, the source file of each of its entries, and
+ * the specifier a program imports each one by.
+ */
 interface Workspace {
   readonly name: string;
   readonly dir: string;
   readonly entries: ReadonlySet<string>;
+  readonly specifiers: ReadonlySet<string>;
 }
 
 const isNode = (value: unknown): value is Node =>
@@ -783,9 +820,6 @@ const refers = (parent: Node | undefined, key: string): boolean => {
   );
 };
 
-const isInternalPath = (file: string): boolean =>
-  /\/src\/(?:.*\/)?internal\//u.test(file);
-
 const resolveFile = (base: string): string | undefined =>
   [base, `${base}.ts`, join(base, "index.ts")].find(
     (candidate) =>
@@ -830,17 +864,23 @@ const workspaceOf = (dir: string): Workspace | undefined => {
   if (typeof name !== "string") {
     return undefined;
   }
-  const exported = field(json, "exports");
-  const entries = new Set(
-    (typeof exported === "object" && exported !== null
-      ? Object.values(exported)
-      : []
-    ).flatMap((target) => {
-      const source = field(target, "source");
-      return typeof source === "string" ? [join(dir, source)] : [];
-    })
+  const entries = entriesOf(json);
+  return {
+    name,
+    dir,
+    entries: new Set(entries.map(({ file }) => join(dir, file))),
+    specifiers: new Set(
+      entries.map(({ subpath }) => specifierOf(name, subpath))
+    ),
+  };
+};
+
+/** The packages under packages/ of a workspace. */
+const workspacesOf = (cwd: string): readonly Workspace[] => {
+  const root = join(cwd, "packages");
+  return (existsSync(root) ? readdirSync(root) : []).flatMap(
+    (folder) => workspaceOf(join(root, folder)) ?? []
   );
-  return { name, dir, entries };
 };
 
 const sourceFiles = (dir: string): string[] =>
@@ -890,6 +930,7 @@ const readSource = (
     imports: new Map(),
     namespaces: new Map(),
     internals: new Map(),
+    reexports: [],
     publics: [],
     isInternalDoc,
   };
@@ -916,14 +957,17 @@ const readSource = (
       statement.type === "ExportAllDeclaration" ||
       statement.type === "ExportDefaultDeclaration"
     ) {
-      if (!isInternalPath(file)) {
-        source.publics.push(statement);
-      }
+      source.publics.push(statement);
     } else if (statement.type === "ExportNamedDeclaration") {
+      const from =
+        statement.source === null
+          ? undefined
+          : resolveModule(statement.source.value, file, workspaces);
+      if (from !== undefined) {
+        source.reexports.push(from);
+      }
       if (!isInternalDoc(statement)) {
-        if (!isInternalPath(file)) {
-          source.publics.push(statement);
-        }
+        source.publics.push(statement);
         continue;
       }
       for (const name of declaredBy(statement)) {
@@ -1160,19 +1204,17 @@ const analyses = new Map<
 >();
 
 const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
-  const root = join(cwd, "packages");
-  const workspaces = (existsSync(root) ? readdirSync(root) : []).flatMap(
-    (folder) => workspaceOf(join(root, folder)) ?? []
-  );
+  const workspaces = workspacesOf(cwd);
   const files = workspaces.flatMap((workspace) =>
     sourceFiles(join(workspace.dir, "src")).map((file) => ({
       file,
       workspace,
     }))
   );
-  const stamp = files
-    .map(({ file }) => `${file}@${statSync(file).mtimeMs}`)
-    .join("\n");
+  const stamp = [
+    ...files.map(({ file }) => `${file}@${statSync(file).mtimeMs}`),
+    ...workspaces.flatMap((workspace) => [...workspace.entries]),
+  ].join("\n");
   const known = analyses.get(cwd);
   if (known?.stamp === stamp) {
     return known.problems;
@@ -1181,6 +1223,11 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
   for (const { file, workspace } of files) {
     sources.set(file, readSource(file, workspace, workspaces));
   }
+  // A second pass, since a file is public by the public files that re-export from it.
+  const standing = standingsOf(
+    workspaces.flatMap((workspace) => [...workspace.entries]),
+    (file) => sources.get(file)?.reexports ?? []
+  );
   const reexported = (
     source: Source,
     statement: ExportNamedDeclaration,
@@ -1240,12 +1287,10 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
   const report = (file: string, problem: Problem): void => {
     problems.set(file, [...(problems.get(file) ?? []), problem]);
   };
-  const entryFiles = new Set(
-    workspaces.flatMap((workspace) => [...workspace.entries])
-  );
   for (const source of sources.values()) {
-    if (entryFiles.has(source.file)) {
-      for (const statement of source.publics) {
+    const publics = standing(source.file) === "plumbing" ? [] : source.publics;
+    if (standing(source.file) === "entry") {
+      for (const statement of publics) {
         if (statement.type !== "ExportNamedDeclaration") {
           continue;
         }
@@ -1262,7 +1307,7 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
             report(source.file, {
               start: node.start,
               end: node.end,
-              message: `${name} is @internal, but it is a member of a public export of the entry ${source.path}, so a game that holds one can call it. Keep it off the public type, in a WeakMap of the module or on an object of an internal/ file, or make it public and say what it does.`,
+              message: `${name} is @internal, but it is a member of a public export of the entry ${source.path}, so a game that holds one can call it. Keep it off the public type, in a WeakMap of the module or on an object of a file that no entry is and none re-exports from, or make it public and say what it does.`,
             });
           }
         }
@@ -1274,15 +1319,15 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
         end: name.end,
         message: `${internal.name} is @internal, so a public module must not export it: a game could import it. Import it where it is used, or make it public and give it a doc comment.`,
       });
-    for (const statement of source.publics) {
+    for (const statement of publics) {
       if (statement.type === "ExportAllDeclaration") {
         const all = sourceAt(source, statement.source.value);
         // A public module's @internal exports go where it goes, as in Effect's barrels:
-        // `export * as Schema from "./Schema"`. Only a file of internal/ is refused.
+        // `export * as Schema from "./Schema"`. Only a file of plumbing is refused.
         if (
           all !== undefined &&
           all.internals.size > 0 &&
-          isInternalPath(all.file)
+          standing(all.file) === "plumbing"
         ) {
           report(source.file, {
             start: statement.source.start,
@@ -1408,9 +1453,7 @@ const namespaces = new Map<
 const readAsOf = (
   cwd: string
 ): ReadonlyMap<string, ReadonlyMap<string, string>> => {
-  const root = join(cwd, "packages");
-  const modules = (existsSync(root) ? readdirSync(root) : [])
-    .flatMap((folder) => workspaceOf(join(root, folder)) ?? [])
+  const modules = workspacesOf(cwd)
     .flatMap((workspace) => [...workspace.entries])
     .filter((file) => existsSync(file) && /^[A-Z]/u.test(basename(file)));
   const stamp = modules
@@ -1537,15 +1580,26 @@ const names: Rule = {
 };
 
 /**
- * Whether a specifier names a module of the packages, or an entry that gives them: `../Event.ts`,
- * `arcadekit/Query` and `arcadekit`, but not a camelCase file such as `./internal/system.ts`, nor
- * the storage core, `arcadekit/ecs`.
+ * Whether a specifier, imported by the file `from` of the workspace at `cwd`, names a module of
+ * the packages, or an entry that gives them: `../Event.ts`, `arcadekit/Query` and `arcadekit`.
+ * A relative one names a module when it leads to an entry whose file is PascalCase, so not to a
+ * file that is no entry, such as `./internal/system.ts`. Nor does the storage core,
+ * `arcadekit/ecs`.
  */
-const ofAModule = (specifier: string): boolean =>
-  specifier.startsWith(".")
-    ? /^[A-Z]/u.test(basename(specifier))
-    : /^(?:arcadekit|@arcadekit\/three)(?:\/|$)/u.test(specifier) &&
-      specifier !== "arcadekit/ecs";
+const ofAModule = (specifier: string, from: string, cwd: string): boolean => {
+  if (!specifier.startsWith(".")) {
+    return (
+      /^(?:arcadekit|@arcadekit\/three)(?:\/|$)/u.test(specifier) &&
+      specifier !== "arcadekit/ecs"
+    );
+  }
+  const file = resolveFile(join(dirname(from), specifier));
+  return (
+    file !== undefined &&
+    /^[A-Z]/u.test(basename(file)) &&
+    workspacesOf(cwd).some(({ entries }) => entries.has(file))
+  );
+};
 
 const noRenamedImport: Rule = {
   meta: {
@@ -1557,7 +1611,13 @@ const noRenamedImport: Rule = {
   },
   create: (context) => ({
     ImportDeclaration: (node) => {
-      if (!ofAModule(node.source.value)) {
+      if (
+        !ofAModule(
+          node.source.value,
+          resolvePath(context.cwd, context.filename),
+          context.cwd
+        )
+      ) {
         return;
       }
       for (const specifier of node.specifiers) {
