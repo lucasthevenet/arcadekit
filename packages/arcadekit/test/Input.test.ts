@@ -397,7 +397,7 @@ describe("the input stage", () => {
           yield* made.input();
           expect(yield* pointsOf(made)).toBe(0);
           // And the input stage is not run from inside a tick.
-          let nested: App.App | undefined;
+          let nested: App.Any<never> | undefined;
           const Nested = System.tick("Nested", function* () {
             if (nested !== undefined) {
               yield* nested.input();
@@ -1837,9 +1837,9 @@ describe("the picture of the devices in the world", () => {
               systems: [Draw],
             })
           );
-          expect(
-            Exit.isFailure(yield* Effect.exit(app.dispatch(Shoot, {})))
-          ).toBe(true);
+          expect(yield* Effect.exit(app.dispatch(Shoot, {}))).toEqual(
+            Exit.fail(NotHeld.make({}))
+          );
           source.press("Space");
           source.move(Input.pointerX, 3);
           source.press(Input.pointerButton());
@@ -1858,9 +1858,9 @@ describe("the picture of the devices in the world", () => {
           yield* app.input();
           yield* app.tick(1);
           const held = yield* hashOf(app);
-          expect(
-            Exit.isFailure(yield* Effect.exit(app.dispatch(Shoot, {})))
-          ).toBe(true);
+          expect(yield* Effect.exit(app.dispatch(Shoot, {}))).toEqual(
+            Exit.fail(NotHeld.make({}))
+          );
           expect(yield* hashOf(app)).toBe(held);
         }).pipe(withSource(source));
       })
@@ -2539,6 +2539,50 @@ describe("controls", () => {
             "4:",
             "0: held pressed",
             "5: held pressed",
+          ]);
+        }).pipe(withSource(source));
+      })
+  );
+
+  it.effect(
+    "hear no release of a key bound while it is held and let go before the next sample, and hear its next press",
+    () =>
+      Effect.gen(function* () {
+        const source = Input.makeManualSource();
+        yield* Effect.gen(function* () {
+          const seen: string[] = [];
+          const Choose = System.input("in/Choose", function* () {
+            if ((yield* Input.Devices).pressed.includes("KeyK")) {
+              yield* Input.rebind(Jump, ["KeyK"]);
+            }
+          });
+          const Hear = System.input("in/Hear", function* () {
+            seen.push(said(0, yield* Input.Read(Jump)));
+          });
+          const Look = System.tick("in/Look", function* () {
+            seen.push(said((yield* Time).tick, yield* Input.Read(Jump)));
+          });
+          const app = yield* App.make(
+            App.define({ plugins: [Controls], systems: [Choose, Hear, Look] }),
+            { hashEvery: 0 }
+          );
+          const step = Effect.fnUntraced(function* () {
+            yield* app.input();
+            yield* app.tick(1);
+          });
+          source.press("KeyK");
+          yield* step();
+          source.release("KeyK");
+          yield* step();
+          source.press("KeyK");
+          yield* step();
+          expect(seen).toEqual([
+            "0:",
+            "1:",
+            "0:",
+            "2:",
+            "0: held pressed",
+            "3: held pressed",
           ]);
         }).pipe(withSource(source));
       })

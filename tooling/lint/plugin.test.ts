@@ -217,6 +217,37 @@ new RuleTester().run("id-casts", plugin.rules["id-casts"], {
     }),
 });
 
+new RuleTester().run(
+  "no-member-only-for-a-type",
+  plugin.rules["no-member-only-for-a-type"],
+  {
+    valid: [
+      {
+        name: "a carrier under a symbol, a brand, and an optional member that holds a value",
+        code: `declare const Types: unique symbol;
+interface Field<T, C> { readonly kind: string; readonly initial?: T; readonly [Types]?: C }
+interface Term { readonly _reads: true }
+class World { _watched = 0 }`,
+        filename: "field.ts",
+      },
+    ],
+    invalid: [
+      "interface Field<T, C> { readonly _C?: C }",
+      "type Component<R> = { readonly _requires?: readonly [R] }",
+    ].map((code) => ({
+      name: code,
+      code,
+      filename: "field.ts",
+      errors: [
+        {
+          message:
+            /^_\w+ holds no value and only carries a type.* as Plugin\.Plugin keeps its types under \[Types\]\.$/u,
+        },
+      ],
+    })),
+  }
+);
+
 new RuleTester().run("no-run-in-tests", plugin.rules["no-run-in-tests"], {
   valid: [
     {
@@ -242,6 +273,33 @@ new RuleTester().run("no-run-in-tests", plugin.rules["no-run-in-tests"], {
       {
         message:
           /runs an Effect by hand\. A test is an Effect itself: write it with it\.effect.* A helper of a test returns the effect for the test to yield\*\.$/u,
+      },
+    ],
+  })),
+});
+
+const inTest = (body: string) =>
+  `it.effect("refuses", () => Effect.gen(function* () {\n${body}\n}));`;
+
+new RuleTester().run("no-dropped-exit", plugin.rules["no-dropped-exit"], {
+  valid: [
+    "expect(yield* Effect.exit(app.dispatch(Go))).toEqual(Exit.fail(Refused.make({})));",
+    "const exit = yield* Effect.exit(app.dispatch(Go));",
+    "refused.push(yield* Effect.exit(app.dispatch(Go)));",
+    "yield* app.dispatch(Go);",
+    "yield* Effect.ignore(app.dispatch(Go));",
+  ].map((body) => ({ name: body, code: inTest(body) })),
+  invalid: [
+    "yield* Effect.exit(app.dispatch(Go));",
+    "void (yield* Effect.exit(app.dispatch(Go)));",
+    "for (const go of goes) {\n  yield* Effect.exit(app.dispatch(go));\n}",
+  ].map((body) => ({
+    name: body,
+    code: inTest(body),
+    errors: [
+      {
+        message:
+          /^This drops the exit of Effect\.exit, so the test passes whether the effect succeeded, failed or died\./u,
       },
     ],
   })),
@@ -310,6 +368,35 @@ new RuleTester().run("no-page", plugin.rules["no-page"], {
       errors: 1,
     },
   ],
+});
+
+/** A power, and the operator that raises it, as a pattern. */
+const powers = [
+  ["const max = 2 ** 32 - 1;", String.raw`\*\*`],
+  ["const range = 2 ** bits;", String.raw`\*\*`],
+  ["const curve = speed ** 1.5;", String.raw`\*\*`],
+  ["let n = 2; n **= 3;", String.raw`\*\*=`],
+] as const;
+
+new RuleTester().run("no-exponent", plugin.rules["no-exponent"], {
+  valid: [
+    "const max = 4_294_967_295;",
+    "const range = 1 << bits;",
+    "const square = x * x;",
+    "let n = 1; n *= 2;",
+  ].map((code) => ({ name: code, code })),
+  invalid: powers.map(([code, operator]) => ({
+    name: code,
+    code,
+    errors: [
+      {
+        message: new RegExp(
+          `^ECMAScript lets each engine round ${operator} its own way, as it does Math\\.pow`,
+          "u"
+        ),
+      },
+    ],
+  })),
 });
 
 /**
@@ -704,6 +791,49 @@ new RuleTester().run("names", plugin.rules.names, {
       ],
     })),
   ],
+});
+
+/** An import that renames what a module of the packages gives, the name, and the name it is given. */
+const renamings = [
+  [`import { Event as EventDef } from "../Event.ts";`, "Event", "EventDef"],
+  [
+    `import type { Emitter, Reader as EventReader } from "../Event.ts";`,
+    "Reader",
+    "EventReader",
+  ],
+  [`import { Query as Q } from "arcadekit";`, "Query", "Q"],
+  [`import { Session as Peer } from "arcadekit/net";`, "Session", "Peer"],
+  [`import { changed as watch } from "arcadekit/Query";`, "changed", "watch"],
+  [`import { Sprite as Drawn } from "@arcadekit/three";`, "Sprite", "Drawn"],
+] as const;
+
+new RuleTester().run("no-renamed-import", plugin.rules["no-renamed-import"], {
+  valid: [
+    `import { Event, Invalid } from "../Event.ts";`,
+    `import type { Refused } from "../Save.ts";`,
+    `import * as Query from "../Query.ts";`,
+    `import { make as makeSystem } from "./system.ts";`,
+    `import { World as EcsWorld } from "arcadekit/ecs";`,
+    `import { Random as EffectRandom } from "effect";`,
+    `import { Scene as ThreeScene } from "three";`,
+  ].map((code) => ({
+    name: code,
+    code,
+    filename: arcadekit("internal/eventBus.ts"),
+  })),
+  invalid: renamings.map(([code, imported, local]) => ({
+    name: code,
+    code,
+    filename: arcadekit("internal/eventBus.ts"),
+    errors: [
+      {
+        message: new RegExp(
+          `^${imported} is imported from "[^"]+" as ${local}\\. An import keeps the name its module gives it`,
+          "u"
+        ),
+      },
+    ],
+  })),
 });
 
 new RuleTester().run("no-empty-payload", plugin.rules["no-empty-payload"], {
