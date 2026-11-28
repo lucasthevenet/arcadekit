@@ -56,6 +56,37 @@
  *
  * As with `judge`, the first assumes nothing of the noise's shape, and a
  * disturbed run counts as one pair lost, however slow it was.
+ *
+ * `judgeBytes` judges what a frame allocates, which the loops that draw
+ * measure beside their time: a run's bytes are the median of 301 frames'
+ * growth of the heap. They do not move with the machine's load, but the
+ * runs of one build do not all give the same number. Each process
+ * optimises a frame's code its own way: over 120 runs of each variant, the
+ * runs gave two to six numbers, up to 2,272 bytes apart, and those of
+ * `byHand`, which allocates 2.5 MB a frame, fourteen over 152 bytes. The
+ * shares move from one comparison to the next. `smooth` gave 7,688 and
+ * 7,288 bytes about as often, and one build's median was 400 bytes from
+ * the other's in a comparison of two checkouts of one source. A cost added
+ * to every frame moves each of those numbers by its size. The head is
+ * heavier when both of these hold:
+ *
+ * - The base's runs allocated less than the head's in so many of the pairs
+ *   of one run of each that two builds alike would look so once in
+ *   `1 / CHANCE` comparisons or less, as `judgeAll` counts it.
+ * - The median of the differences of those pairs is more than `BYTES`. It
+ *   is the size of a cost added to every frame, however the shares moved:
+ *   0 for every variant in two comparisons of two checkouts of one source,
+ *   but for `byHand`, 4 bytes off.
+ *
+ * Resampled from those runs, 30 a build, two builds alike were heavier in
+ * 13 of 10,000 comparisons of the whole suite. A head that allocates 48
+ * bytes more a frame was heavier in 92% of the comparisons of a variant:
+ * every time where nine runs in ten or more give one number, and 57% to
+ * 66% of the time for `smooth`, `smoothFlat` and `smoothFlatAll`, whose
+ * most common number is fewer than seven runs in ten. A cost larger than
+ * the distance between a variant's numbers, such as the 3.3 to 3.6 KB a
+ * frame that #525 took away, makes every run of the head heavier than
+ * every run of the base, and is found every time.
  */
 
 /**
@@ -336,8 +367,9 @@ export const settledAll = (
   base.length > 0 && head.length > 0 && within(median(head) / median(base));
 
 /**
- * The variants that the commits of a change say they slow on purpose. A
- * commit says so with a line of its message that reads
+ * The variants that the commits of a change say they slow, or make
+ * heavier, on purpose. A commit says so with a line of its message that
+ * reads
  *
  *   Bench-slower: each, eachMany
  *
@@ -366,17 +398,91 @@ export const onPurpose = (log: string): Set<string> => {
   return named;
 };
 
+/**
+ * How many bytes a frame of the head may allocate beyond the base's, as
+ * `Allocated.more` counts them, before it is heavier: 32. In 10,000
+ * comparisons resampled from the runs of `byHand`, whose runs are scattered
+ * over 152 bytes, two builds alike passed the test of the pairs with it
+ * above 24 bytes six times, and above 32 none.
+ */
+export const BYTES = 32;
+
+export type Weight =
+  /** Heavier by more than the noise and `BYTES`, and no commit says it was meant. */
+  | "heavier"
+  /** Heavier by more than the noise and `BYTES`, as a commit of the change says it is. */
+  | "heavier on purpose"
+  | "lighter"
+  | "the same"
+  /** The base could not run it: there is nothing to compare with. */
+  | "new";
+
+/** What a frame of each build allocates, and what that comes to. */
+export interface Allocated {
+  readonly outcome: Weight;
+  /** The median of each build's runs, in bytes a frame. */
+  readonly base: number;
+  readonly head: number;
+  /**
+   * How many bytes more a frame of the head allocates than one of the
+   * base's: the median of the differences of the pairs of one run of each,
+   * the head's less the base's.
+   */
+  readonly more: number;
+}
+
+/**
+ * Compares the bytes a frame of one variant allocates, run by run, by two
+ * builds. `onPurpose` says that a commit of the change names the variant as
+ * one it slows, which covers what it allocates too.
+ */
+export const judgeBytes = (
+  base: readonly number[],
+  head: readonly number[],
+  onPurpose = false
+): Allocated => {
+  if (head.length === 0) {
+    throw new Error("judgeBytes() was given no run of the head to judge.");
+  }
+  if (base.length === 0) {
+    return { outcome: "new", base: Number.NaN, head: median(head), more: 0 };
+  }
+  const differences: number[] = [];
+  for (const run of head) {
+    for (const other of base) {
+      differences.push(run - other);
+    }
+  }
+  const more = median(differences);
+  // As with `judgeAll`: in how many pairs the build that looks lighter
+  // allocated less, and how often two builds alike would look so.
+  const share =
+    more >= 0
+      ? pairChance(pairsWon(base, head), base.length, head.length)
+      : pairChance(pairsWon(head, base), head.length, base.length);
+  return {
+    outcome:
+      share <= CHANCE && more > BYTES
+        ? onPurpose
+          ? "heavier on purpose"
+          : "heavier"
+        : share <= CHANCE && more < -BYTES
+          ? "lighter"
+          : "the same",
+    base: median(base),
+    head: median(head),
+    more,
+  };
+};
+
 export interface Line {
   readonly name: string;
   readonly label: string;
   /** The unit `verdict.base` and `verdict.head` are in. */
   readonly unit: string;
   readonly verdict: Verdict;
-  /**
-   * What a frame of each build allocates, the median of its runs, for a
-   * variant that measures it.
-   */
-  readonly bytes?: { readonly base: number; readonly head: number };
+  /** What a frame of each build allocates, for a variant that measures it. */
+  readonly bytes?: Allocated;
 }
 
 const percent = (ratio: number): string =>
@@ -390,6 +496,30 @@ const rarity = (share: number): string =>
 const count = (value: number): string =>
   Math.round(value).toLocaleString("en-US");
 
+/** Which lines of the table come first: each by the plainer of its verdicts. */
+const ranks: Record<Outcome | Weight, number> = {
+  slower: 0,
+  heavier: 0,
+  "slower on purpose": 1,
+  "heavier on purpose": 1,
+  faster: 2,
+  lighter: 2,
+  new: 3,
+  "the same": 4,
+};
+
+/** What the column of the bytes a frame allocates says of a line. */
+const weighed = ({ base, head, more, outcome }: Allocated): string =>
+  outcome === "new"
+    ? count(head)
+    : `${count(base)} → ${count(head)}, ${more < 0 ? "−" : "+"}${count(Math.abs(more))}${
+        outcome === "the same"
+          ? ""
+          : outcome === "heavier"
+            ? ", **heavier**"
+            : `, ${outcome}`
+      }`;
+
 /**
  * The comparison as a table in Markdown: what failed first, then what
  * changed. `plainly` heads the column of what `Verdict.beaten` counted, and
@@ -399,19 +529,14 @@ export const table = (
   lines: readonly Line[],
   plainly = "Runs that beat every run of the other"
 ): string => {
-  const rank = (line: Line): number =>
-    ["slower", "slower on purpose", "faster", "new", "the same"].indexOf(
-      line.verdict.outcome
+  const rank = ({ bytes, verdict }: Line): number =>
+    Math.min(
+      ranks[verdict.outcome],
+      bytes === undefined ? ranks["the same"] : ranks[bytes.outcome]
     );
   const withBytes = lines.some((line) => line.bytes !== undefined);
-  const bytesOf = ({ bytes, verdict }: Line): string =>
-    !withBytes
-      ? ""
-      : bytes === undefined
-        ? " |"
-        : verdict.outcome === "new"
-          ? ` ${count(bytes.head)} |`
-          : ` ${count(bytes.base)} → ${count(bytes.head)} |`;
+  const bytesOf = ({ bytes }: Line): string =>
+    !withBytes ? "" : bytes === undefined ? " |" : ` ${weighed(bytes)} |`;
   const rows = lines
     .map((line, at) => ({ line, at }))
     .toSorted((a, b) => rank(a.line) - rank(b.line) || a.at - b.at)
@@ -428,8 +553,11 @@ export const table = (
   ].join("\n");
 };
 
-/** The names of the variants that fail the check. */
+/** The names of the variants that fail the check: slower, or heavier. */
 export const failures = (lines: readonly Line[]): string[] =>
   lines
-    .filter((line) => line.verdict.outcome === "slower")
+    .filter(
+      ({ bytes, verdict }) =>
+        verdict.outcome === "slower" || bytes?.outcome === "heavier"
+    )
     .map((line) => line.name);
