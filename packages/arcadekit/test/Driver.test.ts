@@ -1,4 +1,4 @@
-import { afterEach, assert, describe, expect, it, vi } from "@effect/vitest";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
 import {
   Cause,
   Data,
@@ -483,12 +483,13 @@ describe("the frame loop", () => {
 });
 
 describe("the display when none is provided", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it.effect("is a timer, and stops with the loop", () =>
     Effect.gen(function* () {
+      // The timer runs on the test's clock: its timeouts, and the time it
+      // gives each frame.
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "performance"],
+      });
       // The frames it asks for are the timers of a sixtieth of a second.
       const asked: unknown[] = [];
       const cleared = new Set<unknown>();
@@ -512,21 +513,26 @@ describe("the display when none is provided", () => {
         }),
         { startImmediately: true }
       );
-      yield* Effect.promise(
-        () => new Promise((resolve) => setTimeout(resolve, 120))
-      );
+      vi.advanceTimersByTime(120);
       yield* Fiber.interrupt(fiber);
       const ticks = app!.time.tick;
-      // About 24 ticks in 120 ms at 200 Hz; a busy machine runs fewer, or
-      // takes longer over it.
       expect(ticks).toBeGreaterThan(3);
       // The frame that was asked for and not yet due was taken back, and no
       // other was.
       expect(asked.length).toBeGreaterThan(3);
       expect(asked.filter((id) => cleared.has(id))).toEqual([asked.at(-1)]);
-      yield* Effect.promise(() => new Promise((resolve) => set(resolve, 60)));
+      vi.advanceTimersByTime(60);
       expect(app!.time.tick).toBe(ticks);
-    })
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          // In this order: unstubbed, the globals are the fake timers again,
+          // which useRealTimers then takes away.
+          vi.unstubAllGlobals();
+          vi.useRealTimers();
+        })
+      )
+    )
   );
 });
 

@@ -41,6 +41,9 @@ const playIn = (
       .pop()!
   );
 
+// Each test waits for a process of its own synchronously, so it has no time
+// limit: one could not stop it, or end a hang, only fail it after it has
+// finished on a busy machine.
 describe("under a policy that forbids making code from text", () => {
   // What a page with a strict Content Security Policy is to V8: `eval` and
   // `new Function` throw.
@@ -69,9 +72,9 @@ describe("under a policy that forbids making code from text", () => {
     expect(there.generates).toBe(false);
     expect(generates()).toBe(true);
     expect(there.game).toEqual(JSON.parse(JSON.stringify(here)));
-  }, 30_000);
+  }, 0);
 
   it("is a policy the test would notice the lack of", () => {
     expect(playIn([]).generates).toBe(true);
-  }, 30_000);
+  }, 0);
 });

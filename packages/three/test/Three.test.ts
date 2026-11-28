@@ -412,10 +412,15 @@ const expectDrawn = (
   );
   for (let i = 0; i < wanted.length; i++) {
     for (let k = 0; k < 16; k++) {
-      expect(drawnRows[i]![k], `instance ${i}, element ${k}`).toBeCloseTo(
-        wanted[i]![k]!,
-        5
-      );
+      // The comparison toBeCloseTo makes, and expect only for a number that
+      // fails it: the tests that draw hundreds of entities a frame for a
+      // hundred frames spent most of their time in expect.
+      if (!(Math.abs(drawnRows[i]![k]! - wanted[i]![k]!) < 10 ** -5 / 2)) {
+        expect(drawnRows[i]![k], `instance ${i}, element ${k}`).toBeCloseTo(
+          wanted[i]![k]!,
+          5
+        );
+      }
     }
   }
 };
@@ -798,6 +803,9 @@ Three.objectsFrom("game/Bares", { of: bares, transform: Transform3d, from: Fores
       })
   );
 
+  // A fixed number of frames, which wait on nothing the test does not hand
+  // over itself. The limit is there to end a hang, not to time the frames,
+  // which take over 15 s on a busy machine.
   it.effect(
     "follows the entities as they move, come and go, and gain and lose a rotation or a scale",
     () =>
@@ -877,7 +885,8 @@ Three.objectsFrom("game/Bares", { of: bares, transform: Transform3d, from: Fores
             (one) => !world.has(one, Rotation) && !world.has(one, Scale)
           )
         ).toBe(true);
-      })
+      }),
+    { timeout: 600_000 }
   );
 
   it.effect(
@@ -1395,6 +1404,8 @@ describe("a flat game's Transform2d", () => {
       })
   );
 
+  // A fixed number of frames, as in Three.instances: the limit only ends a
+  // hang.
   it.effect(
     "is drawn by a kind of its own beside a kind of Transform3d, each from its own, whatever an entity has of the other",
     () =>
@@ -1512,7 +1523,8 @@ describe("a flat game's Transform2d", () => {
           )
         ).toBe(true);
         expect(alive.length).toBeGreaterThan(50);
-      })
+      }),
+    { timeout: 600_000 }
   );
 
   it.effect(
