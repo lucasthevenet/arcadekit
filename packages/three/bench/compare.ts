@@ -1,10 +1,10 @@
 /**
- * Did a change make the loops that draw slower? Runs the variants of
- * `bench/instances.ts` for two checkouts of the repository, the base and
- * this one, turn and turn about, and says for each whether this one is
- * slower by more than the noise, with the bytes a frame of each allocates
- * beside it. It ends with a failure if any is, unless a commit of the
- * change says it meant to.
+ * Did a change make the loops that draw slower, or what a frame of them
+ * allocates heavier? Runs the variants of `bench/instances.ts` for two
+ * checkouts of the repository, the base and this one, turn and turn about,
+ * and says for each whether this one is slower by more than the noise, and
+ * whether a frame of it allocates more. It ends with a failure if any is,
+ * unless a commit of the change says it meant to.
  *
  *   pnpm --filter @arcadekit/three bench:compare <base checkout> [options]
  *
@@ -38,15 +38,23 @@
  * second and a half, so the whole suite takes about half an hour, and the
  * four smooth variants, `--only smooth,smoothAll,smoothFlat,smoothFlatAll`,
  * six minutes.
+ *
+ * What a frame allocates is judged by `judgeBytes`: a variant is heavier
+ * when the base's runs allocated less than its own in so many of the pairs
+ * of one run of each that it is no accident, and the median of the
+ * differences of those pairs is more than `BYTES`, 32 bytes. Its comment in
+ * `bench/verdict.ts` says why. A commit that names a variant in its
+ * `Bench-slower:` line means it to be heavier too, if it is.
  */
 import { compare, report } from "../../arcadekit/bench/checkouts.ts";
 import type { Suite } from "../../arcadekit/bench/checkouts.ts";
 import {
+  BYTES,
   CHANCE,
   FLOOR,
   failures,
   judgeAll,
-  median,
+  judgeBytes,
   table,
 } from "../../arcadekit/bench/verdict.ts";
 import type { Line } from "../../arcadekit/bench/verdict.ts";
@@ -93,27 +101,36 @@ const lines: Line[] = compared.map(({ base, head, label, meant, name }) => ({
     head.map(({ ns }) => ns),
     meant
   ),
-  bytes: {
-    base:
-      base.length === 0 ? Number.NaN : median(base.map(({ bytes }) => bytes)),
-    head: median(head.map(({ bytes }) => bytes)),
-  },
+  bytes: judgeBytes(
+    base.map(({ bytes }) => bytes),
+    head.map(({ bytes }) => bytes),
+    meant
+  ),
 }));
 const failed = failures(lines);
+const slower = lines
+  .filter(({ verdict }) => verdict.outcome === "slower")
+  .map(({ name }) => name);
+const heavier = lines
+  .filter(({ bytes }) => bytes?.outcome === "heavier")
+  .map(({ name }) => name);
 report(
   [
     failed.length === 0
-      ? "### The loops that draw are no slower"
-      : `### The loops that draw are slower: ${failed.join(", ")}`,
+      ? "### The loops that draw are no slower and no heavier"
+      : `### The loops that draw are ${[
+          ...(slower.length === 0 ? [] : [`slower: ${slower.join(", ")}`]),
+          ...(heavier.length === 0 ? [] : [`heavier: ${heavier.join(", ")}`]),
+        ].join("; ")}`,
     "",
     table(lines, "Pairs of runs, one of each, that the faster won"),
     "",
-    `Each build's time, and what a frame allocates, is the median of its runs. A variant is slower when its median run is more than ${FLOOR * 100}% slower than the base's and the base's runs beat its own in so many of the pairs of one run of each that two builds alike would look so once in ${1 / CHANCE} comparisons or less.`,
+    `Each build's time, and what a frame allocates, is the median of its runs. A variant is slower when its median run is more than ${FLOOR * 100}% slower than the base's and the base's runs beat its own in so many of the pairs of one run of each that two builds alike would look so once in ${1 / CHANCE} comparisons or less. It is heavier when the base's runs allocated less than its own in so many of the pairs of one run of each that two builds alike would look so once in ${1 / CHANCE} comparisons or less, and the median of the differences of those pairs is more than ${BYTES} bytes.`,
     ...(failed.length === 0
       ? []
       : [
           "",
-          `If the change is meant to slow ${failed.length === 1 ? "it" : "them"}, a commit of it says so, with a line in its message: \`Bench-slower: ${failed.join(", ")}\`.`,
+          `If the change is meant to make ${failed.length === 1 ? "it" : "them"} slower or heavier, a commit of it says so, with a line in its message: \`Bench-slower: ${failed.join(", ")}\`.`,
         ]),
   ].join("\n"),
   failed

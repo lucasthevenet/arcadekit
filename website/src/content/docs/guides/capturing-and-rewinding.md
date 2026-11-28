@@ -25,7 +25,7 @@ const program = Effect.gen(function* () {
 ```
 
 - A moment holds what a [save](saving-and-loading.md) does: the world, the game time, the actions queued for the next tick, the events waiting to be read with every reader's place in them, what change queries haven't visited, and the log's length. `rewind` restores all of it in place, and takes the log back to that length. The app, its world and its services are the same objects as before.
-- A moment lives in memory and belongs to one app in one run of the program. It holds pending actions and events as they are, without encoding them. A game whose pending payload its schema doesn't take can't be saved, but it can be captured.
+- A moment lives in memory and belongs to one app in one run of the program. It holds pending actions and events as they are, without encoding them. A game whose pending payload its schema doesn't take, or whose `Field.bool` a loop gave a number other than 0 or 1, can't be saved, but it can be captured.
 - Capture and rewind only between ticks. Either call throws during a tick, a run of the frame or input stage, or a handler.
 - A rewind leaves state outside the world as it is, such as a variable of a module. [Prepare a game for online play](sessions.md#prepare-a-game-for-online-play) says what to keep in the world.
 - A `Field.transient` field keeps its value through a rewind in a table that nothing changed since the moment: no loop or `world.set` wrote its component there, and no entity joined or left the table. Elsewhere it is `undefined`, and the system that builds it builds it again. A cache in a transient field survives a rewind past ticks that didn't touch what it caches.
@@ -88,14 +88,14 @@ Browser.runMain(
 );
 ```
 
-`Timeline.keep(app)` keeps a game's turns: the game as it was before each turn, for as long as the scope it runs in lasts. A **turn** is what a tick or a dispatched action did with what came from outside: a move of the player's, from a key, a UI or `app.enqueue`. A tick with nothing from outside isn't one.
+`Timeline.keep(app)` keeps a game's turns: the game as it was before each turn, for as long as the scope it runs in lasts. A **turn** is what a tick or a dispatched action did with what came from outside: a move of the player's, from a key, a UI or `app.enqueue`. A tick with nothing from outside isn't one, and neither is a move the rules refuse.
 
 - `Timeline.Undo` goes back a turn, and `Timeline.Redo` forward again one it went back. They are actions, so a key bound to them in the input stage, a UI that sends them with `ui.send(Timeline.Undo)`, and the rules ask for them alike. The game lists `Timeline.plugin`, which handles them, and the app goes back or forward once the tick that applies one has run.
 - Code outside the game goes back and forward with `Timeline.undo(app)` and `Timeline.redo(app)`, between ticks. Each succeeds with whether there was a turn to go to.
 - Going back is a rewind, so the log goes with it. A recording holds the turns that are left, and replays to the game as it is.
 - A move, a load or a rewind gives up every turn ahead: there is nothing to redo once the player has played on. A tick with no move gives up none, so a game that ticks by itself keeps its redo until the next move, as a game that ticks only when needed does.
 - A redo goes to the game as it was at the undo, and gives up the ticks run since, as an undo gives up those run since the turn. What moves at rest, such as a running timer, is as it was at the undo.
-- `app.load` gives up every turn kept, which are of the game the load replaced.
+- `app.load` and `Timeline.rewind` give up every turn kept, which are of the game the load replaced or the rewind left.
 - It keeps the `last` turns, 100 by default. It captures the game when a move arrives, before the tick or the dispatch that applies it, which costs what changed since the last capture. A tick with no move captures nothing, so a game at rest pays for no capture.
 - An app that a session steps can't be kept: it has no `tick`, and a turn gone back would be this machine's alone.
 

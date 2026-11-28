@@ -292,8 +292,10 @@ export default defineConfig({
         "arcadekit/no-page": "error",
         "arcadekit/no-code-from-text": "error",
         "arcadekit/top-level-classes": "error",
+        "arcadekit/no-member-only-for-a-type": "error",
         "arcadekit/no-unused-internal": "error",
         "arcadekit/names": "error",
+        "arcadekit/no-renamed-import": "error",
       },
     },
     {
@@ -303,6 +305,12 @@ export default defineConfig({
       files: ["packages/*/test/**", "examples/**/*.test.ts"],
       excludeFiles: ["packages/arcadekit/test/policyGame.ts"],
       rules: { "arcadekit/no-run-in-tests": "error" },
+    },
+    {
+      // A test asserts the exit that Effect.exit gives it. Dropped, a
+      // refusal of the wrong kind or a defect would pass.
+      files: ["packages/*/test/**", "examples/**/*.test.ts"],
+      rules: { "arcadekit/no-dropped-exit": "error" },
     },
     {
       // The code of the tick keeps what it changes in the world, except in
@@ -372,7 +380,7 @@ export default defineConfig({
     {
       // What arcadekit computes is the same in every engine, so a tick that
       // calls it is too. ECMA-262 lets each engine round these functions of
-      // Math its own way.
+      // Math, and the operator **, its own way.
       files: ["packages/arcadekit/src/**"],
       rules: {
         "no-restricted-properties": [
@@ -406,6 +414,7 @@ export default defineConfig({
             message: `ECMAScript lets each engine round Math.${property} its own way, so peers on different engines that ran it in a tick would come apart. Compute with + - * / and Math.sqrt, which IEEE 754 rounds one way, as Vec2 does, and take a sine or a cosine from src/internal/trig.ts.`,
           })),
         ],
+        "arcadekit/no-exponent": "error",
       },
     },
     {

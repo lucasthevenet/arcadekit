@@ -1,6 +1,7 @@
 // The Oxlint plugin `arcadekit`: the rules of what a file of a published package may import,
 // contain or export. oxlint.config.ts turns them on for packages/*/src, no-outside-state and
-// no-empty-payload for the benchmarks and examples/ too, and no-run-in-tests for the tests of both.
+// no-empty-payload for the benchmarks and examples/ too, and no-run-in-tests and no-dropped-exit
+// for the tests of both.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
@@ -212,6 +213,37 @@ const noCodeFromText: Rule = {
   },
 };
 
+const noExponent: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "No source raises a number to a power with ** or **=, which each engine may round its own way, as it may Math.pow.",
+    },
+  },
+  create: (context) => {
+    const report = (
+      node: NodeOf<"BinaryExpression"> | NodeOf<"AssignmentExpression">
+    ): void =>
+      context.report({
+        node,
+        message: `ECMAScript lets each engine round ${node.operator} its own way, as it does Math.pow, so peers on different engines that ran it in a tick would come apart. Multiply, which IEEE 754 rounds one way, and write a power of two out as its number, 4_294_967_296, or as 1 << n for an n under 31.`,
+      });
+    return {
+      BinaryExpression: (node) => {
+        if (node.operator === "**") {
+          report(node);
+        }
+      },
+      AssignmentExpression: (node) => {
+        if (node.operator === "**=") {
+          report(node);
+        }
+      },
+    };
+  },
+};
+
 /** What runs an Effect by hand, as `Effect.<name>`. */
 const runsByHand = new Set([
   "runSync",
@@ -244,6 +276,42 @@ const noRunInTests: Rule = {
         context.report({
           node,
           message: `Effect.${node.property.name} runs an Effect by hand. A test is an Effect itself: write it with it.effect from @effect/vitest, or it.live where it waits in real time, and yield* the effect in it. A helper of a test returns the effect for the test to yield*.`,
+        });
+      }
+    },
+  }),
+};
+
+/** Whether an expression is `yield* Effect.exit(...)`. */
+const yieldsExit = (
+  node: NodeOf<"ExpressionStatement">["expression"]
+): boolean =>
+  node.type === "YieldExpression" &&
+  node.delegate &&
+  node.argument?.type === "CallExpression" &&
+  dottedName(node.argument.callee) === "Effect.exit";
+
+const noDroppedExit: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "A test does not drop what yield* Effect.exit(...) gives, alone or under void: it asserts it.",
+    },
+  },
+  create: (context) => ({
+    ExpressionStatement: (node) => {
+      const { expression } = node;
+      if (
+        yieldsExit(expression) ||
+        (expression.type === "UnaryExpression" &&
+          expression.operator === "void" &&
+          yieldsExit(expression.argument))
+      ) {
+        context.report({
+          node,
+          message:
+            "This drops the exit of Effect.exit, so the test passes whether the effect succeeded, failed or died. Assert it, as expect(yield* Effect.exit(app.dispatch(Go))).toEqual(Exit.fail(Refused.make({}))) does, or yield* the effect alone where it must succeed.",
         });
       }
     },
@@ -506,6 +574,31 @@ const noOutsideState: Rule = {
           message: reference.isWrite()
             ? `This sets ${name}, a variable declared outside the frame or input system it is in: every app of the game shares it, and closing an app doesn't let go of it. Keep what a frame or an input system keeps from one frame to the next in a System.local, of which each app has its own: const Kept = System.local(() => ({ ${name}: ... })), then (yield* Kept).${name} in the system.`
             : `This changes ${name}, an object its module makes once, from a frame or an input system: every app of the game shares it, and closing an app doesn't let go of it. Make it in a System.local, of which each app has its own: const Kept = System.local(() => ...), the dots being what makes ${name} now, then const ${name} = yield* Kept in the system. What code outside the app reads, such as what it draws on, is given to the app as a service instead.`,
+        });
+      }
+    },
+  }),
+};
+
+const noMemberOnlyForAType: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "A type carries a parameter that no member holds under a key its module declares and doesn't export, not under an optional member named with an underscore.",
+    },
+  },
+  create: (context) => ({
+    TSPropertySignature: (node) => {
+      if (
+        node.optional &&
+        !node.computed &&
+        node.key.type === "Identifier" &&
+        node.key.name.startsWith("_")
+      ) {
+        context.report({
+          node: node.key,
+          message: `${node.key.name} holds no value and only carries a type, and an editor offers it to a game and the reference page shows it. Key it by a symbol the module declares and doesn't export, declare const Types: unique symbol, as Plugin.Plugin keeps its types under [Types].`,
         });
       }
     },
@@ -1152,15 +1245,6 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
   );
   for (const source of sources.values()) {
     if (entryFiles.has(source.file)) {
-      for (const internals of source.internals.values()) {
-        for (const internal of internals) {
-          report(source.file, {
-            start: internal.start,
-            end: internal.end,
-            message: `${internal.name} is @internal, but ${source.path} is an entry, which a game imports: an entry's own file exports only what a game uses. Move it to the internal/ folder beside the module and import it from there, or make it public and give it a doc comment.`,
-          });
-        }
-      }
       for (const statement of source.publics) {
         if (statement.type !== "ExportNamedDeclaration") {
           continue;
@@ -1257,11 +1341,11 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
  * What is @internal stays out of what a game imports, as Effect's `no-unused-internal` rule
  * keeps it (packages/tools/oxc in Effect's repository), ported here: Effect's package is
  * private: an @internal export a public signature names, one a public module exports again, and
- * one no source uses. Beyond Effect's, an entry's own file, which a package.json names by its
- * `source` condition, declares no @internal export and no @internal member of a public export:
- * what a game sees after `State.` or on what a system yields is what it may use. A member keyed
- * by a symbol the file doesn't export may be @internal, since no game can name it: a member that
- * only carries types, which the site's reference leaves out.
+ * one no source uses. Beyond Effect's, no public export of an entry's own file, which a
+ * package.json names by its `source` condition, has an @internal member, unless a symbol the file
+ * doesn't export keys it: what a system yields has no member a game can call and must not. An
+ * @internal export may stay in that file. A member keyed by a symbol no game can name only
+ * carries types, and the site's reference leaves it out.
  * It reads the sources of every package, again whenever one has changed, since what it finds
  * in a file depends on the others. A test is no source, so what only a test uses is unused.
  * Like Effect's, it reads a signature that is written out: an export made by a call, such as
@@ -1272,7 +1356,7 @@ const noUnusedInternal: Rule = {
     type: "problem",
     docs: {
       description:
-        "What is @internal is named by no public signature or export, is declared in no entry's file, and is used by a source.",
+        "What is @internal is named by no public signature or export, is no member of an entry's public export, and is used by a source.",
     },
   },
   create: (context) => {
@@ -1452,6 +1536,49 @@ const names: Rule = {
   },
 };
 
+/**
+ * Whether a specifier names a module of the packages, or an entry that gives them: `../Event.ts`,
+ * `arcadekit/Query` and `arcadekit`, but not a camelCase file such as `./internal/system.ts`, nor
+ * the storage core, `arcadekit/ecs`.
+ */
+const ofAModule = (specifier: string): boolean =>
+  specifier.startsWith(".")
+    ? /^[A-Z]/u.test(basename(specifier))
+    : /^(?:arcadekit|@arcadekit\/three)(?:\/|$)/u.test(specifier) &&
+      specifier !== "arcadekit/ecs";
+
+const noRenamedImport: Rule = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "A named import from a module of the packages keeps the name the module gives it.",
+    },
+  },
+  create: (context) => ({
+    ImportDeclaration: (node) => {
+      if (!ofAModule(node.source.value)) {
+        return;
+      }
+      for (const specifier of node.specifiers) {
+        if (specifier.type !== "ImportSpecifier") {
+          continue;
+        }
+        const imported =
+          specifier.imported.type === "Identifier"
+            ? specifier.imported.name
+            : specifier.imported.value;
+        if (imported !== specifier.local.name) {
+          context.report({
+            node: specifier,
+            message: `${imported} is imported from "${node.source.value}" as ${specifier.local.name}. An import keeps the name its module gives it, so that a search for ${imported} finds every file that uses it. Import it as ${imported}. Where that name is taken, or is a word no variable can have, as Query's with is, import the module whole with import * as, and read the name after it.`,
+          });
+        }
+      }
+    },
+  }),
+};
+
 /** `Action.define` for `Action.define(...)`: the name of a call to a member of a namespace. */
 const dottedName = (callee: Callee): string | undefined =>
   callee.type === "MemberExpression" &&
@@ -1525,12 +1652,16 @@ export default {
     "entry-imports": entryImports,
     "no-page": noPage,
     "no-code-from-text": noCodeFromText,
+    "no-exponent": noExponent,
     "no-run-in-tests": noRunInTests,
+    "no-dropped-exit": noDroppedExit,
     "top-level-classes": topLevelClasses,
     "no-outside-state": noOutsideState,
+    "no-member-only-for-a-type": noMemberOnlyForAType,
     "id-casts": idCasts,
     "no-unused-internal": noUnusedInternal,
     names,
+    "no-renamed-import": noRenamedImport,
     "no-empty-payload": noEmptyPayload,
   },
 };

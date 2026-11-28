@@ -58,12 +58,12 @@ export declare namespace Entity {
 export const INDEX_BITS = 22;
 export const INDEX_MASK = (1 << INDEX_BITS) - 1;
 /** The number of indexes: what an id's generation is multiplied by. */
-const INDEX_RANGE = 2 ** INDEX_BITS;
+const INDEX_RANGE = 1 << INDEX_BITS;
 /**
  * The number of generations a slot has, from 0 up to this minus one. Once a
  * slot's last generation is used, the slot is retired.
  */
-export const GENERATIONS = 2 ** (53 - INDEX_BITS);
+export const GENERATIONS = (Number.MAX_SAFE_INTEGER + 1) / INDEX_RANGE;
 
 // The one place an id and its number are converted, either way. The storage
 // core keeps ids as numbers in `Float64Array`s.
@@ -160,6 +160,8 @@ export interface RefCodec<T> {
   decode(data: unknown): T;
 }
 
+declare const ColumnType: unique symbol;
+
 /**
  * A field type, as `Field` gives them: how one field of a component is
  * stored, saved and hashed.
@@ -186,10 +188,8 @@ export interface FieldDef<T, C> {
    * any other number, and written as 0 or 1. Undefined on any other.
    */
   readonly bool?: true;
-  /** Never set: it carries `T` in the type. */
-  readonly _T?: T;
-  /** Never set: it carries `C` in the type. */
-  readonly _C?: C;
+  /** Holds no value. It carries `C` in the type. */
+  readonly [ColumnType]?: C;
 }
 
 const field = <T, C>(kind: FieldKind): FieldDef<T, C> => ({ kind });
@@ -319,13 +319,17 @@ export type ReadonlyColumnsOf<S extends Schema> = {
     : never;
 };
 
+declare const ReadBrand: unique symbol;
+declare const MaybeBrand: unique symbol;
+declare const WatchedBrand: unique symbol;
+
 /**
  * What the type of a query term carries when the query only reads it. It exists
  * only in the type, and tells `each` and `eachChunk` to hand out something that
  * can't be assigned.
  */
 export interface ReadOnlyTerm {
-  readonly _reads: true;
+  readonly [ReadBrand]: true;
 }
 
 /**
@@ -334,7 +338,7 @@ export interface ReadOnlyTerm {
  * for a table that doesn't have it.
  */
 export interface MaybeTerm {
-  readonly _maybe: true;
+  readonly [MaybeBrand]: true;
 }
 
 /** `undefined` for a term an entity may lack, and nothing for any other. */
@@ -353,7 +357,7 @@ export type AccessorsOf<D extends readonly ComponentDef[]> = {
  * that writes a term it watches.
  */
 export interface WatchedTerm {
-  readonly _watched: true;
+  readonly [WatchedBrand]: true;
 }
 
 /** The names of the terms a query both watches for writes and writes. */
@@ -471,6 +475,8 @@ export interface Accessor {
  */
 export type AccessorMode = "writes" | "notes" | "reads" | "frozen";
 
+declare const Requires: unique symbol;
+
 /**
  * A component's definition, as `Component.define`, `Component.tag` and
  * `Component.relation` return it. A query names it as a term, and
@@ -544,7 +550,7 @@ export interface ComponentDef<
    * Holds no value. It carries the names of `requires`, in a tuple so that a
    * component that requires nothing has none, whatever the compiler's options.
    */
-  readonly _requires?: readonly [R];
+  readonly [Requires]?: readonly [R];
   /**
    * Pairs this component with a value, for `spawn` and `add`. It is a method,
    * so that a component of any fields is a `ComponentDef`.
@@ -589,7 +595,7 @@ export const isComponentDef = (u: ComponentInput): u is ComponentDef =>
  */
 export type RequiredOf<I> = I extends { readonly def: infer D }
   ? RequiredOf<D>
-  : I extends { readonly _requires?: readonly [infer R extends string] }
+  : I extends { readonly [Requires]?: readonly [infer R extends string] }
     ? R
     : never;
 
