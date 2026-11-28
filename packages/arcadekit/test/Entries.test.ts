@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Context, Effect } from "effect";
-import type { Exit, Layer } from "effect";
+import type { Layer } from "effect";
 
 import * as Action from "../src/Action.ts";
 import * as Assets from "../src/Assets.ts";
@@ -19,6 +19,7 @@ import * as Setting from "../src/Setting.ts";
 import * as Sound from "../src/Sound.ts";
 import * as System from "../src/System.ts";
 import * as View from "../src/View.ts";
+import type { ReturningExit, Unlisted } from "./exits.ts";
 
 // Vite gives a test the text of files, and the modules themselves: the
 // sources of the package, and its manifest. Declared here, since the tests
@@ -542,37 +543,37 @@ describe("a service", () => {
   );
 });
 
-/** The functions of the modules `Entry` gives that return an `Exit`, as `Module.name`. */
-type ReturningExit<Entry> = {
-  [M in keyof Entry & string]: {
-    [K in keyof Entry[M] & string]: Entry[M][K] extends (
-      ...args: never
-    ) => infer R
-      ? R extends Exit.Exit<unknown, unknown>
-        ? `${M}.${K}`
-        : never
-      : never;
-  }[keyof Entry[M] & string];
-}[keyof Entry & string];
-
-describe("a function an entry gives", () => {
+describe("a function an entry gives, and a method of what it gives", () => {
   it("returns an Effect where it can fail, and an Exit only where it is listed here", () => {
-    expectTypeOf<ReturningExit<typeof Main>>().toEqualTypeOf<
-      "Event.decode" | "Event.encode" | "Replay.decode" | "Save.decode"
-    >();
-    expectTypeOf<ReturningExit<typeof Net>>().toEqualTypeOf<
-      | "Message.decode"
-      | "Message.decodeAside"
-      | "Message.decodeNotice"
-      | "Relay.forward"
-      | "Relay.join"
-    >();
-    expectTypeOf<ReturningExit<typeof BrowserEntry>>().toEqualTypeOf<never>();
     expectTypeOf<
-      ReturningExit<{
-        readonly Schemas: typeof Schemas;
-        readonly Services: typeof Services;
-      }>
-    >().toEqualTypeOf<never>();
+      Unlisted<
+        ReturningExit<typeof Main>,
+        "Event.decode" | "Event.encode" | "Replay.decode" | "Save.decode"
+      >
+    >().toEqualTypeOf<"as listed">();
+    expectTypeOf<
+      Unlisted<
+        ReturningExit<typeof Net>,
+        | "Message.decode"
+        | "Message.decodeAside"
+        | "Message.decodeNotice"
+        | "Relay.forward"
+        | "Relay.join"
+        | "Relay.make().connect"
+        | "Relay.make().connect().receive"
+      >
+    >().toEqualTypeOf<"as listed">();
+    expectTypeOf<
+      Unlisted<ReturningExit<typeof BrowserEntry>, never>
+    >().toEqualTypeOf<"as listed">();
+    expectTypeOf<
+      Unlisted<
+        ReturningExit<{
+          readonly Schemas: typeof Schemas;
+          readonly Services: typeof Services;
+        }>,
+        never
+      >
+    >().toEqualTypeOf<"as listed">();
   });
 });
