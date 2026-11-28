@@ -136,6 +136,7 @@ declare const SoundsBrand: unique symbol;
  * @category Models
  */
 export class Sheet<N extends string = string, K extends string = string> {
+  /** @internal Holds no value. It carries the names of the sheet's sounds. */
   declare readonly [SoundsBrand]: K;
 
   constructor(

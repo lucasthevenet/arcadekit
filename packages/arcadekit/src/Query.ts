@@ -56,6 +56,7 @@ export class Query<D extends Terms, W extends Watching = Watching>
   implements QuerySpec<D>
 {
   declare readonly [Described]: true;
+  /** @internal Holds no value. It carries what the query watches. */
   declare readonly [WatchingBrand]: W;
 
   constructor(
