@@ -81,8 +81,8 @@ import * as Plugin from "../Plugin.ts";
 import type * as Save from "../Save.ts";
 import * as Timeline from "../Timeline.ts";
 import type * as Drift from "./Drift.ts";
-import { build as buildPeer } from "./internal/peer.ts";
 import type { Message } from "./Message.ts";
+import { build as buildPeer } from "./peer.ts";
 
 /**
  * Options for a session: how its game starts, as `App.make` takes it, this
