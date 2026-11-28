@@ -334,6 +334,9 @@ describe("a session joined to a transport", () => {
       })
   );
 
+  // Two games of a fixed number of frames over a hub in memory, which wait
+  // on nothing the test does not step itself. The limit is there to end a
+  // hang, not to time the games, which take over 40 s on a busy machine.
   it.effect(
     "plays on to the same game when a peer is cut off and comes back, with what was lost sent again",
     () =>
@@ -421,7 +424,8 @@ describe("a session joined to a transport", () => {
             })
           );
         }
-      })
+      }),
+    { timeout: 600_000 }
   );
 
   it.effect(
@@ -520,6 +524,8 @@ describe("a session joined to a transport", () => {
       })
   );
 
+  // Two games of a fixed number of frames, as above: the limit only ends a
+  // hang.
   it.effect(
     "slows the peer whose clock runs fast, so that it neither waits for the other nor runs far ahead",
     () =>
@@ -612,7 +618,8 @@ describe("a session joined to a transport", () => {
         expect(slowed.waited).toBe(0);
         // And what she runs again when grace's moves come in is less.
         expect(slowed.resimulated).toBeLessThan(free.resimulated);
-      })
+      }),
+    { timeout: 600_000 }
   );
 
   it.effect(
