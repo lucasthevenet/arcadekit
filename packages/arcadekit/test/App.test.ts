@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Data, Effect, Exit, Fiber, Layer, Scope } from "effect";
+import { Data, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect";
 
-import { App, Plugin, System, Timeline } from "../src/index.ts";
+import { Action, App, Plugin, System, Timeline } from "../src/index.ts";
 
 /** A plugin whose layer notes when it is acquired and released. */
 const makeHeld = () => {
@@ -73,6 +73,23 @@ describe("an app", () => {
         >();
       })
   );
+
+  it("with handlers is no App.App of none, whose dispatchByName would leave out their refusals", () => {
+    class No extends Schema.TaggedError<No>()("app/No", {}) {}
+    const Move = Action.define("app/Move", {
+      payload: Schema.Struct({ dx: Schema.Number }),
+      error: No,
+    });
+    const moving = Action.handler(Move, function* () {
+      return yield* No.make({});
+    });
+    type Game = App.App<never, typeof moving>;
+    expectTypeOf<Game>().not.toExtend<App.App>();
+    expectTypeOf<Game>().toExtend<App.Any<never>>();
+    expectTypeOf<ReturnType<Game["dispatchByName"]>>().toEqualTypeOf<
+      Effect.Effect<unknown, No | Action.Unknown | Action.InvalidPayload>
+    >();
+  });
 
   it("requires no scope to be made: it has one of its own", () => {
     const { Held } = makeHeld();
