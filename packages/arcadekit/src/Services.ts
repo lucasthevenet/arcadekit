@@ -321,9 +321,11 @@ export interface Spawning<in N extends string> {
   /** Queues an entity to despawn. */
   despawn(entity: Entity | Spawned): void;
   /**
-   * Returns whether an entity is queued to despawn. It stays alive until the
-   * system or handler finishes. An entity that a relation despawns along with
-   * a queued one is not queued itself.
+   * Returns whether an entity is queued to despawn, or goes with one that is
+   * through a relation, at any depth. It stays alive until the system or
+   * handler finishes. Who points at whom is read from the world, and not
+   * from the queue: a relation that a command queued before the despawn
+   * adds, points elsewhere or removes counts once the commands are applied.
    */
   despawning(entity: Entity | Spawned): boolean;
   /** Queues a component to remove from an entity. */

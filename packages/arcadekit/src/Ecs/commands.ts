@@ -4,7 +4,12 @@
  *
  * No Effect dependency.
  */
-import { frozenWrite, placedOf } from "./component.ts";
+import {
+  frozenWrite,
+  isComponentDef,
+  placedOf,
+  targetOf,
+} from "./component.ts";
 import type { ComponentDef, ComponentInput, Entity } from "./component.ts";
 import type { Targeted } from "./relation.ts";
 import type { Spawned } from "./Spawned.ts";
@@ -62,7 +67,16 @@ type Command =
  */
 export class CommandBuffer<Id extends Entity | Spawned = Entity> {
   private ops: Command[] = [];
+  /**
+   * The entities that go when the buffer is applied, for `despawning`: those
+   * queued to despawn, and once `walked`, those their despawns take.
+   */
   private readonly despawns = new Set<Entity>();
+  /**
+   * Whether `despawns` holds what the queued despawns take. It is worked out
+   * when first needed, so that commands nobody asks pay nothing for it.
+   */
+  private walked = false;
 
   /** Makes an empty buffer for `world`. */
   constructor(readonly world: World) {}
@@ -89,6 +103,11 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
       inputs,
       fresh: this.world._reservedFresh,
     });
+    if (this.despawns.size > 0) {
+      for (const input of inputs) {
+        this.relate(entity, input);
+      }
+    }
     // The id the buffer is made to give: an app's is `Spawned`.
     return entity as Id;
   }
@@ -98,14 +117,30 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
     this.refuseFrozen("despawn");
     const target = applied(entity);
     this.ops.push({ op: "despawn", entity: target });
-    this.despawns.add(target);
+    this.doom(target);
   }
 
   /**
-   * Returns whether a despawn of `entity` is queued. An entity that a
-   * relation despawns along with a queued one is not queued itself.
+   * Returns whether `entity` goes when the buffer is applied: a despawn of it
+   * is queued, or a queued despawn takes it with it through a relation, at
+   * any depth, as `World.despawn` does. It goes too when a command queued
+   * after the despawn spawns it, or adds to it, a relation that despawns with
+   * its target, to one that goes: the relation then finds its target gone.
+   *
+   * Who points at whom is read from the world, and not from the queue. A
+   * relation that a command queued before the despawn adds, points elsewhere
+   * or removes is made when the buffer is applied, and counts only from then:
+   * after `add(turret, ChildOf.of({ target: truck }))` and `despawn(truck)`,
+   * `despawning(turret)` is false, though the turret goes with the truck.
+   *
+   * The first call works out what the despawns queued so far take with them,
+   * as `World.despawn` finds it, and a despawn queued after it is worked out
+   * as it is queued: a call is a lookup.
    */
   despawning(entity: Entity | Id): boolean {
+    if (!this.walked) {
+      this.walk();
+    }
     return this.despawns.has(applied(entity));
   }
 
@@ -120,7 +155,11 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
   ): void {
     this.refuseFrozen("add");
     this.world._registerAll([input]);
-    this.ops.push({ op: "add", entity: applied(entity), input });
+    const target = applied(entity);
+    this.ops.push({ op: "add", entity: target, input });
+    if (this.despawns.size > 0) {
+      this.relate(target, input);
+    }
   }
 
   /** Queues removing a component, which `apply` makes as `World.remove` does. */
@@ -136,6 +175,56 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
     }
   }
 
+  /** Adds to `despawns` what a queued command makes go, as it was queued. */
+  private note(cmd: Command): void {
+    if (cmd.op === "despawn") {
+      this.doom(cmd.entity);
+    } else if (cmd.op === "spawn" && this.despawns.size > 0) {
+      for (const input of cmd.inputs) {
+        this.relate(cmd.entity, input);
+      }
+    } else if (cmd.op === "add" && this.despawns.size > 0) {
+      this.relate(cmd.entity, cmd.input);
+    }
+  }
+
+  /** Adds `entity` to `despawns`, and once walked, what its despawn takes. */
+  private doom(entity: Entity): void {
+    this.despawns.add(entity);
+    if (this.walked) {
+      this.world._taken(entity, this.despawns);
+    }
+  }
+
+  /** Adds to `despawns` what the despawns queued so far take. */
+  private walk(): void {
+    this.walked = true;
+    // A copy: what a walk adds to the set is walked already.
+    for (const queued of Array.from(this.despawns)) {
+      this.world._taken(queued, this.despawns);
+    }
+  }
+
+  /**
+   * Dooms a live `entity` when `input` is a relation that despawns with its
+   * target, and its target goes: applied after the target's despawn, the
+   * relation does what the despawn would have done, as `World.add` says.
+   */
+  private relate(entity: Entity, input: ComponentInput): void {
+    if (isComponentDef(input) || input.def.relation !== "despawn") {
+      return;
+    }
+    if (!this.walked) {
+      this.walk();
+    }
+    if (
+      this.despawns.has(targetOf(input.value)) &&
+      this.world.isAlive(entity)
+    ) {
+      this.doom(entity);
+    }
+  }
+
   /** Returns a position in the queue, for `rollback`. */
   mark(): number {
     return this.ops.length;
@@ -148,22 +237,21 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
    * never been queued.
    */
   rollback(mark: number): void {
-    let despawned = false;
     for (let i = this.ops.length - 1; i >= mark; i--) {
       const cmd = this.ops[i]!;
       if (cmd.op === "spawn") {
         this.world._release(cmd.entity, cmd.fresh);
-      } else if (cmd.op === "despawn") {
-        despawned = true;
       }
     }
+    const discarded = this.ops.length > mark;
     this.ops.length = Math.min(this.ops.length, mark);
-    if (despawned) {
+    // Worked out again from the commands that are left, after what the
+    // released spawns took with them.
+    if (discarded && this.despawns.size > 0) {
       this.despawns.clear();
+      this.walked = false;
       for (const cmd of this.ops) {
-        if (cmd.op === "despawn") {
-          this.despawns.add(cmd.entity);
-        }
+        this.note(cmd);
       }
     }
   }
@@ -189,6 +277,8 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
         "CommandBuffer.apply() was called while a query is iterating. Apply it after the loop."
       );
     }
+    // What the next despawns take is worked out when it is next asked.
+    this.walked = false;
     if (this.ops.length === 0) {
       return 0;
     }
