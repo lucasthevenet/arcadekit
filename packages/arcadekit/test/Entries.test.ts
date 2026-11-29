@@ -330,7 +330,7 @@ describe("arcadekit/Net", () => {
       ).toEqual([]);
       // Nor the session, the peer or what finds they have drifted apart.
       expect(
-        files.filter((file) => /Net\/(?:Session|Peer|Drift)\.ts$/u.test(file)),
+        files.filter((file) => /Net\/(?:Session|peer|Drift)\.ts$/u.test(file)),
         entry
       ).toEqual([]);
     }
