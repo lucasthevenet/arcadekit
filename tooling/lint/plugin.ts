@@ -1072,6 +1072,38 @@ const membersOf = (
   });
 };
 
+/**
+ * Whether a member is keyed by a symbol its file declares and doesn't export, as
+ * `readonly [Types]?: ...` is under `declare const Types: unique symbol`: no game can name the
+ * key, so none reaches the member, and an editor doesn't offer it.
+ */
+const keyedByOwnSymbol = (program: Program, member: Node): boolean => {
+  const key = field(member, "key");
+  if (
+    field(member, "computed") !== true ||
+    field(key, "type") !== "Identifier"
+  ) {
+    return false;
+  }
+  const name = field(key, "name");
+  return (
+    program.body.some(
+      (statement) =>
+        statement.type === "VariableDeclaration" &&
+        statement.declarations.some(
+          (one) => one.id.type === "Identifier" && one.id.name === name
+        )
+    ) &&
+    !program.body.some(
+      (statement) =>
+        statement.type === "ExportNamedDeclaration" &&
+        statement.specifiers.some(
+          (specifier) => nameOfSpecifier(specifier.local) === name
+        )
+    )
+  );
+};
+
 /** The types an export shows a game, in its signature. */
 const publicTypes = (
   source: Source,
@@ -1224,7 +1256,8 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
               "accessibility" in node &&
               (node.accessibility === "private" ||
                 node.accessibility === "protected")
-            )
+            ) &&
+            !keyedByOwnSymbol(source.program, node)
           ) {
             report(source.file, {
               start: node.start,
@@ -1309,8 +1342,10 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
  * keeps it (packages/tools/oxc in Effect's repository), ported here: Effect's package is
  * private: an @internal export a public signature names, one a public module exports again, and
  * one no source uses. Beyond Effect's, no public export of an entry's own file, which a
- * package.json names by its `source` condition, has an @internal member: what a system yields
- * has no member a game must not call. An @internal export may stay in that file.
+ * package.json names by its `source` condition, has an @internal member, unless a symbol the file
+ * doesn't export keys it: what a system yields has no member a game can call and must not. An
+ * @internal export may stay in that file. A member keyed by a symbol no game can name only
+ * carries types, and the site's reference leaves it out.
  * It reads the sources of every package, again whenever one has changed, since what it finds
  * in a file depends on the others. A test is no source, so what only a test uses is unused.
  * Like Effect's, it reads a signature that is written out: an export made by a call, such as

@@ -752,6 +752,7 @@ export interface Control<
   out A = unknown,
   out B = unknown,
 > {
+  /** @internal Holds no value. It carries the control's state. */
   readonly [StateBrand]?: A;
   /** Its name, which no other control of the game has. */
   readonly name: N;

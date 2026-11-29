@@ -210,6 +210,26 @@ describe.runIf(built)("a module's page", () => {
     expect(player).not.toMatch(/_flush|@internal/u);
   });
 
+  it("leaves out an @internal member that a symbol of the module keys, which only carries types", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "reference-"));
+    mkdirSync(path.join(root, "kit/dist"), { recursive: true });
+    mkdirSync(path.join(root, "kit/src"), { recursive: true });
+    writeFileSync(
+      path.join(root, "kit/dist/Mod.d.ts"),
+      "declare const Types: unique symbol;\ndeclare const Brand: unique symbol;\n/**\n * A plugin.\n *\n * @category Models\n */\nexport interface Plugin<out E = never> {\n    readonly name: string;\n    /** @internal Holds no value. It carries the plugin's types. */\n    readonly [Types]?: {\n        readonly E: E;\n    };\n}\n/**\n * An id.\n *\n * @category Models\n */\nexport type Id = {\n    readonly [Brand]: true;\n};\nexport {};\n"
+    );
+    writeFileSync(path.join(root, "kit/src/Mod.ts"), "export {};\n");
+    const signatureIn = (name: string) =>
+      readModule(root, "kit", "kit", "Mod", "kit/src/Mod.ts")
+        .exports.find((item) => item.name === name)
+        ?.parts.map((part) => part.signature)
+        .join("\n") ?? "";
+    expect(signatureIn("Plugin")).toBe(
+      "interface Plugin<out E = never> {\n    readonly name: string;\n}"
+    );
+    expect(signatureIn("Id")).toContain("readonly [Brand]: true;");
+  });
+
   it("shows the members of a class that a base factory makes", () => {
     const actions = signatureOf("Action", "Actions");
     expect(actions).not.toContain("Actions_base");

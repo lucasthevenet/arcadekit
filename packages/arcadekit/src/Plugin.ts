@@ -85,7 +85,7 @@ export interface Plugin<
   readonly setup: Effect.Effect<void, unknown, unknown> | undefined;
   /** The plugins this one depends on. */
   readonly plugins: readonly Any[];
-  /** Holds no value. It carries the plugin's types. */
+  /** @internal Holds no value. It carries the plugin's types. */
   readonly [Types]?: {
     readonly TickE: TickE;
     readonly Han: Han;

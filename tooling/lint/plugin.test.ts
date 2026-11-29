@@ -526,8 +526,43 @@ export class Holder {
       },
       "packages/kit/src/Mod.ts"
     ),
+    ...[
+      "export interface Shown<A> {\n  /** @internal */\n  readonly [Types]?: A;\n}",
+      "export class Shown<A> {\n  /** @internal */\n  declare readonly [Types]: A;\n}",
+    ].map((declaration) =>
+      linting(
+        `a public export of an entry's own file has an @internal member keyed by a symbol the file doesn't export: ${declaration}`,
+        {
+          "packages/kit/package.json": JSON.stringify({
+            name: "kit",
+            exports: { "./Mod": { source: "./src/Mod.ts" } },
+          }),
+          "packages/kit/src/Mod.ts": `declare const Types: unique symbol;\n\n/** Public. */\n${declaration}\n`,
+        },
+        "packages/kit/src/Mod.ts"
+      )
+    ),
   ],
   invalid: [
+    {
+      ...linting(
+        "a public export of an entry's own file has an @internal member keyed by a symbol the file exports",
+        {
+          "packages/kit/package.json": JSON.stringify({
+            name: "kit",
+            exports: { "./Mod": { source: "./src/Mod.ts" } },
+          }),
+          "packages/kit/src/Mod.ts": `/** Public. */\nexport declare const Types: unique symbol;\n\n/** Public. */\nexport interface Shown<A> {\n  /** @internal */\n  readonly [Types]?: A;\n}\n`,
+        },
+        "packages/kit/src/Mod.ts"
+      ),
+      errors: [
+        {
+          message:
+            /^Types is @internal, but it is a member of a public export of the entry src\/Mod\.ts/u,
+        },
+      ],
+    },
     ...[
       "export const read = (hidden: Hidden): number => hidden.n;",
       "export function read(hidden: Hidden): number {\n  return hidden.n;\n}",
