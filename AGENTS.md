@@ -15,6 +15,7 @@ Run every command with `pnpm` from the repository root.
 - `website/`: the docs site. Its pages are in `website/src/content/docs/`. The reference is generated from the packages' doc comments. `website/README.md` says how the site works.
 - `tooling/lint/`: the Oxlint plugin `arcadekit` (`plugin.ts`), which `oxlint.config.ts` turns on, and the checks of the packed packages (`packages.sh`).
 - `tooling/build/`: the files that the build and the tests run.
+- `tooling/layout/`: the tool that moves the packages' files and rewrites what names them (`move.ts`), from the rows of `moves.json`, and the check that a move left the build the same (`same-build.ts`).
 - `.changeset/`: pending release notes.
 
 ## Commands
