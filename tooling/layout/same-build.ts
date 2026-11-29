@@ -80,7 +80,10 @@ const firstDifference = (before: string, after: string): string => {
   return `at character ${String(at)}:\n    before ${around(before)}\n    after  ${around(after)}`;
 };
 
-/** A module's text with each relative specifier written as the path of its target after the step. */
+/**
+ * A module's text with each relative specifier written as the path of its target after the step,
+ * and, before it, each entry the step renames by its new name.
+ */
 const canonical = (
   step: Step,
   file: string,
@@ -94,8 +97,11 @@ const canonical = (
   const { specifiers } = specifiersOfModule(file, text);
   let out = text;
   for (const one of specifiers.toSorted((a, b) => b.start - a.start)) {
+    const renamed = before ? step.entries.get(one.value) : undefined;
     if (one.value.startsWith("./") || one.value.startsWith("../")) {
       out = `${out.slice(0, one.start)}"${target(one.value)}"${out.slice(one.end)}`;
+    } else if (renamed !== undefined) {
+      out = `${out.slice(0, one.start)}"${renamed}"${out.slice(one.end)}`;
     }
   }
   return out.replaceAll(
