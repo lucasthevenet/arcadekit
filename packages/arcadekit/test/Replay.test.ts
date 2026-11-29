@@ -30,7 +30,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { Layout } from "../src/internal/recording.ts";
+import { Layout } from "../src/ReplayLayout.ts";
 import type { BuiltIn } from "../src/Services.ts";
 import { thrown, unwrap } from "./checks.ts";
 

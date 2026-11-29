@@ -7,8 +7,8 @@ import type { Store } from "../ecs/store.ts";
 import type { World } from "../ecs/world.ts";
 import { STORE, decode, encode } from "../Event.ts";
 import type { Emitter, Event, Invalid, ReadingEvents } from "../Event.ts";
-import { Outbox } from "./outbox.ts";
-import type { Stage, Told } from "./outbox.ts";
+import { Outbox } from "../EventOutbox.ts";
+import type { Stage, Told } from "../EventOutbox.ts";
 
 /**
  * A payload as its readers get it: an event is read once the spawns of the

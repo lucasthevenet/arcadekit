@@ -18,8 +18,8 @@ import {
   System,
   World,
 } from "../src/index.ts";
-import { Layout } from "../src/internal/recording.ts";
 import { Message } from "../src/net/index.ts";
+import { Layout } from "../src/ReplayLayout.ts";
 import { thrown, unwrap } from "./checks.ts";
 
 const Health = Component.define("sc/Health", { hp: Field.i32 });

@@ -8,10 +8,10 @@
  */
 import { Effect } from "effect";
 
+import { order, spanLevel, unique } from "../internal/system.ts";
 import type * as Plugin from "../Plugin.ts";
 import type * as State from "../State.ts";
 import * as System from "../System.ts";
-import { order, spanLevel, unique } from "./system.ts";
 
 /**
  * A system as the app runs it. A turn checks the system's condition, then runs

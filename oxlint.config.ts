@@ -242,7 +242,7 @@ export default defineConfig({
     // arcadekit/net/Session in a folder. So is the test of one,
     // test/Query.test.ts. Everything else is camelCase: what a module keeps
     // to itself, in an internal/ folder as Effect keeps its own,
-    // src/internal/tickScheduler.ts, or as the storage core behind
+    // src/App/TickScheduler.ts, or as the storage core behind
     // arcadekit/ecs is, a test's helpers, the benchmarks and the examples.
     // index.ts and the files a tool names keep their names. A file is an
     // entry when its package.json's exports names it by its source
@@ -345,14 +345,14 @@ export default defineConfig({
       files: [
         "packages/arcadekit/src/App.ts",
         // Where an app is put together, which was in App.ts.
-        "packages/arcadekit/src/internal/build.ts",
+        "packages/arcadekit/src/App/build.ts",
         "packages/arcadekit/src/Plugin.ts",
         // The turns of those systems, which were in App.ts.
-        "packages/arcadekit/src/internal/schedule.ts",
+        "packages/arcadekit/src/App/Schedule.ts",
         // The run of a handler, which was in App.ts.
         "packages/arcadekit/src/internal/inbox.ts",
         // The runs of the stages, which were in App.ts.
-        "packages/arcadekit/src/internal/loop.ts",
+        "packages/arcadekit/src/App/Loop.ts",
       ],
       rules: {
         "effecttsgo/any-unknown-in-error-context": "off",
@@ -418,7 +418,7 @@ export default defineConfig({
           ].map((property) => ({
             object: "Math",
             property,
-            message: `ECMAScript lets each engine round Math.${property} its own way, so peers on different engines that ran it in a tick would come apart. Compute with + - * / and Math.sqrt, which IEEE 754 rounds one way, as Vec2 does, and take a sine or a cosine from src/internal/trig.ts.`,
+            message: `ECMAScript lets each engine round Math.${property} its own way, so peers on different engines that ran it in a tick would come apart. Compute with + - * / and Math.sqrt, which IEEE 754 rounds one way, as Vec2 does, and take a sine or a cosine from src/Util/trig.ts.`,
           })),
         ],
         "arcadekit/no-exponent": "error",

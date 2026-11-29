@@ -39,7 +39,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, Rng } from "../src/index.ts";
-import { VISITS } from "../src/internal/save.ts";
+import { VISITS } from "../src/SaveWorld.ts";
 import type { BuiltIn } from "../src/Services.ts";
 import { thrown } from "./checks.ts";
 

@@ -26,17 +26,17 @@ import type { Scope } from "effect";
 
 import * as Action from "./Action.ts";
 import type * as App from "./App.ts";
+import { moved, partsOf } from "./App/Parts.ts";
 import type { SavedChanges } from "./ecs/changes.ts";
 import type { World, Moment as WorldMoment } from "./ecs/world.ts";
 import * as Event from "./Event.ts";
+import type { Told } from "./EventOutbox.ts";
 import { said } from "./internal/intake.ts";
 import type { Log, Since } from "./internal/log.ts";
-import type { Told } from "./internal/outbox.ts";
-import { moved, partsOf } from "./internal/parts.ts";
-import { taking } from "./internal/save.ts";
 import { GameTime, READER } from "./internal/stage.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Save from "./Save.ts";
+import { taking } from "./SaveWorld.ts";
 
 /**
  * A game at one moment, held in memory, which `Timeline.capture` returns and

@@ -1,16 +1,16 @@
 import { Cause, Exit, Schema } from "effect";
 
-import type { CommandBuffer } from "../ecs/commands.ts";
-import type { Entity } from "../ecs/component.ts";
-import { readSingleton, readSnapshot, writeSnapshot } from "../ecs/contents.ts";
-import { SnapshotError } from "../ecs/snapshot.ts";
-import type { Spawned } from "../ecs/spawned.ts";
-import type { Store } from "../ecs/store.ts";
-import type { World } from "../ecs/world.ts";
-import { Contents } from "../Migrate.ts";
-import type { Migration } from "../Migrate.ts";
-import { LoadRefused, Refused } from "../Save.ts";
-import type { Save } from "../Save.ts";
+import type { CommandBuffer } from "./ecs/commands.ts";
+import type { Entity } from "./ecs/component.ts";
+import { readSingleton, readSnapshot, writeSnapshot } from "./ecs/contents.ts";
+import { SnapshotError } from "./ecs/snapshot.ts";
+import type { Spawned } from "./ecs/spawned.ts";
+import type { Store } from "./ecs/store.ts";
+import type { World } from "./ecs/world.ts";
+import { Contents } from "./Migrate.ts";
+import type { Migration } from "./Migrate.ts";
+import { LoadRefused, Refused } from "./Save.ts";
+import type { Save } from "./Save.ts";
 
 /**
  * The name of the store that holds what an app's change queries have yet to

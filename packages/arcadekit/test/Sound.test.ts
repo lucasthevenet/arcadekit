@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
+import * as Build from "../src/App/build.ts";
 import {
   Action,
   App,
@@ -21,7 +22,6 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import * as Build from "../src/internal/build.ts";
 import { thrown } from "./checks.ts";
 import { steered } from "./peers.ts";
 import * as Menu from "./volumeMenu.ts";

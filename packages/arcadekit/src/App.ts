@@ -50,13 +50,13 @@ import { Data, Effect } from "effect";
 import type { Scope } from "effect";
 
 import * as Action from "./Action.ts";
+import { build } from "./App/build.ts";
 import type { Entity } from "./ecs/component.ts";
 import type { Placed } from "./ecs/spawned.ts";
-import { build } from "./internal/build.ts";
-import { versionOf } from "./internal/save.ts";
 import type * as Migrate from "./Migrate.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Save from "./Save.ts";
+import { versionOf } from "./SaveWorld.ts";
 import type { BuiltIn, Time, TimeState, World } from "./Services.ts";
 import * as System from "./System.ts";
 

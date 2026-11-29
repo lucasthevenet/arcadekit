@@ -2,7 +2,7 @@ import { Effect, Exit } from "effect";
 
 import * as Action from "../Action.ts";
 import type * as App from "../App.ts";
-import type { Reins } from "../internal/build.ts";
+import type { Reins } from "../App/build.ts";
 import * as Replay from "../Replay.ts";
 import type * as Save from "../Save.ts";
 import * as Timeline from "../Timeline.ts";

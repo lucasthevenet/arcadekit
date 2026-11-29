@@ -23,12 +23,12 @@ import { SchemaBinary } from "effect/encoding";
 
 import * as Action from "./Action.ts";
 import * as App from "./App.ts";
+import { partsOf } from "./App/Parts.ts";
 import type * as Driver from "./Driver.ts";
 import { said } from "./internal/intake.ts";
 import { recorded, tickOf } from "./internal/log.ts";
-import { partsOf } from "./internal/parts.ts";
-import { Layout } from "./internal/recording.ts";
 import type * as Plugin from "./Plugin.ts";
+import { Layout } from "./ReplayLayout.ts";
 import * as Save from "./Save.ts";
 import * as Timeline from "./Timeline.ts";
 

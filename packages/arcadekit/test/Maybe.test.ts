@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
+import { partsOf } from "../src/App/Parts.ts";
 import type { ReadonlyColumnsOf } from "../src/ecs/component.ts";
 import { entityIndex } from "../src/ecs/index.ts";
 import { World as EcsWorld } from "../src/ecs/index.ts";
@@ -15,7 +16,6 @@ import {
   Timeline,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { partsOf } from "../src/internal/parts.ts";
 import { withApp } from "./peers.ts";
 
 const Position = Component.define("mb/Position", { x: Field.f32 });

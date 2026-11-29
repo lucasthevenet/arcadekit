@@ -42,13 +42,13 @@ import {
 import type { Scope } from "effect";
 
 import type * as App from "./App.ts";
+import { partsOf } from "./App/Parts.ts";
 import type { SnapshotProblem } from "./ecs/snapshot.ts";
 import * as Event from "./Event.ts";
 import { said } from "./internal/intake.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
-import { partsOf } from "./internal/parts.ts";
 import * as System from "./System.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 /**
  * A game captured between two ticks, which `Save.make(app)` makes: the game's

@@ -24,10 +24,10 @@ import type {
   SingletonSpec,
   ValueOf,
 } from "./ecs/component.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
 import { World } from "./Services.ts";
 import type { Sim } from "./Services.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 declare const LiveBrand: unique symbol;
 

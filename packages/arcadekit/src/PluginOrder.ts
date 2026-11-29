@@ -1,4 +1,4 @@
-import type { Any } from "../Plugin.ts";
+import type { Any } from "./Plugin.ts";
 
 /**
  * Every plugin reachable from `plugins`, each once, dependencies before the
