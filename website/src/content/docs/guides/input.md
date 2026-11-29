@@ -103,7 +103,7 @@ A settings menu runs in the page's UI, outside every system. It rebinds through 
 
 ```ts
 import { App, Driver, Input, Setting } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
 const Jump = Input.button("game/Jump", ["Space", Input.padButton(0, 0)]);

@@ -71,10 +71,10 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
         "View",
       ],
     },
-    { label: "Storage", modules: ["ecs"] },
+    { label: "Storage", modules: ["Ecs"] },
     {
       label: "Browser",
-      modules: ["browser", "browser/Browser", "browser/Audio"],
+      modules: ["Browser", "Browser/Browser", "Browser/Audio"],
     },
     { label: "Media", modules: ["Assets", "Input", "Sound"] },
     {
@@ -84,13 +84,13 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
     {
       label: "Net",
       modules: [
-        "net",
-        "net/Drift",
-        "net/Lobby",
-        "net/Message",
-        "net/Relay",
-        "net/Session",
-        "net/Transport",
+        "Net",
+        "Net/Drift",
+        "Net/Lobby",
+        "Net/Message",
+        "Net/Relay",
+        "Net/Session",
+        "Net/Transport",
       ],
     },
   ],

@@ -20,8 +20,8 @@ import {
 } from "effect";
 import type { Scope as ScopeType } from "effect";
 
-import * as Audio from "../src/browser/Audio.ts";
-import * as Browser from "../src/browser/Browser.ts";
+import * as Audio from "../src/Browser/Audio.ts";
+import * as Browser from "../src/Browser/Browser.ts";
 import {
   App,
   Assets,
@@ -40,7 +40,7 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { Message, Session, Transport } from "../src/net/index.ts";
+import { Message, Session, Transport } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import * as Menu from "./volumeMenu.ts";
 
@@ -255,7 +255,7 @@ describe("a page's display", () => {
           callback(now);
         }
       };
-      let app: App.App | undefined;
+      let app: App.Any<never> | undefined;
       const fiber = yield* Effect.forkChild(
         Effect.gen(function* () {
           app = yield* App.make(App.define({ systems: [Roll] }));

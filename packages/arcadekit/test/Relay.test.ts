@@ -12,7 +12,7 @@ import { TestClock } from "effect/testing";
 import { WebSocketServer } from "ws";
 
 import { Driver, Input, World } from "../src/index.ts";
-import { Message, Relay, Session, Transport } from "../src/net/index.ts";
+import { Message, Relay, Session, Transport } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
 import { CoinGame, HZ, moves, players, purseOf } from "./peers.ts";
 import type { Peer } from "./peers.ts";

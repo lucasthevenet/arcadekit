@@ -4,8 +4,10 @@ import { runInNewContext } from "node:vm";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Layer, Schema } from "effect";
 
-import { entityOf, idOf } from "../src/ecs/component.ts";
-import { World as EcsWorld, readSnapshot } from "../src/ecs/index.ts";
+import * as Build from "../src/App/build.ts";
+import { partsOf } from "../src/App/Parts.ts";
+import { entityOf, idOf } from "../src/Ecs/component.ts";
+import { World as EcsWorld, readSnapshot } from "../src/Ecs/index.ts";
 import type { ReadingEvents } from "../src/Event.ts";
 import {
   Action,
@@ -29,9 +31,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, JsonValue } from "../src/index.ts";
-import * as Build from "../src/internal/build.ts";
-import { partsOf } from "../src/internal/parts.ts";
-import { Session } from "../src/net/index.ts";
+import { Session } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   CoinGame,
@@ -1571,6 +1571,73 @@ describe("the turns of a game kept by Timeline.keep", () => {
           expect(yield* Timeline.undo(app)).toBe(true);
           yield* Timeline.rewind(app, moment);
           expect(yield* Timeline.redo(app)).toBe(false);
+        }).pipe(Effect.scoped)
+      )
+  );
+
+  it.effect("count no move that the rules refuse as a turn", () => {
+    class Wall extends Schema.TaggedError<Wall>()("Wall", {}) {}
+    /** A push the rules refuse past the cell at x 1, the edge of the board. */
+    const Push = Action.define("vr/Push", {
+      payload: Schema.Struct({ dx: Schema.Int }),
+      error: Wall,
+    });
+    const Walled = App.define({
+      plugins: [
+        Plugin.make("vr/Walled", {
+          plugins: [Timeline.plugin],
+          handlers: [
+            Action.handler(Push, function* ({ dx }) {
+              const cell = yield* Singleton.Write(Cell);
+              if (cell.x + dx > 1) {
+                return yield* Wall.make({});
+              }
+              cell.x += dx;
+            }),
+          ],
+        }),
+      ],
+    });
+    return withApp(App.make(Walled), (app, world) =>
+      Effect.gen(function* () {
+        yield* Timeline.keep(app);
+        const start = world.hash();
+        yield* app.enqueue(Push, { dx: 1 });
+        yield* app.tick(1 / 60);
+        yield* app.enqueue(Push, { dx: 1 });
+        yield* app.tick(1 / 60);
+        expect(yield* app.read(Singleton.Read(Cell))).toMatchObject({ x: 1 });
+        expect(yield* Timeline.undo(app)).toBe(true);
+        expect(world.hash()).toBe(start);
+        expect(yield* Timeline.undo(app)).toBe(false);
+        // A refused move gives up no turn ahead either.
+        yield* app.enqueue(Push, { dx: 2 });
+        yield* app.tick(1 / 60);
+        expect(yield* Timeline.redo(app)).toBe(true);
+        expect(yield* app.read(Singleton.Read(Cell))).toMatchObject({ x: 1 });
+      }).pipe(Effect.scoped)
+    );
+  });
+
+  it.effect(
+    "are given up by a rewind from outside, with the game it left",
+    () =>
+      withApp(App.make(Puzzle), (app, world) =>
+        Effect.gen(function* () {
+          yield* Timeline.keep(app);
+          const start = world.hash();
+          const moment = yield* captured(app);
+          yield* app.dispatch(Step, { dx: 1, dy: 0 });
+          yield* app.dispatch(Step, { dx: 0, dy: 1 });
+          yield* Timeline.rewind(app, moment);
+          expect(world.hash()).toBe(start);
+          expect(yield* Timeline.undo(app)).toBe(false);
+          expect(world.hash()).toBe(start);
+          // A turn played from there is a turn of the game as it is now.
+          yield* app.dispatch(Step, { dx: 0, dy: 1 });
+          expect(yield* Timeline.undo(app)).toBe(true);
+          expect(world.hash()).toBe(start);
+          expect(yield* Timeline.undo(app)).toBe(false);
         }).pipe(Effect.scoped)
       )
   );

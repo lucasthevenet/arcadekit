@@ -2,7 +2,7 @@
 "arcadekit": minor
 ---
 
-`commands.despawning(entity)` returns whether an entity is queued to despawn, and so does `CommandBuffer.despawning` of `arcadekit/ecs`. `Overlap.pairs` asks it before each pair, so an entity queued to despawn takes part in no later pair of the call, however it was queued: by what the callback returns, by `commands.despawn` in the callback, or before the call. A bullet that the callback despawns itself hits once.
+`commands.despawning(entity)` returns whether an entity is queued to despawn, and so does `CommandBuffer.despawning` of `arcadekit/Ecs`. `Overlap.pairs` asks it before each pair, so an entity queued to despawn takes part in no later pair of the call, however it was queued: by what the callback returns, by `commands.despawn` in the callback, or before the call. A bullet that the callback despawns itself hits once.
 
 **Breaking**
 

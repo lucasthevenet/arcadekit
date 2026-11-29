@@ -28,19 +28,19 @@
 import { Effect, Exit, Schema } from "effect";
 
 import * as Action from "./Action.ts";
-import { makeColumn } from "./ecs/column.ts";
-import type { Column } from "./ecs/column.ts";
-import { idOf, isEntity } from "./ecs/component.ts";
-import type { ComponentDef, FieldKind, ValueOf } from "./ecs/component.ts";
+import { makeColumn } from "./Ecs/Column.ts";
+import type { Column } from "./Ecs/Column.ts";
+import { idOf, isEntity } from "./Ecs/component.ts";
+import type { ComponentDef, FieldKind, ValueOf } from "./Ecs/component.ts";
 import type {
   SnapshotComponent,
   SnapshotContents,
   SnapshotTable,
-} from "./ecs/contents.ts";
-import { renameInChanges } from "./ecs/query.ts";
+} from "./Ecs/contents.ts";
+import { renameInChanges } from "./Ecs/query.ts";
 import * as Event from "./Event.ts";
-import { VISITS, VisitsData, migrated } from "./internal/save.ts";
 import type { LoadRefused, Save } from "./Save.ts";
+import { VISITS, VisitsData, migrated } from "./SaveWorld.ts";
 import type * as State from "./State.ts";
 
 /** The field types that hold numbers, in a typed array. */
@@ -114,10 +114,10 @@ const holds: Record<
 > = {
   f32: { whole: false, min: -Infinity, max: Infinity },
   f64: { whole: false, min: -Infinity, max: Infinity },
-  i32: { whole: true, min: -(2 ** 31), max: 2 ** 31 - 1 },
-  u32: { whole: true, min: 0, max: 2 ** 32 - 1 },
-  u16: { whole: true, min: 0, max: 2 ** 16 - 1 },
-  u8: { whole: true, min: 0, max: 2 ** 8 - 1 },
+  i32: { whole: true, min: -2_147_483_648, max: 2_147_483_647 },
+  u32: { whole: true, min: 0, max: 4_294_967_295 },
+  u16: { whole: true, min: 0, max: 65_535 },
+  u8: { whole: true, min: 0, max: 255 },
   entity: { whole: true, min: 0, max: Number.MAX_SAFE_INTEGER },
 };
 

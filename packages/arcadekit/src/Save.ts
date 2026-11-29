@@ -36,18 +36,19 @@ import {
   Exit,
   Layer,
   Option,
+  Result,
   Schema,
 } from "effect";
 import type { Scope } from "effect";
 
+import { said } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
-import type { SnapshotProblem } from "./ecs/snapshot.ts";
+import { partsOf } from "./App/Parts.ts";
+import type { SnapshotProblem } from "./Ecs/snapshot.ts";
 import * as Event from "./Event.ts";
-import { said } from "./internal/intake.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
-import { partsOf } from "./internal/parts.ts";
 import * as System from "./System.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 /**
  * A game captured between two ticks, which `Save.make(app)` makes: the game's
@@ -269,6 +270,10 @@ export const decode = (bytes: Uint8Array): Exit.Exit<Save, LoadRefused> => {
  * slot. A page keeps them in its local storage, with `Browser.saves(name)`,
  * and a test in memory, with `Save.makeMemory()`.
  *
+ * A store of the game's own fails with `Save.StoreFailed` when it can't do
+ * what it is asked, as `Browser.saves` does for a page whose storage is full.
+ * What it throws is a defect.
+ *
  * @category Services
  */
 export interface StoreShape {
@@ -419,11 +424,15 @@ export const Asked = Event.define(
  * **Details**
  *
  * - The save is taken between two ticks, of the game as the tick that asked
- *   left it, and written before the next tick runs.
+ *   left it, and written before the next tick runs. A tick in which the rules
+ *   ask for nothing runs nothing for it.
  * - A save that can't be taken, or a slot the store can't keep, is logged as
  *   an error with what went wrong, and the game goes on. The slot's status,
  *   which `yield*` of `Save.slot(name)` returns, says so to the game's UI
  *   until a later ask keeps it.
+ * - A store that throws, or dies, in place of failing with `Save.StoreFailed`
+ *   has a bug, and its defect isn't caught: the tick or the dispatch that
+ *   asked dies with it, and so does `Driver.run`.
  *
  * @category Running
  */
@@ -440,17 +449,10 @@ export const autosave = (
     const { after, events, locals } = partsOf(app);
     const asked = events.handle(Asked);
     const autosaves = locals.get(Autosaves);
-    const step = Effect.fnUntraced(function* () {
-      const slots = [...new Set(asked.read().map(({ slot }) => slot))];
-      if (slots.length === 0) {
-        return;
-      }
-      const taken = yield* Effect.exit(make(app));
-      if (Exit.isFailure(taken)) {
-        const error = errorOf(
-          taken.cause,
-          (message) => new Refused({ message })
-        );
+    const keep = Effect.fnUntraced(function* (slots: readonly string[]) {
+      const taken = yield* Effect.result(make(app));
+      if (Result.isFailure(taken)) {
+        const error = taken.failure;
         for (const slot of slots) {
           autosaves.slots.set(slot, SlotStatus.Failed({ error }));
         }
@@ -458,23 +460,26 @@ export const autosave = (
           `Save.autosave could not take the save the game asked for in ${slots.map((slot) => `"${slot}"`).join(", ")}: ${said(error)}`
         );
       }
-      const bytes = encode(taken.value);
+      const bytes = encode(taken.success);
       for (const slot of slots) {
-        const kept = yield* Effect.exit(store.set(slot, bytes));
-        if (Exit.isSuccess(kept)) {
+        const kept = yield* Effect.result(store.set(slot, bytes));
+        if (Result.isSuccess(kept)) {
           autosaves.slots.set(slot, SAVED);
           continue;
         }
-        const error = errorOf(
-          kept.cause,
-          (message) => new StoreFailed({ slot, message })
-        );
+        const error = kept.failure;
         autosaves.slots.set(slot, SlotStatus.Failed({ error }));
         yield* Effect.logError(
           `Save.autosave could not keep the save the game asked for in "${slot}": ${said(error)}`
         );
       }
     });
+    const step = (): Effect.Effect<void> | undefined => {
+      const asks = asked.read();
+      return asks.length === 0
+        ? undefined
+        : keep([...new Set(asks.map(({ slot }) => slot))]);
+    };
     after.add(step);
     autosaves.keeping++;
     yield* Effect.addFinalizer(() =>
@@ -486,13 +491,6 @@ export const autosave = (
       })
     );
   });
-
-// A store of the game's own may throw where it should fail, and its slot
-// isn't kept either way.
-const errorOf = <E>(cause: Cause.Cause<E>, died: (message: string) => E): E =>
-  Option.getOrElse(Cause.findErrorOption(cause), () =>
-    died(said(Cause.squash(cause)))
-  );
 
 /**
  * What `Save.autosave` did with a slot of an app, which `yield*` of

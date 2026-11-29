@@ -1,5 +1,5 @@
-import { SnapshotError } from "../src/ecs/index.ts";
-import type { Store } from "../src/ecs/store.ts";
+import { SnapshotError } from "../src/Ecs/index.ts";
+import type { Store } from "../src/Ecs/Store.ts";
 
 /**
  * A store for the tests: text in order, each saved as `{ said }`, and one

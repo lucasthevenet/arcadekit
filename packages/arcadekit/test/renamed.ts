@@ -4,7 +4,7 @@
  * define. A migration renames a component to its definition, with
  * `Migrate.Contents`, which this is no part of.
  */
-import type { SnapshotContents } from "../src/ecs/index.ts";
+import type { SnapshotContents } from "../src/Ecs/index.ts";
 
 export const renamedIn = (
   contents: SnapshotContents,

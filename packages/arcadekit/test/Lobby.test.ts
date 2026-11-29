@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing";
 
 import { Driver, Input, World } from "../src/index.ts";
 import type { Action } from "../src/index.ts";
-import { Drift, Lobby, Session, Transport } from "../src/net/index.ts";
+import { Drift, Lobby, Session, Transport } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
 import { CoinGame, DELTA, HZ, moves, players } from "./peers.ts";
 

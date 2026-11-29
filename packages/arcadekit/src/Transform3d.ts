@@ -25,11 +25,11 @@
  * that the game teleports has `Transform3d.Teleports`, whose count the tick
  * adds one to, and every reader draws it where it landed.
  */
-import { Component, Field } from "./ecs/component.ts";
-import type { Entity } from "./ecs/component.ts";
-import type { EntityColumn } from "./ecs/query.ts";
-import { Row, smoothingPlaces } from "./internal/smooth.ts";
-import { cosine, sine } from "./internal/trig.ts";
+import { Component, Field } from "./Ecs/component.ts";
+import type { Entity } from "./Ecs/component.ts";
+import type { EntityColumn } from "./Ecs/query.ts";
+import { Row, smoothingPlaces } from "./TransformSmooth.ts";
+import { cosine, sine } from "./Util/trig.ts";
 
 /**
  * An entity's position, in the game's units. Added without a value, it is at

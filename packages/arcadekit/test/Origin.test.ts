@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
-import { readSnapshot } from "../src/ecs/index.ts";
+import { readSnapshot } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -14,7 +14,7 @@ import {
   Time,
   Timeline,
 } from "../src/index.ts";
-import { Layout } from "../src/internal/recording.ts";
+import { Layout } from "../src/ReplayLayout.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   CoinGame,

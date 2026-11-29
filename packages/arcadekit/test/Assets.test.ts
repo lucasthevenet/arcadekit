@@ -36,7 +36,7 @@ import {
   Timeline,
   World,
 } from "../src/index.ts";
-import { Session } from "../src/net/index.ts";
+import { Session } from "../src/Net/index.ts";
 
 const Layout = Schema.Struct({
   walls: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

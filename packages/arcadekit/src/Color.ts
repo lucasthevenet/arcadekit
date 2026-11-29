@@ -25,11 +25,11 @@
  */
 import type { Effect } from "effect";
 
-import { Component, Field } from "./ecs/component.ts";
-import type { Entity, FieldDef } from "./ecs/component.ts";
-import type { EntityColumn } from "./ecs/query.ts";
-import { Row, smoothing } from "./internal/smooth.ts";
+import { Component, Field } from "./Ecs/component.ts";
+import type { Entity, FieldDef } from "./Ecs/component.ts";
+import type { EntityColumn } from "./Ecs/query.ts";
 import type { Frame, Time } from "./Services.ts";
+import { Row, smoothing } from "./TransformSmooth.ts";
 
 /**
  * The space of a colour written as a hex code or a colour picker writes it,

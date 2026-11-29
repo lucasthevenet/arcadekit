@@ -9,13 +9,13 @@ import {
   Schema,
 } from "effect";
 
-import { entityIndex } from "../src/ecs/component.ts";
+import { entityIndex } from "../src/Ecs/component.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
   readSnapshot,
-} from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -39,7 +39,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, Rng } from "../src/index.ts";
-import { VISITS } from "../src/internal/save.ts";
+import { VISITS } from "../src/SaveWorld.ts";
 import type { BuiltIn } from "../src/Services.ts";
 import { thrown } from "./checks.ts";
 
@@ -709,7 +709,7 @@ describe("the frame stage", () => {
             yield* inTick;
           }
         });
-        const app: App.App = yield* App.make(
+        const app: App.Any<never> = yield* App.make(
           App.define({ systems: [Reenter, InTick] })
         );
         inFrame = app.tick(1);

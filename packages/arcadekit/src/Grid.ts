@@ -23,14 +23,14 @@
  * `Grid.occupants`, and kept nowhere, so it is true after a move, a rewind, a
  * refused action and a load alike.
  */
-import { Field } from "./ecs/component.ts";
+import { Field } from "./Ecs/component.ts";
 import type {
   ComponentDef,
   Entity,
   FieldDef,
   RefCodec,
-} from "./ecs/component.ts";
-import type { QueryView } from "./ecs/query.ts";
+} from "./Ecs/component.ts";
+import type { QueryView } from "./Ecs/query.ts";
 
 const HEX = "0123456789abcdef";
 

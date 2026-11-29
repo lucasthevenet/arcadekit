@@ -1,7 +1,7 @@
 import { Exit, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { entityOf, idOf, makeEntity } from "../src/ecs/component.ts";
+import { entityOf, idOf, makeEntity } from "../src/Ecs/component.ts";
 import {
   Component,
   Field,
@@ -11,8 +11,8 @@ import {
   entityIndex,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
-import type { Entity, Terms } from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
+import type { Entity, Terms } from "../src/Ecs/index.ts";
 import { EntityId, Migrate } from "../src/index.ts";
 import { Query } from "../src/Query.ts";
 

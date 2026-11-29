@@ -18,7 +18,7 @@ import type * as Color from "arcadekit/Color";
 import type * as System from "arcadekit/System";
 import type { BufferGeometry, InstancedMesh, Material } from "three";
 
-import * as internal from "./internal/instances.ts";
+import * as internal from "./InstancesSystem.ts";
 import type { Entries, KindOptions, Needs, TransformOf } from "./Three.ts";
 
 /**

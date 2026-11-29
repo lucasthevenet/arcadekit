@@ -27,28 +27,28 @@
  */
 import { Effect } from "effect";
 
-import { Component, Field } from "./ecs/component.ts";
+import { Component, Field } from "./Ecs/component.ts";
 import type {
   ComponentDef,
   FieldDef,
   LiteralName,
   SingletonSpec,
-} from "./ecs/component.ts";
-import { whole } from "./internal/handed.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
+} from "./Ecs/component.ts";
+import type { AddsOf } from "./Query.ts";
+import { World } from "./Services.ts";
+import type { Sim, Spawning } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
 import {
   defining,
   handleOf,
   readerOf,
   scopeOf,
   scopingOf,
-} from "./internal/state.ts";
-import { triggered } from "./internal/system.ts";
-import type { AddsOf } from "./Query.ts";
-import { World } from "./Services.ts";
-import type { Sim, Spawning } from "./Services.ts";
+} from "./StateWorld.ts";
 import * as System from "./System.ts";
+import { triggered } from "./SystemBuild.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 /** What the world stores for a state. */
 type Fields = {
@@ -56,8 +56,8 @@ type Fields = {
   readonly value: FieldDef<string, string[]>;
   /** The requested state that hasn't been entered yet, or null. */
   readonly next: FieldDef<string | null, (string | null)[]>;
-  /** 1 once the enter hooks of the first state have run. */
-  readonly entered: FieldDef<number, Uint8Array>;
+  /** True once the enter hooks of the first state have run. */
+  readonly entered: FieldDef<boolean, Uint8Array>;
 };
 
 /**
@@ -109,7 +109,7 @@ export class State<
   N extends string = string,
 > implements SingletonSpec<Fields> {
   readonly component: ComponentDef<Fields>;
-  readonly initial: { value: string; next: string | null; entered: number };
+  readonly initial: { value: string; next: string | null; entered: boolean };
 
   constructor(
     readonly name: N,
@@ -121,9 +121,9 @@ export class State<
       {
         value: Field.json<string>(first),
         next: Field.json<string | null>(null),
-        entered: Field.u8,
+        entered: Field.bool,
       },
-      { value: first, next: null, entered: 0 }
+      { value: first, next: null, entered: false }
     );
     this.component = spec.component;
     this.initial = spec.initial;

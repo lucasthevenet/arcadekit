@@ -1,4 +1,4 @@
-import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf, it, vi } from "@effect/vitest";
 import {
   Cause,
   Context,
@@ -10,7 +10,7 @@ import {
   Schema,
 } from "effect";
 
-import * as Browser from "../src/browser/Browser.ts";
+import * as Browser from "../src/Browser/Browser.ts";
 import {
   Action,
   App,
@@ -198,6 +198,37 @@ describe("Driver.run", () => {
         expectTypeOf<Effect.Services<typeof provided>>().toEqualTypeOf<never>();
       })
   );
+
+  it("fails with and needs what its ready does, and not what the place it is put in allows", () => {
+    const { Game } = makeGame();
+    class Menu extends Context.Service<Menu, {}>()("run/Placed") {}
+    class Lost extends Data.TaggedError("Lost")<{}> {}
+    // Put where an effect that may fail and need more is expected, a game
+    // with no ready still fails with nothing and needs nothing.
+    const game = Driver.run(App.define({ plugins: [Game] }), {
+      hz: 60,
+    }) satisfies Effect.Effect<never, Lost, Menu>;
+    expectTypeOf(game).toEqualTypeOf<Effect.Effect<never>>();
+    // Nor does a session.
+    const session: Driver.Paced & Driver.Closes = {
+      hz: 60,
+      tick: () => Effect.void,
+      frame: () => Effect.void,
+      close: Effect.void,
+    };
+    const online = Driver.run(Effect.succeed(session)) satisfies Effect.Effect<
+      never,
+      Lost,
+      Menu
+    >;
+    expectTypeOf(online).toEqualTypeOf<Effect.Effect<never>>();
+    // Given a ready, it has the ready's, and only those.
+    const asking = Driver.run(App.define({ plugins: [Game] }), {
+      hz: 60,
+      ready: () => Effect.asVoid(Effect.service(Menu)),
+    }) satisfies Effect.Effect<never, Lost, Menu>;
+    expectTypeOf(asking).toEqualTypeOf<Effect.Effect<never, never, Menu>>();
+  });
 
   it.effect(
     "fails with what making the app fails with, a step before the first frame included, holding on to nothing",
@@ -481,6 +512,11 @@ describe("Driver.run", () => {
 
   it.effect("runs where there is no page, on a timer", () =>
     Effect.gen(function* () {
+      // The timer runs on the test's clock: its timeouts, and the time it
+      // gives each frame.
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "performance"],
+      });
       const { Game, log } = makeGame();
       let made: App.Any | undefined;
       const fiber = yield* Effect.forkChild(
@@ -493,17 +529,13 @@ describe("Driver.run", () => {
         }),
         { startImmediately: true }
       );
-      yield* Effect.promise(
-        () => new Promise((resolve) => setTimeout(resolve, 120))
-      );
+      vi.advanceTimersByTime(120);
       yield* Fiber.interrupt(fiber);
       expect(made!.time.tick).toBeGreaterThan(3);
       expect(log.includes("sound closed")).toBe(true);
       const ticks = made!.time.tick;
-      yield* Effect.promise(
-        () => new Promise((resolve) => setTimeout(resolve, 50))
-      );
+      vi.advanceTimersByTime(50);
       expect(made!.time.tick).toBe(ticks);
-    })
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())))
   );
 });

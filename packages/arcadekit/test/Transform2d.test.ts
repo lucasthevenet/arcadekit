@@ -19,7 +19,7 @@ import {
   Transform3d,
   World,
 } from "../src/index.ts";
-import { Session } from "../src/net/index.ts";
+import { Session } from "../src/Net/index.ts";
 import * as Entry from "../src/Transform2d.ts";
 import { placedIn } from "./placed.ts";
 

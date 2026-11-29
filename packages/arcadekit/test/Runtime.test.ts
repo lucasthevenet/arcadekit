@@ -1,7 +1,8 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Context, Data, Effect, Exit, Metric, Schema } from "effect";
 
-import { idOf } from "../src/ecs/component.ts";
+import { TickScheduler } from "../src/App/TickScheduler.ts";
+import { idOf } from "../src/Ecs/component.ts";
 import type { Spawned } from "../src/index.ts";
 import {
   Action,
@@ -19,9 +20,8 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { order } from "../src/internal/system.ts";
-import { TickScheduler } from "../src/internal/tickScheduler.ts";
 import type { ReadingWorld } from "../src/Services.ts";
+import { order } from "../src/SystemBuild.ts";
 import { thrown } from "./checks.ts";
 import { placedIn } from "./placed.ts";
 

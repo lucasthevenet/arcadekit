@@ -15,6 +15,7 @@ The docs are laid out as [Effect's](https://effect.website/docs) and [Alchemy's]
 | `/reference` | the index of the packages, under their category, each with how many modules it has and its description ([`src/lib/reference.ts`](src/lib/reference.ts)) |
 | `/reference/<package>`, such as `/reference/arcadekit` and `/reference/three` | `packages/<package>/package.json`: its description, npm, its source, and its modules |
 | `/reference/<package>/<Module>`, such as `/reference/arcadekit/Sound` | the module's doc comments, from `packages/<package>/dist/<Module>.d.ts` ([The reference of a module](#the-reference-of-a-module)) |
+| Any other address | [`src/pages/404.astro`](src/pages/404.astro), which says no page has it, in the words of [`src/content/i18n/en.json`](src/content/i18n/en.json). It replaces Starlight's, which looks for a `404` entry among the pages |
 
 ```bash
 pnpm dev:docs     # from the repo root: Astro's dev server, which reloads a page as its file changes
@@ -50,7 +51,7 @@ Each module a package exports, every entry of its `package.json` `exports` but t
 - It is read from the package's built declarations, `dist/<Module>.d.ts`, so every export's signature is written out, inferred or not. `pnpm dev:docs`, `pnpm build:docs` and the site's typecheck build the packages first. A change to a doc comment shows in `pnpm dev:docs` after a restart.
 - The page starts with the source file's first doc comment, then how to import the module, then every export, under a heading for the `@category` its doc comment gives, in the order of the source. The headings come in the order of `CATEGORIES` in [`src/lib/api.ts`](src/lib/api.ts); use one of those, or add it there. An export with no `@category` goes under its kind (values, classes, interfaces, types, namespaces), last.
 - Each export has its doc comment, its signature (all of them, for an overloaded function) and a link to the line of the source that writes it, which the declarations' source map gives.
-- A doc comment is written for an editor's tooltip, with an example as lines indented under a blank line: the page shows each such run as a `ts` block. `@param` lines are a list. An export whose comment says `@internal` is left off.
+- A doc comment is written for an editor's tooltip, with an example as lines indented under a blank line: the page shows each such run as a `ts` block. `@param` lines are a list. An export or a member whose comment says `@internal` is left off. A member keyed by a symbol its module doesn't export, which only carries types, as `Plugin`'s `[Types]` does, says `@internal`: no game can name it, so the packages' lint lets an entry's export have it.
 
 An export with no doc comment is listed with its signature alone, so give each export a comment.
 

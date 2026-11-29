@@ -47,6 +47,21 @@
       "types": "./dist/Assets.d.ts",
       "default": "./dist/Assets.js"
     },
+    "./Browser": {
+      "source": "./src/Browser/index.ts",
+      "types": "./dist/Browser/index.d.ts",
+      "default": "./dist/Browser/index.js"
+    },
+    "./Browser/Audio": {
+      "source": "./src/Browser/Audio.ts",
+      "types": "./dist/Browser/Audio.d.ts",
+      "default": "./dist/Browser/Audio.js"
+    },
+    "./Browser/Browser": {
+      "source": "./src/Browser/Browser.ts",
+      "types": "./dist/Browser/Browser.d.ts",
+      "default": "./dist/Browser/Browser.js"
+    },
     "./Color": {
       "source": "./src/Color.ts",
       "types": "./dist/Color.d.ts",
@@ -61,6 +76,11 @@
       "source": "./src/Driver.ts",
       "types": "./dist/Driver.d.ts",
       "default": "./dist/Driver.js"
+    },
+    "./Ecs": {
+      "source": "./src/Ecs/index.ts",
+      "types": "./dist/Ecs/index.d.ts",
+      "default": "./dist/Ecs/index.js"
     },
     "./Event": {
       "source": "./src/Event.ts",
@@ -86,6 +106,41 @@
       "source": "./src/Migrate.ts",
       "types": "./dist/Migrate.d.ts",
       "default": "./dist/Migrate.js"
+    },
+    "./Net": {
+      "source": "./src/Net/index.ts",
+      "types": "./dist/Net/index.d.ts",
+      "default": "./dist/Net/index.js"
+    },
+    "./Net/Drift": {
+      "source": "./src/Net/Drift.ts",
+      "types": "./dist/Net/Drift.d.ts",
+      "default": "./dist/Net/Drift.js"
+    },
+    "./Net/Lobby": {
+      "source": "./src/Net/Lobby.ts",
+      "types": "./dist/Net/Lobby.d.ts",
+      "default": "./dist/Net/Lobby.js"
+    },
+    "./Net/Message": {
+      "source": "./src/Net/Message.ts",
+      "types": "./dist/Net/Message.d.ts",
+      "default": "./dist/Net/Message.js"
+    },
+    "./Net/Relay": {
+      "source": "./src/Net/Relay.ts",
+      "types": "./dist/Net/Relay.d.ts",
+      "default": "./dist/Net/Relay.js"
+    },
+    "./Net/Session": {
+      "source": "./src/Net/Session.ts",
+      "types": "./dist/Net/Session.d.ts",
+      "default": "./dist/Net/Session.js"
+    },
+    "./Net/Transport": {
+      "source": "./src/Net/Transport.ts",
+      "types": "./dist/Net/Transport.d.ts",
+      "default": "./dist/Net/Transport.js"
     },
     "./Overlap": {
       "source": "./src/Overlap.ts",
@@ -186,61 +241,6 @@
       "source": "./src/View.ts",
       "types": "./dist/View.d.ts",
       "default": "./dist/View.js"
-    },
-    "./browser": {
-      "source": "./src/browser/index.ts",
-      "types": "./dist/browser/index.d.ts",
-      "default": "./dist/browser/index.js"
-    },
-    "./browser/Audio": {
-      "source": "./src/browser/Audio.ts",
-      "types": "./dist/browser/Audio.d.ts",
-      "default": "./dist/browser/Audio.js"
-    },
-    "./browser/Browser": {
-      "source": "./src/browser/Browser.ts",
-      "types": "./dist/browser/Browser.d.ts",
-      "default": "./dist/browser/Browser.js"
-    },
-    "./ecs": {
-      "source": "./src/ecs/index.ts",
-      "types": "./dist/ecs/index.d.ts",
-      "default": "./dist/ecs/index.js"
-    },
-    "./net": {
-      "source": "./src/net/index.ts",
-      "types": "./dist/net/index.d.ts",
-      "default": "./dist/net/index.js"
-    },
-    "./net/Drift": {
-      "source": "./src/net/Drift.ts",
-      "types": "./dist/net/Drift.d.ts",
-      "default": "./dist/net/Drift.js"
-    },
-    "./net/Lobby": {
-      "source": "./src/net/Lobby.ts",
-      "types": "./dist/net/Lobby.d.ts",
-      "default": "./dist/net/Lobby.js"
-    },
-    "./net/Message": {
-      "source": "./src/net/Message.ts",
-      "types": "./dist/net/Message.d.ts",
-      "default": "./dist/net/Message.js"
-    },
-    "./net/Relay": {
-      "source": "./src/net/Relay.ts",
-      "types": "./dist/net/Relay.d.ts",
-      "default": "./dist/net/Relay.js"
-    },
-    "./net/Session": {
-      "source": "./src/net/Session.ts",
-      "types": "./dist/net/Session.d.ts",
-      "default": "./dist/net/Session.js"
-    },
-    "./net/Transport": {
-      "source": "./src/net/Transport.ts",
-      "types": "./dist/net/Transport.d.ts",
-      "default": "./dist/net/Transport.js"
     }
   },
   "publishConfig": {

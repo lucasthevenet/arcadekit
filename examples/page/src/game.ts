@@ -17,9 +17,9 @@ import {
   Time,
   View,
 } from "arcadekit";
-// In a game of your own these are "arcadekit/browser/Browser" and "arcadekit".
-import * as Audio from "arcadekit/browser/Audio";
-import * as Browser from "arcadekit/browser/Browser";
+// In a game of your own these are "arcadekit/Browser/Browser" and "arcadekit".
+import * as Audio from "arcadekit/Browser/Audio";
+import * as Browser from "arcadekit/Browser/Browser";
 /**
  * The game of the page: stars fall at sixty ticks a second, a basket
  * catches them, and both are drawn on a canvas once per repaint, wherever

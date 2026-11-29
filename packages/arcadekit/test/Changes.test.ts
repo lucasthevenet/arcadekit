@@ -1,14 +1,14 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Schema } from "effect";
 
-import { entityIndex } from "../src/ecs/component.ts";
+import { entityIndex } from "../src/Ecs/component.ts";
 import {
   World as EcsWorld,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
-import type { Terms } from "../src/ecs/query.ts";
+} from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
+import type { Terms } from "../src/Ecs/query.ts";
 import type { Spawned } from "../src/index.ts";
 import {
   Action,
@@ -32,7 +32,7 @@ import type {
   SavedChanges,
   SnapshotContents,
 } from "../src/index.ts";
-import { VISITS } from "../src/internal/save.ts";
+import { VISITS } from "../src/SaveWorld.ts";
 import { expectChecked, makeChecks } from "./checks.ts";
 import { placedIn } from "./placed.ts";
 

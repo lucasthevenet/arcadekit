@@ -6,13 +6,13 @@ import {
   entityIndex,
   entityOf,
   idOf,
-} from "../src/ecs/component.ts";
+} from "../src/Ecs/component.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
 import type { JsonValue, Spawned } from "../src/index.ts";
 import {
   Action,

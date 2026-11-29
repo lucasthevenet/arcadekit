@@ -19,16 +19,16 @@ import type {
   SingletonSpec,
   Storage,
   ValueOf,
-} from "./ecs/component.ts";
-import type { Rng } from "./ecs/random.ts";
-import type { PatchOf, Targeted } from "./ecs/relation.ts";
-import type { Spawned } from "./ecs/spawned.ts";
-import type { World as EcsWorld } from "./ecs/world.ts";
+} from "./Ecs/component.ts";
+import type { Rng } from "./Ecs/random.ts";
+import type { PatchOf, Targeted } from "./Ecs/relation.ts";
+import type { Spawned } from "./Ecs/Spawned.ts";
+import type { World as EcsWorld } from "./Ecs/World.ts";
 import type { ReadingEvents } from "./Event.ts";
 import type { Devices } from "./Input.ts";
-import { spawning, writing } from "./internal/handed.ts";
 import type { Installed, KeptBy } from "./Plugin.ts";
 import type { Access, AddsOf, NameOf, WritesOf } from "./Query.ts";
+import { spawning, writing } from "./ServicesHanded.ts";
 import type * as Singleton from "./Singleton.ts";
 import type { Locals } from "./System.ts";
 

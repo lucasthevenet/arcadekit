@@ -74,7 +74,7 @@ import {
   System,
   Transform2d,
 } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
 import { Aim, Crate, Player, Rules, level } from "./rules.ts";

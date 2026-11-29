@@ -35,7 +35,7 @@
  * `Input.Source` supplies the devices. A page's keyboard, pointer and gamepads
  * come from the package's other entry point, which only a page imports:
  *
- *   import { Browser } from "arcadekit/browser"
+ *   import { Browser } from "arcadekit/Browser"
  *   Browser.runMain(Driver.run(...), { target: canvas })
  *
  * Nothing provides a source to a replay or a server, and no devices are read
@@ -46,8 +46,8 @@ import type { Scope } from "effect";
 
 import * as Action from "./Action.ts";
 import type * as App from "./App.ts";
+import { partsOf } from "./App/Parts.ts";
 import * as Field from "./Field.ts";
-import { whole } from "./internal/handed.ts";
 import {
   Board,
   NEVER,
@@ -65,21 +65,21 @@ import {
   padAxisCode,
   padButtonCode,
   pointerCode,
-} from "./internal/input.ts";
+} from "./InputControls.ts";
 import type {
   Axes,
   Buttons,
   Changes,
   Faces,
   Undrawn,
-} from "./internal/input.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
-import { partsOf } from "./internal/parts.ts";
+} from "./InputControls.ts";
 import * as Plugin from "./Plugin.ts";
 import { Time, World } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
 import * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 // --- codes -------------------------------------------------------------------
 // Everything that can be held down is a button with a code, and everything
@@ -467,7 +467,7 @@ const noSource: SourceShape = {
  * **Details**
  *
  * A page provides its own source with `Browser.layer()` from
- * `arcadekit/browser`. A test that simulates input provides one it controls,
+ * `arcadekit/Browser`. A test that simulates input provides one it controls,
  * `Input.layer(Input.makeManualSource())`, or makes its game with `Test.make`,
  * which does.
  *
@@ -752,6 +752,7 @@ export interface Control<
   out A = unknown,
   out B = unknown,
 > {
+  /** @internal Holds no value. It carries the control's state. */
   readonly [StateBrand]?: A;
   /** Its name, which no other control of the game has. */
   readonly name: N;
@@ -1102,20 +1103,16 @@ export const settingsOf = <P extends Plugin.Any>(
 // alike. It is written only when something changes, so a game nobody
 // touches hashes as it did, and always with a new object: a refused action
 // puts the old one back.
-const Held = Singleton.define(
-  "arcadekit/Input",
-  {
-    /**
-     * Every button that has been down, a device's or a control's, and the
-     * ticks it last went down and up in: a frame after several ticks reads
-     * them.
-     */
-    buttons: Field.json<Buttons>({}),
-    /** Every axis not at 0, a device's or a control's. */
-    axes: Field.json<Axes>({}),
-  },
-  { buttons: {}, axes: {} }
-);
+const Held = Singleton.define("arcadekit/Input", {
+  /**
+   * Every button that has been down, a device's or a control's, and the
+   * ticks it last went down and up in: a frame after several ticks reads
+   * them.
+   */
+  buttons: Field.json<Buttons>({}),
+  /** Every axis not at 0, a device's or a control's. */
+  axes: Field.json<Axes>({}),
+});
 
 const ReportSchema = Schema.Struct({
   /** Buttons that went up. */

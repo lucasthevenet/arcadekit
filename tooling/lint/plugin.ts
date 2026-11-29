@@ -1,8 +1,15 @@
 // The Oxlint plugin `arcadekit`: the rules of what a file of a published package may import,
 // contain or export. oxlint.config.ts turns them on for packages/*/src, no-outside-state and
-// no-empty-payload for the benchmarks and examples/ too, and no-run-in-tests for the tests of both.
+// no-empty-payload for the benchmarks and examples/ too, entry-imports for examples/, and
+// no-run-in-tests and no-dropped-exit for the tests of both.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import {
+  basename,
+  dirname,
+  join,
+  relative,
+  resolve as resolvePath,
+} from "node:path";
 
 import { parseSync, visitorKeys } from "oxc-parser";
 import type {
@@ -20,7 +27,13 @@ import type {
 } from "oxc-parser";
 import type { RuleTester } from "oxlint/plugins-dev";
 
-import { mayReach, packages } from "./entries.ts";
+import {
+  entriesOf,
+  mayReach,
+  packages,
+  specifierOf,
+  standingsOf,
+} from "./entries.ts";
 import type { EntryRule, PackageRules } from "./entries.ts";
 
 type Rule = Parameters<RuleTester["run"]>[1];
@@ -43,7 +56,7 @@ const sourceOf = (
     : { rules, file: match[2]! };
 };
 
-/** Where a relative specifier leads, from a file: "src/ecs/world.ts" and "../App" give "src/App". */
+/** Where a relative specifier leads, from a file: "src/Ecs/World.ts" and "../App" give "src/App". */
 const resolve = (file: string, specifier: string): string => {
   const parts = file.split("/").slice(0, -1);
   for (const part of specifier.split("/")) {
@@ -61,16 +74,20 @@ const entryImports: Rule = {
     type: "problem",
     docs: {
       description:
-        "A source file imports only what the entry it is behind may import (tooling/lint/entries.ts).",
+        "A source file imports only what the entry it is behind may import, and a source or an example names a package of the workspace by one of its entries (tooling/lint/entries.ts).",
     },
   },
   create: (context) => {
     const source = sourceOf(context.filename);
-    if (source === undefined) {
+    const example = /(?:^|\/)(examples\/.+)$/u.exec(
+      context.filename.replaceAll("\\", "/")
+    )?.[1];
+    const file = source?.file ?? example;
+    if (file === undefined) {
       return {};
     }
-    const { rules, file } = source;
-    const own: EntryRule = rules.ofFile(file);
+    const own: EntryRule | undefined = source?.rules.ofFile(source.file);
+    const workspaces = workspacesOf(context.cwd);
     const check = (node: ImportSource): void => {
       if (node.type !== "Literal") {
         return;
@@ -80,17 +97,32 @@ const entryImports: Rule = {
         return;
       }
       if (specifier.startsWith(".")) {
+        if (source === undefined || own === undefined) {
+          return;
+        }
         const target = resolve(file, specifier);
-        if (!mayReach(own, rules.ofFile(target))) {
+        if (!mayReach(own, source.rules.ofFile(target))) {
           context.report({
             node,
             message: `${file} must not import ${specifier} (${target}): ${own.says}.`,
           });
         }
-      } else if (!own.may(specifier)) {
+        return;
+      }
+      if (own !== undefined && !own.may(specifier)) {
         context.report({
           node,
           message: `${file} must not import "${specifier}": ${own.says}.`,
+        });
+        return;
+      }
+      const named = workspaces.find(
+        ({ name }) => specifier === name || specifier.startsWith(`${name}/`)
+      );
+      if (named !== undefined && !named.specifiers.has(specifier)) {
+        context.report({
+          node,
+          message: `${file} must not import "${specifier}": the exports of ${named.name}'s package.json name no such entry, so no program can import it. Import one of the entries it names.`,
         });
       }
     };
@@ -143,7 +175,7 @@ const noPage: Rule = {
           found.add(node.start);
           context.report({
             node,
-            message: `${file} must not name ${node.name}, which only a page has: it is behind an entry that runs in Node too. What only a page can use goes in src/browser/.`,
+            message: `${file} must not name ${node.name}, which only a page has: it is behind an entry that runs in Node too. What only a page can use goes in src/Browser/.`,
           });
         }
       },
@@ -212,6 +244,37 @@ const noCodeFromText: Rule = {
   },
 };
 
+const noExponent: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "No source raises a number to a power with ** or **=, which each engine may round its own way, as it may Math.pow.",
+    },
+  },
+  create: (context) => {
+    const report = (
+      node: NodeOf<"BinaryExpression"> | NodeOf<"AssignmentExpression">
+    ): void =>
+      context.report({
+        node,
+        message: `ECMAScript lets each engine round ${node.operator} its own way, as it does Math.pow, so peers on different engines that ran it in a tick would come apart. Multiply, which IEEE 754 rounds one way, and write a power of two out as its number, 4_294_967_296, or as 1 << n for an n under 31.`,
+      });
+    return {
+      BinaryExpression: (node) => {
+        if (node.operator === "**") {
+          report(node);
+        }
+      },
+      AssignmentExpression: (node) => {
+        if (node.operator === "**=") {
+          report(node);
+        }
+      },
+    };
+  },
+};
+
 /** What runs an Effect by hand, as `Effect.<name>`. */
 const runsByHand = new Set([
   "runSync",
@@ -244,6 +307,42 @@ const noRunInTests: Rule = {
         context.report({
           node,
           message: `Effect.${node.property.name} runs an Effect by hand. A test is an Effect itself: write it with it.effect from @effect/vitest, or it.live where it waits in real time, and yield* the effect in it. A helper of a test returns the effect for the test to yield*.`,
+        });
+      }
+    },
+  }),
+};
+
+/** Whether an expression is `yield* Effect.exit(...)`. */
+const yieldsExit = (
+  node: NodeOf<"ExpressionStatement">["expression"]
+): boolean =>
+  node.type === "YieldExpression" &&
+  node.delegate &&
+  node.argument?.type === "CallExpression" &&
+  dottedName(node.argument.callee) === "Effect.exit";
+
+const noDroppedExit: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "A test does not drop what yield* Effect.exit(...) gives, alone or under void: it asserts it.",
+    },
+  },
+  create: (context) => ({
+    ExpressionStatement: (node) => {
+      const { expression } = node;
+      if (
+        yieldsExit(expression) ||
+        (expression.type === "UnaryExpression" &&
+          expression.operator === "void" &&
+          yieldsExit(expression.argument))
+      ) {
+        context.report({
+          node,
+          message:
+            "This drops the exit of Effect.exit, so the test passes whether the effect succeeded, failed or died. Assert it, as expect(yield* Effect.exit(app.dispatch(Go))).toEqual(Exit.fail(Refused.make({}))) does, or yield* the effect alone where it must succeed.",
         });
       }
     },
@@ -512,7 +611,32 @@ const noOutsideState: Rule = {
   }),
 };
 
-/** The types of an id: what only src/ecs/component.ts converts a number to, or an id from. */
+const noMemberOnlyForAType: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "A type carries a parameter that no member holds under a key its module declares and doesn't export, not under an optional member named with an underscore.",
+    },
+  },
+  create: (context) => ({
+    TSPropertySignature: (node) => {
+      if (
+        node.optional &&
+        !node.computed &&
+        node.key.type === "Identifier" &&
+        node.key.name.startsWith("_")
+      ) {
+        context.report({
+          node: node.key,
+          message: `${node.key.name} holds no value and only carries a type, and an editor offers it to a game and the reference page shows it. Key it by a symbol the module declares and doesn't export, declare const Types: unique symbol, as Plugin.Plugin keeps its types under [Types].`,
+        });
+      }
+    },
+  }),
+};
+
+/** The types of an id: what only src/Ecs/component.ts converts a number to, or an id from. */
 const idTypes = new Set(["Entity", "Spawned", "EntityColumn"]);
 
 /** Whether a type names an id's type anywhere in it: `Entity`, `Entity.Ref`, `Entity[]`, `Codec<Entity, number>`. */
@@ -542,7 +666,7 @@ const idCasts: Rule = {
     type: "problem",
     docs: {
       description:
-        "Only src/ecs/component.ts asserts that a value is an id, where an id and its number are converted.",
+        "Only src/Ecs/component.ts asserts that a value is an id, where an id and its number are converted.",
     },
   },
   create: (context) => {
@@ -553,7 +677,7 @@ const idCasts: Rule = {
         context.report({
           node,
           message:
-            "This asserts that a value is an entity's id, which the compiler then takes on trust: a number that is no id, or an id cut to 32 bits, would pass. A game keeps an id in a Field.entity or a relation, turns a stored one back with world.live, and reads its parts with entityIndex and entityGeneration. The storage core converts with idOf and entityOf from src/ecs/component.ts, the one place that may. A value whose type is taken from what it starts as is given its type instead: View.define<readonly Entity[]>(name, []).",
+            "This asserts that a value is an entity's id, which the compiler then takes on trust: a number that is no id, or an id cut to 32 bits, would pass. A game keeps an id in a Field.entity or a relation, turns a stored one back with world.live, and reads its parts with entityIndex and entityGeneration. The storage core converts with idOf and entityOf from src/Ecs/component.ts, the one place that may. A value whose type is taken from what it starts as is given its type instead: View.define<readonly Entity[]>(name, []).",
         });
       }
     };
@@ -586,7 +710,9 @@ interface Source {
   /** The file a namespace imported whole is. */
   readonly namespaces: Map<string, string>;
   readonly internals: Map<string, Internal[]>;
-  /** The exports of a file outside internal/ that are not @internal: what a game sees. */
+  /** The files it re-exports names from, with `export { … } from` or `export type { … } from`. */
+  readonly reexports: string[];
+  /** Its exports that are not @internal: what a game sees, if the file is public. */
   readonly publics: (
     | ExportNamedDeclaration
     | ExportAllDeclaration
@@ -602,11 +728,15 @@ interface Problem {
   readonly message: string;
 }
 
-/** A package under packages/: its name, its folder, and the source file of each of its entries. */
+/**
+ * A package under packages/: its name, its folder, the source file of each of its entries, and
+ * the specifier a program imports each one by.
+ */
 interface Workspace {
   readonly name: string;
   readonly dir: string;
   readonly entries: ReadonlySet<string>;
+  readonly specifiers: ReadonlySet<string>;
 }
 
 const isNode = (value: unknown): value is Node =>
@@ -690,9 +820,6 @@ const refers = (parent: Node | undefined, key: string): boolean => {
   );
 };
 
-const isInternalPath = (file: string): boolean =>
-  /\/src\/(?:.*\/)?internal\//u.test(file);
-
 const resolveFile = (base: string): string | undefined =>
   [base, `${base}.ts`, join(base, "index.ts")].find(
     (candidate) =>
@@ -737,17 +864,23 @@ const workspaceOf = (dir: string): Workspace | undefined => {
   if (typeof name !== "string") {
     return undefined;
   }
-  const exported = field(json, "exports");
-  const entries = new Set(
-    (typeof exported === "object" && exported !== null
-      ? Object.values(exported)
-      : []
-    ).flatMap((target) => {
-      const source = field(target, "source");
-      return typeof source === "string" ? [join(dir, source)] : [];
-    })
+  const entries = entriesOf(json);
+  return {
+    name,
+    dir,
+    entries: new Set(entries.map(({ file }) => join(dir, file))),
+    specifiers: new Set(
+      entries.map(({ subpath }) => specifierOf(name, subpath))
+    ),
+  };
+};
+
+/** The packages under packages/ of a workspace. */
+const workspacesOf = (cwd: string): readonly Workspace[] => {
+  const root = join(cwd, "packages");
+  return (existsSync(root) ? readdirSync(root) : []).flatMap(
+    (folder) => workspaceOf(join(root, folder)) ?? []
   );
-  return { name, dir, entries };
 };
 
 const sourceFiles = (dir: string): string[] =>
@@ -797,6 +930,7 @@ const readSource = (
     imports: new Map(),
     namespaces: new Map(),
     internals: new Map(),
+    reexports: [],
     publics: [],
     isInternalDoc,
   };
@@ -823,14 +957,17 @@ const readSource = (
       statement.type === "ExportAllDeclaration" ||
       statement.type === "ExportDefaultDeclaration"
     ) {
-      if (!isInternalPath(file)) {
-        source.publics.push(statement);
-      }
+      source.publics.push(statement);
     } else if (statement.type === "ExportNamedDeclaration") {
+      const from =
+        statement.source === null
+          ? undefined
+          : resolveModule(statement.source.value, file, workspaces);
+      if (from !== undefined) {
+        source.reexports.push(from);
+      }
       if (!isInternalDoc(statement)) {
-        if (!isInternalPath(file)) {
-          source.publics.push(statement);
-        }
+        source.publics.push(statement);
         continue;
       }
       for (const name of declaredBy(statement)) {
@@ -979,6 +1116,38 @@ const membersOf = (
   });
 };
 
+/**
+ * Whether a member is keyed by a symbol its file declares and doesn't export, as
+ * `readonly [Types]?: ...` is under `declare const Types: unique symbol`: no game can name the
+ * key, so none reaches the member, and an editor doesn't offer it.
+ */
+const keyedByOwnSymbol = (program: Program, member: Node): boolean => {
+  const key = field(member, "key");
+  if (
+    field(member, "computed") !== true ||
+    field(key, "type") !== "Identifier"
+  ) {
+    return false;
+  }
+  const name = field(key, "name");
+  return (
+    program.body.some(
+      (statement) =>
+        statement.type === "VariableDeclaration" &&
+        statement.declarations.some(
+          (one) => one.id.type === "Identifier" && one.id.name === name
+        )
+    ) &&
+    !program.body.some(
+      (statement) =>
+        statement.type === "ExportNamedDeclaration" &&
+        statement.specifiers.some(
+          (specifier) => nameOfSpecifier(specifier.local) === name
+        )
+    )
+  );
+};
+
 /** The types an export shows a game, in its signature. */
 const publicTypes = (
   source: Source,
@@ -1035,19 +1204,17 @@ const analyses = new Map<
 >();
 
 const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
-  const root = join(cwd, "packages");
-  const workspaces = (existsSync(root) ? readdirSync(root) : []).flatMap(
-    (folder) => workspaceOf(join(root, folder)) ?? []
-  );
+  const workspaces = workspacesOf(cwd);
   const files = workspaces.flatMap((workspace) =>
     sourceFiles(join(workspace.dir, "src")).map((file) => ({
       file,
       workspace,
     }))
   );
-  const stamp = files
-    .map(({ file }) => `${file}@${statSync(file).mtimeMs}`)
-    .join("\n");
+  const stamp = [
+    ...files.map(({ file }) => `${file}@${statSync(file).mtimeMs}`),
+    ...workspaces.flatMap((workspace) => [...workspace.entries]),
+  ].join("\n");
   const known = analyses.get(cwd);
   if (known?.stamp === stamp) {
     return known.problems;
@@ -1056,6 +1223,11 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
   for (const { file, workspace } of files) {
     sources.set(file, readSource(file, workspace, workspaces));
   }
+  // A second pass, since a file is public by the public files that re-export from it.
+  const standing = standingsOf(
+    workspaces.flatMap((workspace) => [...workspace.entries]),
+    (file) => sources.get(file)?.reexports ?? []
+  );
   const reexported = (
     source: Source,
     statement: ExportNamedDeclaration,
@@ -1115,21 +1287,10 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
   const report = (file: string, problem: Problem): void => {
     problems.set(file, [...(problems.get(file) ?? []), problem]);
   };
-  const entryFiles = new Set(
-    workspaces.flatMap((workspace) => [...workspace.entries])
-  );
   for (const source of sources.values()) {
-    if (entryFiles.has(source.file)) {
-      for (const internals of source.internals.values()) {
-        for (const internal of internals) {
-          report(source.file, {
-            start: internal.start,
-            end: internal.end,
-            message: `${internal.name} is @internal, but ${source.path} is an entry, which a game imports: an entry's own file exports only what a game uses. Move it to the internal/ folder beside the module and import it from there, or make it public and give it a doc comment.`,
-          });
-        }
-      }
-      for (const statement of source.publics) {
+    const publics = standing(source.file) === "plumbing" ? [] : source.publics;
+    if (standing(source.file) === "entry") {
+      for (const statement of publics) {
         if (statement.type !== "ExportNamedDeclaration") {
           continue;
         }
@@ -1140,12 +1301,13 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
               "accessibility" in node &&
               (node.accessibility === "private" ||
                 node.accessibility === "protected")
-            )
+            ) &&
+            !keyedByOwnSymbol(source.program, node)
           ) {
             report(source.file, {
               start: node.start,
               end: node.end,
-              message: `${name} is @internal, but it is a member of a public export of the entry ${source.path}, so a game that holds one can call it. Keep it off the public type, in a WeakMap of the module or on an object of an internal/ file, or make it public and say what it does.`,
+              message: `${name} is @internal, but it is a member of a public export of the entry ${source.path}, so a game that holds one can call it. Keep it off the public type, in a WeakMap of the module or on an object of a file that no entry is and none re-exports from, or make it public and say what it does.`,
             });
           }
         }
@@ -1157,15 +1319,15 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
         end: name.end,
         message: `${internal.name} is @internal, so a public module must not export it: a game could import it. Import it where it is used, or make it public and give it a doc comment.`,
       });
-    for (const statement of source.publics) {
+    for (const statement of publics) {
       if (statement.type === "ExportAllDeclaration") {
         const all = sourceAt(source, statement.source.value);
         // A public module's @internal exports go where it goes, as in Effect's barrels:
-        // `export * as Schema from "./Schema"`. Only a file of internal/ is refused.
+        // `export * as Schema from "./Schema"`. Only a file of plumbing is refused.
         if (
           all !== undefined &&
           all.internals.size > 0 &&
-          isInternalPath(all.file)
+          standing(all.file) === "plumbing"
         ) {
           report(source.file, {
             start: statement.source.start,
@@ -1224,9 +1386,11 @@ const analyze = (cwd: string): ReadonlyMap<string, readonly Problem[]> => {
  * What is @internal stays out of what a game imports, as Effect's `no-unused-internal` rule
  * keeps it (packages/tools/oxc in Effect's repository), ported here: Effect's package is
  * private: an @internal export a public signature names, one a public module exports again, and
- * one no source uses. Beyond Effect's, an entry's own file, which a package.json names by its
- * `source` condition, declares no @internal export and no @internal member of a public export:
- * what a game sees after `State.` or on what a system yields is what it may use.
+ * one no source uses. Beyond Effect's, no public export of an entry's own file, which a
+ * package.json names by its `source` condition, has an @internal member, unless a symbol the file
+ * doesn't export keys it: what a system yields has no member a game can call and must not. An
+ * @internal export may stay in that file. A member keyed by a symbol no game can name only
+ * carries types, and the site's reference leaves it out.
  * It reads the sources of every package, again whenever one has changed, since what it finds
  * in a file depends on the others. A test is no source, so what only a test uses is unused.
  * Like Effect's, it reads a signature that is written out: an export made by a call, such as
@@ -1237,7 +1401,7 @@ const noUnusedInternal: Rule = {
     type: "problem",
     docs: {
       description:
-        "What is @internal is named by no public signature or export, is declared in no entry's file, and is used by a source.",
+        "What is @internal is named by no public signature or export, is no member of an entry's public export, and is used by a source.",
     },
   },
   create: (context) => {
@@ -1289,9 +1453,7 @@ const namespaces = new Map<
 const readAsOf = (
   cwd: string
 ): ReadonlyMap<string, ReadonlyMap<string, string>> => {
-  const root = join(cwd, "packages");
-  const modules = (existsSync(root) ? readdirSync(root) : [])
-    .flatMap((folder) => workspaceOf(join(root, folder)) ?? [])
+  const modules = workspacesOf(cwd)
     .flatMap((workspace) => [...workspace.entries])
     .filter((file) => existsSync(file) && /^[A-Z]/u.test(basename(file)));
   const stamp = modules
@@ -1417,6 +1579,66 @@ const names: Rule = {
   },
 };
 
+/**
+ * Whether a specifier, imported by the file `from` of the workspace at `cwd`, names a module of
+ * the packages, or an entry that gives them: `../Event.ts`, `arcadekit/Query` and `arcadekit`.
+ * A relative one names a module when it leads to an entry whose file is PascalCase, so not to a
+ * file that is no entry, such as `./SystemBuild.ts`. Nor does the storage core,
+ * `arcadekit/Ecs`.
+ */
+const ofAModule = (specifier: string, from: string, cwd: string): boolean => {
+  if (!specifier.startsWith(".")) {
+    return (
+      /^(?:arcadekit|@arcadekit\/three)(?:\/|$)/u.test(specifier) &&
+      specifier !== "arcadekit/Ecs"
+    );
+  }
+  const file = resolveFile(join(dirname(from), specifier));
+  return (
+    file !== undefined &&
+    /^[A-Z]/u.test(basename(file)) &&
+    workspacesOf(cwd).some(({ entries }) => entries.has(file))
+  );
+};
+
+const noRenamedImport: Rule = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "A named import from a module of the packages keeps the name the module gives it.",
+    },
+  },
+  create: (context) => ({
+    ImportDeclaration: (node) => {
+      if (
+        !ofAModule(
+          node.source.value,
+          resolvePath(context.cwd, context.filename),
+          context.cwd
+        )
+      ) {
+        return;
+      }
+      for (const specifier of node.specifiers) {
+        if (specifier.type !== "ImportSpecifier") {
+          continue;
+        }
+        const imported =
+          specifier.imported.type === "Identifier"
+            ? specifier.imported.name
+            : specifier.imported.value;
+        if (imported !== specifier.local.name) {
+          context.report({
+            node: specifier,
+            message: `${imported} is imported from "${node.source.value}" as ${specifier.local.name}. An import keeps the name its module gives it, so that a search for ${imported} finds every file that uses it. Import it as ${imported}. Where that name is taken, or is a word no variable can have, as Query's with is, import the module whole with import * as, and read the name after it.`,
+          });
+        }
+      }
+    },
+  }),
+};
+
 /** `Action.define` for `Action.define(...)`: the name of a call to a member of a namespace. */
 const dottedName = (callee: Callee): string | undefined =>
   callee.type === "MemberExpression" &&
@@ -1484,18 +1706,98 @@ const noEmptyPayload: Rule = {
   }),
 };
 
+/** Where a file of src/ goes, by its subject. */
+const goesBy =
+  "A file goes by its subject: beside the module it serves, named after it, as src/ReplayLayout.ts is; in its module's folder, as src/App/Loop.ts and src/Net/peer.ts are; or in src/Util/ when it has no subject. The exports map, not a folder, keeps a file out of a game's reach.";
+
+/** Whether a module exports a type or a class of this name where it declares it, as `names` reads one. */
+const exportsType = (program: NodeOf<"Program">, name: string): boolean =>
+  program.body.some(
+    (statement) =>
+      statement.type === "ExportNamedDeclaration" &&
+      /^(?:TSInterface|TSTypeAlias|Class)Declaration$/u.test(
+        statement.declaration?.type ?? ""
+      ) &&
+      field(field(statement.declaration, "id"), "name") === name
+  );
+
+/**
+ * The layout of the packages' source, as AGENTS.md says it: no folder named internal and no file
+ * internal.ts, every folder of src/ PascalCase, and a file in one of them PascalCase when it
+ * exports a type or a class of its own name, camelCase when it exports none. An entry is a
+ * module, and PascalCase whatever it exports, as src/Net/Relay.ts is.
+ */
+const layout: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "No source is in a folder named internal or named internal.ts, every folder of src/ is PascalCase, and a file in one is named after a type or a class it exports exactly when it exports one.",
+    },
+  },
+  create: (context) => {
+    const source = sourceOf(context.filename);
+    if (source === undefined) {
+      return {};
+    }
+    const { file } = source;
+    const folders = file.split("/").slice(1, -1);
+    const name = basename(file, ".ts");
+    const unlike = folders.find(
+      (folder) => !/^[A-Z][A-Za-z0-9]*$/u.test(folder)
+    );
+    const problem = folders.includes("internal")
+      ? `${file} is in a folder named internal.`
+      : name === "internal"
+        ? `${file} is named internal.ts.`
+        : unlike === undefined
+          ? undefined
+          : `${file} is in ${unlike}/, a folder of src/ whose name is not PascalCase, as Util/ and App/ are.`;
+    return {
+      Program: (node) => {
+        if (problem !== undefined) {
+          context.report({ node, message: `${problem} ${goesBy}` });
+          return;
+        }
+        const filename = resolvePath(context.cwd, context.filename);
+        if (
+          folders.length === 0 ||
+          workspacesOf(context.cwd).some(({ entries }) => entries.has(filename))
+        ) {
+          return;
+        }
+        const own = name.charAt(0).toUpperCase() + name.slice(1);
+        const pascal = name === own;
+        if (exportsType(node, own) !== pascal) {
+          context.report({
+            node,
+            message: pascal
+              ? `${file} exports no type or class named ${own}, so its name is camelCase: ${name.charAt(0).toLowerCase()}${name.slice(1)}.ts, as src/App/build.ts is. A file in a folder of src/ is PascalCase when it is named after a type or a class it exports.`
+              : `${file} exports ${own}, a type or a class of its own name, so it is named after it: ${own}.ts, as src/App/Inbox.ts is.`,
+          });
+        }
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "arcadekit" },
   rules: {
     "entry-imports": entryImports,
     "no-page": noPage,
     "no-code-from-text": noCodeFromText,
+    "no-exponent": noExponent,
     "no-run-in-tests": noRunInTests,
+    "no-dropped-exit": noDroppedExit,
     "top-level-classes": topLevelClasses,
     "no-outside-state": noOutsideState,
+    "no-member-only-for-a-type": noMemberOnlyForAType,
     "id-casts": idCasts,
     "no-unused-internal": noUnusedInternal,
     names,
+    "no-renamed-import": noRenamedImport,
     "no-empty-payload": noEmptyPayload,
+    layout,
   },
 };

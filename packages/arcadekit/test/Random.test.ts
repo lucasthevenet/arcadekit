@@ -1,8 +1,8 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Random as EffectRandom, Exit, Schema } from "effect";
 
-import { Rng } from "../src/ecs/random.ts";
-import { World as EcsWorld } from "../src/ecs/world.ts";
+import { Rng } from "../src/Ecs/random.ts";
+import { World as EcsWorld } from "../src/Ecs/World.ts";
 import {
   Action,
   App,

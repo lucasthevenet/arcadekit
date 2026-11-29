@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
-import { CommandBuffer, World as EcsWorld } from "../src/ecs/index.ts";
+import { CommandBuffer, World as EcsWorld } from "../src/Ecs/index.ts";
 import {
   App,
   Commands,
