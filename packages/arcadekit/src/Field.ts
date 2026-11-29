@@ -13,9 +13,9 @@
  * hashed, and `transient` fields are neither.
  *
  * A component spawned or added bare, with no value, holds 0 in a number field,
- * `false` in a `bool` one and undefined in a `transient` one. A `json`, `ref`
- * or `schema` field has no such zero, so it is made with the value it holds
- * then, its initial value.
+ * `false` in a `bool` one, no entity in an `entity` one and undefined in a
+ * `transient` one. A `json`, `ref` or `schema` field has no such zero, so it
+ * is made with the value it holds then, its initial value.
  */
 import { Schema } from "effect";
 
@@ -84,7 +84,9 @@ export const bool = Field.bool;
  * A reference to another entity, such as a target or a parent. The id is stored
  * in a `Float64Array`, eight bytes per row, and is saved and hashed as a
  * number. `eachChunk` hands out the column as a `WritableColumn` of
- * `Entity.Ref`, so that no number is written as an id.
+ * `Entity.Ref`, so that no number is written as an id. In a component spawned
+ * or added bare it points at no entity: it holds -1, which is no entity's id,
+ * and `world.live` returns undefined for it.
  *
  * **When to use**
  *

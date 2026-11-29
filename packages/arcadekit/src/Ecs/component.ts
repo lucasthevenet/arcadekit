@@ -64,6 +64,13 @@ const INDEX_RANGE = 1 << INDEX_BITS;
  * slot's last generation is used, the slot is retired.
  */
 export const GENERATIONS = (Number.MAX_SAFE_INTEGER + 1) / INDEX_RANGE;
+/**
+ * @internal What a `Field.entity` holds where no entity was given to it, in a
+ * component given bare or in a value that leaves it out. It is no id: its
+ * generation would be -1, which no slot has, so `isAlive` is false for it and
+ * `live` returns undefined. The id 0 is the first entity a world spawns.
+ */
+export const NO_ENTITY = -1;
 
 // The one place an id and its number are converted, either way. The storage
 // core keeps ids as numbers in `Float64Array`s.
@@ -179,8 +186,9 @@ export interface FieldDef<T, C> {
   /**
    * What the field holds in a component added or spawned bare, with no value:
    * a `json` or `ref` field's, given where the field is made. It is absent on
-   * a number field, which holds 0, on a `Field.bool`, which holds `false`, and
-   * on a `transient` field, which holds undefined.
+   * a number field, which holds 0, on a `Field.bool`, which holds `false`, on
+   * a `Field.entity`, which holds -1, the id of no entity, and on a
+   * `transient` field, which holds undefined.
    */
   readonly initial?: T;
   /**
@@ -232,8 +240,10 @@ export const Field = {
   /**
    * An entity's id, in a `Float64Array`. It holds whatever id was written,
    * and is stale once its entity is despawned, so it reads as an
-   * `Entity.Ref`, which `world.live` turns back into an `Entity`. For a
-   * reference the world keeps correct, use `Component.relation`.
+   * `Entity.Ref`, which `world.live` turns back into an `Entity`. Where none
+   * was written, in a component given bare, it holds -1, which is no
+   * entity's id. For a reference the world keeps correct, use
+   * `Component.relation`.
    */
   entity: field<Entity.Ref, WritableColumn<Entity.Ref>>("entity"),
   /**
@@ -539,9 +549,10 @@ export interface ComponentDef<
   /**
    * Its value when it is added or spawned bare, with no value: the `initial`
    * `Component.define` was given, or else the `initial` of each `json` and
-   * `ref` field, with 0 in a number field, `false` in a `Field.bool` and
-   * undefined in a `transient` field. It is undefined when that value is all
-   * zeros. See `Component.define`.
+   * `ref` field, with 0 in a number field, `false` in a `Field.bool`, -1, the
+   * id of no entity, in a `Field.entity` and undefined in a `transient` field.
+   * It is undefined for a component given no `initial` that has no `json` or
+   * `ref` field. See `Component.define`.
    */
   readonly initial: Readonly<ValueOf<S>> | undefined;
   /**
@@ -588,7 +599,7 @@ export interface ComponentValue<
 
 /**
  * What `spawn` and `add` take: a component with its value, or a component
- * given bare. A bare component gets its `initial` value, or all zeros.
+ * given bare. A bare component holds what `ComponentDef.initial` says.
  *
  * @category Models
  */
@@ -1103,7 +1114,9 @@ const bareOf = <S extends Schema>(schema: S): ValueOf<S> | undefined => {
       ? fieldDef.initial
       : fieldDef.bool === true
         ? false
-        : 0;
+        : fieldDef.kind === "entity"
+          ? entityOf(NO_ENTITY)
+          : 0;
   }
   return value as ValueOf<S>;
 };

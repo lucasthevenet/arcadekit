@@ -60,8 +60,9 @@ export type Relation = RelationDef;
  *
  * A component added or spawned bare, with no value, is all zeros, but for
  * each `json`, `ref` or `schema` field, which holds the initial value it was
- * made with. Give `initial` to a component whose zeros are wrong, such as a
- * size: `{ initial: { x: 1, y: 1 } }`.
+ * made with, and each `entity` field, which points at no entity. Give
+ * `initial` to a component whose zeros are wrong, such as a size:
+ * `{ initial: { x: 1, y: 1 } }`.
  *
  * `requires` lists the components a spawn or an add of this one fills in
  * when the entity lacks them, each bare or with a value:
