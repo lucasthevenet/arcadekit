@@ -275,10 +275,6 @@
       "website/src/lib/api.test.ts"
     ]
   },
-  "redirects": {
-    "comment": "The site's table of moved addresses (#572). The tool rewrites its values, never its keys, and adds a row /reference/arcadekit/<old> -> /reference/arcadekit/<new> for each renamed entry.",
-    "file": "website/src/lib/moved.ts"
-  },
   "skip": {
     "comment": "Never rewritten: released notes, the lockfile, and a fixture that names no real entry.",
     "files": [
