@@ -100,7 +100,7 @@ new RuleTester().run(
       [
         // Drawing changes what is outside the game, which is what a frame is for.
         "context.fillRect(0, 0, n, n); camera.position.set(0, 0, n);",
-        "let m = 0; m++; const kept = yield* Kept; kept.angle += 1;",
+        "let m = 0; m++; const kept = yield* System.Kept(Kept); kept.angle += 1;",
       ].map((body) => ({
         name: `${kind}: ${body}`,
         code: outside + wrap(body),
@@ -113,7 +113,7 @@ new RuleTester().run(
         errors: [
           {
             message:
-              /^This sets n, a variable declared outside the frame or input system it is in: every app of the game shares it.*in a System\.local/u,
+              /^This sets n, a variable declared outside the frame or input system it is in: every app of the game shares it.*in a System\.local.*then \(yield\* System\.Kept\(Kept\)\)\.n in the system\.$/u,
           },
         ],
       }))
@@ -228,7 +228,7 @@ aim(camera, kept.angle);`)}`,
         errors: [
           {
             message:
-              /^This changes state, an object its module makes once, from a frame or an input system: every app of the game shares it.*const Kept = System\.local\(\(\) => \.\.\.\).*then const state = yield\* Kept in the system\./u,
+              /^This changes state, an object its module makes once, from a frame or an input system: every app of the game shares it.*const Kept = System\.local\(\(\) => \.\.\.\).*then const state = yield\* System\.Kept\(Kept\) in the system\./u,
           },
         ],
       }))
@@ -237,7 +237,7 @@ aim(camera, kept.angle);`)}`,
 );
 
 const changesTheModule =
-  /^This changes state, an object its module makes once, from a frame or an input system: every app of the game shares it/u;
+  /^This changes state, an object its module makes once, from a frame or an input system: every app of the game shares it.*then const state = yield\* System\.Kept\(Kept\) in the system\./u;
 
 new RuleTester({
   languageOptions: { sourceType: "module", parserOptions: { lang: "ts" } },
