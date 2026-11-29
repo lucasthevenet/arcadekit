@@ -80,6 +80,10 @@ On a pull request only:
 
 - `bench.yml` runs `bench:compare` for the storage core and for an app's stages when the source or the benchmarks of `arcadekit` change, and for the loops that draw when the source or the benchmarks of either package change. It compares each against the branch that the pull request targets.
 
+On a pull request that targets `main`, and on a push to `main`:
+
+- `snapshot.yml` builds and checks the packed packages, then publishes both to pkg.pr.new. `README.md` says how to install them. It skips a pull request from a fork, and needs the pkg.pr.new GitHub App on the repository.
+
 ## Issues
 
 Issues are in this repository's GitHub Issues, labelled `bug`, `feature` or `docs`. The roadmap is [#173](https://github.com/lucasthevenet/arcadekit/issues/173).
