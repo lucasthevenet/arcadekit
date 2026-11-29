@@ -210,6 +210,209 @@ describe("plugins", () => {
     ).toExtend<Effect.Effect<unknown, never>>();
   });
 
+  it("are needed by a component their definition defines, and by one that requires it, bare or with a value, at any depth", () => {
+    const Sailing = Plugin.define("pl/Sailing");
+    const Sail = Sailing.component("pl/Sail", { area: Field.f32 });
+    const Mast = Component.tag("pl/Mast", { requires: [Sail] });
+    const Rigged = Component.tag("pl/Rigged", {
+      requires: [Sail.of({ area: 2 })],
+    });
+    const Ship = Component.tag("pl/Ship", { requires: [Rigged] });
+    type Keepers<T> = Extract<Effect.Services<T>, Plugin.Installed<string>>;
+    expectTypeOf<
+      Keepers<ReturnType<typeof Commands.spawns<[typeof Sail]>>>
+    >().toEqualTypeOf<Plugin.Installed<"pl/Sailing">>();
+    expectTypeOf<
+      Keepers<ReturnType<typeof Commands.spawns<[typeof Mast]>>>
+    >().toEqualTypeOf<Plugin.Installed<"pl/Sailing">>();
+    expectTypeOf<
+      Keepers<ReturnType<typeof Commands.spawns<[typeof Rigged]>>>
+    >().toEqualTypeOf<Plugin.Installed<"pl/Sailing">>();
+    expectTypeOf<
+      Keepers<ReturnType<typeof Commands.spawns<[typeof Ship]>>>
+    >().toEqualTypeOf<Plugin.Installed<"pl/Sailing">>();
+    const Launch = System.tick("pl/LaunchShip", function* () {
+      (yield* Commands.spawns(Ship)).spawn(Ship);
+    });
+    const made = App.make(App.define({ systems: [Launch] }));
+    expectTypeOf<Effect.Services<typeof made>>().toEqualTypeOf<
+      Plugin.Installed<"pl/Sailing">
+    >();
+    expectTypeOf(
+      App.make(App.define({ plugins: [Sailing.make({})], systems: [Launch] }))
+    ).toExtend<Effect.Effect<unknown, never>>();
+  });
+
+  it("are all needed by a component their definition defines that requires one another plugin keeps", () => {
+    const Rowing = Plugin.define("pl/Rowing");
+    const Oar = Rowing.component("pl/Oar", { reach: Field.f32 });
+    const Ballast = Plugin.define("pl/Ballast");
+    const Keel = Ballast.component(
+      "pl/Keel",
+      { depth: Field.f32 },
+      { requires: [Oar] }
+    );
+    expectTypeOf<
+      Extract<
+        Effect.Services<ReturnType<typeof Commands.spawns<[typeof Keel]>>>,
+        Plugin.Installed<string>
+      >
+    >().toEqualTypeOf<
+      Plugin.Installed<"pl/Rowing"> | Plugin.Installed<"pl/Ballast">
+    >();
+  });
+
+  it("are made by a definition as Plugin.make makes them of the same name and options", () => {
+    class Harbour extends Context.Service<
+      Harbour,
+      { readonly width: number }
+    >()("pl/Harbour") {}
+    class Tide extends Context.Service<Tide, { readonly height: number }>()(
+      "pl/Tide"
+    ) {}
+    class Flooded extends Data.TaggedError("Flooded")<{}> {}
+    const harbour = Layer.effect(
+      Harbour,
+      Effect.gen(function* () {
+        const { width } = yield* Bounds;
+        const { height } = yield* Tide;
+        if (height > width) {
+          return yield* new Flooded();
+        }
+        return { width };
+      })
+    );
+    const launch = Effect.gen(function* () {
+      (yield* Commands.spawns(Health)).spawn(Health.of({ hp: 1 }));
+    });
+    const Shipyard = Plugin.define("pl/Shipyard");
+    const defined = Shipyard.make({
+      plugins: [Physics],
+      systems: [BumpDamage],
+      handlers: [heal],
+      layer: harbour,
+      setup: launch,
+    });
+    const made = Plugin.make("pl/Shipyard", {
+      plugins: [Physics],
+      systems: [BumpDamage],
+      handlers: [heal],
+      layer: harbour,
+      setup: launch,
+    });
+    expectTypeOf(defined).toEqualTypeOf(made);
+    expectTypeOf<Plugin.ErrorOf<typeof defined>>().toEqualTypeOf<Flooded>();
+    expectTypeOf<Plugin.LayerNeedsOf<typeof defined>>().toEqualTypeOf<Tide>();
+    expect(defined).toEqual(made);
+    expect(Shipyard.name).toBe("pl/Shipyard");
+  });
+
+  it("are refused by a definition's make where Plugin.make refuses them", () => {
+    const Hull = Component.tag("pl/Hull");
+    const NewHulls = Query.all().pipe(Query.added(Hull));
+    const Build = System.tick("pl/Build", function* () {
+      (yield* Commands.spawns(Hull)).spawn(Hull);
+    });
+    const Inspect = System.tick("pl/Inspect", function* () {
+      (yield* Query.View(NewHulls)).entities();
+    });
+    class Audio extends Context.Service<
+      Audio,
+      { readonly play: (sound: string) => void }
+    >()("pl/DockAudio") {}
+    const Dock = Plugin.define("pl/Dock");
+    expect(Dock.make({ systems: [Build, Inspect] }).systems).toEqual([
+      Build,
+      Inspect,
+    ]);
+    Dock.make(
+      // @ts-expect-error a watcher of what is added, listed ahead of what spawns it
+      { systems: [Inspect, Build] }
+    );
+    Plugin.make(
+      "pl/Dock",
+      // @ts-expect-error the same of Plugin.make
+      { systems: [Inspect, Build] }
+    );
+    Dock.make(
+      // @ts-expect-error a system named as one of a dependency's
+      { plugins: [Physics], systems: [Movement] }
+    );
+    const lost = JSON.parse("{}");
+    void (() =>
+      Dock.make({
+        // @ts-expect-error a plugin typed any
+        plugins: [lost],
+      }));
+    Dock.make({
+      // @ts-expect-error a layer spawns nothing; a setup does
+      layer: Layer.effectDiscard(
+        Effect.gen(function* () {
+          (yield* Commands.spawns(Hull)).spawn(Hull);
+        })
+      ),
+    });
+    Dock.make({
+      // @ts-expect-error a setup runs as the tick does
+      setup: Effect.gen(function* () {
+        (yield* Audio).play("horn");
+      }),
+    });
+  });
+
+  it("are defined by a name the compiler reads, and by no name typed string", () => {
+    const named: string = "pl/Anything";
+    // @ts-expect-error a plugin named by a string would mark no component
+    Plugin.define(named);
+    expectTypeOf<
+      Parameters<typeof Plugin.define<string>>[0]
+    >().toEqualTypeOf<'A plugin\'s name is a literal, "physics/Physics"'>();
+  });
+
+  it.effect(
+    "run their systems when a definition makes them, and their components are saved and loaded",
+    () =>
+      Effect.gen(function* () {
+        const Voyage = Plugin.define("pl/Voyage");
+        const Sail = Voyage.component("pl/Canvas", { area: Field.f32 });
+        const Billow = System.tick("pl/Billow", function* () {
+          (yield* Query.View(Query.all(Sail).pipe(Query.writes(Sail)))).each(
+            (sail) => {
+              sail.area += 1;
+            }
+          );
+        });
+        const VoyageLive = Voyage.make({
+          systems: [Billow],
+          setup: Effect.gen(function* () {
+            (yield* Commands.spawns(Sail)).spawn(Sail.of({ area: 2 }));
+          }),
+        });
+        const game = App.define({ plugins: [VoyageLive] });
+        const areas = Effect.gen(function* () {
+          const found: number[] = [];
+          (yield* Query.View(Query.all(Sail))).each((sail) => {
+            found.push(sail.area);
+          });
+          return found;
+        });
+        const save = yield* withApp(App.make(game), (app) =>
+          Effect.gen(function* () {
+            expect(app.plugins).toEqual(["pl/Voyage"]);
+            yield* app.tick(1);
+            expect(yield* app.read(areas)).toEqual([3]);
+            return yield* Effect.exit(Save.make(app));
+          })
+        );
+        assert(Exit.isSuccess(save));
+        yield* withApp(App.make(game, { save: save.value }), (app) =>
+          Effect.gen(function* () {
+            expect(yield* app.read(areas)).toEqual([3]);
+          })
+        );
+      })
+  );
+
   it.effect(
     "bundle systems, handlers, resources and setup into one value",
     () =>

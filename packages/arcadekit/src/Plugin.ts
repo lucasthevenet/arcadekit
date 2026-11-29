@@ -3,19 +3,27 @@
  * its action handlers, the services it provides, and what it spawns when a
  * game starts.
  *
- *   const Physics = Plugin.make("physics/Physics", {
+ *   const Physics = Plugin.define("physics/Physics")
+ *   const Velocity = Physics.component("physics/Velocity", { x: Field.f32 })
+ *
+ *   const PhysicsLive = Physics.make({
  *     systems: [Movement, Collision, Draw],
  *     layer: RendererLive,                // services its frame systems use
  *     setup: spawnWalls                    // runs when a game starts fresh
  *   })
  *
  *   const Combat = Plugin.make("combat/Combat", {
- *     plugins: [Physics],                  // dependencies come first
+ *     plugins: [PhysicsLive],              // dependencies come first
  *     systems: [Damage],
  *     handlers: [strike]
  *   })
  *
  *   const app = yield* App.make(App.define({ plugins: [Combat, Audio] }))
+ *
+ * `Plugin.define` names a plugin before it is made. Its `component` defines
+ * a component that only that plugin acts on, so a game that spawns a
+ * velocity and leaves `PhysicsLive` out doesn't compile. `Plugin.make` makes
+ * a plugin from its name directly, as `Combat` is made.
  *
  * A plugin that several others depend on is installed once. Its systems are
  * registered once, and its layer is built once.
@@ -29,7 +37,17 @@
 import type { Effect, Layer } from "effect";
 
 import type * as Action from "./Action.ts";
-import type { ComponentDef, Schema, Storage } from "./Ecs/component.ts";
+import { Component } from "./Ecs/component.ts";
+import type {
+  Closed,
+  ComponentDef,
+  ComponentInput,
+  ComponentOptions,
+  Kept,
+  LiteralName,
+  Schema,
+  Storage,
+} from "./Ecs/component.ts";
 import type { BuiltIn, Sim } from "./Services.ts";
 import type * as System from "./System.ts";
 
@@ -112,10 +130,9 @@ export type Any = Plugin<unknown, unknown, unknown, unknown, unknown, unknown>;
 /**
  * What a game requires where its code uses what only the plugin named `Id`
  * acts on: that the plugin is among the game's plugins. Every plugin
- * provides its own, by the name `Plugin.make` was given, so a game that
- * leaves the plugin out doesn't compile: `App.make` requires it from
- * outside, as `Installed<"arcadekit/Timer">`. It stands for nothing at run
- * time.
+ * provides its own, by its name, so a game that leaves the plugin out
+ * doesn't compile: `App.make` requires it from outside, as
+ * `Installed<"arcadekit/Timer">`. It stands for nothing at run time.
  *
  * @category Type-level
  */
@@ -129,11 +146,15 @@ export interface Installed<out Id extends string> {
  * the component in `Commands.spawns` requires `Plugin.Installed<Id>`, so a
  * game that spawns or adds it and leaves the plugin out doesn't compile.
  *
- *   const Def = Component.define("physics/Velocity", { x: Field.f32 })
- *   export const Velocity: Plugin.KeptBy<typeof Def, "physics/Physics"> = Def
+ * A plugin's definition marks the components it defines: see
+ * `Plugin.define`. Mark with `KeptBy` what a definition's `component`
+ * doesn't define: a tag, a relation, or a component defined elsewhere.
  *
- * A value of it, `Velocity.of({ x: 1 })`, is marked too, and so is a
- * component that `requires` it, bare or with a value, at any depth.
+ *   const Def = Component.tag("physics/Frozen")
+ *   export const Frozen: Plugin.KeptBy<typeof Def, "physics/Physics"> = Def
+ *
+ * A value of a marked component is marked too, and so is a component that
+ * `requires` it, bare or with a value, at any depth.
  *
  * @category Type-level
  */
@@ -409,8 +430,9 @@ export type Clashes<
   | System.Duplicated<NamedOf<readonly [...GatheredHands<P>, ...H]>, "handler">;
 
 /**
- * What `Plugin.make` takes after the plugin's name: the plugins it depends
- * on, its systems and action handlers, its layer and its setup.
+ * What `Plugin.make` takes after the plugin's name, and what a definition's
+ * `make` takes: the plugins it depends on, its systems and action handlers,
+ * its layer and its setup.
  *
  * @category Options
  */
@@ -448,7 +470,8 @@ export type Options<
 } & Checked<P, S, H>;
 
 /**
- * The plugin that `Plugin.make` makes of a name and its options.
+ * The plugin that `Plugin.make` makes of a name and its options, and that a
+ * definition's `make` makes of its options.
  *
  * @category Type-level
  */
@@ -490,6 +513,8 @@ export type Made<
  *
  * **Details**
  *
+ * - `Plugin.define(name).make(options)` makes the same plugin, from a
+ *   definition that also defines the components only the plugin acts on.
  * - A plugin that two others depend on is installed once. Two different
  *   plugins with the same name are refused when the app is made.
  * - If a layer or a setup fails, `App.make` fails with that error.
@@ -516,4 +541,78 @@ export const make = <
   layer: options.layer,
   setup: options.setup as Effect.Effect<void, unknown, unknown> | undefined,
   plugins: options.plugins ?? [],
+});
+
+/**
+ * A plugin named before it is made, as `Plugin.define` returns it. Its
+ * `component` defines the components that only the plugin acts on, and its
+ * `make` makes the plugin.
+ *
+ * @category Models
+ */
+export interface Definition<out Id extends string> {
+  /** The plugin's name, as `Plugin.define` was given it. */
+  readonly name: Id;
+  /**
+   * Defines a component with data, as `Component.define` does, marked as one
+   * that only this plugin acts on. Naming it in `Commands.spawns` requires
+   * `Plugin.Installed` of the plugin's name, and so does naming a component
+   * that requires it.
+   */
+  readonly component: <
+    const N extends string,
+    S extends Schema,
+    St extends Storage = "table",
+    const Req extends readonly ComponentInput[] = readonly [],
+  >(
+    name: LiteralName<N>,
+    schema: S,
+    options?: ComponentOptions<S, St, Req>
+  ) => ComponentDef<S, St, N, Closed<Req[number]>, Kept<Req[number]> | Id>;
+  /** Makes the plugin, as `Plugin.make` makes it of this name and `options`. */
+  readonly make: <
+    S extends readonly AnySystem[] = readonly [],
+    H extends readonly AnyHandler[] = readonly [],
+    L extends Layer.Layer<never, unknown, unknown> = Layer.Layer<never>,
+    SU extends Effect.Effect<void, unknown, unknown> = Effect.Effect<void>,
+    P extends readonly Any[] = readonly [],
+  >(
+    options: Options<S, H, L, SU, P>
+  ) => Made<Id, S, H, L, SU, P>;
+}
+
+/**
+ * Defines a plugin by its name, before it is made, so that the components
+ * only it acts on can be defined from it.
+ *
+ *   export const Physics = Plugin.define("physics/Physics")
+ *   export const Velocity = Physics.component("physics/Velocity", { x: Field.f32 })
+ *
+ *   export const PhysicsLive = Physics.make({ systems: [Movement] })
+ *
+ * **Details**
+ *
+ * - A game that spawns or adds a `Velocity`, or a component that requires
+ *   one, and leaves `PhysicsLive` out doesn't compile: `App.make` requires
+ *   `Plugin.Installed<"physics/Physics">`. Reading it in a query requires
+ *   nothing.
+ * - `name` is a literal the compiler reads. A name typed `string` doesn't
+ *   compile, since the components defined from it would require no plugin.
+ * - `make` takes what `Plugin.make` takes after the name, and returns the
+ *   same plugin. `component` is `Component.define`: the mark is in the
+ *   component's type alone.
+ * - Mark a tag, a relation, or a component defined elsewhere with
+ *   `Plugin.KeptBy`.
+ *
+ * @category Constructors
+ */
+export const define = <const Id extends string>(
+  name: Id &
+    (string extends Id
+      ? 'A plugin\'s name is a literal, "physics/Physics"'
+      : unknown)
+): Definition<Id> => ({
+  name,
+  component: Component.define,
+  make: (options) => make(name as Id, options),
 });

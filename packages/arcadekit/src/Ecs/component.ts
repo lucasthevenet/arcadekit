@@ -641,13 +641,21 @@ type NameIn<I> = I extends { readonly def: { readonly name: infer N } }
     ? N
     : never;
 
-/** A required component and what it requires, as one union of names. */
-type Closed<I> = I extends unknown ? NameIn<I> | RequiredOf<I> : never;
+/**
+ * A required component and what it requires, as one union of names.
+ *
+ * @category Type-level
+ */
+export type Closed<I> = I extends unknown ? NameIn<I> | RequiredOf<I> : never;
 
 // One requirement at a time, so that one whose keepers the compiler only knows
 // as `string` doesn't make the union `string` and hide the others'.
-/** What keeps the required components, as one union of names. */
-type Kept<I> = I extends unknown
+/**
+ * What keeps the required components, as one union of names.
+ *
+ * @category Type-level
+ */
+export type Kept<I> = I extends unknown
   ? string extends KeepersOf<I>
     ? never
     : KeepersOf<I>
