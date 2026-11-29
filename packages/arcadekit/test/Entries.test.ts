@@ -198,8 +198,8 @@ describe("the package's entries", () => {
     );
   });
 
-  // What only a page can use: arcadekit/Browser's folder, internal/ with
-  // it, and no other entry's.
+  // What only a page can use: arcadekit/Browser's folder, the files that
+  // are no entry with it, and no other entry's.
   const browserFiles = Object.keys(sources)
     .filter((file) => file.startsWith("../src/Browser/"))
     .toSorted();
