@@ -50,7 +50,7 @@ export interface Module {
   readonly packageName: string;
   /**
    * The entry that gives it too, as a namespace: the package's own, `import { Sound } from
-   * "arcadekit"`, or its folder's, `import { Browser } from "arcadekit/browser"`.
+   * "arcadekit"`, or its folder's, `import { Browser } from "arcadekit/Browser"`.
    */
   readonly givenBy: string | undefined;
   /** Its source file, relative to the repository's root. */
@@ -192,7 +192,7 @@ const readDeclarations = (file: string): DeclarationFile => {
         }
       }
     } else if (node.type === "ExportNamedDeclaration") {
-      // `export { World } from "./world.ts"`: declared there, under its name there.
+      // `export { World } from "./World.ts"`: declared there, under its name there.
       const from = node.source ? fileOf(node.source as Node) : undefined;
       if (from !== undefined && from.endsWith(".d.ts")) {
         for (const specifier of (node.specifiers as Node[]) ?? []) {
@@ -487,7 +487,7 @@ const signatureOf = (parsed: DeclarationFile, node: Node) =>
   textOf(parsed, node)
     .replace(/^declare /u, "")
     .replaceAll(/\b([A-Za-z_]\w*)\$\d+\b/gu, "$1")
-    // An inferred type names what another file declares as `import("./ecs/component.ts").Ref`.
+    // An inferred type names what another file declares as `import("./Ecs/component.ts").Ref`.
     .replaceAll(/\bimport\("[^"]+"\)\./gu, "");
 
 const lineOf = (source: string, offset: number) =>
@@ -730,7 +730,7 @@ export const renderModule = (
             `import { ${module.name.split("/").at(-1)} } from "${module.givenBy}"`,
             "// or",
           ]),
-      // A module in a folder is imported by its own name: Session, of net/Session.
+      // A module in a folder is imported by its own name: Session, of Net/Session.
       `import * as ${module.name.split("/").at(-1)} from "${module.packageName}/${module.name}"`,
       "```",
     ].join("\n"),

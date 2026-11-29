@@ -2,6 +2,7 @@ import { afterEach, assert, describe, expect, it } from "@effect/vitest";
 import { Cause, Data, Effect, Exit, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
+import * as Build from "../src/App/build.ts";
 import {
   Action,
   App,
@@ -14,8 +15,7 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import * as Build from "../src/internal/build.ts";
-import { Drift, Message, Session } from "../src/net/index.ts";
+import { Drift, Message, Session } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   Bot,
@@ -424,6 +424,18 @@ describe("a lockstep session", () => {
           // As data, which is how a tool or another program issues one.
           yield* ada.app.enqueueByName("ls/Drop", { by: "nobody", value: 1.5 });
           yield* ada.app.enqueueByName("ls/Nothing", {});
+          // No payload at all is no data to send: refused here, and sent to
+          // nobody.
+          expect(
+            yield* Effect.exit(ada.app.enqueueByName("ls/Drop", undefined))
+          ).toEqual(
+            Exit.fail(
+              Action.InvalidPayload.make({
+                action: "ls/Drop",
+                message: "Expected JSON value",
+              })
+            )
+          );
           for (let i = 0; i < 5; i++) {
             yield* round(peers, net);
           }

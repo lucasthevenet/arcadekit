@@ -3,7 +3,7 @@
  * and loaded assets are released when the scope they were loaded in closes.
  *
  *   const Forest = Assets.bundle("game/Forest", {
- *     backdrop: Browser.image("/forest.png"),    // from "arcadekit/browser"
+ *     backdrop: Browser.image("/forest.png"),    // from "arcadekit/Browser"
  *     layout: Assets.json("/forest.json", Layout),
  *   })
  *
@@ -48,13 +48,10 @@ import {
 } from "effect";
 
 import * as Action from "./Action.ts";
+import { fetching } from "./AssetsFetching.ts";
 import * as Event from "./Event.ts";
 import * as Field from "./Field.ts";
 import * as Input from "./Input.ts";
-import { fetching } from "./internal/fetching.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
-import { make as makeSystem } from "./internal/system.ts";
 import * as Plugin from "./Plugin.ts";
 import {
   Commands,
@@ -67,6 +64,9 @@ import {
 } from "./Services.ts";
 import * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
+import { make as makeSystem } from "./SystemBuild.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 /**
  * An asset couldn't be loaded, because it is missing or isn't what it claimed
@@ -761,11 +761,9 @@ export function during<E, R>(
  * It is the world's, so a save, a rewind and the hash hold it, and a handover
  * is applied once however many peers issue it.
  */
-const Handed = Singleton.define(
-  "arcadekit/Assets.Handed",
-  { by: Field.json<Readonly<Record<string, Key | null>>>({}) },
-  { by: {} }
-);
+const Handed = Singleton.define("arcadekit/Assets.Handed", {
+  by: Field.json<Readonly<Record<string, Key | null>>>({}),
+});
 
 /**
  * The payload of a handover: which key's bundle, and what the rules are

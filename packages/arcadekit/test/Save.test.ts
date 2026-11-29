@@ -7,14 +7,17 @@ import {
   Layer,
   Logger,
   Option,
+  Result,
+  Scheduler,
   Schema,
 } from "effect";
 
+import * as Build from "../src/App/build.ts";
 import {
   World as EcsWorld,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -42,7 +45,6 @@ import {
   World,
 } from "../src/index.ts";
 import type { JsonValue } from "../src/index.ts";
-import * as Build from "../src/internal/build.ts";
 import { thrown } from "./checks.ts";
 
 /** What one store of a save's world held. */
@@ -77,13 +79,14 @@ const Add = Action.define("sv/Add", {
   payload: Schema.Struct({ by: Schema.Int }),
 });
 const Double = Action.define("sv/Double", {
+  // oxlint-disable-next-line arcadekit/no-empty-payload -- the tests enqueue it by name with {}, and expect {} in a save.
   payload: Schema.Struct({}),
   error: TooBig,
 });
 const Scatter = Action.define("sv/Scatter", {
   payload: Schema.Struct({ count: Schema.Int }),
 });
-const Pulse = Action.define("sv/Pulse", { payload: Schema.Struct({}) });
+const Pulse = Action.define("sv/Pulse");
 
 const add = Action.handler(Add, function* ({ by }) {
   (yield* Query.View(Tallies)).each((tally) => {
@@ -176,7 +179,7 @@ let setups = 0;
 /** Fires a pulse every fifth tick: what it does follows from the time. */
 const Pulsing = System.tick("Pulsing", function* () {
   if ((yield* Time).tick % 5 === 0) {
-    (yield* Action.Actions).enqueue(Pulse, {});
+    (yield* Action.Actions).enqueue(Pulse);
   }
 });
 
@@ -563,7 +566,7 @@ describe("a game that cannot be saved as it stands", () => {
 
   it.effect("says which field holds what cannot be saved", () =>
     Effect.gen(function* () {
-      const Mend = Action.define("sv/Mend", { payload: Schema.Struct({}) });
+      const Mend = Action.define("sv/Mend");
       const mend = Action.handler(Mend, function* () {
         const world = yield* World.writes(Blob);
         for (const entity of (yield* Query.View(Query.all(Blob))).entities()) {
@@ -584,7 +587,7 @@ describe("a game that cannot be saved as it stands", () => {
       expect(refusal(yield* Effect.exit(Save.make(app))).message).toContain(
         '"sv/Blob.v"'
       );
-      yield* app.dispatch(Mend, {});
+      yield* app.dispatch(Mend);
       expect(Exit.isSuccess(yield* Effect.exit(Save.make(app)))).toBe(true);
     })
   );
@@ -626,6 +629,27 @@ describe("a save that cannot be loaded", () => {
       expect(error.message).toContain("x: f32");
       expect(error.message).toContain("x: f64");
     })
+  );
+
+  it.effect(
+    "says that a count is no flag, where a Field.u8 became a Field.bool",
+    () =>
+      Effect.gen(function* () {
+        const Count = Component.define("sv/Lamp", { lit: Field.u8 });
+        const Then = Plugin.make("sv/LampThen", {
+          setup: Effect.map(Commands.spawns(Count), (commands) => {
+            commands.spawn(Count.of({ lit: 3 }));
+          }),
+        });
+        const app = yield* App.make(App.define({ plugins: [Then] }));
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        Component.define("sv/Lamp", { lit: Field.bool });
+        const error = refusal(yield* load(save, App.define({})));
+        expect(error.problem).toBe("component changed");
+        expect(error.message).toMatch(
+          /^"sv\/Lamp\.lit" is a Field\.bool, and the snapshot holds 3 there/
+        );
+      })
   );
 
   it.effect("is refused when its world is damaged", () =>
@@ -848,7 +872,7 @@ describe("a save loaded in place", () => {
     () =>
       Effect.gen(function* () {
         const Phase = State.define("sv/Phase", ["menu", "playing"]);
-        const Begin = Action.define("sv/Begin", { payload: Schema.Struct({}) });
+        const Begin = Action.define("sv/Begin");
         // Nothing but the handler names the state: the app that loads the
         // save has never met it.
         const Phased = App.define({
@@ -860,7 +884,7 @@ describe("a save loaded in place", () => {
         });
         // Saved with the move to "playing" asked for, and not made yet.
         const app = yield* App.make(Phased);
-        yield* app.dispatch(Begin, {});
+        yield* app.dispatch(Begin);
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         {
           const app = yield* App.make(Phased);
@@ -1168,8 +1192,8 @@ describe("a game saved to a slot", () => {
 // --- a save the rules ask for --------------------------------------------------------
 
 const Coins = Singleton.define("sv/Coins", { got: Field.i32 }, { got: 0 });
-const Grab = Action.define("sv/Grab", { payload: Schema.Struct({}) });
-const Finish = Action.define("sv/Finish", { payload: Schema.Struct({}) });
+const Grab = Action.define("sv/Grab");
+const Finish = Action.define("sv/Finish");
 const finish = Action.handler(Finish, function* () {
   (yield* Event.Emitter(Save.Asked)).emit({ slot: "finished" });
 });
@@ -1201,7 +1225,7 @@ const Small = Singleton.define(
   { tiles: Grid.tiles(2, 2) },
   { tiles: Grid.fill(2, 2) }
 );
-const Spoil = Action.define("sv/Spoil", { payload: Schema.Struct({}) });
+const Spoil = Action.define("sv/Spoil");
 const Told = App.define({
   plugins: [View.plugin],
   systems: [
@@ -1230,7 +1254,7 @@ describe("a save the rules ask for", () => {
         yield* Save.autosave(app);
         const hashes: number[] = [];
         for (let i = 0; i < 3; i++) {
-          yield* app.enqueue(Grab, {});
+          yield* app.enqueue(Grab);
           yield* app.tick(1 / 60);
           hashes.push(world.hash());
           expect(yield* slots.slots).toEqual(i < 2 ? [] : ["level"]);
@@ -1241,7 +1265,7 @@ describe("a save the rules ask for", () => {
         expect((yield* loaded.read(World)).hash()).toBe(hashes[2]);
         // A handler that a dispatch runs asks as well, and the save is of
         // the game as the dispatch left it.
-        yield* app.dispatch(Finish, {});
+        yield* app.dispatch(Finish);
         const finished = world.hash();
         yield* app.tick(1 / 60);
         yield* Save.load(app, Option.getOrThrow(yield* Save.read("finished")));
@@ -1307,6 +1331,42 @@ describe("a save the rules ask for", () => {
   );
 
   it.effect(
+    "adds no step of Effect's to a tick in which the rules ask for none",
+    () =>
+      Effect.gen(function* () {
+        // The fiber asks its scheduler whether to yield once a step.
+        const outer = yield* Scheduler.Scheduler;
+        let steps = 0;
+        const counting: Scheduler.Scheduler = {
+          executionMode: outer.executionMode,
+          shouldYield: () => {
+            steps++;
+            return false;
+          },
+          makeDispatcher: () => outer.makeDispatcher(),
+        };
+        const stepsOf = <A, E>(effect: Effect.Effect<A, E>) =>
+          Effect.suspend(() => {
+            steps = 0;
+            return effect.pipe(
+              Effect.provideService(Scheduler.Scheduler, counting),
+              Effect.map(() => steps)
+            );
+          });
+        const plain = yield* App.make(Levels);
+        const saved = yield* App.make(Levels);
+        yield* Save.autosave(saved);
+        expect(yield* stepsOf(saved.tick(1 / 60))).toBe(
+          yield* stepsOf(plain.tick(1 / 60))
+        );
+        // A dispatch whose handler asks runs the save.
+        expect(yield* stepsOf(saved.dispatch(Finish))).toBeGreaterThan(
+          yield* stepsOf(plain.dispatch(Finish))
+        );
+      }).pipe(Effect.provide(Save.layer(Save.makeMemory())), Effect.scoped)
+  );
+
+  it.effect(
     "that can't be kept is logged as an error, and the game goes on",
     () =>
       Effect.gen(function* () {
@@ -1319,7 +1379,7 @@ describe("a save the rules ask for", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(Levels);
           yield* Save.autosave(app);
-          yield* app.dispatch(Finish, {});
+          yield* app.dispatch(Finish);
           yield* app.tick(1 / 60);
           expect(app.time.tick).toBe(1);
         }).pipe(
@@ -1354,16 +1414,16 @@ describe("a save the rules ask for", () => {
               ? Effect.andThen(keep, autosave)
               : Effect.andThen(autosave, keep);
             for (let i = 0; i < 3; i++) {
-              yield* app.enqueue(Grab, {});
+              yield* app.enqueue(Grab);
               yield* app.tick(1 / 60);
             }
             const level = world.hash();
-            yield* app.enqueue(Grab, {});
+            yield* app.enqueue(Grab);
             yield* app.tick(1 / 60);
             expect(yield* Timeline.undo(app)).toBe(true);
             expect(world.hash()).toBe(level);
             const kept = Option.getOrThrow(yield* Save.read("level"));
-            yield* app.enqueue(Grab, {});
+            yield* app.enqueue(Grab);
             yield* app.tick(1 / 60);
             const replayed = yield* Replay.verify(
               yield* Replay.record(app, kept),
@@ -1399,10 +1459,10 @@ describe("a save the rules ask for", () => {
           Effect.gen(function* () {
             yield* Save.autosave(game.app);
             yield* game.step();
-            yield* game.app.dispatch(Finish, {});
+            yield* game.app.dispatch(Finish);
             yield* game.step();
             full = false;
-            yield* game.app.dispatch(Finish, {});
+            yield* game.app.dispatch(Finish);
             yield* game.step();
           })
         );
@@ -1437,7 +1497,7 @@ describe("a save the rules ask for", () => {
         told.push(status);
       });
       yield* Save.autosave(game.app);
-      yield* game.app.dispatch(Spoil, {});
+      yield* game.app.dispatch(Spoil);
       yield* game.step();
       expect(told.at(-1)).toEqual({
         _tag: "Failed",
@@ -1453,39 +1513,46 @@ describe("a save the rules ask for", () => {
   });
 
   it.effect(
-    "that a store of the game's own throws for is told as Save.StoreFailed",
+    "that a store of the game's own throws for is a defect: the game stops, and Driver.run dies with what it threw",
     () =>
       Effect.gen(function* () {
-        const game = yield* Test.make(Told);
-        const told: Save.SlotStatus[] = [];
-        game.ui.subscribe(Status, (status) => {
-          told.push(status);
-        });
-        yield* Save.autosave(game.app);
-        yield* game.app.dispatch(Finish, {});
-        yield* game.step();
-        expect(told.at(-1)).toEqual({
-          _tag: "Failed",
-          error: new Save.StoreFailed({
-            slot: "finished",
-            message: "The quota is exceeded.",
-          }),
-        });
-      }).pipe(
-        Effect.provide(
-          Layer.merge(
-            Save.layer({
-              ...Save.makeMemory(),
-              set: () =>
-                Effect.sync(() => {
-                  throw new Error("The quota is exceeded.");
+        const quota = new Error("The quota is exceeded.");
+        const logged: string[] = [];
+        const display = Driver.makeManualDisplay();
+        const running = yield* Effect.forkScoped(
+          Driver.run(Levels, {
+            hz: 60,
+            ready: (app) => Save.autosave(app),
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Driver.layer(display),
+                Save.layer({
+                  ...Save.makeMemory(),
+                  set: () =>
+                    Effect.sync(() => {
+                      throw quota;
+                    }),
                 }),
-            }),
-            Logger.layer([])
-          )
-        ),
-        Effect.scoped
-      )
+                Logger.layer([
+                  Logger.make((entry) => {
+                    logged.push(String(entry.message));
+                  }),
+                ])
+              )
+            )
+          ),
+          { startImmediately: true }
+        );
+        // The rules ask for "auto" at one second of the game's time.
+        for (let i = 0; i < 70; i++) {
+          display.frame((i * 1000) / 60);
+        }
+        expect(logged).toEqual([]);
+        const exit = running.pollUnsafe();
+        assert(exit !== undefined, "Driver.run is still running");
+        expect(Result.getOrThrow(Exit.findDefect(exit))).toBe(quota);
+      }).pipe(Effect.scoped)
   );
 
   it("whose slot's status is not for the code of the tick to read", () => {

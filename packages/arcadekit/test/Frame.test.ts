@@ -9,13 +9,13 @@ import {
   Schema,
 } from "effect";
 
-import { entityIndex } from "../src/ecs/component.ts";
+import { entityIndex } from "../src/Ecs/component.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
   readSnapshot,
-} from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -39,7 +39,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, Rng } from "../src/index.ts";
-import { VISITS } from "../src/internal/save.ts";
+import { VISITS } from "../src/SaveWorld.ts";
 import type { BuiltIn } from "../src/Services.ts";
 import { thrown } from "./checks.ts";
 
@@ -296,7 +296,7 @@ describe("the frame stage", () => {
           }
           return System.tick(name, body);
         };
-        const Pause = Action.define("fr/Pause", { payload: Schema.Struct({}) });
+        const Pause = Action.define("fr/Pause");
         const pause = Action.handler(Pause, function* () {
           (yield* State.Setter(Phase)).set("paused");
         });
@@ -321,7 +321,7 @@ describe("the frame stage", () => {
         yield* app.tick(1);
         expect(ran).toEqual(["Clear", "Draw", "Tick", "Tick"]);
         ran.length = 0;
-        yield* app.dispatch(Pause, {});
+        yield* app.dispatch(Pause);
         yield* app.frame(0.5);
         // A state is entered by a tick, not by a frame.
         expect(ran).toEqual(["Clear", "Draw"]);
@@ -476,7 +476,7 @@ describe("the frame stage", () => {
   );
 
   it("cannot change the game: the ways that would are refused where they are written", () => {
-    const Pinged = Event.define("fr/Pinged", Schema.Struct({}));
+    const Pinged = Event.define("fr/Pinged");
     System.frame(
       "Assign",
       // @ts-expect-error a frame system cannot write a query
@@ -526,12 +526,12 @@ describe("the frame stage", () => {
       "Ping",
       // @ts-expect-error a frame system cannot emit
       function* () {
-        (yield* Event.Emitter(Pinged)).emit({});
+        (yield* Event.Emitter(Pinged)).emit();
       }
     );
     const Bus = System.frame("Bus", function* () {
       // @ts-expect-error the frame's events read, and have no emit
-      (yield* Events).emit(Pinged, {});
+      (yield* Events).emit(Pinged);
     });
     expect(Bus.stage).toBe("frame");
   });
@@ -709,7 +709,7 @@ describe("the frame stage", () => {
             yield* inTick;
           }
         });
-        const app: App.App = yield* App.make(
+        const app: App.Any<never> = yield* App.make(
           App.define({ systems: [Reenter, InTick] })
         );
         inFrame = app.tick(1);
@@ -1275,7 +1275,7 @@ describe("what a frame or input system keeps", () => {
         void (yield* System.Kept(Orbit)).angle;
       }
     );
-    const Turn = Action.define("fr/Turn", { payload: Schema.Struct({}) });
+    const Turn = Action.define("fr/Turn");
     Action.handler(
       Turn,
       // @ts-expect-error a handler keeps what it keeps in the world

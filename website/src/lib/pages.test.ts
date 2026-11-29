@@ -145,7 +145,7 @@ describe("the sidebar", () => {
           "reference/arcadekit/System",
         ]),
       },
-      { label: "Storage", items: ["reference/arcadekit/ecs"] },
+      { label: "Storage", items: ["reference/arcadekit/Ecs"] },
     ]);
     expect(groups[1]?.items).toStrictEqual([
       { label: "Overview", link: "/reference/three" },

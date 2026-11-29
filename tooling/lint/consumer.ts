@@ -3,12 +3,14 @@
 // and then compiles the files this writes into it, against dist/, without the `source` condition.
 //
 // An entry's member named after another entry, the index's `Transform3d` beside
-// `arcadekit/Transform3d` or `net`'s `Message` beside `arcadekit/net/Message`, is that entry: the
+// `arcadekit/Transform3d` or `Net`'s `Message` beside `arcadekit/Net/Message`, is that entry: the
 // same module at run time, and a value of its module's type (#389).
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { entriesOf, specifierOf } from "./entries.ts";
 
 const dir = path.resolve(process.argv[2] ?? ".");
 const resolve = createRequire(path.join(dir, "package.json")).resolve;
@@ -18,16 +20,11 @@ const load = (specifier: string): Promise<Record<string, unknown>> =>
 const problems: string[] = [];
 const checks: string[] = [];
 for (const name of ["arcadekit", "@arcadekit/three"]) {
-  const pkg: { readonly exports: Readonly<Record<string, unknown>> } =
-    JSON.parse(
-      readFileSync(
-        path.join(dir, "node_modules", name, "package.json"),
-        "utf-8"
-      )
-    );
-  const subpaths = new Set(Object.keys(pkg.exports));
-  const specifier = (subpath: string): string =>
-    subpath === "." ? name : `${name}/${subpath.slice("./".length)}`;
+  const pkg: unknown = JSON.parse(
+    readFileSync(path.join(dir, "node_modules", name, "package.json"), "utf-8")
+  );
+  const subpaths = new Set(entriesOf(pkg).map(({ subpath }) => subpath));
+  const specifier = (subpath: string): string => specifierOf(name, subpath);
   for (const subpath of subpaths) {
     const entry = await load(specifier(subpath));
     for (const [member, value] of Object.entries(entry)) {

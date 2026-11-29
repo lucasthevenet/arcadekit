@@ -21,11 +21,11 @@
  * drawn with, whatever made it, so an input-stage system can turn a click into
  * an action that carries a place in the game.
  */
-import type { ComponentDef } from "arcadekit/ecs";
+import type { ComponentDef } from "arcadekit/Ecs";
 import type * as System from "arcadekit/System";
 import type { Effect } from "effect";
 
-import * as internal from "./internal/camera.ts";
+import * as internal from "./CameraSystem.ts";
 import type { Scene } from "./Scene.ts";
 import type { Needs } from "./Three.ts";
 

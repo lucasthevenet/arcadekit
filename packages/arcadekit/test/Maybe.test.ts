@@ -1,11 +1,12 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Effect, Exit, Schema } from "effect";
+import { Effect, Exit } from "effect";
 
-import type { ReadonlyColumnsOf } from "../src/ecs/component.ts";
-import { entityIndex } from "../src/ecs/index.ts";
-import { World as EcsWorld } from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
-import type { RowOf } from "../src/ecs/relation.ts";
+import { partsOf } from "../src/App/Parts.ts";
+import type { ReadonlyColumnsOf } from "../src/Ecs/component.ts";
+import { entityIndex } from "../src/Ecs/index.ts";
+import { World as EcsWorld } from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
+import type { RowOf } from "../src/Ecs/relation.ts";
 import {
   Action,
   App,
@@ -15,7 +16,6 @@ import {
   Timeline,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { partsOf } from "../src/internal/parts.ts";
 const Position = Component.define("mb/Position", { x: Field.f32 });
 const Rotation = Component.define("mb/Rotation", { a: Field.f32 });
 const Scale = Component.define("mb/Scale", { s: Field.f32 });
@@ -192,7 +192,7 @@ describe("a term an entity may lack", () => {
     "is put back by a rewind where a table has it, and hashed as a full hash is",
     () =>
       Effect.gen(function* () {
-        const Turn = Action.define("mb/Turn", { payload: Schema.Struct({}) });
+        const Turn = Action.define("mb/Turn");
         const turn = Action.handler(Turn, function* () {
           (yield* Query.View(Spinning)).each((_position, rotation) => {
             if (rotation !== undefined) {
@@ -219,7 +219,7 @@ describe("a term an entity may lack", () => {
         if (Exit.isFailure(moment)) {
           throw new Error("the game could not be captured");
         }
-        yield* app.dispatch(Turn, {});
+        yield* app.dispatch(Turn);
         expect(world.get(turned, Rotation)).toEqual({ a: 12 });
         expect(world.hash()).not.toBe(before);
         expect(world.hash()).toBe(world._fullHash());

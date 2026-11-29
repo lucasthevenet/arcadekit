@@ -1,0 +1,209 @@
+import * as Input from "../Input.ts";
+import type { GamepadLike, Options, PointerTarget } from "./Browser.ts";
+
+const isPad = (code: string): boolean => code.startsWith("Pad");
+const isPointer = (code: string): boolean => code.startsWith("Pointer");
+
+/**
+ * Listens to the page's keyboard, pointer and gamepads, for `Browser.layer`'s
+ * input source, until stopped.
+ *
+ * @internal
+ */
+export const listen = (
+  options: Options,
+  warn: (message: string) => void
+): { readonly listener: Input.Listener; readonly stop: () => void } => {
+  const state = Input.makeManualSource();
+  const page: EventTarget = options.window ?? globalThis;
+  const target: PointerTarget = options.target ?? page;
+  const prevented = new Set(options.preventDefault ?? []);
+  const deadzone = options.deadzone ?? 0.1;
+  const gamepads =
+    options.gamepads ??
+    ((): ArrayLike<GamepadLike | null> =>
+      typeof navigator !== "undefined" &&
+      typeof navigator.getGamepads === "function"
+        ? navigator.getGamepads()
+        : []);
+  const stops: (() => void)[] = [];
+  const on = <E extends Event>(
+    where: EventTarget,
+    type: string,
+    listener: (event: E) => void
+  ): void => {
+    where.addEventListener(type, listener as EventListener);
+    stops.push(() =>
+      where.removeEventListener(type, listener as EventListener)
+    );
+  };
+  // The empty code of a virtual keyboard, and the code of a key the browser
+  // could not name, are no key a game can name: they are not heard, and
+  // nothing is said of them.
+  const dropped = new Set(["", "Unidentified"]);
+  const heard = (code: string): code is Input.KeyCode => {
+    if (Input.isKeyCode(code)) {
+      return true;
+    }
+    if (!dropped.has(code)) {
+      dropped.add(code);
+      warn(
+        `The page sent a key whose code is "${code}", which is none of Input.KeyCode's, and it is not heard: no control and no Input.Keyboard can read it. Input.KeyCode is the UI Events specification's list, and a browser can send a code the list does not have yet. Report the code at https://github.com/lucasthevenet/arcadekit/issues, so that it is added. This is said once for each code.`
+      );
+    }
+    return false;
+  };
+  on(page, "keydown", (event: KeyboardEvent) => {
+    const { code } = event;
+    if (!heard(code)) {
+      return;
+    }
+    if (prevented.has(code)) {
+      event.preventDefault();
+    }
+    // A key held down repeats; it went down once.
+    if (!event.repeat) {
+      state.press(code);
+    }
+  });
+  on(page, "keyup", (event: KeyboardEvent) => {
+    const { code } = event;
+    if (!heard(code)) {
+      return;
+    }
+    if (prevented.has(code)) {
+      event.preventDefault();
+    }
+    state.release(code);
+  });
+  // A page that loses the keyboard is not told when a key goes up.
+  on(page, "blur", () => state.releaseAll((code) => !isPad(code)));
+  const place = (event: PointerEvent): void => {
+    const box = target.getBoundingClientRect?.();
+    state.move(Input.pointerX, event.clientX - (box?.left ?? 0));
+    state.move(Input.pointerY, event.clientY - (box?.top ?? 0));
+  };
+  // A page reports one press, when the first button goes down, and one
+  // release, when the last goes up. A button that changes while another is
+  // held comes as a move, and `buttons` says which are down by then: a bit
+  // each, in an order of their own.
+  const BITS: readonly (readonly [bit: number, button: number])[] = [
+    [1, 0],
+    [2, 2],
+    [4, 1],
+    [8, 3],
+    [16, 4],
+  ];
+  // Whether a press on the target began what is held now.
+  let held = false;
+  const letGo = (): void => {
+    held = false;
+    state.releaseAll(isPointer);
+  };
+  /** Syncs the buttons held down with the ones the page reports. */
+  const follow = (buttons: number): void => {
+    for (const [bit, button] of BITS) {
+      const code = Input.pointerButton(button);
+      if ((buttons & bit) === 0) {
+        state.release(code);
+      } else {
+        state.press(code);
+      }
+    }
+  };
+  on(target, "pointerdown", (event: PointerEvent) => {
+    place(event);
+    held = true;
+    state.press(Input.pointerButton(event.button));
+    if (event.buttons > 0) {
+      follow(event.buttons);
+    }
+  });
+  // On the page, so that a button let go outside the target is let go.
+  on(page, "pointermove", (event: PointerEvent) => {
+    place(event);
+    if (!held || typeof event.buttons !== "number") {
+      return;
+    }
+    if (event.buttons === 0) {
+      // Let go where the page could not hear of it.
+      letGo();
+    } else {
+      follow(event.buttons);
+    }
+  });
+  on(page, "pointerup", (event: PointerEvent) => {
+    place(event);
+    state.release(Input.pointerButton(event.button));
+    if (event.buttons === 0) {
+      letGo();
+    } else if (event.buttons > 0) {
+      follow(event.buttons);
+    }
+  });
+  on(page, "pointercancel", letGo);
+
+  // Gamepads send no events worth having: they are read when sampled.
+  let knownButtons = new Set<Input.PadButtonCode>();
+  let knownAxes = new Set<Input.PadAxisCode>();
+  const round = (value: number): number =>
+    Math.abs(value) < deadzone ? 0 : Math.round(value * 100) / 100;
+  const readPads = (): void => {
+    const buttons = new Set<Input.PadButtonCode>();
+    const axes = new Set<Input.PadAxisCode>();
+    const pads = gamepads();
+    for (let p = 0; p < pads.length; p++) {
+      const pad = pads[p];
+      if (pad === null || pad === undefined || !pad.connected) {
+        continue;
+      }
+      for (let b = 0; b < pad.buttons.length; b++) {
+        const code = Input.padButton(pad.index, b);
+        buttons.add(code);
+        if (pad.buttons[b]!.pressed) {
+          state.press(code);
+        } else {
+          state.release(code);
+        }
+      }
+      for (let a = 0; a < pad.axes.length; a++) {
+        const code = Input.padAxis(pad.index, a);
+        axes.add(code);
+        state.move(code, round(pad.axes[a]!));
+      }
+    }
+    // A gamepad that was unplugged lets go of everything.
+    for (const code of knownButtons) {
+      if (!buttons.has(code)) {
+        state.release(code);
+      }
+    }
+    for (const code of knownAxes) {
+      if (!axes.has(code)) {
+        state.move(code, 0);
+      }
+    }
+    knownButtons = buttons;
+    knownAxes = axes;
+  };
+  let stopped = false;
+  return {
+    listener: {
+      sample() {
+        if (stopped) {
+          throw new Error(
+            "The page's devices were read after they were let go: the app that listened to them was closed, or the scope Input.listen ran in had ended. They would say nothing for ever: read them through an app that is open."
+          );
+        }
+        readPads();
+        return state.sample();
+      },
+    },
+    stop() {
+      stopped = true;
+      for (const stop of stops) {
+        stop();
+      }
+    },
+  };
+};

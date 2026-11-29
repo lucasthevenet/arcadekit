@@ -57,7 +57,7 @@ const program = Effect.gen(function* () {
 
 ```ts
 import { App, Driver, Plugin, Save } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect, Option } from "effect";
 
 const Game = App.define({ plugins: [Plugin.make("game/Game", {})] });
@@ -111,14 +111,18 @@ import {
   System,
   Timer,
 } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
-const Level = Singleton.define("game/Level", { won: Field.u8 }, { won: 0 });
+const Level = Singleton.define(
+  "game/Level",
+  { won: Field.bool },
+  { won: false }
+);
 
 // The rules say when: once the level is won, and every minute of play.
 const LevelEnd = System.tick("game/LevelEnd", function* () {
-  if ((yield* Singleton.Read(Level)).won === 1) {
+  if ((yield* Singleton.Read(Level)).won) {
     (yield* Event.Emitter(Save.Asked)).emit({ slot: "level" });
   }
 });
@@ -140,6 +144,7 @@ The rules ask for a save with the event `Save.Asked`, which names a slot. `Save.
 - The save is of the game as the tick that asked left it, and is written before the next tick runs. A handler that `app.dispatch` runs can ask too, and its save is taken once the dispatch has run.
 - `Timer.every` keeps the interval in the world, so a replay asks at the same ticks, and a game loaded from the save goes on counting from where it was.
 - A save that can't be taken, or a slot the store can't keep, is logged as an error, and the game goes on. The next ask tries again, and [the slot's status](#tell-the-player-whether-the-game-is-saved) says so meanwhile.
+- A store of the game's own fails with `Save.StoreFailed` when it can't keep a slot. One that throws in its place has a bug, which isn't caught: the tick that asked dies with it, and so does `Driver.run`.
 - A game that nothing autosaves, as a replay or a server, asks and nothing happens.
 - It keeps saves for as long as the scope it runs in lasts: with `ready`, for as long as the game runs.
 
@@ -229,7 +234,7 @@ The [replay](replays.md) checks itself against the tail's hash checks, so a save
 | `"unknown component"` | Holds a component this program doesn't define, or no longer by that name |
 | `"store changed"` | Holds an event waiting to be read that this program doesn't define, or one in a form its schema no longer takes |
 | `"unknown store"` | Holds what the world it was loaded into has no store for, such as queued actions in a world with no app |
-| `"component changed"` | Holds a component whose fields differ from the game's after any migrations ran. The message lists both |
+| `"component changed"` | Holds a component whose fields differ from the game's after any migrations ran, or a number other than 0 or 1 where the game has a `Field.bool`. The message lists both, or names the field |
 
 ## Read more
 

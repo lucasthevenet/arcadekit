@@ -1,9 +1,9 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Schema } from "effect";
 
-import { idOf } from "../src/ecs/component.ts";
-import { World as EcsWorld } from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
+import { idOf } from "../src/Ecs/component.ts";
+import { World as EcsWorld } from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -60,6 +60,15 @@ const populated = (count = 6): { world: EcsWorld; entities: Entity[] } => {
 };
 
 describe("a query, which writes only what it names", () => {
+  it("marks its terms in their types, under keys a game is not offered", () => {
+    const Marked = Query.all(Position, Query.maybe(Velocity)).pipe(
+      Query.changed(Position)
+    );
+    type Unoffered<T> = Exclude<keyof T, symbol | keyof ComponentDef>;
+    expectTypeOf<Unoffered<(typeof Marked.terms)[0]>>().toBeNever();
+    expectTypeOf<Unoffered<(typeof Marked.terms)[1]>>().toBeNever();
+  });
+
   it("reads every term, and refuses to write one it does not name through each", () => {
     const { entities, world } = populated();
     world.view(Moving).each((pos, vel) => {
@@ -467,7 +476,7 @@ describe("a raw column a loop is handed read-only, in an app made with verifyFra
       }
     });
   });
-  const Halt = Action.define("rd/Halt", { payload: Schema.Struct({}) });
+  const Halt = Action.define("rd/Halt");
   const halt = Action.handler(Halt, function* () {
     (yield* Query.View(Moving)).eachChunk((start, end, _, vel) => {
       for (let i = start; i < end; i++) {
@@ -524,7 +533,7 @@ describe("a raw column a loop is handed read-only, in an app made with verifyFra
           { verifyFrames: true }
         );
         const unhalted = yield* bodies(handled);
-        const exit = yield* Effect.exit(handled.dispatch(Halt, {}));
+        const exit = yield* Effect.exit(handled.dispatch(Halt));
         expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toEqual(
           refusal("y")
         );
@@ -558,7 +567,7 @@ describe("an id Commands.spawn returns", () => {
     onTargetDespawn: "remove",
   });
   const Fired = Event.define("rd/Fired", Schema.Struct({ shot: EntityId }));
-  const Fire = Action.define("rd/Fire", { payload: Schema.Struct({}) });
+  const Fire = Action.define("rd/Fire");
 
   it.effect("is not read before its entity is placed, and is once it is", () =>
     Effect.gen(function* () {
@@ -586,7 +595,7 @@ describe("an id Commands.spawn returns", () => {
         App.define({ handlers: [fire], systems: [Hear] })
       );
       const world = yield* app.read(World);
-      const exit = yield* Effect.exit(app.dispatch(Fire, {}));
+      const exit = yield* Effect.exit(app.dispatch(Fire));
       // dispatch gives it back as an entity, once the handler has ended.
       const shot = Exit.isSuccess(exit) ? exit.value : undefined;
       expect(shot).toBeDefined();

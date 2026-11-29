@@ -237,14 +237,14 @@ export default defineConfig({
     "vitest/valid-expect": ["error", { maxArgs: 2 }],
   },
   overrides: [
-    // Files are named as Effect names its own. A module, which an entry is,
-    // is PascalCase, as it is imported: arcadekit/Query, and
-    // arcadekit/net/Session in a folder. So is the test of one,
-    // test/Query.test.ts. Everything else is camelCase: what a module keeps
-    // to itself, in an internal/ folder as Effect keeps its own,
-    // src/internal/tickScheduler.ts, or as the storage core behind
-    // arcadekit/ecs is, a test's helpers, the benchmarks and the examples.
-    // index.ts and the files a tool names keep their names.
+    // Files are named as Alchemy names its own. Every file at src/ is
+    // PascalCase: a module, as it is imported, arcadekit/Query, and a part
+    // of one beside it, src/ReplayLayout.ts. So is the test of a module,
+    // test/Query.test.ts. Everything else is camelCase: a test's helpers,
+    // the benchmarks and the examples. index.ts and the files a tool names
+    // keep their names. A file is an entry when its package.json's exports
+    // names it by its source condition, and by no name or folder
+    // (tooling/lint/entries.ts).
     {
       files: ["packages/**", "examples/**"],
       rules: {
@@ -270,9 +270,12 @@ export default defineConfig({
         ],
       },
     },
-    // A folder of src/ holds either: modules, and what a module keeps to
-    // itself. test/Entries.test.ts holds that each module is an entry and
-    // that every other file is behind one.
+    // A folder of src/ is PascalCase: a folder of modules, Net/, the app's
+    // runtime, App/, or Util/. A file in one is PascalCase when it is named
+    // after a type or a class it exports, src/App/Inbox.ts, and camelCase
+    // otherwise, src/App/build.ts, and arcadekit/layout says which.
+    // test/Entries.test.ts holds that each entry is named and built as its
+    // source is, and that every other file is behind one.
     {
       files: ["packages/*/src/*/**/*.ts"],
       rules: {
@@ -292,9 +295,17 @@ export default defineConfig({
         "arcadekit/no-page": "error",
         "arcadekit/no-code-from-text": "error",
         "arcadekit/top-level-classes": "error",
+        "arcadekit/no-member-only-for-a-type": "error",
         "arcadekit/no-unused-internal": "error",
         "arcadekit/names": "error",
+        "arcadekit/no-renamed-import": "error",
+        "arcadekit/layout": "error",
       },
+    },
+    {
+      // An example imports the packages as a game does, by their entries.
+      files: ["examples/**"],
+      rules: { "arcadekit/entry-imports": "error" },
     },
     {
       // A test of a package is an Effect itself, with it.effect, and runs
@@ -303,6 +314,12 @@ export default defineConfig({
       files: ["packages/*/test/**", "examples/**/*.test.ts"],
       excludeFiles: ["packages/arcadekit/test/policyGame.ts"],
       rules: { "arcadekit/no-run-in-tests": "error" },
+    },
+    {
+      // A test asserts the exit that Effect.exit gives it. Dropped, a
+      // refusal of the wrong kind or a defect would pass.
+      files: ["packages/*/test/**", "examples/**/*.test.ts"],
+      rules: { "arcadekit/no-dropped-exit": "error" },
     },
     {
       // The code of the tick keeps what it changes in the world, except in
@@ -316,7 +333,7 @@ export default defineConfig({
       // tests may call too.
       files: ["packages/**", "examples/**"],
       excludeFiles: [
-        "packages/arcadekit/src/ecs/component.ts",
+        "packages/arcadekit/src/Ecs/component.ts",
         "packages/*/test/**",
         "examples/**/*.test.ts",
       ],
@@ -330,14 +347,14 @@ export default defineConfig({
       files: [
         "packages/arcadekit/src/App.ts",
         // Where an app is put together, which was in App.ts.
-        "packages/arcadekit/src/internal/build.ts",
+        "packages/arcadekit/src/App/build.ts",
         "packages/arcadekit/src/Plugin.ts",
         // The turns of those systems, which were in App.ts.
-        "packages/arcadekit/src/internal/schedule.ts",
+        "packages/arcadekit/src/App/Schedule.ts",
         // The run of a handler, which was in App.ts.
-        "packages/arcadekit/src/internal/inbox.ts",
+        "packages/arcadekit/src/App/Inbox.ts",
         // The runs of the stages, which were in App.ts.
-        "packages/arcadekit/src/internal/loop.ts",
+        "packages/arcadekit/src/App/Loop.ts",
       ],
       rules: {
         "effecttsgo/any-unknown-in-error-context": "off",
@@ -346,12 +363,12 @@ export default defineConfig({
     },
     {
       // A snapshot's format is written once and read once, in
-      // src/ecs/format.ts: nothing else puts a byte into a snapshot or takes
+      // src/Ecs/format.ts: nothing else puts a byte into a snapshot or takes
       // one out, so a change to the format is made there alone.
       files: ["packages/*/src/**"],
       excludeFiles: [
-        "packages/arcadekit/src/ecs/format.ts",
-        "packages/arcadekit/src/ecs/snapshot.ts",
+        "packages/arcadekit/src/Ecs/format.ts",
+        "packages/arcadekit/src/Ecs/snapshot.ts",
       ],
       rules: {
         "no-restricted-imports": [
@@ -362,7 +379,7 @@ export default defineConfig({
                 group: ["**/snapshot"],
                 importNames: ["Reader", "Writer", "readColumn", "writeColumn"],
                 message:
-                  "Only src/ecs/format.ts reads and writes the bytes of a snapshot. Give `read` a target or `write` a source, as World.loading and World.snapshotOf do, and change the format there.",
+                  "Only src/Ecs/format.ts reads and writes the bytes of a snapshot. Give `read` a target or `write` a source, as World.loading and World.snapshotOf do, and change the format there.",
               },
             ],
           },
@@ -372,7 +389,7 @@ export default defineConfig({
     {
       // What arcadekit computes is the same in every engine, so a tick that
       // calls it is too. ECMA-262 lets each engine round these functions of
-      // Math its own way.
+      // Math, and the operator **, its own way.
       files: ["packages/arcadekit/src/**"],
       rules: {
         "no-restricted-properties": [
@@ -403,15 +420,16 @@ export default defineConfig({
           ].map((property) => ({
             object: "Math",
             property,
-            message: `ECMAScript lets each engine round Math.${property} its own way, so peers on different engines that ran it in a tick would come apart. Compute with + - * / and Math.sqrt, which IEEE 754 rounds one way, as Vec2 does, and take a sine or a cosine from src/internal/trig.ts.`,
+            message: `ECMAScript lets each engine round Math.${property} its own way, so peers on different engines that ran it in a tick would come apart. Compute with + - * / and Math.sqrt, which IEEE 754 rounds one way, as Vec2 does, and take a sine or a cosine from src/Util/trig.ts.`,
           })),
         ],
+        "arcadekit/no-exponent": "error",
       },
     },
     {
       // The storage core is plain TypeScript, with no Effect: its errors are
       // thrown, and App turns them into tagged ones.
-      files: ["packages/arcadekit/src/ecs/**"],
+      files: ["packages/arcadekit/src/Ecs/**"],
       rules: { "effecttsgo/extends-native-error": "off" },
     },
     {
@@ -423,7 +441,12 @@ export default defineConfig({
     {
       // An action or an event with no payload is defined with no schema, as
       // a game defines one.
-      files: ["packages/*/src/**", "packages/*/bench/**", "examples/**"],
+      files: [
+        "packages/*/src/**",
+        "packages/*/test/**",
+        "packages/*/bench/**",
+        "examples/**",
+      ],
       rules: { "arcadekit/no-empty-payload": "error" },
     },
   ],

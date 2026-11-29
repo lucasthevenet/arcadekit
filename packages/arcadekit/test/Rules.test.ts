@@ -233,7 +233,7 @@ const Summon = Action.define("Summon", {
   payload: Schema.Struct({ player: Schema.Number, hp: Schema.Number }),
   error: NoSuchTarget,
 });
-const Unhandled = Action.define("Unhandled", { payload: Schema.Struct({}) });
+const Unhandled = Action.define("Unhandled");
 
 const TurnQuery = Query.all(Turn).pipe(Query.writes(Turn));
 const currentTurn = Effect.gen(function* () {
@@ -299,10 +299,10 @@ const summon = Action.handler(Summon, function* ({ hp, player }) {
   return entity;
 });
 
-import { idOf } from "../src/ecs/component.ts";
+import { idOf } from "../src/Ecs/component.ts";
+import { EventBus } from "../src/EventBus.ts";
 // The World service, imported under another name so `world` reads naturally above.
 import { World as App_World } from "../src/index.ts";
-import { EventBus } from "../src/internal/eventBus.ts";
 import { thrown } from "./checks.ts";
 
 const Death = System.tick("Death", function* () {
@@ -463,7 +463,7 @@ describe("actions", () => {
       const refused = yield* Effect.exit(
         app.dispatch(Summon, { player: 1, hp: 0 })
       );
-      expect(Exit.isFailure(refused)).toBe(true);
+      expect(refused).toEqual(Exit.fail(NoSuchTarget.make({})));
       expect(world.entityCount).toBe(entities);
       expect(yield* waiting(app)).toBeUndefined();
 
@@ -585,7 +585,7 @@ describe("actions", () => {
     Effect.gen(function* () {
       const { app, one, two } = yield* duel();
       // @ts-expect-error no handler was registered for this action
-      expect(yield* thrown(app.dispatch(Unhandled, {}))).toThrow(/No handler/);
+      expect(yield* thrown(app.dispatch(Unhandled))).toThrow(/No handler/);
       expect(
         yield* Effect.exit(
           // @ts-expect-error the payload does not match the action
@@ -600,12 +600,10 @@ describe("actions", () => {
         )
       );
       expect(
-        Exit.isFailure(
-          yield* Effect.exit(
-            app.dispatchByName("Attack", { attacker: two, target: one })
-          )
+        yield* Effect.exit(
+          app.dispatchByName("Attack", { attacker: two, target: one })
         )
-      ).toBe(true);
+      ).toEqual(Exit.fail(NotYourTurn.make({ player: 1 })));
 
       const waits = Action.handler(EndTurn, function* () {
         yield* Effect.sleep("1 second");
@@ -644,7 +642,7 @@ describe("actions", () => {
           App.define({ systems: [], handlers: [roll] })
         );
         return yield* Effect.forEach([1, 2, 3], () =>
-          Effect.exit(app.dispatch(Unhandled, {}))
+          Effect.exit(app.dispatch(Unhandled))
         );
       });
       const rolled = yield* rolls();
@@ -731,7 +729,7 @@ describe("actions", () => {
     "fail the tick when a queued action's handler dies, and leave the game as it was",
     () =>
       Effect.gen(function* () {
-        const Crash = Action.define("ru/Crash", { payload: Schema.Struct({}) });
+        const Crash = Action.define("ru/Crash");
         const crash = Action.handler(Crash, function* () {
           (yield* Query.View(Turns.pipe(Query.writes(Turn)))).each((turn) => {
             turn.number += 100;
@@ -755,7 +753,7 @@ describe("actions", () => {
         );
         const { app } = yield* make;
         const before = yield* snapshot(app);
-        yield* app.enqueue(Crash, {});
+        yield* app.enqueue(Crash);
         yield* app.enqueue(EndTurn, { player: 2 });
         expect(yield* thrown(app.tick(1))).toThrow(/a bug in the handler/);
         expect(heard).toEqual(["EndTurn"]);

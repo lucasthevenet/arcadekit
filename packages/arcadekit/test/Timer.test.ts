@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -158,7 +159,7 @@ describe("a cooldown", () => {
 });
 
 const Spark = Component.define("tm/Spark", { x: Field.f32 });
-const Light = Action.define("tm/Light", { payload: Schema.Struct({}) });
+const Light = Action.define("tm/Light");
 const Sparks = System.tick("tm/Sparks", function* () {
   (yield* Commands.spawns(Spark, Timer.Lifetime)).spawn(
     Spark.of({ x: 0 }),
@@ -189,6 +190,12 @@ describe("a lifetime", () => {
       expect(counts).toEqual([1, 1, 0, 0, 1, 1]);
     })
   );
+
+  it("is marked as Timer.plugin's under a key a game is not offered", () => {
+    expectTypeOf<
+      Exclude<keyof typeof Timer.Lifetime, symbol | keyof ComponentDef>
+    >().toBeNever();
+  });
 
   it("does not compile in a game that spawns or adds one and leaves out Timer.plugin", () => {
     const made = {
@@ -268,7 +275,7 @@ describe("a system that runs every so often", () => {
           { open: Field.u8 },
           { open: 1 }
         );
-        const Shut = Action.define("tm/Shut", { payload: Schema.Struct({}) });
+        const Shut = Action.define("tm/Shut");
         const shut = Action.handler(Shut, function* () {
           (yield* Singleton.Write(Gate)).open = 0;
         });
@@ -285,7 +292,7 @@ describe("a system that runs every so often", () => {
           App.define({ systems: [Gated], handlers: [shut] })
         );
         yield* run(app, 2);
-        yield* app.dispatch(Shut, {});
+        yield* app.dispatch(Shut);
         yield* run(app, 10);
         expect((yield* app.read(Singleton.Read(Log))).waves).toEqual([]);
       })

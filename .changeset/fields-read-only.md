@@ -8,4 +8,4 @@ A value a `json`, `ref`, `schema` or `transient` field holds reads as read-only 
 
 - `sheet.tags.push(tag)` on a field's array, or `profile.name = "x"` on a field's object, doesn't compile. Write `sheet.tags = [...sheet.tags, tag]`, or `world.set(entity, Sheet, { tags: [...] })`.
 - `Field.json<T>()` with a `T` that isn't `JsonValue` doesn't compile: use `Field.schema` for a `Date` or a class.
-- `Frozen` is in `arcadekit/ecs`, beside `JsonValue`. `Resource.Frozen` is the same type.
+- `Frozen` is in `arcadekit/Ecs`, beside `JsonValue`. `Resource.Frozen` is the same type.

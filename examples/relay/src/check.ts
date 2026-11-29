@@ -13,7 +13,7 @@
  */
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
 import { Action, App, Field, Singleton, World } from "arcadekit";
-import { Lobby, Message, Relay, Session, Transport } from "arcadekit/net";
+import { Lobby, Message, Relay, Session, Transport } from "arcadekit/Net";
 import { Console, Effect, Fiber, Random, Result, Schema } from "effect";
 
 const base = process.argv[2];

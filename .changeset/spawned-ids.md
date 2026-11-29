@@ -7,4 +7,4 @@
 **Breaking**
 
 - An id from `Commands.spawn` is a `Spawned`, not an `Entity`. Code that keeps one, in a variable a setup fills or in a service, converts it with `world.placed(id)` where it reads the world.
-- `CommandBuffer` of `arcadekit/ecs` is `CommandBuffer<Id>`, whose `spawn` returns `Id`, `Entity` by default.
+- `CommandBuffer` of `arcadekit/Ecs` is `CommandBuffer<Id>`, whose `spawn` returns `Id`, `Entity` by default.

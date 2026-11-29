@@ -4,8 +4,10 @@ import { runInNewContext } from "node:vm";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Layer, Schema } from "effect";
 
-import { entityOf, idOf } from "../src/ecs/component.ts";
-import { World as EcsWorld, readSnapshot } from "../src/ecs/index.ts";
+import * as Build from "../src/App/build.ts";
+import { partsOf } from "../src/App/Parts.ts";
+import { entityOf, idOf } from "../src/Ecs/component.ts";
+import { World as EcsWorld, readSnapshot } from "../src/Ecs/index.ts";
 import type { ReadingEvents } from "../src/Event.ts";
 import {
   Action,
@@ -29,9 +31,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, JsonValue } from "../src/index.ts";
-import * as Build from "../src/internal/build.ts";
-import { partsOf } from "../src/internal/parts.ts";
-import { Session } from "../src/net/index.ts";
+import { Session } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   CoinGame,
@@ -405,7 +405,7 @@ describe("a game that is put back to a moment", () => {
           on: Field.u8,
           handle: Field.transient<string>(),
         });
-        const Move = Action.define("rw/Move", { payload: Schema.Struct({}) });
+        const Move = Action.define("rw/Move");
         const Sprites = Query.all(Sprite).pipe(Query.writes(Sprite));
         const move = Action.handler(Move, function* () {
           (yield* Query.View(Sprites)).each((sprite) => {
@@ -417,7 +417,7 @@ describe("a game that is put back to a moment", () => {
         const sprite = world.spawn(Sprite.of({ x: 0, handle: "sprite" }));
         const lamp = world.spawn(Lamp.of({ on: 1, handle: "lamp" }));
         const moment = yield* captured(app);
-        yield* app.dispatch(Move, {});
+        yield* app.dispatch(Move);
         yield* Timeline.rewind(app, moment);
         expect(world.get(sprite, Sprite)).toEqual({
           x: 0,
@@ -432,7 +432,7 @@ describe("a game that is put back to a moment", () => {
       const Holder = Component.define("rw/Holder", {
         thing: Field.json<JsonValue>(null),
       });
-      const Hold = Action.define("rw/Hold", { payload: Schema.Struct({}) });
+      const Hold = Action.define("rw/Hold");
       const hold = Action.handler(Hold, function* () {
         (yield* Commands.spawns(Holder)).spawn(
           // @ts-expect-error A function is not JSON.
@@ -443,7 +443,7 @@ describe("a game that is put back to a moment", () => {
       expect(Exit.isSuccess(yield* Effect.exit(Timeline.capture(app)))).toBe(
         true
       );
-      yield* app.dispatch(Hold, {});
+      yield* app.dispatch(Hold);
       const refused = yield* Effect.exit(Timeline.capture(app));
       expect(Exit.isFailure(refused)).toBe(true);
       expect(String(Exit.isFailure(refused) ? refused.cause : "")).toMatch(
@@ -455,7 +455,7 @@ describe("a game that is put back to a moment", () => {
   it.effect("is not for an action's handler to call", () =>
     Effect.gen(function* () {
       let inside: App.Any | undefined;
-      const Back = Action.define("rw/Back", { payload: Schema.Struct({}) });
+      const Back = Action.define("rw/Back");
       const taken: Timeline.Moment[] = [];
       const back = Action.handler(Back, function* () {
         yield* Timeline.rewind(inside!, taken[0]!);
@@ -463,7 +463,7 @@ describe("a game that is put back to a moment", () => {
       const app = yield* App.make(App.define({ handlers: [back] }));
       inside = app;
       taken.push(yield* captured(app));
-      const exit = yield* Effect.exit(app.dispatch(Back, {}));
+      const exit = yield* Effect.exit(app.dispatch(Back));
       expect(Exit.isFailure(exit)).toBe(true);
       expect(String(Exit.isFailure(exit) ? exit.cause : "")).toMatch(
         /Timeline\.rewind\(\) was called during an action's handler/u
@@ -474,14 +474,14 @@ describe("a game that is put back to a moment", () => {
 
 describe("what the input stage issues, across a rewind and a save", () => {
   // The stage issues one shot each time it runs, and the tick applies it.
-  const Fire = Action.define("rw/Fire", { payload: Schema.Struct({}) });
+  const Fire = Action.define("rw/Fire");
   const pressing = () => {
     const fired: number[] = [];
     const fire = Action.handler(Fire, function* () {
       yield* Effect.sync(() => fired.push(1));
     });
     const Press = System.input("rw/Press", function* () {
-      (yield* Action.Actions).enqueue(Fire, {});
+      (yield* Action.Actions).enqueue(Fire);
     });
     return {
       fired,
@@ -1053,7 +1053,7 @@ describe("Session.syncTest", () => {
   it.effect("finds it before the first system, in a handler", () =>
     Effect.gen(function* () {
       let outside = 0;
-      const Bump = Action.define("vr/Bump", { payload: Schema.Struct({}) });
+      const Bump = Action.define("vr/Bump");
       const bump = Action.handler(Bump, function* () {
         outside++;
         (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: outside }));
@@ -1062,7 +1062,7 @@ describe("Session.syncTest", () => {
         App.define({ systems: [Steady], handlers: [bump] })
       );
       yield* test.tick(DELTA);
-      yield* test.app.enqueue(Bump, {});
+      yield* test.app.enqueue(Bump);
       const error = yield* Effect.flip(test.tick(DELTA));
       expect(error).toMatchObject({ tick: 2, system: undefined });
     })
@@ -1469,6 +1469,77 @@ describe("the turns of a game kept by Timeline.keep", () => {
           expect(yield* Timeline.undo(app)).toBe(true);
           yield* Timeline.rewind(app, moment);
           expect(yield* Timeline.redo(app)).toBe(false);
+        }).pipe(Effect.scoped);
+      })
+  );
+
+  it.effect("count no move that the rules refuse as a turn", () => {
+    class Wall extends Schema.TaggedError<Wall>()("Wall", {}) {}
+    /** A push the rules refuse past the cell at x 1, the edge of the board. */
+    const Push = Action.define("vr/Push", {
+      payload: Schema.Struct({ dx: Schema.Int }),
+      error: Wall,
+    });
+    const Walled = App.define({
+      plugins: [
+        Plugin.make("vr/Walled", {
+          plugins: [Timeline.plugin],
+          handlers: [
+            Action.handler(Push, function* ({ dx }) {
+              const cell = yield* Singleton.Write(Cell);
+              if (cell.x + dx > 1) {
+                return yield* Wall.make({});
+              }
+              cell.x += dx;
+            }),
+          ],
+        }),
+      ],
+    });
+    return Effect.gen(function* () {
+      const app = yield* App.make(Walled);
+      const world = yield* app.read(World);
+      return yield* Effect.gen(function* () {
+        yield* Timeline.keep(app);
+        const start = world.hash();
+        yield* app.enqueue(Push, { dx: 1 });
+        yield* app.tick(1 / 60);
+        yield* app.enqueue(Push, { dx: 1 });
+        yield* app.tick(1 / 60);
+        expect(yield* app.read(Singleton.Read(Cell))).toMatchObject({ x: 1 });
+        expect(yield* Timeline.undo(app)).toBe(true);
+        expect(world.hash()).toBe(start);
+        expect(yield* Timeline.undo(app)).toBe(false);
+        // A refused move gives up no turn ahead either.
+        yield* app.enqueue(Push, { dx: 2 });
+        yield* app.tick(1 / 60);
+        expect(yield* Timeline.redo(app)).toBe(true);
+        expect(yield* app.read(Singleton.Read(Cell))).toMatchObject({ x: 1 });
+      }).pipe(Effect.scoped);
+    });
+  });
+
+  it.effect(
+    "are given up by a rewind from outside, with the game it left",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(Puzzle);
+        const world = yield* app.read(World);
+        yield* Effect.gen(function* () {
+          yield* Timeline.keep(app);
+          const start = world.hash();
+          const moment = yield* captured(app);
+          yield* app.dispatch(Step, { dx: 1, dy: 0 });
+          yield* app.dispatch(Step, { dx: 0, dy: 1 });
+          yield* Timeline.rewind(app, moment);
+          expect(world.hash()).toBe(start);
+          expect(yield* Timeline.undo(app)).toBe(false);
+          expect(world.hash()).toBe(start);
+          // A turn played from there is a turn of the game as it is now.
+          yield* app.dispatch(Step, { dx: 0, dy: 1 });
+          expect(yield* Timeline.undo(app)).toBe(true);
+          expect(world.hash()).toBe(start);
+          expect(yield* Timeline.undo(app)).toBe(false);
         }).pipe(Effect.scoped);
       })
   );

@@ -1,7 +1,8 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Context, Data, Effect, Exit, Metric, Schema } from "effect";
 
-import { idOf } from "../src/ecs/component.ts";
+import { TickScheduler } from "../src/App/TickScheduler.ts";
+import { idOf } from "../src/Ecs/component.ts";
 import type { Spawned } from "../src/index.ts";
 import {
   Action,
@@ -19,9 +20,8 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { order } from "../src/internal/system.ts";
-import { TickScheduler } from "../src/internal/tickScheduler.ts";
 import type { ReadingWorld } from "../src/Services.ts";
+import { order } from "../src/SystemBuild.ts";
 import { thrown } from "./checks.ts";
 import { placedIn } from "./placed.ts";
 
@@ -438,7 +438,7 @@ describe("the built-in services", () => {
 describe("a fiber the game starts", () => {
   /** A fiber that never ends, left behind by whoever starts it. */
   const leave = Effect.forkDetach(Effect.never);
-  const Ping = Action.define("rt/Ping", { payload: Schema.Struct({}) });
+  const Ping = Action.define("rt/Ping");
 
   it.effect(
     "may be a child of the system that starts it, ended with the tick",
@@ -476,7 +476,7 @@ describe("a fiber the game starts", () => {
         {
           const app = yield* App.make(App.define({ handlers: [ping] }));
           const world = yield* app.read(World);
-          expect(yield* thrown(app.dispatch(Ping, {}))).toThrow(
+          expect(yield* thrown(app.dispatch(Ping))).toThrow(
             /The handler for "rt\/Ping" left a fiber running/
           );
           // Its writes are undone, as a refusal's are.

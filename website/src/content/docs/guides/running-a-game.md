@@ -9,7 +9,7 @@ description: "Start a game with Driver.run and your platform's runMain. Learn ho
 
 ```ts
 import { App, Driver, Plugin } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 
 const Game = Plugin.make("game/Game", {});
 
@@ -64,7 +64,7 @@ Provide the services your game needs to `Driver.run`, as in `Driver.run(...).pip
 
 ```ts
 import { Action, App, Driver, Plugin } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
 const NewGame = Action.define("game/NewGame");
@@ -91,7 +91,7 @@ Browser.runMain(
 Each method of an app returns an Effect, which a program and a test yield. A button's `onclick`, or a function typed in the browser's console, runs outside any Effect. Such a function runs the app's method with `runSync`, which `ready` makes from the program's context, as above.
 
 - `runSync` returns what `app.enqueue` or `app.inspect` gives. It throws what the method fails with to the function that called it, such as the `Action.InvalidPayload` of a payload that the action's schema doesn't take. `Effect.runForkWith` would lose the failure in a fiber that nobody reads.
-- A UI doesn't need the app, because the app hands it [the view bridge](ui.md). Its buttons call `ui.send(NewGame)`, which runs no Effect.
+- A UI doesn't need the app, because the app hands it [the view bridge](ui.md). Its buttons call `ui.send(NewGame)`, which runs no Effect. `send` returns the same `Action.InvalidPayload` as an `Exit`, and throws nothing.
 - The page hands the browser's console its functions the same way. See [inspect an app](debugging.md#inspect-an-app).
 
 ## Run a game under a Content Security Policy
@@ -100,7 +100,7 @@ arcadekit generates no code from strings. It uses no `eval` and no `new Function
 
 ## Run a game under Node
 
-The same game runs under Node without `arcadekit/browser`. There, the display is a timer:
+The same game runs under Node without `arcadekit/Browser`. There, the display is a timer:
 
 ```ts
 import { NodeRuntime } from "@effect/platform-node";
@@ -111,7 +111,7 @@ const Game = Plugin.make("game/Game", {});
 NodeRuntime.runMain(Driver.run(App.define({ plugins: [Game] }), { hz: 60 }));
 ```
 
-`NodeRuntime.runMain` interrupts the game when the process is told to stop, and `Driver.run` closes the app as it does in a page. A server, a replay, or a test never imports `arcadekit/browser`, so it needs no `@effect/platform-browser`.
+`NodeRuntime.runMain` interrupts the game when the process is told to stop, and `Driver.run` closes the app as it does in a page. A server, a replay, or a test never imports `arcadekit/Browser`, so it needs no `@effect/platform-browser`.
 
 ## Tick only when needed
 
@@ -119,7 +119,7 @@ A turn-based game, a puzzle, or a menu has nothing to do between moves. Ticking 
 
 ```ts
 import { App, Driver, Field, Plugin, Singleton, System, Time } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 
 const Clock = Singleton.define("chess/Clock", { left: Field.f32 }, { left: 0 });
 
@@ -191,5 +191,5 @@ A program that makes its app itself can run `Driver.frames(app, { hz })`, the lo
 
 ## Read more
 
-- [`Browser`](/reference/arcadekit/browser/Browser) and [`Driver`](/reference/arcadekit/Driver) in the API reference.
+- [`Browser`](/reference/arcadekit/Browser/Browser) and [`Driver`](/reference/arcadekit/Driver) in the API reference.
 - [`examples/page`](../../../../../examples/page), started with `Browser.runMain` and served by `pnpm --filter @arcadekit/example-page start`, and [`examples/demo`](../../../../../examples/demo), started under Node.

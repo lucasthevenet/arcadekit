@@ -61,7 +61,7 @@
  * `Camera` and `Sprite`.
  */
 import type * as Assets from "arcadekit/Assets";
-import type { ComponentDef, RequiredOf } from "arcadekit/ecs";
+import type { ComponentDef, RequiredOf } from "arcadekit/Ecs";
 import type { Frame, Time, World } from "arcadekit/Services";
 import type * as Transform2d from "arcadekit/Transform2d";
 import type * as Transform3d from "arcadekit/Transform3d";
@@ -216,9 +216,9 @@ export type TransformOf<O> = [Exclude<PositionName, Missing<O>>] extends [never]
 export type Entries = Readonly<Record<string, Assets.Asset<unknown>>>;
 
 /**
- * What a system of `Three.instances` or `Three.objects` requires from an app.
- * One of `Three.instancesFrom` or `Three.objectsFrom` requires
- * `Assets.Store` too.
+ * What a system of `Three.instances`, `Three.objects` or `Three.camera2d`
+ * requires from an app. One of `Three.instancesFrom` or `Three.objectsFrom`
+ * requires `Assets.Store` too.
  *
  * @category Type-level
  */

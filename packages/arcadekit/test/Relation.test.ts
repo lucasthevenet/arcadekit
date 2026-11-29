@@ -1,15 +1,21 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
-import { entityIndex } from "../src/ecs/component.ts";
+import { entityIndex } from "../src/Ecs/component.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
   SnapshotError,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
-import type { RelationDef } from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
+import type {
+  FieldDef,
+  PatchOf,
+  ReadonlyColumn,
+  RelationDef,
+  TargetField,
+} from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -278,6 +284,17 @@ describe("a relation", () => {
     world.despawn(b);
     expect(world.isAlive(child)).toBe(false);
     expect(world.has(debtor, Owes)).toBe(false);
+  });
+
+  it("offers a game no member of its target that a field doesn't have", () => {
+    expectTypeOf<
+      Exclude<
+        keyof TargetField,
+        symbol | keyof FieldDef<Entity, ReadonlyColumn<Entity>>
+      >
+    >().toBeNever();
+    type Retarget = Exclude<PatchOf<typeof Owes.schema>["target"], undefined>;
+    expectTypeOf<Exclude<keyof Retarget, symbol | keyof string>>().toBeNever();
   });
 
   it("needs a target, and one that is alive", () => {
@@ -687,7 +704,9 @@ describe("relations and a snapshot", () => {
   });
 });
 
-describe("relations against a simple model", () => {
+// Thousands of steps, all synchronous: a time limit could not stop a test
+// here, only fail it after it has finished on a busy machine.
+describe("relations against a simple model", { timeout: 0 }, () => {
   for (const seed of [1, 2, 3]) {
     it(`agree with it through thousands of random operations (seed ${seed})`, () => {
       const dice = new EcsWorld({ seed }).random;

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
-import { entityIndex, entityOf } from "../src/ecs/component.ts";
-import { CommandBuffer, World as EcsWorld } from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
+import { entityIndex, entityOf } from "../src/Ecs/component.ts";
+import { CommandBuffer, World as EcsWorld } from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,

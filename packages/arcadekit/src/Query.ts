@@ -20,7 +20,7 @@ import type { Effect } from "effect";
 import { dual } from "effect/Function";
 import * as Pipeable from "effect/Pipeable";
 
-import type { RemovedReader } from "./ecs/changes.ts";
+import type { RemovedReader } from "./Ecs/changes.ts";
 import type {
   ComponentDef,
   MaybeTerm,
@@ -28,12 +28,12 @@ import type {
   Schema,
   Storage,
   WatchedTerm,
-} from "./ecs/component.ts";
-import type { Described, QuerySpec, QueryView, Terms } from "./ecs/query.ts";
-import { whole } from "./internal/handed.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
+} from "./Ecs/component.ts";
+import type { Described, QuerySpec, QueryView, Terms } from "./Ecs/query.ts";
 import { World } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 // Keeps what a query watches in its type, which nothing else of it says.
 declare const WatchingBrand: unique symbol;
@@ -56,6 +56,7 @@ export class Query<D extends Terms, W extends Watching = Watching>
   implements QuerySpec<D>
 {
   declare readonly [Described]: true;
+  /** @internal Holds no value. It carries what the query watches. */
   declare readonly [WatchingBrand]: W;
 
   constructor(

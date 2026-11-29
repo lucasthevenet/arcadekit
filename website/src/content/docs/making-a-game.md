@@ -288,7 +288,7 @@ import {
   Singleton,
   System,
 } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Context, Effect, Layer } from "effect";
 
 import { Basket, Fall, Position, Restart, Rules } from "./rules.ts";

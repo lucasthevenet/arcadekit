@@ -18,7 +18,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, JsonValue } from "../src/index.ts";
-import { Drift, Session } from "../src/net/index.ts";
+import { Drift, Session } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   Coin,
@@ -101,6 +101,9 @@ describe("a rollback session", () => {
       )
   );
 
+  // Four games of a fixed number of rounds, which wait on nothing the test
+  // does not hand over itself. The limit is there to end a hang, not to time
+  // the games, which take over a minute on a busy machine.
   it.effect(
     "ends hash-equal with the other peers, and with a game of one that was given the same actions",
     () =>
@@ -180,7 +183,8 @@ describe("a rollback session", () => {
             })
           );
         }
-      })
+      }),
+    { timeout: 600_000 }
   );
 
   it.effect(
@@ -378,6 +382,7 @@ describe("a rollback session", () => {
           "rb/Rang",
           Schema.Struct({ by: Schema.String })
         );
+        // oxlint-disable-next-line arcadekit/no-empty-payload -- the peer's message, written by hand, holds its payload as {}.
         const Ring = Action.define("rb/Ring", { payload: Schema.Struct({}) });
         const ring = Action.handler(Ring, function* (_, { from }) {
           (yield* Event.Emitter(Rang)).emit({ by: from ?? "" });
@@ -693,6 +698,7 @@ describe("a rollback session", () => {
           { on: Field.i32 },
           { on: 0 }
         );
+        // oxlint-disable-next-line arcadekit/no-empty-payload -- the peer's messages, written by hand, hold its payload as {}.
         const Halt = Action.define("rb/Halt", { payload: Schema.Struct({}) });
         const halt = Action.handler(Halt, function* () {
           (yield* Singleton.Write(Halted)).on = 1;

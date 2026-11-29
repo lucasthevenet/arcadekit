@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { ENOUGH } from "../bench/checkouts.ts";
 import {
+  BYTES,
   CHANCE,
   FLOOR,
   chance,
   failures,
   judge,
   judgeAll,
+  judgeBytes,
   onPurpose,
   pairChance,
   settled,
@@ -15,7 +17,7 @@ import {
   table,
 } from "../bench/verdict.ts";
 import type { Line } from "../bench/verdict.ts";
-import { Rng } from "../src/ecs/random.ts";
+import { Rng } from "../src/Ecs/random.ts";
 
 /**
  * Runs as a shared machine gives them: most within a few in a hundred of
@@ -451,6 +453,195 @@ describe("the verdict on an app's stage, on runs recorded", () => {
   });
 });
 
+/**
+ * Thirty runs of a build whose frame allocates one of a few numbers of
+ * bytes, in about the shares given, as its code was optimised one way or
+ * another in each process.
+ */
+const allocating = (
+  random: Rng,
+  shares: readonly (readonly [bytes: number, share: number])[]
+): number[] =>
+  Array.from({ length: 30 }, () => {
+    let left = random.next();
+    for (const [bytes, share] of shares) {
+      left -= share;
+      if (left < 0) {
+        return bytes;
+      }
+    }
+    return shares.at(-1)![0];
+  });
+
+describe("the verdict on the bytes a frame allocates", () => {
+  // One run in five optimised so that a frame allocates 48 bytes less.
+  const base = Array.from({ length: 30 }, (_, i) =>
+    i % 5 === 0 ? 6824 : 6872
+  );
+  const by = (bytes: number) => base.map((run) => run + bytes);
+
+  it("is heavier when every run allocates more than the base's by more than the threshold, and lighter the other way", () => {
+    expect(judgeBytes(base, by(BYTES + 8))).toEqual({
+      outcome: "heavier",
+      base: 6872,
+      head: 6880 + BYTES,
+      more: BYTES + 8,
+    });
+    expect(judgeBytes(by(BYTES + 8), base)).toMatchObject({
+      outcome: "lighter",
+      more: -BYTES - 8,
+    });
+  });
+
+  it("is held to 32 bytes a frame, as its comment says", () => {
+    expect(BYTES).toBe(32);
+  });
+
+  it("is the same up to the threshold, however plainly", () => {
+    expect(judgeBytes(base, by(BYTES)).outcome).toBe("the same");
+    expect(judgeBytes(by(BYTES), base).outcome).toBe("the same");
+    expect(judgeBytes(base, by(BYTES + 1)).outcome).toBe("heavier");
+  });
+
+  it("is the same when the runs give the same numbers in other shares, however far apart that moves the medians", () => {
+    // Two thirds of the base's runs allocate 400 bytes less, and a third of
+    // the head's.
+    const low = [
+      ...Array.from({ length: 20 }, () => 7288),
+      ...Array.from({ length: 10 }, () => 7688),
+    ];
+    const high = low.map((run) => (run === 7288 ? 7688 : 7288));
+    expect(judgeBytes(low, high)).toMatchObject({
+      outcome: "the same",
+      base: 7288,
+      head: 7688,
+      more: 0,
+    });
+    // And finds a frame that allocates 48 bytes more than either.
+    for (const runs of [low, high]) {
+      expect(
+        judgeBytes(
+          runs,
+          runs.map((run) => run + 48)
+        )
+      ).toMatchObject({ outcome: "heavier", more: 48 });
+    }
+  });
+
+  it("is the same when too few pairs of runs say the head allocates more, however far apart the median of their differences is", () => {
+    // Runs that each give a number of their own, over 240 bytes, as a frame
+    // that allocates megabytes does.
+    const scattered = Array.from({ length: 30 }, (_, i) => 2_480_000 + 8 * i);
+    const verdict = judgeBytes(
+      scattered,
+      scattered.map((run) => run + 40)
+    );
+    expect(verdict.more).toBe(40);
+    expect(verdict.more).toBeGreaterThan(BYTES);
+    expect(verdict.outcome).toBe("the same");
+  });
+
+  it("is heavier on purpose when a commit names the variant, and only when it is heavier", () => {
+    expect(judgeBytes(base, by(4096), true).outcome).toBe("heavier on purpose");
+    expect(judgeBytes(base, base, true).outcome).toBe("the same");
+    expect(judgeBytes(by(4096), base, true).outcome).toBe("lighter");
+  });
+
+  it("is new when the base could not run the variant, and refuses to judge no run at all", () => {
+    expect(judgeBytes([], [7000, 6900, 7100])).toMatchObject({
+      outcome: "new",
+      head: 7000,
+    });
+    expect(() => judgeBytes([6872], [])).toThrow("no run of the head");
+  });
+
+  const shapes = {
+    "one number": [[6872, 1]],
+    "two, in halves 400 bytes apart": [
+      [7288, 0.5],
+      [7688, 0.5],
+    ],
+    "three, in thirds": [
+      [7448, 1 / 3],
+      [7592, 1 / 3],
+      [7992, 1 / 3],
+    ],
+  } as const;
+
+  it("calls two builds alike heavier less than once in a thousand comparisons, however their runs are shared between a few numbers", () => {
+    const random = new Rng(7);
+    for (const [shape, shares] of Object.entries(shapes)) {
+      let heavier = 0;
+      const comparisons = 4000;
+      for (let i = 0; i < comparisons; i++) {
+        const { outcome } = judgeBytes(
+          allocating(random, shares),
+          allocating(random, shares)
+        );
+        heavier += outcome === "heavier" ? 1 : 0;
+      }
+      expect(heavier, shape).toBeLessThan(8);
+    }
+  });
+
+  it("finds 48 bytes more a frame in every comparison whose runs give one number, and in most whose runs give two", () => {
+    const random = new Rng(11);
+    const found = (shares: (typeof shapes)[keyof typeof shapes]): number => {
+      let count = 0;
+      for (let i = 0; i < 1000; i++) {
+        const { outcome } = judgeBytes(
+          allocating(random, shares),
+          allocating(random, shares).map((run) => run + 48)
+        );
+        count += outcome === "heavier" ? 1 : 0;
+      }
+      return count / 1000;
+    };
+    expect(found(shapes["one number"])).toBe(1);
+    expect(found(shapes["two, in halves 400 bytes apart"])).toBeGreaterThan(
+      0.5
+    );
+  });
+});
+
+/**
+ * Bytes a frame of `smooth` allocates, 30 runs a build, as `bench:compare`
+ * of `@arcadekit/three` made them on a shared 4-core VM on 2026-11-28, for
+ * main against a second checkout of main.
+ */
+const smoothAlike = {
+  base: [
+    7688, 7688, 7288, 7288, 7688, 7688, 7688, 7688, 7640, 7288, 7288, 7288,
+    7688, 7688, 7288, 7688, 7288, 7288, 7688, 7688, 7288, 7688, 7288, 7688,
+    7688, 7688, 7288, 7640, 7688, 7288,
+  ],
+  head: [
+    7640, 7640, 7688, 7288, 7288, 7288, 7688, 7688, 7688, 7288, 7688, 7688,
+    7688, 7688, 7288, 7288, 7288, 7288, 7288, 7288, 7688, 7288, 7288, 7288,
+    7288, 7688, 7288, 7688, 7288, 7688,
+  ],
+};
+
+describe("the verdict on the bytes of a frame, on runs recorded", () => {
+  it("is the same for two checkouts of one source whose medians are 400 bytes apart", () => {
+    expect(judgeBytes(smoothAlike.base, smoothAlike.head)).toEqual({
+      outcome: "the same",
+      base: 7688,
+      head: 7288,
+      more: 0,
+    });
+  });
+
+  it("counts 48 bytes more on every run of the head as 48, where the medians would count 352 fewer", () => {
+    const verdict = judgeBytes(
+      smoothAlike.base,
+      smoothAlike.head.map((run) => run + 48)
+    );
+    expect(verdict.more).toBe(48);
+    expect(verdict.head - verdict.base).toBe(-352);
+  });
+});
+
 describe("what a change slows on purpose", () => {
   it("is what its commits name on a line of their messages, over as many lines as it takes", () => {
     const log = [
@@ -539,31 +730,46 @@ describe("the report", () => {
     ]);
   });
 
-  it("heads the column of what was counted as it is told, and adds the bytes a frame of each build allocates", () => {
+  it("heads the column of what was counted as it is told, and adds the bytes a frame of each build allocates and what they come to", () => {
     const drawn = (
       name: string,
       verdict: Line["verdict"],
       bytes: NonNullable<Line["bytes"]>
     ): Line => ({ ...line(name, verdict), bytes });
     const slow = base.map((run) => run * 1.25);
+    const bytes = Array.from({ length: 30 }, (_, i) =>
+      i % 5 === 0 ? 5048 : 5000
+    );
+    const more = (by: number) => bytes.map((run) => run + by);
+    const same = judgeAll(base, base);
     expect(
       table(
         [
-          drawn("same", judgeAll(base, base), { base: 5000, head: 5000 }),
-          drawn("fresh", judgeAll([], [4, 5]), {
-            base: Number.NaN,
-            head: 7040.5,
-          }),
-          drawn("slow", judgeAll(base, slow), { base: 5016, head: 10_296 }),
+          drawn("same", same, judgeBytes(bytes, bytes)),
+          drawn("fresh", judgeAll([], [4, 5]), judgeBytes([], [7040, 7041])),
+          drawn("slow", judgeAll(base, slow), judgeBytes(bytes, more(5296))),
+          drawn("light", same, judgeBytes(more(3584), bytes)),
+          drawn("meant", same, judgeBytes(bytes, more(4096), true)),
+          drawn("heavy", same, judgeBytes(bytes, more(BYTES + 48))),
         ],
         "Pairs of runs, one of each, that the faster won"
       ).split("\n")
     ).toEqual([
       "| Variant | Base | Head | Change | Pairs of runs, one of each, that the faster won, and how often by chance | Bytes a frame | |",
       "| --- | ---: | ---: | ---: | --- | ---: | --- |",
-      "| label of slow (`slow`) | 10.07 | 12.59 ns/entity | +25.0% | 225 of 225, 1 in 155,117,520 | 5,016 → 10,296 | **slower** |",
+      "| label of slow (`slow`) | 10.07 | 12.59 ns/entity | +25.0% | 225 of 225, 1 in 155,117,520 | 5,000 → 10,296, +5,296, **heavier** | **slower** |",
+      `| label of heavy (\`heavy\`) | 10.07 | 10.07 ns/entity | +0.0% | 112.5 of 225, often | 5,000 → ${(5048 + BYTES).toLocaleString("en-US")}, +${BYTES + 48}, **heavier** | the same |`,
+      "| label of meant (`meant`) | 10.07 | 10.07 ns/entity | +0.0% | 112.5 of 225, often | 5,000 → 9,096, +4,096, heavier on purpose | the same |",
+      "| label of light (`light`) | 10.07 | 10.07 ns/entity | +0.0% | 112.5 of 225, often | 8,584 → 5,000, −3,584, lighter | the same |",
       "| label of fresh (`fresh`) | | 4.50 ns/entity | | | 7,041 | new |",
-      "| label of same (`same`) | 10.07 | 10.07 ns/entity | +0.0% | 112.5 of 225, often | 5,000 → 5,000 | the same |",
+      "| label of same (`same`) | 10.07 | 10.07 ns/entity | +0.0% | 112.5 of 225, often | 5,000 → 5,000, +0 | the same |",
     ]);
+    expect(
+      failures([
+        drawn("light", same, judgeBytes(more(3584), bytes)),
+        drawn("meant", same, judgeBytes(bytes, more(4096), true)),
+        drawn("heavy", same, judgeBytes(bytes, more(BYTES + 48))),
+      ])
+    ).toEqual(["heavy"]);
   });
 });

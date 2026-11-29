@@ -31,10 +31,6 @@ import type {
   Keyboard,
   Pointer,
 } from "./Input.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
-import { build, make, simulating } from "./internal/system.ts";
-import type { Intake } from "./internal/view.ts";
 import type { Installed } from "./Plugin.ts";
 import type { Access, Adds, Watches, WatchesAdded, Writes } from "./Query.ts";
 import type { Sim } from "./Services.ts";
@@ -47,7 +43,11 @@ import type {
   World,
 } from "./Services.ts";
 import type { Player } from "./Sound.ts";
+import { build, make, simulating } from "./SystemBuild.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 import type { Port } from "./View.ts";
+import type { Intake } from "./ViewServices.ts";
 
 /**
  * The stages of a tick, in the order they run.

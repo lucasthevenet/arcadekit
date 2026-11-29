@@ -1,8 +1,11 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import * as Arcadekit from "arcadekit";
-import { World } from "arcadekit/ecs";
+import { World } from "arcadekit/Ecs";
 import { Context, Effect } from "effect";
+import type { EventDispatcher } from "three";
 
+import { entriesOf } from "../../../tooling/lint/entries.ts";
+import type { ReturningExit, Unlisted } from "../../arcadekit/test/exits.ts";
 import * as Main from "../src/index.ts";
 import * as Three from "../src/Three.ts";
 
@@ -111,9 +114,15 @@ const reach = (
   };
 };
 
+/** The entries the manifest names, each with its source as `sources` has it: `../src/Scene.ts`. */
+const entries = entriesOf(manifest).map(({ subpath, file }) => ({
+  subpath,
+  file: `../${file}`,
+}));
+const subpaths = entries.map(({ subpath }) => subpath);
 const sourceOf = (subpath: string): string =>
-  `../${manifest.exports[subpath]!.source.slice("./".length)}`;
-/** The package a specifier names: "arcadekit/ecs" is of "arcadekit". */
+  entries.find((entry) => entry.subpath === subpath)!.file;
+/** The package a specifier names: "arcadekit/Ecs" is of "arcadekit". */
 const packageOf = (specifier: string): string =>
   specifier
     .split("/")
@@ -121,29 +130,22 @@ const packageOf = (specifier: string): string =>
     .join("/");
 
 describe("the entries of @arcadekit/three", () => {
-  it("are the package itself and every module", () => {
-    const expected: Record<string, Target> = {
-      ".": {
-        source: "./src/index.ts",
-        types: "./dist/index.d.ts",
-        default: "./dist/index.js",
-      },
-    };
-    for (const file of Object.keys(sources)) {
-      // A module is PascalCase, as it is imported, wherever its file is.
-      // What the modules keep to themselves is in src/internal/, camelCase,
-      // and no entry.
-      const module = /^\.\.\/src\/((?:\w+\/)*[A-Z]\w*)\.ts$/u.exec(file);
-      if (module !== null && !file.includes("/internal/")) {
-        expected[`./${module[1]}`] = {
-          source: `./src/${module[1]}.ts`,
-          types: `./dist/${module[1]}.d.ts`,
-          default: `./dist/${module[1]}.js`,
-        };
-      }
+  it("are the package itself and every module, each named and built as its source is", () => {
+    // A file is an entry when the manifest names it by its source, and by
+    // no other mark. Its source names it: a module as its file is, and a
+    // folder by its index. It is built to the same path in dist/.
+    const expected: Record<string, Target> = {};
+    for (const { file } of entries) {
+      const built = file.slice("../src/".length, -".ts".length);
+      const name = built.replace(/(?:^|\/)index$/u, "");
+      expected[name === "" ? "." : `./${name}`] = {
+        source: `./${file.slice("../".length)}`,
+        types: `./dist/${built}.d.ts`,
+        default: `./dist/${built}.js`,
+      };
     }
     expect(manifest.exports).toEqual(expected);
-    expect(Object.keys(manifest.exports)).toEqual([
+    expect(subpaths).toEqual([
       ".",
       "./Assets",
       "./Camera",
@@ -155,18 +157,8 @@ describe("the entries of @arcadekit/three", () => {
       "./Sprite",
       "./Three",
     ]);
-    // Nothing in internal/ is named as a module is.
-    expect(
-      Object.keys(sources).filter((file) =>
-        /\/internal\/(?:\w+\/)*[A-Z]\w*\.ts$/u.test(file)
-      )
-    ).toEqual([]);
     // Every source file is behind some entry.
-    const reached = new Set(
-      Object.keys(manifest.exports).flatMap(
-        (name) => reach(sourceOf(name)).files
-      )
-    );
+    const reached = new Set(entries.flatMap(({ file }) => reach(file).files));
     expect(Object.keys(sources).filter((file) => !reached.has(file))).toEqual(
       []
     );
@@ -235,7 +227,7 @@ describe("the entries of @arcadekit/three", () => {
 
   it("gives from Three what each of its parts gives: the same values, so a game imports either", () => {
     const three = modules["../src/Three.ts"]!;
-    const parts = Object.keys(manifest.exports).filter(
+    const parts = subpaths.filter(
       (name) => ![".", "./Gltf", "./Three"].includes(name)
     );
     expect(parts.length).toBeGreaterThan(0);
@@ -273,7 +265,7 @@ const provided = [[Three.Renderer, Three.layer(Three.makeRecorder())]] as const;
 const byTheApp: readonly unknown[] = [Three.Scene];
 
 /** Every module an entry gives by its own name, as `@arcadekit/three/Scene`, and what it exports. */
-const named = Object.keys(manifest.exports)
+const named = subpaths
   .filter((subpath) => /\/[A-Z]\w*$/u.test(subpath))
   .map((subpath) => ({
     entry: `@arcadekit/three${subpath.slice(1)}`,
@@ -316,4 +308,14 @@ describe("a service", () => {
       }
     })
   );
+});
+
+describe("a function the package gives, and a method of what it gives", () => {
+  it("returns an Effect where it can fail, and an Exit only where it is listed here", () => {
+    // What extends EventDispatcher, as Three.js's objects do, has Three.js's
+    // methods.
+    expectTypeOf<
+      Unlisted<ReturningExit<typeof Main, EventDispatcher>, never>
+    >().toEqualTypeOf<"as listed">();
+  });
 });
