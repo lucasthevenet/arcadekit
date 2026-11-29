@@ -71,12 +71,20 @@ export type ReturningExit<Entry, Others = never> = {
 }[keyof Entry & string];
 
 /**
+ * When an export returns an `Exit` and when an `Effect`, which every listed
+ * call keeps. A generator yields an `Exit` as it yields an `Effect`.
+ */
+type Rule =
+  "An export that can fail returns an `Effect`, or an `Exit` if called where no Effect runs, as by a wire's callback, a relay host, a page's button, or a synchronous save or load.";
+
+/**
  * `"as listed"` when `Found` is `Listed`, and otherwise what one has that the
- * other lacks, each saying which, for a test to name it.
+ * other lacks, each saying which, for a test to name it. A call that returns
+ * an `Exit` and is not listed is told `Rule`.
  */
 export type Unlisted<Found extends string, Listed extends string> = [
   Exclude<Found, Listed> | Exclude<Listed, Found>,
 ] extends [never]
   ? "as listed"
-  : | `${Exclude<Found, Listed>} returns an Exit, and is not listed`
+  : | `${Exclude<Found, Listed>} returns an Exit, and is not listed. ${Rule}`
     | `${Exclude<Listed, Found>} is listed, and returns no Exit`;
