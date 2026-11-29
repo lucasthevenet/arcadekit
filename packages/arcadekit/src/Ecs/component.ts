@@ -425,7 +425,7 @@ export interface WritableColumn<T> {
   readonly length: number;
 }
 
-/** @internal What an accessor that notices writes tells: `ChangeLog` in world.ts. */
+/** @internal What an accessor that notices writes tells: `ChangeLog` in World.ts. */
 export interface WriteLog {
   /** For each entity index, 1 when the entity is already recorded. */
   noted: Uint8Array;
