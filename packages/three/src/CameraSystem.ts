@@ -5,10 +5,10 @@ import * as Transform2d from "arcadekit/Transform2d";
 import { Effect } from "effect";
 import { OrthographicCamera, Vector3 } from "three";
 
-import type { Bounds, Camera2dOptions } from "../Camera.ts";
-import { Scene } from "../Scene.ts";
-import type { SceneShape } from "../Scene.ts";
-import type { Needs } from "../Three.ts";
+import type { Bounds, Camera2dOptions } from "./Camera.ts";
+import { Scene } from "./Scene.ts";
+import type { SceneShape } from "./Scene.ts";
+import type { Needs } from "./Three.ts";
 
 /** How far the camera stands from the plane, and so the depth either side of it that it shows. */
 const DEPTH = 1000;

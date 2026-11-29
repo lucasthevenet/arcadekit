@@ -22,10 +22,10 @@ import type {
   WebGLRendererParameters,
 } from "three";
 
-import { fitted } from "./internal/fit.ts";
-import { heldIn } from "./internal/holdings.ts";
-import { sceneLayer } from "./internal/sceneLayer.ts";
+import { fitted } from "./RendererFit.ts";
 import { Scene } from "./Scene.ts";
+import { heldIn } from "./SceneHoldings.ts";
+import { sceneLayer } from "./SceneLayer.ts";
 
 /**
  * The shape of `Three.Renderer`: a Three.js renderer, or a test's renderer that

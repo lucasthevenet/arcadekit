@@ -2,16 +2,16 @@ import * as Assets from "arcadekit/Assets";
 import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
 
-import type { InstancesOptions, InstancesShared, Look } from "../Instances.ts";
-import { Scene } from "../Scene.ts";
-import type { Entries, Needs } from "../Three.ts";
-import { FromAssets } from "./assets.ts";
-import { Holdings, heldIn } from "./holdings.ts";
-import type { Kept } from "./holdings.ts";
-import { isFlat, placedBy, required } from "./kind.ts";
-import type { Placeable, Placing } from "./kind.ts";
-import { Instances } from "./mesh.ts";
-import { storesOf } from "./smooth.ts";
+import { FromAssets } from "./AssetsBuilt.ts";
+import type { InstancesOptions, InstancesShared, Look } from "./Instances.ts";
+import { Instances } from "./InstancesMesh.ts";
+import { Scene } from "./Scene.ts";
+import { Holdings, heldIn } from "./SceneHoldings.ts";
+import type { Kept } from "./SceneHoldings.ts";
+import type { Entries, Needs } from "./Three.ts";
+import { isFlat, placedBy, required } from "./ThreeKind.ts";
+import type { Placeable, Placing } from "./ThreeKind.ts";
+import { storesOf } from "./ThreeSmooth.ts";
 
 /** The options of `Three.instancesFrom`, as its system reads them. */
 interface Bundled<B extends Entries, L extends Look> extends InstancesShared {

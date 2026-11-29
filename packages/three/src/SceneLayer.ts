@@ -1,9 +1,9 @@
 import { Effect, Layer } from "effect";
 import { PerspectiveCamera, Scene as ThreeScene } from "three";
 
-import { Scene } from "../Scene.ts";
-import type { SceneShape } from "../Scene.ts";
-import { heldIn } from "./holdings.ts";
+import { Scene } from "./Scene.ts";
+import type { SceneShape } from "./Scene.ts";
+import { heldIn } from "./SceneHoldings.ts";
 
 /**
  * Provides `Three.Scene`, and disposes of what the systems made when the app

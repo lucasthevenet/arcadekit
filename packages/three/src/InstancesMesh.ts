@@ -8,14 +8,14 @@ import {
 } from "three";
 import type { Scene as ThreeScene } from "three";
 
-import type { InstancesOptions } from "../Instances.ts";
-import type { Angle, Columns, Rgb, Xy, Xyz, Xyzw } from "./columns.ts";
-import type { Holdings, Kept } from "./holdings.ts";
-import { isFlat } from "./kind.ts";
-import type { Placing } from "./kind.ts";
-import * as matrices from "./matrices.ts";
-import { smoothOf } from "./smooth.ts";
-import type { Smooth, Stores } from "./smooth.ts";
+import type { InstancesOptions } from "./Instances.ts";
+import * as matrices from "./InstancesMatrices.ts";
+import type { Holdings, Kept } from "./SceneHoldings.ts";
+import { isFlat } from "./ThreeKind.ts";
+import type { Placing } from "./ThreeKind.ts";
+import { smoothOf } from "./ThreeSmooth.ts";
+import type { Smooth, Stores } from "./ThreeSmooth.ts";
+import type { Angle, Columns, Rgb, Xy, Xyz, Xyzw } from "./Util/Columns.ts";
 
 /**
  * How finely a colour is converted; the table has one more entry than this.

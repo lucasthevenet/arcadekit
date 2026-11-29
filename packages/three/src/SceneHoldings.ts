@@ -1,7 +1,7 @@
 import { BufferGeometry } from "three";
 import type { Material, Object3D } from "three";
 
-import type { SceneShape } from "../Scene.ts";
+import type { SceneShape } from "./Scene.ts";
 
 /**
  * What a system of this module has created, released with the app.
