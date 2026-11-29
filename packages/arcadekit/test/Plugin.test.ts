@@ -181,7 +181,7 @@ describe("plugins", () => {
 
   it("are needed by a component that requires one a plugin keeps, bare or with a value, at any depth", () => {
     const DriftDef = Component.define("pl/Drift", { x: Field.f32 });
-    const Drift: typeof DriftDef & Plugin.KeptBy<"pl/Drifting"> = DriftDef;
+    const Drift: Plugin.KeptBy<typeof DriftDef, "pl/Drifting"> = DriftDef;
     const Raft = Component.tag("pl/Raft", { requires: [Drift] });
     const Barge = Component.tag("pl/Barge", {
       requires: [Drift.of({ x: 1 })],
