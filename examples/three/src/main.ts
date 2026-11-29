@@ -35,7 +35,7 @@ import {
   Transform3d,
 } from "arcadekit";
 import * as Browser from "arcadekit/Browser/Browser";
-import { Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import {
   AmbientLight,
   BoxGeometry,
@@ -298,17 +298,27 @@ const Orbit = System.frame("Orbit", function* () {
   camera.lookAt(0, 0, 0);
 });
 
-const hud = document.querySelector("#hud") as HTMLElement;
+// The line of text over the canvas is the page's, as the canvas is, and the
+// app is given it as a service, so that each app writes on its own.
+class Readout extends Context.Service<
+  Readout,
+  { readonly text: HTMLElement }
+>()("page/Readout") {
+  static readonly layer = Layer.sync(Readout, () => ({
+    text: document.querySelector("#hud") as HTMLElement,
+  }));
+}
 // When the text was last shown, and the frames drawn since.
 const Counted = System.local(() => ({ shown: 0, frames: 0 }));
 const Hud = System.frame("Hud", function* () {
   const { tick } = yield* Time;
+  const { text } = yield* Readout;
   const counted = yield* System.Kept(Counted);
   counted.frames++;
   const now = performance.now();
   // Twice a second: text that changes every frame is work nobody can read.
   if (now - counted.shown >= 500) {
-    hud.textContent = `${COUNT} motes · tick ${tick} · ${Math.round((counted.frames * 1000) / (now - counted.shown))} frames a second`;
+    text.textContent = `${COUNT} motes · tick ${tick} · ${Math.round((counted.frames * 1000) / (now - counted.shown))} frames a second`;
     counted.shown = now;
     counted.frames = 0;
   }
@@ -332,7 +342,12 @@ const Look = Plugin.make("page/Look", {
 const canvas = document.querySelector("#game") as HTMLCanvasElement;
 Browser.runMain(
   Driver.run(App.define({ plugins: [Look] }), { seed: 7, hz: 60 }).pipe(
-    Effect.provide(Three.layerWebGL({ canvas, antialias: true }))
+    Effect.provide(
+      Layer.mergeAll(
+        Three.layerWebGL({ canvas, antialias: true }),
+        Readout.layer
+      )
+    )
   ),
   { preventDefault: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] }
 );
