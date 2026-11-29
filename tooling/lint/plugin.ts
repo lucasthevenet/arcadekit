@@ -1,7 +1,7 @@
 // The Oxlint plugin `arcadekit`: the rules of what a file of a published package may import,
 // contain or export. oxlint.config.ts turns them on for packages/*/src, no-outside-state and
 // no-empty-payload for the benchmarks and examples/ too, entry-imports for examples/, and
-// no-run-in-tests and no-dropped-exit for the tests of both.
+// no-run-in-tests, no-dropped-exit and no-empty-payload for the tests of both.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import {
   basename,
