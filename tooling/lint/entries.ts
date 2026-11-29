@@ -25,7 +25,7 @@
 
 /** An entry of a package, as its package.json's `exports` names it. */
 export interface Entry {
-  /** The key `exports` gives it, which a program imports it by: ".", "./Sound", "./net/Session". */
+  /** The key `exports` gives it, which a program imports it by: ".", "./Sound", "./Net/Session". */
   readonly subpath: string;
   /** Its `source` condition, as a path in its package: "src/Sound.ts". */
   readonly file: string;
