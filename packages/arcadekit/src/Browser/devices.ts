@@ -192,7 +192,7 @@ export const listen = (
       sample() {
         if (stopped) {
           throw new Error(
-            "The page's devices were read after they were let go: the app that listened to them was closed, or the scope Input.listen ran in had ended. They would say nothing for ever: read them through an app that is open."
+            "The page's devices were read after they were let go: the app that listened to them was closed. They would say nothing for ever: read them through an app that is open."
           );
         }
         readPads();

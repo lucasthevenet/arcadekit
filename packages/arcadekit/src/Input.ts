@@ -488,19 +488,6 @@ export const Source: Context.Reference<SourceShape> =
   });
 
 /**
- * Listens to the devices of `Input.Source` in the current scope, and stops
- * when that scope closes. `App.make` listens in the app's own scope instead.
- *
- * **When to use**
- *
- * Use when a program samples the devices itself, outside an app.
- *
- * @category Running
- */
-export const listen: Effect.Effect<Listener, never, Scope.Scope> =
-  Effect.flatMap(Source, (source) => source.listen);
-
-/**
  * Returns a layer that provides devices made by hand, such as
  * `Input.makeManualSource()`. The listener is used as it is, with nothing to
  * start or stop.

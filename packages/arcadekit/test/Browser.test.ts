@@ -51,9 +51,15 @@ const Flown = Query.all(Ship);
 const run = <A, E>(effect: Effect.Effect<A, E, ScopeType.Scope>) =>
   Effect.scoped(effect);
 
+/** Listens to the devices in the current scope, as `App.make` does. */
+const listen = Effect.flatMap(Input.Source, (source) => source.listen);
+
+/** Opens the speaker in the current scope, as `Sound.plugin` does. */
+const open = Effect.flatMap(Sound.Output, (output) => output.open);
+
 /** What the page's devices say when they are read after they were let go. */
 const DEVICES_LET_GO =
-  /The page's devices were read after they were let go: the app that listened to them was closed, or the scope Input\.listen ran in had ended/u;
+  /The page's devices were read after they were let go: the app that listened to them was closed\. They would say nothing for ever/u;
 
 /** Lets what is waiting on a promise or a timer run. */
 const settle = (): Promise<void> =>
@@ -302,7 +308,7 @@ describe("a page's devices", () => {
         canvas.box = { left: 100, top: 50 };
         yield* run(
           Effect.gen(function* () {
-            const listener = yield* Input.listen;
+            const listener = yield* listen;
             expect(page.total).toBe(6);
             expect(canvas.listening.get("pointerdown")).toBe(1);
             expect(canvas.total).toBe(1);
@@ -401,7 +407,7 @@ describe("a page's devices", () => {
         const canvas = new Listened();
         yield* run(
           Effect.gen(function* () {
-            const listener = yield* Input.listen;
+            const listener = yield* listen;
             const at = { clientX: 10, clientY: 10 };
             // The main button goes down: the one press a page reports as one.
             canvas.send("pointerdown", { ...at, button: 0, buttons: 1 });
@@ -481,7 +487,7 @@ describe("a page's devices", () => {
         const page = new Listened();
         yield* run(
           Effect.gen(function* () {
-            const listener = yield* Input.listen;
+            const listener = yield* listen;
             expect(page.listening.get("pointerdown")).toBe(1);
             page.send("pointerdown", { button: 0, clientX: 12, clientY: 34 });
             expect(told(listener.sample())).toEqual({
@@ -501,7 +507,7 @@ describe("a page's devices", () => {
         const bare = new EventTarget();
         yield* run(
           Effect.gen(function* () {
-            const listener = yield* Input.listen;
+            const listener = yield* listen;
             bare.dispatchEvent(
               Object.assign(new globalThis.Event("pointerdown"), {
                 button: 0,
@@ -529,7 +535,7 @@ describe("a page's devices", () => {
         const page = new Listened();
         yield* run(
           Effect.gen(function* () {
-            yield* Input.listen;
+            yield* listen;
             expect(page.send("keydown", { code: "Space", repeat: false })).toBe(
               true
             );
@@ -553,7 +559,7 @@ describe("a page's devices", () => {
         );
         yield* run(
           Effect.gen(function* () {
-            yield* Input.listen;
+            yield* listen;
             expect(page.send("keydown", { code: "Space", repeat: false })).toBe(
               false
             );
@@ -571,7 +577,7 @@ describe("a page's devices", () => {
         const page = new Listened();
         yield* run(
           Effect.gen(function* () {
-            const listener = yield* Input.listen;
+            const listener = yield* listen;
             // The empty code of a virtual keyboard, and a key the browser
             // could not name.
             page.send("keydown", { code: "", repeat: false });
@@ -605,7 +611,7 @@ describe("a page's devices", () => {
         const logged: string[] = [];
         yield* run(
           Effect.gen(function* () {
-            const listener = yield* Input.listen;
+            const listener = yield* listen;
             // Codes a browser sends that the specification does not list.
             page.send("keydown", { code: "BrightnessUp", repeat: false });
             page.send("keydown", { code: "BrightnessUp", repeat: true });
@@ -649,7 +655,7 @@ describe("a page's devices", () => {
       let polls = 0;
       yield* run(
         Effect.gen(function* () {
-          const listener = yield* Input.listen;
+          const listener = yield* listen;
           expect(polls).toBe(0);
           pads = [
             null,
@@ -719,7 +725,7 @@ describe("a page's devices", () => {
       pads = [pad(0, [], [0.3, 0.2])];
       yield* run(
         Effect.gen(function* () {
-          expect(told((yield* Input.listen).sample()).axes).toEqual({
+          expect(told((yield* listen).sample()).axes).toEqual({
             Pad0Axis0: 0.3,
           });
         }).pipe(
@@ -777,7 +783,7 @@ describe("a page's devices", () => {
             // A layer listens to nothing: listening to the devices does.
             yield* Layer.build(layer);
             expect(page.total).toBe(0);
-            const listener = yield* Input.listen.pipe(Effect.provide(layer));
+            const listener = yield* listen.pipe(Effect.provide(layer));
             expect(page.total).toBe(7);
             return listener;
           })
@@ -1597,7 +1603,7 @@ describe("a page's sound", () => {
     // The page's sounds are a sheet's, which the page is given; a name that
     // is not in it is a sound of a sheet the page was not given.
     const sheet = Sound.sheet("br/Sounds", files);
-    const opened = yield* Sound.open.pipe(
+    const opened = yield* open.pipe(
       Scope.provide(scope),
       Effect.provide(
         Audio.layerSound([sheet], {
@@ -1650,7 +1656,7 @@ describe("a page's sound", () => {
 
   /** What the page's sound says when it is played after it was let go. */
   const LET_GO =
-    /The page's sound was played after it was let go: the app that opened it was closed, or the scope Sound\.open ran in had ended/u;
+    /The page's sound was played after it was let go: the app that opened it was closed\. Nothing would be heard/u;
 
   /** What is said, once, of a sound of a sheet the page was not given. */
   const NOT_GIVEN = (sound: string): string =>
@@ -1767,7 +1773,7 @@ describe("a page's sound", () => {
         const logged: string[] = [];
         const scope = Scope.makeUnsafe();
         const Sheet = Sound.sheet("br/Sounds", { coin: "/coin.wav" });
-        const output = yield* Sound.open.pipe(
+        const output = yield* open.pipe(
           Scope.provide(scope),
           Effect.provide(
             Audio.layerSound([Sheet], { window: page, decode: decodeInto([]) })
@@ -2519,7 +2525,7 @@ describe("a page's sound", () => {
         // nothing throws.
         const bare = new Listened();
         const scope = Scope.makeUnsafe();
-        const quiet = yield* Sound.open.pipe(
+        const quiet = yield* open.pipe(
           Scope.provide(scope),
           Effect.provide(Audio.layerSound(undefined, { window: bare }))
         );
