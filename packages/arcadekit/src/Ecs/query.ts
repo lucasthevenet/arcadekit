@@ -12,7 +12,6 @@ import {
   entityIndex,
   entityOf,
   makeAccessor,
-  refusedRow,
   retarget,
 } from "./component.ts";
 import type {
@@ -225,12 +224,6 @@ export interface Loop {
   /** For each term, the row it reads, which for a sparse term is its own. */
   readonly rows: Row[];
   /**
-   * For each term, the row `each` leaves it at when it returns, which no
-   * column has: an accessor kept past the loop throws when it is read or
-   * written.
-   */
-  readonly refusals: number[];
-  /**
    * The entities array of the table the table terms' accessors were last bound
    * to. A table that grows gets new arrays, including its entities array, so
    * this identifies both the table and that its columns haven't moved. Most
@@ -239,16 +232,12 @@ export interface Loop {
   table: Float64Array | undefined;
   /** For each sparse term, the same for its set, identified by its members array. */
   readonly sets: (Uint32Array | undefined)[];
-  /**
-   * Whether the world holds it, to retract its accessors when its entities
-   * change: a loop of `single`, whose accessors outlive it.
-   */
+  /** Whether the world holds it, to retract its accessors when its entities change. */
   handedOut: boolean;
 }
 
 /**
- * Retracts the accessors a loop of `single` handed out, and has its next
- * visit bind them again.
+ * Retracts a loop's accessors, and has its next visit bind them again.
  * @internal
  */
 export const retract = (loop: Loop): void => {
@@ -349,15 +338,6 @@ export class QueryView<D extends Terms = Terms> {
   /** Like `frames`, for a frozen world: with read-only accessors. */
   private readonly frozenFrames: Frame[] = [];
   private depth = 0;
-  /**
-   * What `single` hands out, apart from the loops of `each`, which leave
-   * theirs at a row that refuses when they return: these outlive the loop,
-   * until the world's entities change. It matches one entity, so one serves
-   * every level of iteration.
-   */
-  private singleLoop: Loop | undefined;
-  /** Like `singleLoop`, for a frozen world. */
-  private frozenSingleLoop: Loop | undefined;
 
   /**
    * For a change query, its position in the log of each component and kind of
@@ -533,7 +513,6 @@ export class QueryView<D extends Terms = Terms> {
       );
       this.notes = this.termLog.some((log) => log !== undefined);
       this.frames.length = 0;
-      this.singleLoop = undefined;
     }
     world._iterating++;
     const depth = this.depth++;
@@ -551,7 +530,7 @@ export class QueryView<D extends Terms = Terms> {
     };
   }
 
-  /** Creates the accessors for a level of iteration, the first time `each` or `single` needs them. */
+  /** Creates the accessors for a level of iteration, the first time `each` needs them. */
   private makeLoop(frozen: boolean): Loop {
     // The terms that are in the table share the row the loop is at. A
     // sparse term has its rows elsewhere, and a row of its own.
@@ -572,23 +551,11 @@ export class QueryView<D extends Terms = Terms> {
         rows[k]!
       )
     );
-    // The refusal of the row the table terms share names each of them, and
-    // that of a sparse term's row names it alone.
-    const shared = refusedRow([
-      ...new Set(
-        this.spec.terms
-          .filter((_, k) => this.termSet[k] === undefined)
-          .map((def) => def.name)
-      ),
-    ]);
     return {
       accessors,
       fields: accessors.map((accessor) => accessor.fields),
       row,
       rows,
-      refusals: this.termSet.map((set, k) =>
-        set === undefined ? shared : refusedRow([this.spec.terms[k]!.name])
-      ),
       table: undefined,
       sets: [],
       handedOut: false,
@@ -1003,15 +970,12 @@ export class QueryView<D extends Terms = Terms> {
    * reads and writes them for the current entity. A term of `maybeDefs` is
    * `undefined` instead for the entities of a table that doesn't have it.
    *
-   * One accessor per term serves every entity, and the loop moves it from
-   * one entity to the next. Read and write through it inside the callback,
-   * and keep the entity's id to reach the entity after. An accessor kept
-   * past the loop throws when it is read or written, whether the loop
-   * returned or the callback threw. Inside a loop, one kept from an earlier
-   * entity reads and writes the current one, and so can one kept from an
-   * earlier loop of the view, which hands out the same accessors again:
-   * nothing tells it from the loop's own. An assignment throws for a term
-   * the query only reads, and in a frozen world.
+   * The loop reuses the accessors from one call to the next. Read and write
+   * through them inside the callback, and don't keep them. An assignment
+   * throws for a term the query only reads, and in a frozen world. An
+   * accessor kept past a change of the world's entities (a spawn, a despawn,
+   * an add or a remove, and a restore or a rewind) throws when it is read
+   * or written.
    */
   each(fn: (...args: [...AccessorsOf<D>, entity: Entity]) => void): void {
     this._each(fn, undefined);
@@ -1023,82 +987,70 @@ export class QueryView<D extends Terms = Terms> {
     from: PointingView<D> | undefined
   ): void {
     const frame = this.enter();
-    const loop = (frame.loop ??= this.makeLoop(frame.frozen));
     try {
-      this.iterate(frame, loop, fn as Callback, from);
-    } finally {
-      // Kept past the loop, an accessor would read and write the entity the
-      // loop ended on.
-      const { refusals, rows } = loop;
-      for (let k = 0; k < rows.length; k++) {
-        rows[k]!.i = refusals[k]!;
+      const f = fn as Callback;
+      const loop = (frame.loop ??= this.makeLoop(frame.frozen));
+      if (!loop.handedOut) {
+        this.world._handOut(loop);
       }
-      this.leave();
-    }
-  }
-
-  /** Calls `f` for each entity a loop visits, with `loop`'s accessors at its row. */
-  private iterate(
-    frame: Frame,
-    loop: Loop,
-    f: Callback,
-    from: PointingView<D> | undefined
-  ): void {
-    const acc = loop.accessors;
-    // Sparse columns are replaced when a set grows, and its members'
-    // array with them: an accessor is pointed at them again only then.
-    // An accessor that notes its writes is told whose row each is, and
-    // where to note it; any other takes the columns and ignores the rest.
-    const { termLog } = this;
-    for (let k = 0; k < this.n; k++) {
-      const set = this.termSet[k];
-      if (set !== undefined && loop.sets[k] !== set.dense) {
-        acc[k]!.bind(set.columns, set.dense, termLog[k]);
-        loop.sets[k] = set.dense;
+      const acc = loop.accessors;
+      // Sparse columns are replaced when a set grows, and its members'
+      // array with them: an accessor is pointed at them again only then.
+      // An accessor that notes its writes is told whose row each is, and
+      // where to note it; any other takes the columns and ignores the rest.
+      const { termLog } = this;
+      for (let k = 0; k < this.n; k++) {
+        const set = this.termSet[k];
+        if (set !== undefined && loop.sets[k] !== set.dense) {
+          acc[k]!.bind(set.columns, set.dense, termLog[k]);
+          loop.sets[k] = set.dense;
+        }
       }
-    }
-    const { world } = this;
-    if (world._recording) {
-      this.saveSparseTerms();
-    }
-    const now = world._now;
-    if (!world._frozen) {
-      this.wroteSparseTerms(now);
-    }
-    let bound: Table | undefined;
-    this.runs(frame, from, (table, start, end) => {
-      if (table !== bound) {
-        // Unless they are pointed at it already, from the last time.
-        if (loop.table !== table.entities) {
-          for (let k = 0; k < this.n; k++) {
-            const id = this.termTableId[k]!;
-            if (id !== -1) {
-              const columns = table.columns[id];
-              if (columns === undefined) {
-                loop.fields[k] = undefined;
-              } else {
-                acc[k]!.bind(columns, table.entities, termLog[k]);
-                loop.fields[k] = acc[k]!.fields;
+      const { world } = this;
+      if (world._recording) {
+        this.saveSparseTerms();
+      }
+      const now = world._now;
+      if (!world._frozen) {
+        this.wroteSparseTerms(now);
+      }
+      let bound: Table | undefined;
+      this.runs(frame, from, (table, start, end) => {
+        if (table !== bound) {
+          // Unless they are pointed at it already, from the last time.
+          if (loop.table !== table.entities) {
+            for (let k = 0; k < this.n; k++) {
+              const id = this.termTableId[k]!;
+              if (id !== -1) {
+                const columns = table.columns[id];
+                if (columns === undefined) {
+                  loop.fields[k] = undefined;
+                } else {
+                  acc[k]!.bind(columns, table.entities, termLog[k]);
+                  loop.fields[k] = acc[k]!.fields;
+                }
               }
             }
+            loop.table = table.entities;
           }
-          loop.table = table.entities;
+          // Once per table, never per entity.
+          if (world._recording) {
+            this.saveTableTerms(table);
+          }
+          if (!world._frozen) {
+            this.wroteTableTerms(table, now);
+          }
+          bound = table;
         }
-        // Once per table, never per entity.
-        if (world._recording) {
-          this.saveTableTerms(table);
+        if (this.hasSparseTerms) {
+          this.visitSparse(f, loop, table.entities, start, end);
+        } else {
+          this.visit(f, loop, table.entities, start, end);
         }
-        if (!world._frozen) {
-          this.wroteTableTerms(table, now);
-        }
-        bound = table;
-      }
-      if (this.hasSparseTerms) {
-        this.visitSparse(f, loop, table.entities, start, end);
-      } else {
-        this.visit(f, loop, table.entities, start, end);
-      }
-    });
+      });
+    } finally {
+      this.leave();
+    }
   }
 
   /** The hot loop: rows `[start, end)` of one table, all terms row-aligned. */
@@ -1430,11 +1382,10 @@ export class QueryView<D extends Terms = Terms> {
    *
    * **Gotchas**
    *
-   * The accessors are the view's own, and unlike those of `each`, they
-   * outlive the call: they read and write the entity until the world's
-   * entities change, when the commands are applied, and no loop of the view
-   * moves them. After the change, reading or writing one throws. Ask for it
-   * again then, as a system does every tick.
+   * The accessors are the view's own, as in `each`: they read and write the
+   * entity until the world's entities change, when the commands are applied.
+   * After that, reading or writing one throws. Ask for it again then, as a
+   * system does every tick.
    */
   single(): [...AccessorsOf<D>, entity: Entity] {
     if (this.watching) {
@@ -1444,28 +1395,11 @@ export class QueryView<D extends Terms = Terms> {
     }
     let matched = 0;
     let found: [...AccessorsOf<D>, entity: Entity] | undefined;
-    const frame = this.enter();
-    // Made after `enter`, which drops it when its terms come to note writes.
-    const loop = frame.frozen
-      ? (this.frozenSingleLoop ??= this.makeLoop(true))
-      : (this.singleLoop ??= this.makeLoop(false));
-    if (!loop.handedOut) {
-      this.world._handOut(loop);
-    }
-    try {
-      this.iterate(
-        frame,
-        loop,
-        ((...args: [...AccessorsOf<D>, entity: Entity]): void => {
-          if (matched++ === 0) {
-            found = args;
-          }
-        }) as Callback,
-        undefined
-      );
-    } finally {
-      this.leave();
-    }
+    this._each((...args) => {
+      if (matched++ === 0) {
+        found = args;
+      }
+    }, undefined);
     if (matched !== 1 || found === undefined) {
       throw new Error(
         `single() found ${matched} entities of ${shown(this.spec)}, and reads exactly one. ${

@@ -65,17 +65,9 @@ const query = <const D extends Terms>(
     terms.filter((def) => more.readDefs?.includes(def) !== true)
   );
 
-/** What reading or writing a field throws through an accessor of single kept after the world's entities changed. */
+/** What reading or writing a field throws through an accessor kept after the world's entities changed. */
 const retracted = (name: string, field: string): string =>
-  `"${name}.${field}" was used through an accessor that single() handed out before the world's entities last changed. A spawn, a despawn, an add or a remove, and a restore or a rewind, can move an entity to another row, and the accessor would read and write another entity's. Read the entity again with world.get(entity, ${name.split("/").pop()}), or ask the query again. To change the world's entities while you hold an accessor, queue the change on Commands.`;
-
-/**
- * What reading or writing a field throws through an accessor kept from each
- * after its loop returned, which names the components whose accessors share
- * its row.
- */
-const returned = (...names: string[]): string =>
-  `An accessor of ${names.map((name) => `"${name}"`).join(" or ")} was used after the each() that handed it out returned. One accessor serves every entity the loop visits, and kept, it would read and write the entity the loop ended on. Keep the entity's id instead, and read it with ${names.map((name) => `world.get(entity, ${name.split("/").pop()})`).join(" or ")}, or take the one entity a query matches with single().`;
+  `"${name}.${field}" was used through an accessor that each() or single() handed out before the world's entities last changed. A spawn, a despawn, an add or a remove, and a restore or a rewind, can move an entity to another row, and the accessor would read and write another entity's. Read the entity again with world.get(entity, ${name.split("/").pop()}), or ask the query again. To change the world's entities while you hold an accessor, queue the change on Commands.`;
 
 /** The message of what a call throws, or what says it threw nothing. */
 const refusal = (call: () => unknown): string => {
@@ -1066,33 +1058,6 @@ describe("the one entity of a query", () => {
     }).toThrow(/"st\/Burning"/);
   });
 
-  it("hands out accessors that no loop of the view takes back", () => {
-    const world = new World();
-    world.spawn(Position.of({ x: 1, y: 1 }), Burning.of({ seconds: 3 }));
-    const player = world.spawn(
-      Position.of({ x: 5, y: 6 }),
-      Burning.of({ seconds: 2 }),
-      Player
-    );
-    const players = world.view(Players);
-    const [position] = players.single();
-    let inner: { x: number; y: number } | undefined;
-    players.each(() => {
-      [inner] = players.single();
-      players.each(() => {});
-    });
-    // Each loop of the view took back its own accessors when it returned,
-    // and none of those single handed out.
-    position.x = 50;
-    inner!.y = 60;
-    expect(world.get(player, Position)).toEqual({ x: 50, y: 60 });
-    world.freeze();
-    const [frozen] = players.single();
-    players.each(() => {});
-    world.thaw();
-    expect([frozen.x, frozen.y]).toEqual([50, 60]);
-  });
-
   it("names the query and how many it matched, when that is not one", () => {
     const world = new World();
     const players = world.view(Players);
@@ -1502,16 +1467,20 @@ describe("what each hands its callback", () => {
         );
         const Players = query([Health, def], [Stunned]);
         const [health, every] = world.view(Players).single();
-        const PlayersEvery = query([def], [Stunned]);
-        const thawed: Record<string, unknown> = world
-          .view(PlayersEvery)
-          .single()[0];
+        let thawed: Record<string, unknown> = {};
+        let frozen: Record<string, unknown> = {};
+        world.view(query([def])).each((one, entity) => {
+          if (entity === player) {
+            thawed = one;
+          }
+        });
         world.freeze();
-        const frozen: Record<string, unknown> = world
-          .view(PlayersEvery)
-          .single()[0];
+        world.view(query([def])).each((one, entity) => {
+          if (entity === player) {
+            frozen = one;
+          }
+        });
         world.thaw();
-        expect([thawed.i32, frozen.i32]).toEqual([-3, -3]);
 
         change(world, other);
         const state = () => [
@@ -1554,138 +1523,6 @@ describe("what each hands its callback", () => {
       }
     );
   }
-
-  for (const def of [Every, EverySparse]) {
-    it(`are refused once their loop returned, and moved on by the next (${def.storage})`, () => {
-      const world = new World();
-      const entities = [0, 1, 2].map((n) =>
-        world.spawn(Health.of({ hp: n }), def.of(valueOf(n)))
-      );
-      const wanted = entities[1]!;
-      // A change query watches the component, so that the loop's accessors
-      // of it note what they write.
-      const watcher = world.view(query([def], [], [], { changedDefs: [def] }));
-      watcher.each(() => {});
-      const view = world.view(query([Health, def]));
-      let health: { hp: number } | undefined;
-      let thawed: Record<string, unknown> = {};
-      let frozen: Record<string, unknown> = {};
-      view.each((one, every, entity) => {
-        if (entity === wanted) {
-          health = one;
-          thawed = every;
-        }
-      });
-      world.freeze();
-      view.each((_, every, entity) => {
-        if (entity === wanted) {
-          frozen = every;
-        }
-      });
-      world.thaw();
-
-      // Nothing changed the world's entities since: the loops' return alone
-      // refuses what they handed out.
-      const state = () => [
-        world.hash(),
-        entities.map((entity) => [
-          world.get(entity, Health),
-          world.get(entity, def),
-        ]),
-      ];
-      // The terms in the table share a row, and a sparse term has its own.
-      const shared =
-        def.storage === "table"
-          ? returned("st/Health", def.name)
-          : returned("st/Health");
-      const own = def.storage === "table" ? shared : returned(def.name);
-      const before = state();
-      expect(() => health!.hp).toThrow(shared);
-      expect(() => {
-        health!.hp = 7;
-      }).toThrow(shared);
-      for (const name of names) {
-        expect(() => thawed[name]).toThrow(own);
-        expect(() => {
-          thawed[name] = valueOf(7)[name];
-        }).toThrow(own);
-        expect(() => frozen[name]).toThrow(own);
-      }
-      expect(state()).toEqual(before);
-      expect(watcher.count()).toBe(0);
-
-      const seen: number[] = [];
-      view.each((one, every) => {
-        seen.push(one.hp);
-        const expected = valueOf(one.hp);
-        for (const name of names) {
-          expect(every[name], name).toEqual(expected[name]);
-        }
-      });
-      expect(seen).toEqual([0, 1, 2]);
-    });
-  }
-
-  it("are each loop's own, when a loop of the view runs in another", () => {
-    const world = new World();
-    const entities = [0, 1, 2].map((n) =>
-      world.spawn(Health.of({ hp: n }), Burning.of({ seconds: n }))
-    );
-    const view = world.view(query([Health, Burning]));
-    const seen: number[][] = [];
-    let inner: { hp: number } | undefined;
-    let outer: { hp: number } | undefined;
-    view.each((health, burning) => {
-      view.each((other) => {
-        inner = other;
-      });
-      // The inner loop has returned, and visited every entity: the outer
-      // loop's accessors are still at its own.
-      expect(() => inner!.hp).toThrow(returned("st/Health"));
-      seen.push([health.hp, burning.seconds]);
-      health.hp += 10;
-      outer = health;
-    });
-    expect(seen).toEqual([
-      [0, 0],
-      [1, 1],
-      [2, 2],
-    ]);
-    expect(entities.map((entity) => world.get(entity, Health)!.hp)).toEqual([
-      10, 11, 12,
-    ]);
-    expect(() => outer!.hp).toThrow(returned("st/Health"));
-  });
-
-  it("are refused once their loop returned by a throw, and the world goes on", () => {
-    const world = new World();
-    const entities = [0, 1, 2].map((n) => world.spawn(Health.of({ hp: n })));
-    const view = world.view(query([Health]));
-    let kept: { hp: number } | undefined;
-    expect(() => {
-      view.each((health, entity) => {
-        kept = health;
-        if (entity === entities[1]) {
-          throw new Error("the game's own");
-        }
-      });
-    }).toThrow("the game's own");
-    expect(() => kept!.hp).toThrow(returned("st/Health"));
-    expect(() => {
-      kept!.hp = 7;
-    }).toThrow(returned("st/Health"));
-    expect(entities.map((entity) => world.get(entity, Health)!.hp)).toEqual([
-      0, 1, 2,
-    ]);
-    // The loop left: the world's entities can change, and the next loop
-    // moves its accessors on.
-    world.spawn(Health.of({ hp: 3 }));
-    const seen: number[] = [];
-    view.each((health) => {
-      seen.push(health.hp);
-    });
-    expect(seen).toEqual([0, 1, 2, 3]);
-  });
 });
 
 describe("structural changes during iteration", () => {
@@ -1915,8 +1752,8 @@ describe("randomized comparison against a simple model", () => {
       const model = new Map<Entity, Map<number, Record<string, number>>>();
       const dead: Entity[] = [];
       const checks = makeChecks();
-      // An accessor kept past its loop refuses, across every change of the
-      // world's entities a step makes, and the next loop moves it on.
+      // Every step changes the world's entities, so an accessor kept across
+      // one refuses, and the loop that handed it out binds again.
       const positions = world.view(query([Position]));
       const keep = (step: number): { readonly x: number } | undefined => {
         let kept: { readonly x: number } | undefined;
@@ -1983,7 +1820,7 @@ describe("randomized comparison against a simple model", () => {
           checks.check(
             `step ${step}: a kept accessor read`,
             refusal(() => kept.x),
-            returned("st/Position")
+            retracted("st/Position", "x")
           );
         }
       }
