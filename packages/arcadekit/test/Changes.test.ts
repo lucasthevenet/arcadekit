@@ -1402,7 +1402,11 @@ const game = (
 > => App.make(Game, { hashEvery: options.hashEvery ?? 1 });
 
 /** A game with a move every tick, some of them refused. */
-const play = (app: App.App, from: number, to: number) =>
+const play = (
+  app: Effect.Success<ReturnType<typeof game>>,
+  from: number,
+  to: number
+) =>
   Effect.gen(function* () {
     for (let tick = from; tick < to; tick++) {
       // Refused on every third tick, as the game says.

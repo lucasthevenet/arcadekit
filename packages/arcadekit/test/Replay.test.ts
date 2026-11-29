@@ -1756,7 +1756,10 @@ describe("how a recorded game began", () => {
       (error) => `${error.problem}: ${error.message}`
     );
   /** Plays `ticks` ticks of a seeded game, dropping a coin on each. */
-  const drops = Effect.fnUntraced(function* (app: App.App, ticks: number) {
+  const drops = Effect.fnUntraced(function* (
+    app: Effect.Success<ReturnType<typeof game>>,
+    ticks: number
+  ) {
     for (let i = 0; i < ticks; i++) {
       yield* app.dispatchByName("rp/Drop", { value: i + 1 });
       yield* app.tick(1 / 60);

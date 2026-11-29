@@ -765,7 +765,7 @@ describe("actions", () => {
 
   it.effect("cannot be dispatched in the middle of a tick", () =>
     Effect.gen(function* () {
-      let app!: App.App;
+      let app!: App.App<never, typeof endTurn>;
       const Sneaky = System.tick("Sneaky", function* () {
         yield* Effect.orDie(app.dispatchByName("EndTurn", { player: 1 }));
       });
