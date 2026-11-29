@@ -106,7 +106,19 @@ const built = existsSync(
   path.join(REPO_ROOT, "packages/arcadekit/dist/Sound.d.ts")
 );
 
-// Read from the packages' built declarations, which CI's tests run before building.
+// Read from the packages' built declarations. A checkout that has not built
+// them skips these tests. CI builds the packages before it runs the tests, and
+// the test below fails there if it did not, so they never skip unseen.
+it.runIf(process.env.CI !== undefined)(
+  "finds the packages built where CI runs the tests",
+  () => {
+    expect(
+      built,
+      "packages/arcadekit/dist is missing: run pnpm build:packages before pnpm test, as ci.yml does"
+    ).toBe(true);
+  }
+);
+
 describe.runIf(built)("a module's page", () => {
   const readSound = () =>
     readModule(
