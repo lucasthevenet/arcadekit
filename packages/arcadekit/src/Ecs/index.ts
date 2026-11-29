@@ -35,6 +35,7 @@ export type {
   FieldDef,
   FieldKind,
   InputOf,
+  KeepersOf,
   OnTargetDespawn,
   ReadonlyColumn,
   WritableColumn,

@@ -7,8 +7,14 @@
  */
 import { growColumn, makeColumn } from "./Column.ts";
 import type { Column } from "./Column.ts";
-import { entityIndex, entityOf, idOf, isBoxed } from "./component.ts";
-import type { ComponentDef, Entity } from "./component.ts";
+import {
+  NO_ENTITY,
+  entityIndex,
+  entityOf,
+  idOf,
+  isBoxed,
+} from "./component.ts";
+import type { ComponentDef, Entity, FieldKind } from "./component.ts";
 import { refuseUnsaved } from "./format.ts";
 
 /** A component's columns, by field. @internal */
@@ -58,7 +64,20 @@ export const growColumns = (
   }
 };
 
-/** Writes one row of a component, a number that isn't given as 0. @internal */
+/**
+ * What a field holds where its value is not given, whether the whole value
+ * was left out or the one field, which JavaScript and a cast allow. A number
+ * is 0: written as it came, an undefined would be NaN in a column of floats.
+ * An entity is none, since 0 is the id of the first entity a world spawns.
+ */
+const notGiven = (kind: FieldKind): unknown =>
+  isBoxed(kind) ? undefined : kind === "entity" ? NO_ENTITY : 0;
+
+/**
+ * Writes one row of a component, a number that isn't given as 0 and an entity
+ * that isn't given as none.
+ * @internal
+ */
 export const writeRow = (
   def: ComponentDef,
   cols: Columns,
@@ -69,12 +88,8 @@ export const writeRow = (
   const from = value ?? def.initial;
   for (let f = 0; f < def.fields.length; f++) {
     const name = def.fields[f];
-    // A number that is not given is 0, whether the whole value was left
-    // out or the one field, which JavaScript and a cast allow: written as
-    // it came, an undefined would be NaN in a column of floats.
     const given = from === undefined ? undefined : from[name!];
-    cols[name!]![row] =
-      given === undefined && !isBoxed(def.kinds[f]!) ? 0 : given;
+    cols[name!]![row] = given === undefined ? notGiven(def.kinds[f]!) : given;
   }
 };
 

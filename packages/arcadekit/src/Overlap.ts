@@ -234,8 +234,8 @@ let queue: {
 let calling: (first: Entity, second: Entity) => Despawn = () => "neither";
 
 /**
- * Hands a pair that touches to the callback, unless either entity is queued
- * to despawn, and despawns what it says. Returns whether the entity of the
+ * Hands a pair that touches to the callback, unless either entity is
+ * despawning, and despawns what it says. Returns whether the entity of the
  * first query is spent.
  */
 const meet = (i: number, j: number): boolean => {
@@ -349,7 +349,8 @@ const boxesWithBoxes = (): void => {
  * shapes touch, and despawns what it says to. An entity queued to despawn,
  * by what `fn` returns, by `commands.despawn` in `fn` or before the call,
  * takes part in no later pair of the call, so a bullet hits once and an
- * enemy dies once.
+ * enemy dies once. So does an entity that a relation despawns with it, such
+ * as the turret on a truck that a bullet destroyed.
  *
  *   const commands = yield* Commands
  *   Overlap.pairs(commands, yield* Query.View(Bullets), yield* Query.View(Enemies), (bullet, enemy) => {
@@ -369,7 +370,9 @@ const boxesWithBoxes = (): void => {
  *   entity that both queries match is not paired with itself.
  * - It despawns through `commands`, which the system applies when it
  *   finishes, as it would any other despawn, and asks `commands.despawning`
- *   whether an entity is queued to despawn.
+ *   of each pair that touches whether either entity goes. That costs a
+ *   lookup: what the queued despawns take with them through a relation is
+ *   worked out once, the first time it is asked.
  * - It tests every pair, so its cost grows with the product of the two
  *   counts: about 2.5 ms for a thousand circles against a thousand. A call
  *   makes an array of each query's ids, and nothing for each pair.

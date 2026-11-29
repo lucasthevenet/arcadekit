@@ -32,8 +32,11 @@ Browser.runMain(
     hz: 60,
     ready: () =>
       Effect.gen(function* () {
-        const run = Effect.runForkWith(yield* Effect.context<Setting.Store>());
-        slider.oninput = () => run(Setting.set(Volume, Number(slider.value)));
+        const runSync = Effect.runSyncWith(
+          yield* Effect.context<Setting.Store>()
+        );
+        slider.oninput = () =>
+          runSync(Setting.set(Volume, Number(slider.value)));
       }),
   }).pipe(Effect.provide(Setting.layer(Browser.settings("mygame")))),
   { target: document.querySelector("canvas")! }
@@ -45,6 +48,7 @@ Browser.runMain(
 - A system of the frame or input stage reads a setting, and so does a plugin's layer and code outside the game. A system of the tick, an action's handler and a plugin's setup that read one don't compile: a replay, a save and the other peers of a session have none of it.
 - The key is what identifies the setting where it is kept. Prefix it with its feature, as a component's name is.
 - `Setting.set` fails with `Setting.Invalid` for a value the schema doesn't take, and with `Setting.StoreFailed` when the store can't keep it. Either way, the setting keeps the value it had.
+- The slider runs `Setting.set` with `runSync`, which `ready` makes from the program's context, as in [running a game](running-a-game.md#call-the-app-from-outside-an-effect). `Browser.settings` keeps a setting at once, so `runSync` throws what `Setting.set` fails with to the slider's handler, which the page reports. A store of your own that waits makes `runSync` throw that the Effect can't finish at once: run its `Setting.set` with `Effect.runPromiseWith`, whose promise rejects with what it fails with. `Effect.runForkWith` would lose the failure in a fiber that nobody reads.
 - A kept value the schema no longer takes, after the schema changed, or text that isn't JSON, fails the read with `Setting.Invalid`, which names the key, until it is set again. A frame that fails ends `Driver.run` with the failure, so a game that would rather start from `initial` reads it with `yield* Effect.orElseSucceed(Volume, () => Volume.initial)`.
 
 | Store | Keeps the settings |

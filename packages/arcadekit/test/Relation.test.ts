@@ -451,6 +451,191 @@ describe("a relation", () => {
   });
 });
 
+describe("a despawn queued on commands", () => {
+  it("says what it takes with it through a relation, at any depth, and not who only loses the relation", () => {
+    const world = new EcsWorld();
+    const commands = new CommandBuffer(world);
+    const root = body(world);
+    const kid = childOf(world, root);
+    const grandkid = childOf(world, kid);
+    const great = childOf(world, grandkid);
+    const card = world.spawn(Body, HeldBy.of({ target: grandkid }));
+    const hunter = world.spawn(Body, Targets.of({ target: kid }));
+    const hunted = childOf(world, hunter);
+    const debtor = world.spawn(Body, Owes.of({ target: great, amount: 1 }));
+    const bystander = body(world);
+    const everyone = [
+      root,
+      kid,
+      grandkid,
+      great,
+      card,
+      hunter,
+      hunted,
+      debtor,
+      bystander,
+    ];
+    commands.despawn(root);
+    const despawning = everyone.map((entity) => commands.despawning(entity));
+    expect(despawning).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    // Nothing has gone yet, and what goes is what it said.
+    expect(world.entityCount).toBe(everyone.length);
+    commands.apply();
+    expect(everyone.map((entity) => !world.isAlive(entity))).toEqual(
+      despawning
+    );
+    expect(everyone.map((entity) => commands.despawning(entity))).toEqual(
+      everyone.map(() => false)
+    );
+  });
+
+  it("says so of an entity queued twice, until both despawns are rolled back", () => {
+    const world = new EcsWorld();
+    const commands = new CommandBuffer(world);
+    const root = body(world);
+    const kid = childOf(world, root);
+    const grandkid = childOf(world, kid);
+    const family = [root, kid, grandkid];
+    const despawning = (): boolean[] =>
+      family.map((entity) => commands.despawning(entity));
+    commands.despawn(kid);
+    const once = commands.mark();
+    commands.despawn(root);
+    const twice = commands.mark();
+    commands.despawn(root);
+    commands.despawn(grandkid);
+    expect(despawning()).toEqual([true, true, true]);
+    commands.rollback(twice);
+    expect(despawning()).toEqual([true, true, true]);
+    commands.rollback(once);
+    expect(despawning()).toEqual([false, true, true]);
+    commands.rollback(0);
+    expect(despawning()).toEqual([false, false, false]);
+    commands.despawn(root);
+    commands.despawn(root);
+    expect(despawning()).toEqual([true, true, true]);
+    expect(commands.apply()).toBe(2);
+    expect(world.entityCount).toBe(0);
+  });
+
+  it("says so of an entity that a command queued after it gives a relation to what it takes", () => {
+    const world = new EcsWorld();
+    const commands = new CommandBuffer(world);
+    const parent = body(world);
+    const kid = childOf(world, parent);
+    const late = body(world);
+    const lateKid = childOf(world, late);
+    const aiming = body(world);
+    commands.despawn(parent);
+    commands.add(late, ChildOf.of({ target: kid }));
+    const born = commands.spawn(Body, HeldBy.of({ target: parent }));
+    commands.add(aiming, Targets.of({ target: kid }));
+    const after = [late, lateKid, born, aiming];
+    const despawning = after.map((entity) => commands.despawning(entity));
+    expect(despawning).toEqual([true, true, true, false]);
+    // What the world does when the commands are applied in order: the
+    // despawn first, and then a relation to a target that is gone.
+    commands.apply();
+    expect(after.map((entity) => !world.isAlive(entity))).toEqual(despawning);
+    expect(world.has(aiming, Targets)).toBe(false);
+
+    // Taking the commands back takes back what they said.
+    const again = body(world);
+    const other = body(world);
+    commands.despawn(again);
+    const kept = commands.mark();
+    commands.add(other, ChildOf.of({ target: again }));
+    expect(commands.despawning(other)).toBe(true);
+    commands.rollback(kept);
+    expect(commands.despawning(other)).toBe(false);
+  });
+
+  it("reads who points at whom from the world, which makes a relation queued before it only when the commands are applied", () => {
+    const world = new EcsWorld();
+    const commands = new CommandBuffer(world);
+    const [truck, tank] = [body(world), body(world)];
+    const turret = body(world);
+    const moved = childOf(world, truck);
+    const freed = childOf(world, truck);
+    commands.add(turret, ChildOf.of({ target: truck }));
+    const born = commands.spawn(Body, ChildOf.of({ target: truck }));
+    commands.add(moved, ChildOf.of({ target: tank }));
+    commands.remove(freed, ChildOf);
+    commands.despawn(truck);
+    const before = [turret, born, moved, freed];
+    expect(before.map((entity) => commands.despawning(entity))).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
+    // Applied in order, the despawn finds the relations the commands ahead
+    // of it made, and not those they took away.
+    commands.apply();
+    expect(before.map((entity) => !world.isAlive(entity))).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it("says what applying it takes, in worlds of random relations, asked before it is queued or after", () => {
+    let taken = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const dice = new EcsWorld({ seed }).random;
+      const world = new EcsWorld();
+      const entities = Array.from({ length: 40 }, () => body(world));
+      for (let i = 0; i < 50; i++) {
+        const r = dice.int(0, all.length - 1);
+        const target = dice.pick(entities);
+        world.add(
+          dice.pick(entities),
+          r === 2
+            ? Owes.of({ target, amount: 1 })
+            : all[r]!.of({ target } as never)
+        );
+      }
+      // One queued that is gone already.
+      world.despawn(dice.pick(entities));
+      const commands = new CommandBuffer(world);
+      // Asked before the despawns are queued, or only after.
+      const early = seed % 2 === 0 && commands.despawning(entities[0]!);
+      expect(early).toBe(false);
+      const queued = new Set<Entity>();
+      for (let i = 0; i < 4; i++) {
+        const entity = dice.pick(entities);
+        commands.despawn(entity);
+        queued.add(entity);
+      }
+      const alive = entities.map((entity) => world.isAlive(entity));
+      const despawning = entities.map((entity) => commands.despawning(entity));
+      commands.apply();
+      expect(despawning, `seed ${seed}`).toEqual(
+        entities.map(
+          (entity, i) =>
+            queued.has(entity) || (alive[i]! && !world.isAlive(entity))
+        )
+      );
+      taken += despawning.filter(
+        (going, i) => going && !queued.has(entities[i]!)
+      ).length;
+      expectNoDangling(world);
+    }
+    expect(taken).toBeGreaterThan(10);
+  });
+});
+
 describe("a view narrowed to who points at a target", () => {
   it("visits them with their components, in the order the view visits them", () => {
     const world = new EcsWorld();

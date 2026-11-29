@@ -1331,10 +1331,7 @@ describe("levels as data", () => {
     "/levels/2.json": '{"walls":[4,5]}',
   };
   /** A frame, what loads meanwhile, the input stage and a tick, as a driver runs them. */
-  const play = Effect.fnUntraced(function* (
-    app: Effect.Success<ReturnType<typeof makeLevels>>,
-    turns = 4
-  ) {
+  const play = Effect.fnUntraced(function* (app: App.Any<never>, turns = 4) {
     for (let turn = 0; turn < turns; turn++) {
       yield* app.frame();
       yield* Effect.promise(settle);

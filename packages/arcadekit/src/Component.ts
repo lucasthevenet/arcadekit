@@ -26,6 +26,8 @@ import type { RelationDef } from "./Ecs/relation.ts";
  * @typeParam St where its data is stored
  * @typeParam N its name, which the compiler reads
  * @typeParam R the names of the components a spawn or an add of it fills in
+ * @typeParam K the plugins that keep it and what it requires, as
+ *   `Plugin.KeptBy` marks them
  *
  * @category Models
  */
@@ -34,7 +36,8 @@ export type Component<
   St extends Storage = Storage,
   N extends string = string,
   R extends string = string,
-> = ComponentDef<S, St, N, R>;
+  K extends string = string,
+> = ComponentDef<S, St, N, R, K>;
 
 /**
  * A relation's definition, as `Component.relation` returns it: a component
@@ -57,8 +60,9 @@ export type Relation = RelationDef;
  *
  * A component added or spawned bare, with no value, is all zeros, but for
  * each `json`, `ref` or `schema` field, which holds the initial value it was
- * made with. Give `initial` to a component whose zeros are wrong, such as a
- * size: `{ initial: { x: 1, y: 1 } }`.
+ * made with, and each `entity` field, which points at no entity. Give
+ * `initial` to a component whose zeros are wrong, such as a size:
+ * `{ initial: { x: 1, y: 1 } }`.
  *
  * `requires` lists the components a spawn or an add of this one fills in
  * when the entity lacks them, each bare or with a value:
@@ -73,7 +77,8 @@ export type Relation = RelationDef;
  * - An add fills in only what the entity lacks, so adding the component
  *   again gives back a requirement that was removed. Removing a required
  *   component is allowed, and leaves this one.
- * - `Commands.spawns` names what it fills in, for the order of systems.
+ * - `Commands.spawns` names what it fills in, for the order of systems, and
+ *   requires the plugins that keep it, as `Plugin.KeptBy` says.
  * - A relation can't be required, and neither can a singleton.
  * - A save holds what was filled in, and loading one fills nothing in. A
  *   replay recorded before a component required something drifts from a

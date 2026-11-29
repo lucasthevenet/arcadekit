@@ -30,7 +30,7 @@ import { Effect, Exit, Schema } from "effect";
 import * as Action from "./Action.ts";
 import { makeColumn } from "./Ecs/Column.ts";
 import type { Column } from "./Ecs/Column.ts";
-import { idOf, isEntity } from "./Ecs/component.ts";
+import { NO_ENTITY, idOf, isEntity } from "./Ecs/component.ts";
 import type { ComponentDef, FieldKind, ValueOf } from "./Ecs/component.ts";
 import type {
   SnapshotComponent,
@@ -106,7 +106,8 @@ const fieldOf = (component: SnapshotComponent, field: string) => {
 /**
  * The values a field of each number type holds. A typed array stores anything
  * else as something it is not: a string as NaN or the number it parses to, 300
- * in a `u8` as 44, 1.5 in an `i32` as 1.
+ * in a `u8` as 44, 1.5 in an `i32` as 1. An entity field holds an id, or the
+ * one number below them that points at no entity.
  */
 const holds: Record<
   NumericKind,
@@ -118,7 +119,7 @@ const holds: Record<
   u32: { whole: true, min: 0, max: 4_294_967_295 },
   u16: { whole: true, min: 0, max: 65_535 },
   u8: { whole: true, min: 0, max: 255 },
-  entity: { whole: true, min: 0, max: Number.MAX_SAFE_INTEGER },
+  entity: { whole: true, min: NO_ENTITY, max: Number.MAX_SAFE_INTEGER },
 };
 
 const isNumeric = (kind: FieldKind): kind is NumericKind => kind in holds;
@@ -408,9 +409,9 @@ export class Contents {
    *
    * The save doesn't record the old value's TypeScript type, so the parameter
    * of `map` declares it. A `ref` field gives `map` its encoded form, an
-   * entity its id, a `Field.bool` its number, 0 or 1, and a `transient` field
-   * undefined. For a field of a number type, it throws on a value the type
-   * can't hold, as `addField` does.
+   * entity its id, or -1 where it points at no entity, a `Field.bool` its
+   * number, 0 or 1, and a `transient` field undefined. For a field of a number
+   * type, it throws on a value the type can't hold, as `addField` does.
    */
   mapField<C extends Component, F extends keyof FieldsOf<C> & string, T>(
     component: C,

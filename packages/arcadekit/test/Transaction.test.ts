@@ -1127,7 +1127,9 @@ describe("an action that is accepted", () => {
     () =>
       Effect.gen(function* () {
         const Outer = Action.define("tx/Outer");
-        let app: App.App | undefined;
+        let app:
+          | Pick<App.App<never, typeof echo>, "dispatchByName">
+          | undefined;
         const outer = Action.handler(Outer, function* () {
           (yield* Query.View(Bodies)).each((body) => {
             body.x = 7;

@@ -47,10 +47,10 @@ Other values use a field type that declares how snapshots and the hash treat the
 
 - The hash covers exactly what a snapshot saves, in its saved form, so a world loaded from a snapshot has the same hash.
 - A snapshot fails, naming the field, when it meets a value it can't encode: a non-plain value in a `json` field, one a codec or schema rejects, or a number other than 0 or 1 that a loop wrote to a `bool` field's column. Loading fails the same way when a codec rejects a value, or a `bool` field is given another number.
-- `initial` is what a `json`, `schema` or `ref` field holds in a component [added without a value](#create-and-change-entities), where a number field holds 0 and a `bool` field `false`. A `transient` field holds `undefined` there, as its type says.
+- `initial` is what a `json`, `schema` or `ref` field holds in a component [added without a value](#create-and-change-entities), where a number field holds 0, a `bool` field `false` and an `entity` field no entity. A `transient` field holds `undefined` there, as its type says.
 - A `json` field takes only a type that JSON holds. `Field.json<Date>(new Date())`, or an object with a `Map` in it, doesn't compile. Give such values a schema instead.
 - The value of a `json`, `ref`, `schema` or `transient` field is read-only all the way down. Replace it with `world.set` or by assigning the field in `each`. A change in place doesn't compile, because no change query would see it and no refused action would undo it.
-- An `entity` field takes an entity and reads as an `Entity.Ref`, an id whose entity may be gone. The world's calls take an `Entity`, so pass the field through `world.live(hero.target)` first: it returns the entity while it is alive, and `undefined` once it is despawned.
+- An `entity` field takes an entity and reads as an `Entity.Ref`, an id whose entity may be gone. The world's calls take an `Entity`, so pass the field through `world.live(hero.target)` first: it returns the entity while it is alive, and `undefined` once it is despawned. A component added without a value holds -1 there, which is no entity's id, so `world.live` returns `undefined` for it too.
 - Every hash encodes each `schema` and `ref` value, and stringifies each array or object in a `json` field. Use these fields for small or rarely changing data, and keep numbers that change every tick in numeric fields.
 
 ## Create and change entities
@@ -115,9 +115,9 @@ Inside the simulation, you name the components where you request what changes th
 
 - Spawning, adding or setting a component you didn't name doesn't compile, and the error says where to name it.
 - The names tell the compiler what a system changes, so it can [check the order of your systems](systems.md#order-systems).
-- The world a system requests has no `spawn`, `despawn`, `add` or `remove`. The set of entities changes through `Commands` alone, which applies the change when the system finishes. Until then an entity queued to despawn is alive, and `commands.despawning(entity)` says it is queued.
+- The world a system requests has no `spawn`, `despawn`, `add` or `remove`. The set of entities changes through `Commands` alone, which applies the change when the system finishes. Until then an entity queued to despawn is alive, and `commands.despawning(entity)` says it is queued, as it says of an entity that a [relation](relations.md) despawns with one that is.
 
-A component added without a value is all zeros, but for the `initial` of each `json`, `schema` and `ref` field, unless the component gives `initial` of its own. A number omitted from a value is 0, never `NaN`. `world.set` writes the fields you pass and leaves the others unchanged. Give `initial` to a component whose zeros are wrong, such as a size. It is the value the component has when added bare:
+A component added without a value is all zeros, but for the `initial` of each `json`, `schema` and `ref` field and for each `entity` field, which points at no entity, unless the component gives `initial` of its own. A number omitted from a value is 0, never `NaN`, and an entity omitted from one is none. `world.set` writes the fields you pass and leaves the others unchanged. Give `initial` to a component whose zeros are wrong, such as a size. It is the value the component has when added bare:
 
 ```ts
 import { Component, Field } from "arcadekit";

@@ -1018,18 +1018,22 @@ type NamesIn<D> = D extends Declared<infer N> ? N : never;
  * the player's keys.
  *
  * @typeParam N the names of the controls it takes
+ * @typeParam E what the app's input stage fails with, and so `rebind`
  *
  * @category Models
  */
-export interface Settings<N extends string> {
+export interface Settings<N extends string, E = never> {
   /**
-   * Changes what a control is bound to in the app, from its next sample of
-   * the devices on, as `Input.rebind` does from a system.
+   * Changes what a control is bound to in the app. Between ticks, the app
+   * first reads the devices, as its input stage does: what the player did
+   * until then counts with the bindings it was done under, and the new
+   * bindings count from the next sample. It fails with what the input stage
+   * fails with.
    */
   readonly rebind: <M extends N, B>(
     control: Control<M, unknown, B>,
     bindings: NoInfer<B>
-  ) => Effect.Effect<void>;
+  ) => Effect.Effect<void, E>;
   /**
    * Returns what a control is bound to in the app now. It is plain data,
    * which `JSON.stringify` keeps and `rebind` takes back.
@@ -1059,16 +1063,22 @@ export interface Settings<N extends string> {
  * - They are the same bindings `Input.rebind` and `Input.bindingsOf` change
  *   and read from a system: settings, outside the world, the save and the
  *   hash, each app its own.
+ * - `rebind` between ticks has the app read the devices first, as its input
+ *   stage does, and the game's input systems run then. What the player did
+ *   until then counts with the bindings it was done under: a menu that
+ *   binds K on its keydown doesn't jump when the player lets go of K before
+ *   the next sample, and a tap of Space just before the menu binds K is a
+ *   jump. It fails with what the input stage fails with.
  * - `bindingsOf` gives plain data. A store keeps it with `JSON.stringify`,
  *   and gives it back to the next run's app with `rebind`.
  * - It throws for an app that wasn't made with the plugin.
  *
  * @category Running
  */
-export const settingsOf = <P extends Plugin.Any>(
-  app: App.Any,
+export const settingsOf = <P extends Plugin.Any, E = unknown>(
+  app: App.Any<E>,
   controls: P
-): Settings<DeclaredBy<P>> => {
+): Settings<DeclaredBy<P>, E> => {
   if (!app.plugins.includes(controls.name)) {
     throw new Error(
       `Input.settingsOf was given an app without the plugin "${controls.name}": its controls are no app's. Give it the app the game made with that plugin, or the plugin the app was made with.`
@@ -1077,7 +1087,14 @@ export const settingsOf = <P extends Plugin.Any>(
   const rebound = (): Map<string, unknown> => partsOf(app).locals.get(Rebound);
   return {
     rebind: (control, bindings) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        // The next sample cannot tell a press made before this from one
+        // made after it, so the devices are read first, with the bindings
+        // there were. In a stage or a tick the app is reading them already,
+        // and the bindings change as `Input.rebind` changes them there.
+        if (app.phase === "idle") {
+          yield* app.input();
+        }
         rebound().set(control.name, bindings);
       }),
     bindingsOf: (control) => Effect.sync(() => bindingsIn(control, rebound())),

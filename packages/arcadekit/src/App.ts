@@ -218,6 +218,10 @@ export type Phase = "idle" | "tick" | "frame" | "input" | "handler";
  * a function generic in `E`, as above, takes any app and passes on what its
  * systems fail with.
  *
+ * Use it too for an app whose handlers the code doesn't name. An app with
+ * handlers is no `App.App<E>`, whose handlers are none, but it is an
+ * `App.Any<E>`, whose `dispatchByName` fails with `unknown`.
+ *
  * **Details**
  *
  * A call made where it may not be, such as `app.tick` from inside a tick,
@@ -456,13 +460,22 @@ export interface Inspection {
  * and what runs a tick and a frame. `App.make` makes one, and `Driver.run`
  * runs it in a page.
  *
+ * **Details**
+ *
+ * An app is an `App.App` of its own handlers and of no others, none
+ * included. Through `App.App<E>`, whose handlers are none,
+ * `dispatchByName` would say it fails with `Action.Unknown` and
+ * `Action.InvalidPayload` alone, and leave out what the handlers refuse an
+ * action with. Code that takes an app whose handlers it doesn't name takes
+ * an `App.Any<E>`.
+ *
  * @typeParam E what a tick can fail with
  * @typeParam HU the app's handlers, as a union, which say what actions it
  *   accepts
  *
  * @category Models
  */
-export interface App<E = never, HU = never> extends Any<E> {
+export interface App<E = never, in out HU = never> extends Any<E> {
   /**
    * Applies an action now, and succeeds with what its handler returns. A
    * refusal is a typed failure, and leaves the game unchanged. The log holds

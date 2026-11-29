@@ -239,6 +239,81 @@ describe("a lifetime", () => {
   });
 });
 
+const Ember = Component.define(
+  "tm/Ember",
+  { x: Field.f32 },
+  { requires: [Timer.lifetime(0.5)] }
+);
+const Ash = Component.tag("tm/Ash", { requires: [Timer.Lifetime] });
+const Cinder = Component.tag("tm/Cinder", { requires: [Ember] });
+const Flare = Component.tag("tm/Flare", { requires: [Ember.of({ x: 1 })] });
+const Burst = System.tick("tm/Burst", function* () {
+  (yield* Commands.spawns(Ember)).spawn(Ember.of({ x: 0 }));
+});
+const Kindled = Plugin.make("tm/Kindled", {
+  setup: Effect.gen(function* () {
+    (yield* Commands.spawns(Cinder)).spawn(Cinder);
+  }),
+});
+const Embers = Query.all(Ember);
+
+/** The plugins that what these commands spawn needs installed. */
+type Keepers<T> = Extract<Effect.Services<T>, Plugin.Installed<string>>;
+
+describe("a component that requires a lifetime", () => {
+  it.effect("despawns with it, once Timer.plugin is installed", () =>
+    Effect.gen(function* () {
+      const app = yield* App.make(
+        App.define({ plugins: [Timer.plugin, Kindled] })
+      );
+      const [cinder] = (yield* app.read(Query.View(Embers))).entities();
+      const world = yield* app.read(World);
+      expect(world.has(cinder!, Timer.Lifetime)).toBe(true);
+      const counts: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        yield* app.tick(DELTA);
+        counts.push((yield* app.read(Query.View(Embers))).count());
+      }
+      // Half a second, from the first tick: gone on the second.
+      expect(counts).toEqual([1, 0, 0]);
+    })
+  );
+
+  it("needs Timer.plugin, required bare or with a value, at any depth", () => {
+    expectTypeOf<
+      Keepers<ReturnType<typeof Commands.spawns<[typeof Ember]>>>
+    >().toEqualTypeOf<Plugin.Installed<"arcadekit/Timer">>();
+    expectTypeOf<
+      Keepers<ReturnType<typeof Commands.spawns<[typeof Ash]>>>
+    >().toEqualTypeOf<Plugin.Installed<"arcadekit/Timer">>();
+    expectTypeOf<
+      Keepers<ReturnType<typeof Commands.spawns<[typeof Cinder]>>>
+    >().toEqualTypeOf<Plugin.Installed<"arcadekit/Timer">>();
+    expectTypeOf<
+      Keepers<ReturnType<typeof Commands.spawns<[typeof Flare]>>>
+    >().toEqualTypeOf<Plugin.Installed<"arcadekit/Timer">>();
+  });
+
+  it("does not compile in a game that spawns it and leaves out Timer.plugin", () => {
+    const made = {
+      system: App.make(App.define({ systems: [Burst] })),
+      setup: App.make(App.define({ plugins: [Kindled] })),
+    };
+    expectTypeOf<Effect.Services<(typeof made)["system"]>>().toEqualTypeOf<
+      Plugin.Installed<"arcadekit/Timer">
+    >();
+    expectTypeOf<Effect.Services<(typeof made)["setup"]>>().toEqualTypeOf<
+      Plugin.Installed<"arcadekit/Timer">
+    >();
+    expectTypeOf(
+      App.make(App.define({ plugins: [Timer.plugin], systems: [Burst] }))
+    ).toExtend<Effect.Effect<unknown, never>>();
+    expectTypeOf(
+      App.make(App.define({ plugins: [Timer.plugin, Kindled] }))
+    ).toExtend<Effect.Effect<unknown, never>>();
+  });
+});
+
 describe("a system that runs every so often", () => {
   it.effect("runs on the first tick at or after each period", () =>
     Effect.gen(function* () {

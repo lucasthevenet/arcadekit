@@ -20,6 +20,7 @@ export * as Driver from "./Driver.ts";
 export type {
   Entity,
   FieldDef,
+  KeepersOf,
   OnTargetDespawn,
   RefCodec,
   RequiredOf,

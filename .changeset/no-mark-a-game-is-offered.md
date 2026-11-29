@@ -6,4 +6,4 @@ A relation's `target`, the terms of a query and a component that a plugin keeps 
 
 **Breaking**
 
-- A type that read one of these members no longer compiles. The name of the plugin that keeps a component reads as `T extends Plugin.KeptBy<infer Id>`.
+- A type that read one of these members no longer compiles. The names of the plugins that keep a component read as `KeepersOf<T>`.

@@ -670,7 +670,7 @@ describe("the frame stage", () => {
           (yield* app.read(World)).hash()
         );
         // Nor may a frame dispatch: that would change the game there and then.
-        let own: App.App | undefined;
+        let own: App.App<never, typeof kick> | undefined;
         const Hasty = System.frame("Hasty", function* () {
           if (own !== undefined) {
             yield* Effect.orDie(own.dispatchByName("fr/Kick", { by: 1 }));

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
 import { CommandBuffer, World as EcsWorld } from "../src/Ecs/index.ts";
@@ -341,6 +341,45 @@ const shooter = (
     })
   );
 
+/** A turret goes with the truck it is mounted on. */
+const MountedOn = Component.relation("ov/MountedOn", {
+  onTargetDespawn: "despawn",
+});
+
+/**
+ * A truck, with a turret mounted on it, and two bullets: the first touches
+ * the truck alone, and the second touches the truck and the turret.
+ */
+const Convoy = Plugin.make("ov/Convoy", {
+  setup: Effect.gen(function* () {
+    const commands = yield* Commands.spawns(
+      Transform2d.Position,
+      Overlap.Circle,
+      Enemy,
+      Bullet,
+      MountedOn
+    );
+    const truck = commands.spawn(
+      Transform2d.Position.of({ x: 0, y: 0 }),
+      Overlap.Circle.of({ radius: 1 }),
+      Enemy.of({ hp: 1 })
+    );
+    commands.spawn(
+      Transform2d.Position.of({ x: 0.5, y: 0 }),
+      Overlap.Circle.of({ radius: 0.5 }),
+      Enemy.of({ hp: 1 }),
+      MountedOn.of({ target: truck })
+    );
+    for (const x of [-0.9, 0.9]) {
+      commands.spawn(
+        Transform2d.Position.of({ x, y: 0 }),
+        Overlap.Circle.of({ radius: 0.25 }),
+        Bullet.of({ dx: 10 })
+      );
+    }
+  }),
+});
+
 describe("a shooter", () => {
   it.effect("spends a bullet on one enemy, and kills an enemy once", () =>
     Effect.gen(function* () {
@@ -412,6 +451,33 @@ describe("a shooter", () => {
           true,
           false,
         ]);
+      })
+  );
+
+  it.effect(
+    "spends no bullet on a turret that goes with the truck the callback despawned",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(
+          App.define({ plugins: [Convoy], systems: [Spend] })
+        );
+        const [truck, turret] = (yield* app.read(
+          Query.View(Query.all(Enemy))
+        )).entities();
+        assert(truck !== undefined && turret !== undefined);
+        const bullets = (yield* app.read(
+          Query.View(Query.all(Bullet))
+        )).entities();
+        yield* app.tick(0);
+        // The first bullet despawns the truck, which takes the turret with
+        // it, so the second bullet hits neither.
+        expect((yield* app.read(Singleton.Read(Tally))).hits).toEqual([
+          [bullets[0], truck],
+        ]);
+        const world = yield* app.read(World);
+        expect(
+          [truck, turret, ...bullets].map((entity) => world.isAlive(entity))
+        ).toEqual([false, false, false, true]);
       })
   );
 

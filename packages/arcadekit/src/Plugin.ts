@@ -29,6 +29,7 @@
 import type { Effect, Layer } from "effect";
 
 import type * as Action from "./Action.ts";
+import type { ComponentDef, Schema, Storage } from "./Ecs/component.ts";
 import type { BuiltIn, Sim } from "./Services.ts";
 import type * as System from "./System.ts";
 
@@ -122,28 +123,30 @@ export interface Installed<out Id extends string> {
   readonly "~arcadekit/Plugin.Installed": Id;
 }
 
-declare const Keeper: unique symbol;
-
 /**
- * The mark of a component that only the plugin named `Id` acts on, as
- * `Timer.Lifetime` is one that only `Timer.plugin` counts down. Naming the
- * component in `Commands.spawns` requires `Plugin.Installed<Id>`, so a game
- * that spawns or adds it and leaves the plugin out doesn't compile.
+ * The component `D`, marked as one that only the plugin named `Id` acts on,
+ * as `Timer.Lifetime` is one that only `Timer.plugin` counts down. Naming
+ * the component in `Commands.spawns` requires `Plugin.Installed<Id>`, so a
+ * game that spawns or adds it and leaves the plugin out doesn't compile.
  *
  *   const Def = Component.define("physics/Velocity", { x: Field.f32 })
- *   export const Velocity: typeof Def & Plugin.KeptBy<"physics/Physics"> = Def
+ *   export const Velocity: Plugin.KeptBy<typeof Def, "physics/Physics"> = Def
  *
- * **Gotchas**
- *
- * - A component that `requires` a marked one is not marked itself: a game
- *   that spawns it alone compiles without the plugin.
+ * A value of it, `Velocity.of({ x: 1 })`, is marked too, and so is a
+ * component that `requires` it, bare or with a value, at any depth.
  *
  * @category Type-level
  */
-export interface KeptBy<out Id extends string> {
-  /** Holds no value. It carries the plugin's name. */
-  readonly [Keeper]?: readonly [Id];
-}
+export type KeptBy<D extends ComponentDef, Id extends string> =
+  D extends ComponentDef<
+    infer S extends Schema,
+    infer St extends Storage,
+    infer N extends string,
+    infer R extends string,
+    infer K extends string
+  >
+    ? ComponentDef<S, St, N, R, (string extends K ? never : K) | Id>
+    : never;
 
 // Distributive, so they work on a union of plugins and give `never` for none.
 /**

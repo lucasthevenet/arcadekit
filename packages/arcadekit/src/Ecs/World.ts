@@ -686,20 +686,46 @@ export class World {
   }
 
   /**
+   * @internal Adds to `into` the entities that `despawn(entity)` would take
+   * with it now through a relation, at any depth, found as `despawn` finds
+   * them, and changes nothing. An entity that `into` holds already is passed
+   * over, with what it would take, so that a set this fills is walked once.
+   */
+  _taken(entity: Entity, into: Set<Entity>): void {
+    if (this.relationList.length === 0 || !this.isAlive(entity)) {
+      return;
+    }
+    const pending: Entity[] = [];
+    this.orphan(entityIndex(entity), pending, false);
+    while (pending.length > 0) {
+      const next = pending.pop()!;
+      if (!into.has(next)) {
+        into.add(next);
+        this.orphan(entityIndex(next), pending, false);
+      }
+    }
+  }
+
+  /**
    * Handles the removal of the entity at `index`: entities that pointed at it
    * lose the relation, or are added to `pending` to be despawned, lowest index
-   * on top.
+   * on top. With `lose` false, none loses the relation: it only finds those to
+   * be despawned.
    */
-  private orphan(index: number, pending: Entity[]): void {
+  private orphan(index: number, pending: Entity[], lose = true): void {
     let doomed: Entity[] | undefined;
     for (const relation of this.relationList) {
       if (!relation.pointedAt(index)) {
         continue;
       }
+      const despawns = relation.def.relation === "despawn";
+      if (!despawns && !lose) {
+        continue;
+      }
       // Each is unlinked as it loses the relation, or is despawned.
       for (const source of relation.sources(index)) {
         const holder = makeEntity(source, this.gens[source]!);
-        if (relation.def.relation === "despawn") {
+        if (despawns) {
           (doomed ??= []).push(holder);
         } else {
           this.removeOne(holder, relation.def);

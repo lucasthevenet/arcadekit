@@ -97,7 +97,7 @@ import { Component, Field, Plugin, Query, System, Time } from "arcadekit";
 
 export const Position = Component.define("physics/Position", { x: Field.f32 });
 const VelocityDef = Component.define("physics/Velocity", { x: Field.f32 });
-export const Velocity: typeof VelocityDef & Plugin.KeptBy<"physics/Physics"> =
+export const Velocity: Plugin.KeptBy<typeof VelocityDef, "physics/Physics"> =
   VelocityDef;
 
 const Moving = Query.all(Position, Velocity).pipe(Query.writes(Position));
@@ -138,9 +138,9 @@ Type 'Installed<"physics/Physics">' is not assignable to type 'never'.
 ```
 
 - A system, a handler or a setup that names the component in `Commands.spawns` requires the plugin, whether it spawns the component or adds it. The game lists the plugin itself, or through one of its plugins.
+- A component that `requires` a marked one is marked too, whether it requires it bare or with a value, at any depth.
 - Reading the component in a query doesn't require the plugin.
 - Give `Plugin.KeptBy` the name the plugin was made with. A plugin whose name the compiler knows only as `string` provides no `Plugin.Installed`, so a game with it still doesn't compile.
-- A component that `requires` a marked one is not marked itself, so a game that spawns it alone compiles without the plugin.
 - The mark is part of the component's type and nothing else, so the export names it in its type, as above. The game runs as it would without it.
 
 ## Configure a plugin with a resource

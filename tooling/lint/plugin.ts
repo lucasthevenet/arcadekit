@@ -1,7 +1,9 @@
 // The Oxlint plugin `arcadekit`: the rules of what a file of a published package may import,
 // contain or export. oxlint.config.ts turns them on for packages/*/src, no-outside-state and
 // no-empty-payload for the benchmarks and examples/ too, entry-imports for examples/, and
-// no-run-in-tests, no-dropped-exit and no-empty-payload for the tests of both.
+// no-run-in-tests, no-dropped-exit and no-empty-payload for the tests of both. no-dropped-fiber
+// is on for examples/ alone, and website/scripts/check-snippets.mjs turns it on for the code
+// of the site's pages.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import {
   basename,
@@ -349,6 +351,123 @@ const noDroppedExit: Rule = {
   }),
 };
 
+type Expression = NodeOf<"ExpressionStatement">["expression"];
+
+/** Whether an expression is a function that forks: `Effect.runFork`, or what `Effect.runForkWith(context)` makes. */
+const forks = (node: Expression): boolean =>
+  (node.type === "MemberExpression" && dottedName(node) === "Effect.runFork") ||
+  (node.type === "CallExpression" &&
+    dottedName(node.callee) === "Effect.runForkWith");
+
+/** Whether a call runs an Effect through `pipe`, with the function last: `effect.pipe(Effect.runFork)`. */
+const pipes = (node: NodeOf<"CallExpression">): boolean =>
+  (node.callee.type === "Identifier" && node.callee.name === "pipe") ||
+  (node.callee.type === "MemberExpression" &&
+    !node.callee.computed &&
+    node.callee.property.type === "Identifier" &&
+    node.callee.property.name === "pipe");
+
+/**
+ * Whether what an expression gives is dropped: it is a statement of its own, under `void` or
+ * not, or the body of an arrow function that is a callback, assigned to a property or passed to a
+ * call, whose caller drops what it returns, as a page drops what an `onclick` returns.
+ */
+const dropped = (node: Expression): boolean => {
+  const { parent } = node;
+  switch (parent.type) {
+    case "ExpressionStatement":
+      return true;
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      return dropped(parent);
+    case "UnaryExpression":
+      return parent.operator === "void" && dropped(parent);
+    case "ConditionalExpression":
+      return parent.test !== node && dropped(parent);
+    case "LogicalExpression":
+      return parent.right === node && dropped(parent);
+    case "SequenceExpression":
+      return parent.expressions.at(-1) !== node || dropped(parent);
+    case "ArrowFunctionExpression": {
+      const callback = parent.parent;
+      return (
+        parent.expression &&
+        ((callback.type === "AssignmentExpression" &&
+          callback.right === parent) ||
+          ((callback.type === "CallExpression" ||
+            callback.type === "NewExpression") &&
+            callback.arguments.includes(parent)))
+      );
+    }
+    default:
+      return false;
+  }
+};
+
+/**
+ * A fiber that `Effect.runFork` or `Effect.runForkWith` starts holds what its effect fails with,
+ * and no one hears of it unless its exit is read: Effect reports nothing of a fiber no one reads.
+ * This refuses the call whose fiber is dropped, by a statement of its own or by a callback, as
+ * `button.onclick = () => run(Save.write("slot", save))` drops it. It follows a variable that
+ * holds the function that forks, `const run = Effect.runForkWith(context)`, but not a function
+ * that returns one, nor one passed as an argument. It takes every call that is given a callback
+ * for one that drops what the callback returns, as `addEventListener` does. The packages' own
+ * runner reads the fiber of the callback it is given, and the packages drop only the fibers of
+ * effects that cannot fail, such as `Effect.logWarning`'s, so oxlint.config.ts turns it on for
+ * the examples alone, and website/scripts/check-snippets.mjs for the code of the site's pages.
+ */
+const noDroppedFiber: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "No statement or callback drops the fiber that Effect.runFork or Effect.runForkWith returns, which holds what the effect fails with.",
+    },
+  },
+  create: (context) => {
+    const check = (call: NodeOf<"CallExpression">): void => {
+      if (dropped(call)) {
+        context.report({
+          node: call,
+          message:
+            "This drops the fiber that Effect.runFork or Effect.runForkWith returns, so what the effect fails with is lost: no one reads the fiber's exit, and Effect reports nothing of it. Where the effect finishes at once, as a page's own store does, run it with Effect.runSyncWith(context), which throws what it fails with to the caller, and a page reports what a callback throws. Where it may wait, run it with Effect.runPromiseWith(context), whose promise rejects with what it fails with, and a page reports a rejection no one handles. Or keep the fiber, and read its exit.",
+        });
+      }
+    };
+    return {
+      CallExpression: (node) => {
+        const last = node.arguments.at(-1);
+        if (
+          (node.callee.type !== "Super" && forks(node.callee)) ||
+          (pipes(node) &&
+            last !== undefined &&
+            last.type !== "SpreadElement" &&
+            forks(last))
+        ) {
+          check(node);
+        }
+      },
+      VariableDeclarator: (node) => {
+        if (node.init === null || !forks(node.init)) {
+          return;
+        }
+        for (const variable of context.sourceCode.getDeclaredVariables(node)) {
+          for (const { identifier } of variable.references) {
+            const { parent } = identifier;
+            if (
+              parent.type === "CallExpression" &&
+              (parent.callee === identifier ||
+                (pipes(parent) && parent.arguments.at(-1) === identifier))
+            ) {
+              check(parent);
+            }
+          }
+        }
+      },
+    };
+  },
+};
+
 /** A node as far as finding what encloses it needs. */
 interface Enclosing {
   readonly type: string;
@@ -390,6 +509,8 @@ const topLevelClasses: Rule = {
 type Context = Parameters<NonNullable<Rule["create"]>>[0];
 type Scope = Context["sourceCode"]["scopeManager"]["scopes"][number];
 type Reference = Scope["through"][number];
+type Variable = NonNullable<Reference["resolved"]>;
+type Definition = Variable["defs"][number];
 type TickCode = NodeOf<"CallExpression">["arguments"][number];
 
 /** The calls whose last argument is code of the tick: `System.tick("Move", function* () { ... })`. */
@@ -416,6 +537,37 @@ const changesItsObject = new Set([
   "delete",
   "clear",
 ]);
+
+/** The functions that change the object they are given first: `Object.assign(state, next)`. */
+const changesWhatItIsGiven = new Set([
+  "Object.assign",
+  "Object.defineProperties",
+  "Object.defineProperty",
+  "Object.setPrototypeOf",
+  "Reflect.defineProperty",
+  "Reflect.deleteProperty",
+  "Reflect.set",
+  "Reflect.setPrototypeOf",
+]);
+
+/** What gives an expression a type, and nothing else: `state!`, `state as Kept`. */
+type Typed =
+  | NodeOf<"TSAsExpression">
+  | NodeOf<"TSNonNullExpression">
+  | NodeOf<"TSSatisfiesExpression">
+  | NodeOf<"TSTypeAssertion">
+  | NodeOf<"ParenthesizedExpression">;
+
+const typings = new Set([
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+  "ParenthesizedExpression",
+]);
+
+const isTyped = (node: { readonly type: string }): node is Typed =>
+  typings.has(node.type);
 
 /**
  * The code of the tick a call is given: its last argument, or the `setup` of `Plugin.make`'s
@@ -452,14 +604,119 @@ const tickCodeOf = (node: NodeOf<"CallExpression">): TickCode | undefined => {
   return undefined;
 };
 
-const within = (
-  node: { readonly start: number; readonly end: number },
-  body: TickCode
-): boolean => node.start >= body.start && node.end <= body.end;
+interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+const within = (node: Span, body: Span): boolean =>
+  node.start >= body.start && node.end <= body.end;
+
+type Chain = Reference["identifier"] | NodeOf<"MemberExpression"> | Typed;
+
+/** What code changes through a name it did not declare. */
+interface Change {
+  /** The object it changes: `state` of `state.count += 1`, `state.list` of `state.list.push(1)`. */
+  readonly object: Chain | NodeOf<"MemberExpression">["object"];
+  /** Whether only a method's name says so, as `push` and `set` do of an array or a map. */
+  readonly byName: boolean;
+}
+
+/** An expression beneath what only gives it a type: `state` of `state!` and of `state as Kept`. */
+const untyped = (node: Change["object"]): Change["object"] =>
+  isTyped(node) ? untyped(node.expression) : node;
+
+/**
+ * Whether a call changes the object it is given first, as `Object.assign(state, next)` does,
+ * where `Object` is the global, which the module doesn't declare.
+ */
+const changesWhatItGives = (
+  reference: Reference,
+  call: NodeOf<"CallExpression">,
+  given: Chain
+): boolean => {
+  const { callee } = call;
+  if (
+    call.arguments[0] !== given ||
+    callee.type !== "MemberExpression" ||
+    callee.computed ||
+    callee.object.type !== "Identifier" ||
+    callee.property.type !== "Identifier" ||
+    !changesWhatItIsGiven.has(`${callee.object.name}.${callee.property.name}`)
+  ) {
+    return false;
+  }
+  const global = callee.object;
+  return reference.from.references.some(
+    (one) =>
+      one.identifier === global &&
+      (one.resolved === null || one.resolved.defs.length === 0)
+  );
+};
+
+/**
+ * What code changes through a name it did not declare, if it changes anything: `state` of
+ * `state.count += 1`, `delete state.key`, `[state.a] = list`, `for (state.key of keys)` and
+ * `Object.assign(state, next)`, and `state.list` of `state.list.push(1)`. Setting the name
+ * itself is a write of its reference.
+ */
+const changeOf = (reference: Reference): Change | undefined => {
+  let top: Chain = reference.identifier;
+  for (;;) {
+    const parent: Scope["block"] = top.parent;
+    if (
+      (parent.type === "MemberExpression" && parent.object === top) ||
+      (isTyped(parent) && parent.expression === top)
+    ) {
+      top = parent;
+    } else {
+      break;
+    }
+  }
+  const { parent } = top;
+  if (
+    parent.type === "CallExpression" &&
+    changesWhatItGives(reference, parent, top)
+  ) {
+    return { object: top, byName: false };
+  }
+  if (top.type !== "MemberExpression") {
+    return undefined;
+  }
+  const certain = { object: top.object, byName: false };
+  switch (parent.type) {
+    case "AssignmentExpression":
+    case "AssignmentPattern":
+      return parent.left === top ? certain : undefined;
+    case "UpdateExpression":
+    case "ArrayPattern":
+      return certain;
+    case "RestElement":
+      return parent.argument === top ? certain : undefined;
+    case "Property":
+      return parent.value === top && parent.parent.type === "ObjectPattern"
+        ? certain
+        : undefined;
+    case "ForInStatement":
+    case "ForOfStatement":
+      return parent.left === top ? certain : undefined;
+    case "UnaryExpression":
+      return parent.operator === "delete" ? certain : undefined;
+    case "CallExpression":
+      return parent.callee === top &&
+        !top.computed &&
+        top.property.type === "Identifier" &&
+        changesItsObject.has(top.property.name)
+        ? { object: top.object, byName: true }
+        : undefined;
+    default:
+      return undefined;
+  }
+};
 
 /**
  * Whether the code of the tick changes what a name it did not declare names: `n++`,
- * `list.push(x)`, `delete cache.key`.
+ * `list.push(x)`, `delete cache.key`, `Object.assign(state, next)`.
  */
 const changes = (reference: Reference): boolean => {
   if (reference.resolved?.defs.some((def) => def.type === "ImportBinding")) {
@@ -468,30 +725,7 @@ const changes = (reference: Reference): boolean => {
   if (reference.isWrite()) {
     return !reference.init;
   }
-  let top: Reference["identifier"] | NodeOf<"MemberExpression"> =
-    reference.identifier;
-  while (top.parent.type === "MemberExpression" && top.parent.object === top) {
-    top = top.parent;
-  }
-  const { parent } = top;
-  switch (parent.type) {
-    case "AssignmentExpression":
-      return parent.left === top;
-    case "UpdateExpression":
-      return true;
-    case "UnaryExpression":
-      return parent.operator === "delete";
-    case "CallExpression":
-      return (
-        parent.callee === top &&
-        top.type === "MemberExpression" &&
-        !top.computed &&
-        top.property.type === "Identifier" &&
-        changesItsObject.has(top.property.name)
-      );
-    default:
-      return false;
-  }
+  return changeOf(reference) !== undefined;
 };
 
 /** The calls whose last argument is the code of a system between ticks: `System.frame("Draw", function* () { ... })`. */
@@ -514,8 +748,8 @@ const betweenCodeOf = (
   return node.arguments.at(-1);
 };
 
-/** The references of a body to names it did not declare. */
-const throughOf = (context: Context, body: TickCode): Reference[] =>
+/** The references of code to names it did not declare. */
+const throughOf = (context: Context, body: Span): Reference[] =>
   context.sourceCode.scopeManager.scopes.flatMap((scope) =>
     scope.upper === null ||
     !within(scope.block, body) ||
@@ -524,91 +758,431 @@ const throughOf = (context: Context, body: TickCode): Reference[] =>
       : scope.through
   );
 
-/** What a module makes its own state with, called with `new`. */
-const stateConstructors = new Set(["Object", "Array", "Map", "Set"]);
+/** A function, as code given by name or called by name is declared: one type for a declaration and an expression. */
+type Code = NodeOf<"FunctionDeclaration"> | NodeOf<"ArrowFunctionExpression">;
+
+/** The function a variable names, if it is declared as one: `function* draw() {}`, `const draw = () => {}`. */
+const functionOf = (variable: Reference["resolved"]): Code | undefined => {
+  for (const { name, node, parent } of variable?.defs ?? []) {
+    if (node.type === "FunctionDeclaration" && node.body !== null) {
+      return node;
+    }
+    if (
+      node.type === "VariableDeclarator" &&
+      node.id === name &&
+      parent?.type === "VariableDeclaration" &&
+      parent.kind === "const"
+    ) {
+      let made = node.init;
+      while (made !== null && isTyped(made)) {
+        made = made.expression;
+      }
+      if (
+        made?.type === "FunctionExpression" ||
+        made?.type === "ArrowFunctionExpression"
+      ) {
+        return made;
+      }
+    }
+  }
+  return undefined;
+};
+
+/** The function of its module that code calls by a name it did not declare: `bump` of `bump()`. */
+const calledBy = (reference: Reference): Code | undefined => {
+  const { identifier } = reference;
+  return identifier.parent.type === "CallExpression" &&
+    identifier.parent.callee === identifier
+    ? functionOf(reference.resolved)
+    : undefined;
+};
+
+/** What a module makes its own collections with, called with `new`. */
+const collections = new Set(["Array", "Map", "Set"]);
 
 /**
- * Whether a variable is declared at the top of its module and made there as an object, an
- * array, a `Map` or a `Set`: `const state = { count: 0 }`, `let seen = new Set<number>()`.
+ * How a module made what it keeps at its top: `"collection"`, an array, a `Map` or a `Set`,
+ * `let seen = new Set<number>()`, whose methods say by their names that they change it;
+ * `"object"`, `const state = { count: 0 }`, which has no method of those names, so that a name
+ * says so of a member alone, as of `state.list` in `state.list.push(1)`; or `"made"`, anything
+ * else, `const tracker = new Tracker()`, a function's result, a function or a class, whose
+ * methods' names say nothing.
  */
-const madeByTheModule = (variable: Reference["resolved"]): boolean =>
-  variable?.scope.type === "module" &&
-  variable.defs.some((def) => {
-    if (def.node.type !== "VariableDeclarator" || def.node.id !== def.name) {
-      return false;
+type Made = "collection" | "object" | "made";
+
+/** How a module made what it keeps at its top with a value: a declaration's initializer. */
+const madeAs = (value: unknown): Made => {
+  let made = value;
+  while (isNode(made) && typings.has(made.type)) {
+    made = field(made, "expression");
+  }
+  if (!isNode(made)) {
+    return "made";
+  }
+  if (made.type === "ObjectExpression") {
+    return "object";
+  }
+  if (made.type === "ArrayExpression") {
+    return "collection";
+  }
+  if (made.type !== "NewExpression" || made.callee.type !== "Identifier") {
+    return "made";
+  }
+  const { name } = made.callee;
+  return name === "Object"
+    ? "object"
+    : collections.has(name)
+      ? "collection"
+      : "made";
+};
+
+/**
+ * Whether a change changes what a module made at its top, `kept`: any that syntax is sure of,
+ * and one that a method's name says of a collection, or of a member of an object.
+ */
+const changesWhatIsMade = (
+  made: Made,
+  change: Change,
+  kept: Change["object"]
+): boolean =>
+  !change.byName ||
+  made === "collection" ||
+  (made === "object" && untyped(change.object) !== kept);
+
+/** How its module made what a variable declared at its top names; nothing, for one declared with `declare`. */
+const madeAtTop = (variable: Variable): Made | undefined => {
+  if (variable.scope.type !== "module") {
+    return undefined;
+  }
+  for (const { name, node, parent } of variable.defs) {
+    if (node.type === "VariableDeclarator") {
+      if (parent?.type === "VariableDeclaration" && parent.declare) {
+        return undefined;
+      }
+      return node.id === name ? madeAs(node.init) : "made";
     }
-    let made = def.node.init;
-    while (
-      made?.type === "TSAsExpression" ||
-      made?.type === "TSSatisfiesExpression"
+    if (
+      (node.type === "FunctionDeclaration" ||
+        node.type === "ClassDeclaration") &&
+      !node.declare
     ) {
-      made = made.expression;
+      return "made";
     }
-    return (
-      made?.type === "ObjectExpression" ||
-      made?.type === "ArrayExpression" ||
-      (made?.type === "NewExpression" &&
-        made.callee.type === "Identifier" &&
-        stateConstructors.has(made.callee.name))
-    );
-  });
+  }
+  return undefined;
+};
+
+/** The programs of the modules of a game that its code imports, as each was last read. */
+const programs = new Map<
+  string,
+  { readonly stamp: number; readonly program: Program }
+>();
+
+const programOf = (file: string): Program => {
+  const stamp = statSync(file).mtimeMs;
+  const known = programs.get(file);
+  if (known?.stamp === stamp) {
+    return known.program;
+  }
+  const { program } = parseSync(file, readFileSync(file, "utf8"));
+  programs.set(file, { stamp, program });
+  return program;
+};
+
+/** How the module a relative specifier leads to from a file made what it exports under a name. */
+const madeBy = (
+  from: string,
+  specifier: string,
+  name: string,
+  seen: Set<string>
+): Made | undefined => {
+  if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+    return undefined;
+  }
+  const file = resolveFile(join(dirname(from), specifier));
+  return file === undefined ? undefined : exportedBy(file, name, seen);
+};
+
+/** How a module made what it declares at its top under a name, or what it imports under it. */
+const declaredIn = (
+  file: string,
+  program: Program,
+  name: string,
+  seen: Set<string>
+): Made | undefined => {
+  for (const statement of program.body) {
+    const declaration =
+      statement.type === "ExportNamedDeclaration"
+        ? statement.declaration
+        : statement;
+    if (declaration?.type === "VariableDeclaration") {
+      const declarator = declaration.declarations.find(
+        ({ id }) => id.type === "Identifier" && id.name === name
+      );
+      if (declarator !== undefined) {
+        return declaration.declare ? undefined : madeAs(declarator.init);
+      }
+    } else if (
+      declaration?.type === "FunctionDeclaration" ||
+      declaration?.type === "ClassDeclaration"
+    ) {
+      if (declaration.id?.name === name) {
+        return declaration.declare ? undefined : "made";
+      }
+    } else if (
+      declaration?.type === "ImportDeclaration" &&
+      declaration.importKind !== "type"
+    ) {
+      const specifier = declaration.specifiers.find(
+        ({ local }) => local.name === name
+      );
+      if (specifier !== undefined) {
+        return specifier.type === "ImportNamespaceSpecifier" ||
+          (specifier.type === "ImportSpecifier" &&
+            specifier.importKind === "type")
+          ? undefined
+          : madeBy(
+              file,
+              declaration.source.value,
+              specifier.type === "ImportDefaultSpecifier"
+                ? "default"
+                : nameOfSpecifier(specifier.imported),
+              seen
+            );
+      }
+    }
+  }
+  return undefined;
+};
+
+/** How a module made what it exports under a name, following what it exports from another. */
+const exportedBy = (
+  file: string,
+  name: string,
+  seen: Set<string>
+): Made | undefined => {
+  const key = `${name} of ${file}`;
+  if (seen.has(key)) {
+    return undefined;
+  }
+  seen.add(key);
+  const program = programOf(file);
+  for (const statement of program.body) {
+    if (
+      statement.type === "ExportNamedDeclaration" &&
+      statement.exportKind !== "type"
+    ) {
+      if (declaredBy(statement).some((id) => id.name === name)) {
+        return declaredIn(file, program, name, seen);
+      }
+      const specifier = statement.specifiers.find(
+        (one) =>
+          one.exportKind !== "type" && nameOfSpecifier(one.exported) === name
+      );
+      if (specifier !== undefined) {
+        const local = nameOfSpecifier(specifier.local);
+        return statement.source === null
+          ? declaredIn(file, program, local, seen)
+          : madeBy(file, statement.source.value, local, seen);
+      }
+    } else if (
+      statement.type === "ExportDefaultDeclaration" &&
+      name === "default"
+    ) {
+      const { declaration } = statement;
+      return declaration.type === "Identifier"
+        ? declaredIn(file, program, declaration.name, seen)
+        : declaration.type === "TSInterfaceDeclaration"
+          ? undefined
+          : madeAs(declaration);
+    }
+  }
+  // `export * from` gives every name of the other module but its default.
+  for (const statement of program.body) {
+    if (
+      name !== "default" &&
+      statement.type === "ExportAllDeclaration" &&
+      statement.exported === null &&
+      statement.exportKind !== "type"
+    ) {
+      const made = madeBy(file, statement.source.value, name, seen);
+      if (made !== undefined) {
+        return made;
+      }
+    }
+  }
+  return undefined;
+};
+
+/** The member of a namespace imported whole that code changes: `Hud.hud` of `Hud.hud.shown += 1`, none of `Hud.set(1)`. */
+const memberOf = (
+  reference: Reference,
+  change: Change
+):
+  | { readonly node: NodeOf<"MemberExpression">; readonly name: string }
+  | undefined => {
+  const { identifier } = reference;
+  const { parent } = identifier;
+  return parent.type === "MemberExpression" &&
+    parent.object === identifier &&
+    !parent.computed &&
+    parent.property.type === "Identifier" &&
+    untyped(change.object) !== identifier
+    ? { node: parent, name: parent.property.name }
+    : undefined;
+};
+
+/**
+ * How a module of the game made what an import names: what the module a relative import leads
+ * to exports under the name imported, or, for a namespace imported whole, under the member
+ * changed. A package's are left alone, since `HashMap.set(map, key, value)` changes nothing.
+ */
+const madeByImport = (
+  filename: string,
+  { node, parent }: Definition,
+  member: string | undefined
+): Made | undefined => {
+  if (parent?.type !== "ImportDeclaration" || parent.importKind === "type") {
+    return undefined;
+  }
+  const name =
+    node.type === "ImportSpecifier"
+      ? node.importKind === "type"
+        ? undefined
+        : node.imported.type === "Identifier"
+          ? node.imported.name
+          : node.imported.value
+      : node.type === "ImportDefaultSpecifier"
+        ? "default"
+        : member;
+  return name === undefined
+    ? undefined
+    : madeBy(filename, parent.source.value, name, new Set());
+};
 
 /**
  * Code of the tick keeps what it changes in the world, and a frame or an input system keeps
- * what it sets between frames in a `System.local`. It can't see what code is given by name
- * rather than written in the call, nor a function declared elsewhere that the code calls. It
- * leaves imports alone, since `HashMap.set(map, key, value)` changes nothing, and so misses a
- * `Map` a module exports. A frame system draws by changing objects outside it, a canvas or a
- * camera, so of its code only two changes are refused: setting a variable declared outside it,
- * and changing an object, an array, a `Map` or a `Set` its module makes at the top, as
- * `state.count += 1` and `seen.add(id)` do. Syntax can't tell whether any other object is
- * state or what the system draws on, so one that a function or a class makes, or that is
- * handed to the system, is let through. The repository's tests record what systems did in
- * arrays outside them, so oxlint.config.ts leaves test/ out.
+ * what it sets between frames in a `System.local`. A change is an assignment, an update or a
+ * `delete` of a member, a member that a destructuring or a `for` loop assigns, the object that
+ * `Object.assign` and its like are given first, and a call of a method named as those of an
+ * array, a map or a set that change it are. Of the code of the tick, it reads what is written
+ * in the call, and leaves imports alone, since `HashMap.set(map, key, value)` changes nothing.
+ *
+ * A frame system draws by changing objects outside it, a canvas or a camera that it gets from a
+ * service, so of its code two changes are refused: setting a variable declared outside it, and
+ * changing an object made once at the top of a module of the game, its own or one it imports
+ * by a relative path, followed through the modules that export the object again. A method's
+ * name says that it changes an array, a `Map` or a `Set`, or a member of an object, but not
+ * what a function or a class makes: a vector's `set` changes it, and a persistent list's
+ * `push` makes another, so of that only a change syntax is sure of is refused. It reads code
+ * given by name as it reads code written in the call, and the functions of its module that the
+ * code calls by name, and those they call. Syntax can't tell whether a function that makes a
+ * system runs once for the game or once for each app, so an object handed to such a function,
+ * or made in it, is let through, as is a function of another module that the code calls. The
+ * repository's tests record what systems did in arrays outside them, so oxlint.config.ts
+ * leaves test/ out.
  */
 const noOutsideState: Rule = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "The code of the tick (a system of the tick, a state's hook, an action's handler, a plugin's setup) changes nothing declared outside it, and a frame or an input system sets no variable declared outside it and changes no object, array, Map or Set its module makes at the top.",
+        "The code of the tick (a system of the tick, a state's hook, an action's handler, a plugin's setup) changes nothing declared outside it, and a frame or an input system, or a function of its module it calls, sets no variable declared outside it and changes no object made at the top of its module or of a module of the game it imports.",
     },
   },
-  create: (context) => ({
-    CallExpression: (node) => {
-      const tick = tickCodeOf(node);
-      if (tick !== undefined) {
-        for (const reference of throughOf(context, tick)) {
-          if (changes(reference)) {
+  create: (context) => {
+    /** What is refused, once however many systems reach it. */
+    const refused = new Set<Reference["identifier"]>();
+    /** Refuses what the code of a frame or an input system, or a function it calls, `via`, sets or changes. */
+    const check = (
+      code: Span,
+      via: string | undefined,
+      seen: Set<Span>
+    ): void => {
+      for (const reference of throughOf(context, code)) {
+        const called = calledBy(reference);
+        if (called !== undefined && !seen.has(called)) {
+          seen.add(called);
+          check(called, reference.identifier.name, seen);
+        }
+        const { identifier } = reference;
+        const imported = reference.resolved?.defs.find(
+          (def) => def.type === "ImportBinding"
+        );
+        if (reference.isWrite()) {
+          if (
+            !reference.init &&
+            imported === undefined &&
+            !refused.has(identifier)
+          ) {
+            refused.add(identifier);
             context.report({
-              node: reference.identifier,
-              message: `This changes ${reference.identifier.name}, which is declared outside the code of the tick it is in: a refused action doesn't undo it, and a save, a rewind or a replay doesn't hold it. Keep the state in the world, as a component or a singleton, or, for a cache rebuilt from the world, in a Field.transient field of a singleton.`,
+              node: identifier,
+              message: `This sets ${identifier.name}, a variable declared outside ${via === undefined ? "the frame or input system it is in" : `${via}, which a frame or an input system calls`}: every app of the game shares it, and closing an app doesn't let go of it. Keep what a frame or an input system keeps from one frame to the next in a System.local, of which each app has its own: const Kept = System.local(() => ({ ${identifier.name}: ... })), then (yield* Kept).${identifier.name} in the system.`,
             });
           }
+          continue;
         }
-        return;
-      }
-      const between = betweenCodeOf(node);
-      if (between === undefined) {
-        return;
-      }
-      for (const reference of throughOf(context, between)) {
+        const change = changeOf(reference);
+        if (change === undefined || refused.has(identifier)) {
+          continue;
+        }
+        const member =
+          imported?.node.type === "ImportNamespaceSpecifier"
+            ? memberOf(reference, change)
+            : undefined;
+        const made =
+          imported !== undefined
+            ? madeByImport(context.filename, imported, member?.name)
+            : reference.resolved === null
+              ? undefined
+              : madeAtTop(reference.resolved);
         if (
-          !changes(reference) ||
-          !(reference.isWrite() || madeByTheModule(reference.resolved))
+          made === undefined ||
+          !changesWhatIsMade(made, change, member?.node ?? identifier)
         ) {
           continue;
         }
-        const { name } = reference.identifier;
+        const name = member?.name ?? identifier.name;
+        const shown =
+          member === undefined ? name : `${identifier.name}.${member.name}`;
+        refused.add(identifier);
         context.report({
-          node: reference.identifier,
-          message: reference.isWrite()
-            ? `This sets ${name}, a variable declared outside the frame or input system it is in: every app of the game shares it, and closing an app doesn't let go of it. Keep what a frame or an input system keeps from one frame to the next in a System.local, of which each app has its own: const Kept = System.local(() => ({ ${name}: ... })), then (yield* Kept).${name} in the system.`
-            : `This changes ${name}, an object its module makes once, from a frame or an input system: every app of the game shares it, and closing an app doesn't let go of it. Make it in a System.local, of which each app has its own: const Kept = System.local(() => ...), the dots being what makes ${name} now, then const ${name} = yield* Kept in the system. What code outside the app reads, such as what it draws on, is given to the app as a service instead.`,
+          node: identifier,
+          message: `This changes ${shown}, an object its module makes once, from ${via === undefined ? "a frame or an input system" : `${via}, which a frame or an input system calls`}: every app of the game shares it, and closing an app doesn't let go of it. Make it in a System.local, of which each app has its own: const Kept = System.local(() => ...), the dots being what makes ${shown} now, then const ${name} = yield* Kept in the system. What code outside the app reads, such as what it draws on, is given to the app as a service instead.`,
         });
       }
-    },
-  }),
+    };
+    return {
+      CallExpression: (node) => {
+        const tick = tickCodeOf(node);
+        if (tick !== undefined) {
+          for (const reference of throughOf(context, tick)) {
+            if (changes(reference)) {
+              context.report({
+                node: reference.identifier,
+                message: `This changes ${reference.identifier.name}, which is declared outside the code of the tick it is in: a refused action doesn't undo it, and a save, a rewind or a replay doesn't hold it. Keep the state in the world, as a component or a singleton, or, for a cache rebuilt from the world, in a Field.transient field of a singleton.`,
+              });
+            }
+          }
+          return;
+        }
+        const between = betweenCodeOf(node);
+        const code =
+          between?.type === "Identifier"
+            ? functionOf(
+                context.sourceCode
+                  .getScope(between)
+                  .references.find((one) => one.identifier === between)
+                  ?.resolved ?? null
+              )
+            : between;
+        if (code !== undefined) {
+          check(code, undefined, new Set([code]));
+        }
+      },
+    };
+  },
 };
 
 const noMemberOnlyForAType: Rule = {
@@ -1790,6 +2364,7 @@ export default {
     "no-exponent": noExponent,
     "no-run-in-tests": noRunInTests,
     "no-dropped-exit": noDroppedExit,
+    "no-dropped-fiber": noDroppedFiber,
     "top-level-classes": topLevelClasses,
     "no-outside-state": noOutsideState,
     "no-member-only-for-a-type": noMemberOnlyForAType,

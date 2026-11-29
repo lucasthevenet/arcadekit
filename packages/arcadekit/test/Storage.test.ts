@@ -4,6 +4,7 @@ import { CommandBuffer } from "../src/Ecs/commands.ts";
 import {
   Component,
   Field,
+  NO_ENTITY,
   entityIndex,
   entityOf,
   idOf,
@@ -217,7 +218,8 @@ describe("entities and components", () => {
       x: 3,
       wide: 0,
       hp: 0,
-      who: 0,
+      // An entity is none, since 0 is the id of the first entity spawned.
+      who: NO_ENTITY,
       // What is not a number is not there.
       name: undefined,
       cache: undefined,

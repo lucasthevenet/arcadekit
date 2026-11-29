@@ -1,9 +1,17 @@
 import { Schema } from "effect";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { World as EcsWorld, SnapshotError } from "../src/Ecs/index.ts";
+import {
+  CommandBuffer,
+  World as EcsWorld,
+  SnapshotError,
+  entityGeneration,
+  entityIndex,
+  readSnapshot,
+  writeSnapshot,
+} from "../src/Ecs/index.ts";
 import type { ComponentDef } from "../src/Ecs/index.ts";
-import { Component, Field, Query, Singleton } from "../src/index.ts";
+import { Component, Field, Migrate, Query, Singleton } from "../src/index.ts";
 import type { Entity, JsonValue, RefCodec } from "../src/index.ts";
 
 const dates: RefCodec<Date> = {
@@ -671,6 +679,188 @@ describe("a bool field", () => {
     );
     world.set(doors[1]!, Door, { open: true });
     expect(() => world.snapshot()).not.toThrow();
+  });
+});
+
+describe("an entity field", () => {
+  const Aim = Component.define("fld/Aim", {
+    target: Field.entity,
+    n: Field.u8,
+  });
+  const Lock = Component.define(
+    "fld/Lock",
+    { target: Field.entity, n: Field.u8 },
+    { storage: "sparse" }
+  );
+  // Beside a json field, a bare component is the value its fields make.
+  const Quest = Component.define("fld/Quest", {
+    target: Field.entity,
+    name: Field.json<string>(""),
+  });
+  const Aimer = Component.tag("fld/Aimer", { requires: [Aim, Lock, Quest] });
+  const Mark = Component.tag("fld/Mark");
+  // Past the compiler, as JavaScript or a cast gets there.
+  const Aimed = Singleton.define(
+    "fld/Aimed",
+    { target: Field.entity },
+    {} as never
+  );
+  const pointing = [Aim, Lock, Quest] as ComponentDef[];
+  const defs = [...pointing, Aimer, Mark, Aimed.component];
+
+  /** What `world.live` makes of each entity field an entity has. */
+  const live = (world: EcsWorld, entity: Entity): (Entity | undefined)[] =>
+    pointing
+      .filter((def) => world.has(entity, def))
+      .map((def) =>
+        world.live(
+          (world.get(entity, def) as { readonly target: Entity.Ref }).target
+        )
+      );
+  /** What it makes of them where each points at no entity. */
+  const nowhere = (world: EcsWorld, entity: Entity): undefined[] =>
+    pointing.filter((def) => world.has(entity, def)).map(() => undefined);
+  /** Points every entity field of the world at `target`, through a loop. */
+  const aimAll = (world: EcsWorld, target: Entity): void => {
+    for (const def of [Aim, Lock, Quest]) {
+      world
+        .view(Query.all(def).pipe(Query.writes(def)))
+        .each((row: { target: Entity.Ref }) => {
+          row.target = target;
+        });
+    }
+  };
+
+  it("points at no entity in a component given bare, though the world's first entity is alive", () => {
+    const world = new EcsWorld();
+    const first = world.spawn(Mark);
+    expect([entityIndex(first), entityGeneration(first)]).toEqual([0, 0]);
+    const aimer = world.spawn(Aim);
+    expect(world.live(world.get(aimer, Aim)!.target)).toBeUndefined();
+
+    const spawned = world.spawn(Aim, Lock, Quest);
+    expect(live(world, spawned), "spawned bare").toStrictEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    const added = world.spawn(Mark);
+    world.add(added, Aim);
+    world.add(added, Lock);
+    world.add(added, Quest);
+    expect(live(world, added), "added bare").toStrictEqual(
+      nowhere(world, added)
+    );
+    const left = world.spawn(
+      Aim.of({ n: 1 } as never),
+      Lock.of({ n: 1 } as never),
+      Quest.of({ name: "left" } as never)
+    );
+    expect(
+      live(world, left),
+      "spawned with a value that leaves it out"
+    ).toStrictEqual(nowhere(world, left));
+    const over = world.spawn(
+      Aim.of({ target: first, n: 1 }),
+      Lock.of({ target: first, n: 1 }),
+      Quest.of({ target: first, name: "over" })
+    );
+    world.add(over, Aim.of({ n: 2 } as never));
+    world.add(over, Lock.of({ n: 2 } as never));
+    world.add(over, Quest.of({ name: "over" } as never));
+    expect(
+      live(world, over),
+      "added again with a value that leaves it out"
+    ).toStrictEqual(nowhere(world, over));
+    const required = world.spawn(Aimer);
+    expect(live(world, required), "filled in at a spawn").toStrictEqual(
+      nowhere(world, required)
+    );
+    const requiredLater = world.spawn(Mark);
+    world.add(requiredLater, Aimer);
+    expect(live(world, requiredLater), "filled in at an add").toStrictEqual(
+      nowhere(world, requiredLater)
+    );
+    const commands = new CommandBuffer(world);
+    const queued = commands.spawn(Aim, Lock, Quest);
+    commands.apply();
+    expect(live(world, queued), "spawned through commands").toStrictEqual(
+      nowhere(world, queued)
+    );
+    expect(
+      world.live(world.singleton(Aimed).target),
+      "a singleton whose initial leaves it out"
+    ).toBeUndefined();
+    // Rows that pointed at another entity, given out again, and the rows of
+    // a table grown past them.
+    const other = world.spawn(Mark);
+    const held = Array.from({ length: 20 }, (_, n) =>
+      world.spawn(
+        Aim.of({ target: other, n }),
+        Lock.of({ target: other, n }),
+        Quest.of({ target: other, name: "held" })
+      )
+    );
+    for (const entity of held) {
+      world.despawn(entity);
+    }
+    const again = Array.from({ length: 40 }, () =>
+      world.spawn(Aim, Lock, Quest)
+    );
+    expect(
+      again.map((entity) => live(world, entity)),
+      "in a row given out again, or one a table grew"
+    ).toStrictEqual(again.map((entity) => nowhere(world, entity)));
+
+    // Saved, loaded, put back to a snapshot and rewound.
+    const bare = [
+      aimer,
+      spawned,
+      added,
+      left,
+      over,
+      required,
+      requiredLater,
+      queued,
+      ...again,
+    ];
+    const none = bare.map((entity) => nowhere(world, entity));
+    expect(bare.map((entity) => live(world, entity))).toStrictEqual(none);
+    const bytes = world.snapshot();
+    const loaded = new EcsWorld();
+    loaded.load(bytes, defs);
+    expect(loaded.isAlive(first)).toBe(true);
+    expect(
+      bare.map((entity) => live(loaded, entity)),
+      "loaded"
+    ).toStrictEqual(none);
+    expect(loaded.hash()).toBe(world.hash());
+    // A migration that maps each field to what it held.
+    const contents = readSnapshot(bytes);
+    const save = new Migrate.Contents(contents);
+    for (const def of pointing) {
+      save.mapField(def, "target", (id: Entity.Ref) => id);
+    }
+    const migrated = new EcsWorld();
+    migrated.load(writeSnapshot(contents), defs);
+    expect(
+      bare.map((entity) => live(migrated, entity)),
+      "migrated"
+    ).toStrictEqual(none);
+    const moment = world._capture();
+    aimAll(world, first);
+    expect(live(world, spawned)).toStrictEqual([first, first, first]);
+    world._rewind(moment, []);
+    expect(
+      bare.map((entity) => live(world, entity)),
+      "rewound"
+    ).toStrictEqual(none);
+    aimAll(world, first);
+    world.restore(bytes);
+    expect(
+      bare.map((entity) => live(world, entity)),
+      "restored"
+    ).toStrictEqual(none);
   });
 });
 
