@@ -22,8 +22,8 @@ import type {
 } from "./Ecs/component.ts";
 import type { Rng } from "./Ecs/random.ts";
 import type { PatchOf, Targeted } from "./Ecs/relation.ts";
-import type { Spawned } from "./Ecs/spawned.ts";
-import type { World as EcsWorld } from "./Ecs/world.ts";
+import type { Spawned } from "./Ecs/Spawned.ts";
+import type { World as EcsWorld } from "./Ecs/World.ts";
 import type { ReadingEvents } from "./Event.ts";
 import type { Devices } from "./Input.ts";
 import type { Installed, KeptBy } from "./Plugin.ts";

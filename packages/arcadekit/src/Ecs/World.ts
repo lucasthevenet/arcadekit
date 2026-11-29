@@ -28,7 +28,7 @@
  */
 import { ChangeLog, RemovedReader } from "./changes.ts";
 import type { ChangeCursor, ChangeKind, SavedChanges } from "./changes.ts";
-import type { Column } from "./column.ts";
+import type { Column } from "./Column.ts";
 import {
   GENERATIONS,
   INDEX_MASK,
@@ -71,8 +71,8 @@ import { NOT_PLACED, WHOLE } from "./records.ts";
 import type { Saved, Single } from "./records.ts";
 import type { PatchOf, RelationDef, Targeted } from "./relation.ts";
 import { STORAGES, SnapshotError, WIDTH, corrupt } from "./snapshot.ts";
-import type { Store } from "./store.ts";
-import type { Columns, Kept, KeptSet, Versions } from "./table.ts";
+import type { Store } from "./Store.ts";
+import type { Columns, Kept, KeptSet, Versions } from "./Table.ts";
 import {
   RelationIndex,
   SparseSet,
@@ -83,7 +83,7 @@ import {
   readRow,
   tableNode,
   writeRow,
-} from "./table.ts";
+} from "./Table.ts";
 
 const FREE = -2;
 /** The number of slots: what an id's generation is multiplied by. */

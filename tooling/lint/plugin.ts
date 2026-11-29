@@ -56,7 +56,7 @@ const sourceOf = (
     : { rules, file: match[2]! };
 };
 
-/** Where a relative specifier leads, from a file: "src/Ecs/world.ts" and "../App" give "src/App". */
+/** Where a relative specifier leads, from a file: "src/Ecs/World.ts" and "../App" give "src/App". */
 const resolve = (file: string, specifier: string): string => {
   const parts = file.split("/").slice(0, -1);
   for (const part of specifier.split("/")) {

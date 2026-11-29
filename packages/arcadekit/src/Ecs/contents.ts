@@ -9,7 +9,7 @@
  *
  * No Effect dependency.
  */
-import type { Column } from "./column.ts";
+import type { Column } from "./Column.ts";
 import type { FieldKind } from "./component.ts";
 import { read, write } from "./format.ts";
 import type { Shape, SnapshotStore, TableSource, Target } from "./format.ts";

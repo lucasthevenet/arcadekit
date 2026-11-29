@@ -25,9 +25,9 @@ export type {
   RequiredOf,
   SingletonSpec,
 } from "./Ecs/component.ts";
-export type { JsonValue } from "./Ecs/frozen.ts";
+export type { JsonValue } from "./Ecs/Frozen.ts";
 export type { Rng } from "./Ecs/random.ts";
-export type { Placed, Spawned, WithSpawned } from "./Ecs/spawned.ts";
+export type { Placed, Spawned, WithSpawned } from "./Ecs/Spawned.ts";
 export type {
   SnapshotComponent,
   SnapshotContents,

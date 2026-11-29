@@ -19,7 +19,7 @@ import type {
   WritableColumn,
 } from "../src/Ecs/component.ts";
 import type { QuerySpec, Terms } from "../src/Ecs/query.ts";
-import { World } from "../src/Ecs/world.ts";
+import { World } from "../src/Ecs/World.ts";
 import {
   Query,
   all,

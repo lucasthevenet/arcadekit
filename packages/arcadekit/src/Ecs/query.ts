@@ -6,7 +6,7 @@
  */
 import { ChangeLog } from "./changes.ts";
 import type { ChangeCursor, ChangeKind, SavedChanges } from "./changes.ts";
-import type { Column } from "./column.ts";
+import type { Column } from "./Column.ts";
 import {
   INDEX_MASK,
   entityIndex,
@@ -29,8 +29,8 @@ import type {
   Schema,
 } from "./component.ts";
 import type { RelationDef } from "./relation.ts";
-import { SparseSet, Table } from "./table.ts";
-import type { World } from "./world.ts";
+import { SparseSet, Table } from "./Table.ts";
+import type { World } from "./World.ts";
 
 /**
  * Describes a query as text: how a save identifies a change query.

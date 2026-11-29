@@ -28,8 +28,8 @@
 import { Effect, Exit, Schema } from "effect";
 
 import * as Action from "./Action.ts";
-import { makeColumn } from "./Ecs/column.ts";
-import type { Column } from "./Ecs/column.ts";
+import { makeColumn } from "./Ecs/Column.ts";
+import type { Column } from "./Ecs/Column.ts";
 import { idOf, isEntity } from "./Ecs/component.ts";
 import type { ComponentDef, FieldKind, ValueOf } from "./Ecs/component.ts";
 import type {

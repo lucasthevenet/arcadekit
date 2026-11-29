@@ -192,7 +192,7 @@ const readDeclarations = (file: string): DeclarationFile => {
         }
       }
     } else if (node.type === "ExportNamedDeclaration") {
-      // `export { World } from "./world.ts"`: declared there, under its name there.
+      // `export { World } from "./World.ts"`: declared there, under its name there.
       const from = node.source ? fileOf(node.source as Node) : undefined;
       if (from !== undefined && from.endsWith(".d.ts")) {
         for (const specifier of (node.specifiers as Node[]) ?? []) {

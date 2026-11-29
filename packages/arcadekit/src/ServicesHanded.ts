@@ -7,9 +7,9 @@ import type {
   ValueOf,
 } from "./Ecs/component.ts";
 import type { PatchOf, RelationDef } from "./Ecs/relation.ts";
-import { placed } from "./Ecs/spawned.ts";
-import type { Spawned } from "./Ecs/spawned.ts";
-import type { World as EcsWorld } from "./Ecs/world.ts";
+import { placed } from "./Ecs/Spawned.ts";
+import type { Spawned } from "./Ecs/Spawned.ts";
+import type { World as EcsWorld } from "./Ecs/World.ts";
 import type { Event, Reader, ReadingEvents } from "./Event.ts";
 import type { EventBus } from "./EventBus.ts";
 import type { ReadingWorld, Spawning, WritingWorld } from "./Services.ts";

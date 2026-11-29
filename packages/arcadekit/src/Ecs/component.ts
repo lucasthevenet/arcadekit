@@ -3,10 +3,10 @@
  *
  * No Effect dependency.
  */
-import type { Column } from "./column.ts";
-import type { Frozen, JsonValue } from "./frozen.ts";
+import type { Column } from "./Column.ts";
+import type { Frozen, JsonValue } from "./Frozen.ts";
 import type { RelationSchema, RowOf, TargetField } from "./relation.ts";
-import type { Spawned } from "./spawned.ts";
+import type { Spawned } from "./Spawned.ts";
 
 // ---------------------------------------------------------------------------
 // Entities
@@ -425,7 +425,7 @@ export interface WritableColumn<T> {
   readonly length: number;
 }
 
-/** @internal What an accessor that notices writes tells: `ChangeLog` in world.ts. */
+/** @internal What an accessor that notices writes tells: `ChangeLog` in World.ts. */
 export interface WriteLog {
   /** For each entity index, 1 when the entity is already recorded. */
   noted: Uint8Array;

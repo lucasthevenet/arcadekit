@@ -5,8 +5,8 @@
  *
  * No Effect dependency.
  */
-import { growColumn, makeColumn } from "./column.ts";
-import type { Column } from "./column.ts";
+import { growColumn, makeColumn } from "./Column.ts";
+import type { Column } from "./Column.ts";
 import { entityIndex, entityOf, idOf, isBoxed } from "./component.ts";
 import type { ComponentDef, Entity } from "./component.ts";
 import { refuseUnsaved } from "./format.ts";
