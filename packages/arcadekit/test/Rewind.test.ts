@@ -31,7 +31,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, JsonValue } from "../src/index.ts";
-import { Session } from "../src/net/index.ts";
+import { Session } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   CoinGame,

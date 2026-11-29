@@ -969,7 +969,7 @@ const renamings = [
     "EventReader",
   ],
   [`import { Query as Q } from "arcadekit";`, "Query", "Q"],
-  [`import { Session as Peer } from "arcadekit/net";`, "Session", "Peer"],
+  [`import { Session as Peer } from "arcadekit/Net";`, "Session", "Peer"],
   [`import { changed as watch } from "arcadekit/Query";`, "changed", "watch"],
   [`import { Sprite as Drawn } from "@arcadekit/three";`, "Sprite", "Drawn"],
 ] as const;

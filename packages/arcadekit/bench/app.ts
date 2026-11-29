@@ -41,7 +41,7 @@ import {
   Timeline,
   View,
 } from "../src/index.ts";
-import { Message } from "../src/net/index.ts";
+import { Message } from "../src/Net/index.ts";
 import { Position, Velocity, sizes } from "./core.ts";
 import type { Variant } from "./core.ts";
 

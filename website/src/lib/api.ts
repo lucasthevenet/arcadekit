@@ -730,7 +730,7 @@ export const renderModule = (
             `import { ${module.name.split("/").at(-1)} } from "${module.givenBy}"`,
             "// or",
           ]),
-      // A module in a folder is imported by its own name: Session, of net/Session.
+      // A module in a folder is imported by its own name: Session, of Net/Session.
       `import * as ${module.name.split("/").at(-1)} from "${module.packageName}/${module.name}"`,
       "```",
     ].join("\n"),

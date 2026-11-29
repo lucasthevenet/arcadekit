@@ -17,9 +17,11 @@
 // - Each mention of a moved file's or folder's path, from the repository root, or from its
 //   package (src/…) when the mentioning file is in that package or only one package has it.
 // - Each mention of a moved entry, such as arcadekit/net/Session, longest first; in the files
-//   `subpathLiterals` lists, a quoted subpath too, "net/Session" or "./net".
-// - The values of the site's table of moved addresses, and a row for each moved entry's page.
+//   `subpathLiterals` lists, a quoted subpath too, "net/Session" or "./net", and a template
+//   literal that goes on from one, `./net/${name}`.
 // - Each package.json's `exports`, from the moved `source` of each entry.
+// It writes no redirect for an entry's page on the site: the old address of a moved entry's
+// page stops working.
 // Then it formats the files it wrote with oxfmt, whose sorting can reorder their imports.
 // same-build.ts imports what it needs to check that the build is the same.
 import { execFileSync } from "node:child_process";
@@ -56,7 +58,6 @@ interface Moves {
   readonly entries: Readonly<Record<string, Row>>;
   readonly optional: { readonly files: Readonly<Record<string, Row>> };
   readonly subpathLiterals: { readonly files: readonly string[] };
-  readonly redirects: { readonly file: string };
   readonly skip: { readonly files: readonly string[] };
 }
 
@@ -118,7 +119,7 @@ export const pathAfter = (step: Step, path: string): string => {
   return path;
 };
 
-const escape = (text: string): string =>
+export const escape = (text: string): string =>
   text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
 /** The package a path is in, as its folder from the root, such as "packages/three". */
@@ -142,8 +143,7 @@ export const rewriteMentions = (
   step: Step,
   text: string,
   home: string | undefined,
-  has: (path: string) => boolean,
-  entries = true
+  has: (path: string) => boolean
 ): Mentions => {
   let out = text;
   let paths = 0;
@@ -207,16 +207,12 @@ export const rewriteMentions = (
     );
   }
   let named = 0;
-  if (entries) {
-    const longest = [...step.entries].toSorted(
-      ([a], [b]) => b.length - a.length
-    );
-    for (const [from, to] of longest) {
-      out = out.replaceAll(entryPattern(from), () => {
-        named += 1;
-        return to;
-      });
-    }
+  const longest = [...step.entries].toSorted(([a], [b]) => b.length - a.length);
+  for (const [from, to] of longest) {
+    out = out.replaceAll(entryPattern(from), () => {
+      named += 1;
+      return to;
+    });
   }
   return { text: out, paths, entries: named, ambiguous };
 };
@@ -225,17 +221,11 @@ export const rewriteMentions = (
 const entryPattern = (entry: string): RegExp =>
   new RegExp(String.raw`(?<![\w@-])${escape(entry)}(?![\w-])(?!/\w)`, "gu");
 
-/** Each package's folder under packages/, by its folder name and by its package name. */
-const manifests = readdirSync(join(root, "packages")).flatMap((dir) => {
-  const file = join(root, "packages", dir, "package.json");
-  if (!existsSync(file)) {
-    return [];
-  }
-  const { name } = JSON.parse(readFileSync(file, "utf8")) as { name: string };
-  return [{ dir, name }];
-});
+/** Each package's folder under packages/, by its folder name. */
 const packagesByDir = new Map(
-  manifests.map(({ dir }) => [dir, `packages/${dir}`])
+  readdirSync(join(root, "packages"))
+    .filter((dir) => existsSync(join(root, "packages", dir, "package.json")))
+    .map((dir) => [dir, `packages/${dir}`])
 );
 
 /** A string of a file that names another file: an import's, an export's, a glob's. */
@@ -522,92 +512,6 @@ const skipped = moves.skip.files.map(globToRegExp);
 const isSkipped = (file: string): boolean =>
   file.startsWith(own) || skipped.some((pattern) => pattern.test(file));
 
-/** The address of an entry's page on the site: /reference/<package's folder>/<subpath>. */
-const addressOf = (entry: string): string | undefined => {
-  const manifest = manifests
-    .toSorted((a, b) => b.name.length - a.name.length)
-    .find(({ name }) => entry.startsWith(`${name}/`));
-  return manifest === undefined
-    ? undefined
-    : `/reference/${manifest.dir}/${entry.slice(manifest.name.length + 1)}`;
-};
-
-/** The site's table of moved addresses: its values rewritten, and a row for each moved entry. */
-const redirectsAfter = (
-  step: Step,
-  text: string
-): {
-  readonly text: string;
-  readonly rows: number;
-  readonly values: number;
-} => {
-  const { program } = parseSync("moved.ts", text);
-  let table: Node | undefined;
-  walk(program, (node) => {
-    if (
-      node.type === "VariableDeclarator" &&
-      field(field(node, "id"), "name") === "MOVED"
-    ) {
-      let init: unknown = field(node, "init");
-      while (field(init, "expression") !== undefined) {
-        init = field(init, "expression");
-      }
-      table = isNode(init) && init.type === "ObjectExpression" ? init : table;
-    }
-  });
-  if (table === undefined) {
-    throw new Error(`${moves.redirects.file} has no MOVED table`);
-  }
-  const properties = (field(table, "properties") as unknown[]).filter(
-    (one) => field(one, "type") === "Property"
-  );
-  const keys = new Set(
-    properties.map((one) => String(field(field(one, "key"), "value")))
-  );
-  const edits: { start: number; end: number; text: string }[] = [];
-  let values = 0;
-  for (const property of properties) {
-    for (const value of stringAt(field(property, "value"), false)) {
-      const after = rewriteMentions(step, value.value, undefined, () => false);
-      if (after.text !== value.value) {
-        values += after.entries;
-        edits.push({
-          start: value.start,
-          end: value.end,
-          text: quoted(text.slice(value.start, value.end), after.text),
-        });
-      }
-    }
-  }
-  const added = [...step.entries].flatMap(([from, to]) => {
-    const [old, now] = [addressOf(from), addressOf(to)];
-    return old === undefined || now === undefined || keys.has(old)
-      ? []
-      : [`  ${JSON.stringify(old)}: ${JSON.stringify(now)},\n`];
-  });
-  if (added.length > 0) {
-    const close = Number(field(table, "end")) - 1;
-    const last = properties.at(-1);
-    const comma =
-      last !== undefined &&
-      !/^\s*,/u.test(text.slice(Number(field(last, "end")), close))
-        ? [
-            {
-              start: Number(field(last, "end")),
-              end: Number(field(last, "end")),
-              text: ",",
-            },
-          ]
-        : [];
-    edits.push(...comma, {
-      start: close,
-      end: close,
-      text: `  // Moved by tooling/layout/move.ts, step ${String(step.n)}.\n${added.join("")}`,
-    });
-  }
-  return { text: splice(text, edits), rows: added.length, values };
-};
-
 interface Export {
   readonly source: string;
   readonly types?: string;
@@ -670,7 +574,6 @@ export interface Plan {
     paths: number;
     entries: number;
     subpaths: number;
-    redirects: number;
     exports: number;
   };
   readonly refusals: readonly string[];
@@ -753,7 +656,6 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
     paths: 0,
     entries: 0,
     subpaths: 0,
-    redirects: 0,
     exports: 0,
   };
   const writes = new Map<string, string>();
@@ -765,11 +667,6 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
       to.replace(/^arcadekit\//u, ""),
     ])
     .toSorted(([a = ""], [b = ""]) => b.length - a.length);
-  if (step.entries.size > 0 && !tree.files.has(moves.redirects.file)) {
-    refusals.push(
-      `${moves.redirects.file} is missing: the site's table of moved addresses must land before an entry moves`
-    );
-  }
   for (const file of tree.files) {
     if (isSkipped(file)) {
       continue;
@@ -813,14 +710,7 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
       });
       counts.specifiers += edits.length;
       out = splice(text, edits);
-      const redirects = file === moves.redirects.file;
-      const mentions = rewriteMentions(
-        step,
-        out,
-        packageOf(file),
-        has,
-        !redirects
-      );
+      const mentions = rewriteMentions(step, out, packageOf(file), has);
       counts.paths += mentions.paths;
       counts.entries += mentions.entries;
       refusals.push(
@@ -830,12 +720,6 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
         )
       );
       out = mentions.text;
-      if (redirects) {
-        const table = redirectsAfter(step, out);
-        counts.redirects += table.rows;
-        counts.entries += table.values;
-        out = table.text;
-      }
       if (subpathFiles.has(file)) {
         for (const [from = "", to = ""] of subpaths) {
           out = out.replaceAll(
@@ -843,6 +727,14 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
             (_match: string, quote: string, dot: string | undefined) => {
               counts.subpaths += 1;
               return `${quote}${dot ?? ""}${to}${quote}`;
+            }
+          );
+          // A template literal that goes on from the subpath: `./net/${name}`.
+          out = out.replaceAll(
+            new RegExp(`\`(\\./)?${escape(from)}/\\$\\{`, "gu"),
+            (_match: string, dot: string | undefined) => {
+              counts.subpaths += 1;
+              return `\`${dot ?? ""}${to}/\${`;
             }
           );
         }
@@ -952,7 +844,7 @@ export const apply = (step: Step, plan: Plan): void => {
     console.log(`  ${from} -> ${to}`);
   }
   console.log(
-    `  rewrote ${String(counts.specifiers)} import specifiers, ${String(counts.paths)} path mentions, ${String(counts.entries)} entry mentions, ${String(counts.subpaths)} subpath strings; ${String(counts.redirects)} redirect rows added; ${String(counts.exports)} exports recomputed; ${String(written.length)} files written`
+    `  rewrote ${String(counts.specifiers)} import specifiers, ${String(counts.paths)} path mentions, ${String(counts.entries)} entry mentions, ${String(counts.subpaths)} subpath strings; ${String(counts.exports)} exports recomputed; ${String(written.length)} files written`
   );
   console.log(`  oxfmt changed ${String(formatted.length)} of them`);
   for (const file of reordered) {

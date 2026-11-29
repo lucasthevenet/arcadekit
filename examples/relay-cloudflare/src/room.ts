@@ -10,7 +10,7 @@
  * told.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Relay from "arcadekit/net/Relay";
+import * as Relay from "arcadekit/Net/Relay";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";

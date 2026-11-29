@@ -3,7 +3,7 @@ import { Effect, Exit, Layer } from "effect";
 
 import * as Build from "../src/App/build.ts";
 import { App, Plugin, Replay, Save, World } from "../src/index.ts";
-import { Session } from "../src/net/index.ts";
+import { Session } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
 import { CoinGame, DELTA, Drop, HZ, game } from "./peers.ts";
 

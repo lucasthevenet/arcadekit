@@ -11,8 +11,8 @@ import * as Ecs from "../src/ecs/index.ts";
 import * as Main from "../src/index.ts";
 import type { ReadingWorld, WritingWorld } from "../src/index.ts";
 import * as Input from "../src/Input.ts";
-import * as Net from "../src/net/index.ts";
-import * as Transport from "../src/net/Transport.ts";
+import * as Net from "../src/Net/index.ts";
+import * as Transport from "../src/Net/Transport.ts";
 import * as Save from "../src/Save.ts";
 import type * as Schemas from "../src/Schemas.ts";
 import * as Services from "../src/Services.ts";
@@ -50,7 +50,7 @@ const sources = import.meta.glob("../src/**/*.ts", {
   eager: true,
 });
 const modules = import.meta.glob("../src/*.ts", { eager: true });
-const netModules = import.meta.glob("../src/net/*.ts", { eager: true });
+const netModules = import.meta.glob("../src/Net/*.ts", { eager: true });
 const browserModules = import.meta.glob("../src/browser/*.ts", {
   eager: true,
 });
@@ -173,8 +173,8 @@ describe("the package's entries", () => {
     expect(subpaths).toContain("./browser");
     expect(subpaths).toContain("./browser/Browser");
     expect(subpaths).toContain("./browser/Audio");
-    expect(subpaths).toContain("./net");
-    expect(subpaths).toContain("./net/Session");
+    expect(subpaths).toContain("./Net");
+    expect(subpaths).toContain("./Net/Session");
     expect(subpaths).toContain("./ecs");
     expect(subpaths.length).toBe(43);
     // Every source file is behind some entry.
@@ -204,28 +204,30 @@ describe("the package's entries", () => {
     .filter((file) => file.startsWith("../src/browser/"))
     .toSorted();
 
-  it("the package's own entry reaches every source but arcadekit/browser's, the storage core's index and src/net", () => {
+  it("the package's own entry reaches every source but arcadekit/browser's, the storage core's index and src/Net", () => {
     const main = reach(sourceOf(".")).files;
     expect(
       Object.keys(sources)
         .filter((file) => !main.includes(file))
         .toSorted()
-    ).toEqual([
-      ...browserFiles,
-      "../src/ecs/index.ts",
-      ...Object.keys(sources)
-        .filter((file) => file.startsWith("../src/net/"))
-        .toSorted(),
-    ]);
+    ).toEqual(
+      [
+        ...browserFiles,
+        "../src/ecs/index.ts",
+        ...Object.keys(sources).filter((file) =>
+          file.startsWith("../src/Net/")
+        ),
+      ].toSorted()
+    );
     // A game with one player loads none of what several play with.
-    expect(entriesIn("../src/net/")).toEqual([
-      "../src/net/Drift.ts",
-      "../src/net/Lobby.ts",
-      "../src/net/Message.ts",
-      "../src/net/Relay.ts",
-      "../src/net/Session.ts",
-      "../src/net/Transport.ts",
-      "../src/net/index.ts",
+    expect(entriesIn("../src/Net/")).toEqual([
+      "../src/Net/Drift.ts",
+      "../src/Net/Lobby.ts",
+      "../src/Net/Message.ts",
+      "../src/Net/Relay.ts",
+      "../src/Net/Session.ts",
+      "../src/Net/Transport.ts",
+      "../src/Net/index.ts",
     ]);
   });
 
@@ -300,7 +302,7 @@ describe("the package's entries", () => {
   });
 });
 
-describe("arcadekit/net", () => {
+describe("arcadekit/Net", () => {
   it("gives every module of its folder as the module's own entry does, and the package's own entry none of them", () => {
     const net = Net as Record<string, unknown>;
     const names = [
@@ -312,16 +314,16 @@ describe("arcadekit/net", () => {
       "Transport",
     ];
     for (const name of names) {
-      expect(net[name], name).toBe(netModules[`../src/net/${name}.ts`]);
+      expect(net[name], name).toBe(netModules[`../src/Net/${name}.ts`]);
       expect(name in (Main as Record<string, unknown>), name).toBe(false);
-      expect(sourceOf(`./net/${name}`)).toBe(`../src/net/${name}.ts`);
+      expect(sourceOf(`./Net/${name}`)).toBe(`../src/Net/${name}.ts`);
     }
     expect(Object.keys(net).toSorted()).toEqual(names);
   });
 
   it("passes messages on without a session: a relay reaches no app, no peer and no session", () => {
     const built = ["../src/App/build.ts", "../src/App.ts"];
-    for (const entry of ["./net/Message", "./net/Relay"]) {
+    for (const entry of ["./Net/Message", "./Net/Relay"]) {
       const { files } = reach(sourceOf(entry));
       expect(
         files.filter((file) => built.includes(file)),
@@ -329,7 +331,7 @@ describe("arcadekit/net", () => {
       ).toEqual([]);
       // Nor the session, the peer or what finds they have drifted apart.
       expect(
-        files.filter((file) => /net\/(?:Session|Peer|Drift)\.ts$/u.test(file)),
+        files.filter((file) => /Net\/(?:Session|Peer|Drift)\.ts$/u.test(file)),
         entry
       ).toEqual([]);
     }

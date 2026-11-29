@@ -10,7 +10,7 @@ A **lobby** is where the peers of a game meet before it begins. Peers that know 
 ```ts
 import { App, Driver, Plugin } from "arcadekit";
 import { Browser } from "arcadekit/browser";
-import { Lobby, Relay, Session, Transport } from "arcadekit/net";
+import { Lobby, Relay, Session, Transport } from "arcadekit/Net";
 import { Effect, Schema } from "effect";
 
 const Duel = App.define({ plugins: [Plugin.make("game/Game", {})] });
@@ -68,4 +68,4 @@ The game begins on every peer with the same names, seed and settings, before its
 ## Read more
 
 - [Sessions](sessions.md) and [transports and relays](transports-and-relays.md).
-- [`Lobby`](/reference/arcadekit/net/Lobby) and [`Message`](/reference/arcadekit/net/Message) in the API reference.
+- [`Lobby`](/reference/arcadekit/Net/Lobby) and [`Message`](/reference/arcadekit/Net/Message) in the API reference.

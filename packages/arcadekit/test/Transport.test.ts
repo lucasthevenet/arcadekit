@@ -17,7 +17,7 @@ import {
   Save,
   World,
 } from "../src/index.ts";
-import { Drift, Message, Session, Transport } from "../src/net/index.ts";
+import { Drift, Message, Session, Transport } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
 import {
   CoinGame,
