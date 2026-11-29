@@ -305,7 +305,62 @@ new RuleTester().run("no-dropped-exit", plugin.rules["no-dropped-exit"], {
   })),
 });
 
+/**
+ * A workspace on disk, as the rules that read the packages read one: `packages/kit`, whose
+ * entries are `src/index.ts` and `src/Mod.ts`, and `packages/other`, which imports it.
+ */
+const workspace = (files: Record<string, string>): string => {
+  const cwd = mkdtempSync(join(tmpdir(), "workspace-"));
+  const all: Record<string, string> = {
+    "packages/kit/package.json": JSON.stringify({
+      name: "kit",
+      exports: {
+        ".": { source: "./src/index.ts" },
+        "./Mod": { source: "./src/Mod.ts" },
+      },
+    }),
+    "packages/other/package.json": JSON.stringify({
+      name: "other",
+      exports: { ".": { source: "./src/index.ts" } },
+    }),
+    ...files,
+  };
+  for (const [file, text] of Object.entries(all)) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), text);
+  }
+  return cwd;
+};
+
+/** The case that lints `file` of a workspace of `files`. */
+const linting = (
+  name: string,
+  files: Record<string, string>,
+  file: string
+): { name: string; cwd: string; filename: string; code: string } => {
+  const cwd = workspace(files);
+  return { name, cwd, filename: join(cwd, file), code: files[file]! };
+};
+
 const arcadekit = (file: string) => `packages/arcadekit/src/${file}`;
+
+/** A workspace whose package arcadekit gives `src/Replay.ts`, beside a file that is no entry. */
+const replaying = (name: string, file: string, code: string) =>
+  linting(
+    name,
+    {
+      "packages/arcadekit/package.json": JSON.stringify({
+        name: "arcadekit",
+        exports: {
+          ".": { source: "./src/index.ts" },
+          "./Replay": { source: "./src/Replay.ts" },
+        },
+      }),
+      "packages/arcadekit/src/ReplayLayout.ts": "export const Layout = 0;\n",
+      [file]: code,
+    },
+    file
+  );
 
 new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
   valid: [
@@ -324,8 +379,33 @@ new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
       filename: arcadekit("browser/internal/audio.ts"),
       code: `import * as Sound from "../../Sound";\nimport { describe } from "./decode";\nimport * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";`,
     },
+    replaying(
+      "a source of @arcadekit/three imports arcadekit by its entries",
+      "packages/three/src/Scene.ts",
+      `import * as Replay from "arcadekit/Replay";\nimport { App } from "arcadekit";\nimport * as THREE from "three";`
+    ),
+    replaying(
+      "an example imports arcadekit by its entries, and its own files",
+      "examples/game/src/main.ts",
+      `import * as Replay from "arcadekit/Replay";\nimport { App } from "arcadekit";\nimport { layout } from "./layout.ts";`
+    ),
   ],
   invalid: [
+    ...["packages/three/src/Scene.ts", "examples/game/src/main.ts"].map(
+      (file) => ({
+        ...replaying(
+          `${file} imports a file of arcadekit that no entry is`,
+          file,
+          `import { Layout } from "arcadekit/ReplayLayout";`
+        ),
+        errors: [
+          {
+            message:
+              /must not import "arcadekit\/ReplayLayout": the exports of arcadekit's package\.json name no such entry/u,
+          },
+        ],
+      })
+    ),
     {
       name: "another entry imports arcadekit/browser/Browser",
       filename: arcadekit("Input.ts"),
@@ -399,34 +479,6 @@ new RuleTester().run("no-exponent", plugin.rules["no-exponent"], {
   })),
 });
 
-/**
- * A workspace on disk, as no-unused-internal reads one: `packages/kit`, and `packages/other`,
- * which imports it.
- */
-const workspace = (files: Record<string, string>): string => {
-  const cwd = mkdtempSync(join(tmpdir(), "no-unused-internal-"));
-  const all: Record<string, string> = {
-    "packages/kit/package.json": JSON.stringify({ name: "kit" }),
-    "packages/other/package.json": JSON.stringify({ name: "other" }),
-    ...files,
-  };
-  for (const [file, text] of Object.entries(all)) {
-    mkdirSync(dirname(join(cwd, file)), { recursive: true });
-    writeFileSync(join(cwd, file), text);
-  }
-  return cwd;
-};
-
-/** The case that lints `file` of a workspace of `files`. */
-const linting = (
-  name: string,
-  files: Record<string, string>,
-  file: string
-): { name: string; cwd: string; filename: string; code: string } => {
-  const cwd = workspace(files);
-  return { name, cwd, filename: join(cwd, file), code: files[file]! };
-};
-
 const hidden = `/** @internal */
 export interface Hidden {
   readonly n: number;
@@ -486,6 +538,11 @@ export const read = (shown: Shown): number => shown.n;
     linting(
       "an @internal member, and a private one, name an @internal export",
       {
+        "packages/kit/package.json": JSON.stringify({
+          name: "kit",
+          exports: { ".": { source: "./src/index.ts" } },
+        }),
+        "packages/kit/src/index.ts": `export { Holder } from "./Mod";\nexport type { Shown } from "./Mod";\n`,
         "packages/kit/src/internal/impl.ts": hidden,
         "packages/kit/src/Mod.ts": `import type { Hidden } from "./internal/impl";
 
@@ -542,8 +599,61 @@ export class Holder {
         "packages/kit/src/Mod.ts"
       )
     ),
+    ...["packages/kit/src/ModParts.ts", "packages/kit/src/Mod/Loop.ts"].map(
+      (file) =>
+        linting(
+          `a PascalCase file that no entry is and none re-exports from names an @internal export in a signature: ${file}`,
+          {
+            "packages/kit/src/internal/impl.ts": hidden,
+            [file]: `import type { Hidden } from "${file.includes("/Mod/") ? "../" : "./"}internal/impl";\n\n/** Public. */\nexport const read = (hidden: Hidden): number => hidden.n;\n`,
+            "packages/kit/src/Mod.ts": `import { read } from "./${file.slice("packages/kit/src/".length, -".ts".length)}";\n\n/** Public. */\nexport const n = read({ n: 0 });\n`,
+          },
+          file
+        )
+    ),
   ],
   invalid: [
+    ...[
+      [
+        `export { read } from "./core/table";`,
+        "export const read = (hidden: Hidden): number => hidden.n;",
+      ],
+      [
+        `export type { Kept } from "./core/table";`,
+        "export type Kept = Hidden;",
+      ],
+    ].map(([reexport, declaration]) => ({
+      ...linting(
+        `a file that an entry re-exports names from is public: ${reexport}`,
+        {
+          "packages/kit/src/internal/impl.ts": hidden,
+          "packages/kit/src/core/table.ts": `import type { Hidden } from "../internal/impl";\n\n/** Public. */\n${declaration}\n`,
+          "packages/kit/src/index.ts": `${reexport}\n`,
+        },
+        "packages/kit/src/core/table.ts"
+      ),
+      errors: [
+        {
+          message: /^Hidden is @internal, but this public signature names it/u,
+        },
+      ],
+    })),
+    {
+      ...linting(
+        "a public module exports all of a PascalCase file that no entry is, which has @internal exports",
+        {
+          "packages/kit/src/ModParts.ts": hidden,
+          "packages/kit/src/index.ts": `export * from "./ModParts";\n`,
+        },
+        "packages/kit/src/index.ts"
+      ),
+      errors: [
+        {
+          message:
+            /^src\/ModParts\.ts has @internal exports, so a public module must not export all of it/u,
+        },
+      ],
+    },
     {
       ...linting(
         "a public export of an entry's own file has an @internal member keyed by a symbol the file exports",
@@ -828,6 +938,28 @@ new RuleTester().run("names", plugin.rules.names, {
   ],
 });
 
+/** A workspace whose package arcadekit gives Event, Save and Query, beside files that are no entry. */
+const modules = workspace({
+  "packages/arcadekit/package.json": JSON.stringify({
+    name: "arcadekit",
+    exports: {
+      "./Event": { source: "./src/Event.ts" },
+      "./Query": { source: "./src/Query.ts" },
+      "./Save": { source: "./src/Save.ts" },
+    },
+  }),
+  ...Object.fromEntries(
+    [
+      "Event.ts",
+      "Query.ts",
+      "Save.ts",
+      "EventBus.ts",
+      "App/Loop.ts",
+      "internal/system.ts",
+    ].map((file) => [arcadekit(file), "export {};\n"])
+  ),
+});
+
 /** An import that renames what a module of the packages gives, the name, and the name it is given. */
 const renamings = [
   [`import { Event as EventDef } from "../Event.ts";`, "Event", "EventDef"],
@@ -851,15 +983,19 @@ new RuleTester().run("no-renamed-import", plugin.rules["no-renamed-import"], {
     `import { World as EcsWorld } from "arcadekit/ecs";`,
     `import { Random as EffectRandom } from "effect";`,
     `import { Scene as ThreeScene } from "three";`,
+    `import { Bus as EventBusOf } from "../EventBus.ts";`,
+    `import { run as runLoop } from "../App/Loop.ts";`,
   ].map((code) => ({
     name: code,
     code,
-    filename: arcadekit("internal/eventBus.ts"),
+    cwd: modules,
+    filename: join(modules, arcadekit("internal/eventBus.ts")),
   })),
   invalid: renamings.map(([code, imported, local]) => ({
     name: code,
     code,
-    filename: arcadekit("internal/eventBus.ts"),
+    cwd: modules,
+    filename: join(modules, arcadekit("internal/eventBus.ts")),
     errors: [
       {
         message: new RegExp(

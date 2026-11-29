@@ -244,7 +244,9 @@ export default defineConfig({
     // to itself, in an internal/ folder as Effect keeps its own,
     // src/internal/tickScheduler.ts, or as the storage core behind
     // arcadekit/ecs is, a test's helpers, the benchmarks and the examples.
-    // index.ts and the files a tool names keep their names.
+    // index.ts and the files a tool names keep their names. A file is an
+    // entry when its package.json's exports names it by its source
+    // condition, and by no name or folder (tooling/lint/entries.ts).
     {
       files: ["packages/**", "examples/**"],
       rules: {
@@ -271,8 +273,8 @@ export default defineConfig({
       },
     },
     // A folder of src/ holds either: modules, and what a module keeps to
-    // itself. test/Entries.test.ts holds that each module is an entry and
-    // that every other file is behind one.
+    // itself. test/Entries.test.ts holds that each entry is named and built
+    // as its source is, and that every other file is behind one.
     {
       files: ["packages/*/src/*/**/*.ts"],
       rules: {
@@ -297,6 +299,11 @@ export default defineConfig({
         "arcadekit/names": "error",
         "arcadekit/no-renamed-import": "error",
       },
+    },
+    {
+      // An example imports the packages as a game does, by their entries.
+      files: ["examples/**"],
+      rules: { "arcadekit/entry-imports": "error" },
     },
     {
       // A test of a package is an Effect itself, with it.effect, and runs

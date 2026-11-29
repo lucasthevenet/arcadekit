@@ -1,5 +1,14 @@
-// What each entry of each published package may import: the promise an entry makes is about
-// what a program that imports it has to have installed.
+// Which source files of a published package are its entries, and what each entry may import.
+//
+// A file is an entry when its package.json's `exports` names it by its `source` condition. No
+// path or name makes a file an entry. A file is public when it is an entry, or when a public file
+// re-exports names from it, with `export { … } from` or `export type { … } from`. Every other
+// source file is plumbing: no program imports it, so it may export what only the package uses.
+// `entriesOf` and `standingsOf` say so, and the lint rules, the tests of the entries, the check
+// of the packed packages (consumer.ts) and the site's reference read it from them.
+//
+// What each entry may import: the promise an entry makes is about what a program that imports it
+// has to have installed.
 //
 //   arcadekit/ecs                         imports no package at all
 //   arcadekit/browser, browser/<Module>   imports Effect, and may import @effect/platform-browser
@@ -11,7 +20,70 @@
 // each file keeps to the rule of the entry it is behind, and imports only files whose rule is no
 // looser than its own, so an entry reaches nothing its rule refuses. That holds the build too,
 // since the build writes each source file to a file of its own (tsconfig.build.json), whose
-// imports are that source's.
+// imports are that source's. It also holds that a source or an example names a package of the
+// workspace by one of its entries.
+
+/** An entry of a package, as its package.json's `exports` names it. */
+export interface Entry {
+  /** The key `exports` gives it, which a program imports it by: ".", "./Sound", "./net/Session". */
+  readonly subpath: string;
+  /** Its `source` condition, as a path in its package: "src/Sound.ts". */
+  readonly file: string;
+}
+
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
+
+/** The entries of a package, from its parsed package.json: each key of `exports` with a `source`. */
+export const entriesOf = (manifest: unknown): readonly Entry[] => {
+  const exported = field(manifest, "exports");
+  return (
+    typeof exported === "object" && exported !== null
+      ? Object.entries(exported)
+      : []
+  ).flatMap(([subpath, target]: [string, unknown]) => {
+    const source = field(target, "source");
+    return typeof source === "string"
+      ? [{ subpath, file: source.replace(/^\.\//u, "") }]
+      : [];
+  });
+};
+
+/** The specifier a program imports an entry by: "." of arcadekit is "arcadekit". */
+export const specifierOf = (name: string, subpath: string): string =>
+  subpath === "." ? name : `${name}/${subpath.slice("./".length)}`;
+
+/** What a source file of a package is to a program that installs it. */
+export type Standing = "entry" | "public" | "plumbing";
+
+/**
+ * What each source file is, given the files that are entries and, for any file, the files it
+ * re-exports names from with `export { … } from` or `export type { … } from`. A file the
+ * entries reach that way is public, and every other file is plumbing.
+ */
+export const standingsOf = (
+  entries: Iterable<string>,
+  reexported: (file: string) => Iterable<string>
+): ((file: string) => Standing) => {
+  const own = new Set(entries);
+  const reached = new Set<string>();
+  const visit = (file: string): void => {
+    if (reached.has(file)) {
+      return;
+    }
+    reached.add(file);
+    for (const from of reexported(file)) {
+      visit(from);
+    }
+  };
+  for (const file of own) {
+    visit(file);
+  }
+  return (file) =>
+    own.has(file) ? "entry" : reached.has(file) ? "public" : "plumbing";
+};
 
 const isEffect = (name: string): boolean =>
   name === "effect" || name.startsWith("effect/");
@@ -78,7 +150,7 @@ export const packages: readonly PackageRules[] = [
   {
     dir: "arcadekit",
     ofFile: (file) => {
-      if (/^src\/ecs(?:\/|$)/u.test(file)) {
+      if (file === "src/ecs" || file.startsWith("src/ecs/")) {
         return ecs;
       }
       return file.startsWith("src/browser/") ? browser : rest;
