@@ -2189,7 +2189,16 @@ describe("a recording a person watches", () => {
   );
 });
 
-describe("Replay.decode", () => {
+/** A payload that throws when a schema reads it, as a getter of a game's own can. */
+const throwing = (): unknown =>
+  Object.defineProperty({}, "x", {
+    enumerable: true,
+    get() {
+      throw new Error("bang");
+    },
+  });
+
+describe("Replay.encode and Replay.decode", () => {
   it.effect(
     "reads the bytes when its Effect runs, not where it is called",
     () =>
@@ -2202,6 +2211,37 @@ describe("Replay.decode", () => {
         expect(yield* Effect.flip(reading)).toMatchObject({
           _tag: "ReplayInvalid",
           problem: "not a recording",
+        });
+      })
+  );
+
+  it.effect(
+    "writes the recording as it is when its Effect runs, not where it is called",
+    () =>
+      Effect.gen(function* () {
+        const changing = { ...(yield* record({ ticks: 2 })).recording };
+        const writing = Replay.encode(changing);
+        Object.assign(changing, { seed: 99 });
+        expect((yield* Replay.decode(yield* writing)).seed).toBe(99);
+      })
+  );
+
+  it.effect(
+    "refuses a recording whose payload throws when it is read, as one with no JSON form",
+    () =>
+      Effect.gen(function* () {
+        const { recording } = yield* record({ ticks: 2 });
+        expect(
+          yield* Effect.flip(
+            Replay.encode({
+              ...recording,
+              log: [{ tick: 0, name: "rp/Drop", payload: throwing() }],
+            })
+          )
+        ).toMatchObject({
+          _tag: "ReplayInvalid",
+          problem: "no JSON form",
+          message: expect.stringContaining("bang"),
         });
       })
   );

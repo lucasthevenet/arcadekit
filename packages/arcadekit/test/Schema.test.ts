@@ -877,3 +877,63 @@ describe("saving and replaying", () => {
     })
   );
 });
+
+describe("Message.encode and Message.encodeAside", () => {
+  /** A payload that throws when a schema reads it, as a getter of a game's own can. */
+  const throwing = (): unknown =>
+    Object.defineProperty({}, "x", {
+      enumerable: true,
+      get() {
+        throw new Error("bang");
+      },
+    });
+
+  it.effect(
+    "write what they are given as it is when the Effect runs, not where they are called",
+    () =>
+      Effect.gen(function* () {
+        const message = { from: "ada", tick: 12, actions: [] };
+        const writing = Message.encode(message);
+        message.tick = 13;
+        expect(unwrap(Message.decode(yield* writing)).tick).toBe(13);
+
+        const aside = { from: "ada", topic: "sc/Topic", body: "before" };
+        const saying = Message.encodeAside(aside);
+        aside.body = "after";
+        expect(unwrap(Message.decodeAside(yield* saying)).body).toBe("after");
+      })
+  );
+
+  it.effect(
+    "refuse a payload or a body that throws when it is read, as one with no JSON form",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          yield* Effect.flip(
+            Message.encode({
+              from: "ada",
+              tick: 12,
+              actions: [{ name: "sc/Move", payload: throwing() }],
+            })
+          )
+        ).toMatchObject({
+          _tag: "MessageInvalid",
+          problem: "not a message",
+          message: "bang",
+        });
+        expect(
+          yield* Effect.flip(
+            Message.encodeAside({
+              from: "ada",
+              topic: "sc/Topic",
+              body: throwing(),
+            })
+          )
+        ).toMatchObject({
+          _tag: "MessageInvalid",
+          problem: "not an aside",
+          message: "bang",
+        });
+      })
+  );
+});
