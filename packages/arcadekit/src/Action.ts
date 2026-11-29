@@ -275,6 +275,21 @@ export interface AnyHandler {
 }
 
 /**
+ * The body of an action's handler, as `Action.handler` takes it: a generator
+ * of the payload and its origin, which may require what the tick may.
+ *
+ * @category Type-level
+ */
+export type HandlerBody<
+  P,
+  Eff extends Effect.Effect<unknown, unknown, unknown>,
+  A,
+> = System.TickGated<
+  Eff,
+  (payload: P, origin: Origin) => Generator<Eff, A, never>
+>;
+
+/**
  * Defines how an action is checked against the game's rules and applied. The
  * handler must finish synchronously. It receives a payload that is already
  * validated, since a payload that the action's schema refuses fails with
@@ -311,10 +326,7 @@ export function handler<
   A,
 >(
   action: Action<N, P, E>,
-  body: System.TickGated<
-    Eff,
-    (payload: P, origin: Origin) => Generator<Eff, A, never>
-  >
+  body: HandlerBody<P, Eff, A>
 ): Handler<
   N,
   P,
