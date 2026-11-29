@@ -11,7 +11,7 @@
 // has to have installed.
 //
 //   arcadekit/ecs                         imports no package at all
-//   arcadekit/browser, browser/<Module>   imports Effect, and may import @effect/platform-browser
+//   arcadekit/Browser, Browser/<Module>   imports Effect, and may import @effect/platform-browser
 //   every other entry of it               imports Effect and nothing else
 //
 //   every entry of @arcadekit/three imports arcadekit, Effect and Three.js, and nothing else
@@ -113,12 +113,12 @@ const ecs: EntryRule = {
 const browser: EntryRule = {
   may: (name) => isEffect(name) || isPlatformBrowser(name),
   page: true,
-  says: "arcadekit/browser and arcadekit/browser/* import Effect, and may import @effect/platform-browser",
+  says: "arcadekit/Browser and arcadekit/Browser/* import Effect, and may import @effect/platform-browser",
 };
 const rest: EntryRule = {
   may: isEffect,
   page: false,
-  says: "every entry of arcadekit but arcadekit/browser and arcadekit/browser/* imports Effect and nothing else, and does not reach src/browser/: what only a page can use goes there",
+  says: "every entry of arcadekit but arcadekit/Browser and arcadekit/Browser/* imports Effect and nothing else, and does not reach src/Browser/: what only a page can use goes there",
 };
 const three: EntryRule = {
   may: (name) => isArcadekit(name) || isEffect(name) || isThree(name),
@@ -153,7 +153,7 @@ export const packages: readonly PackageRules[] = [
       if (file === "src/ecs" || file.startsWith("src/ecs/")) {
         return ecs;
       }
-      return file.startsWith("src/browser/") ? browser : rest;
+      return file.startsWith("src/Browser/") ? browser : rest;
     },
   },
   { dir: "three", ofFile: () => three },

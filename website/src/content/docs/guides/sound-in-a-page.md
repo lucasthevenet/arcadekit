@@ -29,7 +29,7 @@ The sounds of a page's sheets last for the page's lifetime. A level's own sounds
 
 ```ts
 import { Assets, Event, Sound } from "arcadekit";
-import { Audio } from "arcadekit/browser";
+import { Audio } from "arcadekit/Browser";
 import { Schema } from "effect";
 
 const Stepped = Event.define(
@@ -79,4 +79,4 @@ A sheet's file given by URL, and an `Audio.sound`, are downloaded in full and ke
 ## Read more
 
 - [Assets](assets.md), for a level's bundle.
-- [`Sound`](/reference/arcadekit/Sound) and [`Browser`](/reference/arcadekit/browser/Browser) in the API reference.
+- [`Sound`](/reference/arcadekit/Sound) and [`Browser`](/reference/arcadekit/Browser/Browser) in the API reference.

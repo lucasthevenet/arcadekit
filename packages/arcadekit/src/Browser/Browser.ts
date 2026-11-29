@@ -1,11 +1,11 @@
 /**
  * Everything that only a page can use: its display, its input devices, its
- * images and sound, and the way a program starts in it. `arcadekit/browser`
+ * images and sound, and the way a program starts in it. `arcadekit/Browser`
  * is the only entry point that imports a browser package, so a server, a
  * replay or a test of the game imports `arcadekit` alone.
  *
  *   import { App, Driver } from "arcadekit"
- *   import { Browser } from "arcadekit/browser"
+ *   import { Browser } from "arcadekit/Browser"
  *
  *   Browser.runMain(Driver.run(App.define({ plugins: [Game] }), { hz: 60 }), {
  *     target: canvas,

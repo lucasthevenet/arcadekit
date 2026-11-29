@@ -10,7 +10,7 @@ import {
   Schema,
 } from "effect";
 
-import * as Browser from "../src/browser/Browser.ts";
+import * as Browser from "../src/Browser/Browser.ts";
 import {
   Action,
   App,

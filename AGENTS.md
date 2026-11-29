@@ -8,7 +8,7 @@ Run every command with `pnpm` from the repository root.
   - A file is an entry when the package's `exports` names it by its `source` condition (`tooling/lint/entries.ts`). `src/<Module>.ts` is the entry `arcadekit/<Module>`.
   - `src/Net/` holds the modules of `arcadekit/Net`, for games that several machines play.
   - `src/ecs/` is the storage core, in plain TypeScript with no Effect.
-  - `src/browser/` holds what only a page can use, the entry `arcadekit/browser`. Each PascalCase module there is an entry `arcadekit/browser/<Module>`. `internal/` is not an entry.
+  - `src/Browser/` holds what only a page can use, the entry `arcadekit/Browser`. Each PascalCase module there is an entry `arcadekit/Browser/<Module>`. `internal/` is not an entry.
   - `test/` and `bench/` sit beside `src/`.
 - `packages/three/`: the `@arcadekit/three` package, with the same layout.
 - `examples/`: the examples. Each one is a private workspace package with its code in `src/`. It imports `arcadekit` and `@arcadekit/three` by their entries, as a game does. The examples are `demo`, `duel`, `page`, `three`, `relay` and `relay-cloudflare`.

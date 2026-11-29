@@ -9,7 +9,7 @@ A **setting** is a choice that outlives a game: a volume, the keys a player boun
 
 ```ts
 import { App, Driver, Plugin, Setting, System } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect, Schema } from "effect";
 
 const Volume = Setting.define(

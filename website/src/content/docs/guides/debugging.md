@@ -9,7 +9,7 @@ description: "See what a game does as it runs. Learn how to inspect an app's ent
 
 ```ts
 import { App, Driver, Plugin } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
 const Game = Plugin.make("game/Game", {});
@@ -50,7 +50,7 @@ Browser.runMain(
 
 ```ts
 import { App, Driver, System } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { OtlpSerialization, OtlpTracer } from "effect/observability";

@@ -45,7 +45,7 @@ import {
   System,
   Timeline,
 } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Schema } from "effect";
 
 const Cell = Singleton.define("game/Cell", { x: Field.i32 }, { x: 0 });

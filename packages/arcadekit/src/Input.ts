@@ -35,7 +35,7 @@
  * `Input.Source` supplies the devices. A page's keyboard, pointer and gamepads
  * come from the package's other entry point, which only a page imports:
  *
- *   import { Browser } from "arcadekit/browser"
+ *   import { Browser } from "arcadekit/Browser"
  *   Browser.runMain(Driver.run(...), { target: canvas })
  *
  * Nothing provides a source to a replay or a server, and no devices are read
@@ -467,7 +467,7 @@ const noSource: SourceShape = {
  * **Details**
  *
  * A page provides its own source with `Browser.layer()` from
- * `arcadekit/browser`. A test that simulates input provides one it controls,
+ * `arcadekit/Browser`. A test that simulates input provides one it controls,
  * `Input.layer(Input.makeManualSource())`, or makes its game with `Test.make`,
  * which does.
  *

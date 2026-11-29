@@ -72,7 +72,7 @@ Each action holds its payload in JSON form and the tick it arrived at. Actions t
 
 ```ts
 import { App, Driver, Plugin, Replay } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
 const Game = App.define({ plugins: [Plugin.make("game/Game", {})] });

@@ -57,7 +57,7 @@ const program = Effect.gen(function* () {
 
 ```ts
 import { App, Driver, Plugin, Save } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect, Option } from "effect";
 
 const Game = App.define({ plugins: [Plugin.make("game/Game", {})] });
@@ -111,7 +111,7 @@ import {
   System,
   Timer,
 } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
 const Level = Singleton.define(
