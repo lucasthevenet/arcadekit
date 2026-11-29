@@ -1,6 +1,6 @@
 import * as Assets from "arcadekit/Assets";
-import { entityIndex } from "arcadekit/ecs";
-import type { Entity, EntityColumn } from "arcadekit/ecs";
+import { entityIndex } from "arcadekit/Ecs";
+import type { Entity, EntityColumn } from "arcadekit/Ecs";
 import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
 import type { Object3D, Scene as ThreeScene } from "three";

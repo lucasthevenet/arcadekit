@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { Context, Data, Effect, Exit, Metric, Schema } from "effect";
 
 import { TickScheduler } from "../src/App/TickScheduler.ts";
-import { idOf } from "../src/ecs/component.ts";
+import { idOf } from "../src/Ecs/component.ts";
 import type { Spawned } from "../src/index.ts";
 import {
   Action,

@@ -7,7 +7,7 @@
  */
 import { DateTime, Effect, Exit, Schema } from "effect";
 
-import { entityOf } from "../src/ecs/component.ts";
+import { entityOf } from "../src/Ecs/component.ts";
 import type { Spawned } from "../src/index.ts";
 import {
   Action,

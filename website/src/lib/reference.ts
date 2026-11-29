@@ -71,7 +71,7 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
         "View",
       ],
     },
-    { label: "Storage", modules: ["ecs"] },
+    { label: "Storage", modules: ["Ecs"] },
     {
       label: "Browser",
       modules: ["Browser", "Browser/Browser", "Browser/Audio"],

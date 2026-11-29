@@ -19,10 +19,10 @@
  */
 import { Context, Effect } from "effect";
 
-import { entityGeneration, entityIndex } from "./ecs/component.ts";
-import type { ComponentDef, Entity, FieldDef } from "./ecs/component.ts";
-import type { EntityColumn } from "./ecs/query.ts";
-import type { World as EcsWorld } from "./ecs/world.ts";
+import { entityGeneration, entityIndex } from "./Ecs/component.ts";
+import type { ComponentDef, Entity, FieldDef } from "./Ecs/component.ts";
+import type { EntityColumn } from "./Ecs/query.ts";
+import type { World as EcsWorld } from "./Ecs/world.ts";
 import * as Query from "./Query.ts";
 import { Frame, Time, World } from "./Services.ts";
 import type { FrameState } from "./Services.ts";

@@ -2,11 +2,11 @@ import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
 import { partsOf } from "../src/App/Parts.ts";
-import type { ReadonlyColumnsOf } from "../src/ecs/component.ts";
-import { entityIndex } from "../src/ecs/index.ts";
-import { World as EcsWorld } from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
-import type { RowOf } from "../src/ecs/relation.ts";
+import type { ReadonlyColumnsOf } from "../src/Ecs/component.ts";
+import { entityIndex } from "../src/Ecs/index.ts";
+import { World as EcsWorld } from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
+import type { RowOf } from "../src/Ecs/relation.ts";
 import {
   Action,
   App,

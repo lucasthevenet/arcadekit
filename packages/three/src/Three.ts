@@ -61,7 +61,7 @@
  * `Camera` and `Sprite`.
  */
 import type * as Assets from "arcadekit/Assets";
-import type { ComponentDef, RequiredOf } from "arcadekit/ecs";
+import type { ComponentDef, RequiredOf } from "arcadekit/Ecs";
 import type { Frame, Time, World } from "arcadekit/Services";
 import type * as Transform2d from "arcadekit/Transform2d";
 import type * as Transform3d from "arcadekit/Transform3d";

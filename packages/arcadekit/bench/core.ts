@@ -1,6 +1,6 @@
 /**
  * The storage core's benchmark: every variant here goes through
- * `arcadekit/ecs` and nothing else, so it imports no Effect.
+ * `arcadekit/Ecs` and nothing else, so it imports no Effect.
  *
  * Every variant of the first group does the same work: pos += vel * dt over
  * the same 100,000 entities. Each reports the median time of a pass, after
@@ -26,8 +26,8 @@ import {
   Field,
   World,
   entityIndex,
-} from "../src/ecs/index.ts";
-import type { Entity, Terms } from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
+import type { Entity, Terms } from "../src/Ecs/index.ts";
 import { Query } from "../src/Query.ts";
 
 // Not exported: a loop that reads an exported constant reads it through the

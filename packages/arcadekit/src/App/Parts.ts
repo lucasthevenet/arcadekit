@@ -1,8 +1,8 @@
 import { Effect } from "effect";
 
-import type { CommandBuffer } from "../ecs/commands.ts";
-import type { Spawned } from "../ecs/spawned.ts";
-import type { World } from "../ecs/world.ts";
+import type { CommandBuffer } from "../Ecs/commands.ts";
+import type { Spawned } from "../Ecs/spawned.ts";
+import type { World } from "../Ecs/world.ts";
 import type { EventBus } from "../EventBus.ts";
 import type { Undrawn } from "../InputControls.ts";
 import type { Recording } from "../Replay.ts";

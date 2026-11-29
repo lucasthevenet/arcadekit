@@ -6,8 +6,8 @@ import { Effect, Exit, Layer, Schema } from "effect";
 
 import * as Build from "../src/App/build.ts";
 import { partsOf } from "../src/App/Parts.ts";
-import { entityOf, idOf } from "../src/ecs/component.ts";
-import { World as EcsWorld, readSnapshot } from "../src/ecs/index.ts";
+import { entityOf, idOf } from "../src/Ecs/component.ts";
+import { World as EcsWorld, readSnapshot } from "../src/Ecs/index.ts";
 import type { ReadingEvents } from "../src/Event.ts";
 import {
   Action,

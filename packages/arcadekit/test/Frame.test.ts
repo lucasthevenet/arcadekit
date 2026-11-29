@@ -9,13 +9,13 @@ import {
   Schema,
 } from "effect";
 
-import { entityIndex } from "../src/ecs/component.ts";
+import { entityIndex } from "../src/Ecs/component.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
   readSnapshot,
-} from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,

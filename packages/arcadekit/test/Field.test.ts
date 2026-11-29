@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { World as EcsWorld, SnapshotError } from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
+import { World as EcsWorld, SnapshotError } from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import { Component, Field, Query, Singleton } from "../src/index.ts";
 import type { Entity, JsonValue, RefCodec } from "../src/index.ts";
 

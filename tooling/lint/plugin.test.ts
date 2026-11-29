@@ -980,7 +980,7 @@ new RuleTester().run("no-renamed-import", plugin.rules["no-renamed-import"], {
     `import type { Refused } from "../Save.ts";`,
     `import * as Query from "../Query.ts";`,
     `import { make as makeSystem } from "./system.ts";`,
-    `import { World as EcsWorld } from "arcadekit/ecs";`,
+    `import { World as EcsWorld } from "arcadekit/Ecs";`,
     `import { Random as EffectRandom } from "effect";`,
     `import { Scene as ThreeScene } from "three";`,
     `import { Bus as EventBusOf } from "../EventBus.ts";`,

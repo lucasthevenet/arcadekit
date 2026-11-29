@@ -16,9 +16,9 @@ import type { Effect, Fiber } from "effect";
 
 import * as Action from "../Action.ts";
 import { Intake, jsonFormOf, jsonOf, said } from "../ActionIntake.ts";
-import type { CommandBuffer } from "../ecs/commands.ts";
-import type { Spawned } from "../ecs/spawned.ts";
-import type { World } from "../ecs/world.ts";
+import type { CommandBuffer } from "../Ecs/commands.ts";
+import type { Spawned } from "../Ecs/spawned.ts";
+import type { World } from "../Ecs/world.ts";
 import type { EventBus } from "../EventBus.ts";
 import type { Log } from "../ReplayLog.ts";
 import type { Runner } from "./Runner.ts";

@@ -1,10 +1,10 @@
 import { Cause, Exit, Schema } from "effect";
 
-import { SnapshotError } from "./ecs/snapshot.ts";
-import type { WithSpawned } from "./ecs/spawned.ts";
-import { isPlain } from "./ecs/store.ts";
-import type { Store } from "./ecs/store.ts";
-import type { World } from "./ecs/world.ts";
+import { SnapshotError } from "./Ecs/snapshot.ts";
+import type { WithSpawned } from "./Ecs/spawned.ts";
+import { isPlain } from "./Ecs/store.ts";
+import type { Store } from "./Ecs/store.ts";
+import type { World } from "./Ecs/world.ts";
 import { STORE, decode, encode } from "./Event.ts";
 import type { Emitter, Event, Invalid, ReadingEvents } from "./Event.ts";
 import { Outbox } from "./EventOutbox.ts";

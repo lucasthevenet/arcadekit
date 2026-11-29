@@ -1,4 +1,4 @@
-import type { ComponentDef } from "arcadekit/ecs";
+import type { ComponentDef } from "arcadekit/Ecs";
 import * as Transform2d from "arcadekit/Transform2d";
 import * as Transform3d from "arcadekit/Transform3d";
 

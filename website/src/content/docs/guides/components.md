@@ -121,7 +121,7 @@ A component added without a value is all zeros, but for the `initial` of each `j
 
 ```ts
 import { Component, Field } from "arcadekit";
-import { World } from "arcadekit/ecs";
+import { World } from "arcadekit/Ecs";
 
 const Size = Component.define(
   "game/Size",
@@ -139,7 +139,7 @@ A component can **require** others. A spawn or an add of it gives the entity eac
 
 ```ts
 import { Component, Field, Transform3d } from "arcadekit";
-import { World } from "arcadekit/ecs";
+import { World } from "arcadekit/Ecs";
 
 const Rock = Component.define(
   "game/Rock",
@@ -184,4 +184,4 @@ A query requires a tag with `Query.with`, as `Dazed` does. See [queries](queries
 
 ## Read more
 
-- [`Field`](/reference/arcadekit/Field), [`Entity`](/reference/arcadekit/ecs#entity), [`Component`](/reference/arcadekit/ecs#component) and [`Transform3d`](/reference/arcadekit/Transform3d) in the API reference.
+- [`Field`](/reference/arcadekit/Field), [`Entity`](/reference/arcadekit/Ecs#entity), [`Component`](/reference/arcadekit/Ecs#component) and [`Transform3d`](/reference/arcadekit/Transform3d) in the API reference.

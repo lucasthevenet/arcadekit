@@ -38,7 +38,7 @@ import {
 } from "arcadekit";
 import { System } from "arcadekit";
 import type { Frame, Time } from "arcadekit";
-import type { ComponentDef, ComponentInput } from "arcadekit/ecs";
+import type { ComponentDef, ComponentInput } from "arcadekit/Ecs";
 import { Effect, Layer } from "effect";
 import { BoxGeometry, InstancedMesh, MeshBasicMaterial, Object3D } from "three";
 

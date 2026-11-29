@@ -152,8 +152,8 @@ describe.runIf(built)("a module's page", () => {
       REPO_ROOT,
       "packages/arcadekit",
       "arcadekit",
-      "ecs",
-      "packages/arcadekit/src/ecs/index.ts"
+      "Ecs",
+      "packages/arcadekit/src/Ecs/index.ts"
     ).exports.map((item) => item.parts[0]?.source);
     const files = written.map((source) => source?.file);
     // Each file's exports together: once another file's start, none follows.
@@ -185,7 +185,7 @@ describe.runIf(built)("a module's page", () => {
     const state = signatureOf("State", "State");
     expect(state).toContain("readonly values: readonly V[];");
     expect(state).not.toMatch(/private|@internal/u);
-    const world = signatureOf("ecs", "World", "ecs/index.ts");
+    const world = signatureOf("Ecs", "World", "Ecs/index.ts");
     expect(world).toContain("class World");
     expect(world).not.toMatch(/private|@internal|_recTable|_reserve/u);
   });

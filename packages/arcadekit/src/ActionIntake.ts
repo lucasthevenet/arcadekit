@@ -2,9 +2,9 @@ import { Cause, Exit, Schema } from "effect";
 
 import { INTAKE, InvalidPayload } from "./Action.ts";
 import type { Any } from "./Action.ts";
-import { SnapshotError } from "./ecs/snapshot.ts";
-import { isPlain } from "./ecs/store.ts";
-import type { Store } from "./ecs/store.ts";
+import { SnapshotError } from "./Ecs/snapshot.ts";
+import { isPlain } from "./Ecs/store.ts";
+import type { Store } from "./Ecs/store.ts";
 
 /**
  * Summarizes an error in a few words, for a log entry or a message.

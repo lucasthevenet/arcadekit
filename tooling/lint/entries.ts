@@ -10,7 +10,7 @@
 // What each entry may import: the promise an entry makes is about what a program that imports it
 // has to have installed.
 //
-//   arcadekit/ecs                         imports no package at all
+//   arcadekit/Ecs                         imports no package at all
 //   arcadekit/Browser, Browser/<Module>   imports Effect, and may import @effect/platform-browser
 //   every other entry of it               imports Effect and nothing else
 //
@@ -108,7 +108,7 @@ export interface EntryRule {
 const ecs: EntryRule = {
   may: () => false,
   page: false,
-  says: "arcadekit/ecs is the storage core alone, plain TypeScript: it imports no package, and no file outside src/ecs",
+  says: "arcadekit/Ecs is the storage core alone, plain TypeScript: it imports no package, and no file outside src/Ecs",
 };
 const browser: EntryRule = {
   may: (name) => isEffect(name) || isPlatformBrowser(name),
@@ -142,7 +142,7 @@ export const mayReach = (from: EntryRule, to: EntryRule): boolean =>
 export interface PackageRules {
   /** Its folder under packages/. */
   readonly dir: string;
-  /** The rule of a source file, by its path in the package, such as "src/ecs/world.ts". */
+  /** The rule of a source file, by its path in the package, such as "src/Ecs/world.ts". */
   readonly ofFile: (file: string) => EntryRule;
 }
 
@@ -150,7 +150,7 @@ export const packages: readonly PackageRules[] = [
   {
     dir: "arcadekit",
     ofFile: (file) => {
-      if (file === "src/ecs" || file.startsWith("src/ecs/")) {
+      if (file === "src/Ecs" || file.startsWith("src/Ecs/")) {
         return ecs;
       }
       return file.startsWith("src/Browser/") ? browser : rest;

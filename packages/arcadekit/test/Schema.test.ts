@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Option, Predicate, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
-import { entityOf } from "../src/ecs/component.ts";
+import { entityOf } from "../src/Ecs/component.ts";
 import {
   Action,
   App,

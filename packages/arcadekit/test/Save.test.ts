@@ -17,7 +17,7 @@ import {
   World as EcsWorld,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
 import {
   Action,
   App,

@@ -44,7 +44,7 @@ Entities with the same set of components share a table, and each field of a comp
 
 A component that is added and removed often, such as a `Stunned` tag, or that few entities have, can use `"sparse"` storage instead, in a set of its own. Adding or removing it then doesn't move the entity to another table.
 
-The storage core is `arcadekit/ecs`. It is plain synchronous TypeScript that imports nothing outside itself, not even Effect. Its world's `view` takes a query made with `Query`, from `arcadekit`.
+The storage core is `arcadekit/Ecs`. It is plain synchronous TypeScript that imports nothing outside itself, not even Effect. Its world's `view` takes a query made with `Query`, from `arcadekit`.
 
 A component's name is a literal the compiler reads, such as `"game/Hero"`. A name it knows only as `string` doesn't compile.
 
@@ -59,7 +59,7 @@ import {
   entityIndex,
   Field,
   World,
-} from "arcadekit/ecs";
+} from "arcadekit/Ecs";
 
 const Position = Component.define("game/Position", {
   x: Field.f32,
@@ -78,7 +78,7 @@ world.isAlive(rock); // false, permanently
 - A world holds at most 4,194,304 entities at a time, the range of a 22-bit index. Spawning past that throws.
 - An id is an integer below 2^53 when the game runs. It is an integer in JSON, in a save and in an action's payload, where [`EntityId`](/reference/arcadekit/Schemas) is its schema.
 - To the compiler an id is not a number. Compare ids with `===` and key a `Map` or a `Set` with them, but no typed array, number field or arithmetic takes one: a `Uint32Array` or a bitwise operator would keep only an id's low 32 bits, and lose the generation of a slot reused more than 1,023 times. Keep an id in a `Field.entity` or a relation.
-- `entityIndex` and `entityGeneration`, from `arcadekit/ecs`, read the two parts, as numbers.
+- `entityIndex` and `entityGeneration`, from `arcadekit/Ecs`, read the two parts, as numbers.
 
 ## Effect outside, plain loops inside
 

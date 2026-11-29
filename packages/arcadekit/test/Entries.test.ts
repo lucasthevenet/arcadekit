@@ -7,7 +7,7 @@ import * as Action from "../src/Action.ts";
 import * as Assets from "../src/Assets.ts";
 import * as BrowserEntry from "../src/Browser/index.ts";
 import * as Driver from "../src/Driver.ts";
-import * as Ecs from "../src/ecs/index.ts";
+import * as Ecs from "../src/Ecs/index.ts";
 import * as Main from "../src/index.ts";
 import type { ReadingWorld, WritingWorld } from "../src/index.ts";
 import * as Input from "../src/Input.ts";
@@ -175,7 +175,7 @@ describe("the package's entries", () => {
     expect(subpaths).toContain("./Browser/Audio");
     expect(subpaths).toContain("./Net");
     expect(subpaths).toContain("./Net/Session");
-    expect(subpaths).toContain("./ecs");
+    expect(subpaths).toContain("./Ecs");
     expect(subpaths.length).toBe(43);
     // Every source file is behind some entry.
     const reached = new Set(entries.flatMap(({ file }) => reach(file).files));
@@ -185,15 +185,15 @@ describe("the package's entries", () => {
   });
 
   // What a source may import or name, by the entry it is behind, is held by
-  // the Oxlint rules of tooling/lint/plugin.ts, file by file: arcadekit/ecs
-  // imports no package and nothing outside src/ecs, no entry but
+  // the Oxlint rules of tooling/lint/plugin.ts, file by file: arcadekit/Ecs
+  // imports no package and nothing outside src/Ecs, no entry but
   // arcadekit/Browser's imports anything but Effect, reaches their files or
   // names what only a page has, and no source makes code from text.
 
-  it("arcadekit/ecs is all of the storage core", () => {
-    expect(reach(sourceOf("./ecs")).files).toEqual(
+  it("arcadekit/Ecs is all of the storage core", () => {
+    expect(reach(sourceOf("./Ecs")).files).toEqual(
       Object.keys(sources)
-        .filter((file) => file.startsWith("../src/ecs/"))
+        .filter((file) => file.startsWith("../src/Ecs/"))
         .toSorted()
     );
   });
@@ -213,7 +213,7 @@ describe("the package's entries", () => {
     ).toEqual(
       [
         ...browserFiles,
-        "../src/ecs/index.ts",
+        "../src/Ecs/index.ts",
         ...Object.keys(sources).filter((file) =>
           file.startsWith("../src/Net/")
         ),
@@ -352,7 +352,7 @@ describe("arcadekit/Browser", () => {
   });
 });
 
-describe("arcadekit/ecs", () => {
+describe("arcadekit/Ecs", () => {
   const Position = Ecs.Component.define("en/Position", {
     x: Ecs.Field.f32,
     y: Ecs.Field.f32,
@@ -473,9 +473,15 @@ const byTheApp: readonly unknown[] = [
   System.Locals,
 ];
 
-/** Every module an entry gives by its own name, as `arcadekit/Input`, and what it exports. */
+/**
+ * Every module an entry gives by its own name, as `arcadekit/Input`, and what it exports. A
+ * folder's entry, such as `arcadekit/Net`, gives modules, and is none.
+ */
 const named = subpaths
-  .filter((subpath) => /\/[A-Z]\w*$/u.test(subpath))
+  .filter(
+    (subpath) =>
+      /\/[A-Z]\w*$/u.test(subpath) && !sourceOf(subpath).endsWith("/index.ts")
+  )
   .map((subpath) => ({
     entry: `arcadekit${subpath.slice(1)}`,
     exports: Object.entries(

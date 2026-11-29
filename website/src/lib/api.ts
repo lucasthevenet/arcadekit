@@ -487,7 +487,7 @@ const signatureOf = (parsed: DeclarationFile, node: Node) =>
   textOf(parsed, node)
     .replace(/^declare /u, "")
     .replaceAll(/\b([A-Za-z_]\w*)\$\d+\b/gu, "$1")
-    // An inferred type names what another file declares as `import("./ecs/component.ts").Ref`.
+    // An inferred type names what another file declares as `import("./Ecs/component.ts").Ref`.
     .replaceAll(/\bimport\("[^"]+"\)\./gu, "");
 
 const lineOf = (source: string, offset: number) =>

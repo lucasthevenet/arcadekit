@@ -1,6 +1,6 @@
 import * as Color from "arcadekit/Color";
-import { entityGeneration, entityIndex } from "arcadekit/ecs";
-import type { Entity, EntityColumn } from "arcadekit/ecs";
+import { entityGeneration, entityIndex } from "arcadekit/Ecs";
+import type { Entity, EntityColumn } from "arcadekit/Ecs";
 import {
   DynamicDrawUsage,
   InstancedBufferAttribute,

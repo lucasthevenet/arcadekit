@@ -1,12 +1,12 @@
 import { Cause, Exit, Schema } from "effect";
 
-import type { CommandBuffer } from "./ecs/commands.ts";
-import type { Entity } from "./ecs/component.ts";
-import { readSingleton, readSnapshot, writeSnapshot } from "./ecs/contents.ts";
-import { SnapshotError } from "./ecs/snapshot.ts";
-import type { Spawned } from "./ecs/spawned.ts";
-import type { Store } from "./ecs/store.ts";
-import type { World } from "./ecs/world.ts";
+import type { CommandBuffer } from "./Ecs/commands.ts";
+import type { Entity } from "./Ecs/component.ts";
+import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
+import { SnapshotError } from "./Ecs/snapshot.ts";
+import type { Spawned } from "./Ecs/spawned.ts";
+import type { Store } from "./Ecs/store.ts";
+import type { World } from "./Ecs/world.ts";
 import { Contents } from "./Migrate.ts";
 import type { Migration } from "./Migrate.ts";
 import { LoadRefused, Refused } from "./Save.ts";

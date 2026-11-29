@@ -1,15 +1,15 @@
-import { CommandBuffer } from "./ecs/commands.ts";
+import { CommandBuffer } from "./Ecs/commands.ts";
 import type {
   ComponentDef,
   Entity,
   Schema,
   SingletonSpec,
   ValueOf,
-} from "./ecs/component.ts";
-import type { PatchOf, RelationDef } from "./ecs/relation.ts";
-import { placed } from "./ecs/spawned.ts";
-import type { Spawned } from "./ecs/spawned.ts";
-import type { World as EcsWorld } from "./ecs/world.ts";
+} from "./Ecs/component.ts";
+import type { PatchOf, RelationDef } from "./Ecs/relation.ts";
+import { placed } from "./Ecs/spawned.ts";
+import type { Spawned } from "./Ecs/spawned.ts";
+import type { World as EcsWorld } from "./Ecs/world.ts";
 import type { Event, Reader, ReadingEvents } from "./Event.ts";
 import type { EventBus } from "./EventBus.ts";
 import type { ReadingWorld, Spawning, WritingWorld } from "./Services.ts";

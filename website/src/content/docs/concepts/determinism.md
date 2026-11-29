@@ -86,4 +86,4 @@ In a multiplayer game, a broken rule is caught at the first hash check after it 
 ## Read more
 
 - [Saving and loading](../guides/saving-and-loading.md) and [replays](../guides/replays.md).
-- [`Random`](/reference/arcadekit/Services#random) and the world's [`hash`](/reference/arcadekit/ecs#world) in the API reference.
+- [`Random`](/reference/arcadekit/Services#random) and the world's [`hash`](/reference/arcadekit/Ecs#world) in the API reference.

@@ -1,9 +1,9 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Schema } from "effect";
 
-import { idOf } from "../src/ecs/component.ts";
-import { World as EcsWorld } from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
+import { idOf } from "../src/Ecs/component.ts";
+import { World as EcsWorld } from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,

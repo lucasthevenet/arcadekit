@@ -14,11 +14,11 @@
 import { Context, Random as EffectRandom, Option } from "effect";
 
 import * as Action from "../Action.ts";
-import type { CommandBuffer } from "../ecs/commands.ts";
-import { Component, Field } from "../ecs/component.ts";
-import { Rng } from "../ecs/random.ts";
-import type { Spawned } from "../ecs/spawned.ts";
-import type { World as EcsWorld } from "../ecs/world.ts";
+import type { CommandBuffer } from "../Ecs/commands.ts";
+import { Component, Field } from "../Ecs/component.ts";
+import { Rng } from "../Ecs/random.ts";
+import type { Spawned } from "../Ecs/spawned.ts";
+import type { World as EcsWorld } from "../Ecs/world.ts";
 import type { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
 import { Board } from "../InputControls.ts";

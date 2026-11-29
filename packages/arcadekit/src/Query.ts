@@ -20,7 +20,7 @@ import type { Effect } from "effect";
 import { dual } from "effect/Function";
 import * as Pipeable from "effect/Pipeable";
 
-import type { RemovedReader } from "./ecs/changes.ts";
+import type { RemovedReader } from "./Ecs/changes.ts";
 import type {
   ComponentDef,
   MaybeTerm,
@@ -28,8 +28,8 @@ import type {
   Schema,
   Storage,
   WatchedTerm,
-} from "./ecs/component.ts";
-import type { Described, QuerySpec, QueryView, Terms } from "./ecs/query.ts";
+} from "./Ecs/component.ts";
+import type { Described, QuerySpec, QueryView, Terms } from "./Ecs/query.ts";
 import { World } from "./Services.ts";
 import { whole } from "./ServicesHanded.ts";
 import { lookup, service } from "./Util/lookup.ts";

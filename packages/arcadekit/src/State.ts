@@ -27,13 +27,13 @@
  */
 import { Effect } from "effect";
 
-import { Component, Field } from "./ecs/component.ts";
+import { Component, Field } from "./Ecs/component.ts";
 import type {
   ComponentDef,
   FieldDef,
   LiteralName,
   SingletonSpec,
-} from "./ecs/component.ts";
+} from "./Ecs/component.ts";
 import type { AddsOf } from "./Query.ts";
 import { World } from "./Services.ts";
 import type { Sim, Spawning } from "./Services.ts";

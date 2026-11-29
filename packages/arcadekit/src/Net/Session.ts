@@ -75,7 +75,7 @@ import { build } from "../App/build.ts";
 import type { Reins } from "../App/build.ts";
 import { partsOf } from "../App/Parts.ts";
 import type { Paced } from "../Driver.ts";
-import { add, addString, finish } from "../ecs/hash.ts";
+import { add, addString, finish } from "../Ecs/hash.ts";
 import * as Plugin from "../Plugin.ts";
 import { flatten } from "../PluginOrder.ts";
 import type * as Save from "../Save.ts";

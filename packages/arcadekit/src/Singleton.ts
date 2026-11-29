@@ -16,14 +16,14 @@
  */
 import type { Effect } from "effect";
 
-import { Component } from "./ecs/component.ts";
+import { Component } from "./Ecs/component.ts";
 import type {
   ComponentDef,
   FieldDef,
   Schema,
   SingletonSpec,
   ValueOf,
-} from "./ecs/component.ts";
+} from "./Ecs/component.ts";
 import { World } from "./Services.ts";
 import type { Sim } from "./Services.ts";
 import { lookup, service } from "./Util/lookup.ts";

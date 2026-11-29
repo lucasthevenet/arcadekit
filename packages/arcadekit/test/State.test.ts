@@ -1,8 +1,8 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Cause, Context, Data, Effect, Exit, Result, Schema } from "effect";
 
-import { entityIndex } from "../src/ecs/component.ts";
-import { World as EcsWorld } from "../src/ecs/index.ts";
+import { entityIndex } from "../src/Ecs/component.ts";
+import { World as EcsWorld } from "../src/Ecs/index.ts";
 import {
   Action,
   App,

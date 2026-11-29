@@ -12,9 +12,9 @@
  * holds once, beside its entities, is a singleton, which `Singleton.define`
  * makes.
  */
-import { Component } from "./ecs/component.ts";
-import type { ComponentDef, Schema, Storage } from "./ecs/component.ts";
-import type { RelationDef } from "./ecs/relation.ts";
+import { Component } from "./Ecs/component.ts";
+import type { ComponentDef, Schema, Storage } from "./Ecs/component.ts";
+import type { RelationDef } from "./Ecs/relation.ts";
 
 /**
  * A component's definition, as `Component.define`, `Component.tag` and

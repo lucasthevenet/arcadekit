@@ -14,7 +14,7 @@
  * requires `Three.plugin`.
  */
 import type * as Assets from "arcadekit/Assets";
-import type { Entity } from "arcadekit/ecs";
+import type { Entity } from "arcadekit/Ecs";
 import type * as System from "arcadekit/System";
 import type { Object3D } from "three";
 
