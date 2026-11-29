@@ -2188,3 +2188,21 @@ describe("a recording a person watches", () => {
     }).pipe(Effect.scoped)
   );
 });
+
+describe("Replay.decode", () => {
+  it.effect(
+    "reads the bytes when its Effect runs, not where it is called",
+    () =>
+      Effect.gen(function* () {
+        const bytes = yield* Replay.encode(
+          (yield* record({ ticks: 2 })).recording
+        );
+        const reading = Replay.decode(bytes);
+        bytes.fill(0);
+        expect(yield* Effect.flip(reading)).toMatchObject({
+          _tag: "ReplayInvalid",
+          problem: "not a recording",
+        });
+      })
+  );
+});

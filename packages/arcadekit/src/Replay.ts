@@ -218,33 +218,27 @@ export const encode = (
  * @category Codecs
  */
 export const decode = (bytes: Uint8Array): Effect.Effect<Recording, Invalid> =>
-  Effect.suspend(() => {
-    const read = Schema.decodeUnknownExit(codec)(bytes);
-    if (Exit.isFailure(read)) {
-      return Exit.fail(
-        bytes[0] === OPEN_BRACE
-          ? new Invalid({
-              problem: "older format",
-              message:
-                "It was written as text by an earlier arcadekit, and this version reads a recording in bytes.",
-            })
-          : new Invalid({
-              problem: "not a recording",
-              message: said(Cause.squash(read.cause)),
-            })
-      );
-    }
-    const { save, seed, ...played } = read.value;
-    if (save === undefined) {
-      return Exit.succeed(recorded({ ...played, seed: seed ?? 0 }));
-    }
-    // The schema read the save once already, to check it.
-    return Exit.match(Save.decode(save), {
-      onSuccess: (loaded) =>
-        Exit.succeed(recorded({ ...played, save: loaded })),
-      onFailure: (cause) => Exit.die(Cause.squash(cause)),
-    });
-  });
+  // The schema reads the bytes where it is called, so it is called when the
+  // Effect runs.
+  Effect.suspend(() => Schema.decodeUnknownEffect(codec)(bytes)).pipe(
+    Effect.mapError((error) =>
+      bytes[0] === OPEN_BRACE
+        ? new Invalid({
+            problem: "older format",
+            message:
+              "It was written as text by an earlier arcadekit, and this version reads a recording in bytes.",
+          })
+        : new Invalid({ problem: "not a recording", message: said(error) })
+    ),
+    Effect.flatMap(({ save, seed, ...played }) =>
+      save === undefined
+        ? Effect.succeed(recorded({ ...played, seed: seed ?? 0 }))
+        : // The schema read the save once already, to check it.
+          Effect.map(Effect.orDie(Save.decode(save)), (loaded) =>
+            recorded({ ...played, save: loaded })
+          )
+    )
+  );
 
 /**
  * A world's hash differs from the one recorded at the same point in the game.
