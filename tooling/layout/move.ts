@@ -119,7 +119,7 @@ export const pathAfter = (step: Step, path: string): string => {
   return path;
 };
 
-const escape = (text: string): string =>
+export const escape = (text: string): string =>
   text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
 /** The package a path is in, as its folder from the root, such as "packages/three". */

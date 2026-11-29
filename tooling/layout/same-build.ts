@@ -21,6 +21,7 @@ import { posix } from "node:path";
 import { parseSync } from "oxc-parser";
 
 import {
+  escape,
   importKey,
   packageOf,
   pathAfter,
@@ -275,13 +276,38 @@ const compareSite = (
   const has = (path: string): boolean => existsSync(join(before, path));
   const afterPages = new Set(pages(after));
   const paired = new Set<string>();
+  // The reference writes a module's subpath as a name of its own: a label of the sidebar, a
+  // title, the namespace of the snippet that imports a folder's entry. <span>net/Drift</span>,
+  // <title>net | arcadekit, content="net/Drift", import * as net from. A heading's id is
+  // lowercase either way.
+  const opens = [">", "> ", 'content="', "* as "].map(escape).join("|");
+  const closes = ["<", " <", " |", '"', " from"].map(escape).join("|");
+  const labels = [...step.entries]
+    .map(([from, to]) =>
+      [from, to].map((entry) => entry.replace(/^(?:@[^/]+\/)?[^/]+\//u, ""))
+    )
+    .toSorted(([a = ""], [b = ""]) => b.length - a.length);
+  const relabel = (text: string): string =>
+    labels.reduce(
+      (out, [from = "", to = ""]) =>
+        out.replaceAll(
+          new RegExp(`(?<=${opens})${escape(from)}(?=${closes})`, "gu"),
+          to
+        ),
+      text
+    );
+  const index = "/index.html";
   let moved = 0;
   const reports = pages(before)
     .toSorted()
     .map((file): Report => {
       const home = /^website\/dist\/reference\/([^/]+)\//u.exec(file)?.[1];
       const pkg = home === undefined ? undefined : `packages/${home}`;
-      const afterFile = rewriteMentions(step, file, pkg, has).text;
+      // A moved entry's page is at its new address. The rewrite of an entry leaves a name that
+      // goes on with a path, so the address is rewritten without its file.
+      const afterFile = file.endsWith(index)
+        ? `${rewriteMentions(step, file.slice(0, -index.length), pkg, has).text}${index}`
+        : rewriteMentions(step, file, pkg, has).text;
       if (!afterPages.has(afterFile)) {
         return {
           file,
@@ -290,12 +316,14 @@ const compareSite = (
         };
       }
       paired.add(afterFile);
-      const old = rewriteMentions(
-        step,
-        readFileSync(join(before, file), "utf8"),
-        pkg,
-        has
-      ).text;
+      const old = relabel(
+        rewriteMentions(
+          step,
+          readFileSync(join(before, file), "utf8"),
+          pkg,
+          has
+        ).text
+      );
       const now = readFileSync(join(after, afterFile), "utf8");
       const lines = (text: string): string[] =>
         [...text.matchAll(anchors)].map(
@@ -303,7 +331,12 @@ const compareSite = (
         );
       const [oldLines, nowLines] = [lines(old), lines(now)];
       moved += oldLines.filter((one, i) => one !== nowLines[i]).length;
-      const strip = (text: string): string => text.replaceAll(/#L\d+/gu, "");
+      // Without the line anchors, and without Starlight's digest of the sidebar's labels and
+      // links, which a moved address changes and which the comparison reads in full.
+      const strip = (text: string): string =>
+        text
+          .replaceAll(/#L\d+/gu, "")
+          .replaceAll(/(<sl-sidebar-state-persist data-hash=")[^"]*"/gu, '$1"');
       return strip(old) === strip(now)
         ? { file, verdict: "same" }
         : {
