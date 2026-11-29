@@ -8,4 +8,4 @@ The packages are built by the TypeScript compiler, one file of `dist/` for each 
 What breaks:
 
 - Each module no longer exports a copy of its own namespace, such as `Transform3d_exports` in JavaScript and `Transform3d_d_exports` in its declarations. A game that named one names the module instead.
-- The built files of `arcadekit/ecs`, `arcadekit/Net` and `arcadekit/Browser` are `dist/ecs/index.js`, `dist/Net/index.js` and `dist/Browser/index.js`. A game that imports the entries by name is not affected.
+- The built files of `arcadekit/Ecs`, `arcadekit/Net` and `arcadekit/Browser` are `dist/Ecs/index.js`, `dist/Net/index.js` and `dist/Browser/index.js`. A game that imports the entries by name is not affected.

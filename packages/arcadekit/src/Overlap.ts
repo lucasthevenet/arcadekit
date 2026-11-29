@@ -22,9 +22,9 @@
  * square root, so they belong inside a loop of the tick and give the same
  * answer on every machine.
  */
-import { Component, Field } from "./ecs/component.ts";
-import type { ComponentDef, Entity } from "./ecs/component.ts";
-import type { QueryView } from "./ecs/query.ts";
+import { Component, Field } from "./Ecs/component.ts";
+import type { ComponentDef, Entity } from "./Ecs/component.ts";
+import type { QueryView } from "./Ecs/query.ts";
 import { Position } from "./Transform2d.ts";
 
 /**

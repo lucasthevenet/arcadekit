@@ -12,7 +12,7 @@ Types:
 - `Event.EventDef` is `Event.Event`, `Event.EventReader` is `Event.Reader`, and `Event.EventHandle` is `Event.Emitter`.
 - `Action.ActionDef` is `Action.Action`, and `Action.AnyActionDef` is `Action.Any`.
 - `State.StateView` is `State.Reader`, and `State.StateHandle` is `State.Setter`.
-- `ComponentDef` and `RelationDef` of `arcadekit` are `Component.Component` and `Component.Relation`. `arcadekit/ecs` keeps `ComponentDef` and `RelationDef`.
+- `ComponentDef` and `RelationDef` of `arcadekit` are `Component.Component` and `Component.Relation`. `arcadekit/Ecs` keeps `ComponentDef` and `RelationDef`.
 - The interface of `Input.Source` is `Input.SourceShape`, and that of `Sound.Output` is `Sound.OutputShape`.
 - `Sound.Line` is `Sound.Binding`, `Sound.Options` is `Sound.PlayOptions`, and `Sound.Scored`, what a recorder notes of a channel, is `Sound.Told`.
 - `Driver.Ready` is `Driver.ReadyOptions`, `Three.Which` is `Three.KindOptions`, `Audio.AudioLike` is `Audio.ContextLike`, and `Transport.WireTransport` is `Transport.OverWire`.

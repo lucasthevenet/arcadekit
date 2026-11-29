@@ -1,21 +1,21 @@
 import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
-import { entityIndex } from "../src/ecs/component.ts";
+import { entityIndex } from "../src/Ecs/component.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
   SnapshotError,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
 import type {
   FieldDef,
   PatchOf,
   ReadonlyColumn,
   RelationDef,
   TargetField,
-} from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
 import {
   Action,
   App,

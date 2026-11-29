@@ -77,6 +77,11 @@
       "types": "./dist/Driver.d.ts",
       "default": "./dist/Driver.js"
     },
+    "./Ecs": {
+      "source": "./src/Ecs/index.ts",
+      "types": "./dist/Ecs/index.d.ts",
+      "default": "./dist/Ecs/index.js"
+    },
     "./Event": {
       "source": "./src/Event.ts",
       "types": "./dist/Event.d.ts",
@@ -236,11 +241,6 @@
       "source": "./src/View.ts",
       "types": "./dist/View.d.ts",
       "default": "./dist/View.js"
-    },
-    "./ecs": {
-      "source": "./src/ecs/index.ts",
-      "types": "./dist/ecs/index.d.ts",
-      "default": "./dist/ecs/index.js"
     }
   },
   "publishConfig": {

@@ -33,7 +33,7 @@
 import { Cause, Data, Effect, Exit, Random, Schema } from "effect";
 import type { Scope } from "effect";
 
-import { add, addString, finish } from "../ecs/hash.ts";
+import { add, addString, finish } from "../Ecs/hash.ts";
 import * as Message from "./Message.ts";
 import type { Session } from "./Session.ts";
 import * as Transport from "./Transport.ts";

@@ -1,10 +1,10 @@
 import { Exit } from "effect";
 
-import { CommandBuffer } from "./ecs/commands.ts";
-import { Component, entityIndex } from "./ecs/component.ts";
-import type { ComponentDef, ComponentInput, Entity } from "./ecs/component.ts";
-import type { Spawned } from "./ecs/spawned.ts";
-import type { World as EcsWorld } from "./ecs/world.ts";
+import { CommandBuffer } from "./Ecs/commands.ts";
+import { Component, entityIndex } from "./Ecs/component.ts";
+import type { ComponentDef, ComponentInput, Entity } from "./Ecs/component.ts";
+import type { Spawned } from "./Ecs/spawned.ts";
+import type { World as EcsWorld } from "./Ecs/world.ts";
 import * as Query from "./Query.ts";
 import { LoadRefused } from "./Save.ts";
 import type { Spawning } from "./Services.ts";

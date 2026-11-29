@@ -1,5 +1,5 @@
 import * as Color from "arcadekit/Color";
-import type { EntityColumn } from "arcadekit/ecs";
+import type { EntityColumn } from "arcadekit/Ecs";
 import * as Transform2d from "arcadekit/Transform2d";
 import * as Transform3d from "arcadekit/Transform3d";
 

@@ -3,7 +3,7 @@
  * them, as plain synchronous TypeScript.
  *
  *   import { Query } from "arcadekit"
- *   import { Component, Field, World } from "arcadekit/ecs"
+ *   import { Component, Field, World } from "arcadekit/Ecs"
  *
  *   const Position = Component.define("physics/Position", { x: Field.f32, y: Field.f32 })
  *   const Positioned = Query.all(Position).pipe(Query.writes(Position))

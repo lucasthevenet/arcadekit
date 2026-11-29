@@ -2,9 +2,9 @@ import { Brand } from "effect";
 
 import type * as Action from "./Action.ts";
 import { GameTime } from "./App/stage.ts";
-import { add, finish } from "./ecs/hash.ts";
-import type { Store } from "./ecs/store.ts";
-import type { World } from "./ecs/world.ts";
+import { add, finish } from "./Ecs/hash.ts";
+import type { Store } from "./Ecs/store.ts";
+import type { World } from "./Ecs/world.ts";
 import type { Origin, Recording } from "./Replay.ts";
 import type * as Save from "./Save.ts";
 import { singleton } from "./SaveWorld.ts";

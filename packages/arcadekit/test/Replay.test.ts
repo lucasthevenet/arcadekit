@@ -2,13 +2,13 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
-import { entityOf } from "../src/ecs/component.ts";
-import { finish, add as fold } from "../src/ecs/hash.ts";
+import { entityOf } from "../src/Ecs/component.ts";
+import { finish, add as fold } from "../src/Ecs/hash.ts";
 import {
   World as EcsWorld,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
 import {
   Action,
   App,

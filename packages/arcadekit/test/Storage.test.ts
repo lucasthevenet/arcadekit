@@ -1,13 +1,13 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { CommandBuffer } from "../src/ecs/commands.ts";
+import { CommandBuffer } from "../src/Ecs/commands.ts";
 import {
   Component,
   Field,
   entityIndex,
   entityOf,
   idOf,
-} from "../src/ecs/component.ts";
+} from "../src/Ecs/component.ts";
 import type {
   ColumnsOf,
   ComponentDef,
@@ -17,9 +17,9 @@ import type {
   RequiredOf,
   ValueOf,
   WritableColumn,
-} from "../src/ecs/component.ts";
-import type { QuerySpec, Terms } from "../src/ecs/query.ts";
-import { World } from "../src/ecs/world.ts";
+} from "../src/Ecs/component.ts";
+import type { QuerySpec, Terms } from "../src/Ecs/query.ts";
+import { World } from "../src/Ecs/world.ts";
 import {
   Query,
   all,

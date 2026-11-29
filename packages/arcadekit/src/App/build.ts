@@ -20,9 +20,9 @@ import type {
   Systems,
   TickError,
 } from "../App.ts";
-import { CommandBuffer } from "../ecs/commands.ts";
-import type { Spawned } from "../ecs/spawned.ts";
-import { World as EcsWorld } from "../ecs/world.ts";
+import { CommandBuffer } from "../Ecs/commands.ts";
+import type { Spawned } from "../Ecs/spawned.ts";
+import { World as EcsWorld } from "../Ecs/world.ts";
 import { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
 import { Undrawn } from "../InputControls.ts";

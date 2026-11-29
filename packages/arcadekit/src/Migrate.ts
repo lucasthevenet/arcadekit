@@ -28,16 +28,16 @@
 import { Effect, Exit, Schema } from "effect";
 
 import * as Action from "./Action.ts";
-import { makeColumn } from "./ecs/column.ts";
-import type { Column } from "./ecs/column.ts";
-import { idOf, isEntity } from "./ecs/component.ts";
-import type { ComponentDef, FieldKind, ValueOf } from "./ecs/component.ts";
+import { makeColumn } from "./Ecs/column.ts";
+import type { Column } from "./Ecs/column.ts";
+import { idOf, isEntity } from "./Ecs/component.ts";
+import type { ComponentDef, FieldKind, ValueOf } from "./Ecs/component.ts";
 import type {
   SnapshotComponent,
   SnapshotContents,
   SnapshotTable,
-} from "./ecs/contents.ts";
-import { renameInChanges } from "./ecs/query.ts";
+} from "./Ecs/contents.ts";
+import { renameInChanges } from "./Ecs/query.ts";
 import * as Event from "./Event.ts";
 import type { LoadRefused, Save } from "./Save.ts";
 import { VISITS, VisitsData, migrated } from "./SaveWorld.ts";

@@ -17,7 +17,7 @@ import {
   table,
 } from "../bench/verdict.ts";
 import type { Line } from "../bench/verdict.ts";
-import { Rng } from "../src/ecs/random.ts";
+import { Rng } from "../src/Ecs/random.ts";
 
 /**
  * Runs as a shared machine gives them: most within a few in a hundred of

@@ -1,6 +1,6 @@
 import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import * as Arcadekit from "arcadekit";
-import { World } from "arcadekit/ecs";
+import { World } from "arcadekit/Ecs";
 import { Context, Effect } from "effect";
 import type { EventDispatcher } from "three";
 
@@ -122,7 +122,7 @@ const entries = entriesOf(manifest).map(({ subpath, file }) => ({
 const subpaths = entries.map(({ subpath }) => subpath);
 const sourceOf = (subpath: string): string =>
   entries.find((entry) => entry.subpath === subpath)!.file;
-/** The package a specifier names: "arcadekit/ecs" is of "arcadekit". */
+/** The package a specifier names: "arcadekit/Ecs" is of "arcadekit". */
 const packageOf = (specifier: string): string =>
   specifier
     .split("/")

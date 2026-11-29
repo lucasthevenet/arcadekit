@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { entityOf, idOf } from "../src/ecs/component.ts";
-import { readSingleton } from "../src/ecs/contents.ts";
-import { readSnapshot, writeSnapshot } from "../src/ecs/index.ts";
+import { entityOf, idOf } from "../src/Ecs/component.ts";
+import { readSingleton } from "../src/Ecs/contents.ts";
+import { readSnapshot, writeSnapshot } from "../src/Ecs/index.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
   SnapshotError,
-} from "../src/ecs/index.ts";
-import { Component } from "../src/ecs/index.ts";
-import type { ComponentDef } from "../src/ecs/index.ts";
+} from "../src/Ecs/index.ts";
+import { Component } from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import { Field, Query } from "../src/index.ts";
 import type { JsonValue } from "../src/index.ts";
 import { renamedIn } from "./renamed.ts";

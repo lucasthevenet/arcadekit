@@ -108,4 +108,4 @@ In every other way, a relation is a component. It is stored in tables or a spars
 
 ## Read more
 
-- [`Component`](/reference/arcadekit/ecs#component) in the API reference.
+- [`Component`](/reference/arcadekit/Ecs#component) in the API reference.

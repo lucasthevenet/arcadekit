@@ -28,8 +28,8 @@
 import { Effect } from "effect";
 import { dual } from "effect/Function";
 
-import { Component, Field } from "./ecs/component.ts";
-import type { ComponentDef } from "./ecs/component.ts";
+import { Component, Field } from "./Ecs/component.ts";
+import type { ComponentDef } from "./Ecs/component.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Query from "./Query.ts";
 import { Commands, Time } from "./Services.ts";

@@ -1,16 +1,16 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
-import { idOf } from "../src/ecs/component.ts";
+import { idOf } from "../src/Ecs/component.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
   SnapshotError,
   readSnapshot,
   writeSnapshot,
-} from "../src/ecs/index.ts";
-import { Component } from "../src/ecs/index.ts";
-import { END, KIND_CODES, MAGIC, Writer } from "../src/ecs/snapshot.ts";
+} from "../src/Ecs/index.ts";
+import { Component } from "../src/Ecs/index.ts";
+import { END, KIND_CODES, MAGIC, Writer } from "../src/Ecs/snapshot.ts";
 import {
   Action,
   App,

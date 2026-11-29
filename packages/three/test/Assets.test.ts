@@ -15,7 +15,7 @@ import {
   World,
 } from "arcadekit";
 import type { Entity } from "arcadekit";
-import { entityGeneration, entityIndex } from "arcadekit/ecs";
+import { entityGeneration, entityIndex } from "arcadekit/Ecs";
 import type { BuiltIn } from "arcadekit/Services";
 import { Cause, Effect, Exit, Layer, Logger, Schema, Scope } from "effect";
 import {

@@ -56,7 +56,7 @@ const sourceOf = (
     : { rules, file: match[2]! };
 };
 
-/** Where a relative specifier leads, from a file: "src/ecs/world.ts" and "../App" give "src/App". */
+/** Where a relative specifier leads, from a file: "src/Ecs/world.ts" and "../App" give "src/App". */
 const resolve = (file: string, specifier: string): string => {
   const parts = file.split("/").slice(0, -1);
   for (const part of specifier.split("/")) {
@@ -636,7 +636,7 @@ const noMemberOnlyForAType: Rule = {
   }),
 };
 
-/** The types of an id: what only src/ecs/component.ts converts a number to, or an id from. */
+/** The types of an id: what only src/Ecs/component.ts converts a number to, or an id from. */
 const idTypes = new Set(["Entity", "Spawned", "EntityColumn"]);
 
 /** Whether a type names an id's type anywhere in it: `Entity`, `Entity.Ref`, `Entity[]`, `Codec<Entity, number>`. */
@@ -666,7 +666,7 @@ const idCasts: Rule = {
     type: "problem",
     docs: {
       description:
-        "Only src/ecs/component.ts asserts that a value is an id, where an id and its number are converted.",
+        "Only src/Ecs/component.ts asserts that a value is an id, where an id and its number are converted.",
     },
   },
   create: (context) => {
@@ -677,7 +677,7 @@ const idCasts: Rule = {
         context.report({
           node,
           message:
-            "This asserts that a value is an entity's id, which the compiler then takes on trust: a number that is no id, or an id cut to 32 bits, would pass. A game keeps an id in a Field.entity or a relation, turns a stored one back with world.live, and reads its parts with entityIndex and entityGeneration. The storage core converts with idOf and entityOf from src/ecs/component.ts, the one place that may. A value whose type is taken from what it starts as is given its type instead: View.define<readonly Entity[]>(name, []).",
+            "This asserts that a value is an entity's id, which the compiler then takes on trust: a number that is no id, or an id cut to 32 bits, would pass. A game keeps an id in a Field.entity or a relation, turns a stored one back with world.live, and reads its parts with entityIndex and entityGeneration. The storage core converts with idOf and entityOf from src/Ecs/component.ts, the one place that may. A value whose type is taken from what it starts as is given its type instead: View.define<readonly Entity[]>(name, []).",
         });
       }
     };
@@ -1584,13 +1584,13 @@ const names: Rule = {
  * the packages, or an entry that gives them: `../Event.ts`, `arcadekit/Query` and `arcadekit`.
  * A relative one names a module when it leads to an entry whose file is PascalCase, so not to a
  * file that is no entry, such as `./internal/system.ts`. Nor does the storage core,
- * `arcadekit/ecs`.
+ * `arcadekit/Ecs`.
  */
 const ofAModule = (specifier: string, from: string, cwd: string): boolean => {
   if (!specifier.startsWith(".")) {
     return (
       /^(?:arcadekit|@arcadekit\/three)(?:\/|$)/u.test(specifier) &&
-      specifier !== "arcadekit/ecs"
+      specifier !== "arcadekit/Ecs"
     );
   }
   const file = resolveFile(join(dirname(from), specifier));

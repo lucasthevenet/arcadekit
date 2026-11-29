@@ -16,9 +16,9 @@ import {
 
 import { Intake } from "../ActionIntake.ts";
 import { FrameChangedWorld } from "../App.ts";
-import type { CommandBuffer } from "../ecs/commands.ts";
-import type { Spawned } from "../ecs/spawned.ts";
-import type { World as EcsWorld } from "../ecs/world.ts";
+import type { CommandBuffer } from "../Ecs/commands.ts";
+import type { Spawned } from "../Ecs/spawned.ts";
+import type { World as EcsWorld } from "../Ecs/world.ts";
 import type { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
 import type { Undrawn } from "../InputControls.ts";

@@ -44,7 +44,7 @@
  */
 import { Context, Effect, Schema } from "effect";
 
-import type { WithSpawned } from "./ecs/spawned.ts";
+import type { WithSpawned } from "./Ecs/spawned.ts";
 import * as Event from "./Event.ts";
 import type { Sim } from "./Services.ts";
 import type * as System from "./System.ts";

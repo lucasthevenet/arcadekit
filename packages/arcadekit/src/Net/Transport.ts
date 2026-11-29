@@ -45,7 +45,7 @@ import {
 } from "effect";
 import { Socket } from "effect/socket";
 
-import { Rng } from "../ecs/random.ts";
+import { Rng } from "../Ecs/random.ts";
 import type * as Save from "../Save.ts";
 import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";

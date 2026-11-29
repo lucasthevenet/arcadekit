@@ -1,6 +1,6 @@
 import { assert } from "vitest";
 
-import { idOf } from "../src/ecs/component.ts";
+import { idOf } from "../src/Ecs/component.ts";
 import type { Spawned } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
 import type { ReadingWorld } from "../src/Services.ts";

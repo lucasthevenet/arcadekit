@@ -10,7 +10,7 @@ import {
   Schema,
 } from "effect";
 
-import { readSnapshot } from "../src/ecs/index.ts";
+import { readSnapshot } from "../src/Ecs/index.ts";
 import {
   Action,
   App,

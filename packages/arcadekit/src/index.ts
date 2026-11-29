@@ -7,9 +7,9 @@
  * `import * as Input from "arcadekit/Input"`. Two modules are exported as
  * their members instead: `EntityId` from `Schemas`, and the services from
  * `Services`, with the world's two types, `ReadingWorld` and `WritingWorld`.
- * Of the storage core, `arcadekit/ecs`, it gives the types a game's code
+ * Of the storage core, `arcadekit/Ecs`, it gives the types a game's code
  * names, and none of its classes: a program of the storage core alone
- * imports `arcadekit/ecs`.
+ * imports `arcadekit/Ecs`.
  */
 export * as Action from "./Action.ts";
 export * as App from "./App.ts";
@@ -24,25 +24,25 @@ export type {
   RefCodec,
   RequiredOf,
   SingletonSpec,
-} from "./ecs/component.ts";
-export type { JsonValue } from "./ecs/frozen.ts";
-export type { Rng } from "./ecs/random.ts";
-export type { Placed, Spawned, WithSpawned } from "./ecs/spawned.ts";
+} from "./Ecs/component.ts";
+export type { JsonValue } from "./Ecs/frozen.ts";
+export type { Rng } from "./Ecs/random.ts";
+export type { Placed, Spawned, WithSpawned } from "./Ecs/spawned.ts";
 export type {
   SnapshotComponent,
   SnapshotContents,
   SnapshotSingleton,
   SnapshotSparse,
   SnapshotTable,
-} from "./ecs/contents.ts";
-export type { SnapshotProblem } from "./ecs/snapshot.ts";
-export type { ChangeKind, RemovedReader, SavedChanges } from "./ecs/changes.ts";
+} from "./Ecs/contents.ts";
+export type { SnapshotProblem } from "./Ecs/snapshot.ts";
+export type { ChangeKind, RemovedReader, SavedChanges } from "./Ecs/changes.ts";
 export type {
   EntityColumn,
   PointingView,
   QueryView,
   SparseColumns,
-} from "./ecs/query.ts";
+} from "./Ecs/query.ts";
 export * as Event from "./Event.ts";
 export * as Field from "./Field.ts";
 export * as Grid from "./Grid.ts";

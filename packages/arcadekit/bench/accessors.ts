@@ -20,7 +20,7 @@ import { runInNewContext } from "node:vm";
 import { Effect, Exit, Schema } from "effect";
 
 import { partsOf } from "../src/App/Parts.ts";
-import { World } from "../src/ecs/index.ts";
+import { World } from "../src/Ecs/index.ts";
 import {
   Action,
   App,

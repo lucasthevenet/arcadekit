@@ -243,7 +243,7 @@ export default defineConfig({
     // test/Query.test.ts. Everything else is camelCase: what a module keeps
     // to itself, in an internal/ folder as Effect keeps its own,
     // src/App/TickScheduler.ts, or as the storage core behind
-    // arcadekit/ecs is, a test's helpers, the benchmarks and the examples.
+    // arcadekit/Ecs is, a test's helpers, the benchmarks and the examples.
     // index.ts and the files a tool names keep their names. A file is an
     // entry when its package.json's exports names it by its source
     // condition, and by no name or folder (tooling/lint/entries.ts).
@@ -331,7 +331,7 @@ export default defineConfig({
       // tests may call too.
       files: ["packages/**", "examples/**"],
       excludeFiles: [
-        "packages/arcadekit/src/ecs/component.ts",
+        "packages/arcadekit/src/Ecs/component.ts",
         "packages/*/test/**",
         "examples/**/*.test.ts",
       ],
@@ -361,12 +361,12 @@ export default defineConfig({
     },
     {
       // A snapshot's format is written once and read once, in
-      // src/ecs/format.ts: nothing else puts a byte into a snapshot or takes
+      // src/Ecs/format.ts: nothing else puts a byte into a snapshot or takes
       // one out, so a change to the format is made there alone.
       files: ["packages/*/src/**"],
       excludeFiles: [
-        "packages/arcadekit/src/ecs/format.ts",
-        "packages/arcadekit/src/ecs/snapshot.ts",
+        "packages/arcadekit/src/Ecs/format.ts",
+        "packages/arcadekit/src/Ecs/snapshot.ts",
       ],
       rules: {
         "no-restricted-imports": [
@@ -377,7 +377,7 @@ export default defineConfig({
                 group: ["**/snapshot"],
                 importNames: ["Reader", "Writer", "readColumn", "writeColumn"],
                 message:
-                  "Only src/ecs/format.ts reads and writes the bytes of a snapshot. Give `read` a target or `write` a source, as World.loading and World.snapshotOf do, and change the format there.",
+                  "Only src/Ecs/format.ts reads and writes the bytes of a snapshot. Give `read` a target or `write` a source, as World.loading and World.snapshotOf do, and change the format there.",
               },
             ],
           },
@@ -427,7 +427,7 @@ export default defineConfig({
     {
       // The storage core is plain TypeScript, with no Effect: its errors are
       // thrown, and App turns them into tagged ones.
-      files: ["packages/arcadekit/src/ecs/**"],
+      files: ["packages/arcadekit/src/Ecs/**"],
       rules: { "effecttsgo/extends-native-error": "off" },
     },
     {

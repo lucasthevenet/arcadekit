@@ -31,8 +31,8 @@ import {
   World,
 } from "arcadekit";
 import type { Entity } from "arcadekit";
-import { entityGeneration, entityIndex } from "arcadekit/ecs";
-import type { ComponentDef, ComponentInput, ValueOf } from "arcadekit/ecs";
+import { entityGeneration, entityIndex } from "arcadekit/Ecs";
+import type { ComponentDef, ComponentInput, ValueOf } from "arcadekit/Ecs";
 import type { BuiltIn, ReadingWorld } from "arcadekit/Services";
 import { Cause, Context, Effect, Exit, Layer, Schema, Scope } from "effect";
 import {
@@ -666,7 +666,7 @@ describe("Three.instances", () => {
       writeFileSync(
         join(dir, "game.ts"),
         `import { Assets, Component, Transform2d, Transform3d } from "arcadekit";
-import type { ComponentDef } from "arcadekit/ecs";
+import type { ComponentDef } from "arcadekit/Ecs";
 import { BoxGeometry, MeshBasicMaterial, Object3D } from "three";
 
 import { Three } from "${three}";
