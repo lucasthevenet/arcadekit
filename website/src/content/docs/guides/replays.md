@@ -83,14 +83,14 @@ const watch = (bytes: Uint8Array) =>
   Effect.flatMap(Replay.decode(bytes), (recording) =>
     Driver.run(Replay.play(recording, Game), {
       ready: (player) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           // Each control runs an Effect of its own, between two frames.
-          button("#pause").onclick = () => Effect.runFork(player.pause);
-          button("#play").onclick = () => Effect.runFork(player.play());
-          button("#fast").onclick = () => Effect.runFork(player.play(4));
+          const runSync = Effect.runSyncWith(yield* Effect.context());
+          button("#pause").onclick = () => runSync(player.pause);
+          button("#play").onclick = () => runSync(player.play());
+          button("#fast").onclick = () => runSync(player.play(4));
           slider.max = String(recording.end);
-          slider.oninput = () =>
-            Effect.runFork(player.seek(Number(slider.value)));
+          slider.oninput = () => runSync(player.seek(Number(slider.value)));
         }),
     })
   );
@@ -104,6 +104,7 @@ Browser.runMain(watch(new Uint8Array()), {
 
 - `player.pause` stops it where it is, and the driver goes on drawing it there. `player.play(rate)` plays on, at `rate` of the recording's ticks for each of the driver's: 1 by default, 2 twice as fast, 0.5 half as fast.
 - `player.seek(tick)` goes to a tick, forward or back. The frame stage draws the game there, and hears nothing of the ticks it went past, so no sound of them plays. The player keeps the game every 60 ticks, and a seek back goes to the nearest of those before the tick and plays on from there.
+- Each control runs its Effect with `runSync`, which `ready` makes from the program's context, as in [running a game](running-a-game.md#call-the-app-from-outside-an-effect). A tick finishes at once, since systems don't wait, so a seek finishes in the slider's handler, and `runSync` throws what it fails with, such as `Replay.Diverged`, to it, which the page reports. `Effect.runFork` would lose the failure in a fiber that nobody reads.
 - `player.app` is the app it plays in, to read, and `player.app.time.tick` where it is. At the end it stands still, and `player.ended` is true once it has ended on the recording's hash.
 - It checks itself as `Replay.verify` does. A tick that doesn't replay as it was recorded fails with `Replay.Diverged`, which stops the driver.
 - It runs no input stage: the log holds what the devices said.

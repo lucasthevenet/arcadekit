@@ -69,13 +69,13 @@ Browser.runMain(
     ready: (app) =>
       Effect.gen(function* () {
         // A button runs an Effect of its own, with what the game was given.
-        const run = Effect.runForkWith(yield* Effect.context<Save.Store>());
+        const runSync = Effect.runSyncWith(yield* Effect.context<Save.Store>());
         button("#save").onclick = () =>
-          run(
+          runSync(
             Effect.flatMap(Save.make(app), (save) => Save.write("slot2", save))
           );
         button("#load").onclick = () =>
-          run(
+          runSync(
             Effect.flatMap(Save.read("slot2"), (saved) =>
               Option.isSome(saved) ? Save.load(app, saved.value) : Effect.void
             )
@@ -87,6 +87,12 @@ Browser.runMain(
 ```
 
 A **slot** is a name a save is kept under in `Save.Store`. `Save.write(slot, save)` keeps it, in place of what the slot held, and `Save.read(slot)` reads it back, or none for an empty slot. A click runs between two frames, so between two ticks, where `Save.make(app)` and `Save.load` work. The game goes on drawing and playing through a load.
+
+A button runs its Effect with `runSync`, which `ready` makes from the program's context, as in [running a game](running-a-game.md#call-the-app-from-outside-an-effect):
+
+- `Browser.saves` keeps and reads a slot at once, so the Effect finishes in the click. `runSync` throws what it fails with to the click, which the page reports, such as the `Save.StoreFailed` of a page whose storage is full.
+- A store of your own that waits, such as one on a server, makes `runSync` throw that the Effect can't finish at once. Run it with `Effect.runPromiseWith` in its place. Its promise rejects with what the Effect fails with, which the page reports as a rejection nothing handles, and which a `.catch` can show the player.
+- `Effect.runForkWith` would lose the failure in a fiber that nobody reads.
 
 | Store | Keeps the saves |
 | --- | --- |
