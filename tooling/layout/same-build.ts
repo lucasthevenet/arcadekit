@@ -48,8 +48,9 @@ const filesUnder = (base: string, dir: string): string[] =>
         .map((one) => relative(base, join(one.parentPath, one.name)))
     : [];
 
+// A built file, or what a declaration's `import type` names: the source's own name, `./x.ts`.
 const built =
-  /^(packages\/[^/]+)\/dist\/(.+?)(\.d\.ts\.map|\.js\.map|\.d\.ts|\.js)$/u;
+  /^(packages\/[^/]+)\/dist\/(.+?)(\.d\.ts\.map|\.js\.map|\.d\.ts|\.js|\.ts)$/u;
 
 /** Where a built file of a source is after the step, from where the step puts its source. */
 const distAfter = (step: Step, file: string): string => {
