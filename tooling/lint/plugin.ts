@@ -1118,7 +1118,7 @@ const noOutsideState: Rule = {
             refused.add(identifier);
             context.report({
               node: identifier,
-              message: `This sets ${identifier.name}, a variable declared outside ${via === undefined ? "the frame or input system it is in" : `${via}, which a frame or an input system calls`}: every app of the game shares it, and closing an app doesn't let go of it. Keep what a frame or an input system keeps from one frame to the next in a System.local, of which each app has its own: const Kept = System.local(() => ({ ${identifier.name}: ... })), then (yield* Kept).${identifier.name} in the system.`,
+              message: `This sets ${identifier.name}, a variable declared outside ${via === undefined ? "the frame or input system it is in" : `${via}, which a frame or an input system calls`}: every app of the game shares it, and closing an app doesn't let go of it. Keep what a frame or an input system keeps from one frame to the next in a System.local, of which each app has its own: const Kept = System.local(() => ({ ${identifier.name}: ... })), then (yield* System.Kept(Kept)).${identifier.name} in the system.`,
             });
           }
           continue;
@@ -1149,7 +1149,7 @@ const noOutsideState: Rule = {
         refused.add(identifier);
         context.report({
           node: identifier,
-          message: `This changes ${shown}, an object its module makes once, from ${via === undefined ? "a frame or an input system" : `${via}, which a frame or an input system calls`}: every app of the game shares it, and closing an app doesn't let go of it. Make it in a System.local, of which each app has its own: const Kept = System.local(() => ...), the dots being what makes ${shown} now, then const ${name} = yield* Kept in the system. What code outside the app reads, such as what it draws on, is given to the app as a service instead.`,
+          message: `This changes ${shown}, an object its module makes once, from ${via === undefined ? "a frame or an input system" : `${via}, which a frame or an input system calls`}: every app of the game shares it, and closing an app doesn't let go of it. Make it in a System.local, of which each app has its own: const Kept = System.local(() => ...), the dots being what makes ${shown} now, then const ${name} = yield* System.Kept(Kept) in the system. What code outside the app reads, such as what it draws on, is given to the app as a service instead.`,
         });
       }
     };
