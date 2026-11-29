@@ -10,7 +10,7 @@ Two packages are published from here: [`arcadekit`](packages/arcadekit), the kit
 
 ## Snapshots
 
-Every pull request from a branch of this repository, and every push to `main`, publishes both packages to [pkg.pr.new](https://pkg.pr.new/~/lucasthevenet/arcadekit). Install them at the same commit, by its short SHA or by `main`:
+Every pull request and every push to `main` publishes both packages to [pkg.pr.new](https://pkg.pr.new/~/lucasthevenet/arcadekit). Install them at the same commit, by its short SHA or by `main`:
 
 ```sh
 pnpm add arcadekit@https://pkg.pr.new/lucasthevenet/arcadekit/arcadekit@<sha> @arcadekit/three@https://pkg.pr.new/lucasthevenet/arcadekit/@arcadekit/three@<sha>

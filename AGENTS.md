@@ -82,7 +82,7 @@ On a pull request only:
 
 On a pull request that targets `main`, and on a push to `main`:
 
-- `snapshot.yml` builds and checks the packed packages, then publishes both to pkg.pr.new. `README.md` says how to install them. It skips a pull request from a fork, and needs the pkg.pr.new GitHub App on the repository.
+- `snapshot.yml` builds and checks the packed packages, then publishes both to pkg.pr.new. `README.md` says how to install them. A pull request from a fork waits for a reviewer of the `fork` environment to approve it. The workflow needs the pkg.pr.new GitHub App on the repository.
 
 ## Issues
 
