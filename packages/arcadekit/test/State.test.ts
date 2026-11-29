@@ -22,7 +22,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { triggered } from "../src/internal/system.ts";
+import { triggered } from "../src/SystemBuild.ts";
 import { thrown } from "./checks.ts";
 
 const Phase = State.define("st/Phase", ["menu", "playing", "paused"]);

@@ -14,28 +14,23 @@ import {
   Tracer,
 } from "effect";
 
+import { Intake } from "../ActionIntake.ts";
 import { FrameChangedWorld } from "../App.ts";
 import type { CommandBuffer } from "../ecs/commands.ts";
 import type { Spawned } from "../ecs/spawned.ts";
 import type { World as EcsWorld } from "../ecs/world.ts";
+import type { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
 import type { Undrawn } from "../InputControls.ts";
-import type { EventBus } from "../internal/eventBus.ts";
-import type { Inbox } from "../internal/inbox.ts";
-import { Intake } from "../internal/intake.ts";
-import type { Log } from "../internal/log.ts";
-import type { Runner } from "../internal/runner.ts";
-import * as Stage from "../internal/stage.ts";
-import {
-  despawnScoped,
-  enter,
-  pending,
-  registryOf,
-} from "../internal/state.ts";
-import { spanLevel } from "../internal/system.ts";
+import type { Log } from "../ReplayLog.ts";
 import type { FrameState, TimeState } from "../Services.ts";
 import * as State from "../State.ts";
+import { despawnScoped, enter, pending, registryOf } from "../StateWorld.ts";
+import { spanLevel } from "../SystemBuild.ts";
+import type { Inbox } from "./Inbox.ts";
+import type { Runner } from "./Runner.ts";
 import type * as Schedule from "./Schedule.ts";
+import * as Stage from "./stage.ts";
 
 /**
  * The spans of an app that traces. A tick's span is opened before the tick

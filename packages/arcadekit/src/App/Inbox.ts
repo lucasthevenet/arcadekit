@@ -15,13 +15,13 @@ import { Cause, Exit, Option, Schema } from "effect";
 import type { Effect, Fiber } from "effect";
 
 import * as Action from "../Action.ts";
+import { Intake, jsonFormOf, jsonOf, said } from "../ActionIntake.ts";
 import type { CommandBuffer } from "../ecs/commands.ts";
 import type { Spawned } from "../ecs/spawned.ts";
 import type { World } from "../ecs/world.ts";
-import type { EventBus } from "./eventBus.ts";
-import { Intake, jsonFormOf, jsonOf, said } from "./intake.ts";
-import type { Log } from "./log.ts";
-import type { Runner } from "./runner.ts";
+import type { EventBus } from "../EventBus.ts";
+import type { Log } from "../ReplayLog.ts";
+import type { Runner } from "./Runner.ts";
 import { GameTime } from "./stage.ts";
 
 /**

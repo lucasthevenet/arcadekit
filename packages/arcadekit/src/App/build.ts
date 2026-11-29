@@ -8,6 +8,7 @@ import { Context, Effect, Exit, Layer, Metric, Scope } from "effect";
 import * as Scheduler from "effect/Scheduler";
 
 import * as Action from "../Action.ts";
+import { Intake } from "../ActionIntake.ts";
 import type {
   AllHandlers,
   App,
@@ -22,27 +23,26 @@ import type {
 import { CommandBuffer } from "../ecs/commands.ts";
 import type { Spawned } from "../ecs/spawned.ts";
 import { World as EcsWorld } from "../ecs/world.ts";
+import { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
 import { Undrawn } from "../InputControls.ts";
-import { EventBus } from "../internal/eventBus.ts";
-import * as Inbox from "../internal/inbox.ts";
-import { Intake } from "../internal/intake.ts";
-import { Log } from "../internal/log.ts";
-import * as Runner from "../internal/runner.ts";
-import * as Stage from "../internal/stage.ts";
-import { prepare, refuseRemovedScopes } from "../internal/state.ts";
 import type { Migration } from "../Migrate.ts";
 import * as Plugin from "../Plugin.ts";
 import { flatten } from "../PluginOrder.ts";
+import { Log } from "../ReplayLog.ts";
 import * as Save from "../Save.ts";
 import { Visits, into, takeSave } from "../SaveWorld.ts";
 import { Time, World } from "../Services.ts";
 import type { TimeState } from "../Services.ts";
 import { reading } from "../ServicesHanded.ts";
+import { prepare, refuseRemovedScopes } from "../StateWorld.ts";
+import * as Inbox from "./Inbox.ts";
 import * as Loop from "./Loop.ts";
 import { hold, moved } from "./Parts.ts";
 import type { Parts } from "./Parts.ts";
+import * as Runner from "./Runner.ts";
 import * as Schedule from "./Schedule.ts";
+import * as Stage from "./stage.ts";
 import { TickDispatcher, TickScheduler } from "./TickScheduler.ts";
 
 /**

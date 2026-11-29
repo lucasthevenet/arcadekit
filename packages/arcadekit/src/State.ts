@@ -34,19 +34,19 @@ import type {
   LiteralName,
   SingletonSpec,
 } from "./ecs/component.ts";
+import type { AddsOf } from "./Query.ts";
+import { World } from "./Services.ts";
+import type { Sim, Spawning } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
 import {
   defining,
   handleOf,
   readerOf,
   scopeOf,
   scopingOf,
-} from "./internal/state.ts";
-import { triggered } from "./internal/system.ts";
-import type { AddsOf } from "./Query.ts";
-import { World } from "./Services.ts";
-import type { Sim, Spawning } from "./Services.ts";
-import { whole } from "./ServicesHanded.ts";
+} from "./StateWorld.ts";
 import * as System from "./System.ts";
+import { triggered } from "./SystemBuild.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
 

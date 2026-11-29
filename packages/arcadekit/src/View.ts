@@ -49,12 +49,12 @@
 import { Context, Effect, Equal, Exit, Layer } from "effect";
 
 import * as Action from "./Action.ts";
-import { jsonFormOf } from "./internal/intake.ts";
-import { make as makeSystem } from "./internal/system.ts";
-import { Intake, Ui } from "./internal/view.ts";
+import { jsonFormOf } from "./ActionIntake.ts";
 import * as Plugin from "./Plugin.ts";
 import type * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
+import { make as makeSystem } from "./SystemBuild.ts";
+import { Intake, Ui } from "./ViewServices.ts";
 
 // --- a view ----------------------------------------------------------------------
 

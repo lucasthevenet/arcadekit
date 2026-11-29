@@ -1,7 +1,7 @@
 import { Context } from "effect";
 
-import type * as Action from "../Action.ts";
-import type { Bridge, Sent } from "../View.ts";
+import type * as Action from "./Action.ts";
+import type { Bridge, Sent } from "./View.ts";
 
 /**
  * The actions a UI has sent, for the input stage. Publishing is `View.Port`,

@@ -11,7 +11,7 @@
  * again, each event of those ticks is heard once.
  */
 import type { Emitter, Event } from "./Event.ts";
-import type { Emitted } from "./internal/eventBus.ts";
+import type { Emitted } from "./EventBus.ts";
 
 const EMPTY: readonly never[] = Object.freeze([]);
 

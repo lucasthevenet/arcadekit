@@ -37,7 +37,7 @@ import { Cause, Data, Exit, Schema } from "effect";
 import type { Effect } from "effect";
 
 import type { WithSpawned } from "./ecs/spawned.ts";
-import { EventBus, defining } from "./internal/eventBus.ts";
+import { EventBus, defining } from "./EventBus.ts";
 import { Events } from "./Services.ts";
 import type { Sim } from "./Services.ts";
 import { lookup, service } from "./Util/lookup.ts";

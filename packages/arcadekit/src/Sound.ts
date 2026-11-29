@@ -61,11 +61,11 @@ import type { Scope } from "effect";
 
 import * as Assets from "./Assets.ts";
 import * as Event from "./Event.ts";
-import { make as makeSystem } from "./internal/system.ts";
 import * as Plugin from "./Plugin.ts";
 import type { Events } from "./Services.ts";
 import { Entry, playing, soundsOf } from "./SoundSheet.ts";
 import * as System from "./System.ts";
+import { make as makeSystem } from "./SystemBuild.ts";
 import { lookup } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
 

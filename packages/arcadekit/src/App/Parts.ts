@@ -3,12 +3,12 @@ import { Effect } from "effect";
 import type { CommandBuffer } from "../ecs/commands.ts";
 import type { Spawned } from "../ecs/spawned.ts";
 import type { World } from "../ecs/world.ts";
+import type { EventBus } from "../EventBus.ts";
 import type { Undrawn } from "../InputControls.ts";
-import type { EventBus } from "../internal/eventBus.ts";
-import type { Log } from "../internal/log.ts";
-import type { LocalStore } from "../internal/stage.ts";
 import type { Recording } from "../Replay.ts";
+import type { Log } from "../ReplayLog.ts";
 import type { LoadRefused, Refused, Save } from "../Save.ts";
+import type { LocalStore } from "./stage.ts";
 import type { TickDispatcher } from "./TickScheduler.ts";
 
 /**

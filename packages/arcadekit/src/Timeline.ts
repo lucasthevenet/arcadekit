@@ -25,16 +25,16 @@ import { Cause, Effect, Exit, Schema } from "effect";
 import type { Scope } from "effect";
 
 import * as Action from "./Action.ts";
+import { said } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { moved, partsOf } from "./App/Parts.ts";
+import { GameTime, READER } from "./App/stage.ts";
 import type { SavedChanges } from "./ecs/changes.ts";
 import type { World, Moment as WorldMoment } from "./ecs/world.ts";
 import * as Event from "./Event.ts";
 import type { Told } from "./EventOutbox.ts";
-import { said } from "./internal/intake.ts";
-import type { Log, Since } from "./internal/log.ts";
-import { GameTime, READER } from "./internal/stage.ts";
 import * as Plugin from "./Plugin.ts";
+import type { Log, Since } from "./ReplayLog.ts";
 import * as Save from "./Save.ts";
 import { taking } from "./SaveWorld.ts";
 

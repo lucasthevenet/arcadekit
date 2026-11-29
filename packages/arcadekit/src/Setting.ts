@@ -22,7 +22,7 @@
 import { Cause, Context, Data, Effect, Exit, Layer, Schema } from "effect";
 import { dual } from "effect/Function";
 
-import { said } from "./internal/intake.ts";
+import { said } from "./ActionIntake.ts";
 
 /**
  * Where a program keeps its settings, by key, each as the text of its value's

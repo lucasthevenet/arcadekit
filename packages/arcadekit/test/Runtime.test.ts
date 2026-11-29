@@ -20,8 +20,8 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { order } from "../src/internal/system.ts";
 import type { ReadingWorld } from "../src/Services.ts";
+import { order } from "../src/SystemBuild.ts";
 import { thrown } from "./checks.ts";
 import { placedIn } from "./placed.ts";
 
