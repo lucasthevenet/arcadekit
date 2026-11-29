@@ -40,6 +40,10 @@ const changesOutside = [
   "obj.a.b = 1;",
   "delete obj.a;",
   "const later = () => { n++; };",
+  "Object.assign(obj, { a: 1 });",
+  "Reflect.deleteProperty(obj.a, 'b');",
+  "[obj.a] = [1];",
+  "for (obj.a of list) {}",
 ];
 
 const changesNothingOutside = [
@@ -47,6 +51,7 @@ const changesNothingOutside = [
   "const later = () => { let k = 0; k++; const own = new Map(); own.set(1, 2); };",
   "const map = HashMap.set(HashMap.empty(), 1, 2); HashSet.add(HashSet.empty(), 1);",
   "const read = cache.get(1) + list.length + obj.a.b + n;",
+  "const copy = Object.assign({}, obj, cache); const keys = Object.keys(obj);",
 ];
 
 new RuleTester().run("no-outside-state", plugin.rules["no-outside-state"], {
@@ -130,22 +135,50 @@ const changesTheModules = [
   ["const state = new Object();", "state.key = 1;"],
   ["const state = {} as Record<string, number>;", "state.key = 1;"],
   ["const state = new Map() satisfies Kept;", "state.clear();"],
+  ["const state = { count: 0 };", "Object.assign(state, { count: 1 });"],
+  ["const state = { count: 0 };", `Reflect.set(state, "count", 1);`],
+  ["const state = { a: 0, b: 0 };", "let b = 0; [state.a, b] = [1, 2];"],
+  ["const state = { count: 0 };", "({ count: state.count } = { count: 1 });"],
+  ["const state = { key: '' };", "for (state.key of ['a']) {}"],
+  ["let state: { count: number } | undefined;", "state!.count += 1;"],
+  ["const state = { count: 0 };", "(state as { count: number }).count += 1;"],
+  // What a function or a class makes at the top is made once too, and a
+  // change syntax is sure of, unlike a method's name, changes it.
+  ["const state = new Tracker();", "state.count += 1;"],
+  ["const state = new Camera();", "state.zoom = 2;"],
+  ["const state = make();", "delete state.key;"],
+  [
+    `const state = document.querySelector("#hud") as HTMLElement;`,
+    "state.textContent = 'shown';",
+  ],
+  ["class state { static count = 0; }", "state.count += 1;"],
 ] as const;
 
 /** The same changes to what syntax can't tell is the module's, and what reads and changes nothing. */
 const changesNoneOfTheModules = [
   [
-    `import { state } from "./state.ts";`,
+    `import { state } from "a-package";`,
     "state.count += 1; state.list.push(1);",
   ],
+  // A method's name says what it does to an array, a map or a set alone:
+  // a vector's `set` changes it, a persistent list's `push` makes another.
   [
     "const state = new Camera();",
-    "state.zoom = 2; state.position.set(0, 0, 1);",
+    "state.position.set(0, 0, 1); state.lookAt(0, 0, 0);",
   ],
-  ["const state = make();", "state.count += 1; delete state.key;"],
+  ["const state = make();", "state.add(1); state.set(1, 2);"],
+  [
+    "const state = { count: 0 }; const Reflect = { set: (..._: unknown[]) => true };",
+    `Reflect.set(state, "count", 1);`,
+  ],
+  // Each app's entry is under the app's own object, and goes with it.
+  [
+    "const state = new WeakMap();",
+    "const player = yield* Player; state.set(player, 1); state.delete(player);",
+  ],
   [
     "const state = { count: 0, list: [], seen: new Set() };",
-    "const shown = state.count + state.list.map(String).length; state.list.slice().sort(); state.seen.has(1);",
+    "const shown = state.count + state.list.map(String).length; state.list.slice().sort(); state.seen.has(1); const copy = Object.assign({}, state);",
   ],
 ] as const;
 
@@ -164,6 +197,29 @@ new RuleTester({
         name: `${kind}: an object a function makes for the system it returns`,
         code: `const draws = () => {\nconst state = { count: 0 };\nreturn ${wrap("state.count += 1;")}\n};`,
       },
+      // A function may make a system for each app, as a benchmark does.
+      {
+        name: `${kind}: an object handed to a function that makes the system`,
+        code: `const draws = (state: { count: number }) => ${wrap("state.count += 1;")}`,
+      },
+      {
+        name: `${kind}: what it draws on, from a service, and what it keeps, in a System.local`,
+        code: `import { Three } from "@arcadekit/three";
+class Screen {}
+const Kept = System.local(() => ({ angle: 0 }));
+const aim = (camera: Camera, angle: number) => {
+camera.zoom = 2;
+camera.position.set(0, 0, angle);
+};
+${wrap(`const { canvas } = yield* Screen;
+canvas.fillStyle = "red";
+canvas.width = 2;
+const { camera } = yield* Three.Scene;
+const kept = yield* System.Kept(Kept);
+kept.angle += 1;
+Object.assign(kept, { angle: 0 });
+aim(camera, kept.angle);`)}`,
+      },
     ]),
     invalid: Object.entries(between).flatMap(([kind, wrap]) =>
       changesTheModules.map(([made, body]) => ({
@@ -177,6 +233,104 @@ new RuleTester({
         ],
       }))
     ),
+  }
+);
+
+const changesTheModule =
+  /^This changes state, an object its module makes once, from a frame or an input system: every app of the game shares it/u;
+
+new RuleTester({
+  languageOptions: { sourceType: "module", parserOptions: { lang: "ts" } },
+}).run(
+  "no-outside-state, code given by name or called",
+  plugin.rules["no-outside-state"],
+  {
+    valid: Object.entries(between).flatMap(([kind, wrap]) => [
+      {
+        name: `${kind}: a function it calls changes what it is handed`,
+        code: `const Kept = System.local(() => ({ x: 0, list: [] }));
+const fit = (view: { x: number; list: number[] }) => {
+view.x = 1;
+view.list.push(1);
+};
+${wrap("fit(yield* System.Kept(Kept));")}`,
+      },
+      {
+        name: `${kind}: code given by name changes what it got with yield*`,
+        code: `const Kept = System.local(() => ({ x: 0 }));
+function* draw() {
+const kept = yield* System.Kept(Kept);
+kept.x = 1;
+}
+${kind}("Draw", draw);`,
+      },
+    ]),
+    invalid: Object.entries(between).flatMap(([kind, wrap]) => [
+      {
+        name: `${kind}: a generator given by name`,
+        code: `const state = { count: 0 };
+function* draw() {
+state.count += 1;
+}
+${kind}("Draw", draw);`,
+        errors: [{ message: changesTheModule }],
+      },
+      {
+        name: `${kind}: a function expression given by name`,
+        code: `let n = 0;
+const draw = function* () {
+n++;
+};
+${kind}("Draw", draw);`,
+        errors: [
+          {
+            message:
+              /^This sets n, a variable declared outside the frame or input system it is in: every app of the game shares it/u,
+          },
+        ],
+      },
+      {
+        name: `${kind}: a function it calls`,
+        code: `const state = { list: [] as number[] };
+const bump = () => {
+state.list.push(1);
+};
+${wrap("bump();")}`,
+        errors: [
+          {
+            message:
+              /^This changes state, an object its module makes once, from bump, which a frame or an input system calls: every app of the game shares it/u,
+          },
+        ],
+      },
+      {
+        name: `${kind}: a function that a function it calls calls`,
+        code: `let n = 0;
+function count() {
+n += 1;
+}
+function* step() {
+count();
+}
+${wrap("yield* step();")}`,
+        errors: [
+          {
+            message:
+              /^This sets n, a variable declared outside count, which a frame or an input system calls: every app of the game shares it/u,
+          },
+        ],
+      },
+      {
+        name: `${kind}: a function two systems call, once`,
+        code: `const state = { count: 0 };
+const bump = () => {
+state.count += 1;
+};
+${wrap("bump();")}
+${wrap("bump();")}`,
+        errors: [{ message: /^This changes state.* from bump, which/u }],
+      },
+    ]),
   }
 );
 
@@ -404,6 +558,102 @@ const replaying = (name: string, file: string, code: string) =>
     },
     file
   );
+
+/** The modules of a game that its frame and input systems import. */
+const hudModules = {
+  "examples/game/src/hud.ts": `export const hud = { shown: 0 };
+export const seen = new Set<number>();
+export const tracker = new Tracker();
+const kept = { count: 0 };
+export { kept as counted };
+export default { shown: 0 };
+export class Screen {}
+export const Grid = { set: (..._: unknown[]) => undefined };
+`,
+  "examples/game/src/index.ts": `export { hud as shown } from "./hud.ts";
+export * from "./hud.ts";
+`,
+  "examples/game/src/again.ts": `import { hud } from "./hud.ts";
+export { hud };
+`,
+  "examples/game/src/round.ts": `export * from "./round.ts";
+`,
+};
+
+/** The case that lints examples/game/src/game.ts, which imports the modules of `hudModules`. */
+const importing = (
+  name: string,
+  imports: string,
+  body: string,
+  wrap: (body: string) => string
+) =>
+  linting(
+    name,
+    { ...hudModules, "examples/game/src/game.ts": `${imports}\n${wrap(body)}` },
+    "examples/game/src/game.ts"
+  );
+
+new RuleTester({
+  languageOptions: { sourceType: "module", parserOptions: { lang: "ts" } },
+}).run(
+  "no-outside-state, an object another module of the game makes",
+  plugin.rules["no-outside-state"],
+  {
+    valid: Object.entries(between).flatMap(([kind, wrap]) =>
+      [
+        [`import { tracker } from "./hud.ts";`, "tracker.add(1);"],
+        [
+          `import * as Hud from "./hud.ts";`,
+          "Hud.set(1); const shown = Hud.hud.shown;",
+        ],
+        [
+          `import { Screen } from "./hud.ts";`,
+          "const { canvas } = yield* Screen; canvas.width = 2;",
+        ],
+        [`import { hud } from "./round.ts";`, "hud.shown += 1;"],
+        [`import { Grid } from "./hud.ts";`, "Grid.set(1, 2);"],
+      ].map(([imports, body]) =>
+        importing(`${kind}: ${imports} ${body}`, imports!, body!, wrap)
+      )
+    ),
+    invalid: Object.entries(between).flatMap(([kind, wrap]) =>
+      [
+        [`import { hud } from "./hud.ts";`, "hud.shown += 1;", "hud"],
+        [`import { hud as shown } from "./hud.ts";`, "shown.shown++;", "shown"],
+        [`import { seen } from "./hud.ts";`, "seen.add(1);", "seen"],
+        [
+          `import { tracker } from "./hud.ts";`,
+          "tracker.count += 1;",
+          "tracker",
+        ],
+        [
+          `import { counted } from "./hud.ts";`,
+          "counted.count = 1;",
+          "counted",
+        ],
+        [`import hud from "./hud.ts";`, "hud.shown = 1;", "hud"],
+        [`import * as Hud from "./hud.ts";`, "Hud.hud.shown += 1;", "Hud.hud"],
+        [`import { shown } from "./index.ts";`, "shown.shown = 1;", "shown"],
+        [`import { seen } from "./index.ts";`, "seen.clear();", "seen"],
+        [
+          `import { hud } from "./again.ts";`,
+          "Object.assign(hud, { shown: 1 });",
+          "hud",
+        ],
+      ].map(([imports, body, name]) => ({
+        ...importing(`${kind}: ${imports} ${body}`, imports!, body!, wrap),
+        errors: [
+          {
+            message: new RegExp(
+              `^This changes ${name!.replace(".", String.raw`\.`)}, an object its module makes once, from a frame or an input system: every app of the game shares it`,
+              "u"
+            ),
+          },
+        ],
+      }))
+    ),
+  }
+);
 
 new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
   valid: [
