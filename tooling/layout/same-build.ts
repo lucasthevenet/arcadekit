@@ -1,9 +1,9 @@
 // Checks that a step of tooling/layout/move.ts changed the build by nothing but the paths of the
 // files it moved and the order of their imports:
 //
-//   node tooling/layout/same-build.ts <before> <after> --step <n> [--site]
+//   node tooling/layout/same-build.ts <before> <after> --moves <file> --step <n> [--site]
 //
-// <before> and <after> are checkouts in which `pnpm build:packages` has run, and `pnpm build:docs`
+// --moves names the file of rows that move.ts ran from. <before> and <after> are checkouts in which `pnpm build:packages` has run, and `pnpm build:docs`
 // too with --site. Each file of packages/*/dist before is paired with the one the step puts in its
 // place, and each is "same", "same, imports reordered" or "differs":
 // - .js and .d.ts: each relative specifier is replaced by the path of its target after the step.
@@ -23,6 +23,8 @@ import { parseSync } from "oxc-parser";
 import {
   escape,
   importKey,
+  movesOption,
+  option,
   packageOf,
   pathAfter,
   rewriteMentions,
@@ -385,20 +387,25 @@ const print = (title: string, reports: readonly Report[]): void => {
 };
 
 const main = (args: readonly string[]): number => {
-  const [before, after, flag, value] = args;
+  const moves = movesOption(args);
+  if (moves === undefined) {
+    return 2;
+  }
+  const [before, after] = args;
+  const value = option(args, "--step");
   const n = Number(value);
   if (
     before === undefined ||
     after === undefined ||
-    flag !== "--step" ||
+    value === undefined ||
     !Number.isInteger(n)
   ) {
     console.error(
-      "usage: node tooling/layout/same-build.ts <before> <after> --step <n> [--site]"
+      "usage: node tooling/layout/same-build.ts <before> <after> --moves <file> --step <n> [--site]"
     );
     return 2;
   }
-  const step = stepOf(n);
+  const step = stepOf(moves, n);
   const packages = comparePackages(step, resolve(before), resolve(after));
   print("packages/*/dist", packages);
   const site = args.includes("--site")

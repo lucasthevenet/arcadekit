@@ -1,9 +1,14 @@
-// Moves the packages' source files to where tooling/layout/moves.json says, and rewrites what
-// names them, so a step of the layout is the output of one command:
+// Moves the packages' source files to where a file of rows says, and rewrites what names them,
+// so a step of a move is the output of one command:
 //
-//   node tooling/layout/move.ts --step <n>      the rows of one step
-//   node tooling/layout/move.ts --through <n>   each step up to n, in turn
-//   node tooling/layout/move.ts --step <n> --dry-run
+//   node tooling/layout/move.ts --moves <file> --step <n>      the rows of one step
+//   node tooling/layout/move.ts --moves <file> --through <n>   each step up to n, in turn
+//   node tooling/layout/move.ts --moves <file> --step <n> --dry-run
+//
+// The file of rows is JSON, as `Moves` below says. The rows of steps 4 to 13 of the layout were
+// tooling/layout/moves.json until step 14 removed it. `git log --diff-filter=D -- <that path>`
+// finds the commit, and `git show <commit>^:<that path>` gives the rows, which replay a step onto
+// a branch from before it.
 //
 // It refuses a tree with changes, a row whose new name is taken, and a step it cannot finish:
 // an import that resolves to no file, or a path two packages share named from outside both.
@@ -51,19 +56,24 @@ interface Row {
   readonly step: number;
 }
 
-/** tooling/layout/moves.json: each row's old name, new name and step, and the files to treat apart. */
-interface Moves {
+/**
+ * A file of rows: each file's, folder's and entry's old name, its new name and the step that moves
+ * it, with paths from the root and entries as a program imports them (arcadekit/net/Session).
+ * `optional` holds more rows of files. `subpathLiterals` lists the files where an entry is also
+ * written as a quoted subpath, "net/Session", and `skip` the globs of files never rewritten.
+ */
+export interface Moves {
   readonly files: Readonly<Record<string, Row>>;
   readonly folders: Readonly<Record<string, Row>>;
   readonly entries: Readonly<Record<string, Row>>;
-  readonly optional: { readonly files: Readonly<Record<string, Row>> };
+  readonly optional?: { readonly files: Readonly<Record<string, Row>> };
   readonly subpathLiterals: { readonly files: readonly string[] };
   readonly skip: { readonly files: readonly string[] };
 }
 
-export const moves: Moves = JSON.parse(
-  readFileSync(join(here, "moves.json"), "utf8")
-);
+/** The rows a file of them holds. */
+export const movesFrom = (file: string): Moves =>
+  JSON.parse(readFileSync(file, "utf8"));
 
 /** What a step moves, each from its old name to its new one: paths from the root, and entries. */
 export interface Step {
@@ -71,6 +81,10 @@ export interface Step {
   readonly files: ReadonlyMap<string, string>;
   readonly folders: ReadonlyMap<string, string>;
   readonly entries: ReadonlyMap<string, string>;
+  /** The files where an entry is also a quoted subpath. */
+  readonly subpathFiles: ReadonlySet<string>;
+  /** The files never rewritten. */
+  readonly skip: readonly RegExp[];
 }
 
 const rowsOf = (
@@ -83,24 +97,30 @@ const rowsOf = (
       .map(([from, row]) => [from, row.to])
   );
 
-export const stepOf = (n: number): Step => ({
+export const stepOf = (moves: Moves, n: number): Step => ({
   n,
   files: new Map([
     ...rowsOf(moves.files, n),
-    ...rowsOf(moves.optional.files, n),
+    ...rowsOf(moves.optional?.files ?? {}, n),
   ]),
   folders: rowsOf(moves.folders, n),
   entries: rowsOf(moves.entries, n),
+  subpathFiles: new Set(moves.subpathLiterals.files),
+  skip: moves.skip.files.map(globToRegExp),
 });
 
 /** The steps that have rows, in order. */
-export const steps: readonly number[] = [
-  ...new Set(
-    [moves.files, moves.folders, moves.entries, moves.optional.files].flatMap(
-      (table) => Object.values(table).map((row) => row.step)
-    )
-  ),
-].toSorted((a, b) => a - b);
+const stepsOf = (moves: Moves): readonly number[] =>
+  [
+    ...new Set(
+      [
+        moves.files,
+        moves.folders,
+        moves.entries,
+        moves.optional?.files ?? {},
+      ].flatMap((table) => Object.values(table).map((row) => row.step))
+    ),
+  ].toSorted((a, b) => a - b);
 
 const within = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(`${folder}/`);
@@ -508,9 +528,8 @@ const globToRegExp = (glob: string): RegExp =>
       .join("(?:.*/)?")}$`,
     "u"
   );
-const skipped = moves.skip.files.map(globToRegExp);
-const isSkipped = (file: string): boolean =>
-  file.startsWith(own) || skipped.some((pattern) => pattern.test(file));
+const isSkipped = (step: Step, file: string): boolean =>
+  file.startsWith(own) || step.skip.some((pattern) => pattern.test(file));
 
 interface Export {
   readonly source: string;
@@ -660,7 +679,6 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
   };
   const writes = new Map<string, string>();
   const unresolved: string[] = [];
-  const subpathFiles = new Set(moves.subpathLiterals.files);
   const subpaths = [...step.entries]
     .map(([from, to]) => [
       from.replace(/^arcadekit\//u, ""),
@@ -668,7 +686,7 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
     ])
     .toSorted(([a = ""], [b = ""]) => b.length - a.length);
   for (const file of tree.files) {
-    if (isSkipped(file)) {
+    if (isSkipped(step, file)) {
       continue;
     }
     const bytes = readFileSync(join(root, file));
@@ -720,7 +738,7 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
         )
       );
       out = mentions.text;
-      if (subpathFiles.has(file)) {
+      if (step.subpathFiles.has(file)) {
         for (const [from = "", to = ""] of subpaths) {
           out = out.replaceAll(
             new RegExp(`(["'\`])(\\./)?${escape(from)}\\1`, "gu"),
@@ -852,17 +870,43 @@ export const apply = (step: Step, plan: Plan): void => {
   }
 };
 
+/** The value after a flag: `--step 13` gives "13". */
+export const option = (
+  args: readonly string[],
+  flag: string
+): string | undefined => {
+  const at = args.indexOf(flag);
+  return at === -1 ? undefined : args[at + 1];
+};
+
+/** The rows of `--moves <file>`, or undefined once it has said what to pass. */
+export const movesOption = (args: readonly string[]): Moves | undefined => {
+  const file = option(args, "--moves");
+  if (file === undefined) {
+    console.error(
+      "Pass the rows to move as --moves <file>: a JSON file of files, folders and entries, each with its new name and its step, as Moves in tooling/layout/move.ts says."
+    );
+    return undefined;
+  }
+  return movesFrom(file);
+};
+
 const usage = (): never => {
   console.error(
-    "usage: node tooling/layout/move.ts --step <n> | --through <n> [--dry-run]"
+    "usage: node tooling/layout/move.ts --moves <file> --step <n> | --through <n> [--dry-run]"
   );
   process.exit(2);
 };
 
 const main = (args: readonly string[]): number => {
-  const [flag, value] = args;
+  const moves = movesOption(args);
+  if (moves === undefined) {
+    return 2;
+  }
+  const through = option(args, "--through");
+  const value = option(args, "--step") ?? through;
   const n = Number(value);
-  if ((flag !== "--step" && flag !== "--through") || !Number.isInteger(n)) {
+  if (value === undefined || !Number.isInteger(n)) {
     return usage();
   }
   const dry = args.includes("--dry-run");
@@ -872,9 +916,10 @@ const main = (args: readonly string[]): number => {
     );
     return 1;
   }
-  const todo = flag === "--step" ? [n] : steps.filter((one) => one <= n);
+  const todo =
+    through === undefined ? [n] : stepsOf(moves).filter((one) => one <= n);
   for (const one of todo) {
-    const step = stepOf(one);
+    const step = stepOf(moves, one);
     const plan = planOf(step, tracked());
     if (plan === "done") {
       console.log(`step ${String(one)}: nothing to do`);
