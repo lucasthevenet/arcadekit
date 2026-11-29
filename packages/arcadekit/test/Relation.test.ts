@@ -569,6 +569,28 @@ describe("a view narrowed to who points at a target", () => {
     expect(all).toBe(12);
   });
 
+  it("hands out accessors that are refused once the loop returned", () => {
+    const world = new EcsWorld();
+    const parent = body(world);
+    const kids = [0, 1, 2].map((n) =>
+      world.spawn(Body.of({ x: n }), ChildOf.of({ target: parent }))
+    );
+    const view = world.view(Query.all(Body, ChildOf).pipe(Query.writes(Body)));
+    let kept: { x: number } | undefined;
+    view.pointingAt(ChildOf, parent).each((row, _, entity) => {
+      if (entity === kids[0]) {
+        kept = row;
+      }
+    });
+    const refused =
+      /^An accessor of "rl\/Body" or "rl\/ChildOf" was used after the each\(\) that handed it out returned\./;
+    expect(() => kept!.x).toThrow(refused);
+    expect(() => {
+      kept!.x = 9;
+    }).toThrow(refused);
+    expect(kids.map((kid) => world.get(kid, Body)!.x)).toEqual([0, 1, 2]);
+  });
+
   it("is refused to a change query", () => {
     const world = new EcsWorld();
     const parent = body(world);
