@@ -11,7 +11,7 @@
 // has to have installed.
 //
 //   arcadekit/ecs                         imports no package at all
-//   arcadekit/Browser, browser/<Module>   imports Effect, and may import @effect/platform-browser
+//   arcadekit/Browser, Browser/<Module>   imports Effect, and may import @effect/platform-browser
 //   every other entry of it               imports Effect and nothing else
 //
 //   every entry of @arcadekit/three imports arcadekit, Effect and Three.js, and nothing else

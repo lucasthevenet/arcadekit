@@ -298,7 +298,6 @@ describe("the package's entries", () => {
         .filter((name) => name !== "index" && !namespaces.includes(name))
     ).toEqual(["Schemas", "Services"]);
     expect("Browser" in main).toBe(false);
-    expect("Browser" in main).toBe(false);
   });
 });
 
