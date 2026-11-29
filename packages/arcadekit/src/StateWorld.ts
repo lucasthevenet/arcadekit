@@ -1,14 +1,14 @@
 import { Exit } from "effect";
 
-import { CommandBuffer } from "../ecs/commands.ts";
-import { Component, entityIndex } from "../ecs/component.ts";
-import type { ComponentDef, ComponentInput, Entity } from "../ecs/component.ts";
-import type { Spawned } from "../ecs/spawned.ts";
-import type { World as EcsWorld } from "../ecs/world.ts";
-import * as Query from "../Query.ts";
-import { LoadRefused } from "../Save.ts";
-import type { Spawning } from "../Services.ts";
-import type { Move, Reader, Setter, State } from "../State.ts";
+import { CommandBuffer } from "./ecs/commands.ts";
+import { Component, entityIndex } from "./ecs/component.ts";
+import type { ComponentDef, ComponentInput, Entity } from "./ecs/component.ts";
+import type { Spawned } from "./ecs/spawned.ts";
+import type { World as EcsWorld } from "./ecs/world.ts";
+import * as Query from "./Query.ts";
+import { LoadRefused } from "./Save.ts";
+import type { Spawning } from "./Services.ts";
+import type { Move, Reader, Setter, State } from "./State.ts";
 
 /** A value's tag, and the query of the entities that have it. */
 interface Scope<V extends string, N extends string> {

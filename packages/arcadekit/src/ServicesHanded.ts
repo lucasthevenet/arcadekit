@@ -11,7 +11,7 @@ import { placed } from "./ecs/spawned.ts";
 import type { Spawned } from "./ecs/spawned.ts";
 import type { World as EcsWorld } from "./ecs/world.ts";
 import type { Event, Reader, ReadingEvents } from "./Event.ts";
-import type { EventBus } from "./internal/eventBus.ts";
+import type { EventBus } from "./EventBus.ts";
 import type { ReadingWorld, Spawning, WritingWorld } from "./Services.ts";
 import type * as Singleton from "./Singleton.ts";
 

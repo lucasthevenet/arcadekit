@@ -1,15 +1,15 @@
 import { Effect } from "effect";
 import { pipeArguments } from "effect/Pipeable";
 
-import { Sim } from "../Services.ts";
-import { frameStages, stages } from "../System.ts";
+import { Sim } from "./Services.ts";
+import { frameStages, stages } from "./System.ts";
 import type {
   GenError,
   GenServices,
   Stage,
   System,
   Trigger,
-} from "../System.ts";
+} from "./System.ts";
 
 /** @internal Gives a system's parts the `pipe` every system has. */
 export const build = <

@@ -52,7 +52,6 @@ import { fetching } from "./AssetsFetching.ts";
 import * as Event from "./Event.ts";
 import * as Field from "./Field.ts";
 import * as Input from "./Input.ts";
-import { make as makeSystem } from "./internal/system.ts";
 import * as Plugin from "./Plugin.ts";
 import {
   Commands,
@@ -65,6 +64,7 @@ import {
 } from "./Services.ts";
 import * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
+import { make as makeSystem } from "./SystemBuild.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
 

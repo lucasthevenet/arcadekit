@@ -41,11 +41,11 @@ import {
 } from "effect";
 import type { Scope } from "effect";
 
+import { said } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { partsOf } from "./App/Parts.ts";
 import type { SnapshotProblem } from "./ecs/snapshot.ts";
 import * as Event from "./Event.ts";
-import { said } from "./internal/intake.ts";
 import * as System from "./System.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";

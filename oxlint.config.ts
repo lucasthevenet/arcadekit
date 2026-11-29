@@ -350,7 +350,7 @@ export default defineConfig({
         // The turns of those systems, which were in App.ts.
         "packages/arcadekit/src/App/Schedule.ts",
         // The run of a handler, which was in App.ts.
-        "packages/arcadekit/src/internal/inbox.ts",
+        "packages/arcadekit/src/App/Inbox.ts",
         // The runs of the stages, which were in App.ts.
         "packages/arcadekit/src/App/Loop.ts",
       ],

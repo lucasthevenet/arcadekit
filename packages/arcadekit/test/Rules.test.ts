@@ -321,9 +321,9 @@ const summon = Action.handler(Summon, function* ({ hp, player }) {
 });
 
 import { idOf } from "../src/ecs/component.ts";
+import { EventBus } from "../src/EventBus.ts";
 // The World service, imported under another name so `world` reads naturally above.
 import { World as App_World } from "../src/index.ts";
-import { EventBus } from "../src/internal/eventBus.ts";
 import { thrown } from "./checks.ts";
 
 const Death = System.tick("Death", function* () {

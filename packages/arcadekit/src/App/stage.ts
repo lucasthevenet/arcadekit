@@ -19,6 +19,7 @@ import { Component, Field } from "../ecs/component.ts";
 import { Rng } from "../ecs/random.ts";
 import type { Spawned } from "../ecs/spawned.ts";
 import type { World as EcsWorld } from "../ecs/world.ts";
+import type { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
 import { Board } from "../InputControls.ts";
 import type { Undrawn } from "../InputControls.ts";
@@ -26,7 +27,6 @@ import { Commands, Events, Frame, Random, Time, World } from "../Services.ts";
 import type { FrameState, TimeState } from "../Services.ts";
 import { TIME, handed, hearing, reading } from "../ServicesHanded.ts";
 import * as System from "../System.ts";
-import type { EventBus } from "./eventBus.ts";
 
 /**
  * The prefix of a reader's name in the world's change logs when it is a

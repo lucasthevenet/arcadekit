@@ -25,11 +25,11 @@ import type * as Action from "./Action.ts";
 import * as App from "./App.ts";
 import * as Assets from "./Assets.ts";
 import * as Input from "./Input.ts";
-import { Ui } from "./internal/view.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
 import * as Sound from "./Sound.ts";
 import type * as View from "./View.ts";
+import { Ui } from "./ViewServices.ts";
 
 /**
  * Options for a game under test: how its app starts, as `App.make` takes them,
