@@ -23,7 +23,7 @@
  * gets one from these:
  *
  * - `Transport.layerWebSocket` connects machines through a relay,
- *   `arcadekit/net/Relay`.
+ *   `arcadekit/Net/Relay`.
  * - `Transport.layerBroadcastChannel` connects the tabs, windows and workers
  *   of one browser.
  * - `Transport.fromWire` listens on anything else that carries
@@ -95,7 +95,7 @@ export interface Listener {
 export class Transport extends Context.Service<
   Transport,
   { readonly listen: Effect.Effect<Listener, never, Scope.Scope> }
->()("arcadekit/net/Transport.Transport") {}
+>()("arcadekit/Net/Transport.Transport") {}
 
 /**
  * Listens on this peer's transport in the current scope, and stops when that

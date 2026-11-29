@@ -1,14 +1,14 @@
 /**
- * The `arcadekit/net` entry point: a game played on several machines.
+ * The `arcadekit/Net` entry point: a game played on several machines.
  *
- *   import { Session, Transport } from "arcadekit/net"
+ *   import { Session, Transport } from "arcadekit/Net"
  *
  *   const session = yield* Session.make(Duel, { seed, me, others, hz: 60 })
  *   yield* Driver.frames(yield* Transport.connect(session))
  *
- * Each module is also an entry of its own, such as `arcadekit/net/Session`,
+ * Each module is also an entry of its own, such as `arcadekit/Net/Session`,
  * for a program that wants only that module. A relay server imports
- * `arcadekit/net/Relay`, and loads no session.
+ * `arcadekit/Net/Relay`, and loads no session.
  *
  * - `Lobby`: where peers agree on who plays, a seed and settings first.
  * - `Session`: one peer of a game, with the app it makes and steps.

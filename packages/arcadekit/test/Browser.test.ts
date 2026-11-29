@@ -40,7 +40,7 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { Message, Session, Transport } from "../src/net/index.ts";
+import { Message, Session, Transport } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import * as Menu from "./volumeMenu.ts";
 

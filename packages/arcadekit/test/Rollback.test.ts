@@ -18,7 +18,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, JsonValue } from "../src/index.ts";
-import { Drift, Session } from "../src/net/index.ts";
+import { Drift, Session } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   Coin,

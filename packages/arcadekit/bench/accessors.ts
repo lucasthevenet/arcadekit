@@ -41,7 +41,7 @@ import {
   World as WorldService,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { Session } from "../src/net/index.ts";
+import { Session } from "../src/Net/index.ts";
 import {
   Moving,
   Seen,

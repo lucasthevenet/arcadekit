@@ -1,4 +1,4 @@
-import { Relay } from "arcadekit/net";
+import { Relay } from "arcadekit/Net";
 /**
  * A relay on this machine: `pnpm --filter @arcadekit/example-relay start`, then give each
  * peer `Transport.layerWebSocket(Relay.address("ws://<this machine>:8787", { room, peer }))`.

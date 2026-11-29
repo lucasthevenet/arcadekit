@@ -18,7 +18,7 @@ import {
   System,
   World,
 } from "../src/index.ts";
-import { Message } from "../src/net/index.ts";
+import { Message } from "../src/Net/index.ts";
 import { Layout } from "../src/ReplayLayout.ts";
 import { thrown, unwrap } from "./checks.ts";
 

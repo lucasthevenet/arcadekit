@@ -246,14 +246,14 @@ describe.runIf(built)("a module's page", () => {
         REPO_ROOT,
         "packages/arcadekit",
         "arcadekit",
-        "net/Session",
-        "packages/arcadekit/src/net/Session.ts"
+        "Net/Session",
+        "packages/arcadekit/src/Net/Session.ts"
       ),
       "https://github.com/o/r",
       "main"
     );
     expect(session).toContain(
-      'import { Session } from "arcadekit/net"\n// or\nimport * as Session from "arcadekit/net/Session"'
+      'import { Session } from "arcadekit/Net"\n// or\nimport * as Session from "arcadekit/Net/Session"'
     );
     expect(page).toContain("## Constructors\n\n### clip");
   });

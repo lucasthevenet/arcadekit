@@ -36,7 +36,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Rng } from "../src/index.ts";
-import { Session } from "../src/net/index.ts";
+import { Session } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
 
 const Ship = Component.define("in/Ship", { x: Field.f32, shots: Field.i32 });

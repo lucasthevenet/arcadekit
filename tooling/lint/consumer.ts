@@ -3,7 +3,7 @@
 // and then compiles the files this writes into it, against dist/, without the `source` condition.
 //
 // An entry's member named after another entry, the index's `Transform3d` beside
-// `arcadekit/Transform3d` or `net`'s `Message` beside `arcadekit/net/Message`, is that entry: the
+// `arcadekit/Transform3d` or `net`'s `Message` beside `arcadekit/Net/Message`, is that entry: the
 // same module at run time, and a value of its module's type (#389).
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";

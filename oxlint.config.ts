@@ -239,7 +239,7 @@ export default defineConfig({
   overrides: [
     // Files are named as Effect names its own. A module, which an entry is,
     // is PascalCase, as it is imported: arcadekit/Query, and
-    // arcadekit/net/Session in a folder. So is the test of one,
+    // arcadekit/Net/Session in a folder. So is the test of one,
     // test/Query.test.ts. Everything else is camelCase: what a module keeps
     // to itself, in an internal/ folder as Effect keeps its own,
     // src/App/TickScheduler.ts, or as the storage core behind

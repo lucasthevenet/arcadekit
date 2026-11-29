@@ -5,12 +5,12 @@ description: "Peers on different machines meet at a relay. Learn the functions a
 
 A **relay** is where peers on different machines meet. Each peer opens a WebSocket to it, at an address that names a room and the peer, and the relay forwards what one peer sends to the others in the room. [Transports and relays](transports-and-relays.md) covers the peer's side.
 
-`arcadekit/net/Relay` is a handler, not a server. Its plain functions decide what to do with a connection and with what it sends, and whatever accepts the sockets calls them. The module imports only Effect, so it runs anywhere Effect does.
+`arcadekit/Net/Relay` is a handler, not a server. Its plain functions decide what to do with a connection and with what it sends, and whatever accepts the sockets calls them. The module imports only Effect, so it runs anywhere Effect does.
 
 ## Call the relay from a host
 
 ```ts
-import * as Relay from "arcadekit/net/Relay";
+import * as Relay from "arcadekit/Net/Relay";
 import { Exit, Option } from "effect";
 
 // What the host knows: who is connected, and each member's socket.
@@ -86,7 +86,7 @@ The relay authenticates the sender. A peer declares its name once, when it conne
 Who may use a name is the host's to prove, from whatever the request carries, such as a token or a session. `join` takes the name it proved, and refuses the peer with `"not your name"` when the address asks for another:
 
 ```ts
-import * as Relay from "arcadekit/net/Relay";
+import * as Relay from "arcadekit/Net/Relay";
 
 // Your own check of the request, such as a signed token's subject.
 declare const playerOf: (request: Request) => string;
@@ -131,4 +131,4 @@ Run it against the Node relay at `ws://localhost:8787`, or against the Cloudflar
 ## Read more
 
 - [Several players](../concepts/several-players.md) explains what peers send each other.
-- [`Relay`](/reference/arcadekit/net/Relay) and [`Transport`](/reference/arcadekit/net/Transport) in the API reference.
+- [`Relay`](/reference/arcadekit/Net/Relay) and [`Transport`](/reference/arcadekit/Net/Transport) in the API reference.
