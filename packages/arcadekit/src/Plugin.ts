@@ -409,6 +409,75 @@ export type Clashes<
   | System.Duplicated<NamedOf<readonly [...GatheredHands<P>, ...H]>, "handler">;
 
 /**
+ * What `Plugin.make` takes after the plugin's name: the plugins it depends
+ * on, its systems and action handlers, its layer and its setup.
+ *
+ * @category Options
+ */
+export type Options<
+  S extends readonly AnySystem[],
+  H extends readonly AnyHandler[],
+  L extends Layer.Layer<never, unknown, unknown>,
+  SU extends Effect.Effect<void, unknown, unknown>,
+  P extends readonly Any[],
+> = {
+  /** The plugins this one depends on, installed first. */
+  readonly plugins?: readonly [...P] & Typed<P>;
+  readonly systems?: readonly [...S];
+  readonly handlers?: readonly [...H];
+  /**
+   * Services for the whole app, which its frame and input systems require.
+   * The code of the tick requires only the built-in services and
+   * resources, since what a service keeps is no part of the world. While
+   * the layer builds, it can read the built-in services and use whatever
+   * the plugins in `plugins` provide. It is built again when a save is
+   * loaded, so commands, `World.writes` and a query that writes don't
+   * compile here: spawn in `setup`. What it acquires is released when the
+   * app is closed.
+   */
+  readonly layer?: System.LayerGated<L>;
+  /**
+   * Runs once when a game starts fresh, after every plugin's layer is
+   * built, to spawn the initial entities. It must not wait or leave a fiber
+   * running when it ends, or `App.make` dies. It doesn't run when the app
+   * is loaded from a save, which already holds those entities. It runs as a
+   * system of the tick does, so real time, `Frame`, sound, a view and the
+   * devices don't compile here.
+   */
+  readonly setup?: System.TickEffect<SU>;
+} & Checked<P, S, H>;
+
+/**
+ * The plugin that `Plugin.make` makes of a name and its options.
+ *
+ * @category Type-level
+ */
+export type Made<
+  Id extends string,
+  S extends readonly AnySystem[],
+  H extends readonly AnyHandler[],
+  L extends Layer.Layer<never, unknown, unknown>,
+  SU extends Effect.Effect<void, unknown, unknown>,
+  P extends readonly Any[],
+> = Plugin<
+  SystemError<S[number]> | TickErrorOf<P[number]>,
+  H[number] | HandlerOf<P[number]>,
+  LayerProvides<L> | ProvidedOf<P[number]> | InstalledIfLiteral<Id>,
+  LayerError<L> | EffectError<SU> | ErrorOf<P[number]>,
+  | Exclude<LayerNeeds<L>, ProvidedOf<P[number]> | BuiltIn>
+  | LayerNeedsOf<P[number]>,
+  | SystemNeeds<S[number]>
+  | HandlerNeeds<H[number]>
+  | Exclude<EffectNeeds<SU>, Sim>
+  | NeedsOf<P[number]>,
+  System.Listing<SystemsOf<P>, S>,
+  Id,
+  P,
+  S,
+  H
+>;
+
+/**
  * Makes a plugin: a feature of a game, with the plugins it depends on, its
  * systems and action handlers, the services its layer provides, and what it
  * does at startup.
@@ -439,49 +508,8 @@ export const make = <
   P extends readonly Any[] = readonly [],
 >(
   name: Id,
-  options: {
-    /** The plugins this one depends on, installed first. */
-    readonly plugins?: readonly [...P] & Typed<P>;
-    readonly systems?: readonly [...S];
-    readonly handlers?: readonly [...H];
-    /**
-     * Services for the whole app, which its frame and input systems require.
-     * The code of the tick requires only the built-in services and
-     * resources, since what a service keeps is no part of the world. While
-     * the layer builds, it can read the built-in services and use whatever
-     * the plugins in `plugins` provide. It is built again when a save is
-     * loaded, so commands, `World.writes` and a query that writes don't
-     * compile here: spawn in `setup`. What it acquires is released when the
-     * app is closed.
-     */
-    readonly layer?: System.LayerGated<L>;
-    /**
-     * Runs once when a game starts fresh, after every plugin's layer is
-     * built, to spawn the initial entities. It must not wait or leave a fiber
-     * running when it ends, or `App.make` dies. It doesn't run when the app
-     * is loaded from a save, which already holds those entities. It runs as a
-     * system of the tick does, so real time, `Frame`, sound, a view and the
-     * devices don't compile here.
-     */
-    readonly setup?: System.TickEffect<SU>;
-  } & Checked<P, S, H>
-): Plugin<
-  SystemError<S[number]> | TickErrorOf<P[number]>,
-  H[number] | HandlerOf<P[number]>,
-  LayerProvides<L> | ProvidedOf<P[number]> | InstalledIfLiteral<Id>,
-  LayerError<L> | EffectError<SU> | ErrorOf<P[number]>,
-  | Exclude<LayerNeeds<L>, ProvidedOf<P[number]> | BuiltIn>
-  | LayerNeedsOf<P[number]>,
-  | SystemNeeds<S[number]>
-  | HandlerNeeds<H[number]>
-  | Exclude<EffectNeeds<SU>, Sim>
-  | NeedsOf<P[number]>,
-  System.Listing<SystemsOf<P>, S>,
-  Id,
-  P,
-  S,
-  H
-> => ({
+  options: Options<S, H, L, SU, P>
+): Made<Id, S, H, L, SU, P> => ({
   name,
   systems: options.systems ?? [],
   handlers: options.handlers ?? [],
