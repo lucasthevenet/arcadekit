@@ -17,7 +17,8 @@
 // - Each mention of a moved file's or folder's path, from the repository root, or from its
 //   package (src/…) when the mentioning file is in that package or only one package has it.
 // - Each mention of a moved entry, such as arcadekit/net/Session, longest first; in the files
-//   `subpathLiterals` lists, a quoted subpath too, "net/Session" or "./net".
+//   `subpathLiterals` lists, a quoted subpath too, "net/Session" or "./net", and a template
+//   literal that goes on from one, `./net/${name}`.
 // - Each package.json's `exports`, from the moved `source` of each entry.
 // It writes no redirect for an entry's page on the site: the old address of a moved entry's
 // page stops working.
@@ -726,6 +727,14 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
             (_match: string, quote: string, dot: string | undefined) => {
               counts.subpaths += 1;
               return `${quote}${dot ?? ""}${to}${quote}`;
+            }
+          );
+          // A template literal that goes on from the subpath: `./net/${name}`.
+          out = out.replaceAll(
+            new RegExp(`\`(\\./)?${escape(from)}/\\$\\{`, "gu"),
+            (_match: string, dot: string | undefined) => {
+              counts.subpaths += 1;
+              return `\`${dot ?? ""}${to}/\${`;
             }
           );
         }
