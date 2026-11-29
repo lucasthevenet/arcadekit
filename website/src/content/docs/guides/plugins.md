@@ -90,15 +90,15 @@ If a layer or setup fails, `App.make` fails with that error.
 
 ## Require the plugin that keeps a component
 
-Some components do nothing without their plugin: a velocity that only `Physics` moves, or [`Timer.Lifetime`](timers.md#despawn-an-entity-after-a-while), which only `Timer.plugin` counts down. A game that spawns one and leaves the plugin out runs, and the component never changes. Mark such a component with [`Plugin.KeptBy`](/reference/arcadekit/Plugin#keptby) and the plugin's name, and that game doesn't compile:
+Some components do nothing without their plugin: a velocity that only `PhysicsLive` moves, or [`Timer.Lifetime`](timers.md#despawn-an-entity-after-a-while), which only `Timer.plugin` counts down. A game that spawns one and leaves the plugin out runs, and the component never changes. Name the plugin with [`Plugin.define`](/reference/arcadekit/Plugin#define), then define such a component with the definition's `component`. The component is marked as one the plugin keeps, and that game doesn't compile:
 
 ```ts title="physics.ts"
 import { Component, Field, Plugin, Query, System, Time } from "arcadekit";
 
+export const Physics = Plugin.define("physics/Physics");
+
 export const Position = Component.define("physics/Position", { x: Field.f32 });
-const VelocityDef = Component.define("physics/Velocity", { x: Field.f32 });
-export const Velocity: Plugin.KeptBy<typeof VelocityDef, "physics/Physics"> =
-  VelocityDef;
+export const Velocity = Physics.component("physics/Velocity", { x: Field.f32 });
 
 const Moving = Query.all(Position, Velocity).pipe(Query.writes(Position));
 
@@ -109,7 +109,7 @@ const Movement = System.tick("physics/Movement", function* () {
   });
 });
 
-export const Physics = Plugin.make("physics/Physics", { systems: [Movement] });
+export const PhysicsLive = Physics.make({ systems: [Movement] });
 ```
 
 A game that spawns a velocity lists the plugin:
@@ -118,10 +118,10 @@ A game that spawns a velocity lists the plugin:
 import { Commands, Plugin } from "arcadekit";
 import { Effect } from "effect";
 
-import { Physics, Position, Velocity } from "./physics.ts";
+import { PhysicsLive, Position, Velocity } from "./physics.ts";
 
 export const Game = Plugin.make("game/Game", {
-  plugins: [Physics],
+  plugins: [PhysicsLive],
   setup: Effect.gen(function* () {
     (yield* Commands.spawns(Position, Velocity)).spawn(
       Position.of({ x: 0 }),
@@ -131,7 +131,7 @@ export const Game = Plugin.make("game/Game", {
 });
 ```
 
-`Commands.spawns(Position, Velocity)` requires `Plugin.Installed<"physics/Physics">`, and every plugin provides `Plugin.Installed` of the name it was made with. Without `Physics` among the game's plugins, nothing provides it, and the game doesn't compile where it is run, in `Browser.runMain` or `Effect.runPromise`. The error names the plugin:
+`Commands.spawns(Position, Velocity)` requires `Plugin.Installed<"physics/Physics">`, and every plugin provides `Plugin.Installed` of its own name. Without `PhysicsLive` among the game's plugins, nothing provides it, and the game doesn't compile where it is run, in `Browser.runMain` or `Effect.runPromise`. The error names the plugin:
 
 ```text
 Type 'Installed<"physics/Physics">' is not assignable to type 'never'.
@@ -140,8 +140,9 @@ Type 'Installed<"physics/Physics">' is not assignable to type 'never'.
 - A system, a handler or a setup that names the component in `Commands.spawns` requires the plugin, whether it spawns the component or adds it. The game lists the plugin itself, or through one of its plugins.
 - A component that `requires` a marked one is marked too, whether it requires it bare or with a value, at any depth.
 - Reading the component in a query doesn't require the plugin.
-- Give `Plugin.KeptBy` the name the plugin was made with. A plugin whose name the compiler knows only as `string` provides no `Plugin.Installed`, so a game with it still doesn't compile.
-- The mark is part of the component's type and nothing else, so the export names it in its type, as above. The game runs as it would without it.
+- The plugin's name is written once, in `Plugin.define`. The mark and the plugin that `Physics.make` makes both take it from there, so a typo can't mark the component with another plugin. A name typed `string` doesn't compile, since the mark would require no plugin.
+- The mark is part of the component's type and nothing else: `Physics.component` is `Component.define`. The game runs as it would without the mark.
+- A definition's `component` defines a component with data. Mark a tag, a relation or a component defined elsewhere with [`Plugin.KeptBy`](/reference/arcadekit/Plugin#keptby) and the plugin's name.
 
 ## Configure a plugin with a resource
 

@@ -501,7 +501,8 @@ declare const Keepers: unique symbol;
  *   and the compiler cannot tell such a component from another.
  * @typeParam R the names of the components a spawn or an add of it fills in
  * @typeParam K the names of what keeps it and what it requires: in a game,
- *   the plugins that act on them, as `Plugin.KeptBy` marks them
+ *   the plugins that act on them, as `Plugin.define` and `Plugin.KeptBy`
+ *   mark them
  *
  * @category Models
  */
@@ -624,8 +625,8 @@ export type RequiredOf<I> = I extends { readonly def: infer D }
 /**
  * The names of what keeps a component and what it requires, at any depth,
  * and `never` for a component that nothing keeps. In a game, they are the
- * plugins that act on them, which `Plugin.KeptBy` names and `Commands.spawns`
- * requires. It reads a component or its value.
+ * plugins that act on them, which `Plugin.define` and `Plugin.KeptBy` name
+ * and `Commands.spawns` requires. It reads a component or its value.
  *
  * @category Type-level
  */

@@ -27,7 +27,7 @@ import type { RelationDef } from "./Ecs/relation.ts";
  * @typeParam N its name, which the compiler reads
  * @typeParam R the names of the components a spawn or an add of it fills in
  * @typeParam K the plugins that keep it and what it requires, as
- *   `Plugin.KeptBy` marks them
+ *   `Plugin.define` and `Plugin.KeptBy` mark them
  *
  * @category Models
  */
