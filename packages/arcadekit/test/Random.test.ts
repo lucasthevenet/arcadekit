@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Effect, Random as EffectRandom, Exit, Schema } from "effect";
+import { Effect, Random as EffectRandom, Schema } from "effect";
 
 import { Rng } from "../src/Ecs/random.ts";
 import { World as EcsWorld } from "../src/Ecs/World.ts";
@@ -497,11 +497,8 @@ describe("the Random service", () => {
         recording: Replay.Recording
       ) {
         // Through bytes and back, as a save file would be.
-        const loaded = Replay.decode(yield* Replay.encode(recording));
-        if (Exit.isFailure(loaded)) {
-          throw new Error("the log did not survive being written down");
-        }
-        return yield* Replay.verify(loaded.value, Game);
+        const loaded = yield* Replay.decode(yield* Replay.encode(recording));
+        return yield* Replay.verify(loaded, Game);
       });
 
       const recorded = yield* record(31);

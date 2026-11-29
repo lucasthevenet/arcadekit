@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
@@ -120,11 +120,10 @@ describe("who issued an action", () => {
       ]);
       // As bytes and back, as a log that is kept would be.
       const bytes = yield* Replay.encode(recorded.recording);
-      const read = Replay.decode(bytes);
-      expect(read).toEqual(Exit.succeed(recorded.recording));
-      assert(Exit.isSuccess(read));
+      const read = yield* Replay.decode(bytes);
+      expect(read).toEqual(recorded.recording);
       {
-        const world = yield* (yield* Replay.verify(read.value, CoinGame, {
+        const world = yield* (yield* Replay.verify(read, CoinGame, {
           hashEvery: 1,
         })).read(World);
         expect(world.hash()).toBe(recorded.hash);
@@ -140,12 +139,11 @@ describe("who issued an action", () => {
       });
       const Written = SchemaBinary.toCodec(Layout);
       const fields = unwrap(Schema.decodeExit(Written)(bytes));
-      const alteredRecording = Replay.decode(
+      const alteredRecording = yield* Replay.decode(
         unwrap(Schema.encodeExit(Written)({ ...fields, log: anonymous }))
       );
-      assert(Exit.isSuccess(alteredRecording));
       const diverged = yield* Effect.flip(
-        Replay.verify(alteredRecording.value, CoinGame, {
+        Replay.verify(alteredRecording, CoinGame, {
           hashEvery: 1,
         })
       );
@@ -165,7 +163,7 @@ describe("who issued an action", () => {
         })
       );
       expect(
-        Exit.isFailure(
+        yield* Effect.flip(
           Replay.decode(
             unwrap(
               Schema.encodeExit(numbered)({
@@ -175,7 +173,7 @@ describe("who issued an action", () => {
             )
           )
         )
-      ).toBe(true);
+      ).toMatchObject({ _tag: "ReplayInvalid", problem: "not a recording" });
     })
   );
 

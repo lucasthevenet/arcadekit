@@ -209,38 +209,42 @@ export const encode = (
  * against its action's schema, and each hash check and its `endHash` against
  * the world.
  *
+ *   const recording = yield* Replay.decode(bytes)
+ *
  * Fails with `Replay.Invalid`: `"not a recording"` for bytes that aren't
  * one, and `"older format"` for a recording that an earlier version of
  * arcadekit wrote as text.
  *
  * @category Codecs
  */
-export const decode = (bytes: Uint8Array): Exit.Exit<Recording, Invalid> => {
-  const read = Schema.decodeUnknownExit(codec)(bytes);
-  if (Exit.isFailure(read)) {
-    return Exit.fail(
-      bytes[0] === OPEN_BRACE
-        ? new Invalid({
-            problem: "older format",
-            message:
-              "It was written as text by an earlier arcadekit, and this version reads a recording in bytes.",
-          })
-        : new Invalid({
-            problem: "not a recording",
-            message: said(Cause.squash(read.cause)),
-          })
-    );
-  }
-  const { save, seed, ...played } = read.value;
-  if (save === undefined) {
-    return Exit.succeed(recorded({ ...played, seed: seed ?? 0 }));
-  }
-  // The schema read the save once already, to check it.
-  return Exit.match(Save.decode(save), {
-    onSuccess: (loaded) => Exit.succeed(recorded({ ...played, save: loaded })),
-    onFailure: (cause) => Exit.die(Cause.squash(cause)),
+export const decode = (bytes: Uint8Array): Effect.Effect<Recording, Invalid> =>
+  Effect.suspend(() => {
+    const read = Schema.decodeUnknownExit(codec)(bytes);
+    if (Exit.isFailure(read)) {
+      return Exit.fail(
+        bytes[0] === OPEN_BRACE
+          ? new Invalid({
+              problem: "older format",
+              message:
+                "It was written as text by an earlier arcadekit, and this version reads a recording in bytes.",
+            })
+          : new Invalid({
+              problem: "not a recording",
+              message: said(Cause.squash(read.cause)),
+            })
+      );
+    }
+    const { save, seed, ...played } = read.value;
+    if (save === undefined) {
+      return Exit.succeed(recorded({ ...played, seed: seed ?? 0 }));
+    }
+    // The schema read the save once already, to check it.
+    return Exit.match(Save.decode(save), {
+      onSuccess: (loaded) =>
+        Exit.succeed(recorded({ ...played, save: loaded })),
+      onFailure: (cause) => Exit.die(Cause.squash(cause)),
+    });
   });
-};
 
 /**
  * A world's hash differs from the one recorded at the same point in the game.

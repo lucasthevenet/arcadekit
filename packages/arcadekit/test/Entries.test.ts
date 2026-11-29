@@ -541,7 +541,6 @@ describe("a function an entry gives, and a method of what it gives", () => {
         ReturningExit<typeof Main>,
         | "Event.decode"
         | "Event.encode"
-        | "Replay.decode"
         | "Save.decode"
         | "View.mount((x) => x.send)"
       >

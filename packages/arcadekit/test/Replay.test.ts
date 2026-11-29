@@ -422,10 +422,9 @@ describe("hash checks", () => {
   it.effect("survive being written down, and a malformed one is refused", () =>
     Effect.gen(function* () {
       const recorded = yield* record({ ticks: 12, hashEvery: 4 });
-      const loaded = Replay.decode(yield* Replay.encode(recorded.recording));
-      expect(Exit.isSuccess(loaded) && loaded.value).toEqual(
-        recorded.recording
-      );
+      expect(
+        yield* Replay.decode(yield* Replay.encode(recorded.recording))
+      ).toEqual(recorded.recording);
       expect((yield* fieldsOf(recorded.recording)).log[0]).toEqual({
         tick: 0,
         hash: recorded.starting,
@@ -445,19 +444,22 @@ describe("hash checks", () => {
       const holding = (fields: typeof Holding.Type) =>
         unwrap(Schema.encodeExit(Holding)(fields));
       const fields = yield* fieldsOf(recorded.recording);
-      const largest = Replay.decode(
+      const largest = yield* Replay.decode(
         holding({ ...fields, log: [[0, 2 ** 32 - 1]] })
       );
-      expect(Exit.isSuccess(largest) && largest.value.log).toEqual([
-        { tick: 0, hash: 2 ** 32 - 1 },
-      ]);
+      expect(largest.log).toEqual([{ tick: 0, hash: 2 ** 32 - 1 }]);
       for (const entry of [
         [0, -1],
         [0, 2 ** 32],
         [-1, 12],
       ] as const) {
-        const refused = Replay.decode(holding({ ...fields, log: [entry] }));
-        expect(Exit.isFailure(refused), JSON.stringify(entry)).toBe(true);
+        const refused = yield* Effect.flip(
+          Replay.decode(holding({ ...fields, log: [entry] }))
+        );
+        expect(refused, JSON.stringify(entry)).toMatchObject({
+          _tag: "ReplayInvalid",
+          problem: "not a recording",
+        });
       }
       // A log of entries of another kind.
       const otherwise = SchemaBinary.toCodec(
@@ -469,7 +471,7 @@ describe("hash checks", () => {
         })
       );
       expect(
-        Exit.isFailure(
+        yield* Effect.flip(
           Replay.decode(
             unwrap(
               Schema.encodeExit(otherwise)({
@@ -479,7 +481,7 @@ describe("hash checks", () => {
             )
           )
         )
-      ).toBe(true);
+      ).toMatchObject({ _tag: "ReplayInvalid", problem: "not a recording" });
       expect(Action.isHashCheck({ tick: 1, hash: 0 })).toBe(true);
       expect(Action.isHashCheck({ tick: 1, name: "x", payload: 0 })).toBe(
         false
@@ -1090,8 +1092,9 @@ describe("the action log", () => {
         }
       );
       expect(recording.log).toEqual(log);
-      const loaded = Replay.decode(yield* Replay.encode(recording));
-      expect(Exit.isSuccess(loaded) && loaded.value).toEqual(recording);
+      expect(yield* Replay.decode(yield* Replay.encode(recording))).toEqual(
+        recording
+      );
       // A mark of another kind is bytes in another layout.
       const marked = SchemaBinary.toCodec(
         Schema.Struct({
@@ -1106,15 +1109,20 @@ describe("the action log", () => {
           ),
         })
       );
-      const refused = Replay.decode(
-        unwrap(
-          Schema.encodeExit(marked)({
-            ...(yield* fieldsOf(recording)),
-            log: [{ tick: 0, name: "a", payload: 1, queued: "yes" }],
-          })
+      const refused = yield* Effect.flip(
+        Replay.decode(
+          unwrap(
+            Schema.encodeExit(marked)({
+              ...(yield* fieldsOf(recording)),
+              log: [{ tick: 0, name: "a", payload: 1, queued: "yes" }],
+            })
+          )
         )
       );
-      expect(Exit.isFailure(refused)).toBe(true);
+      expect(refused).toMatchObject({
+        _tag: "ReplayInvalid",
+        problem: "not a recording",
+      });
     })
   );
 });
@@ -1528,8 +1536,9 @@ describe("a recording", () => {
             { tick: 5, delta: 1 / 60 },
           ],
         });
-        const decoded = Replay.decode(yield* Replay.encode(recorded.recording));
-        expect(decoded).toEqual(Exit.succeed(recorded.recording));
+        expect(
+          yield* Replay.decode(yield* Replay.encode(recorded.recording))
+        ).toEqual(recorded.recording);
         {
           const app = yield* replayWalking(recorded.recording);
           const world = yield* app.read(World);
@@ -1741,13 +1750,11 @@ describe("a recording", () => {
 describe("how a recorded game began", () => {
   /** What the schema said was wrong with a recording's bytes. */
   /** What `Replay.decode` refuses bytes with: its problem, then its message. */
-  const refusal = (bytes: Uint8Array): string => {
-    const read = Replay.decode(bytes);
-    assert(Exit.isFailure(read));
-    const error = Cause.squash(read.cause);
-    assert(error instanceof Replay.Invalid);
-    return `${error.problem}: ${error.message}`;
-  };
+  const refusal = (bytes: Uint8Array) =>
+    Effect.map(
+      Effect.flip(Replay.decode(bytes)),
+      (error) => `${error.problem}: ${error.message}`
+    );
   /** Plays `ticks` ticks of a seeded game, dropping a coin on each. */
   const drops = Effect.fnUntraced(function* (app: App.App, ticks: number) {
     for (let i = 0; i < ticks; i++) {
@@ -1820,9 +1827,9 @@ describe("how a recorded game began", () => {
           expect((yield* Replay.record(app)).seed).toBe(0);
         }
         // Through bytes and back.
-        expect(Replay.decode(yield* Replay.encode(recorded.recording))).toEqual(
-          Exit.succeed(recorded.recording)
-        );
+        expect(
+          yield* Replay.decode(yield* Replay.encode(recorded.recording))
+        ).toEqual(recorded.recording);
       })
   );
 
@@ -1851,11 +1858,10 @@ describe("how a recorded game began", () => {
         expect(played.whole.save).toBeUndefined();
 
         // In bytes, the recording holds the save, and reads back as it was.
-        const read = Replay.decode(yield* Replay.encode(tail));
-        assert(Exit.isSuccess(read));
-        expect(read.value).toEqual(tail);
+        const read = yield* Replay.decode(yield* Replay.encode(tail));
+        expect(read).toEqual(tail);
         const present = yield* withApp(
-          Effect.orDie(Replay.verify(read.value, coinGame(), { hashEvery: 1 })),
+          Effect.orDie(Replay.verify(read, coinGame(), { hashEvery: 1 })),
           (app, world) =>
             Effect.gen(function* () {
               return {
@@ -1896,8 +1902,8 @@ describe("how a recorded game began", () => {
           expect(bytes).toBeInstanceOf(Uint8Array);
           expect(bytes.buffer.byteLength).toBe(bytes.byteLength);
         }
-        expect(Replay.decode(fromSeed)).toEqual(Exit.succeed(whole));
-        expect(Replay.decode(fromSave)).toEqual(Exit.succeed(tail));
+        expect(yield* Replay.decode(fromSeed)).toEqual(whole);
+        expect(yield* Replay.decode(fromSave)).toEqual(tail);
         expect(
           Buffer.from(fromSave).includes(Buffer.from(Save.encode(save)))
         ).toBe(true);
@@ -1971,20 +1977,20 @@ describe("how a recorded game began", () => {
       void (() => Replay.verify(byHand, coinGame()));
 
       // A recording as an earlier version wrote it, as text.
-      expect(refusal(new TextEncoder().encode(JSON.stringify(whole)))).toMatch(
-        /^.*older format: .*written as text by an earlier arcadekit/u
-      );
+      expect(
+        yield* refusal(new TextEncoder().encode(JSON.stringify(whole)))
+      ).toMatch(/^.*older format: .*written as text by an earlier arcadekit/u);
 
       const { seed: _, ...neither } = fromSeed;
-      expect(refusal(written(neither))).toMatch(
+      expect(yield* refusal(written(neither))).toMatch(
         /how its game began as a seed or as a save, one of the two/
       );
-      expect(refusal(written({ ...fromSave, seed: 3 }))).toMatch(
+      expect(yield* refusal(written({ ...fromSave, seed: 3 }))).toMatch(
         /how its game began as a seed or as a save, one of the two/
       );
       // A game from a seed begins at tick 0.
       expect(
-        refusal(
+        yield* refusal(
           written({
             ...fromSeed,
             start: 2,
@@ -1995,7 +2001,7 @@ describe("how a recorded game began", () => {
       ).toMatch(/begins at tick 2 with a seed, and a game begins at tick 0/);
       // A save is of the tick its recording begins at.
       expect(
-        refusal(
+        yield* refusal(
           written({
             ...fromSave,
             start: 5,
@@ -2006,12 +2012,14 @@ describe("how a recorded game began", () => {
       ).toMatch(/begins at tick 5, and its save was made at tick 4/);
       // And it reads as a save.
       expect(
-        refusal(
+        yield* refusal(
           written({ ...fromSave, save: new TextEncoder().encode("not a save") })
         )
       ).toMatch(/its save can't be read: These bytes are not a saved game/);
       expect(
-        refusal(written({ ...fromSave, save: Save.encode(save).slice(0, 40) }))
+        yield* refusal(
+          written({ ...fromSave, save: Save.encode(save).slice(0, 40) })
+        )
       ).toMatch(/its save can't be read/);
     })
   );

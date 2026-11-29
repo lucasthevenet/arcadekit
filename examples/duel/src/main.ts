@@ -291,7 +291,7 @@ const program = Effect.gen(function* () {
   yield* Console.log(`recorded: ${recorded.byteLength} bytes`);
   // A fresh app, held in a scope that closes it when the replay is over.
   const replay = Effect.fnUntraced(function* (bytes: Uint8Array) {
-    const loaded = Replay.decode(bytes);
+    const loaded = yield* Effect.exit(Replay.decode(bytes));
     if (Exit.isFailure(loaded)) {
       return "not a recording";
     }
