@@ -145,6 +145,7 @@ Browser.runMain(
 ```
 
 - `Input.settingsOf(app, Controls)` gives `rebind` and `bindingsOf` to code outside the game's systems. It takes only the controls the plugin declares, and throws for an app made without the plugin. They are the bindings `Input.rebind` changes from a system: what one changes, the other reads.
+- `rebind` between ticks has the app read the devices first, as its input stage does, and the game's input systems run then. What the player did until then counts with the bindings it was done under. A menu that binds K on its keydown doesn't jump when the player lets go of K before the next sample, and a tap of Space just before the menu binds K is a jump. The page hears a key on the window, so a menu listens for the key to bind on the window once the game has started, as `ready` does, and hears it after the page. A menu that listens on an element or the document hears it before the page does, and the next sample says the key was tapped once it is bound.
 - `Jump.schema` is the schema of the control's bindings. A setting of it keeps them as JSON. A kept text that names no key fails the read with `Setting.Invalid`, and `Effect.orElseSucceed` puts the bindings the control was declared with in its place.
 - The bindings stay outside the world: rebinding changes no save, no hash and no log.
 

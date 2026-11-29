@@ -2634,8 +2634,17 @@ describe("controls", () => {
           const Look = System.tick("in/Look", function* () {
             seen.push(said((yield* Time).tick, yield* Input.Read(Jump)));
           });
+          // What a view's listener the frame stage calls asks of the page.
+          let asked: Effect.Effect<void> | undefined;
+          const Draw = System.frame("in/Draw", function* () {
+            const rebinding = asked;
+            asked = undefined;
+            if (rebinding !== undefined) {
+              yield* rebinding;
+            }
+          });
           const app = yield* App.make(
-            App.define({ plugins: [Controls], systems: [Look] }),
+            App.define({ plugins: [Controls], systems: [Look, Draw] }),
             { hashEvery: 0 }
           );
           const settings = Input.settingsOf(app, Controls);
@@ -2671,6 +2680,11 @@ describe("controls", () => {
             "3: pressed released",
             "4: pressed released",
           ]);
+          // In the frame stage, the bindings change as Input.rebind changes
+          // them from a frame system.
+          asked = settings.rebind(Jump, ["KeyM"]);
+          yield* app.frame();
+          expect(yield* settings.bindingsOf(Jump)).toEqual(["KeyM"]);
         }).pipe(withSource(source));
       })
   );
