@@ -914,23 +914,21 @@ describe("relations in an app", () => {
           const lender = commands.spawn(Body);
           commands.spawn(Body, Owes.of({ target: lender, amount: 0 }));
         });
-        {
-          const app = yield* App.make(App.define({ systems: [Accrue] }));
-          const world = yield* app.read(World);
-          yield* app.tick(1);
-          yield* app.tick(1);
-          const lenders = (yield* app.read(
-            Query.View(Query.all(Body).pipe(Query.without(Owes)))
-          )).entities();
-          expect(
-            lenders.map((lender) => world.sources(lender, Owes).length)
-          ).toEqual([1, 1]);
-          const [first] = lenders;
-          assert(first !== undefined);
-          const [debtor] = world.sources(first, Owes);
-          assert(debtor !== undefined);
-          expect(world.get(debtor, Owes)).toEqual({ target: first, amount: 1 });
-        }
+        const app = yield* App.make(App.define({ systems: [Accrue] }));
+        const world = yield* app.read(World);
+        yield* app.tick(1);
+        yield* app.tick(1);
+        const lenders = (yield* app.read(
+          Query.View(Query.all(Body).pipe(Query.without(Owes)))
+        )).entities();
+        expect(
+          lenders.map((lender) => world.sources(lender, Owes).length)
+        ).toEqual([1, 1]);
+        const [first] = lenders;
+        assert(first !== undefined);
+        const [debtor] = world.sources(first, Owes);
+        assert(debtor !== undefined);
+        expect(world.get(debtor, Owes)).toEqual({ target: first, amount: 1 });
       })
   );
 

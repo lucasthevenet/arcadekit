@@ -87,11 +87,6 @@ const begin = <A extends App.Any, E>(make: Effect.Effect<A, E>) =>
 
 const game = begin(App.make(Game));
 
-const withApp = <A, T, E = never, E2 = never>(
-  make: Effect.Effect<A, E>,
-  use: (made: A) => Effect.Effect<T, E2>
-) => Effect.flatMap(make, use);
-
 /** The applied actions of a log, without the hash checks recorded among them. */
 const moves = (log: readonly Action.LogEntry[]): Action.Logged[] =>
   log.filter((entry): entry is Action.Logged => !Action.isHashCheck(entry));
@@ -105,141 +100,137 @@ const failure = <E>(exit: Exit.Exit<unknown, E>): E => {
 
 describe("actions with a schema", () => {
   it.effect("infer the payload type and log the payload in its JSON form", () =>
-    withApp(game, ({ app, target }) =>
-      Effect.gen(function* () {
-        received.length = 0;
-        const exit = yield* Effect.exit(
-          app.dispatch(Damage, {
-            target,
-            amount: 4,
-            seed: 12_345_678_901_234_567_890n,
-          })
-        );
-        expect(exit).toEqual(Exit.succeed(46));
-        // The handler gets the value as given...
-        expect(received).toEqual([
-          { target, amount: 4, seed: 12_345_678_901_234_567_890n },
-        ]);
-        // ...and the log gets something JSON can hold.
-        expect(moves(app.actionLog)).toEqual([
-          {
-            tick: 0,
-            name: "Damage",
-            payload: { target, amount: 4, seed: "12345678901234567890" },
-          },
-        ]);
-        expect(() => JSON.stringify(app.actionLog)).not.toThrow();
+    Effect.gen(function* () {
+      const { app, target } = yield* game;
+      received.length = 0;
+      const exit = yield* Effect.exit(
+        app.dispatch(Damage, {
+          target,
+          amount: 4,
+          seed: 12_345_678_901_234_567_890n,
+        })
+      );
+      expect(exit).toEqual(Exit.succeed(46));
+      // The handler gets the value as given...
+      expect(received).toEqual([
+        { target, amount: 4, seed: 12_345_678_901_234_567_890n },
+      ]);
+      // ...and the log gets something JSON can hold.
+      expect(moves(app.actionLog)).toEqual([
+        {
+          tick: 0,
+          name: "Damage",
+          payload: { target, amount: 4, seed: "12345678901234567890" },
+        },
+      ]);
+      expect(() => JSON.stringify(app.actionLog)).not.toThrow();
 
-        // The failure type says a schema-defined action can be rejected as invalid.
-        const typed: Exit.Exit<number, NoSuchTarget | Action.InvalidPayload> =
-          exit;
-        void typed;
-      })
-    )
+      // The failure type says a schema-defined action can be rejected as invalid.
+      const typed: Exit.Exit<number, NoSuchTarget | Action.InvalidPayload> =
+        exit;
+      void typed;
+    })
   );
 
   it.effect(
     "reject a payload the compiler accepts but the schema does not",
     () =>
-      withApp(game, ({ app, world, target }) =>
-        Effect.gen(function* () {
-          received.length = 0;
-          const exit = yield* Effect.exit(
-            app.dispatch(Damage, {
-              target,
-              amount: 999,
-              seed: 1n,
-            })
-          );
-          const error = failure(exit);
-          assert(error._tag === "ActionInvalidPayload");
-          expect(error.action).toBe("Damage");
-          expect(error.message).toMatch(/amount/);
-          // The handler never ran, nothing changed, nothing was logged.
-          expect(received).toEqual([]);
-          expect(world.get(target, Health)).toEqual({ hp: 50 });
-          expect(moves(app.actionLog)).toEqual([]);
-        })
-      )
+      Effect.gen(function* () {
+        const { app, world, target } = yield* game;
+        received.length = 0;
+        const exit = yield* Effect.exit(
+          app.dispatch(Damage, {
+            target,
+            amount: 999,
+            seed: 1n,
+          })
+        );
+        const error = failure(exit);
+        assert(error._tag === "ActionInvalidPayload");
+        expect(error.action).toBe("Damage");
+        expect(error.message).toMatch(/amount/);
+        // The handler never ran, nothing changed, nothing was logged.
+        expect(received).toEqual([]);
+        expect(world.get(target, Health)).toEqual({ hp: 50 });
+        expect(moves(app.actionLog)).toEqual([]);
+      })
   );
 
   it.effect("validate and convert payloads that arrive as data", () =>
-    withApp(game, ({ app, target }) =>
-      Effect.gen(function* () {
-        received.length = 0;
-        const exit = yield* Effect.exit(
-          app.dispatchByName("Damage", {
-            target,
-            amount: 3,
-            seed: "77",
-            note: "from the network",
-          })
-        );
-        expect(exit).toEqual(Exit.succeed(47));
-        // Decoded for the handler: the seed is a bigint again.
-        expect(received).toEqual([
-          { target, amount: 3, seed: 77n, note: "from the network" },
-        ]);
-        expect(moves(app.actionLog)[0]!.payload).toEqual({
+    Effect.gen(function* () {
+      const { app, target } = yield* game;
+      received.length = 0;
+      const exit = yield* Effect.exit(
+        app.dispatchByName("Damage", {
           target,
           amount: 3,
           seed: "77",
           note: "from the network",
-        });
-      })
-    )
+        })
+      );
+      expect(exit).toEqual(Exit.succeed(47));
+      // Decoded for the handler: the seed is a bigint again.
+      expect(received).toEqual([
+        { target, amount: 3, seed: 77n, note: "from the network" },
+      ]);
+      expect(moves(app.actionLog)[0]!.payload).toEqual({
+        target,
+        amount: 3,
+        seed: "77",
+        note: "from the network",
+      });
+    })
   );
 
   it.effect("turn every kind of bad input into a failure, never a crash", () =>
-    withApp(game, ({ app, world, target }) =>
-      Effect.gen(function* () {
-        received.length = 0;
-        const bad: [label: string, payload: unknown][] = [
-          ["missing field", { target, amount: 3 }],
-          ["wrong type", { target, amount: "3", seed: "1" }],
-          ["out of range", { target, amount: 0, seed: "1" }],
-          ["not an integer", { target, amount: 2.5, seed: "1" }],
-          ["bad entity id", { target: -1, amount: 3, seed: "1" }],
-          ["fractional entity id", { target: 1.5, amount: 3, seed: "1" }],
-          ["unconvertible", { target, amount: 3, seed: "not a number" }],
-          ["null", null],
-          ["a string", "Damage"],
-          ["an array", [1, 2, 3]],
-          ["undefined", undefined],
-        ];
-        for (const [label, payload] of bad) {
-          const error = failure(
-            yield* Effect.exit(app.dispatchByName("Damage", payload))
-          );
-          assert(Schema.is(Action.InvalidPayload)(error), label);
-          expect(error.message.length, label).toBeGreaterThan(0);
-        }
-        expect(
-          failure(yield* Effect.exit(app.dispatchByName("Nope", {})))
-        ).toEqual(Action.Unknown.make({ action: "Nope" }));
-        expect(
-          failure(yield* Effect.exit(app.dispatchByName("constructor", {})))
-        ).toBeInstanceOf(Action.Unknown);
+    Effect.gen(function* () {
+      const { app, world, target } = yield* game;
+      received.length = 0;
+      const bad: [label: string, payload: unknown][] = [
+        ["missing field", { target, amount: 3 }],
+        ["wrong type", { target, amount: "3", seed: "1" }],
+        ["out of range", { target, amount: 0, seed: "1" }],
+        ["not an integer", { target, amount: 2.5, seed: "1" }],
+        ["bad entity id", { target: -1, amount: 3, seed: "1" }],
+        ["fractional entity id", { target: 1.5, amount: 3, seed: "1" }],
+        ["unconvertible", { target, amount: 3, seed: "not a number" }],
+        ["null", null],
+        ["a string", "Damage"],
+        ["an array", [1, 2, 3]],
+        ["undefined", undefined],
+      ];
+      for (const [label, payload] of bad) {
+        const error = failure(
+          yield* Effect.exit(app.dispatchByName("Damage", payload))
+        );
+        assert(Schema.is(Action.InvalidPayload)(error), label);
+        expect(error.message.length, label).toBeGreaterThan(0);
+      }
+      expect(
+        failure(yield* Effect.exit(app.dispatchByName("Nope", {})))
+      ).toEqual(Action.Unknown.make({ action: "Nope" }));
+      expect(
+        failure(yield* Effect.exit(app.dispatchByName("constructor", {})))
+      ).toBeInstanceOf(Action.Unknown);
 
-        // A well-formed payload can still be refused by the rules.
-        const dead = entityOf(4000);
-        expect(
-          failure(
-            yield* Effect.exit(
-              app.dispatchByName("Damage", {
-                target: dead,
-                amount: 3,
-                seed: "1",
-              })
-            )
+      // A well-formed payload can still be refused by the rules.
+      const dead = entityOf(4000);
+      expect(
+        failure(
+          yield* Effect.exit(
+            app.dispatchByName("Damage", {
+              target: dead,
+              amount: 3,
+              seed: "1",
+            })
           )
-        ).toEqual(NoSuchTarget.make({ target: dead }));
+        )
+      ).toEqual(NoSuchTarget.make({ target: dead }));
 
-        expect(received).toHaveLength(1); // only the last one reached the handler
-        expect(world.get(target, Health)).toEqual({ hp: 50 });
-        expect(moves(app.actionLog)).toEqual([]);
-      })
-    )
+      expect(received).toHaveLength(1); // only the last one reached the handler
+      expect(world.get(target, Health)).toEqual({ hp: 50 });
+      expect(moves(app.actionLog)).toEqual([]);
+    })
   );
 
   it.effect(
@@ -263,102 +254,99 @@ describe("actions with a schema", () => {
             })
           )
         );
-        yield* withApp(make, ({ app, world, target }) =>
-          Effect.gen(function* () {
-            yield* app.enqueueByName("Damage", {
-              target,
-              amount: 5,
-              seed: "9",
-            });
-            yield* app.enqueueByName("Damage", {
-              target,
-              amount: 500,
-              seed: "9",
-            });
-            yield* app.enqueueByName("Teleport", { x: 1 });
-            expect(
-              yield* Effect.exit(
-                app.enqueue(Damage, { target, amount: 2, seed: 9n })
-              )
-            ).toEqual(Exit.void);
-            // Refused by its handler: no such target.
-            yield* app.enqueue(Damage, {
-              target: entityOf(999),
-              amount: 3,
-              seed: 7n,
-            });
-            // A payload its schema refuses has no JSON form to log or send: it is
-            // refused where it is enqueued, and nothing is queued.
-            expect(
-              yield* Effect.exit(
-                app.enqueue(Damage, { target, amount: -2, seed: 9n })
-              )
-            ).toEqual(
-              Exit.fail(
-                Action.InvalidPayload.make({
-                  action: "Damage",
-                  message: 'Expected a value between 1 and 10\n  at ["amount"]',
-                })
-              )
-            );
-            yield* app.tick(1);
-            expect(world.get(target, Health)).toEqual({ hp: 43 });
-            expect(rejected).toEqual([
-              "Damage: ActionInvalidPayload",
-              "Teleport: ActionUnknown",
-              "Damage: NoSuchTarget",
-            ]);
-            // A refusal is data: the payload and the error in their JSON form. It
-            // is written down and read back as it was.
-            expect(events[2]).toEqual({
+        const { app, world, target } = yield* make;
+        yield* app.enqueueByName("Damage", {
+          target,
+          amount: 5,
+          seed: "9",
+        });
+        yield* app.enqueueByName("Damage", {
+          target,
+          amount: 500,
+          seed: "9",
+        });
+        yield* app.enqueueByName("Teleport", { x: 1 });
+        expect(
+          yield* Effect.exit(
+            app.enqueue(Damage, { target, amount: 2, seed: 9n })
+          )
+        ).toEqual(Exit.void);
+        // Refused by its handler: no such target.
+        yield* app.enqueue(Damage, {
+          target: entityOf(999),
+          amount: 3,
+          seed: 7n,
+        });
+        // A payload its schema refuses has no JSON form to log or send: it is
+        // refused where it is enqueued, and nothing is queued.
+        expect(
+          yield* Effect.exit(
+            app.enqueue(Damage, { target, amount: -2, seed: 9n })
+          )
+        ).toEqual(
+          Exit.fail(
+            Action.InvalidPayload.make({
               action: "Damage",
-              payload: { target: 999, amount: 3, seed: "7" },
-              error: { _tag: "NoSuchTarget", target: 999 },
-              from: undefined,
-            });
-            for (const event of events) {
-              const encoded = Event.encode(Action.Rejected, event);
-              assert(Exit.isSuccess(encoded));
-              const json: unknown = JSON.parse(JSON.stringify(encoded.value));
-              expect(Event.decode(Action.Rejected, json)).toEqual(
-                Exit.succeed(event)
-              );
-            }
-            // What was enqueued is in the log as it arrived, with what became of
-            // it.
-            expect(
-              moves(app.actionLog).map((entry) => [
-                entry.name,
-                (entry.payload as { amount?: number }).amount,
-                entry.queued,
-                entry.refused === undefined ? "applied" : "refused",
-              ])
-            ).toEqual([
-              ["Damage", 5, true, "applied"],
-              ["Damage", 500, true, "refused"],
-              ["Teleport", undefined, true, "refused"],
-              ["Damage", 2, true, "applied"],
-              ["Damage", 3, true, "refused"],
-            ]);
-            // The mark is the error's own message where it has one, and its name
-            // where it has none.
-            const invalid = Exit.findErrorOption(
-              yield* Effect.exit(
-                app.dispatchByName("Damage", { target, amount: 500, seed: "9" })
-              )
-            );
-            expect(moves(app.actionLog)[1]!.refused).toBe(
-              Option.getOrThrow(invalid as Option.Option<Error>).message
-            );
-            expect(moves(app.actionLog)[1]!.refused).toMatch(/amount/);
-            expect(moves(app.actionLog)[2]!.refused).toBe("ActionUnknown");
-            expect(moves(app.actionLog)[3]!.payload).toEqual({
-              target,
-              amount: 2,
-              seed: "9",
-            });
-          })
+              message: 'Expected a value between 1 and 10\n  at ["amount"]',
+            })
+          )
         );
+        yield* app.tick(1);
+        expect(world.get(target, Health)).toEqual({ hp: 43 });
+        expect(rejected).toEqual([
+          "Damage: ActionInvalidPayload",
+          "Teleport: ActionUnknown",
+          "Damage: NoSuchTarget",
+        ]);
+        // A refusal is data: the payload and the error in their JSON form. It
+        // is written down and read back as it was.
+        expect(events[2]).toEqual({
+          action: "Damage",
+          payload: { target: 999, amount: 3, seed: "7" },
+          error: { _tag: "NoSuchTarget", target: 999 },
+          from: undefined,
+        });
+        for (const event of events) {
+          const encoded = Event.encode(Action.Rejected, event);
+          assert(Exit.isSuccess(encoded));
+          const json: unknown = JSON.parse(JSON.stringify(encoded.value));
+          expect(Event.decode(Action.Rejected, json)).toEqual(
+            Exit.succeed(event)
+          );
+        }
+        // What was enqueued is in the log as it arrived, with what became of
+        // it.
+        expect(
+          moves(app.actionLog).map((entry) => [
+            entry.name,
+            (entry.payload as { amount?: number }).amount,
+            entry.queued,
+            entry.refused === undefined ? "applied" : "refused",
+          ])
+        ).toEqual([
+          ["Damage", 5, true, "applied"],
+          ["Damage", 500, true, "refused"],
+          ["Teleport", undefined, true, "refused"],
+          ["Damage", 2, true, "applied"],
+          ["Damage", 3, true, "refused"],
+        ]);
+        // The mark is the error's own message where it has one, and its name
+        // where it has none.
+        const invalid = Exit.findErrorOption(
+          yield* Effect.exit(
+            app.dispatchByName("Damage", { target, amount: 500, seed: "9" })
+          )
+        );
+        expect(moves(app.actionLog)[1]!.refused).toBe(
+          Option.getOrThrow(invalid as Option.Option<Error>).message
+        );
+        expect(moves(app.actionLog)[1]!.refused).toMatch(/amount/);
+        expect(moves(app.actionLog)[2]!.refused).toBe("ActionUnknown");
+        expect(moves(app.actionLog)[3]!.payload).toEqual({
+          target,
+          amount: 2,
+          seed: "9",
+        });
       })
   );
 
@@ -368,82 +356,74 @@ describe("actions with a schema", () => {
       Effect.gen(function* () {
         // @ts-expect-error an action's payload is given by a schema, not a type
         void (() => Action.define<{ readonly name: string }>()("Typed"));
-        yield* withApp(game, ({ app }) =>
-          Effect.gen(function* () {
-            const exit: Exit.Exit<string, Action.InvalidPayload> =
-              yield* Effect.exit(app.dispatch(Rename, { name: "bob" }));
-            expect(exit).toEqual(Exit.succeed("BOB"));
-            // By name, a wrong shape is refused before the handler sees it.
-            const wrong = failure(
-              yield* Effect.exit(app.dispatchByName("Rename", { name: 42 }))
-            );
-            expect(wrong).toBeInstanceOf(Action.InvalidPayload);
-
-            // An action with no payload is issued with nothing, logged as null, and
-            // taken by name as null.
-            resets.length = 0;
-            expect(
-              Exit.isSuccess(yield* Effect.exit(app.dispatch(Reset)))
-            ).toBe(true);
-            void (() =>
-              // @ts-expect-error an action with a payload is issued with it
-              app.dispatch(Rename));
-            expect(
-              Exit.isSuccess(
-                yield* Effect.exit(app.dispatchByName("Reset", null))
-              )
-            ).toBe(true);
-            expect(
-              failure(yield* Effect.exit(app.dispatchByName("Reset", { x: 1 })))
-            ).toBeInstanceOf(Action.InvalidPayload);
-            expect(resets).toEqual([undefined, undefined]);
-            expect(
-              moves(app.actionLog)
-                .filter((entry) => entry.name === "Reset")
-                .map((entry) => entry.payload)
-            ).toEqual([null, null]);
-          })
+        const { app } = yield* game;
+        const exit: Exit.Exit<string, Action.InvalidPayload> =
+          yield* Effect.exit(app.dispatch(Rename, { name: "bob" }));
+        expect(exit).toEqual(Exit.succeed("BOB"));
+        // By name, a wrong shape is refused before the handler sees it.
+        const wrong = failure(
+          yield* Effect.exit(app.dispatchByName("Rename", { name: 42 }))
         );
+        expect(wrong).toBeInstanceOf(Action.InvalidPayload);
+
+        // An action with no payload is issued with nothing, logged as null, and
+        // taken by name as null.
+        resets.length = 0;
+        expect(Exit.isSuccess(yield* Effect.exit(app.dispatch(Reset)))).toBe(
+          true
+        );
+        void (() =>
+          // @ts-expect-error an action with a payload is issued with it
+          app.dispatch(Rename));
+        expect(
+          Exit.isSuccess(yield* Effect.exit(app.dispatchByName("Reset", null)))
+        ).toBe(true);
+        expect(
+          failure(yield* Effect.exit(app.dispatchByName("Reset", { x: 1 })))
+        ).toBeInstanceOf(Action.InvalidPayload);
+        expect(resets).toEqual([undefined, undefined]);
+        expect(
+          moves(app.actionLog)
+            .filter((entry) => entry.name === "Reset")
+            .map((entry) => entry.payload)
+        ).toEqual([null, null]);
       })
   );
 
   it.effect(
     "enqueued by name with no payload, are refused at once, since the JSON form of none is null",
     () =>
-      withApp(game, ({ app }) =>
-        Effect.gen(function* () {
-          resets.length = 0;
-          // As typed in the browser's console: no payload at all.
-          const none = yield* Effect.exit(
-            app.enqueueByName("Reset", undefined)
-          );
-          yield* app.enqueueByName("Reset", null);
-          yield* app.tick(1);
-          // Neither queued nor logged: only the one with a JSON form.
-          expect(
-            moves(app.actionLog).map((entry) => [
-              entry.name,
-              entry.payload,
-              entry.refused,
-            ])
-          ).toEqual([["Reset", null, undefined]]);
-          expect(resets).toEqual([undefined]);
-          expect(none).toEqual(
-            Exit.fail(
-              Action.InvalidPayload.make({
-                action: "Reset",
-                message: "Expected JSON value",
-              })
-            )
-          );
-          // So the game can still be written down.
-          expect(
-            Exit.isSuccess(
-              yield* Effect.exit(Replay.encode(yield* Replay.record(app)))
-            )
-          ).toBe(true);
-        })
-      )
+      Effect.gen(function* () {
+        const { app } = yield* game;
+        resets.length = 0;
+        // As typed in the browser's console: no payload at all.
+        const none = yield* Effect.exit(app.enqueueByName("Reset", undefined));
+        yield* app.enqueueByName("Reset", null);
+        yield* app.tick(1);
+        // Neither queued nor logged: only the one with a JSON form.
+        expect(
+          moves(app.actionLog).map((entry) => [
+            entry.name,
+            entry.payload,
+            entry.refused,
+          ])
+        ).toEqual([["Reset", null, undefined]]);
+        expect(resets).toEqual([undefined]);
+        expect(none).toEqual(
+          Exit.fail(
+            Action.InvalidPayload.make({
+              action: "Reset",
+              message: "Expected JSON value",
+            })
+          )
+        );
+        // So the game can still be written down.
+        expect(
+          Exit.isSuccess(
+            yield* Effect.exit(Replay.encode(yield* Replay.record(app)))
+          )
+        ).toBe(true);
+      })
   );
 
   it("check entity ids for shape", () => {
@@ -511,13 +491,10 @@ describe("events with a schema", () => {
             seen.push(hit.amount);
           }
         });
-        yield* withApp(App.make(App.define({ systems: [Emit, Read] })), (app) =>
-          Effect.gen(function* () {
-            yield* app.tick(1);
-            expect(seen).toEqual([3, "three", 500]);
-            expect((yield* app.inspect()).events["sc/Hit"]).toHaveLength(3);
-          })
-        );
+        const app = yield* App.make(App.define({ systems: [Emit, Read] }));
+        yield* app.tick(1);
+        expect(seen).toEqual([3, "three", 500]);
+        expect((yield* app.inspect()).events["sc/Hit"]).toHaveLength(3);
         expect(Hit.name).toBe("sc/Hit");
         expect(Hit.codec).toBeDefined();
       })
@@ -590,12 +567,9 @@ describe("events with a schema", () => {
           });
           (yield* Event.Emitter(Twin)).emit(1);
         });
-        yield* withApp(App.make(App.define({ systems: [Both] })), (app) =>
-          Effect.gen(function* () {
-            expect(yield* thrown(app.tick(1))).toThrow(
-              /Two different events are both named "sc\/Hit"/
-            );
-          })
+        const app = yield* App.make(App.define({ systems: [Both] }));
+        expect(yield* thrown(app.tick(1))).toThrow(
+          /Two different events are both named "sc\/Hit"/
         );
         // Each on its own, in an app of its own, is fine.
         const Alone = System.tick("Alone", function* () {
@@ -605,14 +579,11 @@ describe("events with a schema", () => {
         const Hear = System.tick("Hear", function* () {
           heard.push(...(yield* Event.Reader(Twin)).read());
         });
-        yield* withApp(
-          App.make(App.define({ systems: [Alone, Hear] })),
-          (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(1);
-              expect(heard).toEqual([2]);
-            })
-        );
+        {
+          const app = yield* App.make(App.define({ systems: [Alone, Hear] }));
+          yield* app.tick(1);
+          expect(heard).toEqual([2]);
+        }
         // An event that is only read is known by its name as well.
         const Shout = System.tick("Shout", function* () {
           (yield* Event.Emitter(Hit)).emit({
@@ -622,40 +593,34 @@ describe("events with a schema", () => {
             seed: 1n,
           });
         });
-        yield* withApp(
-          App.make(App.define({ systems: [Shout, Hear] })),
-          (app) =>
-            Effect.gen(function* () {
-              expect(yield* thrown(app.tick(1))).toThrow(/both named/);
-            })
-        );
+        {
+          const app = yield* App.make(App.define({ systems: [Shout, Hear] }));
+          expect(yield* thrown(app.tick(1))).toThrow(/both named/);
+        }
       })
   );
 });
 
 describe("saving and replaying", () => {
   const record = Effect.fnUntraced(function* () {
-    return yield* withApp(game, ({ app, world, target }) =>
-      Effect.gen(function* () {
-        yield* app.dispatch(Damage, { target, amount: 4, seed: 1n });
-        yield* app.tick(1);
-        yield* app.enqueue(Damage, {
-          target,
-          amount: 10,
-          seed: 2n,
-          note: "big hit",
-        });
-        yield* app.tick(1);
-        yield* app.tick(1);
-        yield* app.dispatchByName("Damage", { target, amount: 1, seed: "3" });
-        yield* app.dispatch(Rename, { name: "x" });
-        yield* app.tick(1);
-        return {
-          bytes: yield* Replay.encode(yield* Replay.record(app)),
-          hp: world.get(target, Health)!.hp,
-        };
-      })
-    );
+    const { app, world, target } = yield* game;
+    yield* app.dispatch(Damage, { target, amount: 4, seed: 1n });
+    yield* app.tick(1);
+    yield* app.enqueue(Damage, {
+      target,
+      amount: 10,
+      seed: 2n,
+      note: "big hit",
+    });
+    yield* app.tick(1);
+    yield* app.tick(1);
+    yield* app.dispatchByName("Damage", { target, amount: 1, seed: "3" });
+    yield* app.dispatch(Rename, { name: "x" });
+    yield* app.tick(1);
+    return {
+      bytes: yield* Replay.encode(yield* Replay.record(app)),
+      hp: world.get(target, Health)!.hp,
+    };
   });
 
   /** A recording's fields as its bytes hold them, each checked on its own. */
@@ -666,10 +631,8 @@ describe("saving and replaying", () => {
   const written = (fields: typeof Layout.Type) =>
     unwrap(Schema.encodeExit(Written)(fields));
   const replayInto = Effect.fnUntraced(function* (recording: Replay.Recording) {
-    return yield* withApp(
-      begin(Replay.verify(recording, Game)),
-      ({ world, target }) => Effect.sync(() => world.get(target, Health)!.hp)
-    );
+    const { world, target } = yield* begin(Replay.verify(recording, Game));
+    return world.get(target, Health)!.hp;
   });
   /**
    * The recording in `bytes` with its log replaced by `log`, read back as a
@@ -726,16 +689,13 @@ describe("saving and replaying", () => {
        * save its game was at then.
        */
       const since = Effect.fnUntraced(function* (ticks: number) {
-        return yield* withApp(game, ({ app }) =>
-          Effect.gen(function* () {
-            for (let tick = 0; tick < ticks; tick++) {
-              yield* app.tick(1);
-            }
-            const save = yield* Effect.exit(Save.make(app));
-            assert(Exit.isSuccess(save));
-            return yield* Replay.encode(yield* Replay.record(app, save.value));
-          })
-        );
+        const { app } = yield* game;
+        for (let tick = 0; tick < ticks; tick++) {
+          yield* app.tick(1);
+        }
+        const save = yield* Effect.exit(Save.make(app));
+        assert(Exit.isSuccess(save));
+        return yield* Replay.encode(yield* Replay.record(app, save.value));
       });
       const valid = {
         ...fieldsIn(yield* since(1)),

@@ -2,8 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
 import { Action, App, Replay, Save, System, Timeline } from "../src/index.ts";
-import { withApp } from "./peers.ts";
-
 describe("what an app is running", () => {
   it.effect("is told by its phase, in each stage and handler", () =>
     Effect.gen(function* () {
@@ -28,22 +26,17 @@ describe("what an app is running", () => {
       const Hear = System.input("ph/Hear", function* () {
         yield* note("input");
       });
-      yield* withApp(
-        App.make(
-          App.define({ systems: [Step, Draw, Hear], handlers: [noted] })
-        ),
-        (made) =>
-          Effect.gen(function* () {
-            app = made;
-            expect(made.phase).toBe("idle");
-            yield* made.dispatch(Note, { by: "dispatch" });
-            yield* made.enqueue(Note, { by: "a tick" });
-            yield* made.input();
-            yield* made.tick(1);
-            yield* made.frame();
-            expect(made.phase).toBe("idle");
-          })
+      const made = yield* App.make(
+        App.define({ systems: [Step, Draw, Hear], handlers: [noted] })
       );
+      app = made;
+      expect(made.phase).toBe("idle");
+      yield* made.dispatch(Note, { by: "dispatch" });
+      yield* made.enqueue(Note, { by: "a tick" });
+      yield* made.input();
+      yield* made.tick(1);
+      yield* made.frame();
+      expect(made.phase).toBe("idle");
       expect(seen).toEqual([
         ["handler from dispatch", "handler"],
         ["input", "input"],
@@ -86,30 +79,22 @@ describe("what an app is running", () => {
           const calling = Action.handler(Call, function* () {
             yield* Effect.orDie(call(app!));
           });
-          yield* withApp(
-            App.make(App.define({ handlers: [calling] })),
-            (made) =>
-              Effect.gen(function* () {
-                app = made;
-                yield* made.tick(1);
-                const log = made.actionLog.length;
-                const exit = yield* Effect.exit(made.dispatch(Call));
-                expect(Exit.isFailure(exit), name).toBe(true);
-                expect(
-                  String(Exit.isFailure(exit) ? exit.cause : ""),
-                  name
-                ).toMatch(
-                  new RegExp(
-                    `Error: ${name.replace(/[.()]/gu, "\\$&")} was called (?:during|from inside) ${busy}`,
-                    "u"
-                  )
-                );
-                // Nothing of what it was asked to do was left behind.
-                expect(made.time.tick, name).toBe(1);
-                expect(made.actionLog.length, name).toBe(log);
-                expect(made.phase, name).toBe("idle");
-              })
+          const made = yield* App.make(App.define({ handlers: [calling] }));
+          app = made;
+          yield* made.tick(1);
+          const log = made.actionLog.length;
+          const exit = yield* Effect.exit(made.dispatch(Call));
+          expect(Exit.isFailure(exit), name).toBe(true);
+          expect(String(Exit.isFailure(exit) ? exit.cause : ""), name).toMatch(
+            new RegExp(
+              `Error: ${name.replace(/[.()]/gu, "\\$&")} was called (?:during|from inside) ${busy}`,
+              "u"
+            )
           );
+          // Nothing of what it was asked to do was left behind.
+          expect(made.time.tick, name).toBe(1);
+          expect(made.actionLog.length, name).toBe(log);
+          expect(made.phase, name).toBe("idle");
         }
       })
   );

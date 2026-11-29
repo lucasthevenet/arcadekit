@@ -43,12 +43,6 @@ const say = Action.handler(Say, function* ({ n }) {
   (yield* Event.Emitter(Ping)).emit(n);
 });
 
-/** Builds an app, and hands it to `use`. */
-const withApp = <A, T, E = never, E2 = never>(
-  make: Effect.Effect<A, E>,
-  use: (app: A) => Effect.Effect<T, E2>
-) => Effect.flatMap(make, use);
-
 /** The events waiting to be read, by name, as `app.inspect()` copies them. */
 const waiting = Effect.fnUntraced(function* (app: App.Any) {
   return (yield* app.inspect()).stores[Event.STORE];
@@ -78,19 +72,16 @@ describe("events", () => {
           }
         });
         const systems = [reader("Before"), Emitter, reader("After")] as const;
-        yield* withApp(App.make(App.define({ systems })), (app) =>
-          Effect.gen(function* () {
-            for (let i = 0; i < 4; i++) {
-              yield* app.tick(1);
-            }
-            // The later system sees events the tick they are emitted...
-            expect(seen.After).toEqual([[10, 11], [20, 21], [], []]);
-            // ...the earlier one sees the same events, once, a tick later.
-            expect(seen.Before).toEqual([[], [10, 11], [20, 21], []]);
-            // And then they are gone.
-            expect(yield* waiting(app)).toBeUndefined();
-          })
-        );
+        const app = yield* App.make(App.define({ systems }));
+        for (let i = 0; i < 4; i++) {
+          yield* app.tick(1);
+        }
+        // The later system sees events the tick they are emitted...
+        expect(seen.After).toEqual([[10, 11], [20, 21], [], []]);
+        // ...the earlier one sees the same events, once, a tick later.
+        expect(seen.Before).toEqual([[], [10, 11], [20, 21], []]);
+        // And then they are gone.
+        expect(yield* waiting(app)).toBeUndefined();
       })
   );
 
@@ -108,16 +99,13 @@ describe("events", () => {
           shots.emit({ shot: commands.spawn(Health.of({ hp: tick })) });
           heard.push(shots.read().map(({ shot }) => world.get(shot, Health)));
         });
-        yield* withApp(App.make(App.define({ systems: [Shoot] })), (app) =>
-          Effect.gen(function* () {
-            for (let i = 0; i < 3; i++) {
-              yield* app.tick(1);
-            }
-            // Each of its own once, on the tick after, as a system listed ahead of
-            // it hears them: by then the entity is spawned.
-            expect(heard).toEqual([[], [{ hp: 1 }], [{ hp: 2 }]]);
-          })
-        );
+        const app = yield* App.make(App.define({ systems: [Shoot] }));
+        for (let i = 0; i < 3; i++) {
+          yield* app.tick(1);
+        }
+        // Each of its own once, on the tick after, as a system listed ahead of
+        // it hears them: by then the entity is spawned.
+        expect(heard).toEqual([[], [{ hp: 1 }], [{ hp: 2 }]]);
       })
   );
 
@@ -152,15 +140,12 @@ describe("events", () => {
             );
           }),
         });
-        yield* withApp(
-          App.make(App.define({ plugins: [Two], systems: [Hit, Report] })),
-          (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(1);
-              expect(log).toEqual(wounded.map((entity) => `${idOf(entity)}:3`));
-              expect(wounded).toHaveLength(2);
-            })
+        const app = yield* App.make(
+          App.define({ plugins: [Two], systems: [Hit, Report] })
         );
+        yield* app.tick(1);
+        expect(log).toEqual(wounded.map((entity) => `${idOf(entity)}:3`));
+        expect(wounded).toHaveLength(2);
       })
   );
 
@@ -173,21 +158,18 @@ describe("events", () => {
           seen.push([...(yield* Event.Reader(Ping)).read()]);
         }
       });
-      yield* withApp(
-        App.make(App.define({ systems: [Sometimes], handlers: [say] })),
-        (app) =>
-          Effect.gen(function* () {
-            yield* app.tick(1); // creates the reader
-            yield* app.dispatch(Say, { n: 1 });
-            yield* app.tick(1);
-            yield* app.dispatch(Say, { n: 2 });
-            yield* app.tick(1);
-            yield* app.dispatch(Say, { n: 3 });
-            yield* app.tick(1);
-            // It looked at ticks 1 and 4 only: events 1 and 2 had been dropped by then.
-            expect(seen).toEqual([[], [3]]);
-          })
+      const app = yield* App.make(
+        App.define({ systems: [Sometimes], handlers: [say] })
       );
+      yield* app.tick(1); // creates the reader
+      yield* app.dispatch(Say, { n: 1 });
+      yield* app.tick(1);
+      yield* app.dispatch(Say, { n: 2 });
+      yield* app.tick(1);
+      yield* app.dispatch(Say, { n: 3 });
+      yield* app.tick(1);
+      // It looked at ticks 1 and 4 only: events 1 and 2 had been dropped by then.
+      expect(seen).toEqual([[], [3]]);
     })
   );
 
@@ -205,25 +187,22 @@ describe("events", () => {
           events.emit(Ping, 7);
           bus = events;
         });
-        yield* withApp(
-          App.make(App.define({ systems: [Keeper], handlers: [say] })),
-          (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(1);
-              expect(yield* waiting(app)).toEqual({ "ru/Ping": [7] });
-              const refused =
-                /The event "ru\/Ping" was emitted from outside the simulation\..*Issue an action whose handler emits it/;
-              // @ts-expect-error the app hands out no bus to emit through
-              void app.events;
-              // Through a handle and through the bus, each of which a system kept.
-              expect(() => kept!.emit(1)).toThrow(refused);
-              expect(() => bus!.emit(Ping, 1)).toThrow(refused);
-              expect(yield* waiting(app)).toEqual({ "ru/Ping": [7] });
-              // An action's handler is the simulation's.
-              yield* app.dispatch(Say, { n: 1 });
-              expect(yield* waiting(app)).toEqual({ "ru/Ping": [7, 1] });
-            })
+        const app = yield* App.make(
+          App.define({ systems: [Keeper], handlers: [say] })
         );
+        yield* app.tick(1);
+        expect(yield* waiting(app)).toEqual({ "ru/Ping": [7] });
+        const refused =
+          /The event "ru\/Ping" was emitted from outside the simulation\..*Issue an action whose handler emits it/;
+        // @ts-expect-error the app hands out no bus to emit through
+        void app.events;
+        // Through a handle and through the bus, each of which a system kept.
+        expect(() => kept!.emit(1)).toThrow(refused);
+        expect(() => bus!.emit(Ping, 1)).toThrow(refused);
+        expect(yield* waiting(app)).toEqual({ "ru/Ping": [7] });
+        // An action's handler is the simulation's.
+        yield* app.dispatch(Say, { n: 1 });
+        expect(yield* waiting(app)).toEqual({ "ru/Ping": [7, 1] });
       })
   );
 });
@@ -423,86 +402,83 @@ describe("actions", () => {
   it.effect(
     "are validated and applied by their handler, and the result comes straight back",
     () =>
-      withApp(duel(), ({ app, world, one, two }) =>
-        Effect.gen(function* () {
-          const exit = yield* Effect.exit(
-            app.dispatch(Attack, { attacker: one, target: two })
-          );
-          expect(exit).toEqual(Exit.succeed(2));
-          expect(world.get(two, Health)).toEqual({ hp: 2 });
-          expect(world.get(one, Energy)).toEqual({ points: 1 });
-          expect(moves(app.actionLog)).toEqual([
-            {
-              tick: 0,
-              name: "Attack",
-              payload: { attacker: one, target: two },
-            },
-          ]);
+      Effect.gen(function* () {
+        const { app, world, one, two } = yield* duel();
+        const exit = yield* Effect.exit(
+          app.dispatch(Attack, { attacker: one, target: two })
+        );
+        expect(exit).toEqual(Exit.succeed(2));
+        expect(world.get(two, Health)).toEqual({ hp: 2 });
+        expect(world.get(one, Energy)).toEqual({ points: 1 });
+        expect(moves(app.actionLog)).toEqual([
+          {
+            tick: 0,
+            name: "Attack",
+            payload: { attacker: one, target: two },
+          },
+        ]);
 
-          // The result and the failure are typed per action.
-          const typed: Exit.Exit<
-            number,
-            NotYourTurn | NotEnoughEnergy | NoSuchTarget | Action.InvalidPayload
-          > = exit;
-          void typed;
-          const ended: Exit.Exit<void, NotYourTurn | Action.InvalidPayload> =
-            yield* Effect.exit(
-              app.dispatch(EndTurn, {
-                player: 1,
-              })
-            );
-          expect(Exit.isSuccess(ended)).toBe(true);
-        })
-      )
+        // The result and the failure are typed per action.
+        const typed: Exit.Exit<
+          number,
+          NotYourTurn | NotEnoughEnergy | NoSuchTarget | Action.InvalidPayload
+        > = exit;
+        void typed;
+        const ended: Exit.Exit<void, NotYourTurn | Action.InvalidPayload> =
+          yield* Effect.exit(
+            app.dispatch(EndTurn, {
+              player: 1,
+            })
+          );
+        expect(Exit.isSuccess(ended)).toBe(true);
+      })
   );
 
   it.effect("refuse with a typed error and change nothing", () =>
-    withApp(duel(), ({ app, world, one, two }) =>
-      Effect.gen(function* () {
-        const before = yield* snapshot(app);
-        const notYours = yield* Effect.exit(
-          app.dispatch(Attack, { attacker: two, target: one })
-        );
-        expect(notYours).toEqual(Exit.fail(NotYourTurn.make({ player: 1 })));
+    Effect.gen(function* () {
+      const { app, world, one, two } = yield* duel();
+      const before = yield* snapshot(app);
+      const notYours = yield* Effect.exit(
+        app.dispatch(Attack, { attacker: two, target: one })
+      );
+      expect(notYours).toEqual(Exit.fail(NotYourTurn.make({ player: 1 })));
 
-        yield* app.dispatch(Attack, { attacker: one, target: two });
-        const tired = yield* Effect.exit(
-          app.dispatch(Attack, { attacker: one, target: two })
-        );
-        expect(tired).toEqual(
-          Exit.fail(NotEnoughEnergy.make({ have: 1, need: 2 }))
-        );
-        expect(world.get(two, Health)).toEqual({ hp: 2 });
-        expect(moves(app.actionLog)).toHaveLength(1);
-        expect(before).toHaveLength(4);
-      })
-    )
+      yield* app.dispatch(Attack, { attacker: one, target: two });
+      const tired = yield* Effect.exit(
+        app.dispatch(Attack, { attacker: one, target: two })
+      );
+      expect(tired).toEqual(
+        Exit.fail(NotEnoughEnergy.make({ have: 1, need: 2 }))
+      );
+      expect(world.get(two, Health)).toEqual({ hp: 2 });
+      expect(moves(app.actionLog)).toHaveLength(1);
+      expect(before).toHaveLength(4);
+    })
   );
 
   it.effect("discard the commands and events of a refused action", () =>
-    withApp(duel(), ({ app, world }) =>
-      Effect.gen(function* () {
-        const entities = world.entityCount;
-        const refused = yield* Effect.exit(
-          app.dispatch(Summon, { player: 1, hp: 0 })
-        );
-        expect(refused).toEqual(Exit.fail(NoSuchTarget.make({})));
-        expect(world.entityCount).toBe(entities);
-        expect(yield* waiting(app)).toBeUndefined();
+    Effect.gen(function* () {
+      const { app, world } = yield* duel();
+      const entities = world.entityCount;
+      const refused = yield* Effect.exit(
+        app.dispatch(Summon, { player: 1, hp: 0 })
+      );
+      expect(refused).toEqual(Exit.fail(NoSuchTarget.make({})));
+      expect(world.entityCount).toBe(entities);
+      expect(yield* waiting(app)).toBeUndefined();
 
-        // Had the refused spawn been kept, it would be applied with this one.
-        const accepted = yield* Effect.exit(
-          app.dispatch(Summon, { player: 1, hp: 5 })
-        );
-        assert(Exit.isSuccess(accepted));
-        expect(world.entityCount).toBe(entities + 1);
-        expect(yield* waiting(app)).toEqual({
-          "ru/Died": [{ entity: accepted.value }],
-        });
-        // The id the refused summon had reserved was released and is reused.
-        expect(world.get(accepted.value, Health)).toEqual({ hp: 5 });
-      })
-    )
+      // Had the refused spawn been kept, it would be applied with this one.
+      const accepted = yield* Effect.exit(
+        app.dispatch(Summon, { player: 1, hp: 5 })
+      );
+      assert(Exit.isSuccess(accepted));
+      expect(world.entityCount).toBe(entities + 1);
+      expect(yield* waiting(app)).toEqual({
+        "ru/Died": [{ entity: accepted.value }],
+      });
+      // The id the refused summon had reserved was released and is reused.
+      expect(world.get(accepted.value, Health)).toEqual({ hp: 5 });
+    })
   );
 
   it.effect("let systems react through events on the next tick", () =>
@@ -517,19 +493,16 @@ describe("actions", () => {
         systems: [Death, Recharge, Mourn],
         handlers: [attack, endTurn, summon],
       });
-      yield* withApp(duel(Mourning), ({ app, world, one, two }) =>
-        Effect.gen(function* () {
-          yield* app.dispatch(Attack, { attacker: one, target: two });
-          yield* app.tick(1);
-          expect(world.isAlive(two)).toBe(true);
-          yield* app.tick(1); // energy is back to 3
-          yield* app.dispatch(Attack, { attacker: one, target: two });
-          expect(world.get(two, Health)).toEqual({ hp: -2 });
-          yield* app.tick(1);
-          expect(world.isAlive(two)).toBe(false);
-          expect(deaths).toEqual([two]);
-        })
-      );
+      const { app, world, one, two } = yield* duel(Mourning);
+      yield* app.dispatch(Attack, { attacker: one, target: two });
+      yield* app.tick(1);
+      expect(world.isAlive(two)).toBe(true);
+      yield* app.tick(1); // energy is back to 3
+      yield* app.dispatch(Attack, { attacker: one, target: two });
+      expect(world.get(two, Health)).toEqual({ hp: -2 });
+      yield* app.tick(1);
+      expect(world.isAlive(two)).toBe(false);
+      expect(deaths).toEqual([two]);
     })
   );
 
@@ -552,34 +525,31 @@ describe("actions", () => {
             })
           )
         );
-        yield* withApp(make, ({ app, world, one, two }) =>
-          Effect.gen(function* () {
-            yield* app.enqueue(Attack, { attacker: one, target: two });
-            yield* app.enqueue(Attack, { attacker: two, target: one });
-            expect(world.get(two, Health)).toEqual({ hp: 6 });
-            yield* app.tick(1);
-            expect(world.get(two, Health)).toEqual({ hp: 2 });
-            expect(world.get(one, Health)).toEqual({ hp: 10 });
-            expect(rejected).toEqual(["Attack: NotYourTurn"]);
-            // Both are in the log, in the order they arrived: a replay enqueues
-            // both again, and its own rules refuse the second.
-            expect(moves(app.actionLog)).toEqual([
-              {
-                tick: 0,
-                name: "Attack",
-                payload: { attacker: one, target: two },
-                queued: true,
-              },
-              {
-                tick: 0,
-                name: "Attack",
-                payload: { attacker: two, target: one },
-                queued: true,
-                refused: "NotYourTurn",
-              },
-            ]);
-          })
-        );
+        const { app, world, one, two } = yield* make;
+        yield* app.enqueue(Attack, { attacker: one, target: two });
+        yield* app.enqueue(Attack, { attacker: two, target: one });
+        expect(world.get(two, Health)).toEqual({ hp: 6 });
+        yield* app.tick(1);
+        expect(world.get(two, Health)).toEqual({ hp: 2 });
+        expect(world.get(one, Health)).toEqual({ hp: 10 });
+        expect(rejected).toEqual(["Attack: NotYourTurn"]);
+        // Both are in the log, in the order they arrived: a replay enqueues
+        // both again, and its own rules refuse the second.
+        expect(moves(app.actionLog)).toEqual([
+          {
+            tick: 0,
+            name: "Attack",
+            payload: { attacker: one, target: two },
+            queued: true,
+          },
+          {
+            tick: 0,
+            name: "Attack",
+            payload: { attacker: two, target: one },
+            queued: true,
+            refused: "NotYourTurn",
+          },
+        ]);
       })
   );
 
@@ -597,62 +567,55 @@ describe("actions", () => {
         const make = App.make(
           App.define({ plugins: [Board], systems: [Bot], handlers: [endTurn] })
         );
-        yield* withApp(make, (app) =>
-          Effect.gen(function* () {
-            yield* app.dispatch(EndTurn, { player: 1 });
-            yield* app.tick(1); // the bot sees it is its turn and queues EndTurn
-            expect(yield* snapshot(app)).toContain("turn 2 player 2");
-            yield* app.tick(1); // applied at the start of this tick
-            expect(yield* snapshot(app)).toContain("turn 3 player 1");
-            // The log holds the move that came from outside. The bot's own is the
-            // simulation's doing: a replay's bot makes it again.
-            expect(
-              moves(app.actionLog).map((entry) => `${entry.tick}:${entry.name}`)
-            ).toEqual(["0:EndTurn"]);
-          })
-        );
+        const app = yield* make;
+        yield* app.dispatch(EndTurn, { player: 1 });
+        yield* app.tick(1); // the bot sees it is its turn and queues EndTurn
+        expect(yield* snapshot(app)).toContain("turn 2 player 2");
+        yield* app.tick(1); // applied at the start of this tick
+        expect(yield* snapshot(app)).toContain("turn 3 player 1");
+        // The log holds the move that came from outside. The bot's own is the
+        // simulation's doing: a replay's bot makes it again.
+        expect(
+          moves(app.actionLog).map((entry) => `${entry.tick}:${entry.name}`)
+        ).toEqual(["0:EndTurn"]);
       })
   );
 
   it.effect("are checked at compile time and guarded at run time", () =>
     Effect.gen(function* () {
-      yield* withApp(duel(), ({ app, one, two }) =>
-        Effect.gen(function* () {
-          // @ts-expect-error no handler was registered for this action
-          expect(yield* thrown(app.dispatch(Unhandled))).toThrow(/No handler/);
-          expect(
-            yield* Effect.exit(
-              // @ts-expect-error the payload does not match the action
-              app.dispatch(Attack, { attacker: one })
-            )
-          ).toEqual(
-            Exit.fail(
-              Action.InvalidPayload.make({
-                action: "Attack",
-                message: 'Missing key\n  at ["target"]',
-              })
-            )
-          );
-          expect(
-            yield* Effect.exit(
-              app.dispatchByName("Attack", { attacker: two, target: one })
-            )
-          ).toEqual(Exit.fail(NotYourTurn.make({ player: 1 })));
-        })
+      const { app, one, two } = yield* duel();
+      // @ts-expect-error no handler was registered for this action
+      expect(yield* thrown(app.dispatch(Unhandled))).toThrow(/No handler/);
+      expect(
+        yield* Effect.exit(
+          // @ts-expect-error the payload does not match the action
+          app.dispatch(Attack, { attacker: one })
+        )
+      ).toEqual(
+        Exit.fail(
+          Action.InvalidPayload.make({
+            action: "Attack",
+            message: 'Missing key\n  at ["target"]',
+          })
+        )
       );
+      expect(
+        yield* Effect.exit(
+          app.dispatchByName("Attack", { attacker: two, target: one })
+        )
+      ).toEqual(Exit.fail(NotYourTurn.make({ player: 1 })));
 
       const waits = Action.handler(EndTurn, function* () {
         yield* Effect.sleep("1 second");
       });
-      yield* withApp(
-        App.make(App.define({ systems: [], handlers: [waits] })),
-        (app) =>
-          Effect.gen(function* () {
-            expect(yield* thrown(app.dispatch(EndTurn, { player: 1 }))).toThrow(
-              /did not finish synchronously/
-            );
-          })
-      );
+      {
+        const app = yield* App.make(
+          App.define({ systems: [], handlers: [waits] })
+        );
+        expect(yield* thrown(app.dispatch(EndTurn, { player: 1 }))).toThrow(
+          /did not finish synchronously/
+        );
+      }
       App.define(
         // @ts-expect-error duplicate handler
         { systems: [], handlers: [endTurn, endTurn] }
@@ -675,12 +638,11 @@ describe("actions", () => {
         return (yield* Random).int(1, 6);
       });
       const rolls = Effect.fnUntraced(function* () {
-        return yield* withApp(
-          App.make(App.define({ systems: [], handlers: [roll] })),
-          (app) =>
-            Effect.forEach([1, 2, 3], () =>
-              Effect.exit(app.dispatch(Unhandled))
-            )
+        const app = yield* App.make(
+          App.define({ systems: [], handlers: [roll] })
+        );
+        return yield* Effect.forEach([1, 2, 3], () =>
+          Effect.exit(app.dispatch(Unhandled))
         );
       });
       const rolled = yield* rolls();
@@ -748,19 +710,17 @@ describe("actions", () => {
         const kick = Action.handler(Kick, function* ({ by }) {
           return yield* Effect.fail(Offside.make({ by }));
         });
-        yield* withApp(
-          App.make(App.define({ systems: [], handlers: [kick] })),
-          (app) =>
-            Effect.gen(function* () {
-              expect(yield* Effect.exit(app.dispatch(Kick, { by: 3 }))).toEqual(
-                Exit.fail({ _tag: "ru/Offside", by: 3 })
-              );
-            })
-        );
-        const ended: Exit.Exit<void, NotYourTurn | Action.InvalidPayload> =
-          yield* withApp(duel(), ({ app }) =>
-            Effect.exit(app.dispatch(EndTurn, { player: 2 }))
+        {
+          const app = yield* App.make(
+            App.define({ systems: [], handlers: [kick] })
           );
+          expect(yield* Effect.exit(app.dispatch(Kick, { by: 3 }))).toEqual(
+            Exit.fail({ _tag: "ru/Offside", by: 3 })
+          );
+        }
+        const { app } = yield* duel();
+        const ended: Exit.Exit<void, NotYourTurn | Action.InvalidPayload> =
+          yield* Effect.exit(app.dispatch(EndTurn, { player: 2 }));
         expect(ended).toEqual(Exit.fail(NotYourTurn.make({ player: 1 })));
       })
   );
@@ -791,17 +751,14 @@ describe("actions", () => {
             })
           )
         );
-        yield* withApp(make, ({ app }) =>
-          Effect.gen(function* () {
-            const before = yield* snapshot(app);
-            yield* app.enqueue(Crash);
-            yield* app.enqueue(EndTurn, { player: 2 });
-            expect(yield* thrown(app.tick(1))).toThrow(/a bug in the handler/);
-            expect(heard).toEqual(["EndTurn"]);
-            expect(yield* snapshot(app)).toEqual(
-              before.map((line) => line.replace("tick=0", "tick=1"))
-            );
-          })
+        const { app } = yield* make;
+        const before = yield* snapshot(app);
+        yield* app.enqueue(Crash);
+        yield* app.enqueue(EndTurn, { player: 2 });
+        expect(yield* thrown(app.tick(1))).toThrow(/a bug in the handler/);
+        expect(heard).toEqual(["EndTurn"]);
+        expect(yield* snapshot(app)).toEqual(
+          before.map((line) => line.replace("tick=0", "tick=1"))
         );
       })
   );
@@ -812,14 +769,11 @@ describe("actions", () => {
       const Sneaky = System.tick("Sneaky", function* () {
         yield* Effect.orDie(app.dispatchByName("EndTurn", { player: 1 }));
       });
-      yield* withApp(
-        App.make(App.define({ systems: [Sneaky], handlers: [endTurn] })),
-        (made) =>
-          Effect.gen(function* () {
-            app = made;
-            expect(yield* thrown(made.tick(1))).toThrow(/Use enqueue/);
-          })
+      const made = yield* App.make(
+        App.define({ systems: [Sneaky], handlers: [endTurn] })
       );
+      app = made;
+      expect(yield* thrown(made.tick(1))).toThrow(/Use enqueue/);
     })
   );
 });
@@ -828,36 +782,33 @@ describe("replay", () => {
   it.effect("rebuilds the same game from the action log alone", () =>
     Effect.gen(function* () {
       const play = Effect.fnUntraced(function* () {
-        return yield* withApp(duel(), ({ app, one, two }) =>
-          Effect.gen(function* () {
-            // A mix of direct and queued actions, including refused ones, over
-            // several ticks. Refusals are not logged and must not matter.
-            yield* app.dispatch(Attack, { attacker: one, target: two });
-            expect(
-              yield* Effect.exit(
-                app.dispatch(Attack, { attacker: two, target: one })
-              )
-            ).toEqual(Exit.fail(NotYourTurn.make({ player: 1 })));
-            yield* app.tick(1);
-            yield* app.enqueue(EndTurn, { player: 1 });
-            yield* app.tick(1);
-            yield* app.dispatch(Summon, { player: 2, hp: 3 });
-            yield* app.enqueue(Attack, { attacker: two, target: one });
-            yield* app.enqueue(Attack, { attacker: one, target: two });
-            yield* app.tick(1);
-            yield* app.tick(1);
-            yield* app.dispatch(Attack, { attacker: two, target: one });
-            yield* app.dispatch(EndTurn, { player: 2 });
-            yield* app.tick(1);
-            yield* app.dispatch(Attack, { attacker: one, target: two });
-            yield* app.tick(1);
-            yield* app.tick(1);
-            return {
-              recording: yield* Replay.record(app),
-              state: yield* snapshot(app),
-            };
-          })
-        );
+        const { app, one, two } = yield* duel();
+        // A mix of direct and queued actions, including refused ones, over
+        // several ticks. Refusals are not logged and must not matter.
+        yield* app.dispatch(Attack, { attacker: one, target: two });
+        expect(
+          yield* Effect.exit(
+            app.dispatch(Attack, { attacker: two, target: one })
+          )
+        ).toEqual(Exit.fail(NotYourTurn.make({ player: 1 })));
+        yield* app.tick(1);
+        yield* app.enqueue(EndTurn, { player: 1 });
+        yield* app.tick(1);
+        yield* app.dispatch(Summon, { player: 2, hp: 3 });
+        yield* app.enqueue(Attack, { attacker: two, target: one });
+        yield* app.enqueue(Attack, { attacker: one, target: two });
+        yield* app.tick(1);
+        yield* app.tick(1);
+        yield* app.dispatch(Attack, { attacker: two, target: one });
+        yield* app.dispatch(EndTurn, { player: 2 });
+        yield* app.tick(1);
+        yield* app.dispatch(Attack, { attacker: one, target: two });
+        yield* app.tick(1);
+        yield* app.tick(1);
+        return {
+          recording: yield* Replay.record(app),
+          state: yield* snapshot(app),
+        };
       });
 
       const original = yield* play();
@@ -880,13 +831,8 @@ describe("replay", () => {
       // Player two's first fighter was killed along the way.
       expect(original.state[0]).toBe("tick=7 entities=3");
 
-      const replayed = yield* withApp(
-        Replay.verify(original.recording, Duel),
-        (app) =>
-          Effect.gen(function* () {
-            return { log: [...app.actionLog], state: yield* snapshot(app) };
-          })
-      );
+      const app = yield* Replay.verify(original.recording, Duel);
+      const replayed = { log: [...app.actionLog], state: yield* snapshot(app) };
       expect(replayed.state).toEqual(original.state);
       expect(replayed.log).toEqual(original.recording.log);
     })

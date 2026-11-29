@@ -229,27 +229,23 @@ describe("plugins", () => {
         const Watch = System.tick("Watch", function* () {
           seen.push((yield* Event.Reader(Bumped)).read().length);
         });
-        yield* withApp(
-          App.make(
-            App.define({
-              plugins: [Physics],
-              systems: [Watch],
-              handlers: [ping],
-            })
-          ),
-          (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(1);
-              expect(seen).toEqual([1]);
-              expect(yield* Effect.exit(app.dispatch(Ping))).toEqual(
-                Exit.succeed("pong")
-              );
-              // @ts-expect-error Heal belongs to Combat, which this app did not install
-              expect(yield* thrown(app.dispatch(Heal, { amount: 1 }))).toThrow(
-                /No handler/
-              );
-            })
+        const app = yield* App.make(
+          App.define({
+            plugins: [Physics],
+            systems: [Watch],
+            handlers: [ping],
+          })
         );
+        yield* app.tick(1);
+        expect(seen).toEqual([1]);
+        expect(yield* Effect.exit(app.dispatch(Ping))).toEqual(
+          Exit.succeed("pong")
+        );
+        // @ts-expect-error Heal belongs to Combat, which this app did not install
+        expect(yield* thrown(app.dispatch(Heal, { amount: 1 }))).toThrow(
+          /No handler/
+        );
+        yield* app.close;
       })
   );
 
@@ -296,28 +292,26 @@ describe("plugins", () => {
           ...own("Top"),
         });
 
-        yield* withApp(App.make(App.define({ plugins: [Top, Core] })), (app) =>
-          Effect.gen(function* () {
-            expect(app.plugins).toEqual(["Core", "Left", "Right", "Top"]);
-            expect(built).toBe(1);
-            expect(order).toEqual([
-              "setup:Core",
-              "setup:Left",
-              "setup:Right",
-              "setup:Top",
-            ]);
-            order.length = 0;
-            yield* app.tick(1);
-            yield* app.frame();
-            expect(order).toEqual([
-              "frame:Core",
-              "frame:Left:1",
-              "frame:Right:1",
-              "frame:Top:1",
-            ]);
-            expect(released).toBe(0);
-          })
-        );
+        const app = yield* App.make(App.define({ plugins: [Top, Core] }));
+        expect(app.plugins).toEqual(["Core", "Left", "Right", "Top"]);
+        expect(built).toBe(1);
+        expect(order).toEqual([
+          "setup:Core",
+          "setup:Left",
+          "setup:Right",
+          "setup:Top",
+        ]);
+        order.length = 0;
+        yield* app.tick(1);
+        yield* app.frame();
+        expect(order).toEqual([
+          "frame:Core",
+          "frame:Left:1",
+          "frame:Right:1",
+          "frame:Top:1",
+        ]);
+        expect(released).toBe(0);
+        yield* app.close;
         // The plugin's resource is released with the app.
         expect(released).toBe(1);
       })
@@ -360,15 +354,13 @@ describe("plugins", () => {
             );
           });
         });
-        yield* withApp(
-          App.make(App.define({ plugins: [ArenaPlugin], systems: [Look] })),
-          (app) =>
-            Effect.gen(function* () {
-              yield* app.tick(1);
-              yield* app.frame();
-              expect(seen).toEqual(["wall 10 of 10, 0 built"]);
-            })
+        const app = yield* App.make(
+          App.define({ plugins: [ArenaPlugin], systems: [Look] })
         );
+        yield* app.tick(1);
+        yield* app.frame();
+        expect(seen).toEqual(["wall 10 of 10, 0 built"]);
+        yield* app.close;
       })
   );
 
@@ -416,19 +408,17 @@ describe("plugins", () => {
           Effect.service(World),
           (w) => w.entityCount
         );
-        const save = yield* withApp(App.make(game), (app) =>
-          Effect.gen(function* () {
-            yield* app.tick(1);
-            expect(yield* app.read(entities)).toBe(1);
-            return yield* Effect.exit(Save.make(app));
-          })
-        );
+        const app = yield* App.make(game);
+        yield* app.tick(1);
+        expect(yield* app.read(entities)).toBe(1);
+        const save = yield* Effect.exit(Save.make(app));
+        yield* app.close;
         assert(Exit.isSuccess(save));
-        yield* withApp(App.make(game, { save: save.value }), (app) =>
-          Effect.gen(function* () {
-            expect(yield* app.read(entities)).toBe(1);
-          })
-        );
+        {
+          const app = yield* App.make(game, { save: save.value });
+          expect(yield* app.read(entities)).toBe(1);
+          yield* app.close;
+        }
       })
   );
 
@@ -455,12 +445,10 @@ describe("plugins", () => {
           play: (sound) => void played.push(sound),
         })
       );
-      yield* withApp(provided, (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(1);
-          yield* app.frame();
-        })
-      );
+      const app = yield* provided;
+      yield* app.tick(1);
+      yield* app.frame();
+      yield* app.close;
       expect(played).toEqual(["boing"]);
 
       expect(
@@ -504,9 +492,9 @@ describe("plugins", () => {
         layer: speedFromUnits,
         systems: [ReadSpeed],
       });
-      yield* withApp(App.make(App.define({ plugins: [Declared] })), (app) =>
-        app.frame()
-      );
+      const app = yield* App.make(App.define({ plugins: [Declared] }));
+      yield* app.frame();
+      yield* app.close;
       expect(limits).toEqual([20]);
 
       // Installing Metric alongside is not enough: the layer is built from
@@ -525,12 +513,13 @@ describe("plugins", () => {
           )
         )
       ).toThrow(/Service not found: .*Units/);
-      yield* withApp(
-        App.make(App.define({ plugins: [Undeclared] })).pipe(
+      {
+        const app = yield* App.make(App.define({ plugins: [Undeclared] })).pipe(
           Effect.provideService(Units, { scale: 3 })
-        ),
-        (app) => app.frame()
-      );
+        );
+        yield* app.frame();
+        yield* app.close;
+      }
       expect(limits).toEqual([20, 6]);
     })
   );
@@ -571,14 +560,13 @@ describe("plugins", () => {
           App.define({ systems: [Play] })
         );
         const played: string[] = [];
-        yield* withApp(
-          needs.pipe(
-            Effect.provideService(Audio, {
-              play: (sound) => void played.push(sound),
-            })
-          ),
-          (app) => app.frame()
+        const app = yield* needs.pipe(
+          Effect.provideService(Audio, {
+            play: (sound) => void played.push(sound),
+          })
         );
+        yield* app.frame();
+        yield* app.close;
         expect(played).toEqual(["boing"]);
       })
   );
@@ -672,9 +660,9 @@ describe("plugins", () => {
         // @ts-expect-error the same plugin twice in one list, installed once
         { plugins: [one, one] }
       );
-      yield* withApp(App.make(again), (app) =>
-        Effect.sync(() => expect(app.plugins).toEqual(["Twin"]))
-      );
+      const app = yield* App.make(again);
+      expect(app.plugins).toEqual(["Twin"]);
+      yield* app.close;
 
       const clash = Plugin.make("Clash", { systems: [Movement] });
       App.define(

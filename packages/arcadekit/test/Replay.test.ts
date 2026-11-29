@@ -171,39 +171,37 @@ const hashChecks = (log: readonly Action.LogEntry[]): Action.HashCheck[] =>
 const record = Effect.fnUntraced(function* (
   options: Options & { readonly ticks: number }
 ) {
-  return yield* withApp(game(options), (app, world) =>
-    Effect.gen(function* () {
-      const dice = new EcsWorld({ seed: 99 }).random;
-      const coins: Entity[] = [];
-      const hashes: number[] = [];
-      const starting = world.hash();
-      for (let tick = 0; tick < options.ticks; tick++) {
-        const roll = dice.int(1, 6);
-        if (roll <= 2 || tick < 3) {
-          const exit = yield* Effect.exit(
-            app.dispatch(Drop, { value: dice.int(1, 9) })
-          );
-          if (Exit.isSuccess(exit)) {
-            coins.push(exit.value);
-          }
-        } else if (roll === 3 && coins.length > 1) {
-          // Never the oldest coin: a later test takes that one itself.
-          const [coin] = coins.splice(dice.int(1, coins.length - 1), 1);
-          yield* app.enqueue(Take, { coin: coin! });
-        }
-        yield* app.tick(1 / 60);
-        hashes.push(world.hash());
+  const app = yield* game(options);
+  const world = yield* app.read(World);
+  const dice = new EcsWorld({ seed: 99 }).random;
+  const coins: Entity[] = [];
+  const hashes: number[] = [];
+  const starting = world.hash();
+  for (let tick = 0; tick < options.ticks; tick++) {
+    const roll = dice.int(1, 6);
+    if (roll <= 2 || tick < 3) {
+      const exit = yield* Effect.exit(
+        app.dispatch(Drop, { value: dice.int(1, 9) })
+      );
+      if (Exit.isSuccess(exit)) {
+        coins.push(exit.value);
       }
-      return {
-        recording: yield* Replay.record(app),
-        log: [...app.actionLog],
-        hashes,
-        starting,
-        coins,
-        ticks: options.ticks,
-      };
-    })
-  );
+    } else if (roll === 3 && coins.length > 1) {
+      // Never the oldest coin: a later test takes that one itself.
+      const [coin] = coins.splice(dice.int(1, coins.length - 1), 1);
+      yield* app.enqueue(Take, { coin: coin! });
+    }
+    yield* app.tick(1 / 60);
+    hashes.push(world.hash());
+  }
+  return {
+    recording: yield* Replay.record(app),
+    log: [...app.actionLog],
+    hashes,
+    starting,
+    coins,
+    ticks: options.ticks,
+  };
 });
 
 /** A recording's fields as its bytes hold them, each checked on its own. */
@@ -300,18 +298,16 @@ describe("hash checks", () => {
         const Mint = System.tick("Mint", function* () {
           (yield* Commands.spawns(Coin)).spawn(Coin.of({ value: 1, x: 0 }));
         });
-        yield* withApp(game({ hashEvery: 1, faulty: Mint }), (app, world) =>
-          Effect.gen(function* () {
-            for (let tick = 1; tick <= 5; tick++) {
-              yield* app.tick(1 / 60);
-              expect(world.entityCount).toBe(tick);
-              expect(app.actionLog.at(-1)).toEqual({
-                tick,
-                hash: world.hash(),
-              });
-            }
-          })
-        );
+        const app = yield* game({ hashEvery: 1, faulty: Mint });
+        const world = yield* app.read(World);
+        for (let tick = 1; tick <= 5; tick++) {
+          yield* app.tick(1 / 60);
+          expect(world.entityCount).toBe(tick);
+          expect(app.actionLog.at(-1)).toEqual({
+            tick,
+            hash: world.hash(),
+          });
+        }
       })
   );
 
@@ -335,11 +331,9 @@ describe("hash checks", () => {
         expect(yield* ticksOf(1000)).toEqual([0]);
         expect(yield* ticksOf(0)).toEqual([]);
         for (const bad of [-1, 1.5, Number.NaN, Infinity]) {
-          expect(
-            yield* thrown(
-              withApp(game({ hashEvery: bad }), () => Effect.succeed(0))
-            )
-          ).toThrow(/hashEvery must be a whole number of ticks/);
+          expect(yield* thrown(Effect.as(game({ hashEvery: bad }), 0))).toThrow(
+            /hashEvery must be a whole number of ticks/
+          );
         }
       })
   );
@@ -368,50 +362,47 @@ describe("hash checks", () => {
             (app, coin) => Effect.exit(app.dispatch(Take, { coin })),
           ];
         for (const first of firsts) {
-          yield* withApp(game({ coins: [5] }), (app, world) =>
-            Effect.gen(function* () {
-              expect(app.actionLog).toEqual([]);
-              const [coin] = (yield* app.read(Query.View(Lying))).entities();
-              assert(coin !== undefined);
-              const starting = world.hash();
-              yield* first(app, coin);
-              expect(app.actionLog[0]).toEqual({ tick: 0, hash: starting });
-              expect(hashChecks(app.actionLog).length).toBe(1);
-            })
-          );
+          const app = yield* game({ coins: [5] });
+          const world = yield* app.read(World);
+          expect(app.actionLog).toEqual([]);
+          const [coin] = (yield* app.read(Query.View(Lying))).entities();
+          assert(coin !== undefined);
+          const starting = world.hash();
+          yield* first(app, coin);
+          expect(app.actionLog[0]).toEqual({ tick: 0, hash: starting });
+          expect(hashChecks(app.actionLog).length).toBe(1);
         }
       })
   );
 
   it.effect("can be asked for between ticks, and not during one", () =>
     Effect.gen(function* () {
-      yield* withApp(game({ hashEvery: 0, coins: [1] }), (app, world) =>
-        Effect.gen(function* () {
-          yield* app.tick(1);
-          yield* app.tick(1);
-          expect(app.actionLog).toEqual([]);
-          const hash = yield* Replay.hashCheck(app);
-          expect(hash).toBe(world.hash());
-          expect(app.actionLog).toEqual([{ tick: 2, hash }]);
-          yield* app.dispatch(Drop, { value: 2 });
-          yield* Replay.hashCheck(app);
-          expect(
-            app.actionLog.map((entry) => Action.isHashCheck(entry))
-          ).toEqual([true, false, true]);
-          expect(hashChecks(app.actionLog)[1]!.hash).not.toBe(hash);
-        })
-      );
+      const app = yield* game({ hashEvery: 0, coins: [1] });
+      const world = yield* app.read(World);
+      yield* app.tick(1);
+      yield* app.tick(1);
+      expect(app.actionLog).toEqual([]);
+      const hash = yield* Replay.hashCheck(app);
+      expect(hash).toBe(world.hash());
+      expect(app.actionLog).toEqual([{ tick: 2, hash }]);
+      yield* app.dispatch(Drop, { value: 2 });
+      yield* Replay.hashCheck(app);
+      expect(app.actionLog.map((entry) => Action.isHashCheck(entry))).toEqual([
+        true,
+        false,
+        true,
+      ]);
+      expect(hashChecks(app.actionLog)[1]!.hash).not.toBe(hash);
 
       // One taken by hand before the game starts is the starting hash check.
-      yield* withApp(game({ hashEvery: 5, coins: [1] }), (app) =>
-        Effect.gen(function* () {
-          yield* Replay.hashCheck(app);
-          yield* app.tick(1);
-          expect(hashChecks(app.actionLog).map((entry) => entry.tick)).toEqual([
-            0,
-          ]);
-        })
-      );
+      {
+        const app = yield* game({ hashEvery: 5, coins: [1] });
+        yield* Replay.hashCheck(app);
+        yield* app.tick(1);
+        expect(hashChecks(app.actionLog).map((entry) => entry.tick)).toEqual([
+          0,
+        ]);
+      }
 
       let inside: unknown;
       const Asks = System.tick("Asks", function* () {
@@ -419,12 +410,11 @@ describe("hash checks", () => {
         inside = Exit.isFailure(asked) ? Cause.squash(asked.cause) : undefined;
       });
       let asking: App.Any | undefined;
-      yield* withApp(App.make(App.define({ systems: [Asks] })), (app) =>
-        Effect.gen(function* () {
-          asking = app;
-          yield* app.tick(1);
-        })
-      );
+      {
+        const app = yield* App.make(App.define({ systems: [Asks] }));
+        asking = app;
+        yield* app.tick(1);
+      }
       expect(String(inside)).toMatch(/hashCheck\(\) was called during a tick/);
     })
   );
@@ -842,20 +832,15 @@ describe("a replay that checks itself", () => {
           hidden = undefined;
         }
       });
-      const recorded = yield* withApp(
-        game({ hashEvery: 1, faulty: Behind }),
-        (app) =>
-          Effect.gen(function* () {
-            for (let tick = 0; tick < 20; tick++) {
-              if (tick === 8) {
-                hidden = 7;
-              }
-              yield* app.dispatch(Drop, { value: 1 });
-              yield* app.tick(1 / 60);
-            }
-            return yield* Replay.record(app);
-          })
-      );
+      const app = yield* game({ hashEvery: 1, faulty: Behind });
+      for (let tick = 0; tick < 20; tick++) {
+        if (tick === 8) {
+          hidden = 7;
+        }
+        yield* app.dispatch(Drop, { value: 1 });
+        yield* app.tick(1 / 60);
+      }
+      const recorded = yield* Replay.record(app);
       const replayed = yield* replayInto({}, recorded);
       expect(replayed.stopped!.tick).toBe(9);
       expect((replayed.stopped!.reason as Replay.HashMismatch).agreedAt).toBe(
@@ -868,20 +853,15 @@ describe("a replay that checks itself", () => {
     "says so when a queued action meets another fate than the log records",
     () =>
       Effect.gen(function* () {
-        const recorded = yield* withApp(game({ hashEvery: 0 }), (app) =>
-          Effect.gen(function* () {
-            const dropped = yield* Effect.exit(
-              app.dispatch(Drop, { value: 4 })
-            );
-            const coin = Exit.isSuccess(dropped) ? dropped.value : entityOf(0);
-            yield* app.tick(1 / 60);
-            yield* app.enqueue(Take, { coin });
-            yield* app.enqueue(Take, { coin }); // refused: the coin is gone by then
-            yield* app.tick(1 / 60);
-            yield* app.tick(1 / 60);
-            return yield* Replay.record(app);
-          })
-        );
+        const app = yield* game({ hashEvery: 0 });
+        const dropped = yield* Effect.exit(app.dispatch(Drop, { value: 4 }));
+        const coin = Exit.isSuccess(dropped) ? dropped.value : entityOf(0);
+        yield* app.tick(1 / 60);
+        yield* app.enqueue(Take, { coin });
+        yield* app.enqueue(Take, { coin }); // refused: the coin is gone by then
+        yield* app.tick(1 / 60);
+        yield* app.tick(1 / 60);
+        const recorded = yield* Replay.record(app);
         expect(moves(recorded.log).map((entry) => entry.refused)).toEqual([
           undefined,
           undefined,
@@ -1043,58 +1023,56 @@ describe("the action log", () => {
   it.effect(
     "holds what came from outside, as it arrived, and not what the simulation issued itself",
     () =>
-      withApp(busy(0), (app) =>
-        Effect.gen(function* () {
-          yield* app.enqueue(Add, { by: 1 });
-          yield* app.dispatch(Chain, { by: 100 }); // its handler enqueues an Add
-          yield* app.enqueueByName("rp/Double", {});
-          yield* app.dispatch(Add, { by: 1000 });
-          expect(app.actionLog).toEqual([
-            { tick: 0, name: "rp/Add", payload: { by: 1 }, queued: true },
-            { tick: 0, name: "rp/Chain", payload: { by: 100 } },
-            { tick: 0, name: "rp/Double", payload: {}, queued: true },
-            { tick: 0, name: "rp/Add", payload: { by: 1000 } },
-          ]);
-          // Applied in the order they arrived, the handler's own among them:
-          // 1 + 1000 at once, then (+1, +100, doubled) when the tick starts.
+      Effect.gen(function* () {
+        const app = yield* busy(0);
+        yield* app.enqueue(Add, { by: 1 });
+        yield* app.dispatch(Chain, { by: 100 }); // its handler enqueues an Add
+        yield* app.enqueueByName("rp/Double", {});
+        yield* app.dispatch(Add, { by: 1000 });
+        expect(app.actionLog).toEqual([
+          { tick: 0, name: "rp/Add", payload: { by: 1 }, queued: true },
+          { tick: 0, name: "rp/Chain", payload: { by: 100 } },
+          { tick: 0, name: "rp/Double", payload: {}, queued: true },
+          { tick: 0, name: "rp/Add", payload: { by: 1000 } },
+        ]);
+        // Applied in the order they arrived, the handler's own among them:
+        // 1 + 1000 at once, then (+1, +100, doubled) when the tick starts.
+        yield* app.tick(1);
+        expect((yield* tallyOf(app)).value).toBe((1001 + 1 + 100) * 2);
+        // The tick ran the bot and the heckler, and none of their moves is logged.
+        for (let i = 0; i < 12; i++) {
           yield* app.tick(1);
-          expect((yield* tallyOf(app)).value).toBe((1001 + 1 + 100) * 2);
-          // The tick ran the bot and the heckler, and none of their moves is logged.
-          for (let i = 0; i < 12; i++) {
-            yield* app.tick(1);
-          }
-          expect((yield* tallyOf(app)).value).toBeGreaterThan(10_000);
-          expect(app.actionLog.length).toBe(4);
-        })
-      )
+        }
+        expect((yield* tallyOf(app)).value).toBeGreaterThan(10_000);
+        expect(app.actionLog.length).toBe(4);
+      })
   );
 
   it.effect(
     "marks a queued action that was refused, and leaves out a dispatched one",
     () =>
-      withApp(busy(0, 1e12), (app) =>
-        Effect.gen(function* () {
-          expect(
-            Exit.isFailure(yield* Effect.exit(app.dispatch(Double, {})))
-          ).toBe(true);
-          yield* app.enqueue(Double, {});
-          yield* app.enqueueByName("rp/Nothing", { x: 1 });
-          yield* app.enqueueByName("rp/Add", { by: "seven" });
-          yield* app.tick(1);
-          expect(
-            app.actionLog.map((entry) =>
-              Action.isHashCheck(entry) ? "?" : [entry.name, entry.refused]
-            )
-          ).toEqual([
-            ["rp/Double", "TooBig"],
-            ["rp/Nothing", "ActionUnknown"],
-            ["rp/Add", expect.stringMatching(/by/)],
-          ]);
-          // The referee saw all three refusals.
-          yield* app.tick(1);
-          expect((yield* tallyOf(app)).rejections).toBe(3);
-        })
-      )
+      Effect.gen(function* () {
+        const app = yield* busy(0, 1e12);
+        expect(
+          Exit.isFailure(yield* Effect.exit(app.dispatch(Double, {})))
+        ).toBe(true);
+        yield* app.enqueue(Double, {});
+        yield* app.enqueueByName("rp/Nothing", { x: 1 });
+        yield* app.enqueueByName("rp/Add", { by: "seven" });
+        yield* app.tick(1);
+        expect(
+          app.actionLog.map((entry) =>
+            Action.isHashCheck(entry) ? "?" : [entry.name, entry.refused]
+          )
+        ).toEqual([
+          ["rp/Double", "TooBig"],
+          ["rp/Nothing", "ActionUnknown"],
+          ["rp/Add", expect.stringMatching(/by/)],
+        ]);
+        // The referee saw all three refusals.
+        yield* app.tick(1);
+        expect((yield* tallyOf(app)).rejections).toBe(3);
+      })
   );
 
   it.effect("keeps its marks through bytes, and refuses a malformed one", () =>
@@ -1193,35 +1171,29 @@ describe("app.enqueue from inside the simulation", () => {
     ],
   });
   const replayed = Effect.fnUntraced(function* (recording: Replay.Recording) {
-    return yield* withApp(
-      Effect.orDie(
-        Replay.verify(recording, Relaying, {
-          hashEvery: 1,
-        })
-      ),
-      (app, world) =>
-        Effect.gen(function* () {
-          return { value: (yield* tallyOf(app)).value, hash: world.hash() };
-        })
+    const app = yield* Effect.orDie(
+      Replay.verify(recording, Relaying, {
+        hashEvery: 1,
+      })
     );
+    const world = yield* app.read(World);
+    return { value: (yield* tallyOf(app)).value, hash: world.hash() };
   });
 
   it.effect(
     "is the simulation's own move from a system, so a replay makes it once",
     () =>
       Effect.gen(function* () {
-        const recorded = yield* withApp(holding, (app, world) =>
-          Effect.gen(function* () {
-            for (let i = 0; i < 3; i++) {
-              yield* app.tick(1);
-            }
-            return {
-              recording: yield* Replay.record(app),
-              value: (yield* tallyOf(app)).value,
-              hash: world.hash(),
-            };
-          })
-        );
+        const app = yield* holding;
+        const world = yield* app.read(World);
+        for (let i = 0; i < 3; i++) {
+          yield* app.tick(1);
+        }
+        const recorded = {
+          recording: yield* Replay.record(app),
+          value: (yield* tallyOf(app)).value,
+          hash: world.hash(),
+        };
         // The first tick's move is applied on the second, and so on.
         expect(recorded.value).toBe(2);
         expect(moves(recorded.recording.log)).toEqual([]);
@@ -1236,21 +1208,17 @@ describe("app.enqueue from inside the simulation", () => {
     "is the simulation's own move from a handler: only the dispatched action is logged",
     () =>
       Effect.gen(function* () {
-        const recorded = yield* withApp(holding, (app, world) =>
-          Effect.gen(function* () {
-            expect(
-              Exit.isSuccess(
-                yield* Effect.exit(app.dispatch(Relay, { by: 100 }))
-              )
-            ).toBe(true);
-            yield* app.tick(1);
-            return {
-              recording: yield* Replay.record(app),
-              value: (yield* tallyOf(app)).value,
-              hash: world.hash(),
-            };
-          })
-        );
+        const app = yield* holding;
+        const world = yield* app.read(World);
+        expect(
+          Exit.isSuccess(yield* Effect.exit(app.dispatch(Relay, { by: 100 })))
+        ).toBe(true);
+        yield* app.tick(1);
+        const recorded = {
+          recording: yield* Replay.record(app),
+          value: (yield* tallyOf(app)).value,
+          hash: world.hash(),
+        };
         expect(recorded.value).toBe(100);
         expect(moves(recorded.recording.log)).toEqual([
           { tick: 0, name: "rp/Relay", payload: { by: 100 } },
@@ -1272,25 +1240,23 @@ describe("app.enqueue from inside the simulation", () => {
             (yield* Action.Actions).enqueue(Add, { by: 10 });
           }),
         });
-        yield* withApp(
-          App.make(App.define({ plugins: [counting(0), Opening] }), {
+        const app = yield* App.make(
+          App.define({ plugins: [counting(0), Opening] }),
+          {
             hashEvery: 0,
-          }),
-          (app) =>
-            Effect.gen(function* () {
-              yield* app.enqueue(Add, { by: 4000 });
-              yield* app.tick(1);
-              expect((yield* tallyOf(app)).value).toBe(4010);
-              expect(app.actionLog).toEqual([
-                {
-                  tick: 0,
-                  name: "rp/Add",
-                  payload: { by: 4000 },
-                  queued: true,
-                },
-              ]);
-            })
+          }
         );
+        yield* app.enqueue(Add, { by: 4000 });
+        yield* app.tick(1);
+        expect((yield* tallyOf(app)).value).toBe(4010);
+        expect(app.actionLog).toEqual([
+          {
+            tick: 0,
+            name: "rp/Add",
+            payload: { by: 4000 },
+            queued: true,
+          },
+        ]);
       })
   );
 });
@@ -1325,17 +1291,15 @@ describe("a game whose simulation issues actions itself", () => {
 
   it.effect("replays from its log, hash check by hash check", () =>
     Effect.gen(function* () {
-      const recorded = yield* withApp(busy(), (app, world) =>
-        Effect.gen(function* () {
-          yield* play(app);
-          return {
-            recording: yield* Replay.record(app),
-            log: [...app.actionLog],
-            hash: world.hash(),
-            tally: yield* tallyOf(app),
-          };
-        })
-      );
+      const app = yield* busy();
+      const world = yield* app.read(World);
+      yield* play(app);
+      const recorded = {
+        recording: yield* Replay.record(app),
+        log: [...app.actionLog],
+        hash: world.hash(),
+        tally: yield* tallyOf(app),
+      };
       // The game was a busy one: the tally was doubled past its limit and
       // back-pressure refused moves, and the referee counted them.
       expect(recorded.tally.rejections).toBeGreaterThan(10);
@@ -1371,14 +1335,11 @@ describe("a game whose simulation issues actions itself", () => {
         // The flaw this replaces: every applied action was logged and replayed,
         // so a move the bot made was made twice, once from the log and once by
         // the replay's own bot. Here the bot's moves are put back in by hand.
-        const recorded = yield* withApp(busy(), (app) =>
-          Effect.gen(function* () {
-            for (let i = 0; i < 9; i++) {
-              yield* app.tick(1);
-            }
-            return yield* Replay.record(app);
-          })
-        );
+        const app = yield* busy();
+        for (let i = 0; i < 9; i++) {
+          yield* app.tick(1);
+        }
+        const recorded = yield* Replay.record(app);
         expect(moves(recorded.log)).toEqual([]);
         const withBotMoves = [...recorded.log];
         const at = withBotMoves.findIndex(
@@ -1395,11 +1356,10 @@ describe("a game whose simulation issues actions itself", () => {
         expect(stopped.reason).toBeInstanceOf(Replay.HashMismatch);
         expect(stopped.tick).toBe(4);
         // And as it is recorded, it replays.
-        yield* withApp(Effect.orDie(replayBusy(recorded)), (app) =>
-          Effect.gen(function* () {
-            expect(app.time.tick).toBe(9);
-          })
-        );
+        {
+          const app = yield* Effect.orDie(replayBusy(recorded));
+          expect(app.time.tick).toBe(9);
+        }
       })
   );
 
@@ -1419,37 +1379,29 @@ describe("a game whose simulation issues actions itself", () => {
         const play = Effect.fnUntraced(function* (
           first: "enqueue" | "dispatch"
         ) {
-          return yield* withApp(make, (app) =>
-            Effect.gen(function* () {
-              if (first === "enqueue") {
-                yield* app.enqueue(Double, {});
-                yield* app.dispatch(Chain, { by: 10 });
-              } else {
-                yield* app.dispatch(Chain, { by: 10 });
-                yield* app.enqueue(Double, {});
-              }
-              yield* app.tick(1);
-              return {
-                value: (yield* tallyOf(app)).value,
-                recording: yield* Replay.record(app),
-              };
-            })
-          );
+          const app = yield* make;
+          if (first === "enqueue") {
+            yield* app.enqueue(Double, {});
+            yield* app.dispatch(Chain, { by: 10 });
+          } else {
+            yield* app.dispatch(Chain, { by: 10 });
+            yield* app.enqueue(Double, {});
+          }
+          yield* app.tick(1);
+          return {
+            value: (yield* tallyOf(app)).value,
+            recording: yield* Replay.record(app),
+          };
         });
         const replay = Effect.fnUntraced(function* (
           recording: Replay.Recording
         ) {
-          return yield* withApp(
-            Effect.orDie(
-              Replay.verify(recording, Ordered, {
-                hashEvery: 1,
-              })
-            ),
-            (app) =>
-              Effect.gen(function* () {
-                return (yield* tallyOf(app)).value;
-              })
+          const app = yield* Effect.orDie(
+            Replay.verify(recording, Ordered, {
+              hashEvery: 1,
+            })
           );
+          return (yield* tallyOf(app)).value;
         });
 
         const doubledFirst = yield* play("enqueue");
@@ -1557,15 +1509,16 @@ describe("a recording", () => {
     "holds how long each tick was, so a replay takes the same steps to the same end",
     () =>
       Effect.gen(function* () {
-        const recorded = yield* withApp(walking, (app, world) =>
-          Effect.gen(function* () {
-            for (const delta of steps) {
-              yield* app.dispatch(Drop, { value: 1 });
-              yield* app.tick(delta);
-            }
-            return { recording: yield* Replay.record(app), hash: world.hash() };
-          })
-        );
+        const app = yield* walking;
+        const world = yield* app.read(World);
+        for (const delta of steps) {
+          yield* app.dispatch(Drop, { value: 1 });
+          yield* app.tick(delta);
+        }
+        const recorded = {
+          recording: yield* Replay.record(app),
+          hash: world.hash(),
+        };
         expect(recorded.recording).toMatchObject({
           start: 0,
           end: 6,
@@ -1577,222 +1530,211 @@ describe("a recording", () => {
         });
         const decoded = Replay.decode(yield* Replay.encode(recorded.recording));
         expect(decoded).toEqual(Exit.succeed(recorded.recording));
-        yield* withApp(replayWalking(recorded.recording), (app, world) =>
-          Effect.gen(function* () {
-            expect(app.time.tick).toBe(6);
-            expect(app.time.elapsed).toBeCloseTo(steps.reduce((a, b) => a + b));
-            expect(world.hash()).toBe(recorded.hash);
-          })
-        );
+        {
+          const app = yield* replayWalking(recorded.recording);
+          const world = yield* app.read(World);
+          expect(app.time.tick).toBe(6);
+          expect(app.time.elapsed).toBeCloseTo(steps.reduce((a, b) => a + b));
+          expect(world.hash()).toBe(recorded.hash);
+        }
       })
   );
 
   it.effect(
     "begins at a save of the app, with the run of deltas under way there",
     () =>
-      withApp(walking, (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(1 / 30);
-          yield* app.tick(1 / 30);
-          yield* app.tick(1 / 30);
-          yield* app.dispatch(Drop, { value: 2 });
-          const save = yield* Effect.exit(Save.make(app));
-          assert(Exit.isSuccess(save));
-          yield* app.tick(1 / 30);
-          yield* app.tick(1 / 60);
-          const tail = yield* Replay.record(app, save.value);
-          expect(tail).toMatchObject({
-            start: 3,
-            end: 5,
-            deltas: [
-              { tick: 3, delta: 1 / 30 },
-              { tick: 4, delta: 1 / 60 },
-            ],
-          });
-          expect(tail.log.every((entry) => entry.tick >= 3)).toBe(true);
-        })
-      )
+      Effect.gen(function* () {
+        const app = yield* walking;
+        yield* app.tick(1 / 30);
+        yield* app.tick(1 / 30);
+        yield* app.tick(1 / 30);
+        yield* app.dispatch(Drop, { value: 2 });
+        const save = yield* Effect.exit(Save.make(app));
+        assert(Exit.isSuccess(save));
+        yield* app.tick(1 / 30);
+        yield* app.tick(1 / 60);
+        const tail = yield* Replay.record(app, save.value);
+        expect(tail).toMatchObject({
+          start: 3,
+          end: 5,
+          deltas: [
+            { tick: 3, delta: 1 / 30 },
+            { tick: 4, delta: 1 / 60 },
+          ],
+        });
+        expect(tail.log.every((entry) => entry.tick >= 3)).toBe(true);
+      })
   );
 
   it.effect("forgets the ticks a rewind gave up", () =>
-    withApp(walking, (app) =>
-      Effect.gen(function* () {
-        yield* app.tick(1 / 60);
-        const moment = yield* Effect.exit(Timeline.capture(app));
-        assert(Exit.isSuccess(moment));
-        yield* app.tick(1 / 30);
-        yield* app.tick(1 / 30);
-        yield* Timeline.rewind(app, moment.value);
-        yield* app.tick(1 / 60);
-        expect(yield* Replay.record(app)).toMatchObject({
-          end: 2,
-          deltas: [{ tick: 0, delta: 1 / 60 }],
-        });
-      })
-    )
+    Effect.gen(function* () {
+      const app = yield* walking;
+      yield* app.tick(1 / 60);
+      const moment = yield* Effect.exit(Timeline.capture(app));
+      assert(Exit.isSuccess(moment));
+      yield* app.tick(1 / 30);
+      yield* app.tick(1 / 30);
+      yield* Timeline.rewind(app, moment.value);
+      yield* app.tick(1 / 60);
+      expect(yield* Replay.record(app)).toMatchObject({
+        end: 2,
+        deltas: [{ tick: 0, delta: 1 / 60 }],
+      });
+    })
   );
 
   it.effect("records only a save of its own app", () =>
-    withApp(walking, (app) =>
-      Effect.gen(function* () {
-        yield* app.tick(1 / 60);
-        // Not a save of this app: it is of a tick this one hasn't reached.
-        const ahead = yield* withApp(walking, (other) =>
-          Effect.gen(function* () {
-            for (let i = 0; i < 5; i++) {
-              yield* other.tick(1 / 60);
-            }
-            return yield* Effect.exit(Save.make(other));
-          })
-        );
-        assert(Exit.isSuccess(ahead));
-        expect(yield* thrown(Replay.record(app, ahead.value))).toThrow(
-          /Replay\.record\(\) was given a save that this app didn't make/
-        );
-      })
-    )
+    Effect.gen(function* () {
+      const app = yield* walking;
+      yield* app.tick(1 / 60);
+      // Not a save of this app: it is of a tick this one hasn't reached.
+      const other = yield* walking;
+      for (let i = 0; i < 5; i++) {
+        yield* other.tick(1 / 60);
+      }
+      const ahead = yield* Effect.exit(Save.make(other));
+      assert(Exit.isSuccess(ahead));
+      expect(yield* thrown(Replay.record(app, ahead.value))).toThrow(
+        /Replay\.record\(\) was given a save that this app didn't make/
+      );
+    })
   );
 
   it.effect(
     "begins at a copy of a save read back from its bytes, as one from a slot is",
     () =>
-      withApp(walking, (app, world) =>
-        Effect.gen(function* () {
-          yield* app.tick(1 / 60);
-          yield* app.dispatch(Drop, { value: 1 });
-          const save = unwrap(yield* Effect.exit(Save.make(app)));
-          const copy = yield* Save.decode(Save.encode(save));
-          expect(copy).not.toBe(save);
-          yield* app.tick(1 / 30);
-          yield* app.dispatch(Drop, { value: 2 });
-          yield* app.tick(1 / 60);
-          const tail = yield* Replay.record(app, copy);
-          expect(tail.save).toBe(copy);
-          expect(tail).toMatchObject({ start: 1, end: 3 });
-          expect(moves(tail.log).map((entry) => entry.payload)).toEqual([
-            { value: 2 },
-          ]);
-          const present = yield* withApp(replayWalking(tail), (_, replayed) =>
-            Effect.succeed(replayed.hash())
-          );
-          expect(present).toBe(world.hash());
-        })
-      )
+      Effect.gen(function* () {
+        const app = yield* walking;
+        const world = yield* app.read(World);
+        yield* app.tick(1 / 60);
+        yield* app.dispatch(Drop, { value: 1 });
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        const copy = yield* Save.decode(Save.encode(save));
+        expect(copy).not.toBe(save);
+        yield* app.tick(1 / 30);
+        yield* app.dispatch(Drop, { value: 2 });
+        yield* app.tick(1 / 60);
+        const tail = yield* Replay.record(app, copy);
+        expect(tail.save).toBe(copy);
+        expect(tail).toMatchObject({ start: 1, end: 3 });
+        expect(moves(tail.log).map((entry) => entry.payload)).toEqual([
+          { value: 2 },
+        ]);
+        const replayed = yield* (yield* replayWalking(tail)).read(World);
+        const present = replayed.hash();
+        expect(present).toBe(world.hash());
+      })
   );
 
   it.effect(
     "records no save its log no longer reaches: one of a future a rewind gave up, or from before a load",
     () =>
-      withApp(App.make(Walking, { hashEvery: 0 }), (app) =>
-        Effect.gen(function* () {
-          // Two coins dropped at tick 1, then a tick: whichever coins they
-          // are, the log is as long, and its ticks the same.
-          const play = Effect.fnUntraced(function* (first: number) {
-            yield* app.dispatch(Drop, { value: first });
-            yield* app.dispatch(Drop, { value: first + 1 });
-            yield* app.tick(1 / 60);
-          });
-          const unreached =
-            /Replay\.record\(\) was given a save that this app didn't make, or that its log no longer reaches/;
+      Effect.gen(function* () {
+        const app = yield* App.make(Walking, { hashEvery: 0 });
+        // Two coins dropped at tick 1, then a tick: whichever coins they
+        // are, the log is as long, and its ticks the same.
+        const play = Effect.fnUntraced(function* (first: number) {
+          yield* app.dispatch(Drop, { value: first });
+          yield* app.dispatch(Drop, { value: first + 1 });
           yield* app.tick(1 / 60);
-          const before = unwrap(yield* Effect.exit(Save.make(app)));
-          const moment = unwrap(yield* Effect.exit(Timeline.capture(app)));
-          yield* play(1);
-          const save = unwrap(yield* Effect.exit(Save.make(app)));
-          const ahead = unwrap(yield* Effect.exit(Timeline.capture(app)));
+        });
+        const unreached =
+          /Replay\.record\(\) was given a save that this app didn't make, or that its log no longer reaches/;
+        yield* app.tick(1 / 60);
+        const before = unwrap(yield* Effect.exit(Save.make(app)));
+        const moment = unwrap(yield* Effect.exit(Timeline.capture(app)));
+        yield* play(1);
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        const ahead = unwrap(yield* Effect.exit(Timeline.capture(app)));
 
-          yield* Timeline.rewind(app, moment);
-          yield* play(3);
-          expect(yield* thrown(Replay.record(app, save))).toThrow(unreached);
-          yield* Timeline.rewind(app, ahead);
-          expect((yield* Replay.record(app, save)).start).toBe(2);
+        yield* Timeline.rewind(app, moment);
+        yield* play(3);
+        expect(yield* thrown(Replay.record(app, save))).toThrow(unreached);
+        yield* Timeline.rewind(app, ahead);
+        expect((yield* Replay.record(app, save)).start).toBe(2);
 
-          yield* Save.load(app, before);
-          yield* play(5);
-          expect(yield* thrown(Replay.record(app, save))).toThrow(unreached);
-          expect((yield* Replay.record(app, before)).start).toBe(1);
-        })
-      )
+        yield* Save.load(app, before);
+        yield* play(5);
+        expect(yield* thrown(Replay.record(app, save))).toThrow(unreached);
+        expect((yield* Replay.record(app, before)).start).toBe(1);
+      })
   );
 
   it.effect(
     "begins at a save taken where a moment was captured, once the game is rewound to the moment",
     () =>
-      withApp(walking, (app, world) =>
-        Effect.gen(function* () {
-          yield* app.dispatch(Drop, { value: 1 });
-          yield* app.tick(1 / 60);
-          const moment = unwrap(yield* Effect.exit(Timeline.capture(app)));
-          const save = unwrap(yield* Effect.exit(Save.make(app)));
-          yield* app.dispatch(Drop, { value: 2 });
-          yield* app.tick(1 / 60);
-          yield* Timeline.rewind(app, moment);
-          yield* app.dispatch(Drop, { value: 3 });
-          yield* app.tick(1 / 60);
-          const tail = yield* Replay.record(app, save);
-          expect(tail).toMatchObject({ start: 1, end: 2 });
-          expect(moves(tail.log).map((entry) => entry.payload)).toEqual([
-            { value: 3 },
-          ]);
-          const present = yield* withApp(replayWalking(tail), (_, replayed) =>
-            Effect.succeed(replayed.hash())
-          );
-          expect(present).toBe(world.hash());
-        })
-      )
+      Effect.gen(function* () {
+        const app = yield* walking;
+        const world = yield* app.read(World);
+        yield* app.dispatch(Drop, { value: 1 });
+        yield* app.tick(1 / 60);
+        const moment = unwrap(yield* Effect.exit(Timeline.capture(app)));
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        yield* app.dispatch(Drop, { value: 2 });
+        yield* app.tick(1 / 60);
+        yield* Timeline.rewind(app, moment);
+        yield* app.dispatch(Drop, { value: 3 });
+        yield* app.tick(1 / 60);
+        const tail = yield* Replay.record(app, save);
+        expect(tail).toMatchObject({ start: 1, end: 2 });
+        expect(moves(tail.log).map((entry) => entry.payload)).toEqual([
+          { value: 3 },
+        ]);
+        const replayed = yield* (yield* replayWalking(tail)).read(World);
+        const present = replayed.hash();
+        expect(present).toBe(world.hash());
+      })
   );
 
   it.effect(
     "begins at a save again once a game rewound to before it comes to its tick, with nothing logged on the way",
     () =>
-      withApp(App.make(Walking, { hashEvery: 0 }), (app, world) =>
-        Effect.gen(function* () {
-          const unreached = /its log no longer reaches/;
-          yield* app.tick(1 / 60);
-          const moment = unwrap(yield* Effect.exit(Timeline.capture(app)));
-          yield* app.tick(1 / 60);
-          yield* app.tick(1 / 60);
-          const save = unwrap(yield* Effect.exit(Save.make(app)));
+      Effect.gen(function* () {
+        const app = yield* App.make(Walking, { hashEvery: 0 });
+        const world = yield* app.read(World);
+        const unreached = /its log no longer reaches/;
+        yield* app.tick(1 / 60);
+        const moment = unwrap(yield* Effect.exit(Timeline.capture(app)));
+        yield* app.tick(1 / 60);
+        yield* app.tick(1 / 60);
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
 
-          // Ticks of another length: the walker is elsewhere at tick 3.
-          yield* Timeline.rewind(app, moment);
-          yield* app.tick(1 / 30);
-          yield* app.tick(1 / 30);
-          expect(yield* thrown(Replay.record(app, save))).toThrow(unreached);
+        // Ticks of another length: the walker is elsewhere at tick 3.
+        yield* Timeline.rewind(app, moment);
+        yield* app.tick(1 / 30);
+        yield* app.tick(1 / 30);
+        expect(yield* thrown(Replay.record(app, save))).toThrow(unreached);
 
-          yield* Timeline.rewind(app, moment);
-          yield* app.tick(1 / 60);
-          expect(yield* thrown(Replay.record(app, save))).toThrow(unreached);
-          yield* app.tick(1 / 60);
-          yield* app.dispatch(Drop, { value: 1 });
-          yield* app.tick(1 / 60);
-          const tail = yield* Replay.record(app, save);
-          expect(tail).toMatchObject({ start: 3, end: 4 });
-          const present = yield* withApp(replayWalking(tail), (_, replayed) =>
-            Effect.succeed(replayed.hash())
-          );
-          expect(present).toBe(world.hash());
-        })
-      )
+        yield* Timeline.rewind(app, moment);
+        yield* app.tick(1 / 60);
+        expect(yield* thrown(Replay.record(app, save))).toThrow(unreached);
+        yield* app.tick(1 / 60);
+        yield* app.dispatch(Drop, { value: 1 });
+        yield* app.tick(1 / 60);
+        const tail = yield* Replay.record(app, save);
+        expect(tail).toMatchObject({ start: 3, end: 4 });
+        const replayed = yield* (yield* replayWalking(tail)).read(World);
+        const present = replayed.hash();
+        expect(present).toBe(world.hash());
+      })
   );
 
   it.effect(
     "records no save whose bytes were changed to say another tick, though they hash the same",
     () =>
-      withApp(walking, (app) =>
-        Effect.gen(function* () {
-          yield* app.tick(1 / 60);
-          yield* app.tick(1 / 60);
-          const save = unwrap(yield* Effect.exit(Save.make(app)));
-          yield* app.tick(1 / 60);
-          const forged = sayingTick(save, 1000);
-          expect(forged.world).not.toEqual(save.world);
-          expect(hashOf(forged.world)).toBe(hashOf(save.world));
-          expect(yield* thrown(Replay.record(app, forged))).toThrow(
-            /Replay\.record\(\) was given a save that this app didn't make/
-          );
-        })
-      )
+      Effect.gen(function* () {
+        const app = yield* walking;
+        yield* app.tick(1 / 60);
+        yield* app.tick(1 / 60);
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        yield* app.tick(1 / 60);
+        const forged = sayingTick(save, 1000);
+        expect(forged.world).not.toEqual(save.world);
+        expect(hashOf(forged.world)).toBe(hashOf(save.world));
+        expect(yield* thrown(Replay.record(app, forged))).toThrow(
+          /Replay\.record\(\) was given a save that this app didn't make/
+        );
+      })
   );
 });
 
@@ -1827,17 +1769,15 @@ describe("how a recorded game began", () => {
         expect(recorded.recording.save).toBeUndefined();
         // The game and the recording, and no seed said again: the replay makes
         // its app from how the game began, and its own recording says so.
-        const replayed = yield* withApp(
-          Effect.orDie(Replay.verify(recorded.recording, coinGame())),
-          (app, world) =>
-            Effect.gen(function* () {
-              return {
-                tick: app.time.tick,
-                hash: world.hash(),
-                seed: (yield* Replay.record(app)).seed,
-              };
-            })
+        const app = yield* Effect.orDie(
+          Replay.verify(recorded.recording, coinGame())
         );
+        const world = yield* app.read(World);
+        const replayed = {
+          tick: app.time.tick,
+          hash: world.hash(),
+          seed: (yield* Replay.record(app)).seed,
+        };
         expect(replayed).toEqual({
           tick: 40,
           hash: recorded.hashes.at(-1),
@@ -1875,11 +1815,10 @@ describe("how a recorded game began", () => {
         // @ts-expect-error nor in a variable
         void Replay.verify(recorded.recording, coinGame(), options);
         // A game made with no seed began with seed 0, and its recording says so.
-        yield* withApp(App.make(coinGame()), (app) =>
-          Effect.gen(function* () {
-            expect((yield* Replay.record(app)).seed).toBe(0);
-          })
-        );
+        {
+          const app = yield* App.make(coinGame());
+          expect((yield* Replay.record(app)).seed).toBe(0);
+        }
         // Through bytes and back.
         expect(Replay.decode(yield* Replay.encode(recorded.recording))).toEqual(
           Exit.succeed(recorded.recording)
@@ -1891,22 +1830,18 @@ describe("how a recorded game began", () => {
     "is the save for a game recorded since one, which a replay goes on from to the present",
     () =>
       Effect.gen(function* () {
-        const played = yield* withApp(
-          game({ seed: 3, hashEvery: 1 }),
-          (app, world) =>
-            Effect.gen(function* () {
-              yield* drops(app, 10);
-              const saved = yield* Effect.exit(Save.make(app));
-              assert(Exit.isSuccess(saved));
-              yield* drops(app, 20);
-              return {
-                save: saved.value,
-                tail: yield* Replay.record(app, saved.value),
-                whole: yield* Replay.record(app),
-                hash: world.hash(),
-              };
-            })
-        );
+        const app = yield* game({ seed: 3, hashEvery: 1 });
+        const world = yield* app.read(World);
+        yield* drops(app, 10);
+        const saved = yield* Effect.exit(Save.make(app));
+        assert(Exit.isSuccess(saved));
+        yield* drops(app, 20);
+        const played = {
+          save: saved.value,
+          tail: yield* Replay.record(app, saved.value),
+          whole: yield* Replay.record(app),
+          hash: world.hash(),
+        };
         const { save, tail } = played;
         expect(tail.save).toBe(save);
         expect(tail.seed).toBeUndefined();
@@ -1933,14 +1868,13 @@ describe("how a recorded game began", () => {
         expect(present).toEqual({ tick: 30, hash: played.hash, save });
 
         // An app made from a save began there, and its recording says so.
-        yield* withApp(Effect.orDie(App.make(coinGame(), { save })), (app) =>
-          Effect.gen(function* () {
-            yield* drops(app, 2);
-            const recording = yield* Replay.record(app);
-            expect(recording.save).toEqual(save);
-            expect(recording).toMatchObject({ start: 10, end: 12 });
-          })
-        );
+        {
+          const app = yield* Effect.orDie(App.make(coinGame(), { save }));
+          yield* drops(app, 2);
+          const recording = yield* Replay.record(app);
+          expect(recording.save).toEqual(save);
+          expect(recording).toMatchObject({ start: 10, end: 12 });
+        }
       })
   );
 
@@ -1948,19 +1882,14 @@ describe("how a recorded game began", () => {
     "is written in bytes and read back, from a seed and since a save, which it holds as the bytes of the save",
     () =>
       Effect.gen(function* () {
-        const { save, tail, whole } = yield* withApp(game({ seed: 3 }), (app) =>
-          Effect.gen(function* () {
-            yield* drops(app, 4);
-            const saved = yield* Effect.exit(Save.make(app));
-            assert(Exit.isSuccess(saved));
-            yield* drops(app, 2);
-            return {
-              save: saved.value,
-              tail: yield* Replay.record(app, saved.value),
-              whole: yield* Replay.record(app),
-            };
-          })
-        );
+        const app = yield* game({ seed: 3 });
+        yield* drops(app, 4);
+        const saved = yield* Effect.exit(Save.make(app));
+        assert(Exit.isSuccess(saved));
+        yield* drops(app, 2);
+        const save = saved.value;
+        const tail = yield* Replay.record(app, saved.value);
+        const whole = yield* Replay.record(app);
         const fromSeed = yield* Replay.encode(whole);
         const fromSave = yield* Replay.encode(tail);
         for (const bytes of [fromSeed, fromSave]) {
@@ -1978,60 +1907,54 @@ describe("how a recorded game began", () => {
   it.effect(
     "can't be written or played with a payload that has no JSON form",
     () =>
-      withApp(game({ seed: 3 }), (app) =>
-        Effect.gen(function* () {
-          // The app refuses such a payload where it is enqueued, so only a log
-          // written by hand holds one.
-          const invalid = Action.InvalidPayload.make({
-            action: "rp/Nothing",
-            message: "Expected JSON value",
-          });
-          expect(
-            yield* Effect.exit(app.enqueueByName("rp/Nothing", { n: 1n }))
-          ).toEqual(Exit.fail(invalid));
-          yield* app.tick(1 / 60);
-          const recording = yield* Replay.record(app);
-          const handMade: Replay.Recording = {
-            ...recording,
-            log: [
-              { tick: 0, name: "rp/Nothing", payload: { n: 1n }, queued: true },
-              ...recording.log,
-            ],
-          };
-          const written = yield* Effect.exit(Replay.encode(handMade));
-          assert(Exit.isFailure(written));
-          expect(Cause.squash(written.cause)).toMatchObject({
-            _tag: "ReplayInvalid",
-            problem: "no JSON form",
-          });
-          expect(Cause.squash(written.cause)).toBeInstanceOf(Replay.Invalid);
-          // The payload of the entry put in by hand, and no other part.
-          expect(Cause.squash(written.cause)).toMatchObject({
-            message: expect.stringContaining('at ["log"][0]["payload"]'),
-          });
-          // Played, it stops at that entry, which the app refuses again.
-          const stopped = yield* stoppedBy(Replay.verify(handMade, coinGame()));
-          expect(stopped.index).toBe(0);
-          expect(stopped.reason).toEqual(invalid);
-        })
-      )
+      Effect.gen(function* () {
+        const app = yield* game({ seed: 3 });
+        // The app refuses such a payload where it is enqueued, so only a log
+        // written by hand holds one.
+        const invalid = Action.InvalidPayload.make({
+          action: "rp/Nothing",
+          message: "Expected JSON value",
+        });
+        expect(
+          yield* Effect.exit(app.enqueueByName("rp/Nothing", { n: 1n }))
+        ).toEqual(Exit.fail(invalid));
+        yield* app.tick(1 / 60);
+        const recording = yield* Replay.record(app);
+        const handMade: Replay.Recording = {
+          ...recording,
+          log: [
+            { tick: 0, name: "rp/Nothing", payload: { n: 1n }, queued: true },
+            ...recording.log,
+          ],
+        };
+        const written = yield* Effect.exit(Replay.encode(handMade));
+        assert(Exit.isFailure(written));
+        expect(Cause.squash(written.cause)).toMatchObject({
+          _tag: "ReplayInvalid",
+          problem: "no JSON form",
+        });
+        expect(Cause.squash(written.cause)).toBeInstanceOf(Replay.Invalid);
+        // The payload of the entry put in by hand, and no other part.
+        expect(Cause.squash(written.cause)).toMatchObject({
+          message: expect.stringContaining('at ["log"][0]["payload"]'),
+        });
+        // Played, it stops at that entry, which the app refuses again.
+        const stopped = yield* stoppedBy(Replay.verify(handMade, coinGame()));
+        expect(stopped.index).toBe(0);
+        expect(stopped.reason).toEqual(invalid);
+      })
   );
 
   it.effect("is checked when a recording is read from bytes", () =>
     Effect.gen(function* () {
-      const { save, tail, whole } = yield* withApp(game({ seed: 3 }), (app) =>
-        Effect.gen(function* () {
-          yield* drops(app, 4);
-          const saved = yield* Effect.exit(Save.make(app));
-          assert(Exit.isSuccess(saved));
-          yield* drops(app, 2);
-          return {
-            save: saved.value,
-            tail: yield* Replay.record(app, saved.value),
-            whole: yield* Replay.record(app),
-          };
-        })
-      );
+      const app = yield* game({ seed: 3 });
+      yield* drops(app, 4);
+      const saved = yield* Effect.exit(Save.make(app));
+      assert(Exit.isSuccess(saved));
+      yield* drops(app, 2);
+      const save = saved.value;
+      const tail = yield* Replay.record(app, saved.value);
+      const whole = yield* Replay.record(app);
       const fromSeed = yield* fieldsOf(whole);
       const fromSave = yield* fieldsOf(tail);
 
