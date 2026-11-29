@@ -1,12 +1,12 @@
 import { Effect, Layer } from "effect";
 
-import * as Assets from "../../Assets.ts";
-import * as Driver from "../../Driver.ts";
-import * as Input from "../../Input.ts";
-import { fetching, fetchingFrom } from "../../internal/fetching.ts";
-import type { Options } from "../Browser.ts";
-import { layerSound } from "./audio.ts";
+import * as Assets from "../Assets.ts";
+import * as Driver from "../Driver.ts";
+import * as Input from "../Input.ts";
+import { fetching, fetchingFrom } from "../internal/fetching.ts";
+import type { Options } from "./Browser.ts";
 import { listen } from "./devices.ts";
+import { layerSound } from "./webAudio.ts";
 
 /**
  * The page's display, `Browser.display`.
