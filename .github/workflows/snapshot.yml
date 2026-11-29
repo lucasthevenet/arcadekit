@@ -1,0 +1,50 @@
+name: Snapshot
+
+# Publishes arcadekit and @arcadekit/three to pkg.pr.new for every pull request and every push
+# to main, so a commit can be installed before it is released to npm. `--pnpm` packs with pnpm,
+# which turns @arcadekit/three's `workspace:^` on arcadekit into the snapshot of the same commit.
+# Needs the pkg.pr.new GitHub App installed on lucasthevenet/arcadekit: https://github.com/apps/pkg-pr-new
+# Pull requests from forks get no snapshot, so nothing outside the repository is published under its name.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  approval-gate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    environment: fork
+    steps:
+      - run: echo "Fork pull request approved by a maintainer."
+
+  snapshot:
+    needs: approval-gate
+    if: ${{ !cancelled() && github.repository == 'lucasthevenet/arcadekit' && (needs.approval-gate.result == 'success' || needs.approval-gate.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:packages
+      - run: pnpm lint:packages
+      - run: pnpm exec pkg-pr-new publish --pnpm --comment=off ./packages/*
+      
