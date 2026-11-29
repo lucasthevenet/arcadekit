@@ -330,22 +330,6 @@ export const Output: Context.Reference<OutputShape> =
   });
 
 /**
- * Opens `Sound.Output` in the current scope, and returns its speaker. The
- * speaker is let go when that scope closes. `Sound.plugin` opens the output
- * in the app's own scope instead.
- *
- * **When to use**
- *
- * Use when a program plays to the speaker itself, outside an app.
- *
- * @category Running
- */
-export const open: Effect.Effect<Speaker, never, Scope.Scope> = Effect.flatMap(
-  Output,
-  (output) => output.open
-);
-
-/**
  * Returns a layer that provides a speaker made by hand, open already, such as
  * `Sound.makeRecorder()`. A speaker is given a sound's clip, and has every
  * sheet, so the layer provides the `Sound.Plays` of each.
@@ -660,7 +644,7 @@ const frames = new WeakMap<
 const playerLayer = Layer.effect(
   Player,
   Effect.gen(function* () {
-    const speaker = yield* open;
+    const speaker = yield* (yield* Output).open;
     // Each bus's volume, 1 until a system sets it.
     const buses = new Map<Bus, number>();
     const busVolume = (bus: Bus): number => buses.get(bus) ?? 1;

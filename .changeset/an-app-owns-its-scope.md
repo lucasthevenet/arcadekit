@@ -12,4 +12,4 @@ What breaks:
 - A session's app, `App.Steered`, has no `close`: `session.close` and `test.close` of `Session.syncTest` close it.
 - The app a `Journal.ReplayDiverged` holds has been closed by the replay: read it, and do not close it.
 - A frame or input system that requires a `Scope` is given the app's, and `App.make` no longer requires one for it.
-- `Browser.layerSound`'s speaker, and so `Sound.open` under `Browser.layer`, throws when played after it was let go, where it played nothing. The messages of the devices and of `Transport.layerBroadcastChannel` and `Transport.layerWebSocket` used after they were let go say so in other words.
+- `Browser.layerSound`'s speaker, and so the sound of `Browser.layer`, throws when played after it was let go, where it played nothing. The messages of the devices and of `Transport.layerBroadcastChannel` and `Transport.layerWebSocket` used after they were let go say so in other words.
