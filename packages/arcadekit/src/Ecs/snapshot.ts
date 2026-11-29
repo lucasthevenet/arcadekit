@@ -1,4 +1,4 @@
-import type { Column } from "./column.ts";
+import type { Column } from "./Column.ts";
 /**
  * The encoding of a world's snapshot: how a number, a text, a value of plain
  * data and a column become bytes, and come back. `format.ts` says what a

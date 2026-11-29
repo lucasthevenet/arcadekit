@@ -3,10 +3,10 @@
  *
  * No Effect dependency.
  */
-import type { Column } from "./column.ts";
-import type { Frozen, JsonValue } from "./frozen.ts";
+import type { Column } from "./Column.ts";
+import type { Frozen, JsonValue } from "./Frozen.ts";
 import type { RelationSchema, RowOf, TargetField } from "./relation.ts";
-import type { Spawned } from "./spawned.ts";
+import type { Spawned } from "./Spawned.ts";
 
 // ---------------------------------------------------------------------------
 // Entities

@@ -7,7 +7,7 @@
 import { entityIndex, placedOf } from "./component.ts";
 import type { Entity } from "./component.ts";
 import { NOT_PLACED } from "./records.ts";
-import type { World } from "./world.ts";
+import type { World } from "./World.ts";
 
 declare const SpawnedBrand: unique symbol;
 

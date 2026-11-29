@@ -10,7 +10,7 @@
  *
  * No Effect dependency.
  */
-import type { Column } from "./column.ts";
+import type { Column } from "./Column.ts";
 import type { FieldKind, RefCodec } from "./component.ts";
 
 /** Folds one 32-bit word into a hash state. */

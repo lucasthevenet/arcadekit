@@ -52,7 +52,7 @@ import type { Scope } from "effect";
 import * as Action from "./Action.ts";
 import { build } from "./App/build.ts";
 import type { Entity } from "./Ecs/component.ts";
-import type { Placed } from "./Ecs/spawned.ts";
+import type { Placed } from "./Ecs/Spawned.ts";
 import type * as Migrate from "./Migrate.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Save from "./Save.ts";

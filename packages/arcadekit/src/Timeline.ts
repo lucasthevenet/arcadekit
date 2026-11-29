@@ -30,7 +30,7 @@ import type * as App from "./App.ts";
 import { moved, partsOf } from "./App/Parts.ts";
 import { GameTime, READER } from "./App/stage.ts";
 import type { SavedChanges } from "./Ecs/changes.ts";
-import type { World, Moment as WorldMoment } from "./Ecs/world.ts";
+import type { World, Moment as WorldMoment } from "./Ecs/World.ts";
 import * as Event from "./Event.ts";
 import type { Told } from "./EventOutbox.ts";
 import * as Plugin from "./Plugin.ts";

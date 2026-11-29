@@ -13,7 +13,7 @@
  *
  * No Effect dependency.
  */
-import type { Column } from "./column.ts";
+import type { Column } from "./Column.ts";
 import type { FieldKind, RefCodec } from "./component.ts";
 import {
   END,
@@ -27,7 +27,7 @@ import {
   readColumn,
   writeColumn,
 } from "./snapshot.ts";
-import { describeValue } from "./store.ts";
+import { describeValue } from "./Store.ts";
 
 /** One column for each field of a component, by the field's name. */
 type Columns = Record<string, Column>;

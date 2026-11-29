@@ -45,9 +45,9 @@ export type {
   ValueOf,
 } from "./component.ts";
 export { Rng } from "./random.ts";
-export type { Frozen, JsonValue } from "./frozen.ts";
-export { placed } from "./spawned.ts";
-export type { Placed, Spawned, WithSpawned } from "./spawned.ts";
+export type { Frozen, JsonValue } from "./Frozen.ts";
+export { placed } from "./Spawned.ts";
+export type { Placed, Spawned, WithSpawned } from "./Spawned.ts";
 export { readSnapshot, writeSnapshot } from "./contents.ts";
 export type {
   SnapshotComponent,
@@ -64,4 +64,4 @@ export type { ChangeKind, SavedChanges } from "./changes.ts";
 export { CommandBuffer } from "./commands.ts";
 export { PointingView, QueryView } from "./query.ts";
 export type { EntityColumn, QuerySpec, SparseColumns, Terms } from "./query.ts";
-export { World } from "./world.ts";
+export { World } from "./World.ts";
