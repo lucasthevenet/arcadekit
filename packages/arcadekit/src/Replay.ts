@@ -186,20 +186,25 @@ export class Invalid extends Data.TaggedError("ReplayInvalid")<{
 export const encode = (
   recording: Recording
 ): Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> =>
+  // The schema reads the recording where it is called, so it is called when
+  // the Effect runs. Whatever stops it, a throw of a payload's own among them,
+  // is a recording that can't be written.
   Effect.suspend(() => {
     const { save, ...rest } = recording;
-    const bytes = Schema.encodeExit(codec)(
+    return Schema.encodeEffect(codec)(
       save === undefined ? rest : { ...rest, save: Save.encode(save) }
     );
-    return Exit.isFailure(bytes)
-      ? Exit.fail(
-          new Invalid({
-            problem: "no JSON form",
-            message: `Replay.encode can't write this recording: a payload in its log has no JSON form. ${said(Cause.squash(bytes.cause))}`,
-          })
-        )
-      : Exit.succeed(bytes.value.slice());
-  });
+  }).pipe(
+    Effect.map((bytes) => bytes.slice()),
+    Effect.catchCause((cause) =>
+      Effect.fail(
+        new Invalid({
+          problem: "no JSON form",
+          message: `Replay.encode can't write this recording: a payload in its log has no JSON form. ${said(Cause.squash(cause))}`,
+        })
+      )
+    )
+  );
 
 /**
  * Decodes a recording from bytes. It checks the recording's own structure:
@@ -209,38 +214,42 @@ export const encode = (
  * against its action's schema, and each hash check and its `endHash` against
  * the world.
  *
+ *   const recording = yield* Replay.decode(bytes)
+ *
  * Fails with `Replay.Invalid`: `"not a recording"` for bytes that aren't
  * one, and `"older format"` for a recording that an earlier version of
  * arcadekit wrote as text.
  *
  * @category Codecs
  */
-export const decode = (bytes: Uint8Array): Exit.Exit<Recording, Invalid> => {
-  const read = Schema.decodeUnknownExit(codec)(bytes);
-  if (Exit.isFailure(read)) {
-    return Exit.fail(
-      bytes[0] === OPEN_BRACE
-        ? new Invalid({
-            problem: "older format",
-            message:
-              "It was written as text by an earlier arcadekit, and this version reads a recording in bytes.",
-          })
-        : new Invalid({
-            problem: "not a recording",
-            message: said(Cause.squash(read.cause)),
-          })
-    );
-  }
-  const { save, seed, ...played } = read.value;
-  if (save === undefined) {
-    return Exit.succeed(recorded({ ...played, seed: seed ?? 0 }));
-  }
-  // The schema read the save once already, to check it.
-  return Exit.match(Save.decode(save), {
-    onSuccess: (loaded) => Exit.succeed(recorded({ ...played, save: loaded })),
-    onFailure: (cause) => Exit.die(Cause.squash(cause)),
-  });
-};
+export const decode = (bytes: Uint8Array): Effect.Effect<Recording, Invalid> =>
+  // The schema reads the bytes where it is called, so it is called when the
+  // Effect runs. Whatever stops it, a throw among them, is bytes that are no
+  // recording.
+  Effect.suspend(() => Schema.decodeUnknownEffect(codec)(bytes)).pipe(
+    Effect.catchCause((cause) =>
+      Effect.fail(
+        bytes[0] === OPEN_BRACE
+          ? new Invalid({
+              problem: "older format",
+              message:
+                "It was written as text by an earlier arcadekit, and this version reads a recording in bytes.",
+            })
+          : new Invalid({
+              problem: "not a recording",
+              message: said(Cause.squash(cause)),
+            })
+      )
+    ),
+    Effect.flatMap(({ save, seed, ...played }) =>
+      save === undefined
+        ? Effect.succeed(recorded({ ...played, seed: seed ?? 0 }))
+        : // The schema read the save once already, to check it.
+          Effect.map(Effect.orDie(Save.decode(save)), (loaded) =>
+            recorded({ ...played, save: loaded })
+          )
+    )
+  );
 
 /**
  * A world's hash differs from the one recorded at the same point in the game.

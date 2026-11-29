@@ -641,11 +641,8 @@ describe("saving and replaying", () => {
   const withLog = (
     bytes: Uint8Array<ArrayBuffer>,
     log: readonly Action.LogEntry[]
-  ): Replay.Recording => {
-    const read = Replay.decode(written({ ...fieldsIn(bytes), log }));
-    assert(Exit.isSuccess(read));
-    return read.value;
-  };
+  ): Effect.Effect<Replay.Recording, Replay.Invalid> =>
+    Replay.decode(written({ ...fieldsIn(bytes), log }));
   /** The action at `index` of `log`, with its payload, to edit. */
   const actionAt = (log: readonly Action.LogEntry[], index: number) => {
     const entry = log[index];
@@ -665,20 +662,16 @@ describe("saving and replaying", () => {
         expect(saved.hp).toBe(35);
         expect(saved.bytes).toBeInstanceOf(Uint8Array);
 
-        const loaded = Replay.decode(saved.bytes);
-        expect(Exit.isSuccess(loaded)).toBe(true);
-        if (!Exit.isSuccess(loaded)) {
-          return;
-        }
+        const loaded = yield* Replay.decode(saved.bytes);
         expect(
-          moves(loaded.value.log).map((entry) => `${entry.tick}:${entry.name}`)
+          moves(loaded.log).map((entry) => `${entry.tick}:${entry.name}`)
         ).toEqual(["0:Damage", "1:Damage", "3:Damage", "3:Rename"]);
-        expect(loaded.value).toMatchObject({
+        expect(loaded).toMatchObject({
           start: 0,
           end: 4,
           deltas: [{ tick: 0, delta: 1 }],
         });
-        expect(yield* replayInto(loaded.value)).toBe(saved.hp);
+        expect(yield* replayInto(loaded)).toBe(saved.hp);
       })
   );
 
@@ -756,17 +749,29 @@ describe("saving and replaying", () => {
           }),
         ],
       ] as const) {
-        expect(Exit.isFailure(Replay.decode(bytes)), what).toBe(true);
+        expect(yield* Effect.flip(Replay.decode(bytes)), what).toMatchObject({
+          _tag: "ReplayInvalid",
+          problem: "not a recording",
+        });
       }
-      expect(Exit.isSuccess(Replay.decode(anyStart(valid)))).toBe(true);
-      expect(Exit.isSuccess(Replay.decode(written(valid)))).toBe(true);
+      expect(yield* Replay.decode(anyStart(valid))).toMatchObject({
+        start: 1,
+        end: 3,
+      });
+      expect(yield* Replay.decode(written(valid))).toMatchObject({
+        start: 1,
+        end: 3,
+      });
       expect(fieldsIn(yield* since(4))).toMatchObject({
         start: 4,
         end: 4,
         deltas: [],
         log: [],
       });
-      expect(Exit.isSuccess(Replay.decode(yield* since(4)))).toBe(true);
+      expect(yield* Replay.decode(yield* since(4))).toMatchObject({
+        start: 4,
+        end: 4,
+      });
     })
   );
 
@@ -799,9 +804,8 @@ describe("saving and replaying", () => {
 
         const recordingBytes =
           "73208895aad41f34022a09a8faeec319087b226478223a317da18ac6d52d00b0deb7ce4606672f4d6f7665a887b0f34a03616461070b02feffffff1fe1cab791280ef9cde0ca3200d1dacea33504b0d1d6d56218011600a4e1d8da050200a1f885d80610111111111111913ff1c7a6a76a80890f";
-        const recording = Replay.decode(bytesOf(recordingBytes));
-        assert(Exit.isSuccess(recording));
-        expect(recording.value).toEqual({
+        const recording = yield* Replay.decode(bytesOf(recordingBytes));
+        expect(recording).toEqual({
           seed: 7,
           start: 0,
           end: 2,
@@ -812,7 +816,7 @@ describe("saving and replaying", () => {
             { tick: 1, hash: 4_294_967_295 },
           ],
         });
-        expect(hex(yield* Replay.encode(recording.value))).toBe(recordingBytes);
+        expect(hex(yield* Replay.encode(recording))).toBe(recordingBytes);
       })
   );
 
@@ -847,7 +851,7 @@ describe("saving and replaying", () => {
         payload: { ...hit.payload, amount: 9999 },
       });
       const caught = yield* Effect.flip(
-        replayInto(withLog(saved.bytes, edited))
+        replayInto(yield* withLog(saved.bytes, edited))
       );
       assert(caught instanceof Replay.Diverged, "the replay diverged");
       expect(caught.index).toBe(2);
@@ -861,9 +865,9 @@ describe("saving and replaying", () => {
 
       // An action this build of the game does not have.
       const renamed = log.with(1, { ...actionAt(log, 1), name: "Smite" });
-      expect(yield* thrown(replayInto(withLog(saved.bytes, renamed)))).toThrow(
-        /Log entry 1 \("Smite" at tick 0\)/
-      );
+      expect(
+        yield* thrown(replayInto(yield* withLog(saved.bytes, renamed)))
+      ).toThrow(/Log entry 1 \("Smite" at tick 0\)/);
 
       // Valid entries the rules refuse: the target is not in this game.
       const struck = actionAt(log, 3);
@@ -872,16 +876,76 @@ describe("saving and replaying", () => {
         payload: { ...struck.payload, target: 4000 },
       });
       expect(
-        yield* thrown(replayInto(withLog(saved.bytes, retargeted)))
+        yield* thrown(replayInto(yield* withLog(saved.bytes, retargeted)))
       ).toThrow(/Log entry 3/);
 
       // An entry past the recording's end is refused before any replay.
       const late = log.with(4, { ...actionAt(log, 4), tick: 99 });
       expect(
-        Exit.isFailure(
+        yield* Effect.flip(
           Replay.decode(written({ ...fieldsIn(saved.bytes), log: late }))
         )
-      ).toBe(true);
+      ).toMatchObject({ _tag: "ReplayInvalid", problem: "not a recording" });
     })
+  );
+});
+
+describe("Message.encode and Message.encodeAside", () => {
+  /** A payload that throws when a schema reads it, as a getter of a game's own can. */
+  const throwing = (): unknown =>
+    Object.defineProperty({}, "x", {
+      enumerable: true,
+      get() {
+        throw new Error("bang");
+      },
+    });
+
+  it.effect(
+    "write what they are given as it is when the Effect runs, not where they are called",
+    () =>
+      Effect.gen(function* () {
+        const message = { from: "ada", tick: 12, actions: [] };
+        const writing = Message.encode(message);
+        message.tick = 13;
+        expect(unwrap(Message.decode(yield* writing)).tick).toBe(13);
+
+        const aside = { from: "ada", topic: "sc/Topic", body: "before" };
+        const saying = Message.encodeAside(aside);
+        aside.body = "after";
+        expect(unwrap(Message.decodeAside(yield* saying)).body).toBe("after");
+      })
+  );
+
+  it.effect(
+    "refuse a payload or a body that throws when it is read, as one with no JSON form",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          yield* Effect.flip(
+            Message.encode({
+              from: "ada",
+              tick: 12,
+              actions: [{ name: "sc/Move", payload: throwing() }],
+            })
+          )
+        ).toMatchObject({
+          _tag: "MessageInvalid",
+          problem: "not a message",
+          message: "bang",
+        });
+        expect(
+          yield* Effect.flip(
+            Message.encodeAside({
+              from: "ada",
+              topic: "sc/Topic",
+              body: throwing(),
+            })
+          )
+        ).toMatchObject({
+          _tag: "MessageInvalid",
+          problem: "not an aside",
+          message: "bang",
+        });
+      })
   );
 });

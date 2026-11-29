@@ -194,12 +194,13 @@ const invalid = (
 export const encode = (
   message: Message
 ): Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> =>
-  Effect.suspend(() => {
-    const bytes = Schema.encodeExit(codec)(message);
-    return Exit.isFailure(bytes)
-      ? Exit.fail(invalid("not a message", bytes.cause))
-      : Exit.succeed(bytes.value.slice());
-  });
+  // The schema reads the message where it is called, so it is called when the
+  // Effect runs. Whatever stops it, a throw of a payload's own among them, is
+  // a message that can't be written.
+  Effect.suspend(() => Schema.encodeEffect(codec)(message)).pipe(
+    Effect.map((bytes) => bytes.slice()),
+    Effect.catchCause((cause) => Effect.fail(invalid("not a message", cause)))
+  );
 
 /**
  * Decodes a message from bytes, and fails with `Message.Invalid`,
@@ -225,12 +226,10 @@ export const decode = (bytes: Uint8Array): Exit.Exit<Message, Invalid> =>
 export const encodeAside = (
   aside: Aside
 ): Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> =>
-  Effect.suspend(() => {
-    const bytes = Schema.encodeExit(asideCodec)(aside);
-    return Exit.isFailure(bytes)
-      ? Exit.fail(invalid("not an aside", bytes.cause))
-      : Exit.succeed(bytes.value.slice());
-  });
+  Effect.suspend(() => Schema.encodeEffect(asideCodec)(aside)).pipe(
+    Effect.map((bytes) => bytes.slice()),
+    Effect.catchCause((cause) => Effect.fail(invalid("not an aside", cause)))
+  );
 
 /**
  * Decodes an aside from bytes, and fails with `Message.Invalid`,

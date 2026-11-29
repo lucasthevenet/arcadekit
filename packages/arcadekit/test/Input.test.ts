@@ -1341,9 +1341,7 @@ describe("the picture of the devices in the world", () => {
         expect(ticks).toBe(7);
 
         // The replay is given no source, and its input stage is never run.
-        const decoded = Replay.decode(text);
-        assert(Exit.isSuccess(decoded));
-        const recording = decoded.value;
+        const recording = yield* Replay.decode(text);
         const entries = recording.log;
         const again = yield* Replay.verify(
           recording,
