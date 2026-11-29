@@ -1,8 +1,10 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import * as Arcadekit from "arcadekit";
 import { World } from "arcadekit/ecs";
 import { Context, Effect } from "effect";
+import type { EventDispatcher } from "three";
 
+import type { ReturningExit, Unlisted } from "../../arcadekit/test/exits.ts";
 import * as Main from "../src/index.ts";
 import * as Three from "../src/Three.ts";
 
@@ -316,4 +318,14 @@ describe("a service", () => {
       }
     })
   );
+});
+
+describe("a function the package gives, and a method of what it gives", () => {
+  it("returns an Effect where it can fail, and an Exit only where it is listed here", () => {
+    // What extends EventDispatcher, as Three.js's objects do, has Three.js's
+    // methods.
+    expectTypeOf<
+      Unlisted<ReturningExit<typeof Main, EventDispatcher>, never>
+    >().toEqualTypeOf<"as listed">();
+  });
 });
