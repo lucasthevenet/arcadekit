@@ -239,7 +239,7 @@ describe("the package's entries", () => {
     ).toBe(true);
     // Only its own files are its own: the rest is the game's, shared.
     expect(browserFiles).toContain("../src/browser/Browser.ts");
-    expect(browserFiles).toContain("../src/browser/internal/audio.ts");
+    expect(browserFiles).toContain("../src/browser/webAudio.ts");
     const main = reach(sourceOf(".")).files;
     expect(files.filter((file) => !main.includes(file)).toSorted()).toEqual(
       browserFiles

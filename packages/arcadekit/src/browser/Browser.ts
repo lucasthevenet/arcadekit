@@ -30,9 +30,9 @@ import type * as Save from "../Save.ts";
 import type * as Setting from "../Setting.ts";
 import type * as Sound from "../Sound.ts";
 import type { ContextLike, MediaLike } from "./Audio.ts";
-import * as decode from "./internal/decode.ts";
-import * as page from "./internal/page.ts";
-import * as storage from "./internal/storage.ts";
+import * as decode from "./decode.ts";
+import * as page from "./page.ts";
+import * as storage from "./storage.ts";
 
 /**
  * A page's display, on which a frame is due once per repaint, with

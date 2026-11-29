@@ -5,9 +5,9 @@
 import { Effect, Result } from "effect";
 import { Base64 } from "effect/encoding";
 
-import { said } from "../../internal/intake.ts";
-import * as Save from "../../Save.ts";
-import * as Setting from "../../Setting.ts";
+import { said } from "../internal/intake.ts";
+import * as Save from "../Save.ts";
+import * as Setting from "../Setting.ts";
 
 /**
  * A game's saves in the page's local storage, `Browser.saves`: each slot's
