@@ -1583,7 +1583,7 @@ const names: Rule = {
  * Whether a specifier, imported by the file `from` of the workspace at `cwd`, names a module of
  * the packages, or an entry that gives them: `../Event.ts`, `arcadekit/Query` and `arcadekit`.
  * A relative one names a module when it leads to an entry whose file is PascalCase, so not to a
- * file that is no entry, such as `./internal/system.ts`. Nor does the storage core,
+ * file that is no entry, such as `./SystemBuild.ts`. Nor does the storage core,
  * `arcadekit/Ecs`.
  */
 const ofAModule = (specifier: string, from: string, cwd: string): boolean => {
