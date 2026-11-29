@@ -473,9 +473,15 @@ const byTheApp: readonly unknown[] = [
   System.Locals,
 ];
 
-/** Every module an entry gives by its own name, as `arcadekit/Input`, and what it exports. */
+/**
+ * Every module an entry gives by its own name, as `arcadekit/Input`, and what it exports. A
+ * folder's entry, such as `arcadekit/Net`, gives modules, and is none.
+ */
 const named = subpaths
-  .filter((subpath) => /\/[A-Z]\w*$/u.test(subpath))
+  .filter(
+    (subpath) =>
+      /\/[A-Z]\w*$/u.test(subpath) && !sourceOf(subpath).endsWith("/index.ts")
+  )
   .map((subpath) => ({
     entry: `arcadekit${subpath.slice(1)}`,
     exports: Object.entries(
