@@ -285,9 +285,8 @@ describe("plugins", () => {
     const launch = Effect.gen(function* () {
       (yield* Commands.spawns(Health)).spawn(Health.of({ hp: 1 }));
     });
-    const Shipyard = Plugin.define("pl/Shipyard");
+    const Shipyard = Plugin.define("pl/Shipyard", { plugins: [Physics] });
     const defined = Shipyard.make({
-      plugins: [Physics],
       systems: [BumpDamage],
       handlers: [heal],
       layer: harbour,
@@ -305,6 +304,8 @@ describe("plugins", () => {
     expectTypeOf<Plugin.LayerNeedsOf<typeof defined>>().toEqualTypeOf<Tide>();
     expect(defined).toEqual(made);
     expect(Shipyard.name).toBe("pl/Shipyard");
+    expectTypeOf(Shipyard.plugins).toEqualTypeOf<readonly [typeof Physics]>();
+    expect(Shipyard.plugins).toEqual([Physics]);
   });
 
   it("are refused by a definition's make where Plugin.make refuses them", () => {
@@ -334,16 +335,16 @@ describe("plugins", () => {
       // @ts-expect-error the same of Plugin.make
       { systems: [Inspect, Build] }
     );
-    Dock.make(
-      // @ts-expect-error a system named as one of a dependency's
-      { plugins: [Physics], systems: [Movement] }
+    const Pier = Plugin.define("pl/Pier", { plugins: [Physics] });
+    expect(Pier.make({ systems: [Build] }).plugins).toEqual([Physics]);
+    Pier.make(
+      // @ts-expect-error a system named as one of a dependency's, which the definition lists
+      { systems: [Movement] }
     );
-    const lost = JSON.parse("{}");
-    void (() =>
-      Dock.make({
-        // @ts-expect-error a plugin typed any
-        plugins: [lost],
-      }));
+    Dock.make({
+      // @ts-expect-error a definition's make takes no plugins: the definition has them
+      plugins: [Physics],
+    });
     Dock.make({
       // @ts-expect-error a layer spawns nothing; a setup does
       layer: Layer.effectDiscard(
@@ -360,13 +361,19 @@ describe("plugins", () => {
     });
   });
 
-  it("are defined by a name the compiler reads, and by no name typed string", () => {
+  it("are defined by a name the compiler reads, and by no name typed string or dependency typed any", () => {
     const named: string = "pl/Anything";
     // @ts-expect-error a plugin named by a string would mark no component
     Plugin.define(named);
     expectTypeOf<
       Parameters<typeof Plugin.define<string>>[0]
     >().toEqualTypeOf<'A plugin\'s name is a literal, "physics/Physics"'>();
+    const lost = JSON.parse("{}");
+    void (() =>
+      Plugin.define("pl/Lost", {
+        // @ts-expect-error a plugin typed any, as Plugin.Typed says
+        plugins: [lost],
+      }));
   });
 
   it.effect(

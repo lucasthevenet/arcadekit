@@ -430,21 +430,28 @@ export type Clashes<
   | System.Duplicated<NamedOf<readonly [...GatheredHands<P>, ...H]>, "handler">;
 
 /**
- * What `Plugin.make` takes after the plugin's name, and what a definition's
- * `make` takes: the plugins it depends on, its systems and action handlers,
- * its layer and its setup.
+ * What `Plugin.define` takes after the plugin's name: the plugins it
+ * depends on.
  *
  * @category Options
  */
-export type Options<
+export type DefineOptions<P extends readonly Any[]> = {
+  /** The plugins this one depends on, installed first. */
+  readonly plugins?: readonly [...P] & Typed<P>;
+};
+
+/**
+ * What a definition's `make` takes: the plugin's systems and action
+ * handlers, its layer and its setup.
+ *
+ * @category Options
+ */
+export type MakeOptions<
   S extends readonly AnySystem[],
   H extends readonly AnyHandler[],
   L extends Layer.Layer<never, unknown, unknown>,
   SU extends Effect.Effect<void, unknown, unknown>,
-  P extends readonly Any[],
 > = {
-  /** The plugins this one depends on, installed first. */
-  readonly plugins?: readonly [...P] & Typed<P>;
   readonly systems?: readonly [...S];
   readonly handlers?: readonly [...H];
   /**
@@ -467,7 +474,21 @@ export type Options<
    * devices don't compile here.
    */
   readonly setup?: System.TickEffect<SU>;
-} & Checked<P, S, H>;
+};
+
+/**
+ * What `Plugin.make` takes after the plugin's name: what `Plugin.define`
+ * takes and what a definition's `make` takes, in one object.
+ *
+ * @category Options
+ */
+export type Options<
+  S extends readonly AnySystem[],
+  H extends readonly AnyHandler[],
+  L extends Layer.Layer<never, unknown, unknown>,
+  SU extends Effect.Effect<void, unknown, unknown>,
+  P extends readonly Any[],
+> = DefineOptions<P> & MakeOptions<S, H, L, SU> & Checked<P, S, H>;
 
 /**
  * The plugin that `Plugin.make` makes of a name and its options, and that a
@@ -544,15 +565,20 @@ export const make = <
 });
 
 /**
- * A plugin named before it is made, as `Plugin.define` returns it. Its
- * `component` defines the components that only the plugin acts on, and its
- * `make` makes the plugin.
+ * A plugin's contract, as `Plugin.define` returns it: its name and the
+ * plugins it depends on. The components only the plugin acts on are
+ * defined from it, and `make` finishes the plugin.
  *
  * @category Models
  */
-export interface Definition<out Id extends string> {
+export interface Definition<
+  out Id extends string,
+  P extends readonly Any[] = readonly [],
+> {
   /** The plugin's name, as `Plugin.define` was given it. */
   readonly name: Id;
+  /** The plugins this one depends on, as `Plugin.define` was given them. */
+  readonly plugins: readonly [...P];
   /**
    * Defines a component with data, as `Component.define` does, marked as one
    * that only this plugin acts on. Naming it in `Commands.spawns` requires
@@ -569,21 +595,24 @@ export interface Definition<out Id extends string> {
     schema: S,
     options?: ComponentOptions<S, St, Req>
   ) => ComponentDef<S, St, N, Closed<Req[number]>, Kept<Req[number]> | Id>;
-  /** Makes the plugin, as `Plugin.make` makes it of this name and `options`. */
+  /**
+   * Finishes the plugin, as `Plugin.make` makes it of the definition's name
+   * and `plugins` and of `options`. It takes no `plugins`: the definition
+   * has them.
+   */
   readonly make: <
     S extends readonly AnySystem[] = readonly [],
     H extends readonly AnyHandler[] = readonly [],
     L extends Layer.Layer<never, unknown, unknown> = Layer.Layer<never>,
     SU extends Effect.Effect<void, unknown, unknown> = Effect.Effect<void>,
-    P extends readonly Any[] = readonly [],
   >(
-    options: Options<S, H, L, SU, P>
+    options: MakeOptions<S, H, L, SU> & Checked<P, S, H>
   ) => Made<Id, S, H, L, SU, P>;
 }
 
 /**
- * Defines a plugin by its name, before it is made, so that the components
- * only it acts on can be defined from it.
+ * Defines a plugin by its contract, before it is made: its name and the
+ * plugins it depends on.
  *
  *   export const Physics = Plugin.define("physics/Physics")
  *   export const Velocity = Physics.component("physics/Velocity", { x: Field.f32 })
@@ -598,21 +627,26 @@ export interface Definition<out Id extends string> {
  *   nothing.
  * - `name` is a literal the compiler reads. A name typed `string` doesn't
  *   compile, since the components defined from it would require no plugin.
- * - `make` takes what `Plugin.make` takes after the name, and returns the
- *   same plugin. `component` is `Component.define`: the mark is in the
- *   component's type alone.
+ * - `Plugin.define(name, { plugins }).make(options)` is the plugin that
+ *   `Plugin.make(name, { plugins, ...options })` makes. `component` is
+ *   `Component.define`: the mark is in the component's type alone.
  * - Mark a tag, a relation, or a component defined elsewhere with
  *   `Plugin.KeptBy`.
  *
  * @category Constructors
  */
-export const define = <const Id extends string>(
+export const define = <
+  const Id extends string,
+  P extends readonly Any[] = readonly [],
+>(
   name: Id &
     (string extends Id
       ? 'A plugin\'s name is a literal, "physics/Physics"'
-      : unknown)
-): Definition<Id> => ({
+      : unknown),
+  options: DefineOptions<P> = {}
+): Definition<Id, P> => ({
   name,
+  plugins: options.plugins ?? ([] as unknown as readonly [...P]),
   component: Component.define,
-  make: (options) => make(name as Id, options),
+  make: (rest) => make(name as Id, { ...options, ...rest }),
 });
