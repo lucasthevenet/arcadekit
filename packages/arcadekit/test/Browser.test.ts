@@ -20,8 +20,8 @@ import {
 } from "effect";
 import type { Scope as ScopeType } from "effect";
 
-import * as Audio from "../src/browser/Audio.ts";
-import * as Browser from "../src/browser/Browser.ts";
+import * as Audio from "../src/Browser/Audio.ts";
+import * as Browser from "../src/Browser/Browser.ts";
 import {
   App,
   Assets,

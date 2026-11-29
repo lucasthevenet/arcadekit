@@ -92,7 +92,7 @@ Before each tick it isn't sure of, the session captures the game with [`Timeline
 
 ```ts
 import { App, Driver, Plugin } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Relay, Session, Transport } from "arcadekit/Net";
 import { Effect, Schedule } from "effect";
 

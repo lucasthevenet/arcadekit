@@ -9,7 +9,7 @@ A **cue** is a sound that plays because something happened. The simulation emits
 
 ```ts
 import { App, Driver, Event, Plugin, Sound } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Schema } from "effect";
 
 const Scored = Event.define("game/Scored");

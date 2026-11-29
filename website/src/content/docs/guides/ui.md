@@ -109,7 +109,7 @@ A bridge refuses two different views with the same name.
 
 ```ts title="main.ts"
 import { App, Driver, View } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
 import { Game } from "./game.ts";

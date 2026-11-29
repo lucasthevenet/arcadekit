@@ -2,7 +2,7 @@
  * The page's sound, played with Web Audio: the page's own sound files, the
  * clips in a level's bundle, and tracks streamed as they play.
  *
- *   import * as Audio from "arcadekit/browser/Audio"
+ *   import * as Audio from "arcadekit/Browser/Audio"
  *
  *   const Sounds = Sound.sheet("game/Sounds", {
  *     coin: "/coin.wav",

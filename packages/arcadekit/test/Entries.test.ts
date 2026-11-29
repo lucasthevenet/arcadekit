@@ -5,7 +5,7 @@ import type { Layer } from "effect";
 import { entriesOf } from "../../../tooling/lint/entries.ts";
 import * as Action from "../src/Action.ts";
 import * as Assets from "../src/Assets.ts";
-import * as BrowserEntry from "../src/browser/index.ts";
+import * as BrowserEntry from "../src/Browser/index.ts";
 import * as Driver from "../src/Driver.ts";
 import * as Ecs from "../src/ecs/index.ts";
 import * as Main from "../src/index.ts";
@@ -51,7 +51,7 @@ const sources = import.meta.glob("../src/**/*.ts", {
 });
 const modules = import.meta.glob("../src/*.ts", { eager: true });
 const netModules = import.meta.glob("../src/Net/*.ts", { eager: true });
-const browserModules = import.meta.glob("../src/browser/*.ts", {
+const browserModules = import.meta.glob("../src/Browser/*.ts", {
   eager: true,
 });
 interface Target {
@@ -170,9 +170,9 @@ describe("the package's entries", () => {
     // A few by name, so that this test does not only agree with itself.
     expect(subpaths).toContain("./App");
     expect(subpaths).toContain("./Input");
-    expect(subpaths).toContain("./browser");
-    expect(subpaths).toContain("./browser/Browser");
-    expect(subpaths).toContain("./browser/Audio");
+    expect(subpaths).toContain("./Browser");
+    expect(subpaths).toContain("./Browser/Browser");
+    expect(subpaths).toContain("./Browser/Audio");
     expect(subpaths).toContain("./Net");
     expect(subpaths).toContain("./Net/Session");
     expect(subpaths).toContain("./ecs");
@@ -187,7 +187,7 @@ describe("the package's entries", () => {
   // What a source may import or name, by the entry it is behind, is held by
   // the Oxlint rules of tooling/lint/plugin.ts, file by file: arcadekit/ecs
   // imports no package and nothing outside src/ecs, no entry but
-  // arcadekit/browser's imports anything but Effect, reaches their files or
+  // arcadekit/Browser's imports anything but Effect, reaches their files or
   // names what only a page has, and no source makes code from text.
 
   it("arcadekit/ecs is all of the storage core", () => {
@@ -198,13 +198,13 @@ describe("the package's entries", () => {
     );
   });
 
-  // What only a page can use: arcadekit/browser's folder, internal/ with
+  // What only a page can use: arcadekit/Browser's folder, internal/ with
   // it, and no other entry's.
   const browserFiles = Object.keys(sources)
-    .filter((file) => file.startsWith("../src/browser/"))
+    .filter((file) => file.startsWith("../src/Browser/"))
     .toSorted();
 
-  it("the package's own entry reaches every source but arcadekit/browser's, the storage core's index and src/Net", () => {
+  it("the package's own entry reaches every source but arcadekit/Browser's, the storage core's index and src/Net", () => {
     const main = reach(sourceOf(".")).files;
     expect(
       Object.keys(sources)
@@ -231,8 +231,8 @@ describe("the package's entries", () => {
     ]);
   });
 
-  it("arcadekit/browser is the one entry that imports a browser package, which is an optional peer", () => {
-    const { files, packages } = reach(sourceOf("./browser"));
+  it("arcadekit/Browser is the one entry that imports a browser package, which is an optional peer", () => {
+    const { files, packages } = reach(sourceOf("./Browser"));
     expect(packages.filter((one) => !isEffect(one))).toEqual([
       "@effect/platform-browser/BrowserRuntime",
     ]);
@@ -241,8 +241,8 @@ describe("the package's entries", () => {
       manifest.peerDependenciesMeta["@effect/platform-browser"]?.optional
     ).toBe(true);
     // Only its own files are its own: the rest is the game's, shared.
-    expect(browserFiles).toContain("../src/browser/Browser.ts");
-    expect(browserFiles).toContain("../src/browser/webAudio.ts");
+    expect(browserFiles).toContain("../src/Browser/Browser.ts");
+    expect(browserFiles).toContain("../src/Browser/webAudio.ts");
     const main = reach(sourceOf(".")).files;
     expect(files.filter((file) => !main.includes(file)).toSorted()).toEqual(
       browserFiles
@@ -290,7 +290,7 @@ describe("the package's entries", () => {
     expect(Main.Time).toBe(modules["../src/Services.ts"]!.Time);
     expect(Main.World).toBe(modules["../src/Services.ts"]!.World);
     // Every module of src/, which an entry is, is one or the other. What
-    // only a page can use is in src/browser/, which the package's own entry
+    // only a page can use is in src/Browser/, which the package's own entry
     // leaves out.
     expect(
       entriesIn("../src/")
@@ -298,7 +298,7 @@ describe("the package's entries", () => {
         .filter((name) => name !== "index" && !namespaces.includes(name))
     ).toEqual(["Schemas", "Services"]);
     expect("Browser" in main).toBe(false);
-    expect("browser" in main).toBe(false);
+    expect("Browser" in main).toBe(false);
   });
 });
 
@@ -338,16 +338,16 @@ describe("arcadekit/Net", () => {
   });
 });
 
-describe("arcadekit/browser", () => {
+describe("arcadekit/Browser", () => {
   it("gives every module of its folder as the module's own entry does, and the package's own entry none of them", () => {
     const browser = BrowserEntry as Record<string, unknown>;
     const names = ["Audio", "Browser"];
     for (const name of names) {
       expect(browser[name], name).toBe(
-        browserModules[`../src/browser/${name}.ts`]
+        browserModules[`../src/Browser/${name}.ts`]
       );
       expect(name in (Main as Record<string, unknown>), name).toBe(false);
-      expect(sourceOf(`./browser/${name}`)).toBe(`../src/browser/${name}.ts`);
+      expect(sourceOf(`./Browser/${name}`)).toBe(`../src/Browser/${name}.ts`);
     }
     expect(Object.keys(browser).toSorted()).toEqual(names);
   });

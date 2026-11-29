@@ -9,7 +9,7 @@ A **lobby** is where the peers of a game meet before it begins. Peers that know 
 
 ```ts
 import { App, Driver, Plugin } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Lobby, Relay, Session, Transport } from "arcadekit/Net";
 import { Effect, Schema } from "effect";
 

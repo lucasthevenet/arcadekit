@@ -365,17 +365,17 @@ const replaying = (name: string, file: string, code: string) =>
 new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
   valid: [
     {
-      name: "arcadekit/browser imports its modules",
+      name: "arcadekit/Browser imports its modules",
       filename: arcadekit("browser/index.ts"),
       code: `export * as Audio from "./Audio";\nexport * as Browser from "./Browser";`,
     },
     {
-      name: "arcadekit/browser/Browser imports its folder and the browser platform",
+      name: "arcadekit/Browser/Browser imports its folder and the browser platform",
       filename: arcadekit("browser/Browser.ts"),
       code: `import * as page from "./internal/page";\nimport * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";`,
     },
     {
-      name: "a file of src/browser/ imports the game's modules, its folder and the browser platform",
+      name: "a file of src/Browser/ imports the game's modules, its folder and the browser platform",
       filename: arcadekit("browser/internal/audio.ts"),
       code: `import * as Sound from "../../Sound";\nimport { describe } from "./decode";\nimport * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";`,
     },
@@ -407,19 +407,19 @@ new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
       })
     ),
     {
-      name: "another entry imports arcadekit/browser/Browser",
+      name: "another entry imports arcadekit/Browser/Browser",
       filename: arcadekit("Input.ts"),
       code: `import * as Browser from "./browser/Browser";`,
       errors: 1,
     },
     {
-      name: "another entry imports a file of src/browser/",
+      name: "another entry imports a file of src/Browser/",
       filename: arcadekit("Input.ts"),
       code: `import { listen } from "./browser/internal/devices";`,
       errors: 1,
     },
     {
-      name: "a file of src/browser/ imports a package arcadekit/browser may not",
+      name: "a file of src/Browser/ imports a package arcadekit/Browser may not",
       filename: arcadekit("browser/internal/audio.ts"),
       code: `import * as THREE from "three";`,
       errors: 1,
@@ -430,12 +430,12 @@ new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
 new RuleTester().run("no-page", plugin.rules["no-page"], {
   valid: [
     {
-      name: "arcadekit/browser/Browser names what only a page has",
+      name: "arcadekit/Browser/Browser names what only a page has",
       filename: arcadekit("browser/Browser.ts"),
       code: "const base = document.baseURI;",
     },
     {
-      name: "a file of src/browser/ names what only a page has",
+      name: "a file of src/Browser/ names what only a page has",
       filename: arcadekit("browser/internal/devices.ts"),
       code: "const pads = navigator.getGamepads();",
     },

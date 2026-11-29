@@ -50,7 +50,7 @@ export interface Module {
   readonly packageName: string;
   /**
    * The entry that gives it too, as a namespace: the package's own, `import { Sound } from
-   * "arcadekit"`, or its folder's, `import { Browser } from "arcadekit/browser"`.
+   * "arcadekit"`, or its folder's, `import { Browser } from "arcadekit/Browser"`.
    */
   readonly givenBy: string | undefined;
   /** Its source file, relative to the repository's root. */

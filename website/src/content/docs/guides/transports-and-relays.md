@@ -36,7 +36,7 @@ Every peer that opens `Transport.layerBroadcastChannel(name, me)` with the same 
 
 ```ts
 import { App, Driver, Plugin } from "arcadekit";
-import { Browser } from "arcadekit/browser";
+import { Browser } from "arcadekit/Browser";
 import { Relay, Session, Transport } from "arcadekit/Net";
 import { Effect } from "effect";
 

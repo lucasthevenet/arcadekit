@@ -92,5 +92,5 @@ What reading the devices costs a tick is in [performance](performance.md#idle-ti
 ## Read more
 
 - [Input](input.md), for the controls a game declares and reads.
-- [`Input`](/reference/arcadekit/Input) and [`Browser`](/reference/arcadekit/browser/Browser) in the API reference.
+- [`Input`](/reference/arcadekit/Input) and [`Browser`](/reference/arcadekit/Browser/Browser) in the API reference.
 - [Ticks and frames](../concepts/ticks-and-frames.md), for the three stages.
