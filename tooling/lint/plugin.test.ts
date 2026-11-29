@@ -1059,3 +1059,89 @@ new RuleTester().run("no-empty-payload", plugin.rules["no-empty-payload"], {
     },
   ],
 });
+
+/** The case that lints `file` of src/ in a workspace whose arcadekit gives `src/Net/Relay.ts` as `./Net/Relay`. */
+const laidOut = (name: string, file: string, code: string) =>
+  linting(
+    name,
+    {
+      "packages/arcadekit/package.json": JSON.stringify({
+        name: "arcadekit",
+        exports: {
+          ".": { source: "./src/index.ts" },
+          "./Net/Relay": { source: "./src/Net/Relay.ts" },
+        },
+      }),
+      [arcadekit(file)]: code,
+    },
+    arcadekit(file)
+  );
+
+const planted = "export const planted = 1;\n";
+
+new RuleTester().run("layout", plugin.rules.layout, {
+  valid: [
+    laidOut(
+      "a file with no subject is in Util/",
+      "Util/lookup.ts",
+      "export const lookup = 1;\n"
+    ),
+    laidOut(
+      "a file of the app's runtime is in App/, named after the type it exports",
+      "App/Loop.ts",
+      "export interface Loop {}\n"
+    ),
+    laidOut(
+      "a file of App/ that exports no type of its own name is camelCase",
+      "App/build.ts",
+      "export const build = 1;\n"
+    ),
+    laidOut(
+      "an entry in a folder is PascalCase whatever it exports",
+      "Net/Relay.ts",
+      "export const anyone = 1;\n"
+    ),
+    laidOut(
+      "a part at src/ is in no folder",
+      "ReplayLayout.ts",
+      "export const Layout = 0;\n"
+    ),
+  ],
+  invalid: (
+    [
+      [
+        "internal/planted.ts",
+        /^src\/internal\/planted\.ts is in a folder named internal\. A file goes by its subject: beside the module it serves/u,
+      ],
+      [
+        "Net/internal/planted.ts",
+        /^src\/Net\/internal\/planted\.ts is in a folder named internal\./u,
+      ],
+      [
+        "internal.ts",
+        /^src\/internal\.ts is named internal\.ts\. A file goes by its subject/u,
+      ],
+      ["App/internal.ts", /^src\/App\/internal\.ts is named internal\.ts\./u],
+      [
+        "util/planted.ts",
+        /^src\/util\/planted\.ts is in util\/, a folder of src\/ whose name is not PascalCase, as Util\/ and App\/ are\. A file goes by its subject/u,
+      ],
+      [
+        "App/net/planted.ts",
+        /^src\/App\/net\/planted\.ts is in net\/, a folder of src\/ whose name is not PascalCase/u,
+      ],
+      [
+        "App/loop.ts",
+        /^src\/App\/loop\.ts exports Loop, a type or a class of its own name, so it is named after it: Loop\.ts/u,
+        "export interface Loop {}\n",
+      ],
+      [
+        "App/Build.ts",
+        /^src\/App\/Build\.ts exports no type or class named Build, so its name is camelCase: build\.ts/u,
+      ],
+    ] as const
+  ).map(([file, message, code = planted]) => ({
+    ...laidOut(file, file, code),
+    errors: [{ message }],
+  })),
+});

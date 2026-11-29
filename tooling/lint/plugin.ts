@@ -1706,6 +1706,81 @@ const noEmptyPayload: Rule = {
   }),
 };
 
+/** Where a file of src/ goes, by its subject. */
+const goesBy =
+  "A file goes by its subject: beside the module it serves, named after it, as src/ReplayLayout.ts is; in its module's folder, as src/App/Loop.ts and src/Net/peer.ts are; or in src/Util/ when it has no subject. The exports map, not a folder, keeps a file out of a game's reach.";
+
+/** Whether a module exports a type or a class of this name where it declares it, as `names` reads one. */
+const exportsType = (program: NodeOf<"Program">, name: string): boolean =>
+  program.body.some(
+    (statement) =>
+      statement.type === "ExportNamedDeclaration" &&
+      /^(?:TSInterface|TSTypeAlias|Class)Declaration$/u.test(
+        statement.declaration?.type ?? ""
+      ) &&
+      field(field(statement.declaration, "id"), "name") === name
+  );
+
+/**
+ * The layout of the packages' source, as AGENTS.md says it: no folder named internal and no file
+ * internal.ts, every folder of src/ PascalCase, and a file in one of them PascalCase when it
+ * exports a type or a class of its own name, camelCase when it exports none. An entry is a
+ * module, and PascalCase whatever it exports, as src/Net/Relay.ts is.
+ */
+const layout: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "No source is in a folder named internal or named internal.ts, every folder of src/ is PascalCase, and a file in one is named after a type or a class it exports exactly when it exports one.",
+    },
+  },
+  create: (context) => {
+    const source = sourceOf(context.filename);
+    if (source === undefined) {
+      return {};
+    }
+    const { file } = source;
+    const folders = file.split("/").slice(1, -1);
+    const name = basename(file, ".ts");
+    const unlike = folders.find(
+      (folder) => !/^[A-Z][A-Za-z0-9]*$/u.test(folder)
+    );
+    const problem = folders.includes("internal")
+      ? `${file} is in a folder named internal.`
+      : name === "internal"
+        ? `${file} is named internal.ts.`
+        : unlike === undefined
+          ? undefined
+          : `${file} is in ${unlike}/, a folder of src/ whose name is not PascalCase, as Util/ and App/ are.`;
+    return {
+      Program: (node) => {
+        if (problem !== undefined) {
+          context.report({ node, message: `${problem} ${goesBy}` });
+          return;
+        }
+        const filename = resolvePath(context.cwd, context.filename);
+        if (
+          folders.length === 0 ||
+          workspacesOf(context.cwd).some(({ entries }) => entries.has(filename))
+        ) {
+          return;
+        }
+        const own = name.charAt(0).toUpperCase() + name.slice(1);
+        const pascal = name === own;
+        if (exportsType(node, own) !== pascal) {
+          context.report({
+            node,
+            message: pascal
+              ? `${file} exports no type or class named ${own}, so its name is camelCase: ${name.charAt(0).toLowerCase()}${name.slice(1)}.ts, as src/App/build.ts is. A file in a folder of src/ is PascalCase when it is named after a type or a class it exports.`
+              : `${file} exports ${own}, a type or a class of its own name, so it is named after it: ${own}.ts, as src/App/Inbox.ts is.`,
+          });
+        }
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "arcadekit" },
   rules: {
@@ -1723,5 +1798,6 @@ export default {
     names,
     "no-renamed-import": noRenamedImport,
     "no-empty-payload": noEmptyPayload,
+    layout,
   },
 };

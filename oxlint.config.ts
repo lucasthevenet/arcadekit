@@ -237,16 +237,14 @@ export default defineConfig({
     "vitest/valid-expect": ["error", { maxArgs: 2 }],
   },
   overrides: [
-    // Files are named as Effect names its own. A module, which an entry is,
-    // is PascalCase, as it is imported: arcadekit/Query, and
-    // arcadekit/Net/Session in a folder. So is the test of one,
-    // test/Query.test.ts. Everything else is camelCase: what a module keeps
-    // to itself, in an internal/ folder as Effect keeps its own,
-    // src/App/TickScheduler.ts, or as the storage core behind
-    // arcadekit/Ecs is, a test's helpers, the benchmarks and the examples.
-    // index.ts and the files a tool names keep their names. A file is an
-    // entry when its package.json's exports names it by its source
-    // condition, and by no name or folder (tooling/lint/entries.ts).
+    // Files are named as Alchemy names its own. Every file at src/ is
+    // PascalCase: a module, as it is imported, arcadekit/Query, and a part
+    // of one beside it, src/ReplayLayout.ts. So is the test of a module,
+    // test/Query.test.ts. Everything else is camelCase: a test's helpers,
+    // the benchmarks and the examples. index.ts and the files a tool names
+    // keep their names. A file is an entry when its package.json's exports
+    // names it by its source condition, and by no name or folder
+    // (tooling/lint/entries.ts).
     {
       files: ["packages/**", "examples/**"],
       rules: {
@@ -272,9 +270,12 @@ export default defineConfig({
         ],
       },
     },
-    // A folder of src/ holds either: modules, and what a module keeps to
-    // itself. test/Entries.test.ts holds that each entry is named and built
-    // as its source is, and that every other file is behind one.
+    // A folder of src/ is PascalCase: a folder of modules, Net/, the app's
+    // runtime, App/, or Util/. A file in one is PascalCase when it is named
+    // after a type or a class it exports, src/App/Inbox.ts, and camelCase
+    // otherwise, src/App/build.ts, and arcadekit/layout says which.
+    // test/Entries.test.ts holds that each entry is named and built as its
+    // source is, and that every other file is behind one.
     {
       files: ["packages/*/src/*/**/*.ts"],
       rules: {
@@ -298,6 +299,7 @@ export default defineConfig({
         "arcadekit/no-unused-internal": "error",
         "arcadekit/names": "error",
         "arcadekit/no-renamed-import": "error",
+        "arcadekit/layout": "error",
       },
     },
     {
