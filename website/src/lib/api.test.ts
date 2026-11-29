@@ -185,7 +185,7 @@ describe.runIf(built)("a module's page", () => {
     const state = signatureOf("State", "State");
     expect(state).toContain("readonly values: readonly V[];");
     expect(state).not.toMatch(/private|@internal/u);
-    const world = signatureOf("Ecs", "World", "ecs/index.ts");
+    const world = signatureOf("Ecs", "World", "Ecs/index.ts");
     expect(world).toContain("class World");
     expect(world).not.toMatch(/private|@internal|_recTable|_reserve/u);
   });
