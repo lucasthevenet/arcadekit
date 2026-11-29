@@ -73,7 +73,7 @@ Examples:
 
 On a pull request, and on a push to `main` or `next`:
 
-- `ci.yml` runs `pnpm check`, `pnpm test` and `pnpm build`.
+- `ci.yml` runs `pnpm check`, `pnpm build:packages`, `pnpm test` and `pnpm build`. The packages are built first because some tests read their built declarations, and skip without them.
 - `package-checks.yml` runs `pnpm build:packages && pnpm lint:packages`.
 
 On a pull request only:
