@@ -1170,6 +1170,25 @@ export type LiteralName<N extends string> = N &
     : unknown);
 
 /**
+ * What `Component.define` takes after a component's name and fields: where
+ * its data is stored, its value when it is added or spawned bare, and the
+ * components a spawn or an add of it fills in.
+ *
+ * @category Options
+ */
+export type ComponentOptions<
+  S extends Schema,
+  St extends Storage,
+  Req extends readonly ComponentInput[],
+> = {
+  readonly storage?: St;
+  readonly initial?: ValueOf<S>;
+  readonly requires?: {
+    readonly [K in keyof Req]: Req[K] & Requirable<Req[K]>;
+  };
+};
+
+/**
  * Defines components: a component with data, a tag, a relation to another
  * entity, or a singleton.
  *
@@ -1194,13 +1213,7 @@ export const Component = {
   >(
     name: LiteralName<N>,
     schema: S,
-    options?: {
-      readonly storage?: St;
-      readonly initial?: ValueOf<S>;
-      readonly requires?: {
-        readonly [K in keyof Req]: Req[K] & Requirable<Req[K]>;
-      };
-    }
+    options?: ComponentOptions<S, St, Req>
   ): ComponentDef<S, St, N, Closed<Req[number]>, Kept<Req[number]>> =>
     define(name, schema, options),
   /**
