@@ -17,8 +17,8 @@ import type {
   Stick,
   StickBindings,
   StickState,
-} from "../Input.ts";
-import * as System from "../System.ts";
+} from "./Input.ts";
+import * as System from "./System.ts";
 
 /**
  * What the world stores for one button, a device's or a control's: whether

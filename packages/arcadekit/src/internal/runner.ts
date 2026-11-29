@@ -8,7 +8,7 @@
 import type { Exit, Fiber, Metric } from "effect";
 
 import type { Phase } from "../App.ts";
-import type { TickDispatcher } from "./tickScheduler.ts";
+import type { TickDispatcher } from "../App/TickScheduler.ts";
 
 /**
  * Runs a game's code to its end, counts the fibers it starts, and says what

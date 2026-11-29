@@ -12,6 +12,7 @@ import {
   Schema,
 } from "effect";
 
+import * as Build from "../src/App/build.ts";
 import {
   World as EcsWorld,
   readSnapshot,
@@ -44,7 +45,6 @@ import {
   World,
 } from "../src/index.ts";
 import type { JsonValue } from "../src/index.ts";
-import * as Build from "../src/internal/build.ts";
 import { thrown } from "./checks.ts";
 
 /** What one store of a save's world held. */

@@ -1,8 +1,8 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Layer } from "effect";
 
+import * as Build from "../src/App/build.ts";
 import { App, Plugin, Replay, Save, World } from "../src/index.ts";
-import * as Build from "../src/internal/build.ts";
 import { Session } from "../src/net/index.ts";
 import { thrown } from "./checks.ts";
 import { CoinGame, DELTA, Drop, HZ, game } from "./peers.ts";

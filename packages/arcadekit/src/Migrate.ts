@@ -39,8 +39,8 @@ import type {
 } from "./ecs/contents.ts";
 import { renameInChanges } from "./ecs/query.ts";
 import * as Event from "./Event.ts";
-import { VISITS, VisitsData, migrated } from "./internal/save.ts";
 import type { LoadRefused, Save } from "./Save.ts";
+import { VISITS, VisitsData, migrated } from "./SaveWorld.ts";
 import type * as State from "./State.ts";
 
 /** The field types that hold numbers, in a typed array. */

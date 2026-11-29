@@ -1,6 +1,6 @@
 import type { Layer } from "effect";
 
-import type { Clip, Plays, Sheet } from "../Sound.ts";
+import type { Clip, Plays, Sheet } from "./Sound.ts";
 
 /**
  * What a clip of a cue sheet holds: the sheet it is in, and the file a page

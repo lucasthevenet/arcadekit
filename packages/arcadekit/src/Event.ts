@@ -38,10 +38,10 @@ import type { Effect } from "effect";
 
 import type { WithSpawned } from "./ecs/spawned.ts";
 import { EventBus, defining } from "./internal/eventBus.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
 import { Events } from "./Services.ts";
 import type { Sim } from "./Services.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 /**
  * The handle to one event type that `yield* Event.Reader(SomeEvent)` gives

@@ -14,7 +14,7 @@ import {
   Time,
   Timeline,
 } from "../src/index.ts";
-import { Layout } from "../src/internal/recording.ts";
+import { Layout } from "../src/ReplayLayout.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   CoinGame,

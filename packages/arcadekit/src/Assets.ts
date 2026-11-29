@@ -48,12 +48,10 @@ import {
 } from "effect";
 
 import * as Action from "./Action.ts";
+import { fetching } from "./AssetsFetching.ts";
 import * as Event from "./Event.ts";
 import * as Field from "./Field.ts";
 import * as Input from "./Input.ts";
-import { fetching } from "./internal/fetching.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
 import { make as makeSystem } from "./internal/system.ts";
 import * as Plugin from "./Plugin.ts";
 import {
@@ -67,6 +65,8 @@ import {
 } from "./Services.ts";
 import * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 /**
  * An asset couldn't be loaded, because it is missing or isn't what it claimed

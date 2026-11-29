@@ -4,6 +4,7 @@
  */
 import { Cause, Effect, Exit, Schema } from "effect";
 
+import type * as Build from "../src/App/build.ts";
 import { World as EcsWorld } from "../src/ecs/index.ts";
 import {
   Action,
@@ -23,7 +24,6 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import type * as Build from "../src/internal/build.ts";
 import { Message, Session } from "../src/net/index.ts";
 import type { ReadingWorld } from "../src/Services.ts";
 

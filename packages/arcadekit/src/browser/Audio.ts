@@ -16,8 +16,8 @@
 import type { Layer } from "effect";
 
 import type * as Assets from "../Assets.ts";
-import { playing } from "../internal/sheet.ts";
 import type * as Sound from "../Sound.ts";
+import { playing } from "../SoundSheet.ts";
 import type { Options } from "./Browser.ts";
 import * as decode from "./decode.ts";
 import * as audio from "./webAudio.ts";

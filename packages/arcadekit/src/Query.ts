@@ -30,10 +30,10 @@ import type {
   WatchedTerm,
 } from "./ecs/component.ts";
 import type { Described, QuerySpec, QueryView, Terms } from "./ecs/query.ts";
-import { whole } from "./internal/handed.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
 import { World } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 // Keeps what a query watches in its type, which nothing else of it says.
 declare const WatchingBrand: unique symbol;

@@ -32,7 +32,7 @@ import type {
   SavedChanges,
   SnapshotContents,
 } from "../src/index.ts";
-import { VISITS } from "../src/internal/save.ts";
+import { VISITS } from "../src/SaveWorld.ts";
 import { expectChecked, makeChecks } from "./checks.ts";
 import { placedIn } from "./placed.ts";
 

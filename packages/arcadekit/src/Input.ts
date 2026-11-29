@@ -46,8 +46,8 @@ import type { Scope } from "effect";
 
 import * as Action from "./Action.ts";
 import type * as App from "./App.ts";
+import { partsOf } from "./App/Parts.ts";
 import * as Field from "./Field.ts";
-import { whole } from "./internal/handed.ts";
 import {
   Board,
   NEVER,
@@ -65,21 +65,21 @@ import {
   padAxisCode,
   padButtonCode,
   pointerCode,
-} from "./internal/input.ts";
+} from "./InputControls.ts";
 import type {
   Axes,
   Buttons,
   Changes,
   Faces,
   Undrawn,
-} from "./internal/input.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
-import { partsOf } from "./internal/parts.ts";
+} from "./InputControls.ts";
 import * as Plugin from "./Plugin.ts";
 import { Time, World } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
 import * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 // --- codes -------------------------------------------------------------------
 // Everything that can be held down is a button with a code, and everything

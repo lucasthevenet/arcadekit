@@ -1,19 +1,19 @@
-import { CommandBuffer } from "../ecs/commands.ts";
+import { CommandBuffer } from "./ecs/commands.ts";
 import type {
   ComponentDef,
   Entity,
   Schema,
   SingletonSpec,
   ValueOf,
-} from "../ecs/component.ts";
-import type { PatchOf, RelationDef } from "../ecs/relation.ts";
-import { placed } from "../ecs/spawned.ts";
-import type { Spawned } from "../ecs/spawned.ts";
-import type { World as EcsWorld } from "../ecs/world.ts";
-import type { Event, Reader, ReadingEvents } from "../Event.ts";
-import type { ReadingWorld, Spawning, WritingWorld } from "../Services.ts";
-import type * as Singleton from "../Singleton.ts";
-import type { EventBus } from "./eventBus.ts";
+} from "./ecs/component.ts";
+import type { PatchOf, RelationDef } from "./ecs/relation.ts";
+import { placed } from "./ecs/spawned.ts";
+import type { Spawned } from "./ecs/spawned.ts";
+import type { World as EcsWorld } from "./ecs/world.ts";
+import type { Event, Reader, ReadingEvents } from "./Event.ts";
+import type { EventBus } from "./internal/eventBus.ts";
+import type { ReadingWorld, Spawning, WritingWorld } from "./Services.ts";
+import type * as Singleton from "./Singleton.ts";
 
 /**
  * The name of the singleton that holds a game's time, `Time`.

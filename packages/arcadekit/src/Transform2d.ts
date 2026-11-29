@@ -28,7 +28,7 @@
 import { Component, Field } from "./ecs/component.ts";
 import type { Entity } from "./ecs/component.ts";
 import type { EntityColumn } from "./ecs/query.ts";
-import { Row, smoothingPlaces } from "./internal/smooth.ts";
+import { Row, smoothingPlaces } from "./TransformSmooth.ts";
 
 /**
  * An entity's position, in the game's units. Added without a value, it is at

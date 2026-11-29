@@ -2,6 +2,7 @@ import { afterEach, assert, describe, expect, it } from "@effect/vitest";
 import { Cause, Data, Effect, Exit, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
+import * as Build from "../src/App/build.ts";
 import {
   Action,
   App,
@@ -14,7 +15,6 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import * as Build from "../src/internal/build.ts";
 import { Drift, Message, Session } from "../src/net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {

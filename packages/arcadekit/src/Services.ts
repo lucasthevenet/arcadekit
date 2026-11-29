@@ -26,9 +26,9 @@ import type { Spawned } from "./ecs/spawned.ts";
 import type { World as EcsWorld } from "./ecs/world.ts";
 import type { ReadingEvents } from "./Event.ts";
 import type { Devices } from "./Input.ts";
-import { spawning, writing } from "./internal/handed.ts";
 import type { Installed, KeptBy } from "./Plugin.ts";
 import type { Access, AddsOf, NameOf, WritesOf } from "./Query.ts";
+import { spawning, writing } from "./ServicesHanded.ts";
 import type * as Singleton from "./Singleton.ts";
 import type { Locals } from "./System.ts";
 

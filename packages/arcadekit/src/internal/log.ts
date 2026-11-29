@@ -6,7 +6,7 @@ import type { Store } from "../ecs/store.ts";
 import type { World } from "../ecs/world.ts";
 import type { Origin, Recording } from "../Replay.ts";
 import type * as Save from "../Save.ts";
-import { singleton } from "./save.ts";
+import { singleton } from "../SaveWorld.ts";
 import { GameTime } from "./stage.ts";
 
 /** @internal Brands what a recording holds as one. */

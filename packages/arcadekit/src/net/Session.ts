@@ -71,13 +71,13 @@
 import { Data, Effect } from "effect";
 
 import type * as App from "../App.ts";
+import { build } from "../App/build.ts";
+import type { Reins } from "../App/build.ts";
+import { partsOf } from "../App/Parts.ts";
 import type { Paced } from "../Driver.ts";
 import { add, addString, finish } from "../ecs/hash.ts";
-import { build } from "../internal/build.ts";
-import type { Reins } from "../internal/build.ts";
-import { partsOf } from "../internal/parts.ts";
-import { flatten } from "../internal/plugins.ts";
 import * as Plugin from "../Plugin.ts";
+import { flatten } from "../PluginOrder.ts";
 import type * as Save from "../Save.ts";
 import * as Timeline from "../Timeline.ts";
 import type * as Drift from "./Drift.ts";

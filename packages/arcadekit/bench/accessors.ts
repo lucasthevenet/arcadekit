@@ -19,6 +19,7 @@ import { runInNewContext } from "node:vm";
  */
 import { Effect, Exit, Schema } from "effect";
 
+import { partsOf } from "../src/App/Parts.ts";
 import { World } from "../src/ecs/index.ts";
 import {
   Action,
@@ -40,7 +41,6 @@ import {
   World as WorldService,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { partsOf } from "../src/internal/parts.ts";
 import { Session } from "../src/net/index.ts";
 import {
   Moving,

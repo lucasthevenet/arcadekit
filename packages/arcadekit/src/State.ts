@@ -34,9 +34,6 @@ import type {
   LiteralName,
   SingletonSpec,
 } from "./ecs/component.ts";
-import { whole } from "./internal/handed.ts";
-import { lookup, service } from "./internal/lookup.ts";
-import type { Given } from "./internal/lookup.ts";
 import {
   defining,
   handleOf,
@@ -48,7 +45,10 @@ import { triggered } from "./internal/system.ts";
 import type { AddsOf } from "./Query.ts";
 import { World } from "./Services.ts";
 import type { Sim, Spawning } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
 import * as System from "./System.ts";
+import { lookup, service } from "./Util/lookup.ts";
+import type { Given } from "./Util/lookup.ts";
 
 /** What the world stores for a state. */
 type Fields = {
