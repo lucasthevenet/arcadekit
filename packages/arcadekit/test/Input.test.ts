@@ -2625,6 +2625,57 @@ describe("controls", () => {
   );
 
   it.effect(
+    "hear the keys pressed before a menu outside the systems rebinds with the bindings they were pressed under, as a key it binds on its keydown and the player lets go before the next sample",
+    () =>
+      Effect.gen(function* () {
+        const source = Input.makeManualSource();
+        yield* Effect.gen(function* () {
+          const seen: string[] = [];
+          const Look = System.tick("in/Look", function* () {
+            seen.push(said((yield* Time).tick, yield* Input.Read(Jump)));
+          });
+          const app = yield* App.make(
+            App.define({ plugins: [Controls], systems: [Look] }),
+            { hashEvery: 0 }
+          );
+          const settings = Input.settingsOf(app, Controls);
+          const step = Effect.fnUntraced(function* () {
+            yield* app.input();
+            yield* app.tick(1);
+          });
+          // The page's menu binds K on its keydown, which the page's source
+          // heard too, and the player lets go of K before the next sample.
+          source.press("KeyK");
+          yield* settings.rebind(Jump, ["KeyK"]);
+          source.release("KeyK");
+          yield* step();
+          // The menu puts back the keys the jump was declared with, on a
+          // keydown of Space, and twice with no tick between.
+          source.press("Space");
+          yield* settings.rebind(Jump, ["KeyL"]);
+          source.release("Space");
+          source.press("KeyL");
+          yield* settings.rebind(Jump, Jump.bindings);
+          source.release("KeyL");
+          yield* step();
+          // Space, tapped while it was the jump, before the menu binds K.
+          source.tap("Space");
+          yield* settings.rebind(Jump, ["KeyK"]);
+          yield* step();
+          // K, tapped once it is the jump.
+          source.tap("KeyK");
+          yield* step();
+          expect(seen).toEqual([
+            "1:",
+            "2:",
+            "3: pressed released",
+            "4: pressed released",
+          ]);
+        }).pipe(withSource(source));
+      })
+  );
+
+  it.effect(
     "refuse two controls of one name, or a stick and an axis that keep the same state",
     () =>
       Effect.gen(function* () {
