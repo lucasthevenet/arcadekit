@@ -31,6 +31,8 @@ The packages' source is laid out as Alchemy lays out its own:
 
 The Oxlint rule `arcadekit/layout` refuses a file that breaks the last rule, or the rule of a file's case in a folder.
 
+An export that can fail returns an `Effect`, or an `Exit` if called where no Effect runs, as by a wire's callback, a relay host, a page's button, or a synchronous save or load. The type test at the end of `test/Entries.test.ts` in each package lists every call that returns an `Exit`.
+
 ## Commands
 
 | Command | What it does |
