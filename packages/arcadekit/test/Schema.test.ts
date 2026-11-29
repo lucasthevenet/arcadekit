@@ -784,14 +784,14 @@ describe("saving and replaying", () => {
           from: "ada",
           tick: 12,
           actions: [{ name: "g/Move", payload: { dx: 1 } }],
-          checkpoints: [{ tick: 11, hash: 4_294_967_295 }],
+          hashChecks: [{ tick: 11, hash: 4_294_967_295 }],
           made: { game: 99, hz: 60, peers: ["ada", "bob"], start: 0 },
           heard: 10,
           at: 12,
           lead: -3,
         };
         const messageBytes =
-          "4421f218d829e05c42a21f070c010a000302160afeffffff1f1818036164611401120003107b226478223a317d0c672f4d6f76650f09020361646103626f62c60101780014";
+          "442162160a1f286741441f071818036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f76650f09020361646103626f62c60101780014";
         expect(hex(yield* Message.encode(message))).toBe(messageBytes);
         expect(Message.decode(bytesOf(messageBytes))).toEqual(
           Exit.succeed(message)
@@ -815,6 +815,18 @@ describe("saving and replaying", () => {
         expect(hex(yield* Replay.encode(recording.value))).toBe(recordingBytes);
       })
   );
+
+  it("refuses a message laid out as it was while its hash checks were checkpoints", () => {
+    // The message above, as arcadekit wrote it before the field was
+    // `hashChecks`. Its layout's fingerprint is not this one's.
+    const before = Uint8Array.from(
+      Buffer.from(
+        "4421f218d829e05c42a21f070c010a000302160afeffffff1f1818036164611401120003107b226478223a317d0c672f4d6f76650f09020361646103626f62c60101780014",
+        "hex"
+      )
+    );
+    expect(failure(Message.decode(before)).problem).toBe("not a message");
+  });
 
   it.effect("stops a replay at the first entry that no longer applies", () =>
     Effect.gen(function* () {

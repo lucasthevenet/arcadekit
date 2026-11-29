@@ -474,7 +474,7 @@ const encoding = (): number => {
     from: "ada",
     tick: 120,
     actions: [{ name: "bench/Move", payload: { dx: 1, dy: 0 } }],
-    checkpoints: [{ tick: 119, hash: 2_654_435_761 }],
+    hashChecks: [{ tick: 119, hash: 2_654_435_761 }],
     heard: 118,
     at: 120,
     lead: 1,

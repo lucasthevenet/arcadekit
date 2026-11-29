@@ -50,7 +50,7 @@ export const Message = Schema.Struct({
    * The hash checks the peer's log recorded since its last message: its world's
    * hash, and at which tick. Omitted when there are none.
    */
-  checkpoints: Schema.optionalKey(
+  hashChecks: Schema.optionalKey(
     Schema.Array(Schema.Struct({ tick: Count, hash: Hash }))
   ),
   /**

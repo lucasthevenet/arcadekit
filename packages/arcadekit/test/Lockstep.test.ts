@@ -212,7 +212,7 @@ describe("a lockstep session", () => {
               tick: 0,
               actions: [],
               // The state it starts from, for the others to compare.
-              checkpoints: [{ tick: 0, hash: ada.world.hash() }],
+              hashChecks: [{ tick: 0, hash: ada.world.hash() }],
               // And what it was made with, first of all.
               made: {
                 game: expect.any(Number),
@@ -534,7 +534,7 @@ describe("a lockstep session", () => {
                   payload: { on: "2026-11-17T00:00:00.000Z" },
                 },
               ],
-              checkpoints: [{ tick: 0, hash: ada.world.hash() }],
+              hashChecks: [{ tick: 0, hash: ada.world.hash() }],
               made: expect.objectContaining({ start: 0 }),
               heard: 0,
               at: 0,
@@ -987,7 +987,7 @@ describe("a lockstep session", () => {
         // Where it starts is the first thing it says: the session takes
         // the hash check, once.
         const start = { tick: 9, hash: world.hash() };
-        expect(said[0]!.checkpoints).toEqual([start]);
+        expect(said[0]!.hashChecks).toEqual([start]);
         expect(ada.app.actionLog).toEqual([start]);
         yield* grace.tick();
         for (const message of grace.outgoing()) {
@@ -1007,7 +1007,7 @@ describe("a lockstep session", () => {
         const edsger = yield* peerOf("ada");
         const own = yield* Replay.hashCheck(edsger.app);
         expect(yield* edsger.tick()).toBe(false);
-        expect(edsger.outgoing()[0]!.checkpoints).toEqual([
+        expect(edsger.outgoing()[0]!.hashChecks).toEqual([
           { tick: 9, hash: own },
         ]);
         expect(edsger.app.actionLog).toEqual([{ tick: 9, hash: own }]);
@@ -1120,11 +1120,9 @@ describe("peers that have come apart", () => {
               from: "grace",
               tick,
               actions: [],
-              ...(tick === 0
-                ? { checkpoints: [{ tick: 0, hash: start }] }
-                : {}),
+              ...(tick === 0 ? { hashChecks: [{ tick: 0, hash: start }] } : {}),
               ...(tick === 4
-                ? { checkpoints: [{ tick: 2, hash: 12_345 }] }
+                ? { hashChecks: [{ tick: 2, hash: 12_345 }] }
                 : {}),
             });
           }
@@ -1632,7 +1630,7 @@ describe("a message between peers", () => {
     Effect.gen(function* () {
       const whole: Message.Message = {
         ...message,
-        checkpoints: [
+        hashChecks: [
           { tick: 10, hash: 0 },
           { tick: 12, hash: 4_294_967_295 },
         ],
@@ -1694,7 +1692,7 @@ describe("a message between peers", () => {
           actions: Schema.Array(
             Schema.Struct({ name: Schema.String, payload: Schema.Unknown })
           ),
-          checkpoints: Schema.optionalKey(
+          hashChecks: Schema.optionalKey(
             Schema.Array(Schema.Struct({ tick: Schema.Int, hash: Schema.Int }))
           ),
           made: Schema.optionalKey(
@@ -1740,12 +1738,12 @@ describe("a message between peers", () => {
           (hash) =>
             [
               `a hash of ${hash}`,
-              unchecked({ ...message, checkpoints: [{ tick: 0, hash }] }),
+              unchecked({ ...message, hashChecks: [{ tick: 0, hash }] }),
             ] as const
         ),
         [
           "a hash check before the first tick",
-          unchecked({ ...message, checkpoints: [{ tick: -1, hash: 1 }] }),
+          unchecked({ ...message, hashChecks: [{ tick: -1, hash: 1 }] }),
         ],
         [
           "made with a game whose hash is -1",
