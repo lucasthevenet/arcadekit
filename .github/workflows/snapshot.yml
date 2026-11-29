@@ -47,4 +47,3 @@ jobs:
       - run: pnpm build:packages
       - run: pnpm lint:packages
       - run: pnpm exec pkg-pr-new publish --pnpm --comment=off ./packages/*
-      
