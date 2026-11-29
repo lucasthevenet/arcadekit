@@ -349,6 +349,123 @@ const noDroppedExit: Rule = {
   }),
 };
 
+type Expression = NodeOf<"ExpressionStatement">["expression"];
+
+/** Whether an expression is a function that forks: `Effect.runFork`, or what `Effect.runForkWith(context)` makes. */
+const forks = (node: Expression): boolean =>
+  (node.type === "MemberExpression" && dottedName(node) === "Effect.runFork") ||
+  (node.type === "CallExpression" &&
+    dottedName(node.callee) === "Effect.runForkWith");
+
+/** Whether a call runs an Effect through `pipe`, with the function last: `effect.pipe(Effect.runFork)`. */
+const pipes = (node: NodeOf<"CallExpression">): boolean =>
+  (node.callee.type === "Identifier" && node.callee.name === "pipe") ||
+  (node.callee.type === "MemberExpression" &&
+    !node.callee.computed &&
+    node.callee.property.type === "Identifier" &&
+    node.callee.property.name === "pipe");
+
+/**
+ * Whether what an expression gives is dropped: it is a statement of its own, under `void` or
+ * not, or the body of an arrow function that is a callback, assigned to a property or passed to a
+ * call, whose caller drops what it returns, as a page drops what an `onclick` returns.
+ */
+const dropped = (node: Expression): boolean => {
+  const { parent } = node;
+  switch (parent.type) {
+    case "ExpressionStatement":
+      return true;
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      return dropped(parent);
+    case "UnaryExpression":
+      return parent.operator === "void" && dropped(parent);
+    case "ConditionalExpression":
+      return parent.test !== node && dropped(parent);
+    case "LogicalExpression":
+      return parent.right === node && dropped(parent);
+    case "SequenceExpression":
+      return parent.expressions.at(-1) !== node || dropped(parent);
+    case "ArrowFunctionExpression": {
+      const callback = parent.parent;
+      return (
+        parent.expression &&
+        ((callback.type === "AssignmentExpression" &&
+          callback.right === parent) ||
+          ((callback.type === "CallExpression" ||
+            callback.type === "NewExpression") &&
+            callback.arguments.includes(parent)))
+      );
+    }
+    default:
+      return false;
+  }
+};
+
+/**
+ * A fiber that `Effect.runFork` or `Effect.runForkWith` starts holds what its effect fails with,
+ * and no one hears of it unless its exit is read: Effect reports nothing of a fiber no one reads.
+ * This refuses the call whose fiber is dropped, by a statement of its own or by a callback, as
+ * `button.onclick = () => run(Save.write("slot", save))` drops it. It follows a variable that
+ * holds the function that forks, `const run = Effect.runForkWith(context)`, but not a function
+ * that returns one, nor one passed as an argument. It takes every call that is given a callback
+ * for one that drops what the callback returns, as `addEventListener` does. The packages' own
+ * runner reads the fiber of the callback it is given, and the packages drop only the fibers of
+ * effects that cannot fail, such as `Effect.logWarning`'s, so oxlint.config.ts turns it on for
+ * the examples alone, and website/scripts/check-snippets.mjs for the code of the site's pages.
+ */
+const noDroppedFiber: Rule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "No statement or callback drops the fiber that Effect.runFork or Effect.runForkWith returns, which holds what the effect fails with.",
+    },
+  },
+  create: (context) => {
+    const check = (call: NodeOf<"CallExpression">): void => {
+      if (dropped(call)) {
+        context.report({
+          node: call,
+          message:
+            "This drops the fiber that Effect.runFork or Effect.runForkWith returns, so what the effect fails with is lost: no one reads the fiber's exit, and Effect reports nothing of it. Where the effect finishes at once, as a page's own store does, run it with Effect.runSyncWith(context), which throws what it fails with to the caller, and a page reports what a callback throws. Where it may wait, run it with Effect.runPromiseWith(context), whose promise rejects with what it fails with, and a page reports a rejection no one handles. Or keep the fiber, and read its exit.",
+        });
+      }
+    };
+    return {
+      CallExpression: (node) => {
+        const last = node.arguments.at(-1);
+        if (
+          (node.callee.type !== "Super" && forks(node.callee)) ||
+          (pipes(node) &&
+            last !== undefined &&
+            last.type !== "SpreadElement" &&
+            forks(last))
+        ) {
+          check(node);
+        }
+      },
+      VariableDeclarator: (node) => {
+        if (node.init === null || !forks(node.init)) {
+          return;
+        }
+        for (const variable of context.sourceCode.getDeclaredVariables(node)) {
+          for (const { identifier } of variable.references) {
+            const { parent } = identifier;
+            if (
+              parent.type === "CallExpression" &&
+              (parent.callee === identifier ||
+                (pipes(parent) && parent.arguments.at(-1) === identifier))
+            ) {
+              check(parent);
+            }
+          }
+        }
+      },
+    };
+  },
+};
+
 /** A node as far as finding what encloses it needs. */
 interface Enclosing {
   readonly type: string;
@@ -1790,6 +1907,7 @@ export default {
     "no-exponent": noExponent,
     "no-run-in-tests": noRunInTests,
     "no-dropped-exit": noDroppedExit,
+    "no-dropped-fiber": noDroppedFiber,
     "top-level-classes": topLevelClasses,
     "no-outside-state": noOutsideState,
     "no-member-only-for-a-type": noMemberOnlyForAType,

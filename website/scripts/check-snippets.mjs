@@ -171,7 +171,10 @@ writeFileSync(
   JSON.stringify({
     categories: { correctness: "off" },
     jsPlugins: [path.join(root, "tooling/lint/plugin.ts")],
-    rules: { "arcadekit/no-empty-payload": "error" },
+    rules: {
+      "arcadekit/no-empty-payload": "error",
+      "arcadekit/no-dropped-fiber": "error",
+    },
   })
 );
 const oxlint = spawnSync(

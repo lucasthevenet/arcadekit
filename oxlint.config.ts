@@ -308,6 +308,13 @@ export default defineConfig({
       rules: { "arcadekit/entry-imports": "error" },
     },
     {
+      // A callback of an example runs an Effect so that what it fails with is
+      // heard: it drops no fiber that Effect.runFork starts. The packages
+      // fork only effects that cannot fail, or keep the fiber.
+      files: ["examples/**"],
+      rules: { "arcadekit/no-dropped-fiber": "error" },
+    },
+    {
       // A test of a package is an Effect itself, with it.effect, and runs
       // none by hand, nor does a helper of one. test/policyGame.ts is the
       // program a child process runs, outside any test, so it runs its own.

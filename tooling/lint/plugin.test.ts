@@ -305,6 +305,49 @@ new RuleTester().run("no-dropped-exit", plugin.rules["no-dropped-exit"], {
   })),
 });
 
+const forking = (body: string) =>
+  `const run = Effect.runForkWith(context);\nconst runSync = Effect.runSyncWith(context);\n${body}`;
+
+new RuleTester().run("no-dropped-fiber", plugin.rules["no-dropped-fiber"], {
+  valid: [
+    "button.onclick = () => runSync(Save.write(slot, save));",
+    "button.onclick = () => Effect.runPromiseWith(context)(Save.write(slot, save));",
+    "const fiber = run(load);",
+    "const fiber = Effect.runFork(busy, { scheduler });",
+    "fibers.push(run(load));",
+    "Fiber.runIn(run(load), scope);",
+    "const start = () => run(load);",
+    "const watch = () => {\n  return Effect.runFork(load);\n};",
+    "const made = Effect.runForkWith(context)(span).pollUnsafe();",
+    "const fiber = load.pipe(Effect.runFork);",
+    "const kept = done ? run(load) : undefined;",
+    "{\n  const run = (effect) => effect;\n  button.onclick = () => run(load);\n}",
+  ].map((body) => ({ name: body, code: forking(body) })),
+  invalid: [
+    "run(Save.write(slot, save));",
+    "void run(load);",
+    "Effect.runFork(player.pause);",
+    "Effect.runForkWith(context)(load);",
+    "load.pipe(Effect.runFork);",
+    "load.pipe(run);",
+    "button.onclick = () => run(Save.write(slot, save));",
+    "button.onclick = () => Effect.runFork(player.seek(10));",
+    'button.addEventListener("click", () => run(load));',
+    "slider.oninput = () => { run(Setting.set(Volume, 1)); };",
+    "button.onclick = () => ready && run(load);",
+    "const runFork = Effect.runFork;\nrunFork(load);",
+  ].map((body) => ({
+    name: body,
+    code: forking(body),
+    errors: [
+      {
+        message:
+          /^This drops the fiber that Effect\.runFork or Effect\.runForkWith returns, so what the effect fails with is lost: .* Where the effect finishes at once, as a page's own store does, run it with Effect\.runSyncWith\(context\).* Where it may wait, run it with Effect\.runPromiseWith\(context\)/u,
+      },
+    ],
+  })),
+});
+
 /**
  * A workspace on disk, as the rules that read the packages read one: `packages/kit`, whose
  * entries are `src/index.ts` and `src/Mod.ts`, and `packages/other`, which imports it.
