@@ -2,7 +2,7 @@ import type { ComponentDef } from "arcadekit/ecs";
 import * as Transform2d from "arcadekit/Transform2d";
 import * as Transform3d from "arcadekit/Transform3d";
 
-import type { KindOptions } from "../Three.ts";
+import type { KindOptions } from "./Three.ts";
 
 /** The module whose components place the entities of a kind. */
 type Transform = typeof Transform3d | typeof Transform2d;

@@ -5,17 +5,17 @@ import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
 import type { Object3D, Scene as ThreeScene } from "three";
 
-import type { ObjectsOptions, ObjectsShared } from "../Objects.ts";
-import { Scene } from "../Scene.ts";
-import type { Entries, Needs } from "../Three.ts";
-import { FromAssets } from "./assets.ts";
-import type { Angle, Columns, Xy, Xyz, Xyzw } from "./columns.ts";
-import { Holdings, heldIn } from "./holdings.ts";
-import type { Kept } from "./holdings.ts";
-import { isFlat, placedBy, required } from "./kind.ts";
-import type { Placeable, Placing } from "./kind.ts";
-import { smoothOf, storesOf } from "./smooth.ts";
-import type { Smooth, Stores } from "./smooth.ts";
+import { FromAssets } from "./AssetsBuilt.ts";
+import type { ObjectsOptions, ObjectsShared } from "./Objects.ts";
+import { Scene } from "./Scene.ts";
+import { Holdings, heldIn } from "./SceneHoldings.ts";
+import type { Kept } from "./SceneHoldings.ts";
+import type { Entries, Needs } from "./Three.ts";
+import { isFlat, placedBy, required } from "./ThreeKind.ts";
+import type { Placeable, Placing } from "./ThreeKind.ts";
+import { smoothOf, storesOf } from "./ThreeSmooth.ts";
+import type { Smooth, Stores } from "./ThreeSmooth.ts";
+import type { Angle, Columns, Xy, Xyz, Xyzw } from "./Util/Columns.ts";
 
 /** The options of `Three.objectsFrom`, as its system reads them. */
 interface Bundled<

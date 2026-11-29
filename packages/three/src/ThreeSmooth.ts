@@ -3,8 +3,8 @@ import type { EntityColumn } from "arcadekit/ecs";
 import * as Transform2d from "arcadekit/Transform2d";
 import * as Transform3d from "arcadekit/Transform3d";
 
-import type { KindOptions } from "../Three.ts";
-import type { Angle, Numbers, Xy, Xyz, Xyzw } from "./columns.ts";
+import type { KindOptions } from "./Three.ts";
+import type { Angle, Numbers, Xy, Xyz, Xyzw } from "./Util/Columns.ts";
 
 /**
  * What the app keeps of its entities a tick ago, as `Transform3d.smooth`,

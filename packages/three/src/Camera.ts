@@ -25,7 +25,7 @@ import type { ComponentDef } from "arcadekit/ecs";
 import type * as System from "arcadekit/System";
 import type { Effect } from "effect";
 
-import * as internal from "./internal/camera.ts";
+import * as internal from "./CameraSystem.ts";
 import type { Scene } from "./Scene.ts";
 import type { Needs } from "./Three.ts";
 
