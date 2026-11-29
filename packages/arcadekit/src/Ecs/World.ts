@@ -289,7 +289,7 @@ export class World {
 
   /** @internal Depth of query iteration in progress. */
   _iterating = 0;
-  /** The loops whose accessors are out, until the world's entities change. */
+  /** The loops of `single` whose accessors are out, until the world's entities change. */
   private readonly handedOut: Loop[] = [];
   /**
    * @internal How many times `restore` has put a snapshot back. A view
@@ -2991,7 +2991,7 @@ export class World {
 
   /**
    * Refuses a change of the world's entities where it can't be made, and
-   * otherwise retracts the accessors that loops handed out, which it may
+   * otherwise retracts the accessors that `single` handed out, which it may
    * leave on rows that are other entities' now.
    */
   private changing(op: string): void {
@@ -3013,7 +3013,7 @@ export class World {
     }
   }
 
-  /** @internal A loop hands out accessors, which the world's next change of its entities retracts. */
+  /** @internal `single` hands out accessors, which the world's next change of its entities retracts. */
   _handOut(loop: Loop): void {
     loop.handedOut = true;
     this.handedOut.push(loop);

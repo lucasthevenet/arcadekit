@@ -65,9 +65,9 @@ const query = <const D extends Terms>(
     terms.filter((def) => more.readDefs?.includes(def) !== true)
   );
 
-/** What reading or writing a field throws through an accessor kept after the world's entities changed. */
+/** What reading or writing a field throws through an accessor of single kept after the world's entities changed. */
 const retracted = (name: string, field: string): string =>
-  `"${name}.${field}" was used through an accessor that each() or single() handed out before the world's entities last changed. A spawn, a despawn, an add or a remove, and a restore or a rewind, can move an entity to another row, and the accessor would read and write another entity's. Read the entity again with world.get(entity, ${name.split("/").pop()}), or ask the query again. To change the world's entities while you hold an accessor, queue the change on Commands.`;
+  `"${name}.${field}" was used through an accessor that single() handed out before the world's entities last changed. A spawn, a despawn, an add or a remove, and a restore or a rewind, can move an entity to another row, and the accessor would read and write another entity's. Read the entity again with world.get(entity, ${name.split("/").pop()}), or ask the query again. To change the world's entities while you hold an accessor, queue the change on Commands.`;
 
 /**
  * What reading or writing a field throws through an accessor kept from each
@@ -1502,20 +1502,16 @@ describe("what each hands its callback", () => {
         );
         const Players = query([Health, def], [Stunned]);
         const [health, every] = world.view(Players).single();
-        let thawed: Record<string, unknown> = {};
-        let frozen: Record<string, unknown> = {};
-        world.view(query([def])).each((one, entity) => {
-          if (entity === player) {
-            thawed = one;
-          }
-        });
+        const PlayersEvery = query([def], [Stunned]);
+        const thawed: Record<string, unknown> = world
+          .view(PlayersEvery)
+          .single()[0];
         world.freeze();
-        world.view(query([def])).each((one, entity) => {
-          if (entity === player) {
-            frozen = one;
-          }
-        });
+        const frozen: Record<string, unknown> = world
+          .view(PlayersEvery)
+          .single()[0];
         world.thaw();
+        expect([thawed.i32, frozen.i32]).toEqual([-3, -3]);
 
         change(world, other);
         const state = () => [
@@ -1588,8 +1584,8 @@ describe("what each hands its callback", () => {
       });
       world.thaw();
 
-      // Nothing changed the world's entities since, and the loops left their
-      // accessors on the last entity they visited.
+      // Nothing changed the world's entities since: the loops' return alone
+      // refuses what they handed out.
       const state = () => [
         world.hash(),
         entities.map((entity) => [
@@ -1919,8 +1915,8 @@ describe("randomized comparison against a simple model", () => {
       const model = new Map<Entity, Map<number, Record<string, number>>>();
       const dead: Entity[] = [];
       const checks = makeChecks();
-      // Every step changes the world's entities, so an accessor kept across
-      // one refuses, and the loop that handed it out binds again.
+      // An accessor kept past its loop refuses, across every change of the
+      // world's entities a step makes, and the next loop moves it on.
       const positions = world.view(query([Position]));
       const keep = (step: number): { readonly x: number } | undefined => {
         let kept: { readonly x: number } | undefined;
@@ -1987,7 +1983,7 @@ describe("randomized comparison against a simple model", () => {
           checks.check(
             `step ${step}: a kept accessor read`,
             refusal(() => kept.x),
-            retracted("st/Position", "x")
+            returned("st/Position")
           );
         }
       }

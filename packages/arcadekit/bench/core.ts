@@ -170,8 +170,9 @@ const Fews = query([Position, Velocity], { withDefs: [Few] });
  * Median milliseconds of a round, of `perSample` a sample: a change of the
  * world's entities, then `visit`'s loops. The change gives a sparse tag to
  * one of the 100,000, or takes it back. Like every change of the entities,
- * it retracts each accessor a loop handed out, and the loop binds its own
- * again on its next visit. Also the rounds it ran.
+ * it retracts each accessor `single` handed out. A loop of `each` has none
+ * out by then: it left them at a row that refuses when it returned. Also the
+ * rounds it ran.
  */
 const changing = (
   world: World,

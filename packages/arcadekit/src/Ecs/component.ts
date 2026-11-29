@@ -452,6 +452,24 @@ export interface Row {
 }
 
 /**
+ * @internal A row that no column has: an accessor whose row it is throws
+ * when it is read or written, and names `names`, the components it can be
+ * of. `each` leaves its rows there when it returns, so that an accessor kept
+ * past the loop refuses, for one assignment per row. It is no number but a
+ * key that throws when it is made a property key, since a typed array
+ * ignores an index it doesn't have, and the getters and setters check
+ * nothing.
+ */
+export const refusedRow = (names: readonly string[]): number =>
+  ({
+    [Symbol.toPrimitive]: (): never => {
+      throw new Error(
+        `An accessor of ${names.map((name) => `"${name}"`).join(" or ")} was used after the each() that handed it out returned. One accessor serves every entity the loop visits, and kept, it would read and write the entity the loop ended on. Keep the entity's id instead, and read it with ${names.map((name) => `world.get(entity, ${name.split("/").pop()})`).join(" or ")}, or take the one entity a query matches with single().`
+      );
+    },
+  }) as unknown as number;
+
+/**
  * @internal What a query's loop is handed for one of its terms: an object
  * with a property per field, which reads and writes the row its loop is
  * at, and what points it at a table's columns.
@@ -471,8 +489,9 @@ export interface Accessor {
   ): void;
   /**
    * Points the fields at columns that throw when read or written, once the
-   * world's entities changed: kept, the accessor would read and write a row
-   * that is now another entity's, or a column the table no longer uses.
+   * world's entities changed: kept, an accessor of `single` would read and
+   * write a row that is now another entity's, or a column the table no
+   * longer uses.
    */
   retract(): void;
 }
@@ -1093,7 +1112,7 @@ export const makeAccessor = (
     retract() {
       retracted ??= fields.map((field) =>
         refusing(
-          `"${name}.${field}" was used through an accessor that each() or single() handed out before the world's entities last changed. A spawn, a despawn, an add or a remove, and a restore or a rewind, can move an entity to another row, and the accessor would read and write another entity's. Read the entity again with world.get(entity, ${name.split("/").pop()}), or ask the query again. To change the world's entities while you hold an accessor, queue the change on Commands.`
+          `"${name}.${field}" was used through an accessor that single() handed out before the world's entities last changed. A spawn, a despawn, an add or a remove, and a restore or a rewind, can move an entity to another row, and the accessor would read and write another entity's. Read the entity again with world.get(entity, ${name.split("/").pop()}), or ask the query again. To change the world's entities while you hold an accessor, queue the change on Commands.`
         )
       );
       for (let f = 0; f < binders.length; f++) {
