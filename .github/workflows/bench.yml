@@ -1,18 +1,21 @@
 name: Benchmarks
 
-# Did the pull request make the storage core, or what an app's stages cost, slower?
-# `bench/compare.ts` runs the variants of `bench/core.ts`, and with `--suite app` those of
-# `bench/app.ts`, for what the pull request would be merged into and for the pull request,
-# turn and turn about on one machine, and fails if any is slower by more than the noise.
-# A commit that slows a variant on purpose says so in its message, with a line
+# Did the pull request make the storage core, what an app's stages cost, or the loops that
+# draw slower? `bench/compare.ts` runs the variants of `bench/core.ts`, and with `--suite app`
+# those of `bench/app.ts`, and `@arcadekit/three`'s `bench/compare.ts` those of its
+# `bench/instances.ts`, for what the pull request would be merged into and for the pull
+# request, turn and turn about on one machine, and fails if any is slower by more than the
+# noise. A commit that slows a variant on purpose says so in its message, with a line
 # `Bench-slower: <variants>`, and the check then reports it and does not fail on it.
-# `bench/verdict.ts` says how it decides.
+# `packages/arcadekit/bench/verdict.ts` says how it decides.
 
 on:
   pull_request:
     paths:
       - packages/arcadekit/src/**
       - packages/arcadekit/bench/**
+      - packages/three/src/**
+      - packages/three/bench/**
       - pnpm-lock.yaml
       - .github/workflows/bench.yml
 
@@ -24,7 +27,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether the pull request changed what the storage core's and an app's stages' comparisons
+  # measure: a change to @arcadekit/three alone runs the workflow for the loops that draw.
+  arcadekit:
+    name: arcadekit changed
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: diff
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- packages/arcadekit/src packages/arcadekit/bench pnpm-lock.yaml .github/workflows/bench.yml; then
+            echo changed=false >> "$GITHUB_OUTPUT"
+          else
+            echo changed=true >> "$GITHUB_OUTPUT"
+          fi
   compare:
+    needs: arcadekit
+    if: needs.arcadekit.outputs.changed == 'true'
     strategy:
       # Each suite on a machine of its own, and each reported whatever the other found.
       fail-fast: false
@@ -50,3 +73,24 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: ../base
       - run: pnpm --filter arcadekit bench:compare "$GITHUB_WORKSPACE/../base" --suite ${{ matrix.suite }}
+  # The loops that draw, on every pull request the workflow runs for: they are made of
+  # arcadekit's source as much as of @arcadekit/three's. Every variant makes every run, 30 a
+  # build, which takes about half an hour.
+  draw:
+    name: drawing
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: git worktree add ../base HEAD^1
+      - run: pnpm install --frozen-lockfile
+        working-directory: ../base
+      - run: pnpm --filter @arcadekit/three bench:compare "$GITHUB_WORKSPACE/../base"

@@ -20,6 +20,10 @@
  *   (cd ../base && pnpm install --frozen-lockfile)
  *   pnpm --filter @arcadekit/three bench:compare "$PWD/../base"
  *
+ * The `Benchmarks` workflow, `.github/workflows/bench.yml`, runs it on a
+ * pull request that touches the source or the benchmarks of either package,
+ * against what the pull request would be merged into.
+ *
  * It runs as `arcadekit`'s comparison does, by its `bench/checkouts.ts`,
  * and judges by `judgeAll` of its `bench/verdict.ts`, which reads every
  * run where the storage core's rule reads the fastest: a variant is slower
