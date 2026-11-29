@@ -5,6 +5,7 @@
  *
  *   const Physics = Plugin.define("physics/Physics")
  *   const Velocity = Physics.component("physics/Velocity", { x: Field.f32 })
+ *   const Movement = Physics.tick("physics/Movement", function* () { ... })
  *
  *   const PhysicsLive = Physics.make({
  *     systems: [Movement, Collision, Draw],
@@ -20,10 +21,13 @@
  *
  *   const app = yield* App.make(App.define({ plugins: [Combat, Audio] }))
  *
- * `Plugin.define` names a plugin before it is made. Its `component` defines
- * a component that only that plugin acts on, so a game that spawns a
- * velocity and leaves `PhysicsLive` out doesn't compile. `Plugin.make` makes
- * a plugin from its name directly, as `Combat` is made.
+ * `Plugin.define` defines a plugin by its contract: its name and the plugins
+ * it depends on. The plugin's pieces are written against the definition.
+ * Its `component` defines a component that only the plugin acts on, so a
+ * game that spawns a velocity and leaves `PhysicsLive` out doesn't compile.
+ * Its `tick` defines a system that may spawn only what the plugin and those
+ * it depends on keep. `make` finishes the plugin. `Plugin.make` makes a
+ * plugin of its name and all of the rest at once, as `Combat` is made.
  *
  * A plugin that several others depend on is installed once. Its systems are
  * registered once, and its layer is built once.
@@ -36,7 +40,7 @@
  */
 import type { Effect, Layer } from "effect";
 
-import type * as Action from "./Action.ts";
+import * as Action from "./Action.ts";
 import { Component } from "./Ecs/component.ts";
 import type {
   Closed,
@@ -49,7 +53,7 @@ import type {
   Storage,
 } from "./Ecs/component.ts";
 import type { BuiltIn, Sim } from "./Services.ts";
-import type * as System from "./System.ts";
+import * as System from "./System.ts";
 
 declare const Types: unique symbol;
 
@@ -148,7 +152,9 @@ export interface Installed<out Id extends string> {
  *
  * A plugin's definition marks the components it defines: see
  * `Plugin.define`. Mark with `KeptBy` what a definition's `component`
- * doesn't define: a tag, a relation, or a component defined elsewhere.
+ * doesn't define: a tag, a relation, or a component defined elsewhere. A
+ * definition checks what its systems, handlers and setup spawn against
+ * either mark.
  *
  *   const Def = Component.tag("physics/Frozen")
  *   export const Frozen: Plugin.KeptBy<typeof Def, "physics/Physics"> = Def
@@ -534,8 +540,12 @@ export type Made<
  *
  * **Details**
  *
- * - `Plugin.define(name).make(options)` makes the same plugin, from a
- *   definition that also defines the components only the plugin acts on.
+ * - `Plugin.define(name, { plugins }).make(options)` makes the same plugin
+ *   from a definition, which its components, systems and handlers are
+ *   written against. `Plugin.make` is enough for a plugin that keeps no
+ *   component and whose systems need no check where they are written: a
+ *   game that leaves out a plugin it needs still doesn't compile, where it
+ *   is run.
  * - A plugin that two others depend on is installed once. Two different
  *   plugins with the same name are refused when the app is made.
  * - If a layer or a setup fails, `App.make` fails with that error.
@@ -564,10 +574,38 @@ export const make = <
   plugins: options.plugins ?? [],
 });
 
+const UNLISTED_MSG =
+  "This system, handler or setup spawns or adds a component that a plugin outside its definition keeps. Add the plugin named here to the plugins that Plugin.define is given." as const;
+
+type Unlisted<Eff, Id extends string, P extends readonly Any[]> = Exclude<
+  Extract<System.GenServices<Eff>, Installed<string>>,
+  Installed<Id> | ProvidedOf<P[number]>
+>;
+
+type Listed<Eff, Id extends string, P extends readonly Any[], Ok> = [
+  Unlisted<Eff, Id, P>,
+] extends [never]
+  ? Ok
+  : {
+      readonly [K in typeof UNLISTED_MSG]: Unlisted<
+        Eff,
+        Id,
+        P
+      >["~arcadekit/Plugin.Installed"];
+    };
+
 /**
  * A plugin's contract, as `Plugin.define` returns it: its name and the
- * plugins it depends on. The components only the plugin acts on are
- * defined from it, and `make` finishes the plugin.
+ * plugins it depends on. The plugin's pieces are written against it, each in
+ * its own file if need be: the components that only the plugin acts on, its
+ * systems of the tick and its action handlers. `make` finishes the plugin
+ * with them.
+ *
+ * A system that `tick` makes, a handler that `handler` makes and the
+ * `setup` that `make` is given spawn and add only what this plugin keeps
+ * and what the plugins in `plugins` keep, at any depth. One that spawns or
+ * adds a component that another plugin keeps doesn't compile. The error is
+ * at its body, and names the plugin to list in `plugins`.
  *
  * @category Models
  */
@@ -596,9 +634,46 @@ export interface Definition<
     options?: ComponentOptions<S, St, Req>
   ) => ComponentDef<S, St, N, Closed<Req[number]>, Kept<Req[number]> | Id>;
   /**
+   * Defines a system of the tick, as `System.tick` does, and returns the
+   * same system. A body that spawns or adds a component that a plugin
+   * outside the definition keeps doesn't compile: the error is at the body,
+   * and names that plugin. A body that `System.tick` refuses is refused too.
+   *
+   * There is no `frame` or `input`. A system of the frame or of input can't
+   * require `Commands`, so it never spawns a kept component: make it with
+   * `System.frame` or `System.input`.
+   */
+  readonly tick: <
+    const N extends string,
+    Eff extends Effect.Effect<unknown, unknown, unknown>,
+  >(
+    name: N,
+    body: Listed<Eff, Id, P, System.TickBody<Eff>>
+  ) => ReturnType<typeof System.tick<N, Eff>>;
+  /**
+   * Defines an action's handler, as `Action.handler` does, and returns the
+   * same handler. Its body is checked as the body of `tick` is. A body that
+   * fails with an error its action doesn't declare is refused, as
+   * `Action.handler` refuses it.
+   */
+  readonly handler: <
+    N extends string,
+    Payload,
+    E,
+    Eff extends Effect.Effect<unknown, E, unknown>,
+    A,
+  >(
+    action: Action.Action<N, Payload, E>,
+    body: Listed<Eff, Id, P, Action.HandlerBody<Payload, Eff, A>>
+  ) => ReturnType<typeof Action.handler<N, Payload, E, Eff, A>>;
+  /**
    * Finishes the plugin, as `Plugin.make` makes it of the definition's name
    * and `plugins` and of `options`. It takes no `plugins`: the definition
-   * has them.
+   * has them. Its `setup` is checked as the body of `tick` is.
+   *
+   * A system in `systems` or a handler in `handlers` that the definition
+   * didn't make isn't checked: what it requires of another plugin is
+   * required of the game, as it is of a plugin that `Plugin.make` makes.
    */
   readonly make: <
     S extends readonly AnySystem[] = readonly [],
@@ -606,16 +681,20 @@ export interface Definition<
     L extends Layer.Layer<never, unknown, unknown> = Layer.Layer<never>,
     SU extends Effect.Effect<void, unknown, unknown> = Effect.Effect<void>,
   >(
-    options: MakeOptions<S, H, L, SU> & Checked<P, S, H>
+    options: MakeOptions<S, H, L, SU> & {
+      readonly setup?: Listed<SU, Id, P, unknown>;
+    } & Checked<P, S, H>
   ) => Made<Id, S, H, L, SU, P>;
 }
 
 /**
  * Defines a plugin by its contract, before it is made: its name and the
- * plugins it depends on.
+ * plugins it depends on. The plugin's components, systems and handlers are
+ * written against the definition, and its `make` finishes the plugin.
  *
- *   export const Physics = Plugin.define("physics/Physics")
+ *   export const Physics = Plugin.define("physics/Physics", { plugins: [Timer.plugin] })
  *   export const Velocity = Physics.component("physics/Velocity", { x: Field.f32 })
+ *   export const Movement = Physics.tick("physics/Movement", function* () { ... })
  *
  *   export const PhysicsLive = Physics.make({ systems: [Movement] })
  *
@@ -625,11 +704,16 @@ export interface Definition<
  *   one, and leaves `PhysicsLive` out doesn't compile: `App.make` requires
  *   `Plugin.Installed<"physics/Physics">`. Reading it in a query requires
  *   nothing.
+ * - A system of `Physics.tick`, a handler of `Physics.handler` or the
+ *   `setup` of `Physics.make` may spawn a velocity, or a `Timer.Lifetime`,
+ *   which `Timer.plugin` keeps. One that spawns or adds a component that
+ *   another plugin keeps doesn't compile, and the error is at its body.
  * - `name` is a literal the compiler reads. A name typed `string` doesn't
  *   compile, since the components defined from it would require no plugin.
  * - `Plugin.define(name, { plugins }).make(options)` is the plugin that
  *   `Plugin.make(name, { plugins, ...options })` makes. `component` is
- *   `Component.define`: the mark is in the component's type alone.
+ *   `Component.define`, `tick` is `System.tick` and `handler` is
+ *   `Action.handler`: what they check is in the types alone.
  * - Mark a tag, a relation, or a component defined elsewhere with
  *   `Plugin.KeptBy`.
  *
@@ -648,5 +732,7 @@ export const define = <
   name,
   plugins: options.plugins ?? ([] as unknown as readonly [...P]),
   component: Component.define,
+  tick: System.tick as Definition<Id, P>["tick"],
+  handler: Action.handler as Definition<Id, P>["handler"],
   make: (rest) => make(name as Id, { ...options, ...rest }),
 });

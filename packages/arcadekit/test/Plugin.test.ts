@@ -9,6 +9,7 @@ import {
   EntityId,
   Event,
   Field,
+  Frame,
   Plugin,
   Query,
   Resource,
@@ -146,6 +147,24 @@ const wound = Action.handler(Wound, function* ({ hp }) {
     commands.add(entity, Health.of({ hp }));
   }
 });
+
+const Rigging = Plugin.define("pl/Rigging");
+const Rope = Rigging.component("pl/Rope", { length: Field.f32 });
+const RiggingLive = Rigging.make({});
+
+const Crew = Plugin.define("pl/Crew", { plugins: [RiggingLive] });
+const Sailor = Crew.component("pl/Sailor", { skill: Field.i32 });
+const CrewLive = Crew.make({});
+
+const Navy = Plugin.define("pl/Navy", { plugins: [CrewLive] });
+
+const Cannon = Plugin.define("pl/Cannon");
+const Shot = Cannon.component("pl/Shot", { mass: Field.f32 });
+const CannonLive = Cannon.make({});
+
+type Unlisted<Id extends string> = {
+  readonly "This system, handler or setup spawns or adds a component that a plugin outside its definition keeps. Add the plugin named here to the plugins that Plugin.define is given.": Id;
+};
 
 describe("plugins", () => {
   it("are refused when one is typed any, as one whose import failed is, and the error says so where it is", () => {
@@ -415,6 +434,156 @@ describe("plugins", () => {
         yield* withApp(App.make(game, { save: save.value }), (app) =>
           Effect.gen(function* () {
             expect(yield* app.read(areas)).toEqual([3]);
+          })
+        );
+      })
+  );
+
+  it("are checked by their definition, whose systems spawn and add only what the plugin and those it depends on keep, at any depth", () => {
+    Crew.tick("pl/Hire", function* () {
+      (yield* Commands.spawns(Sailor)).spawn(Sailor.of({ skill: 1 }));
+    });
+    Crew.tick("pl/Coil", function* () {
+      (yield* Commands.spawns(Rope)).spawn(Rope.of({ length: 2 }));
+    });
+    Navy.tick("pl/Muster", function* () {
+      (yield* Commands.spawns(Rope, Sailor)).spawn(
+        Rope.of({ length: 2 }),
+        Sailor.of({ skill: 1 })
+      );
+    });
+    Navy.tick(
+      "pl/Fire",
+      // @ts-expect-error a component that a plugin outside the definition keeps
+      function* () {
+        (yield* Commands.spawns(Shot)).spawn(Shot.of({ mass: 1 }));
+      }
+    );
+    expectTypeOf<
+      Parameters<
+        typeof Navy.tick<
+          "pl/Fire",
+          Effect.Effect<void, never, Plugin.Installed<"pl/Cannon">>
+        >
+      >[1]
+    >().toEqualTypeOf<Unlisted<"pl/Cannon">>();
+    Navy.tick(
+      "pl/Watch",
+      // @ts-expect-error a tick reads no frame, as System.tick refuses
+      function* () {
+        yield* Frame;
+      }
+    );
+  });
+
+  it("are checked by their definition, whose handlers spawn and add only what the plugin and those it depends on keep, as Action.handler makes them", () => {
+    const Hire = Action.define("pl/Hire", {
+      payload: Schema.Struct({ skill: Schema.Int }),
+    });
+    const hire = function* ({ skill }: { readonly skill: number }) {
+      const commands = yield* Commands.spawns(Sailor);
+      commands.spawn(Sailor.of({ skill }));
+      return skill;
+    };
+    expectTypeOf(Crew.handler(Hire, hire)).toEqualTypeOf(
+      Action.handler(Hire, hire)
+    );
+    Crew.handler(Hire, function* () {
+      (yield* Commands.spawns(Rope)).spawn(Rope.of({ length: 2 }));
+    });
+    Navy.handler(Hire, function* ({ skill }) {
+      (yield* Commands.spawns(Rope, Sailor)).spawn(
+        Rope.of({ length: 2 }),
+        Sailor.of({ skill })
+      );
+    });
+    Navy.handler(
+      Hire,
+      // @ts-expect-error a component that a plugin outside the definition keeps
+      function* () {
+        (yield* Commands.spawns(Shot)).spawn(Shot.of({ mass: 1 }));
+      }
+    );
+    class Mutiny extends Data.TaggedError("Mutiny")<{}> {}
+    Navy.handler(
+      Hire,
+      // @ts-expect-error an error the action's schema doesn't declare, as Action.handler refuses
+      function* () {
+        return yield* new Mutiny();
+      }
+    );
+  });
+
+  it("are checked by their definition, whose setup spawns and adds only what the plugin and those it depends on keep", () => {
+    const NavyLive = Navy.make({
+      setup: Effect.gen(function* () {
+        (yield* Commands.spawns(Rope, Sailor)).spawn(
+          Rope.of({ length: 2 }),
+          Sailor.of({ skill: 1 })
+        );
+      }),
+    });
+    expectTypeOf(App.make(App.define({ plugins: [NavyLive] }))).toExtend<
+      Effect.Effect<unknown, never>
+    >();
+    Navy.make({
+      // @ts-expect-error a component that a plugin outside the definition keeps
+      setup: Effect.gen(function* () {
+        (yield* Commands.spawns(Shot)).spawn(Shot.of({ mass: 1 }));
+      }),
+    });
+  });
+
+  it("are not checked by their definition where a system it didn't make is listed, and the game requires the plugin that system spawns for", () => {
+    const Fire = System.tick("pl/Fire", function* () {
+      (yield* Commands.spawns(Shot)).spawn(Shot.of({ mass: 1 }));
+    });
+    const NavyLive = Navy.make({ systems: [Fire] });
+    const made = App.make(App.define({ plugins: [NavyLive] }));
+    expectTypeOf<Effect.Services<typeof made>>().toEqualTypeOf<
+      Plugin.Installed<"pl/Cannon">
+    >();
+    expectTypeOf(
+      App.make(App.define({ plugins: [CannonLive, NavyLive] }))
+    ).toExtend<Effect.Effect<unknown, never>>();
+  });
+
+  it.effect(
+    "run the systems and handlers their definition makes, which are those System.tick and Action.handler make",
+    () =>
+      Effect.gen(function* () {
+        const Tides = Plugin.define("pl/Tides");
+        const Water = Tides.component("pl/Water", { level: Field.f32 });
+        const rise = function* () {
+          (yield* Query.View(Query.all(Water).pipe(Query.writes(Water)))).each(
+            (water) => {
+              water.level += 1;
+            }
+          );
+        };
+        const Rise = Tides.tick("pl/Rise", rise);
+        expectTypeOf(Rise).toEqualTypeOf(System.tick("pl/Rise", rise));
+        const Pour = Action.define("pl/Pour", {
+          payload: Schema.Struct({ level: Schema.Number }),
+        });
+        const pour = Tides.handler(Pour, function* ({ level }) {
+          (yield* Commands.spawns(Water)).spawn(Water.of({ level }));
+        });
+        const game = App.define({
+          plugins: [Tides.make({ systems: [Rise], handlers: [pour] })],
+        });
+        const levels = Effect.gen(function* () {
+          const found: number[] = [];
+          (yield* Query.View(Query.all(Water))).each((water) => {
+            found.push(water.level);
+          });
+          return found;
+        });
+        yield* withApp(App.make(game), (app) =>
+          Effect.gen(function* () {
+            yield* app.dispatch(Pour, { level: 2 });
+            yield* app.tick(1);
+            expect(yield* app.read(levels)).toEqual([3]);
           })
         );
       })
