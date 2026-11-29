@@ -8,6 +8,14 @@ Two packages are published from here: [`arcadekit`](packages/arcadekit), the kit
 - [Roadmap](https://github.com/lucasthevenet/arcadekit/issues/173): what to build next, in order, what is not built yet, and what to revisit before a stable release. Each piece of it is an issue.
 - [AGENTS.md](AGENTS.md): the repository's layout and commands.
 
+## Snapshots
+
+Every pull request and every push to `main` publishes both packages to [pkg.pr.new](https://pkg.pr.new/~/lucasthevenet/arcadekit). Install them at the same commit, by its short SHA or by `main`:
+
+```sh
+pnpm add arcadekit@https://pkg.pr.new/lucasthevenet/arcadekit/arcadekit@<sha> @arcadekit/three@https://pkg.pr.new/lucasthevenet/arcadekit/@arcadekit/three@<sha>
+```
+
 ## Development
 
 ```sh
