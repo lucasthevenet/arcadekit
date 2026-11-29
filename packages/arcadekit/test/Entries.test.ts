@@ -198,8 +198,8 @@ describe("the package's entries", () => {
     );
   });
 
-  // What only a page can use: arcadekit/Browser's folder, internal/ with
-  // it, and no other entry's.
+  // What only a page can use: arcadekit/Browser's folder, the files that
+  // are no entry with it, and no other entry's.
   const browserFiles = Object.keys(sources)
     .filter((file) => file.startsWith("../src/Browser/"))
     .toSorted();
@@ -330,7 +330,7 @@ describe("arcadekit/Net", () => {
       ).toEqual([]);
       // Nor the session, the peer or what finds they have drifted apart.
       expect(
-        files.filter((file) => /Net\/(?:Session|Peer|Drift)\.ts$/u.test(file)),
+        files.filter((file) => /Net\/(?:Session|peer|Drift)\.ts$/u.test(file)),
         entry
       ).toEqual([]);
     }

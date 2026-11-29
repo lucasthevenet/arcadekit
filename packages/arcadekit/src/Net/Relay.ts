@@ -137,7 +137,7 @@ export interface Options {
  *
  * @category Hosting
  */
-export const anyone: unique symbol = Symbol.for("arcadekit/net/Relay/anyone");
+export const anyone: unique symbol = Symbol.for("arcadekit/Net/Relay/anyone");
 
 /**
  * Who the host has proven a peer to be, as `join` takes it: the one name the

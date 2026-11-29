@@ -8,15 +8,28 @@ Run every command with `pnpm` from the repository root.
   - A file is an entry when the package's `exports` names it by its `source` condition (`tooling/lint/entries.ts`). `src/<Module>.ts` is the entry `arcadekit/<Module>`.
   - `src/Net/` holds the modules of `arcadekit/Net`, for games that several machines play.
   - `src/Ecs/` is the storage core, in plain TypeScript with no Effect.
-  - `src/Browser/` holds what only a page can use, the entry `arcadekit/Browser`. Each PascalCase module there is an entry `arcadekit/Browser/<Module>`. `internal/` is not an entry.
+  - `src/Browser/` holds what only a page can use, the entry `arcadekit/Browser`. Each PascalCase module there is an entry `arcadekit/Browser/<Module>`.
+  - `src/App/` is the app's runtime, beside `src/App.ts`. `src/Util/` holds what has no subject of its own. Neither has an `index.ts`, and neither is an entry.
   - `test/` and `bench/` sit beside `src/`.
-- `packages/three/`: the `@arcadekit/three` package, with the same layout.
+- `packages/three/`: the `@arcadekit/three` package, with the same layout. Its one folder is `src/Util/`.
 - `examples/`: the examples. Each one is a private workspace package with its code in `src/`. It imports `arcadekit` and `@arcadekit/three` by their entries, as a game does. The examples are `demo`, `duel`, `page`, `three`, `relay` and `relay-cloudflare`.
 - `website/`: the docs site. Its pages are in `website/src/content/docs/`. The reference is generated from the packages' doc comments. `website/README.md` says how the site works.
 - `tooling/lint/`: the Oxlint plugin `arcadekit` (`plugin.ts`), which `oxlint.config.ts` turns on, and the checks of the packed packages (`packages.sh`).
 - `tooling/build/`: the files that the build and the tests run.
-- `tooling/layout/`: the tool that moves the packages' files and rewrites what names them (`move.ts`), from the rows of `moves.json`, and the check that a move left the build the same (`same-build.ts`).
+- `tooling/layout/`: the tool that moves the packages' files and rewrites what names them (`move.ts`), from a file of rows that `--moves` names, and the check that a move left the build the same (`same-build.ts`).
 - `.changeset/`: pending release notes.
+
+The packages' source is laid out as Alchemy lays out its own:
+
+- A module is a PascalCase file at `src/`. A folder of modules, such as `src/Net/`, is PascalCase, and its `index.ts` is its entry.
+- A file goes by its subject: the module whose types it implements or whose rules it enforces, however many modules import it. It sits beside that module, named after it (`src/ReplayLayout.ts`, `src/EventBus.ts`), or in that module's folder (`src/Net/peer.ts`).
+- A module whose parts are many has a folder of its own beside its file, with no `index.ts`: `src/App/` beside `src/App.ts`. A file there carries no `App` prefix.
+- A file with no subject of its own is in `src/Util/` of its package, which is flat.
+- A file in a folder of `src/` that is no entry is PascalCase when it exports a type or a class of its own name (`src/App/Inbox.ts`), and camelCase otherwise (`src/App/build.ts`).
+- A name no game writes, in an entry or in a file an entry re-exports from, is tagged `@internal` where it lives. The `exports` map keeps every other file out of a game's reach.
+- No folder is named `internal`, no file is named `internal.ts`, and every folder of `src/` is PascalCase.
+
+The Oxlint rule `arcadekit/layout` refuses a file that breaks the last rule, or the rule of a file's case in a folder.
 
 ## Commands
 

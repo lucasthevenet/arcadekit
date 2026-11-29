@@ -372,12 +372,12 @@ new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
     {
       name: "arcadekit/Browser/Browser imports its folder and the browser platform",
       filename: arcadekit("Browser/Browser.ts"),
-      code: `import * as page from "./internal/page";\nimport * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";`,
+      code: `import * as page from "./page";\nimport * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";`,
     },
     {
       name: "a file of src/Browser/ imports the game's modules, its folder and the browser platform",
-      filename: arcadekit("Browser/internal/audio.ts"),
-      code: `import * as Sound from "../../Sound";\nimport { describe } from "./decode";\nimport * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";`,
+      filename: arcadekit("Browser/webAudio.ts"),
+      code: `import * as Sound from "../Sound";\nimport { describe } from "./decode";\nimport * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";`,
     },
     replaying(
       "a source of @arcadekit/three imports arcadekit by its entries",
@@ -415,12 +415,12 @@ new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
     {
       name: "another entry imports a file of src/Browser/",
       filename: arcadekit("Input.ts"),
-      code: `import { listen } from "./Browser/internal/devices";`,
+      code: `import { listen } from "./Browser/devices";`,
       errors: 1,
     },
     {
       name: "a file of src/Browser/ imports a package arcadekit/Browser may not",
-      filename: arcadekit("Browser/internal/audio.ts"),
+      filename: arcadekit("Browser/webAudio.ts"),
       code: `import * as THREE from "three";`,
       errors: 1,
     },
@@ -436,7 +436,7 @@ new RuleTester().run("no-page", plugin.rules["no-page"], {
     },
     {
       name: "a file of src/Browser/ names what only a page has",
-      filename: arcadekit("Browser/internal/devices.ts"),
+      filename: arcadekit("Browser/devices.ts"),
       code: "const pads = navigator.getGamepads();",
     },
   ],
@@ -493,9 +493,9 @@ new RuleTester().run("no-unused-internal", plugin.rules["no-unused-internal"], {
     linting(
       "a module uses an @internal export in its code, not in its signatures",
       {
-        "packages/kit/src/internal/impl.ts": hidden,
-        "packages/kit/src/Mod.ts": `import type { Hidden } from "./internal/impl";
-import * as impl from "./internal/impl";
+        "packages/kit/src/Util/impl.ts": hidden,
+        "packages/kit/src/Mod.ts": `import type { Hidden } from "./Util/impl";
+import * as impl from "./Util/impl";
 
 /** Public. */
 export const next = (n: number): number => {
@@ -509,25 +509,25 @@ export const next = (n: number): number => {
     linting(
       "an @internal export that a source uses",
       {
-        "packages/kit/src/internal/impl.ts": hidden,
-        "packages/kit/src/Mod.ts": `import { helper } from "./internal/impl";
-import type { Hidden } from "./internal/impl";
+        "packages/kit/src/Util/impl.ts": hidden,
+        "packages/kit/src/Mod.ts": `import { helper } from "./Util/impl";
+import type { Hidden } from "./Util/impl";
 
 /** Public. */
 export const next = (n: number): number => helper(({ n } satisfies Hidden).n);
 `,
       },
-      "packages/kit/src/internal/impl.ts"
+      "packages/kit/src/Util/impl.ts"
     ),
     linting(
-      "a public signature names a public export of an internal file",
+      "a public signature names a public export of a file that is no entry",
       {
-        "packages/kit/src/internal/impl.ts": `/** Public. */
+        "packages/kit/src/Util/impl.ts": `/** Public. */
 export interface Shown {
   readonly n: number;
 }
 `,
-        "packages/kit/src/Mod.ts": `import type { Shown } from "./internal/impl";
+        "packages/kit/src/Mod.ts": `import type { Shown } from "./Util/impl";
 
 /** Public. */
 export const read = (shown: Shown): number => shown.n;
@@ -543,8 +543,8 @@ export const read = (shown: Shown): number => shown.n;
           exports: { ".": { source: "./src/index.ts" } },
         }),
         "packages/kit/src/index.ts": `export { Holder } from "./Mod";\nexport type { Shown } from "./Mod";\n`,
-        "packages/kit/src/internal/impl.ts": hidden,
-        "packages/kit/src/Mod.ts": `import type { Hidden } from "./internal/impl";
+        "packages/kit/src/Util/impl.ts": hidden,
+        "packages/kit/src/Mod.ts": `import type { Hidden } from "./Util/impl";
 
 /** Public. */
 export interface Shown {
@@ -604,8 +604,8 @@ export class Holder {
         linting(
           `a PascalCase file that no entry is and none re-exports from names an @internal export in a signature: ${file}`,
           {
-            "packages/kit/src/internal/impl.ts": hidden,
-            [file]: `import type { Hidden } from "${file.includes("/Mod/") ? "../" : "./"}internal/impl";\n\n/** Public. */\nexport const read = (hidden: Hidden): number => hidden.n;\n`,
+            "packages/kit/src/Util/impl.ts": hidden,
+            [file]: `import type { Hidden } from "${file.includes("/Mod/") ? "../" : "./"}Util/impl";\n\n/** Public. */\nexport const read = (hidden: Hidden): number => hidden.n;\n`,
             "packages/kit/src/Mod.ts": `import { read } from "./${file.slice("packages/kit/src/".length, -".ts".length)}";\n\n/** Public. */\nexport const n = read({ n: 0 });\n`,
           },
           file
@@ -626,8 +626,8 @@ export class Holder {
       ...linting(
         `a file that an entry re-exports names from is public: ${reexport}`,
         {
-          "packages/kit/src/internal/impl.ts": hidden,
-          "packages/kit/src/core/table.ts": `import type { Hidden } from "../internal/impl";\n\n/** Public. */\n${declaration}\n`,
+          "packages/kit/src/Util/impl.ts": hidden,
+          "packages/kit/src/core/table.ts": `import type { Hidden } from "../Util/impl";\n\n/** Public. */\n${declaration}\n`,
           "packages/kit/src/index.ts": `${reexport}\n`,
         },
         "packages/kit/src/core/table.ts"
@@ -687,8 +687,8 @@ export class Holder {
       ...linting(
         `a public signature names an @internal export: ${declaration}`,
         {
-          "packages/kit/src/internal/impl.ts": hidden,
-          "packages/kit/src/Mod.ts": `import type { Hidden } from "./internal/impl";
+          "packages/kit/src/Util/impl.ts": hidden,
+          "packages/kit/src/Mod.ts": `import type { Hidden } from "./Util/impl";
 
 /** Public. */
 ${declaration}
@@ -706,8 +706,8 @@ ${declaration}
       ...linting(
         "a public signature names an @internal export through its namespace",
         {
-          "packages/kit/src/internal/impl.ts": hidden,
-          "packages/kit/src/Mod.ts": `import * as impl from "./internal/impl";
+          "packages/kit/src/Util/impl.ts": hidden,
+          "packages/kit/src/Mod.ts": `import * as impl from "./Util/impl";
 
 /** Public. */
 export type Kept = impl.Hidden;
@@ -725,13 +725,13 @@ export type Kept = impl.Hidden;
       ...linting(
         "a public signature names an @internal export of another package",
         {
-          "packages/kit/src/internal/impl.ts": hidden,
-          "packages/kit/src/Mod.ts": `import type { Hidden } from "./internal/impl";
+          "packages/kit/src/Util/impl.ts": hidden,
+          "packages/kit/src/Mod.ts": `import type { Hidden } from "./Util/impl";
 
 /** Public. */
 export type Shown = Hidden;
 `,
-          "packages/other/src/index.ts": `import type { Hidden } from "kit/internal/impl";
+          "packages/other/src/index.ts": `import type { Hidden } from "kit/Util/impl";
 
 /** Public. */
 export type Kept = Hidden;
@@ -746,15 +746,15 @@ export type Kept = Hidden;
       ],
     },
     ...[
-      `export { helper } from "./internal/impl";`,
-      `import { helper } from "./internal/impl";\nexport { helper };`,
-      `export { helper as next } from "./internal/impl";`,
+      `export { helper } from "./Util/impl";`,
+      `import { helper } from "./Util/impl";\nexport { helper };`,
+      `export { helper as next } from "./Util/impl";`,
     ].map((reexport) => ({
       ...linting(
         `a public module exports an @internal export again: ${reexport}`,
         {
-          "packages/kit/src/internal/impl.ts": hidden,
-          "packages/kit/src/index.ts": `${reexport}\nimport type { Hidden } from "./internal/impl";\nexport const n = ({ n: 0 } satisfies Hidden).n;\n`,
+          "packages/kit/src/Util/impl.ts": hidden,
+          "packages/kit/src/index.ts": `${reexport}\nimport type { Hidden } from "./Util/impl";\nexport const n = ({ n: 0 } satisfies Hidden).n;\n`,
         },
         "packages/kit/src/index.ts"
       ),
@@ -766,13 +766,13 @@ export type Kept = Hidden;
       ],
     })),
     ...[
-      `export * from "./internal/impl";`,
-      `export * as Impl from "./internal/impl";`,
+      `export * from "./Util/impl";`,
+      `export * as Impl from "./Util/impl";`,
     ].map((reexport) => ({
       ...linting(
         `a public module exports all of a module with @internal exports: ${reexport}`,
         {
-          "packages/kit/src/internal/impl.ts": hidden,
+          "packages/kit/src/Util/impl.ts": hidden,
           "packages/kit/src/index.ts": `${reexport}\n`,
         },
         "packages/kit/src/index.ts"
@@ -780,7 +780,7 @@ export type Kept = Hidden;
       errors: [
         {
           message:
-            /^src\/internal\/impl\.ts has @internal exports, so a public module must not export all of it/u,
+            /^src\/Util\/impl\.ts has @internal exports, so a public module must not export all of it/u,
         },
       ],
     })),
@@ -788,8 +788,8 @@ export type Kept = Hidden;
       ...linting(
         "a public module exports an @internal export as its default",
         {
-          "packages/kit/src/internal/impl.ts": hidden,
-          "packages/kit/src/index.ts": `import { helper } from "./internal/impl";\nimport type { Hidden } from "./internal/impl";\nexport const n = ({ n: 0 } satisfies Hidden).n;\nexport default helper;\n`,
+          "packages/kit/src/Util/impl.ts": hidden,
+          "packages/kit/src/index.ts": `import { helper } from "./Util/impl";\nimport type { Hidden } from "./Util/impl";\nexport const n = ({ n: 0 } satisfies Hidden).n;\nexport default helper;\n`,
         },
         "packages/kit/src/index.ts"
       ),
@@ -827,12 +827,12 @@ export type Kept = Hidden;
       ...linting(
         "an @internal export that no source uses, though a test does",
         {
-          "packages/kit/src/internal/impl.ts": `/** @internal */
+          "packages/kit/src/Util/impl.ts": `/** @internal */
 export const unused = 1;
 `,
-          "packages/kit/test/Impl.test.ts": `import { unused } from "../src/internal/impl";\nunused;\n`,
+          "packages/kit/test/Impl.test.ts": `import { unused } from "../src/Util/impl";\nunused;\n`,
         },
-        "packages/kit/src/internal/impl.ts"
+        "packages/kit/src/Util/impl.ts"
       ),
       errors: [
         {
@@ -887,8 +887,8 @@ new RuleTester().run("names", plugin.rules.names, {
     ),
     named(
       "a file that is no entry names its types as it likes",
-      { "packages/kit/src/internal/mod.ts": `export interface ModThing {}\n` },
-      "packages/kit/src/internal/mod.ts"
+      { "packages/kit/src/Util/mod.ts": `export interface ModThing {}\n` },
+      "packages/kit/src/Util/mod.ts"
     ),
   ],
   invalid: [
@@ -955,7 +955,7 @@ const modules = workspace({
       "Save.ts",
       "EventBus.ts",
       "App/Loop.ts",
-      "internal/system.ts",
+      "Util/system.ts",
     ].map((file) => [arcadekit(file), "export {};\n"])
   ),
 });
@@ -989,13 +989,13 @@ new RuleTester().run("no-renamed-import", plugin.rules["no-renamed-import"], {
     name: code,
     code,
     cwd: modules,
-    filename: join(modules, arcadekit("internal/eventBus.ts")),
+    filename: join(modules, arcadekit("Util/lookup.ts")),
   })),
   invalid: renamings.map(([code, imported, local]) => ({
     name: code,
     code,
     cwd: modules,
-    filename: join(modules, arcadekit("internal/eventBus.ts")),
+    filename: join(modules, arcadekit("Util/lookup.ts")),
     errors: [
       {
         message: new RegExp(
@@ -1058,4 +1058,90 @@ new RuleTester().run("no-empty-payload", plugin.rules["no-empty-payload"], {
       ],
     },
   ],
+});
+
+/** The case that lints `file` of src/ in a workspace whose arcadekit gives `src/Net/Relay.ts` as `./Net/Relay`. */
+const laidOut = (name: string, file: string, code: string) =>
+  linting(
+    name,
+    {
+      "packages/arcadekit/package.json": JSON.stringify({
+        name: "arcadekit",
+        exports: {
+          ".": { source: "./src/index.ts" },
+          "./Net/Relay": { source: "./src/Net/Relay.ts" },
+        },
+      }),
+      [arcadekit(file)]: code,
+    },
+    arcadekit(file)
+  );
+
+const planted = "export const planted = 1;\n";
+
+new RuleTester().run("layout", plugin.rules.layout, {
+  valid: [
+    laidOut(
+      "a file with no subject is in Util/",
+      "Util/lookup.ts",
+      "export const lookup = 1;\n"
+    ),
+    laidOut(
+      "a file of the app's runtime is in App/, named after the type it exports",
+      "App/Loop.ts",
+      "export interface Loop {}\n"
+    ),
+    laidOut(
+      "a file of App/ that exports no type of its own name is camelCase",
+      "App/build.ts",
+      "export const build = 1;\n"
+    ),
+    laidOut(
+      "an entry in a folder is PascalCase whatever it exports",
+      "Net/Relay.ts",
+      "export const anyone = 1;\n"
+    ),
+    laidOut(
+      "a part at src/ is in no folder",
+      "ReplayLayout.ts",
+      "export const Layout = 0;\n"
+    ),
+  ],
+  invalid: (
+    [
+      [
+        "internal/planted.ts",
+        /^src\/internal\/planted\.ts is in a folder named internal\. A file goes by its subject: beside the module it serves/u,
+      ],
+      [
+        "Net/internal/planted.ts",
+        /^src\/Net\/internal\/planted\.ts is in a folder named internal\./u,
+      ],
+      [
+        "internal.ts",
+        /^src\/internal\.ts is named internal\.ts\. A file goes by its subject/u,
+      ],
+      ["App/internal.ts", /^src\/App\/internal\.ts is named internal\.ts\./u],
+      [
+        "util/planted.ts",
+        /^src\/util\/planted\.ts is in util\/, a folder of src\/ whose name is not PascalCase, as Util\/ and App\/ are\. A file goes by its subject/u,
+      ],
+      [
+        "App/net/planted.ts",
+        /^src\/App\/net\/planted\.ts is in net\/, a folder of src\/ whose name is not PascalCase/u,
+      ],
+      [
+        "App/loop.ts",
+        /^src\/App\/loop\.ts exports Loop, a type or a class of its own name, so it is named after it: Loop\.ts/u,
+        "export interface Loop {}\n",
+      ],
+      [
+        "App/Build.ts",
+        /^src\/App\/Build\.ts exports no type or class named Build, so its name is camelCase: build\.ts/u,
+      ],
+    ] as const
+  ).map(([file, message, code = planted]) => ({
+    ...laidOut(file, file, code),
+    errors: [{ message }],
+  })),
 });
