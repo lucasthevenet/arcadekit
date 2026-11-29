@@ -1149,6 +1149,11 @@ export class QueryView<D extends Terms = Terms> {
    * doesn't have it. After the terms comes `entities`, the ids of the table's
    * rows.
    *
+   * The columns and `entities` belong to the call of `fn` they are handed to.
+   * A table that grows gets new arrays, so one kept past the call reads what
+   * the table held then, and a write through it is lost, with no error. Keep
+   * an entity's id instead.
+   *
    * Under `noUncheckedIndexedAccess`, a read from a column is `number |
    * undefined` and needs an assertion, `pos.x[i]!`. A checked read would cost
    * a call per read.

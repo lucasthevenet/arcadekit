@@ -160,7 +160,7 @@ export const build = <E, A extends PeerApp<E>>(
         from: peer,
         tick,
         actions,
-        ...(hashChecks.length === 0 ? {} : { checkpoints: hashChecks }),
+        ...(hashChecks.length === 0 ? {} : { hashChecks }),
         ...(tick === start ? { made } : {}),
         ...(acked.size === 0
           ? {}
@@ -373,7 +373,7 @@ export const build = <E, A extends PeerApp<E>>(
       if (message.tick < app.time.tick && message.actions.length > 0) {
         wrong = Math.min(wrong ?? message.tick, message.tick);
       }
-      drift.heard(message.from, message.tick, message.checkpoints ?? []);
+      drift.heard(message.from, message.tick, message.hashChecks ?? []);
       if (begun) {
         compare();
       }

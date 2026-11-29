@@ -19,8 +19,9 @@
  * tick, so a pass includes what yielding an app's method costs its caller.
  */
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
-import { Effect, Layer } from "effect";
+import { Effect, Exit, Layer } from "effect";
 
 import {
   Action,
@@ -474,11 +475,20 @@ const encoding = (): number => {
     from: "ada",
     tick: 120,
     actions: [{ name: "bench/Move", payload: { dx: 1, dy: 0 } }],
-    checkpoints: [{ tick: 119, hash: 2_654_435_761 }],
+    hashChecks: [{ tick: 119, hash: 2_654_435_761 }],
     heard: 118,
     at: 120,
     lead: 1,
   };
+  // A build whose message has no field of this one, as the base of a change
+  // that renames one, would write less of it and be timed on other work. It
+  // throws here, so that bench/compare.ts runs the base's own file instead.
+  const read = Message.decode(Effect.runSync(Message.encode(message)));
+  if (!Exit.isSuccess(read) || !isDeepStrictEqual(read.value, message)) {
+    throw new Error(
+      "This build's Message.decode does not give back the message that messageEncode writes."
+    );
+  }
   return Effect.runSync(
     measureEffect(() => Message.encode(message), 50_000, 20_000)
   );

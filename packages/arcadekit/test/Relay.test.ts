@@ -299,7 +299,7 @@ describe("what a member sent", () => {
       Effect.gen(function* () {
         const sent = yield* Message.encode({
           ...message("ada", 0, 3),
-          checkpoints: [{ tick: 0, hash: 7 }],
+          hashChecks: [{ tick: 0, hash: 7 }],
           made: { game: 3, hz: HZ, peers: ["ada", "grace"], start: 0 },
           heard: 0,
         });
