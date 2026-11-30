@@ -130,9 +130,9 @@ export interface ObjectsOptions<
  *       },
  *     })
  *
- *   It is not called for an entity that was despawned or no longer matches. With
- *   `smooth: true`, the object it is handed is already where it is drawn,
- *   between two ticks, and the components are as the last tick left them.
+ *   It is not called for an entity that was despawned or no longer matches.
+ *   With `smooth: true`, the object it is handed is already where it is
+ *   drawn, between two ticks.
  * - For a kind of `Transform2d`, the system sets the object's x and y, its
  *   rotation about the z axis, and its scale along x and y. Its z position,
  *   tilt and depth scale stay as `make` set them. Set the z position in `make`
