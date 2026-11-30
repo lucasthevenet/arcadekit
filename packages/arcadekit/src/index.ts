@@ -57,6 +57,7 @@ export * as Resource from "./Resource.ts";
 export * as Save from "./Save.ts";
 export * as Setting from "./Setting.ts";
 export * as Singleton from "./Singleton.ts";
+export * as Smooth from "./Smooth.ts";
 export * as Sound from "./Sound.ts";
 export * as Spatial from "./Spatial.ts";
 export * as State from "./State.ts";
