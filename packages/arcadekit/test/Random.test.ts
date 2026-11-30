@@ -450,6 +450,50 @@ describe("the Random service", () => {
     })
   );
 
+  it.effect(
+    "makes a generator of the game's own, which one seed repeats and which leaves the world's where it was",
+    () =>
+      Effect.gen(function* () {
+        const heights = (seed: number) => {
+          const ground = Random.make(seed);
+          return Array.from({ length: 50 }, () => ground.range(0, 8));
+        };
+        expect(heights(77)).toEqual(heights(77));
+        expect(heights(77)).not.toEqual(heights(78));
+
+        // A copy of its state is enough to resume it.
+        const decor = Random.make(77);
+        decor.chance(0.5);
+        const saved = Array.from(decor.state);
+        const resumed = Random.make(0);
+        resumed.state.set(saved);
+        expect(draws(resumed, 20)).toEqual(draws(decor, 20));
+
+        let terrain: number[] = [];
+        let building = false;
+        const Terrain = System.tick("Terrain", function* () {
+          const random = yield* Random;
+          if (building) {
+            terrain = heights(77);
+          }
+          random.bits();
+        });
+        const hashAfterTwoTicks = Effect.fnUntraced(function* (
+          builds: boolean
+        ) {
+          building = builds;
+          const app = yield* App.make(App.define({ systems: [Terrain] }), {
+            seed: 5,
+          });
+          yield* app.tick(2);
+          return (yield* app.read(World)).hash();
+        });
+        const without = yield* hashAfterTwoTicks(false);
+        expect(yield* hashAfterTwoTicks(true)).toBe(without);
+        expect(terrain).toEqual(heights(77));
+      })
+  );
+
   it.effect("makes two apps with one seed agree, and two seeds differ", () =>
     Effect.gen(function* () {
       const first = yield* play(2024, 120);

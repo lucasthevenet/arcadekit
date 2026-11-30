@@ -257,6 +257,42 @@ const program = Effect.gen(function* () {
 - In the frame and input stages, `Random` is a separate generator that isn't part of the world, so rendering can be random without changing the game.
 - Don't use it for secrets. A few outputs reveal the rest.
 
+### A generator of your own
+
+Terrain made from a stored seed, or decor that repeats, needs a generator of its own. `Random.make(seed)` makes one, apart from the world's. Here a level's terrain comes from its seed, which the world keeps in `Level`:
+
+```ts
+import {
+  Action,
+  Commands,
+  Component,
+  Field,
+  Random,
+  Singleton,
+} from "arcadekit";
+import { Schema } from "effect";
+
+const Level = Singleton.define("game/Level", { seed: Field.u32 }, { seed: 0 });
+const Tile = Component.define("game/Tile", { x: Field.i32, height: Field.f32 });
+const NewLevel = Action.define("game/NewLevel", {
+  payload: Schema.Struct({ seed: Schema.Int }),
+});
+
+const build = Action.handler(NewLevel, function* ({ seed }) {
+  (yield* Singleton.Write(Level)).seed = seed;
+  const commands = yield* Commands.spawns(Tile);
+  const ground = Random.make(seed);
+  for (let x = 0; x < 64; x++) {
+    commands.spawn(Tile.of({ x, height: ground.range(0, 8) }));
+  }
+});
+```
+
+- One seed gives one sequence, so the same level comes out of the same seed on every machine.
+- Drawing from it leaves the world's generator where it was, so the rest of the game draws what it would have drawn without it.
+- Its state is not part of the world. Store the seed, as `Level` does, or a copy of its `state`, which `state.set` writes back.
+- It has the methods of `Random`: `next`, `int`, `range`, `chance`, `pick` and `shuffle`.
+
 ## Read more
 
 - [`System`](/reference/arcadekit/System) and [`State`](/reference/arcadekit/State) in the API reference, with [`Random`](/reference/arcadekit/Services#random).

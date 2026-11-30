@@ -52,6 +52,7 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
         "Component",
         "Driver",
         "Event",
+        "Exact",
         "Field",
         "Grid",
         "Overlap",

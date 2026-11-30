@@ -87,6 +87,11 @@
       "types": "./dist/Event.d.ts",
       "default": "./dist/Event.js"
     },
+    "./Exact": {
+      "source": "./src/Exact.ts",
+      "types": "./dist/Exact.d.ts",
+      "default": "./dist/Exact.js"
+    },
     "./Field": {
       "source": "./src/Field.ts",
       "types": "./dist/Field.d.ts",
