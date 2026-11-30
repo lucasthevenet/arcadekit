@@ -67,6 +67,12 @@
  * session that hears another was made otherwise stops with `Drift.Unlike`,
  * and one whose world hashed differently from another's at the same tick
  * stops with `Drift.Drifted`. `Drift` says how they find it.
+ *
+ * A peer leaves the game with `session.leave`, and the others play on
+ * without it. What it issued last applies on its last tick, on every peer:
+ *
+ *   yield* session.app.enqueue(Leave)   // the game's own action for it
+ *   yield* session.leave                // its last message says so
  */
 import { Data, Effect } from "effect";
 
@@ -222,6 +228,30 @@ export interface Session<E = never, HU = never> extends Paced<
   readonly delay: number;
   /** How many ticks the session may run past what every peer has sent. */
   readonly ahead: number;
+  /**
+   * The peers that have left the game with `leave`, in order of name: this
+   * one once it has, and another once every message it sent has arrived. No
+   * tick after a peer's last waits for it.
+   */
+  readonly left: readonly string[];
+  /**
+   * Leaves the game. It makes this peer's messages up to its last tick, the
+   * tick its next message would be for. The last message says it is the
+   * last, and carries what was issued since the message before it. So the
+   * game's own action for leaving, enqueued first, applies on that tick on
+   * every peer, with this peer as `from`.
+   *
+   * Once a peer holds every message of one that left, no tick after its
+   * last waits for it, and no hash check waits for its hash. The others play
+   * on.
+   *
+   * The session that left runs ticks up to its last. After it, `tick`
+   * succeeds with false. It keeps its last messages for `resend` until every
+   * other peer has heard them. Leaving again does nothing.
+   * `Transport.Connected`'s `leave` also waits until the others have heard
+   * them.
+   */
+  readonly leave: Effect.Effect<void>;
   /**
    * Receives a message from another peer. Messages may arrive in any order and
    * more than once. It drops a message it already has, and one from a name

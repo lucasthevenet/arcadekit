@@ -2,10 +2,23 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Layer } from "effect";
 
 import * as Build from "../src/App/build.ts";
-import { App, Plugin, Replay, Save, World } from "../src/index.ts";
+import { Action, App, Plugin, Replay, Save, World } from "../src/index.ts";
 import { Session } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
-import { CoinGame, DELTA, Drop, HZ, game } from "./peers.ts";
+import {
+  CoinGame,
+  DELTA,
+  Drop,
+  HZ,
+  catchUp,
+  game,
+  moves,
+  network,
+  players,
+  round,
+  withPeers,
+} from "./peers.ts";
+import type { Peer } from "./peers.ts";
 
 const alone = { me: "ada", others: [], hz: HZ } as const;
 
@@ -237,5 +250,133 @@ describe("taking an app over", () => {
         (yield* single.read(World)).hash()
       );
     })
+  );
+});
+
+describe("a peer that leaves", () => {
+  it.effect(
+    "is waited for no more: the others play on to the same game, with what it issued last applied on its last tick",
+    () =>
+      Effect.gen(function* () {
+        for (const ahead of [0, 8]) {
+          yield* withPeers(
+            ["ada", "edsger", "grace"],
+            { delay: 2, ahead },
+            (peers) =>
+              Effect.gen(function* () {
+                const net = network(6, { min: 0, max: 4 });
+                const act = players(7);
+                const [ada, edsger, grace] = peers as [Peer, Peer, Peer];
+                for (let i = 0; i < 60; i++) {
+                  for (const peer of peers) {
+                    yield* act(peer);
+                  }
+                  yield* round(peers, net);
+                }
+
+                // Grace drops a last coin, and leaves.
+                yield* grace.app.enqueue(Drop, { by: "grace", value: 77 });
+                const at = grace.app.time.tick;
+                yield* grace.session.leave;
+                const said = grace.session.outgoing();
+                const last = said.at(-1)!;
+                expect(last.last).toBe(true);
+                expect(said.filter((message) => message.last)).toHaveLength(1);
+                expect(last.actions).toEqual([
+                  { name: "ls/Drop", payload: { by: "grace", value: 77 } },
+                ]);
+                // The tick her next message was for: delay ticks ahead, or
+                // one more if she was waiting.
+                expect(last.tick - at - 2).toBeOneOf([0, 1]);
+                yield* net.send(["ada", "edsger"], said);
+                expect(grace.session.left).toEqual(["grace"]);
+
+                for (let i = 0; i < 200; i++) {
+                  yield* act(ada);
+                  yield* act(edsger);
+                  yield* round(peers, net);
+                  // She is never waited for once her messages are in.
+                  if (ada.session.left.length > 0) {
+                    expect(ada.session.waitingFor).not.toContain("grace");
+                  }
+                }
+                // To rest, so that every move has arrived, and then to the
+                // same tick.
+                for (let i = 0; i < 30; i++) {
+                  yield* round([ada, edsger], net);
+                }
+                const end = yield* catchUp([ada, edsger], net);
+                expect(end).toBeGreaterThan(last.tick + 100);
+                expect(ada.session.left).toEqual(["grace"]);
+                expect(edsger.session.left).toEqual(["grace"]);
+
+                // The same game, tick for tick: with a hash check on every
+                // tick, the same logs are the same hashes.
+                expect(edsger.app.actionLog).toEqual(ada.app.actionLog);
+                expect(edsger.world.hash()).toBe(ada.world.hash());
+                if (ahead === 0) {
+                  expect(edsger.hashes).toEqual(ada.hashes);
+                }
+                for (const peer of [ada, edsger]) {
+                  expect(peer.session.drifted).toBeUndefined();
+                  // Nothing is kept for her to hear, and no hash check waits
+                  // for hers.
+                  expect(peer.session.stats.unheard).toBeLessThan(20);
+                  expect(peer.session.stats.unanswered).toBeLessThan(20);
+                  // Her clock no longer counts: the driver doesn't slow down.
+                  expect(Math.abs(peer.session.lead)).toBeLessThan(3);
+                }
+
+                // Her last coin, on her last tick, from her, on every peer.
+                const parting = {
+                  tick: last.tick,
+                  name: "ls/Drop",
+                  payload: { by: "grace", value: 77 },
+                  from: "grace",
+                  queued: true,
+                };
+                for (const peer of peers) {
+                  const hers = moves(peer.app.actionLog).filter(
+                    (entry) => entry.from === "grace"
+                  );
+                  expect(hers.at(-1)).toEqual(parting);
+                }
+                expect(
+                  moves(ada.app.actionLog).some(
+                    (entry) => entry.tick > last.tick + 50
+                  )
+                ).toBe(true);
+
+                // She ran her last tick and none after, to where the others
+                // were after it.
+                expect(grace.app.time.tick).toBe(last.tick + 1);
+                expect(yield* grace.session.tick()).toBe(false);
+                expect(grace.app.time.tick).toBe(last.tick + 1);
+                expect(moves(grace.app.actionLog)).toEqual(
+                  moves(ada.app.actionLog).filter(
+                    (entry) => entry.tick <= last.tick
+                  )
+                );
+                const checked = grace.app.actionLog
+                  .filter(Action.isHashCheck)
+                  .at(-1)!;
+                expect(checked.tick).toBe(last.tick + 1);
+                expect(ada.app.actionLog).toContainEqual(checked);
+
+                // The game that went on without her replays as a game of
+                // one, and so does hers, which ended on her last tick.
+                for (const peer of [ada, grace]) {
+                  const recording = yield* Replay.record(peer.app);
+                  const alone = yield* (yield* Replay.verify(
+                    recording,
+                    CoinGame,
+                    { hashEvery: 1 }
+                  )).read(World);
+                  expect(alone.hash()).toBe(peer.world.hash());
+                }
+              })
+          );
+        }
+      })
   );
 });

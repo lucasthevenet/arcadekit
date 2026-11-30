@@ -55,11 +55,15 @@ After that, peers exchange the world's hash at their hash checks. When every pee
 
 Only the world's hash is compared. It covers the actions queued and the events waiting. A difference it doesn't cover is found only once it reaches the world, and the report names that tick, not the tick the difference started on. Such differences are how far a system has read, a system's own variables, and state held in a service.
 
+## A peer can leave
+
+A peer **leaves** with `leave`. Its last message says that it is its last, and carries what its player issued since the one before. So the game's own action for leaving applies on that tick on every peer, with the peer that left as `from`. Once a peer has every message of the one that left, no later tick waits for it, and the others play on without it. [Sessions](../guides/sessions.md#leave-a-game) shows how.
+
 ## A session needs every peer on every tick
 
 Each tick needs a message from every peer, so a session depends on every peer for the whole game:
 
-- The peers are fixed when the session is made. No peer joins later, and a peer that stops, or leaves for good, is waited for.
+- The peers are fixed when the session is made. No peer joins later. A peer can [leave](#a-peer-can-leave), but one that stops without leaving, such as one whose tab closed, is waited for, and after `awayFor` the game ends for every peer.
 - Every message must arrive. A lost message leaves a tick that no peer can confirm, and the game stops for everyone. [Transports and relays](../guides/transports-and-relays.md) shows how a session sends again what a dropped socket lost.
 - A session can't rest. The other peers wait for its message on every tick, so it ticks at its `hz` even when nothing moves. `ticks: "whenNeeded"` is for single-player games.
 - Peers that were not made alike, or that drift apart, stop, since they no longer play one game.

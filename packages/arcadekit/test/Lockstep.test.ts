@@ -1754,6 +1754,7 @@ describe("a message between peers", () => {
               start: Schema.Int,
             })
           ),
+          last: Schema.optionalKey(Schema.Literal(true)),
           heard: Schema.optionalKey(Schema.Int),
           at: Schema.optionalKey(Schema.Int),
           lead: Schema.optionalKey(Schema.Int),
