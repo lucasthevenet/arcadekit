@@ -112,6 +112,15 @@ export interface Options<
    */
   readonly hz: number;
   /**
+   * What the game's data is, as the game names it: a hash of its content, or
+   * the id of its build. Give it when a tick reads data the world doesn't
+   * hold, such as a `Resource` or a level loaded from a file, which two
+   * builds of the game could hold differently. Peers given another `alike`
+   * stop with `Drift.Unlike`, as peers given another `hz` do. Peers that give
+   * none are alike in it.
+   */
+  readonly alike?: string;
+  /**
    * How many ticks pass between issuing an action and applying it, a whole
    * number from 0 up. Each peer can use its own. A message has that long to
    * reach the other peers before they have to wait for it or go back for it.
@@ -360,8 +369,8 @@ const simulates = (
 
 /**
  * Makes a session and the app it steps. Every peer of the game makes its
- * session alike: with the same game, the same seed or save, the same `hz`
- * and the same names.
+ * session alike: with the same game, the same seed or save, the same
+ * `alike`, the same `hz` and the same names.
  *
  * The session begins at whatever tick its app does, so a game can continue
  * from a save every peer loaded. It fails with what `App.make` fails with.
@@ -376,11 +385,11 @@ const simulates = (
  *   whole number of ticks, or an `hz` that isn't a finite number above 0.
  * - A payload its schema rejects has no JSON form to send. Only the issuing
  *   peer refuses it, and the others never see it.
- * - Each peer is given its own game, seed, `hz` and names. Its first
- *   message says what it was made with: what the game simulates, the
- *   `hz`, the names, and the tick the game begins at. A peer made
- *   otherwise stops every peer that hears it with `Drift.Unlike`, before any
- *   of them runs a tick it is sure of. What the game simulates is compared
+ * - Each peer is given its own game, seed, `alike`, `hz` and names. Its
+ *   first message says what it was made with: what the game simulates, its
+ *   `alike`, the `hz`, the names, and the tick the game begins at. A peer
+ *   made otherwise stops every peer that hears it with `Drift.Unlike`, before
+ *   any of them runs a tick it is sure of. What the game simulates is compared
  *   by name: the systems of the tick in the order they run, the hooks of its
  *   states, the actions it handles, and its version.
  * - Another seed, another save of the same tick, or two systems of one name
@@ -412,6 +421,7 @@ export const make = <
         const ahead = options.ahead ?? 8;
         return buildPeer(app, take, {
           game: simulates(game, app.systemOrder),
+          alike: options.alike,
           me: options.me,
           others: options.others,
           hz: options.hz,

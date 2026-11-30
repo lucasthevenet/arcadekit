@@ -60,6 +60,11 @@ export const Message = Schema.Struct({
   made: Schema.optionalKey(
     Schema.Struct({
       /**
+       * What the game's data is, as the game names it with `Session.make`'s
+       * `alike`. Omitted when it gave none.
+       */
+      alike: Schema.optionalKey(Schema.String),
+      /**
        * A hash of what the game simulates: the systems of the tick in the order
        * they run, the hooks of its states, the actions it handles, and its
        * version. What only draws, plays sound or reads the devices is left out, so

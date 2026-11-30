@@ -12,13 +12,15 @@ import type { Session } from "./Session.ts";
 
 /**
  * What a peer is told of its game: what it simulates, as `Message.Made`'s
- * `game` hashes it, who it is, who plays, how many ticks a second, and how far it
- * sends and runs ahead. `Session.Options` documents the rest.
+ * `game` hashes it, what its data is, who it is, who plays, how many ticks a
+ * second, and how far it sends and runs ahead. `Session.Options` documents
+ * the rest.
  *
  * @internal
  */
 export interface Options {
   readonly game: number;
+  readonly alike: string | undefined;
   readonly me: string;
   readonly others: readonly string[];
   readonly hz: number;
@@ -54,7 +56,7 @@ export const build = <E, A extends PeerApp<E>>(
   take: (issued: (name: string, payload: unknown) => void) => Reins<E>,
   options: Options
 ): Omit<Session<E>, "app"> & { readonly app: A } => {
-  const { ahead, delay, game, hz, me: peer } = options;
+  const { ahead, alike, delay, game, hz, me: peer } = options;
   if (!Number.isSafeInteger(delay) || delay < 0) {
     throw new Error(
       `A session's delay is a whole number of ticks, 0 or more, and this one is ${delay}.`
@@ -85,7 +87,13 @@ export const build = <E, A extends PeerApp<E>>(
   });
 
   const start = app.time.tick;
-  const made: Made = { game, hz, peers, start };
+  const made: Made = {
+    ...(alike === undefined ? {} : { alike }),
+    game,
+    hz,
+    peers,
+    start,
+  };
   // Per peer, the actions of each tick that may still have to be run.
   const held = new Map<string, Map<number, readonly Issued[]>>();
   // Per peer, the first tick its message is missing for: every one before
