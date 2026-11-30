@@ -95,7 +95,7 @@ export const mount = (root: Element, ui: View.Bridge<typeof NewGame>) => {
 ```
 
 - `ui.get(view)` returns the last published value. It returns the same object until the value changes, so `===` tells a UI library whether anything changed. A view that the UI doesn't listen to is computed in the frame after `get` reads it, so `get` returns it a frame late.
-- `ui.subscribe(view, listener)` calls the listener with the current value at once, then each time the value changes, and returns a function that unsubscribes. So a UI that subscribes shows the game as it is, and needs no `get` beside it. A listener that throws when the value changes fails the frame, like any bug in the frame stage, once every other listener has been notified.
+- `ui.subscribe(view, listener)` calls the listener with the current value at once, then each time the value changes, and returns a function that unsubscribes. So a UI that subscribes shows the game as it is, and needs no `get` beside it. A listener that throws when the value changes fails the frame, like any bug in the frame stage, once every other listener has been notified. Given an event, it hands the listener each one instead, as [below](#hear-the-games-events).
 - `ui.send(action, payload)` requests an action. An action with no payload, such as `NewGame`, is sent with none: `ui.send(NewGame)`. `View.plugin` issues it in the input stage, before the next tick. The app logs it, and its handler applies or refuses it, exactly as for one an input system issues for a key. A replay therefore needs no UI, and a button counts the same as a key.
 - `send` returns an `Exit`. It fails with `Action.InvalidPayload` for a payload that the action's schema doesn't take, such as `1.5` where the schema wants an integer, as `app.enqueue` does. Nothing is then issued or logged, and the game plays on. A UI that ignores the `Exit` loses only the refusal.
 
@@ -104,6 +104,37 @@ A bridge sends the actions of its type and no other. The app of a game hands out
 Once `send` has taken an action, the UI isn't told its outcome. A refusal by the handler is an event, which a frame system reads with `Action.rejected(action)`, typed, and publishes as a view. See [read the refusals of an action](events-and-actions.md#read-the-refusals-of-an-action).
 
 A bridge refuses two different views with the same name.
+
+## Hear the game's events
+
+A view shows how the game is. A fact of the run that the UI reacts to once, such as an offer opened, a relic granted or the run ended, is an [event](events-and-actions.md#emit-and-read-an-event) of the game. `View.events(event)` declares that the UI may hear it, and the UI subscribes to it as to a view:
+
+```ts
+import { Event, View } from "arcadekit";
+import { Schema } from "effect";
+
+// In the protocol, beside the views and the actions.
+export const RunEnded = Event.define(
+  "game/RunEnded",
+  Schema.Struct({ score: Schema.Int })
+);
+export const Ended = View.events(RunEnded);
+
+// In the UI.
+export const mountEnd = (root: Element, ui: View.Bridge) =>
+  ui.subscribe(Ended, ({ score }) => {
+    root.textContent = `Final score: ${score}`;
+  });
+```
+
+The game emits the event as any other, from a system of the tick or a handler, and lists nothing for the UI. `View.plugin` hands the UI each event it listens to.
+
+- The listener is handed each event once, in the frame after the tick that emitted it, however many ticks ran since the frame before, oldest first. It isn't called at once, since an event has no value to start from.
+- From the frame after it subscribes, a listener hears what the ticks since the frame before emitted. An event of an earlier frame never reaches it.
+- While nobody listens to an event, the bridge reads none of it, and keeps none for a listener to come.
+- The events are handed at the end of the frame stage, once the frame's views are published, so a view the UI subscribes to already shows the frame an event is of.
+- A listener that throws fails the frame, once every other listener has heard every event.
+- Two `View.events` of one event are one key. A UI can make it where it subscribes.
 
 ## Connect the UI and the game at the entry point
 
@@ -187,6 +218,8 @@ export const ShowHudWhilePlaying = ShowHud.pipe(
 ## Show views under rollback
 
 In a multiplayer game played with [rollback](sessions.md), a tick can run again. The frame stage hears its events once, but it has already shown what it showed of the prediction. The UI can show a score that is later rolled back. A view that must show only final results checks `session.confirmed`.
+
+A listener of `View.events` hears each event once too. An event that a tick run again emits again isn't heard twice, and one of a tick given up before a frame drew it is never heard. One that a frame drew was heard, and stays heard after the rollback.
 
 ## Read more
 
