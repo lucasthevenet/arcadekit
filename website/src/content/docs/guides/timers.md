@@ -89,7 +89,7 @@ export const Sparks = Plugin.make("game/Sparks", { systems: [Burst] });
 
 - Name `Timer.Lifetime` where the commands are asked for, `Commands.spawns(Spark, Timer.Lifetime)`, as any component a system spawns.
 - A lifetime is counted from the tick after the one it was spawned in.
-- The count runs after the [hooks of a state](states.md#run-a-hook-on-entering-or-leaving-a-state) and before every other system. A hook still sees an entity on the tick its time runs out, and no other system does.
+- The count runs before the [hooks of a state](states.md#run-a-hook-on-entering-or-leaving-a-state) and before every system, so neither sees an entity whose time is up. A lifetime that a hook spawns is counted from the next tick, as any other.
 
 ## Run a system every so often
 

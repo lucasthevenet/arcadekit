@@ -322,10 +322,10 @@ export const make = (parts: Parts): Loop => {
     }
   });
   const ticking = Effect.gen(function* () {
+    expire(world, commands, time.delta);
     if (states.states.length > 0) {
       yield* enterStates;
     }
-    expire(world, commands, time.delta);
     observer?.(undefined);
     yield* takeTurns(schedule.tick, "tick", true);
   });

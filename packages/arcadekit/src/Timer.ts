@@ -89,9 +89,9 @@ export const ready = (left: number): boolean => left <= 0;
  * **Details**
  *
  * - The app counts every lifetime down by each tick's `delta`, at the start of
- *   each tick after the one it was spawned in, after the state hooks and
- *   before every system. It despawns the entity on the tick its lifetime runs
- *   out.
+ *   each tick after the one it was spawned in, before the state hooks and
+ *   every system. It despawns the entity on the tick its lifetime runs out, so
+ *   no hook and no system sees an entity whose time is up.
  *
  * @category Components
  */

@@ -12,6 +12,7 @@ import {
   Replay,
   Save,
   Singleton,
+  State,
   System,
   Time,
   Timeline,
@@ -170,6 +171,17 @@ const Kindle = System.tick("tm/Kindle", function* () {
   }
 });
 
+const Phase = State.define("tm/Phase", ["menu"]);
+const Banner = Component.define("tm/Banner", { x: Field.f32 });
+const Banners = Query.all(Banner);
+const BANNER_LIFE = 0.5;
+const Announce = State.onEnter(Phase, "menu", "Announce", function* () {
+  (yield* Commands.spawns(Banner, Timer.Lifetime)).spawn(
+    Banner.of({ x: 0 }),
+    Timer.lifetime(BANNER_LIFE)
+  );
+});
+
 describe("a lifetime", () => {
   it.effect("despawns its entity on the tick it runs out", () =>
     Effect.gen(function* () {
@@ -195,6 +207,20 @@ describe("a lifetime", () => {
         expect((yield* app.read(Query.View(Sparks))).count()).toBe(1);
         yield* app.tick(DELTA);
         expect((yield* app.read(Query.View(Sparks))).count()).toBe(0);
+      })
+  );
+
+  it.effect(
+    "lasts as long when a state's hook spawns it as when a system does",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(App.define({ systems: [Announce] }));
+        const counts: number[] = [];
+        for (let i = 0; i <= BANNER_LIFE / DELTA; i++) {
+          yield* app.tick(DELTA);
+          counts.push((yield* app.read(Query.View(Banners))).count());
+        }
+        expect(counts).toEqual([1, 1, 0]);
       })
   );
 });
