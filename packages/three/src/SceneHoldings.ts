@@ -1,5 +1,5 @@
 import { BufferGeometry } from "three";
-import type { Material, Object3D } from "three";
+import type { Material, Mesh, Object3D, Texture } from "three";
 
 import type { SceneShape } from "./Scene.ts";
 
@@ -128,3 +128,57 @@ export class Holdings {
     this.mine.clear();
   }
 }
+
+const isTexture = (value: unknown): value is Texture =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as { isTexture?: boolean }).isTexture === true;
+
+/**
+ * Disposes of every geometry and material that the objects and everything
+ * under them are drawn with, and every texture those materials hold, in a
+ * field or a uniform, each once. Returns the textures.
+ *
+ * @internal
+ */
+export const disposeTrees = (
+  objects: Iterable<Object3D>
+): ReadonlySet<Texture> => {
+  const geometries = new Set<BufferGeometry>();
+  const materials = new Set<Material>();
+  const textures = new Set<Texture>();
+  for (const object of objects) {
+    object.traverse((part) => {
+      const { geometry, material } = part as Partial<Mesh>;
+      if (geometry !== undefined) {
+        geometries.add(geometry);
+      }
+      for (const one of Array.isArray(material) ? material : [material]) {
+        if (one !== undefined) {
+          materials.add(one);
+        }
+      }
+    });
+  }
+  for (const material of materials) {
+    const { uniforms } = material as {
+      uniforms?: Record<string, { value: unknown }>;
+    };
+    for (const value of [
+      ...Object.values(material),
+      ...Object.values(uniforms ?? {}).map((uniform) => uniform.value),
+    ]) {
+      if (isTexture(value)) {
+        textures.add(value);
+      }
+    }
+    material.dispose();
+  }
+  for (const geometry of geometries) {
+    geometry.dispose();
+  }
+  for (const texture of textures) {
+    texture.dispose();
+  }
+  return textures;
+};

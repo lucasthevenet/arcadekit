@@ -15,7 +15,9 @@
  * saved.
  */
 import { Context } from "effect";
-import type { Camera, Scene as ThreeScene } from "three";
+import type { Camera, Object3D, Scene as ThreeScene } from "three";
+
+import { disposeTrees } from "./SceneHoldings.ts";
 
 /**
  * The scene and its camera, as a system gets them from `yield* Three.Scene`.
@@ -64,3 +66,29 @@ export interface SceneShape {
 export class Scene extends Context.Service<Scene, SceneShape>()(
   "@arcadekit/three/Scene.Scene"
 ) {}
+
+/**
+ * Removes an object from its parent, and disposes of every geometry and
+ * material that it and everything under it are drawn with, and every texture
+ * those materials hold. Each is disposed of once, however many parts share it.
+ * Use it for what your game added to the scene itself.
+ *
+ *   const sky = new Mesh(dome, new MeshBasicMaterial({ map: stars }))
+ *   scene.add(sky)
+ *
+ *   // When the level ends: sky, dome, its material and stars are gone.
+ *   Three.dispose(sky)
+ *
+ * **Gotchas**
+ *
+ * - It disposes of what the parts share with other objects too, and of a
+ *   texture a bundle loaded. Three.js uploads a disposed one again when
+ *   something still draws with it.
+ * - What the systems of this package make, they dispose of themselves.
+ *
+ * @category Utilities
+ */
+export const dispose = (object: Object3D): void => {
+  object.removeFromParent();
+  disposeTrees([object]);
+};
