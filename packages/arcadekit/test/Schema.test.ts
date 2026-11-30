@@ -797,12 +797,13 @@ describe("saving and replaying", () => {
             peers: ["ada", "bob"],
             start: 0,
           },
+          last: true as const,
           heard: 10,
           at: 12,
           lead: -3,
         };
         const messageBytes =
-          "4821b27549f5f9f8ae901f071818036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f7665130109020361646103626f62c60102763101780014";
+          "4921d1e95f1c73fa29cc3f07181801036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f7665130109020361646103626f62c60102763101780014";
         expect(hex(yield* Message.encode(message))).toBe(messageBytes);
         expect(Message.decode(bytesOf(messageBytes))).toEqual(
           Exit.succeed(message)

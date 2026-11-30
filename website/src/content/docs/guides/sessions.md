@@ -52,7 +52,7 @@ Pass each message from another peer to `session.receive(message)`. Usually a [tr
 - Give each peer its own name as `me`, and every other peer's name in `others`, in any order. A name given twice, as `me` and in `others` or twice in `others`, doesn't compile when the compiler knows the names. When it knows them only as strings, `Session.make` throws.
 - Every peer sends one message per tick, usually empty, which tells the others it has nothing more for that tick.
 - Messages can arrive in any order and more than once. A duplicate, or a message from a name that isn't one of the other peers, is dropped. A message with actions for a tick that ran without them makes the session rewind and run that tick again, as [run ahead of the network](#run-ahead-of-the-network) shows.
-- `session.waitingFor` names the peers the next tick is waiting for. The peers are fixed, and every message must arrive. [A session needs every peer on every tick](../concepts/several-players.md#a-session-needs-every-peer-on-every-tick) explains why.
+- `session.waitingFor` names the peers the next tick is waiting for. The peers are fixed, though one can [leave](#leave-a-game), and every message must arrive. [A session needs every peer on every tick](../concepts/several-players.md#a-session-needs-every-peer-on-every-tick) explains why.
 - A session's tick runs the input stage first, as a driver does before an app's tick. A key pressed while the peer waits for another goes into its next message.
 
 ## Run ahead of the network
@@ -162,6 +162,71 @@ Browser.runMain(program, { target: document.querySelector("canvas")! });
 Two machines' clocks never run at quite the same rate. A peer whose clock runs fast would run ahead of the others until it had to wait for them, and they would rewind for each of its moves. `session.lead` says how many ticks a peer is ahead of the peer furthest behind it, from the messages that arrived. Each peer says in its messages how far ahead it found itself, so the time a message takes cancels out.
 
 A driver runs a session's ticks at half their rate while its `lead` is 2 or more, so the others catch up. A program that steps a session by hand reads `session.lead` and waits a tick itself.
+
+## Leave a game
+
+```ts
+import { Action, App, Driver, Plugin } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Relay, Session, Transport } from "arcadekit/Net";
+import { Effect } from "effect";
+
+// What leaving does is the game's own: every peer applies it.
+const Leave = Action.define("game/Leave");
+const leave = Action.handler(Leave, function* (_, { from }) {
+  // `from` is the peer that left: take its hero out of the game
+});
+const Game = Plugin.make("game/Game", { handlers: [leave] });
+const Raid = App.define({ plugins: [Game] });
+const button = document.querySelector("button")!;
+
+const program = Driver.run(
+  Effect.gen(function* () {
+    const session = yield* Session.make(Raid, {
+      seed: 1,
+      me: "ada",
+      others: ["edsger", "grace"],
+      hz: 60,
+    });
+    return yield* Transport.connect(session);
+  }),
+  {
+    ready: (online) =>
+      Effect.gen(function* () {
+        const runPromise = Effect.runPromiseWith(yield* Effect.context());
+        button.onclick = () =>
+          runPromise(
+            Effect.gen(function* () {
+              yield* online.app.enqueue(Leave);
+              // Until every other peer has heard it.
+              yield* online.leave;
+            })
+          ).then(() => location.assign("/"));
+      }),
+  }
+).pipe(
+  Effect.provide(
+    Transport.layerWebSocket(
+      Relay.address("wss://relay.example.com/rooms", {
+        room: "blue",
+        peer: "ada",
+      })
+    )
+  )
+);
+
+Browser.runMain(program, { target: document.querySelector("canvas")! });
+```
+
+A peer leaves with `online.leave`, and the others play on without it. What leaving does is up to the game, with an action of its own that the peer enqueues first.
+
+- `leave` makes this peer's messages up to its last tick, the one its next message would be for, and flags the last one as its last. What the player issued since its previous message, `Leave` here, applies on that tick on every peer, with this peer as `from`. Take its hero out there, as any action would.
+- Once a peer has every message of the one that left, no later tick waits for it, and no hash check waits for its hash. Each peer's `left` lists it, and its `waitingFor` and `away` never do. Its socket closing fails no tick with `Transport.Left`.
+- `online.leave` sends the last messages, then waits until every other peer has heard them. It sends them again to a peer that joins again after its socket dropped. It waits for as long as `awayFor`, and succeeds with whether every other peer heard them. The button runs it with `runPromise`, since it waits for the network.
+- The peer that left runs ticks up to its last, and no more. Its page ends the run once `leave` is done, here by going back to its first page.
+- A session stepped by hand leaves with `session.leave`. It puts the last messages in `outgoing`, and keeps them for `resend` until every other peer has heard them.
+
+A peer that crashes, or whose tab closes, says nothing, so the others wait for it. After `awayFor`, the game ends for every peer with `Transport.Left`. Dropping such a peer needs every peer left to agree on its last tick, which a session doesn't do.
 
 ## Prepare a game for online play
 

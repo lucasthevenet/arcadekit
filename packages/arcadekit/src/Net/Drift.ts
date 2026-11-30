@@ -40,8 +40,9 @@ export class Drifted extends Data.TaggedError("DriftDrifted")<{
   /** The peer that found it, which is this one. */
   readonly peer: string;
   /**
-   * Every peer's world hash at that tick, by name. Look at the peer whose hash
-   * differs from the others.
+   * Every peer's world hash at that tick, by name, but a peer that left the
+   * game before it sent one. Look at the peer whose hash differs from the
+   * others.
    */
   readonly hashes: Readonly<Record<string, number>>;
   /** The last tick at which every peer's hash matched, if any. */
@@ -175,6 +176,12 @@ export interface Comparison {
     hashChecks: readonly Action.HashCheck[]
   ) => void;
   /**
+   * Tells it a peer left the game, once every message it sent has been
+   * heard. A tick no longer waits for that peer's hash, which it would have
+   * sent by now.
+   */
+  readonly left: (from: string) => void;
+  /**
    * Makes this peer's hashes final up to the tick `final`, and compares
    * every hash check up to it that this peer and all the others have. `now`
    * is the tick the game is at, and a hash check no peer has answered in 600
@@ -226,6 +233,8 @@ export const make = (options: {
     early.set(name, new Map());
     next.set(name, start);
   }
+  // The other peers whose hash a tick waits for: those that haven't left.
+  const awaited = new Set(peers.filter((name) => name !== peer));
   let unsent: Action.HashCheck[] = [];
   let drifted: Drifted | Unlike | undefined;
   let agreedAt: number | undefined;
@@ -274,6 +283,9 @@ export const make = (options: {
       }
       next.set(from, expected);
     },
+    left(from) {
+      awaited.delete(from);
+    },
     compare(final, now) {
       if (drifted !== undefined) {
         return drifted;
@@ -308,10 +320,10 @@ export const make = (options: {
           theirs.delete(tick);
           continue;
         }
-        if (said.size < peers.length - 1) {
-          // Once every peer has said, so that the report is whole. No tick
-          // is lost by it: their words for this tick come with messages
-          // that this peer cannot run far past.
+        if (Array.from(awaited).some((name) => !said.has(name))) {
+          // Once every peer still playing has said, so that the report is
+          // whole. No tick is lost by it: their words for this tick come
+          // with messages that this peer cannot run far past.
           continue;
         }
         mine.delete(tick);
@@ -319,9 +331,12 @@ export const make = (options: {
         const hashes: Record<string, number> = {};
         let same = true;
         for (const name of peers) {
-          const other: number = name === peer ? hash : said.get(name)!;
-          hashes[name] = other;
-          same &&= other === hash;
+          const other: number | undefined =
+            name === peer ? hash : said.get(name);
+          if (other !== undefined) {
+            hashes[name] = other;
+            same &&= other === hash;
+          }
         }
         if (!same) {
           drifted = new Drifted({ tick, peer, hashes, agreedAt });
