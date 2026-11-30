@@ -49,6 +49,13 @@
  *     Sound.on(Chirped, chirp),
  *   ])
  *
+ * A title screen, with no app made yet, plays through a player of its own,
+ * which plays at once and holds a page's audio open from one run to the next:
+ *
+ *   const sound = yield* Sound.openPlayer
+ *   sound.music("menu", theme)
+ *   button.onclick = () => sound.play(click)
+ *
  * Sound follows real time, so it isn't part of the simulation. A tick emits
  * events, and a frame-stage system plays what they sound like. It reads every
  * event once, however many ticks ran since the last frame. A system of the
@@ -411,6 +418,7 @@ const nowhere: OutputShape = { open: Effect.succeed(silent) };
  * An output opens nothing itself. `Sound.plugin` runs `open` in the app's own
  * scope, and lets go of the speaker when the app is closed. Wherever the
  * layer is provided, the app is heard for as long as it is open.
+ * `Sound.openPlayer` runs it in the scope of the program that opens it.
  *
  * @category Services
  */
@@ -656,6 +664,8 @@ export interface MusicOptions {
 
 /**
  * The player, as a frame-stage system gets it from `yield* Sound.Player`.
+ * `Sound.openPlayer` gives one of the same shape to a program outside any
+ * app, which plays at once: what is said here of a frame isn't of it.
  *
  * @category Services
  */
@@ -752,6 +762,66 @@ const frames = new WeakMap<
 /** What a speaker is given to call when a cue that nothing counts ends. */
 const uncounted = (): void => {};
 
+/** What a player last told the speaker of a channel: the speaker hears of a change only. */
+interface Sent {
+  track: Playable | undefined;
+  /** The volume asked for, and the bus's volume times it, as the speaker was told. */
+  base: number;
+  volume: number;
+  once: boolean;
+  bus: Bus;
+}
+
+/**
+ * Tells the speaker what a channel plays now, at `volume`, its bus's
+ * included, if that is a change, and fading over `fade` unless only the bus
+ * moved.
+ */
+const tell = (
+  speaker: Speaker,
+  channel: string,
+  told: Sent,
+  now: Omit<Sent, "volume">,
+  volume: number,
+  fade: number
+): void => {
+  const { base, bus, once, track } = now;
+  if (told.track === track && told.volume === volume && told.once === once) {
+    told.base = base;
+    told.bus = bus;
+    return;
+  }
+  // Only its bus's volume changed: at once, as a menu's slider moves.
+  const at =
+    told.track === track && told.base === base && told.once === once ? 0 : fade;
+  told.track = track;
+  told.base = base;
+  told.volume = volume;
+  told.once = once;
+  told.bus = bus;
+  speaker.music(channel, track, { volume, fade: at, once });
+};
+
+/** Silences every channel a player plays: what goes leaves nothing playing in a speaker that stays. */
+const silence = (speaker: Speaker, channels: Map<string, Sent>): void => {
+  for (const [channel, told] of channels) {
+    if (told.track !== undefined) {
+      speaker.music(channel, undefined, { volume: 0, fade: 0, once: false });
+    }
+  }
+  channels.clear();
+};
+
+/** A bus's volume, refused when it is below silence or no number. */
+const checked = (bus: Bus, volume: number): number => {
+  if (!(volume >= 0 && Number.isFinite(volume))) {
+    throw new Error(
+      `The bus "${bus.name}" was given the volume ${volume}. A bus's volume is a number from 0, silent, up, where 1 plays what is on it as it asks.`
+    );
+  }
+  return volume;
+};
+
 const playerLayer = Layer.effect(
   Player,
   Effect.gen(function* () {
@@ -759,18 +829,12 @@ const playerLayer = Layer.effect(
     // Each bus's volume, 1 until a system sets it.
     const buses = new Map<Bus, number>();
     const busVolume = (bus: Bus): number => buses.get(bus) ?? 1;
-    // What each channel was last told: the speaker hears of a change only.
-    // And what this frame's systems have said of it so far, if any has:
-    // kept in the same record, so that a frame makes none.
+    // What each channel was last told, and what this frame's systems have
+    // said of it so far, if any has: kept in the same record, so that a
+    // frame makes none.
     const channels = new Map<
       string,
-      {
-        track: Playable | undefined;
-        /** The volume asked for, and the bus's volume times it, as the speaker was told. */
-        base: number;
-        volume: number;
-        once: boolean;
-        bus: Bus;
+      Sent & {
         said: boolean;
         next: Playable | undefined;
         nextVolume: number;
@@ -786,19 +850,9 @@ const playerLayer = Layer.effect(
       bus: Bus
     ) =>
       `"${nameOf(track)}"${volume === 1 ? "" : ` at ${volume}`}${once ? ", once" : ""}${bus === MusicBus ? "" : ` on the bus "${bus.name}"`}`;
-    // An app that goes leaves nothing playing in a speaker that stays.
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        for (const [channel, told] of channels) {
-          if (told.track !== undefined) {
-            speaker.music(channel, undefined, {
-              volume: 0,
-              fade: 0,
-              once: false,
-            });
-          }
-        }
-        channels.clear();
+        silence(speaker, channels);
         asked.clear();
       })
     );
@@ -889,12 +943,7 @@ const playerLayer = Layer.effect(
         }
       },
       volume(bus, volume) {
-        if (!(volume >= 0 && Number.isFinite(volume))) {
-          throw new Error(
-            `The bus "${bus.name}" was given the volume ${volume}. A bus's volume is a number from 0, silent, up, where 1 plays what is on it as it asks.`
-          );
-        }
-        buses.set(bus, volume);
+        buses.set(bus, checked(bus, volume));
       },
     };
     frames.set(player, {
@@ -916,27 +965,14 @@ const playerLayer = Layer.effect(
           const base = told.said ? told.nextVolume : told.base;
           const once = told.said ? told.nextOnce : told.once;
           const bus = told.said ? told.nextBus : told.bus;
-          const volume = base * busVolume(bus);
-          if (
-            told.track === track &&
-            told.volume === volume &&
-            told.once === once
-          ) {
-            told.base = base;
-            told.bus = bus;
-            continue;
-          }
-          // Only its bus's volume changed: at once, as a menu's slider moves.
-          const fade =
-            told.track === track && told.base === base && told.once === once
-              ? 0
-              : told.nextFade;
-          told.track = track;
-          told.base = base;
-          told.volume = volume;
-          told.once = once;
-          told.bus = bus;
-          speaker.music(channel, track, { volume, fade, once });
+          tell(
+            speaker,
+            channel,
+            told,
+            { track, base, once, bus },
+            base * busVolume(bus),
+            told.nextFade
+          );
         }
         for (const [cue, how] of asked) {
           let volume = how.volume * busVolume(how.bus);
@@ -1010,6 +1046,102 @@ export const plugin = Plugin.make("arcadekit/Sound", {
   layer: playerLayer,
   systems: [Begin, Flush],
 });
+
+/**
+ * Opens `Sound.Output` in the current scope, and returns a player of the
+ * program's own, which plays at once with no app made: a title screen's music,
+ * and the clicks of its buttons.
+ *
+ *   const main = Effect.gen(function*() {
+ *     const sound = yield* Sound.openPlayer
+ *     const { click, theme } = yield* Sound.Clips(Menu)
+ *     sound.music("menu", theme)
+ *     button.onclick = () => sound.play(click)
+ *     yield* Driver.run(game, { hz: 60 })
+ *   }).pipe(Effect.scoped)
+ *
+ * **When to use**
+ *
+ * Use for what is heard outside a run: a menu before any app is made, and
+ * music that carries on from one run to the next. What a run sounds like is
+ * its frame systems', through `Sound.Player`.
+ *
+ * **Details**
+ *
+ * - It plays a cue, and tells the output of a channel's change, as soon as it
+ *   is asked: a page's button calls it outside any frame. So two calls for
+ *   one cue play it twice, a later track for a channel takes over from an
+ *   earlier one, and a sound's `Sound.SheetEntry` doesn't pace it, since the
+ *   pace counts an app's frames.
+ * - Its `music` tells the output of a change only, as an app's player does,
+ *   so a page can set it whenever its screen changes.
+ * - Its buses are its own, as each app's are: `volume` sets how loud it
+ *   plays, and no app's.
+ * - Under a page, it plays through the page's audio, which every app and
+ *   player opened under the page's layer shares. The audio stays open while
+ *   any of them is, so a player opened for the program's lifetime keeps it
+ *   open from one app to the next, and its music plays on while they come
+ *   and go.
+ * - An app that plays on one of its channels takes the channel over, and
+ *   silences it when the app is closed: give its music a channel of its own.
+ * - When the scope closes, it silences every channel it plays, and lets go
+ *   of the output.
+ *
+ * @category Services
+ */
+export const openPlayer: Effect.Effect<PlayerShape, never, Scope.Scope> =
+  Effect.gen(function* () {
+    const speaker = yield* (yield* Output).open;
+    const buses = new Map<Bus, number>();
+    const busVolume = (bus: Bus): number => buses.get(bus) ?? 1;
+    const channels = new Map<string, Sent>();
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => silence(speaker, channels))
+    );
+    return {
+      audible: speaker !== silent,
+      play(cue, options) {
+        const bus = options?.bus ?? EffectsBus;
+        speaker.play(
+          cue,
+          {
+            volume: Math.max(0, options?.volume ?? 1) * busVolume(bus),
+            rate: options?.rate ?? 1,
+          },
+          uncounted
+        );
+      },
+      music(channel, track, options) {
+        const base =
+          track === undefined ? 0 : Math.max(0, options?.volume ?? 1);
+        const once = track !== undefined && options?.once === true;
+        const bus = options?.bus ?? MusicBus;
+        let told = channels.get(channel);
+        if (told === undefined) {
+          // A channel that was never told anything is silent already.
+          told = { track: undefined, base: 0, volume: 0, once: false, bus };
+          channels.set(channel, told);
+        }
+        tell(
+          speaker,
+          channel,
+          told,
+          { track, base, once, bus },
+          base * busVolume(bus),
+          Math.max(0, options?.fade ?? 0.5)
+        );
+      },
+      volume(bus, volume) {
+        buses.set(bus, checked(bus, volume));
+        // What plays on it is made louder or softer at once.
+        for (const [channel, told] of channels) {
+          if (told.bus === bus) {
+            tell(speaker, channel, told, told, told.base * volume, 0);
+          }
+        }
+      },
+    };
+  });
 
 // --- cues: from the game's events to what they sound like ---------------------------
 

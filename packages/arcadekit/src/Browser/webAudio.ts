@@ -464,7 +464,7 @@ export const layerSound = (
             const use = (): Sound.Speaker => {
               if (!hold.open) {
                 throw new Error(
-                  "The page's sound was played after it was let go: the app that opened it was closed. Nothing would be heard: play it through an app that is open."
+                  "The page's sound was played after it was let go: what opened it, an app or Sound.openPlayer, was closed. Nothing would be heard: play it through one that is open."
                 );
               }
               return hold.page.speaker;
