@@ -53,6 +53,37 @@ Browser.runMain(program, { target: document.querySelector("canvas")! });
 - Every peer gives a part of the seed, and the seed is a hash of every player's part and the settings, so no one peer chooses it.
 - A peer that joins a room whose game has begun without it fails with `Lobby.Full`, caught by its tag, `"LobbyFull"`.
 
+## Show the lobby
+
+The lobby reads what arrives every 20 milliseconds, from the moment the peer joins until the game begins, whether or not anything waits on `lobby.start`. `lobby.members`, `lobby.settings` and `lobby.waitingFor` say what it read last. `lobby.subscribe(listener)` calls the listener at once, then each time what one of them says changes, and returns a function that unsubscribes:
+
+```ts
+import { Lobby } from "arcadekit/Net";
+import { Effect } from "effect";
+
+const list = document.querySelector("ul")!;
+
+export const meet = Effect.gen(function* () {
+  const lobby = yield* Lobby.join({ me: "ada", players: 2 });
+  const stop = lobby.subscribe(() => {
+    list.replaceChildren(
+      ...lobby.members.map((name) => {
+        const item = document.createElement("li");
+        const ready = !lobby.waitingFor.includes(name);
+        item.textContent = ready ? `${name}, ready` : name;
+        return item;
+      })
+    );
+  });
+  const start = yield* lobby.start;
+  stop();
+  return start;
+});
+```
+
+- The listener is called no more once the game has begun.
+- A listener that throws when the lobby changes makes `lobby.start` die with what it threw, after every other listener has been called. One that throws at once throws to the caller, and isn't subscribed.
+
 ## Connect the session through the lobby
 
 `lobby.connect(session)` connects the session as `Transport.connect` does, over the lobby's own channel. It hands the session what the other players' sessions sent while this peer was still in the lobby, since a peer that hears the last word begins a moment before the others. A second `Transport.connect` on the program's transport would open a second socket under the same name, which a relay refuses with `Transport.Closed`. `lobby.connect` dies for a session made from anything but the lobby's start.

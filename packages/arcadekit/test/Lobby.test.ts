@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber, Random, Result, Schema } from "effect";
+import { Effect, Exit, Fiber, Random, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Driver, Input, World } from "../src/index.ts";
@@ -206,6 +206,72 @@ describe("a lobby", () => {
             expect(start.settings).toEqual({ map: "caves" });
           }
           expectOneGame(yield* play(hub, [ada, grace, edsger], starts));
+        })
+      )
+  );
+
+  it.effect(
+    "tells a listener of each change to the room, with nobody waiting for the start",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub();
+          const ada = yield* joined(hub, "ada", 2);
+          const heard: unknown[] = [];
+          const stop = ada.subscribe(() => {
+            heard.push([ada.members, ada.settings, ada.waitingFor]);
+          });
+          // At once, as the lobby has it now.
+          expect(heard).toEqual([[["ada"], undefined, ["ada"]]]);
+          const grace = yield* joined(hub, "grace", 2);
+          yield* wait(hub);
+          yield* grace.set({ map: "dunes" });
+          yield* wait(hub);
+          yield* grace.ready();
+          yield* wait(hub);
+          hub.disconnect("grace");
+          yield* wait(hub);
+          expect(heard).toEqual([
+            [["ada"], undefined, ["ada"]],
+            [["ada", "grace"], undefined, ["ada", "grace"]],
+            [["ada", "grace"], { map: "dunes" }, ["ada", "grace"]],
+            [["ada", "grace"], { map: "dunes" }, ["ada"]],
+            [["ada"], { map: "dunes" }, ["ada"]],
+          ]);
+          // Once unsubscribed, it hears no more.
+          stop();
+          yield* ada.ready();
+          expect(ada.waitingFor).toEqual([]);
+          expect(heard).toHaveLength(5);
+          // One that throws at once throws to the caller.
+          expect(() =>
+            ada.subscribe(() => {
+              throw new Error("at once");
+            })
+          ).toThrow("at once");
+        })
+      )
+  );
+
+  it.effect(
+    "has the start die with what a listener threw when the lobby changed",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub();
+          const ada = yield* joined(hub, "ada", 2);
+          const thrown = new Error("on a change");
+          let calls = 0;
+          ada.subscribe(() => {
+            calls++;
+            if (calls > 1) {
+              throw thrown;
+            }
+          });
+          const starting = yield* Effect.forkChild(Effect.exit(ada.start));
+          yield* joined(hub, "grace", 2);
+          yield* wait(hub);
+          expect(yield* Fiber.join(starting)).toEqual(Exit.die(thrown));
         })
       )
   );

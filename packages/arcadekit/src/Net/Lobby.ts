@@ -25,12 +25,16 @@
  * back every peer's word that it is ready. The game begins once the lobby
  * holds `players` peers and each is ready for the same settings.
  *
+ * The lobby reads what arrives every 20 milliseconds from the moment it is
+ * joined until the game begins, and `lobby.subscribe` tells a listener each
+ * time what it says of the room changes.
+ *
  * The session is connected over the lobby's own channel with `lobby.connect`,
  * which hands it what the other players' sessions sent while this one was
  * still in the lobby. A second connection to the transport would open a
  * second socket under the same name, which a relay refuses.
  */
-import { Cause, Data, Effect, Exit, Random, Schema } from "effect";
+import { Cause, Data, Deferred, Effect, Exit, Random, Schema } from "effect";
 import type { Scope } from "effect";
 
 import { add, addString, finish } from "../Ecs/hash.ts";
@@ -47,6 +51,10 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Key = Schema.Struct({ version: Count, by: Schema.String });
 type Key = typeof Key.Type;
 
+/** The settings a peer is ready to play with, and with whom. */
+const Ready = Schema.Struct({ key: Key, players: Schema.Array(Schema.String) });
+type Ready = typeof Ready.Type;
+
 /** What a peer says in the lobby, whole, each time it says anything. */
 const Word = Schema.Struct({
   /** How many words the peer has said: a later word stands for an earlier. */
@@ -60,9 +68,7 @@ const Word = Schema.Struct({
     Schema.Struct({ key: Key, value: Schema.Unknown })
   ),
   /** The settings it is ready to play with, and with whom. */
-  ready: Schema.optionalKey(
-    Schema.Struct({ key: Key, players: Schema.Array(Schema.String) })
-  ),
+  ready: Schema.optionalKey(Ready),
   /** Said once the peer has begun, with what it began with as `ready`. */
   begun: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -124,7 +130,8 @@ export class Full extends Data.TaggedError("LobbyFull")<{
 }
 
 /**
- * A lobby this peer is in, from `Lobby.join`.
+ * A lobby this peer is in, from `Lobby.join`. What it says of the room is
+ * what it read last, at most 20 milliseconds ago, until the game begins.
  *
  * @typeParam A The settings.
  * @category Models
@@ -151,12 +158,20 @@ export interface Lobby<A> {
    */
   readonly ready: () => Effect.Effect<void, Transport.Closed>;
   /**
-   * Waits until every player is ready, reading what arrives every 20
-   * milliseconds, and succeeds with what they agreed. Run again, it
-   * succeeds with the same. It fails with `Lobby.Full` when the players
-   * began without this peer.
+   * Waits until the game begins, and succeeds with what the players agreed.
+   * Run again, it succeeds with the same. It fails with `Lobby.Full` when the
+   * players began without this peer.
    */
   readonly start: Effect.Effect<Start<A>, Transport.Closed | Full>;
+  /**
+   * Calls `listener` at once, then each time what `members`, `settings` or
+   * `waitingFor` returns changes, until the game begins, and returns a
+   * function that unsubscribes. A listener that throws when the lobby changes
+   * makes `lobby.start` die with what it threw, after every other listener
+   * has been called. One that throws at once throws to the caller, and isn't
+   * subscribed.
+   */
+  readonly subscribe: (listener: () => void) => () => void;
   /**
    * Connects a session made from the start over the lobby's channel, as
    * `Transport.connect` connects one over a transport. It dies before the
@@ -231,15 +246,21 @@ export const join = <
     let current: Key = { version: 0, by: "" };
     let mine: Key | undefined;
     let said = 0;
+    // What this peer began with, and the start it made of it, once it has.
+    let begun: Ready | undefined;
     let started: Start<S["Type"]> | undefined;
+    // What lobby.start ends with: the start, or why there is none.
+    const decided = Deferred.makeUnsafe<
+      Start<S["Type"]>,
+      Transport.Closed | Full
+    >();
     // What the players' sessions sent before this one began, for its own.
     const held: Message.Message[] = [];
-    // What this peer began with, once it has.
-    let begun:
-      | { readonly key: Key; readonly players: readonly string[] }
-      | undefined;
     // The players heard playing, and asked what they began with.
     const asked = new Set<string>();
+    // Who hears of a change, and what the getters read when they last did.
+    const listeners = new Set<() => void>();
+    let shown = "";
 
     const members = (): string[] => [me, ...heard.keys()].toSorted(byName);
 
@@ -248,6 +269,38 @@ export const join = <
       // Each value was checked when it arrived.
       return Exit.isSuccess(value) ? value.value : undefined;
     };
+
+    const waitingFor = (): string[] =>
+      members().filter((name) => {
+        const theirs = name === me ? mine : heard.get(name)?.ready?.key;
+        return theirs === undefined || !same(theirs, current);
+      });
+
+    /** What the getters read, in a form to compare. */
+    const looks = (): string =>
+      JSON.stringify([members(), named(current), waitingFor()]);
+
+    /** Calls every listener, once what the getters read has changed. */
+    const notify = Effect.sync(() => {
+      const now = looks();
+      if (now === shown) {
+        return;
+      }
+      shown = now;
+      // Every listener hears of it, even if one of them throws.
+      let failure: { readonly error: unknown } | undefined;
+      // Copied first: a listener may stop itself, or start another.
+      for (const listener of Array.from(listeners)) {
+        try {
+          listener();
+        } catch (error) {
+          failure ??= { error };
+        }
+      }
+      if (failure !== undefined) {
+        throw failure.error;
+      }
+    });
 
     const word = (): Word => ({
       n: said++,
@@ -289,10 +342,11 @@ export const join = <
       }
     };
 
-    const startWith = (
-      names: readonly string[],
-      key: Key
-    ): Start<S["Type"]> | undefined => {
+    /** The start of a game, or undefined while a player's part is unheard. */
+    const startOf = ({
+      key,
+      players: names,
+    }: Ready): Start<S["Type"]> | undefined => {
       let h = 0;
       for (const name of names) {
         const theirs = name === me ? part : heard.get(name)?.part;
@@ -302,7 +356,6 @@ export const join = <
         h = add(addString(h, name), theirs);
       }
       h = addString(h, JSON.stringify(values.get(named(key)) ?? null));
-      begun = { key, players: names };
       return {
         me,
         others: names.filter((name) => name !== me),
@@ -311,13 +364,52 @@ export const join = <
       };
     };
 
-    /** Reads what arrived, and returns the start once it is decided. */
+    /** Begins the game with what it is given, if it can, and says so. */
+    const beginWith = (ready: Ready | undefined) =>
+      Effect.suspend(() => {
+        const start =
+          ready === undefined || started !== undefined
+            ? undefined
+            : startOf(ready);
+        if (start === undefined) {
+          return Effect.void;
+        }
+        begun = ready;
+        started = start;
+        Deferred.doneUnsafe(decided, Exit.succeed(start));
+        return sayBegun;
+      });
+
+    /** What every peer in the lobby is ready for, once it is the same. */
+    const agreed = (): Ready | undefined => {
+      const all = members();
+      if (
+        all.length !== players ||
+        (needsSettings && current.version === 0) ||
+        mine === undefined ||
+        !same(mine, current)
+      ) {
+        return undefined;
+      }
+      for (const name of all) {
+        const theirs = name === me ? undefined : heard.get(name)?.ready;
+        if (
+          name !== me &&
+          (theirs === undefined ||
+            !same(theirs.key, current) ||
+            !sameNames(theirs.players, all))
+        ) {
+          return undefined;
+        }
+      }
+      return { key: current, players: all };
+    };
+
+    /** Reads what arrived, and begins the game once it is decided. */
     const poll = Effect.gen(function* () {
       let changed = false;
       // A player that says it began, the first by name.
-      let told:
-        | { readonly key: Key; readonly players: readonly string[] }
-        | undefined;
+      let told: Ready | undefined;
       for (const arrived of yield* listener.receive()) {
         if ("topic" in arrived) {
           if (arrived.topic !== TOPIC || arrived.from === me) {
@@ -362,45 +454,25 @@ export const join = <
         // A newcomer hears this peer, and a ready word names who is here now.
         yield* say;
       }
-      if (told !== undefined) {
-        if (!told.players.includes(me)) {
-          return yield* new Full({ players: told.players });
-        }
-        return startWith(told.players, told.key);
-      }
-      const all = members();
       if (
-        all.length !== players ||
-        (needsSettings && current.version === 0) ||
-        mine === undefined ||
-        !same(mine, current)
+        started === undefined &&
+        told !== undefined &&
+        !told.players.includes(me)
       ) {
-        return undefined;
+        return yield* new Full({ players: told.players });
       }
-      for (const name of all) {
-        const theirs = name === me ? undefined : heard.get(name)?.ready;
-        if (
-          name !== me &&
-          (theirs === undefined ||
-            !same(theirs.key, current) ||
-            !sameNames(theirs.players, all))
-        ) {
-          return undefined;
-        }
-      }
-      return startWith(all, current);
+      yield* beginWith(told ?? agreed());
+      yield* notify;
     });
 
-    const going = Effect.gen(function* () {
+    /** Reads what arrives until the game begins, or can't. */
+    const reading = Effect.gen(function* () {
       while (started === undefined) {
-        started = yield* poll;
+        yield* poll;
         if (started === undefined) {
           yield* Effect.sleep("20 millis");
-        } else {
-          yield* sayBegun;
         }
       }
-      return started;
     });
 
     const open = (what: string): Effect.Effect<void> =>
@@ -414,6 +486,17 @@ export const join = <
 
     // A peer already here learns of this one, and says its own word.
     yield* say;
+    shown = looks();
+    yield* reading.pipe(
+      // lobby.start fails with what stopped the reading, or is interrupted
+      // with it when the lobby's scope closes first.
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit)
+          ? Effect.void
+          : Deferred.failCause(decided, exit.cause)
+      ),
+      Effect.forkScoped
+    );
 
     return {
       me,
@@ -425,10 +508,7 @@ export const join = <
         return current.version === 0 ? undefined : decoded(current);
       },
       get waitingFor() {
-        return members().filter((name) => {
-          const theirs = name === me ? mine : heard.get(name)?.ready?.key;
-          return theirs === undefined || !same(theirs, current);
-        });
+        return waitingFor();
       },
       set: (settings) =>
         Effect.andThen(
@@ -440,7 +520,7 @@ export const join = <
             }
             adopt({ version: current.version + 1, by: me }, value.value);
             mine = undefined;
-            return say;
+            return Effect.andThen(say, notify);
           })
         ),
       ready: () =>
@@ -448,10 +528,22 @@ export const join = <
           open("lobby.ready was called"),
           Effect.suspend(() => {
             mine = current;
-            return say;
+            return say.pipe(
+              Effect.andThen(beginWith(agreed())),
+              Effect.andThen(notify)
+            );
           })
         ),
-      start: going,
+      start: Deferred.await(decided),
+      subscribe: (listener) => {
+        // As the lobby has it now, before the listener is kept: one that
+        // throws here is not subscribed.
+        listener();
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
       connect: (session, connectOptions) =>
         Effect.suspend(() => {
           if (started === undefined) {
