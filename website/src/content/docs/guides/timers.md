@@ -82,17 +82,14 @@ const Burst = System.tick("game/Burst", function* () {
   }
 }).pipe(Timer.every(2));
 
-export const Sparks = Plugin.make("game/Sparks", {
-  plugins: [Timer.plugin],
-  systems: [Burst],
-});
+export const Sparks = Plugin.make("game/Sparks", { systems: [Burst] });
 ```
 
-`Timer.lifetime(seconds)` is a `Timer.Lifetime` component, spawned or added with the entity. `Timer.plugin` counts every one down at the start of each tick, in `"preUpdate"`, and despawns the entity on the tick its time runs out, so the game's systems in `"update"` never see it.
+`Timer.lifetime(seconds)` is a `Timer.Lifetime` component, spawned or added with the entity. The app counts every lifetime down at the start of each tick, and despawns the entity on the tick its time runs out. The game lists no plugin for it.
 
-- List `Timer.plugin` among the game's plugins, or one of its plugins does. A game that leaves it out doesn't compile if it spawns or adds a lifetime, or a component that requires one: `App.make` requires `Plugin.Installed<"arcadekit/Timer">`. A plugin that several others list is installed once.
 - Name `Timer.Lifetime` where the commands are asked for, `Commands.spawns(Spark, Timer.Lifetime)`, as any component a system spawns.
 - A lifetime is counted from the tick after the one it was spawned in.
+- The count runs before the [hooks of a state](states.md#run-a-hook-on-entering-or-leaving-a-state) and before every system, so neither sees an entity whose time is up. A lifetime that a hook spawns is counted from the next tick, as any other.
 
 ## Run a system every so often
 

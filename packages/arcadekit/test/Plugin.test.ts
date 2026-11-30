@@ -171,43 +171,19 @@ describe("plugins", () => {
     expectTypeOf<Exclude<keyof typeof Combat, symbol>>().toEqualTypeOf<
       "name" | "systems" | "handlers" | "layer" | "setup" | "plugins"
     >();
-    type Described = typeof Combat & { readonly about: string };
+    class Units extends Context.Service<Units, { readonly scale: number }>()(
+      "pl/Units"
+    ) {}
+    const Metric = Plugin.make("pl/Metric", {
+      plugins: [Combat],
+      layer: Layer.succeed(Units, { scale: 10 }),
+    });
+    type Described = typeof Metric & { readonly about: string };
     expectTypeOf<Plugin.HandlerOf<Described>>().toEqualTypeOf<typeof heal>();
     expectTypeOf<Plugin.ProvidedOf<Described>>().toEqualTypeOf<
-      Plugin.ProvidedOf<typeof Combat>
+      Plugin.ProvidedOf<typeof Metric>
     >();
-    expectTypeOf<Plugin.ProvidedOf<Described>>().not.toBeNever();
-  });
-
-  it("are needed by a component that requires one a plugin keeps, bare or with a value, at any depth", () => {
-    const DriftDef = Component.define("pl/Drift", { x: Field.f32 });
-    const Drift: Plugin.KeptBy<typeof DriftDef, "pl/Drifting"> = DriftDef;
-    const Raft = Component.tag("pl/Raft", { requires: [Drift] });
-    const Barge = Component.tag("pl/Barge", {
-      requires: [Drift.of({ x: 1 })],
-    });
-    const Fleet = Component.tag("pl/Fleet", { requires: [Barge] });
-    type Keepers<T> = Extract<Effect.Services<T>, Plugin.Installed<string>>;
-    expectTypeOf<
-      Keepers<ReturnType<typeof Commands.spawns<[typeof Raft]>>>
-    >().toEqualTypeOf<Plugin.Installed<"pl/Drifting">>();
-    expectTypeOf<
-      Keepers<ReturnType<typeof Commands.spawns<[typeof Barge]>>>
-    >().toEqualTypeOf<Plugin.Installed<"pl/Drifting">>();
-    expectTypeOf<
-      Keepers<ReturnType<typeof Commands.spawns<[typeof Fleet]>>>
-    >().toEqualTypeOf<Plugin.Installed<"pl/Drifting">>();
-    const Launch = System.tick("pl/Launch", function* () {
-      (yield* Commands.spawns(Fleet)).spawn(Fleet);
-    });
-    const made = App.make(App.define({ systems: [Launch] }));
-    expectTypeOf<Effect.Services<typeof made>>().toEqualTypeOf<
-      Plugin.Installed<"pl/Drifting">
-    >();
-    const Drifting = Plugin.make("pl/Drifting", {});
-    expectTypeOf(
-      App.make(App.define({ plugins: [Drifting], systems: [Launch] }))
-    ).toExtend<Effect.Effect<unknown, never>>();
+    expectTypeOf<Plugin.ProvidedOf<Described>>().toEqualTypeOf<Units>();
   });
 
   it.effect(

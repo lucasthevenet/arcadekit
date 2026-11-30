@@ -1,7 +1,6 @@
-import { describe, expect, expectTypeOf, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
-import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -13,6 +12,7 @@ import {
   Replay,
   Save,
   Singleton,
+  State,
   System,
   Time,
   Timeline,
@@ -83,7 +83,7 @@ const Armed = Plugin.make("tm/Armed", {
 });
 
 const Rules = Plugin.make("tm/Rules", {
-  plugins: [Timer.plugin, Armed],
+  plugins: [Armed],
   systems: [Fire, Wave],
   handlers: [trigger, reload],
 });
@@ -140,7 +140,7 @@ describe("a cooldown", () => {
     Effect.gen(function* () {
       const app = yield* App.make(
         App.define({
-          plugins: [Timer.plugin, Armed],
+          plugins: [Armed],
           systems: [Fire],
           handlers: [reload],
         })
@@ -159,21 +159,27 @@ describe("a cooldown", () => {
 });
 
 const Spark = Component.define("tm/Spark", { x: Field.f32 });
-const Light = Action.define("tm/Light");
-const Sparks = System.tick("tm/Sparks", function* () {
-  (yield* Commands.spawns(Spark, Timer.Lifetime)).spawn(
-    Spark.of({ x: 0 }),
-    Timer.lifetime(1)
+const Sparks = Query.all(Spark);
+const SPARK_TICK = 1;
+const SPARK_LIFE = 1;
+const Kindle = System.tick("tm/Kindle", function* () {
+  if ((yield* Time).tick === SPARK_TICK) {
+    (yield* Commands.spawns(Spark, Timer.Lifetime)).spawn(
+      Spark.of({ x: 0 }),
+      Timer.lifetime(SPARK_LIFE)
+    );
+  }
+});
+
+const Phase = State.define("tm/Phase", ["menu"]);
+const Banner = Component.define("tm/Banner", { x: Field.f32 });
+const Banners = Query.all(Banner);
+const BANNER_LIFE = 0.5;
+const Announce = State.onEnter(Phase, "menu", "Announce", function* () {
+  (yield* Commands.spawns(Banner, Timer.Lifetime)).spawn(
+    Banner.of({ x: 0 }),
+    Timer.lifetime(BANNER_LIFE)
   );
-});
-const light = Action.handler(Light, function* () {
-  const commands = yield* Commands.spawns(Spark, Timer.Lifetime);
-  commands.add(commands.spawn(Spark.of({ x: 0 })), Timer.lifetime(1));
-});
-const Lit = Plugin.make("tm/Lit", {
-  setup: Effect.gen(function* () {
-    (yield* Commands.spawns(Timer.Lifetime)).spawn(Timer.lifetime(1));
-  }),
 });
 
 describe("a lifetime", () => {
@@ -191,52 +197,32 @@ describe("a lifetime", () => {
     })
   );
 
-  it("is marked as Timer.plugin's under a key a game is not offered", () => {
-    expectTypeOf<
-      Exclude<keyof typeof Timer.Lifetime, symbol | keyof ComponentDef>
-    >().toBeNever();
-  });
+  it.effect(
+    "despawns its entity on the tick it runs out in a game that lists no plugin",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(App.define({ systems: [Kindle] }));
+        const last = SPARK_TICK + SPARK_LIFE / DELTA;
+        yield* run(app, last - 1);
+        expect((yield* app.read(Query.View(Sparks))).count()).toBe(1);
+        yield* app.tick(DELTA);
+        expect((yield* app.read(Query.View(Sparks))).count()).toBe(0);
+      })
+  );
 
-  it("does not compile in a game that spawns or adds one and leaves out Timer.plugin", () => {
-    const made = {
-      system: App.make(App.define({ systems: [Sparks] })),
-      handler: App.make(App.define({ handlers: [light] })),
-      setup: App.make(App.define({ plugins: [Lit] })),
-    };
-    expectTypeOf<Effect.Services<(typeof made)["system"]>>().toEqualTypeOf<
-      Plugin.Installed<"arcadekit/Timer">
-    >();
-    expectTypeOf<Effect.Services<(typeof made)["handler"]>>().toEqualTypeOf<
-      Plugin.Installed<"arcadekit/Timer">
-    >();
-    expectTypeOf<Effect.Services<(typeof made)["setup"]>>().toEqualTypeOf<
-      Plugin.Installed<"arcadekit/Timer">
-    >();
-  });
-
-  it("compiles in a game that lists Timer.plugin, itself or through one of its plugins", () => {
-    expectTypeOf(
-      App.make(App.define({ plugins: [Timer.plugin], systems: [Sparks] }))
-    ).toExtend<Effect.Effect<unknown, never>>();
-    expectTypeOf(
-      App.make(
-        App.define({
-          plugins: [Plugin.make("tm/Fire", { plugins: [Timer.plugin, Lit] })],
-          handlers: [light],
-        })
-      )
-    ).toExtend<Effect.Effect<unknown, never>>();
-  });
-
-  it("still needs Timer.plugin beside a plugin whose name the compiler knows only as a string", () => {
-    const name: string = "arcadekit/Timer";
-    const made = App.make(
-      App.define({ plugins: [Plugin.make(name, {})], systems: [Sparks] })
-    );
-    expectTypeOf<Effect.Services<typeof made>>().toEqualTypeOf<
-      Plugin.Installed<"arcadekit/Timer">
-    >();
-  });
+  it.effect(
+    "lasts as long when a state's hook spawns it as when a system does",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(App.define({ systems: [Announce] }));
+        const counts: number[] = [];
+        for (let i = 0; i <= BANNER_LIFE / DELTA; i++) {
+          yield* app.tick(DELTA);
+          counts.push((yield* app.read(Query.View(Banners))).count());
+        }
+        expect(counts).toEqual([1, 1, 0]);
+      })
+  );
 });
 
 const Ember = Component.define(
@@ -244,12 +230,7 @@ const Ember = Component.define(
   { x: Field.f32 },
   { requires: [Timer.lifetime(0.5)] }
 );
-const Ash = Component.tag("tm/Ash", { requires: [Timer.Lifetime] });
 const Cinder = Component.tag("tm/Cinder", { requires: [Ember] });
-const Flare = Component.tag("tm/Flare", { requires: [Ember.of({ x: 1 })] });
-const Burst = System.tick("tm/Burst", function* () {
-  (yield* Commands.spawns(Ember)).spawn(Ember.of({ x: 0 }));
-});
 const Kindled = Plugin.make("tm/Kindled", {
   setup: Effect.gen(function* () {
     (yield* Commands.spawns(Cinder)).spawn(Cinder);
@@ -257,15 +238,10 @@ const Kindled = Plugin.make("tm/Kindled", {
 });
 const Embers = Query.all(Ember);
 
-/** The plugins that what these commands spawn needs installed. */
-type Keepers<T> = Extract<Effect.Services<T>, Plugin.Installed<string>>;
-
 describe("a component that requires a lifetime", () => {
-  it.effect("despawns with it, once Timer.plugin is installed", () =>
+  it.effect("despawns with it", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(
-        App.define({ plugins: [Timer.plugin, Kindled] })
-      );
+      const app = yield* App.make(App.define({ plugins: [Kindled] }));
       const [cinder] = (yield* app.read(Query.View(Embers))).entities();
       const world = yield* app.read(World);
       expect(world.has(cinder!, Timer.Lifetime)).toBe(true);
@@ -278,40 +254,6 @@ describe("a component that requires a lifetime", () => {
       expect(counts).toEqual([1, 0, 0]);
     })
   );
-
-  it("needs Timer.plugin, required bare or with a value, at any depth", () => {
-    expectTypeOf<
-      Keepers<ReturnType<typeof Commands.spawns<[typeof Ember]>>>
-    >().toEqualTypeOf<Plugin.Installed<"arcadekit/Timer">>();
-    expectTypeOf<
-      Keepers<ReturnType<typeof Commands.spawns<[typeof Ash]>>>
-    >().toEqualTypeOf<Plugin.Installed<"arcadekit/Timer">>();
-    expectTypeOf<
-      Keepers<ReturnType<typeof Commands.spawns<[typeof Cinder]>>>
-    >().toEqualTypeOf<Plugin.Installed<"arcadekit/Timer">>();
-    expectTypeOf<
-      Keepers<ReturnType<typeof Commands.spawns<[typeof Flare]>>>
-    >().toEqualTypeOf<Plugin.Installed<"arcadekit/Timer">>();
-  });
-
-  it("does not compile in a game that spawns it and leaves out Timer.plugin", () => {
-    const made = {
-      system: App.make(App.define({ systems: [Burst] })),
-      setup: App.make(App.define({ plugins: [Kindled] })),
-    };
-    expectTypeOf<Effect.Services<(typeof made)["system"]>>().toEqualTypeOf<
-      Plugin.Installed<"arcadekit/Timer">
-    >();
-    expectTypeOf<Effect.Services<(typeof made)["setup"]>>().toEqualTypeOf<
-      Plugin.Installed<"arcadekit/Timer">
-    >();
-    expectTypeOf(
-      App.make(App.define({ plugins: [Timer.plugin], systems: [Burst] }))
-    ).toExtend<Effect.Effect<unknown, never>>();
-    expectTypeOf(
-      App.make(App.define({ plugins: [Timer.plugin, Kindled] }))
-    ).toExtend<Effect.Effect<unknown, never>>();
-  });
 });
 
 describe("a system that runs every so often", () => {
