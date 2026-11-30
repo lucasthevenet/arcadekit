@@ -62,6 +62,7 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
         "Schemas",
         "Services",
         "Singleton",
+        "Spatial",
         "State",
         "System",
         "Test",

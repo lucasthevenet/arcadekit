@@ -58,6 +58,7 @@ export * as Save from "./Save.ts";
 export * as Setting from "./Setting.ts";
 export * as Singleton from "./Singleton.ts";
 export * as Sound from "./Sound.ts";
+export * as Spatial from "./Spatial.ts";
 export * as State from "./State.ts";
 export { EntityId } from "./Schemas.ts";
 export * from "./Services.ts";
