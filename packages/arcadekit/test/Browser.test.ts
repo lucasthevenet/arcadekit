@@ -172,11 +172,15 @@ const makePage = () => {
   const visibility = new Set<() => void>();
   const document = {
     visibilityState: "visible",
-    addEventListener(_type: string, listener: () => void) {
-      visibility.add(listener);
+    addEventListener(type: string, listener: () => void) {
+      if (type === "visibilitychange") {
+        visibility.add(listener);
+      }
     },
-    removeEventListener(_type: string, listener: () => void) {
-      visibility.delete(listener);
+    removeEventListener(type: string, listener: () => void) {
+      if (type === "visibilitychange") {
+        visibility.delete(listener);
+      }
     },
   };
   const window = new Listened();
@@ -299,6 +303,10 @@ describe("a page's display", () => {
 });
 
 describe("a page's devices", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it.effect(
     "hears the keyboard and the pointer, and lets go of both when the page loses focus",
     () =>
@@ -311,7 +319,7 @@ describe("a page's devices", () => {
             const listener = yield* listen;
             expect(page.total).toBe(6);
             expect(canvas.listening.get("pointerdown")).toBe(1);
-            expect(canvas.total).toBe(1);
+            expect(canvas.total).toBe(2);
 
             page.send("keydown", { code: "KeyA", repeat: false });
             // A key held down repeats. It went down once.
@@ -755,7 +763,7 @@ describe("a page's devices", () => {
             )
           )
         );
-        expect(page.total).toBe(7);
+        expect(page.total).toBe(8);
         page.send("keydown", { code: "Space", repeat: false });
         page.send("keyup", { code: "Space" });
         yield* app.input();
@@ -784,7 +792,7 @@ describe("a page's devices", () => {
             yield* Layer.build(layer);
             expect(page.total).toBe(0);
             const listener = yield* listen.pipe(Effect.provide(layer));
-            expect(page.total).toBe(7);
+            expect(page.total).toBe(8);
             return listener;
           })
         );
@@ -801,7 +809,7 @@ describe("a page's devices", () => {
         const [one, two] = yield* Effect.gen(function* () {
           const one = yield* App.make(App.define({ plugins: [Flying] }));
           const two = yield* App.make(App.define({ plugins: [Flying] }));
-          expect(page.total).toBe(14);
+          expect(page.total).toBe(16);
           page.send("keydown", { code: "Space", repeat: false });
           page.send("keyup", { code: "Space" });
           yield* one.input();
@@ -818,7 +826,7 @@ describe("a page's devices", () => {
         );
         // One goes, and the other still hears the page.
         yield* one.close;
-        expect(page.total).toBe(7);
+        expect(page.total).toBe(8);
         page.send("keydown", { code: "Space", repeat: false });
         yield* two.input();
         yield* two.tick(0.1);
@@ -850,6 +858,216 @@ describe("a page's devices", () => {
         )
       );
     })
+  );
+
+  it.effect(
+    "sums how far the pointer moved, and the wheel turned over the target, since the last sample",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        const canvas = new Listened();
+        yield* run(
+          Effect.gen(function* () {
+            const listener = yield* listen;
+            const at = { clientX: 0, clientY: 0 };
+            page.send("pointermove", { ...at, movementX: 3, movementY: -2 });
+            page.send("pointermove", { ...at, movementX: 4, movementY: 1 });
+            // A turn in pixels, then one in lines of 40 pixels.
+            canvas.send("wheel", { deltaY: 100, deltaMode: 0 });
+            canvas.send("wheel", { deltaY: 3, deltaMode: 1 });
+            expect(told(listener.sample()).axes).toEqual({
+              PointerDeltaX: 7,
+              PointerDeltaY: -1,
+              PointerWheel: 220,
+            });
+            // Nothing moved since: each is back at 0.
+            const still = told(listener.sample());
+            expect(still.axes).toEqual({
+              PointerDeltaX: 0,
+              PointerDeltaY: 0,
+              PointerWheel: 0,
+            });
+            expect(still.moved).toEqual([
+              "PointerDeltaX",
+              "PointerDeltaY",
+              "PointerWheel",
+            ]);
+            // A page of 800 pixels up. A wheel turned over the page, away
+            // from the target, is not heard.
+            canvas.send("wheel", { deltaY: -1, deltaMode: 2 });
+            page.send("wheel", { deltaY: 100, deltaMode: 0 });
+            expect(told(listener.sample()).axes).toEqual({
+              PointerDeltaX: 0,
+              PointerDeltaY: 0,
+              PointerWheel: -800,
+            });
+          }).pipe(
+            Effect.provide(
+              Browser.layer({
+                window: page,
+                target: canvas,
+                gamepads: () => [],
+                sounds: false,
+              })
+            )
+          )
+        );
+        expect(page.total).toBe(0);
+        expect(canvas.total).toBe(0);
+      })
+  );
+
+  it.effect(
+    "follows the pointer's lock, and with pointerLock locks it on a press on the target until the app is closed",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        // Where a page says the pointer is locked, and tells of a change.
+        const document = Object.assign(new Listened(), {
+          pointerLockElement: null as unknown,
+          exitPointerLock: () => lockTo(null),
+        });
+        const lockTo = (element: unknown): void => {
+          document.pointerLockElement = element;
+          document.send("pointerlockchange");
+        };
+        vi.stubGlobal("document", document);
+        let asked = 0;
+        let refused = false;
+        const canvas = Object.assign(new Listened(), {
+          requestPointerLock: (): Promise<void> => {
+            asked += 1;
+            if (refused) {
+              return Promise.reject(
+                new Error("The user has exited the lock before this request.")
+              );
+            }
+            lockTo(canvas);
+            return Promise.resolve();
+          },
+        });
+        const press = { clientX: 0, clientY: 0, button: 0, buttons: 1 };
+        const letGo = { clientX: 0, clientY: 0, button: 0, buttons: 0 };
+        yield* run(
+          Effect.gen(function* () {
+            const listener = yield* listen;
+            expect(document.listening.get("pointerlockchange")).toBe(1);
+            expect(told(listener.sample()).axes).toEqual({});
+            // A press on the target locks the pointer there.
+            canvas.send("pointerdown", press);
+            expect(told(listener.sample())).toMatchObject({
+              pressed: ["Pointer0"],
+              axes: { PointerLocked: 1 },
+            });
+            page.send("pointerup", letGo);
+            // Locked, a press asks for nothing.
+            canvas.send("pointerdown", press);
+            page.send("pointerup", letGo);
+            expect(asked).toBe(1);
+            // Escape lets go of it.
+            lockTo(null);
+            const freed = told(listener.sample());
+            expect(freed.axes).toEqual({ PointerLocked: 0 });
+            expect(freed.moved).toEqual(["PointerLocked"]);
+            // A browser may refuse, and the pointer stays as it is.
+            refused = true;
+            canvas.send("pointerdown", press);
+            page.send("pointerup", letGo);
+            yield* Effect.promise(settle);
+            expect(asked).toBe(2);
+            expect(told(listener.sample()).axes).toEqual({ PointerLocked: 0 });
+            refused = false;
+            canvas.send("pointerdown", press);
+            expect(told(listener.sample()).axes).toEqual({ PointerLocked: 1 });
+          }).pipe(
+            Effect.provide(
+              Browser.layer({
+                window: page,
+                target: canvas,
+                pointerLock: true,
+                gamepads: () => [],
+                sounds: false,
+              })
+            )
+          )
+        );
+        // Closed, it lets go of the lock it took, and of the document.
+        expect(document.pointerLockElement).toBe(null);
+        expect(document.total).toBe(0);
+
+        // Without pointerLock, a press asks for nothing. A lock the game took
+        // itself is heard from the first sample, and kept when it closes.
+        lockTo(page);
+        yield* run(
+          Effect.gen(function* () {
+            const listener = yield* listen;
+            expect(told(listener.sample()).axes).toEqual({ PointerLocked: 1 });
+            lockTo(null);
+            canvas.send("pointerdown", press);
+            expect(told(listener.sample()).axes).toEqual({ PointerLocked: 0 });
+            lockTo(page);
+          }).pipe(
+            Effect.provide(
+              Browser.layer({
+                window: page,
+                target: canvas,
+                gamepads: () => [],
+                sounds: false,
+              })
+            )
+          )
+        );
+        expect(asked).toBe(3);
+        expect(document.pointerLockElement).toBe(page);
+      })
+  );
+
+  it.effect(
+    "gives a tick how far the pointer moved and the wheel turned since the tick before, and whether it is locked",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        const document = Object.assign(new Listened(), {
+          pointerLockElement: null as unknown,
+        });
+        vi.stubGlobal("document", document);
+        const seen: unknown[] = [];
+        const Look = System.tick("Look", function* () {
+          const { deltaX, deltaY, wheel, locked } = yield* Input.Pointer;
+          seen.push({ deltaX, deltaY, wheel, locked });
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const app = yield* App.make(
+              App.define({ plugins: [Input.plugin], systems: [Look] })
+            );
+            const at = { clientX: 0, clientY: 0 };
+            document.pointerLockElement = page;
+            document.send("pointerlockchange");
+            page.send("pointermove", { ...at, movementX: 5, movementY: 2 });
+            page.send("pointermove", { ...at, movementX: -1, movementY: 2 });
+            page.send("wheel", { deltaY: 2, deltaMode: 1 });
+            yield* app.input();
+            yield* app.tick(0.1);
+            // Nothing moved since the tick before.
+            yield* app.input();
+            yield* app.tick(0.1);
+            document.pointerLockElement = null;
+            document.send("pointerlockchange");
+            yield* app.input();
+            yield* app.tick(0.1);
+          }).pipe(
+            Effect.provide(
+              Browser.layer({ window: page, gamepads: () => [], sounds: false })
+            )
+          )
+        );
+        expect(seen).toEqual([
+          { deltaX: 4, deltaY: 4, wheel: 80, locked: true },
+          { deltaX: 0, deltaY: 0, wheel: 0, locked: true },
+          { deltaX: 0, deltaY: 0, wheel: 0, locked: false },
+        ]);
+      })
   );
 });
 
@@ -927,7 +1145,7 @@ describe("Browser.layer", () => {
         expect(page.visibility.size).toBe(1);
         // The keyboard and the pointer are listened to on the window. A game
         // with no sound opens none, and waits for no touch.
-        expect(page.window.total).toBe(7);
+        expect(page.window.total).toBe(8);
         page.repaint(0);
         page.window.send("keydown", { code: "ArrowRight", repeat: false });
         page.repaint(1000 / 60);
@@ -1206,7 +1424,7 @@ describe("Browser.runMain", () => {
         expect(log).toEqual(["sound opened"]);
         expect(page.requested.size).toBe(1);
         // The page's devices, and the page going away.
-        expect(page.window.total).toBe(8);
+        expect(page.window.total).toBe(9);
         expect(page.window.listening.get("pagehide")).toBe(1);
         page.repaint(0);
         page.window.send("keydown", { code: "ArrowLeft", repeat: false });
@@ -2644,7 +2862,7 @@ describe("a page's sound", () => {
         );
         yield* Effect.promise(() => settle());
         // The devices' seven listeners, and the two that wait for a touch.
-        expect(page.window.total).toBe(9);
+        expect(page.window.total).toBe(10);
         page.window.send("keydown", { code: "Space", repeat: false });
         yield* Effect.promise(() => settle());
         page.repaint(0);
@@ -2681,7 +2899,7 @@ describe("a page's sound", () => {
           }).pipe(Effect.provide(onPage({ audio: () => audio })))
         );
         yield* Effect.promise(() => settle());
-        expect(page.window.total).toBe(9);
+        expect(page.window.total).toBe(10);
         page.repaint(0);
         expect(audible).toEqual([true]);
         yield* Fiber.interrupt(plain);
@@ -2696,7 +2914,7 @@ describe("a page's sound", () => {
           )
         );
         yield* Effect.promise(() => settle());
-        expect(page.window.total).toBe(7);
+        expect(page.window.total).toBe(8);
         page.repaint(0);
         expect(audible).toEqual([false]);
         yield* Fiber.interrupt(silent);

@@ -4,6 +4,16 @@ import type { GamepadLike, Options, PointerTarget } from "./Browser.ts";
 const isPad = (code: string): boolean => code.startsWith("Pad");
 const isPointer = (code: string): boolean => code.startsWith("Pointer");
 
+// The CSS pixels a wheel's turn counts for, by its `deltaMode`: a turn in
+// pixels, in lines or in pages.
+const PIXELS = [1, 40, 800];
+
+/** What a page's document says of its pointer's lock. */
+interface Locks extends EventTarget {
+  readonly pointerLockElement?: unknown;
+  readonly exitPointerLock?: () => void;
+}
+
 /**
  * Listens to the page's keyboard, pointer and gamepads, for `Browser.layer`'s
  * input source, until stopped.
@@ -78,6 +88,24 @@ export const listen = (
   });
   // A page that loses the keyboard is not told when a key goes up.
   on(page, "blur", () => state.releaseAll((code) => !isPad(code)));
+  // How far the pointer moved and the wheel turned since the last sample.
+  let movedX = 0;
+  let movedY = 0;
+  let turned = 0;
+  on(target, "wheel", (event: WheelEvent) => {
+    turned += event.deltaY * (PIXELS[event.deltaMode] ?? 1);
+  });
+  // The document is told when the pointer is locked or let go, with an event
+  // that doesn't bubble to the window.
+  const locks: Locks | undefined =
+    typeof document === "undefined" ? undefined : document;
+  const locked = (): boolean => (locks?.pointerLockElement ?? null) !== null;
+  const readLock = (): void =>
+    state.move(Input.pointerLocked, locked() ? 1 : 0);
+  readLock();
+  if (locks !== undefined) {
+    on(locks, "pointerlockchange", readLock);
+  }
   const place = (event: PointerEvent): void => {
     const box = target.getBoundingClientRect?.();
     state.move(Input.pointerX, event.clientX - (box?.left ?? 0));
@@ -118,10 +146,18 @@ export const listen = (
     if (event.buttons > 0) {
       follow(event.buttons);
     }
+    if (options.pointerLock === true && !locked()) {
+      // A browser may refuse, as it does a press just after Escape let go of
+      // the lock: the pointer stays as it is.
+      void Promise.resolve(target.requestPointerLock?.()).catch(() => {});
+    }
   });
   // On the page, so that a button let go outside the target is let go.
   on(page, "pointermove", (event: PointerEvent) => {
     place(event);
+    // A move made by hand may not say how far it went.
+    movedX += event.movementX ?? 0;
+    movedY += event.movementY ?? 0;
     if (!held || typeof event.buttons !== "number") {
       return;
     }
@@ -196,6 +232,12 @@ export const listen = (
           );
         }
         readPads();
+        state.move(Input.pointerDeltaX, movedX);
+        state.move(Input.pointerDeltaY, movedY);
+        state.move(Input.pointerWheel, turned);
+        movedX = 0;
+        movedY = 0;
+        turned = 0;
         return state.sample();
       },
     },
@@ -203,6 +245,13 @@ export const listen = (
       stopped = true;
       for (const stop of stops) {
         stop();
+      }
+      // The lock it took goes with it, so that the pointer shows again.
+      if (
+        options.pointerLock === true &&
+        locks?.pointerLockElement === target
+      ) {
+        locks.exitPointerLock?.();
       }
     },
   };

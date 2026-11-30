@@ -20,8 +20,60 @@ const Aim = System.tick("game/Aim", function* () {
 });
 ```
 
-- `Input.Keyboard` has `down`, `pressed`, and `released`. `Input.Pointer` has `x`, `y`, and the same three for a button, the primary button by default. A gamepad of `Input.Gamepads` has `axis(n)` and the same three for a button. Each stage reads them as it reads a control.
+- `Input.Keyboard` has `down`, `pressed`, and `released`. `Input.Pointer` has `x`, `y`, the `deltaX`, `deltaY`, `wheel`, and `locked` of [mouse look](#turn-the-camera-with-the-mouse), and the same three for a button, the primary button by default. A gamepad of `Input.Gamepads` has `axis(n)` and the same three for a button. Each stage reads them as it reads a control.
 - A game that reads them and leaves out the plugin doesn't compile.
+
+## Turn the camera with the mouse
+
+A game that turns its camera with the mouse locks the pointer to its canvas, and reads in each tick how far the pointer moved and the wheel turned:
+
+```ts
+import {
+  App,
+  Driver,
+  Field,
+  Input,
+  Plugin,
+  Singleton,
+  System,
+} from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+
+const Camera = Singleton.define(
+  "game/Camera",
+  { yaw: Field.f64, pitch: Field.f64, distance: Field.f64 },
+  { yaw: 0, pitch: 0, distance: 10 }
+);
+
+const Look = System.tick("game/Look", function* () {
+  const pointer = yield* Input.Pointer;
+  const camera = yield* Singleton.Write(Camera);
+  if (pointer.locked) {
+    camera.yaw -= pointer.deltaX * 0.003;
+    camera.pitch -= pointer.deltaY * 0.003;
+  }
+  camera.distance = Math.min(
+    50,
+    Math.max(2, camera.distance + pointer.wheel * 0.01)
+  );
+});
+
+const Game = Plugin.make("game/Game", {
+  plugins: [Input.plugin],
+  systems: [Look],
+});
+
+Browser.runMain(Driver.run(App.define({ plugins: [Game] }), { hz: 60 }), {
+  target: document.querySelector("canvas")!,
+  pointerLock: true,
+});
+```
+
+- `deltaX` and `deltaY` are the CSS pixels the pointer moved since the previous sample. The input stage takes one before each tick, so a tick reads the movement since the tick before. They move while the pointer is locked, when `x` and `y` stay put.
+- `wheel` is how far the wheel turned over the `target` since the previous sample, in the CSS pixels a page would scroll, positive toward the player. A turn the browser counts in lines is 40 pixels a line, and one in pages 800 pixels a page.
+- `locked` says whether the page holds the pointer locked, whoever locked it. With `pointerLock: true`, a press on the `target` locks the pointer there. Escape lets go of it, and the next press locks it again. The app lets go of that lock when it is closed.
+- A frame system reads what the last tick read, and so the same movement in every frame until the next tick. Turn the camera in a tick, as above, and draw it from the world.
+- They are the axes `Input.pointerDeltaX`, `Input.pointerDeltaY`, `Input.pointerWheel`, and `Input.pointerLocked`, which is 1 while the pointer is locked. They reach the game through `Input.Report` as every axis does, so a replay turns the camera as the game did.
 
 ## Write an input system of your own
 

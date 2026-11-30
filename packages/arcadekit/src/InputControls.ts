@@ -617,6 +617,18 @@ const devicesOf = (
       get y() {
         return axis("PointerY");
       },
+      get deltaX() {
+        return axis("PointerDeltaX");
+      },
+      get deltaY() {
+        return axis("PointerDeltaY");
+      },
+      get wheel() {
+        return axis("PointerWheel");
+      },
+      get locked() {
+        return axis("PointerLocked") !== 0;
+      },
       down: (button = 0) => down(pointerCode(button)),
       pressed: (button = 0) => pressed(pointerCode(button)),
       released: (button = 0) => released(pointerCode(button)),

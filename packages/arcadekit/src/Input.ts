@@ -313,12 +313,19 @@ export type ButtonCode = KeyCode | PointerButtonCode | PadButtonCode;
 export type PadAxisCode = `Pad${number}Axis${number}`;
 
 /**
- * The code of anything that has a value: the pointer's position on either
- * axis, or a gamepad's axis.
+ * The code of anything that has a value: the pointer's position, its
+ * movement, its wheel or its lock, or a gamepad's axis.
  *
  * @category Models
  */
-export type AxisCode = typeof pointerX | typeof pointerY | PadAxisCode;
+export type AxisCode =
+  | typeof pointerX
+  | typeof pointerY
+  | typeof pointerDeltaX
+  | typeof pointerDeltaY
+  | typeof pointerWheel
+  | typeof pointerLocked
+  | PadAxisCode;
 
 const known: ReadonlySet<string> = new Set(keyCodes);
 
@@ -344,6 +351,37 @@ export const pointerX = "PointerX";
  * @category Constants
  */
 export const pointerY = "PointerY";
+/**
+ * The code of the pointer's horizontal movement, whose value is how far it
+ * moved right since the previous sample, in CSS pixels, and is negative to
+ * the left. It moves while the pointer is locked, when `PointerX` stays put.
+ *
+ * @category Constants
+ */
+export const pointerDeltaX = "PointerDeltaX";
+/**
+ * The code of the pointer's vertical movement, whose value is how far it
+ * moved down since the previous sample, in CSS pixels, and is negative up.
+ *
+ * @category Constants
+ */
+export const pointerDeltaY = "PointerDeltaY";
+/**
+ * The code of the wheel, whose value is how far it turned since the previous
+ * sample, in the CSS pixels a page would scroll: positive toward the player,
+ * as a page scrolls down.
+ *
+ * @category Constants
+ */
+export const pointerWheel = "PointerWheel";
+/**
+ * The code of the pointer's lock, whose value is 1 while the page holds the
+ * pointer locked, hidden and moving only by `PointerDeltaX` and
+ * `PointerDeltaY`, and 0 otherwise.
+ *
+ * @category Constants
+ */
+export const pointerLocked = "PointerLocked";
 
 /**
  * Returns the code of a pointer button, or of the primary button when given
@@ -1239,6 +1277,20 @@ export interface PointerView {
   readonly x: number;
   /** CSS pixels from the top of that target. */
   readonly y: number;
+  /**
+   * CSS pixels the pointer moved right since the previous sample, negative
+   * to the left. It moves while the pointer is locked, when `x` stays put.
+   */
+  readonly deltaX: number;
+  /** CSS pixels the pointer moved down since the previous sample, negative up. */
+  readonly deltaY: number;
+  /**
+   * How far the wheel turned since the previous sample, in the CSS pixels a
+   * page would scroll: positive toward the player.
+   */
+  readonly wheel: number;
+  /** Whether the page holds the pointer locked: hidden, and moving only by `deltaX` and `deltaY`. */
+  readonly locked: boolean;
   /** Returns whether a button is held down. The button defaults to 0, the primary button. */
   readonly down: (button?: number) => boolean;
   /** Returns whether a button went down, as `KeyboardView.pressed` says. The button defaults to 0, the primary button. */

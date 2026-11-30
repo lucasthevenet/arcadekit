@@ -1272,6 +1272,10 @@ describe("the picture of the devices in the world", () => {
         expect([
           Input.pointerX,
           Input.pointerY,
+          Input.pointerDeltaX,
+          Input.pointerDeltaY,
+          Input.pointerWheel,
+          Input.pointerLocked,
           Input.pointerButton(),
           Input.pointerButton(1),
           Input.padButton(2, 7),
@@ -1279,6 +1283,10 @@ describe("the picture of the devices in the world", () => {
         ]).toEqual([
           "PointerX",
           "PointerY",
+          "PointerDeltaX",
+          "PointerDeltaY",
+          "PointerWheel",
+          "PointerLocked",
           "Pointer0",
           "Pointer1",
           "Pad2Button7",
