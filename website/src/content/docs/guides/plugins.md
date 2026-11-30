@@ -143,6 +143,58 @@ Type 'Installed<"physics/Physics">' is not assignable to type 'never'.
 - The plugin's name is written once, in `Plugin.define`. The mark and the plugin that `Physics.make` makes both take it from there, so a typo can't mark the component with another plugin. A name typed `string` doesn't compile, since the mark would require no plugin.
 - The mark is part of the component's type and nothing else: `Physics.component` is `Component.define`. The game runs as it would without the mark.
 - A definition's `component` defines a component with data. Mark a tag, a relation or a component defined elsewhere with [`Plugin.KeptBy`](/reference/arcadekit/Plugin#keptby) and the plugin's name.
+- To find the missing plugin where a system is written, not where the game is run, write the system against a definition. See [Define a plugin before you make it](#define-a-plugin-before-you-make-it).
+
+## Define a plugin before you make it
+
+A plugin's definition is its contract: its name and the plugins it depends on. [`Plugin.define`](/reference/arcadekit/Plugin#define) takes both. Write the plugin's pieces against the definition, each in its own file, and finish the plugin with the definition's `make`:
+
+```ts title="fireworks/definition.ts"
+import { Field, Plugin, Timer } from "arcadekit";
+
+export const Fireworks = Plugin.define("fireworks/Fireworks", {
+  plugins: [Timer.plugin],
+});
+
+export const Spark = Fireworks.component("fireworks/Spark", { x: Field.f32 });
+```
+
+```ts title="fireworks/burst.ts"
+import { Commands, Timer } from "arcadekit";
+
+import { Fireworks, Spark } from "./definition.ts";
+
+export const Burst = Fireworks.tick("fireworks/Burst", function* () {
+  const commands = yield* Commands.spawns(Spark, Timer.Lifetime);
+  for (let i = 0; i < 8; i++) {
+    commands.spawn(Spark.of({ x: i }), Timer.lifetime(0.5));
+  }
+}).pipe(Timer.every(2));
+```
+
+```ts title="fireworks/index.ts"
+import { Burst } from "./burst.ts";
+import { Fireworks } from "./definition.ts";
+
+export { Spark } from "./definition.ts";
+
+export const plugin = Fireworks.make({ systems: [Burst] });
+```
+
+`Burst` may spawn what `Fireworks` keeps, a spark, and what the plugins in its `plugins` keep, a [`Timer.Lifetime`](timers.md#despawn-an-entity-after-a-while). Leave `Timer.plugin` out of the definition's `plugins`, and `Burst` doesn't compile. The error is at its body, and names the plugin to list:
+
+```text
+Argument of type '() => Generator<...>' is not assignable to parameter of type '{ readonly "This system, handler or setup spawns or adds a component that a plugin outside its definition keeps. Add the plugin named here to the plugins that Plugin.define is given.": "arcadekit/Timer"; }'.
+```
+
+- The definition checks a system of `Fireworks.tick`, a handler of `Fireworks.handler` and the `setup` given to `Fireworks.make`. Each may spawn and add what the plugin keeps and what the plugins in `plugins` keep, at any depth. The definition of a plugin that depends on the fireworks may spawn a spark and a lifetime too.
+- `Fireworks.tick` returns the system that `System.tick` returns, and refuses what it refuses. `Fireworks.handler` returns the handler that `Action.handler` returns, and refuses what it refuses.
+- There is no `Fireworks.frame` or `Fireworks.input`. A system of the frame or of input can't require `Commands`, so it never spawns a kept component. Make it with `System.frame` or `System.input`.
+- A system made with `System.tick` and listed in `make` isn't checked. What it spawns for another plugin is required of the game, as in [Require the plugin that keeps a component](#require-the-plugin-that-keeps-a-component).
+- `make` takes the systems, the handlers, the layer and the setup, and no `plugins`, since the definition has them. `Plugin.define(name, { plugins }).make(rest)` makes the plugin that `Plugin.make(name, { plugins, ...rest })` makes.
+- Keep the definition in a file of its own, apart from `index.ts`: each piece imports the definition, and `index.ts` imports each piece.
+
+Plain `Plugin.make` is enough for a plugin that keeps no component of its own and whose systems need no check where they are written. A game that leaves out a plugin it needs still doesn't compile, where it is run.
 
 ## Configure a plugin with a resource
 
