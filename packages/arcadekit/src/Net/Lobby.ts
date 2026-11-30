@@ -1,28 +1,31 @@
 /**
  * A lobby is where the peers of a game meet before it begins, and agree on
- * who plays, a seed and the game's settings.
+ * who plays, a seed, the game's settings and what each player picked.
  *
  *   const lobby = yield* Lobby.join({
  *     me: "ada",
- *     players: 2,
+ *     players: { min: 2, max: 4 },
  *     settings: Schema.Struct({ map: Schema.String }),
+ *     pick: Schema.Struct({ hero: Schema.String }),
  *   })
  *   yield* lobby.set({ map: "dunes" })
- *   yield* lobby.ready()
- *   const start = yield* lobby.start          // { me, others, seed, settings }
+ *   yield* lobby.pick({ hero: "knight" })
+ *   yield* lobby.ready()                      // or lobby.begin(), at once
+ *   const start = yield* lobby.start          // { me, others, seed, settings, picks }
  *   const session = yield* Session.make(Duel, { ...start, hz: 60 })
  *   return yield* lobby.connect(session)
  *
  * A lobby listens on the program's `Transport`, and says what it has to say
  * as a `Message.Aside`, which a relay passes on as it passes on a message.
  * Each peer gives a part of the seed, and the seed is a hash of every
- * player's part and the settings, so no one peer chooses it, and peers that
- * start with other settings are found as `Drift.Drifted` on the first tick
- * they compare.
+ * player's part and pick and the settings, so no one peer chooses it, and
+ * peers that start with other settings or picks are found as `Drift.Drifted`
+ * on the first tick they compare.
  *
  * A peer may set the settings at any time before the game begins. The
  * settings set last win, the same on every peer, and a change of them takes
- * back every peer's word that it is ready. The game begins once each peer in
+ * back every peer's word that it is ready. Each peer picks its own, such as
+ * its hero, and every peer sees it. The game begins once each peer in
  * the lobby is ready for the same settings, when `players` lets that many
  * play, or once a peer begins it with `lobby.begin()`, with whoever is in the
  * lobby.
@@ -53,8 +56,22 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Key = Schema.Struct({ version: Count, by: Schema.String });
 type Key = typeof Key.Type;
 
-/** The settings a peer is ready to play with, and with whom. */
-const Ready = Schema.Struct({ key: Key, players: Schema.Array(Schema.String) });
+/** A peer's pick: the how-manieth, and its JSON form. */
+const Pick = Schema.Struct({ version: Count, value: Schema.Unknown });
+type Pick = typeof Pick.Type;
+
+/** The pick of a peer that hasn't picked. */
+const NO_PICK: Pick = { version: 0, value: null };
+
+/**
+ * The settings a peer is ready to play with, with whom, and with what each
+ * of them picked, in the order of `players`.
+ */
+const Ready = Schema.Struct({
+  key: Key,
+  players: Schema.Array(Schema.String),
+  picks: Schema.Array(Pick),
+});
 type Ready = typeof Ready.Type;
 
 /** What a peer says in the lobby, whole, each time it says anything. */
@@ -69,7 +86,9 @@ const Word = Schema.Struct({
   settings: Schema.optionalKey(
     Schema.Struct({ key: Key, value: Schema.Unknown })
   ),
-  /** The settings it is ready to play with, and with whom. */
+  /** Its pick, once it has picked. */
+  pick: Schema.optionalKey(Pick),
+  /** The settings it is ready to play with, with whom and their picks. */
   ready: Schema.optionalKey(Ready),
   /** Said once the peer has begun, with what it began with as `ready`. */
   begun: Schema.optionalKey(Schema.Literal(true)),
@@ -89,12 +108,15 @@ export interface Players {
 }
 
 /**
- * Options for a lobby: this peer's name, how many play, and the schema of the
- * game's settings.
+ * Options for a lobby: this peer's name, how many play, and the schemas of
+ * the game's settings and of a player's pick.
  *
  * @category Options
  */
-export interface Options<S extends Schema.Codec<unknown, unknown>> {
+export interface Options<
+  S extends Schema.Codec<unknown, unknown>,
+  P extends Schema.Codec<unknown, unknown> = typeof Schema.Undefined,
+> {
   /** This peer's name, as its transport says it to the others. */
   readonly me: string;
   /**
@@ -109,6 +131,12 @@ export interface Options<S extends Schema.Codec<unknown, unknown>> {
    * settings are `undefined`.
    */
   readonly settings?: S;
+  /**
+   * The schema of what each peer picks for itself, such as its hero or the
+   * name it shows, which travels in its JSON form. With one, the game begins
+   * only once every player has picked. Without one, each pick is `undefined`.
+   */
+  readonly pick?: P;
 }
 
 /**
@@ -116,17 +144,23 @@ export interface Options<S extends Schema.Codec<unknown, unknown>> {
  * `Session.make` takes: `Session.make(Duel, { ...start, hz: 60 })`.
  *
  * @typeParam A The settings.
+ * @typeParam P A player's pick.
  * @category Models
  */
-export interface Start<A> {
+export interface Start<A, P = undefined> {
   /** This peer's name. */
   readonly me: string;
   /** Every other player, in order of name. */
   readonly others: readonly string[];
-  /** The game's seed: a hash of every player's part of it and the settings. */
+  /**
+   * The game's seed: a hash of every player's part of it and pick, and the
+   * settings.
+   */
   readonly seed: number;
   /** The settings every player is ready for. */
   readonly settings: A;
+  /** What each player picked, this one too, by name in order of name. */
+  readonly picks: ReadonlyMap<string, P>;
 }
 
 /**
@@ -147,13 +181,15 @@ export class Full extends Data.TaggedError("LobbyFull")<{
 
 /**
  * The lobby can't begin as it is. `reason` names why: `"too few"` or
- * `"too many"` peers are in it for its `players`, or `"no settings"`, for a
- * game whose settings nobody has set. Each can pass as the lobby changes.
+ * `"too many"` peers are in it for its `players`, `"no settings"`, for a game
+ * whose settings nobody has set, or `"no pick"`, for a game that takes a
+ * pick that a peer in the lobby hasn't made. Each can pass as the lobby
+ * changes.
  *
  * @category Errors
  */
 export class Refused extends Data.TaggedError("LobbyRefused")<{
-  readonly reason: "too few" | "too many" | "no settings";
+  readonly reason: "too few" | "too many" | "no settings" | "no pick";
   readonly message: string;
 }> {}
 
@@ -162,9 +198,10 @@ export class Refused extends Data.TaggedError("LobbyRefused")<{
  * what it read last, at most 20 milliseconds ago, until the game begins.
  *
  * @typeParam A The settings.
+ * @typeParam P A player's pick.
  * @category Models
  */
-export interface Lobby<A> {
+export interface Lobby<A, P = undefined> {
   /** This peer's name. */
   readonly me: string;
   /** How many peers may play. A number given for it is both the min and the max. */
@@ -173,6 +210,11 @@ export interface Lobby<A> {
   readonly members: readonly string[];
   /** The settings set last, or `undefined` while nobody has set them. */
   readonly settings: A | undefined;
+  /**
+   * What each peer in the lobby picked, this one too, by name in order of
+   * name: `undefined` for one that hasn't picked.
+   */
+  readonly picks: ReadonlyMap<string, P | undefined>;
   /** The peers in the lobby that aren't ready for the settings set last. */
   readonly waitingFor: readonly string[];
   /**
@@ -180,6 +222,12 @@ export interface Lobby<A> {
    * word that it is ready, this one's too. It dies once the game has begun.
    */
   readonly set: (settings: A) => Effect.Effect<void, Transport.Closed>;
+  /**
+   * Picks this peer's own, such as its hero, for every peer to see. A later
+   * pick stands for an earlier, and takes back no peer's word that it is
+   * ready. It dies once the game has begun.
+   */
+  readonly pick: (pick: P) => Effect.Effect<void, Transport.Closed>;
   /**
    * Says that this peer is ready to play with the settings set last, and
    * with the peers in the lobby. It dies once the game has begun.
@@ -197,14 +245,14 @@ export interface Lobby<A> {
    * Run again, it succeeds with the same. It fails with `Lobby.Full` when the
    * players began without this peer.
    */
-  readonly start: Effect.Effect<Start<A>, Transport.Closed | Full>;
+  readonly start: Effect.Effect<Start<A, P>, Transport.Closed | Full>;
   /**
-   * Calls `listener` at once, then each time what `members`, `settings` or
-   * `waitingFor` returns changes, until the game begins, and returns a
-   * function that unsubscribes. A listener that throws when the lobby changes
-   * makes `lobby.start` die with what it threw, after every other listener
-   * has been called. One that throws at once throws to the caller, and isn't
-   * subscribed.
+   * Calls `listener` at once, then each time what `members`, `settings`,
+   * `picks` or `waitingFor` returns changes, until the game begins, and
+   * returns a function that unsubscribes. A listener that throws when the
+   * lobby changes makes `lobby.start` die with what it threw, after every
+   * other listener has been called. One that throws at once throws to the
+   * caller, and isn't subscribed.
    */
   readonly subscribe: (listener: () => void) => () => void;
   /**
@@ -228,11 +276,17 @@ const same = (a: Key, b: Key): boolean =>
 const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((name, at) => name === b[at]);
 
+/** Whether two lists name the same picks, each by its how-manieth. */
+const samePicks = (a: readonly Pick[], b: readonly Pick[]): boolean =>
+  a.length === b.length &&
+  a.every((pick, at) => pick.version === b[at]?.version);
+
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Joins the lobby of the room this peer's transport reaches, and listens on
- * the transport in the current scope. The settings need a JSON form.
+ * the transport in the current scope. The settings and a pick need a JSON
+ * form.
  *
  * **Gotchas**
  *
@@ -256,10 +310,11 @@ const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  */
 export const join = <
   S extends Schema.Codec<unknown, unknown> = typeof Schema.Undefined,
+  P extends Schema.Codec<unknown, unknown> = typeof Schema.Undefined,
 >(
-  options: Options<S>
+  options: Options<S, P>
 ): Effect.Effect<
-  Lobby<S["Type"]>,
+  Lobby<S["Type"], P["Type"]>,
   Transport.Closed,
   Transport.Transport | Scope.Scope
 > =>
@@ -283,6 +338,9 @@ export const join = <
     }
     const codec = Schema.toCodecJson(options.settings ?? Schema.Undefined);
     const needsSettings = options.settings !== undefined;
+    const pickCodec = Schema.toCodecJson(options.pick ?? Schema.Undefined);
+    const readPick = Schema.decodeUnknownExit(pickCodec);
+    const needsPicks = options.pick !== undefined;
     const listener = yield* Transport.listen;
     const part = yield* Random.nextIntBetween(0, 4_294_967_295);
 
@@ -293,13 +351,15 @@ export const join = <
     const named = (key: Key): string => `${key.version}:${key.by}`;
     let current: Key = { version: 0, by: "" };
     let mine: Key | undefined;
+    // This peer's pick.
+    let own = NO_PICK;
     let said = 0;
     // What this peer began with, and the start it made of it, once it has.
     let begun: Ready | undefined;
-    let started: Start<S["Type"]> | undefined;
+    let started: Start<S["Type"], P["Type"]> | undefined;
     // What lobby.start ends with: the start, or why there is none.
     const decided = Deferred.makeUnsafe<
-      Start<S["Type"]>,
+      Start<S["Type"], P["Type"]>,
       Transport.Closed | Full
     >();
     // What the players' sessions sent before this one began, for its own.
@@ -318,6 +378,22 @@ export const join = <
       return Exit.isSuccess(value) ? value.value : undefined;
     };
 
+    const pickOf = (name: string): Pick =>
+      name === me ? own : (heard.get(name)?.pick ?? NO_PICK);
+
+    /** Whether a pick that arrived is one the game takes. */
+    const fits = (pick: Pick): boolean =>
+      pick.version === 0 || Exit.isSuccess(readPick(pick.value));
+
+    const picked = (pick: Pick): P["Type"] => {
+      if (pick.version === 0) {
+        return undefined;
+      }
+      const value = readPick(pick.value);
+      // Each pick was checked when it arrived.
+      return Exit.isSuccess(value) ? value.value : undefined;
+    };
+
     const waitingFor = (): string[] =>
       members().filter((name) => {
         const theirs = name === me ? mine : heard.get(name)?.ready?.key;
@@ -326,7 +402,11 @@ export const join = <
 
     /** What the getters read, in a form to compare. */
     const looks = (): string =>
-      JSON.stringify([members(), named(current), waitingFor()]);
+      JSON.stringify([
+        members().map((name) => [name, pickOf(name).version]),
+        named(current),
+        waitingFor(),
+      ]);
 
     /** Calls every listener, once what the getters read has changed. */
     const notify = Effect.sync(() => {
@@ -350,16 +430,20 @@ export const join = <
       }
     });
 
-    const word = (): Word => ({
-      n: said++,
-      part,
-      ...(current.version === 0
-        ? {}
-        : { settings: { key: current, value: values.get(named(current)) } }),
-      ...(mine === undefined
-        ? {}
-        : { ready: { key: mine, players: members() } }),
-    });
+    const word = (): Word => {
+      const all = members();
+      return {
+        n: said++,
+        part,
+        ...(current.version === 0
+          ? {}
+          : { settings: { key: current, value: values.get(named(current)) } }),
+        ...(own.version === 0 ? {} : { pick: own }),
+        ...(mine === undefined
+          ? {}
+          : { ready: { key: mine, players: all, picks: all.map(pickOf) } }),
+      };
+    };
 
     const say = Effect.suspend(() =>
       listener.send({ from: me, topic: TOPIC, body: word() })
@@ -370,14 +454,15 @@ export const join = <
       if (begun === undefined) {
         return Effect.void;
       }
-      const { key, players: playing } = begun;
+      const { key } = begun;
       const body: Word = {
         n: said++,
         part,
         ...(key.version === 0
           ? {}
           : { settings: { key, value: values.get(named(key)) } }),
-        ready: { key, players: playing },
+        ...(own.version === 0 ? {} : { pick: own }),
+        ready: begun,
         begun: true,
       };
       return listener.send({ from: me, topic: TOPIC, body });
@@ -394,14 +479,16 @@ export const join = <
     const startOf = ({
       key,
       players: names,
-    }: Ready): Start<S["Type"]> | undefined => {
+      picks,
+    }: Ready): Start<S["Type"], P["Type"]> | undefined => {
       let h = 0;
-      for (const name of names) {
+      for (const [at, name] of names.entries()) {
         const theirs = name === me ? part : heard.get(name)?.part;
         if (theirs === undefined) {
           return undefined;
         }
         h = add(addString(h, name), theirs);
+        h = addString(h, JSON.stringify(picks[at]?.value ?? null));
       }
       h = addString(h, JSON.stringify(values.get(named(key)) ?? null));
       return {
@@ -409,6 +496,9 @@ export const join = <
         others: names.filter((name) => name !== me),
         seed: finish(h),
         settings: decoded(key),
+        picks: new Map(
+          names.map((name, at) => [name, picked(picks[at] ?? NO_PICK)])
+        ),
       };
     };
 
@@ -450,6 +540,13 @@ export const join = <
             "Nobody has set the game's settings. Set them with lobby.set, then begin.",
         });
       }
+      const unpicked = all.filter((name) => pickOf(name).version === 0);
+      if (needsPicks && unpicked.length > 0) {
+        return new Refused({
+          reason: "no pick",
+          message: `${unpicked.join(", ")} ${unpicked.length === 1 ? "hasn't" : "haven't"} picked. Begin once each player has picked with lobby.pick.`,
+        });
+      }
       return undefined;
     };
 
@@ -463,18 +560,22 @@ export const join = <
       ) {
         return undefined;
       }
+      // Each pick by its how-manieth, which only grows: two peers that each
+      // saw the other ready for the same ones begin with the same.
+      const picks = all.map(pickOf);
       for (const name of all) {
         const theirs = name === me ? undefined : heard.get(name)?.ready;
         if (
           name !== me &&
           (theirs === undefined ||
             !same(theirs.key, current) ||
-            !sameNames(theirs.players, all))
+            !sameNames(theirs.players, all) ||
+            !samePicks(theirs.picks, picks))
         ) {
           return undefined;
         }
       }
-      return { key: current, players: all };
+      return { key: current, players: all, picks };
     };
 
     /** Reads what arrived, and begins the game once it is decided. */
@@ -492,6 +593,12 @@ export const join = <
             continue;
           }
           const said = read.value;
+          if (
+            (said.pick !== undefined && !fits(said.pick)) ||
+            (said.ready !== undefined && !said.ready.picks.every(fits))
+          ) {
+            continue;
+          }
           if (said.settings !== undefined) {
             const value = Schema.decodeUnknownExit(codec)(said.settings.value);
             if (Exit.isFailure(value)) {
@@ -505,9 +612,13 @@ export const join = <
           const before = heard.get(arrived.from);
           if (before === undefined || said.n > before.n) {
             heard.set(arrived.from, said);
+            // A peer heard for the first time hears this one's word, and a
+            // ready word names every pick.
+            changed ||=
+              before === undefined ||
+              (said.pick ?? NO_PICK).version !==
+                (before.pick ?? NO_PICK).version;
           }
-          // A peer heard for the first time hears this one's word.
-          changed ||= before === undefined;
         } else if ("from" in arrived) {
           held.push(arrived);
           // A player whose session plays, and that hasn't said with whom it
@@ -579,6 +690,9 @@ export const join = <
       get settings() {
         return current.version === 0 ? undefined : decoded(current);
       },
+      get picks() {
+        return new Map(members().map((name) => [name, picked(pickOf(name))]));
+      },
       get waitingFor() {
         return waitingFor();
       },
@@ -592,6 +706,18 @@ export const join = <
             }
             adopt({ version: current.version + 1, by: me }, value.value);
             mine = undefined;
+            return Effect.andThen(say, notify);
+          })
+        ),
+      pick: (pick) =>
+        Effect.andThen(
+          open("lobby.pick was called"),
+          Effect.suspend(() => {
+            const value = Schema.encodeUnknownExit(pickCodec)(pick);
+            if (Exit.isFailure(value)) {
+              return Effect.die(Cause.squash(value.cause));
+            }
+            own = { version: own.version + 1, value: value.value };
             return Effect.andThen(say, notify);
           })
         ),
@@ -615,7 +741,7 @@ export const join = <
           const all = members();
           const refused = unready(all);
           return refused === undefined
-            ? beginWith({ key: current, players: all })
+            ? beginWith({ key: current, players: all, picks: all.map(pickOf) })
             : Effect.fail(refused);
         }),
       start: Deferred.await(decided),
