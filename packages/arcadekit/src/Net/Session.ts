@@ -405,7 +405,7 @@ export const make = <
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
 > =>
-  Effect.flatMap(build(game, options), ({ app, take }) =>
+  Effect.flatMap(build(game, options, options.me), ({ app, take }) =>
     // Options that describe no game throw, and the app made for them goes.
     Effect.onError(
       Effect.sync((): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {

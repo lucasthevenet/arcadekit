@@ -25,6 +25,10 @@
  * the same log as every other input from outside. A replay therefore needs
  * no devices and no bindings, since what the controls said is in its log.
  *
+ * Each player's controls are their own. In a session, each peer reports its
+ * own, and a tick reads one player's with `Input.Read(control, player)`, for
+ * each of `Input.Players`.
+ *
  * The bindings are settings, outside the world, the save and the hash. A
  * frame or input system changes them with `Input.rebind`. Below the
  * controls, `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads` read the
@@ -50,7 +54,9 @@ import { partsOf } from "./App/Parts.ts";
 import * as Field from "./Field.ts";
 import {
   Board,
+  Local,
   NEVER,
+  NOTHING_HELD,
   Rebound,
   Sampling,
   bindingsIn,
@@ -66,12 +72,14 @@ import {
   padButtonCode,
   pointerCode,
   touchCodes,
+  withHolding,
 } from "./InputControls.ts";
 import type {
   Axes,
   Buttons,
   Changes,
   Faces,
+  Holding,
   Undrawn,
 } from "./InputControls.ts";
 import * as Plugin from "./Plugin.ts";
@@ -887,8 +895,11 @@ export interface Stick<out N extends string = string> extends Control<
  */
 export type AnyControl = Button | Axis | Stick;
 
-/** What each stage reads a control's state from. */
-type Face<A> = () => A;
+/**
+ * What each stage reads a control's state from: a player's, or, for no
+ * player, the stage's own.
+ */
+type Face<A> = (player?: string) => A;
 
 /** The service each control's state is read from, by its name. */
 const keyOf = <N extends string, A>(name: N) =>
@@ -908,7 +919,7 @@ class Declaration<K extends AnyControl["kind"], N extends string, A, B> {
   }
 }
 
-const stateOf = <A>(given: Given, control: Control<string, A>): A => {
+const faceIn = <A>(given: Given, control: Control<string, A>): Face<A> => {
   if (!(control instanceof Declaration)) {
     throw new Error(
       `Input.Read was given "${control.name}", which Input.button, Input.axis or Input.stick did not declare.`
@@ -917,8 +928,16 @@ const stateOf = <A>(given: Given, control: Control<string, A>): A => {
   return service(
     given,
     (control as Declaration<never, string, A, unknown>).face
-  )();
+  );
 };
+
+const stateOf = <A>(given: Given, control: Control<string, A>): A =>
+  faceIn(given, control)();
+
+const playersStateOf = <A>(
+  given: Given,
+  [control, player]: readonly [Control<string, A>, string]
+): A => faceIn(given, control)(player);
 
 /**
  * Asks for a control's state in the stage that reads it: in the tick, what
@@ -928,14 +947,33 @@ const stateOf = <A>(given: Given, control: Control<string, A>): A => {
  *   const jump = yield* Input.Read(Jump)   // { held, pressed, released }
  *   const x = yield* Input.Read(Steer)     // from -1 to 1
  *
- * A game that reads a control declares it with `Input.controls`, or doesn't
- * compile.
+ * Each player's controls are their own. Given a player, it reads that
+ * player's, by the name their actions come `from`:
+ *
+ *   for (const player of yield* Input.Players) {
+ *     const move = yield* Input.Read(Move, player)
+ *   }
+ *
+ * **Details**
+ *
+ * - Without a player, the tick reads the app's own: what the app reported
+ *   of its devices while no session steps it. In a session every peer's
+ *   report carries the peer's name, so a tick names the player.
+ * - Without a player, the frame and input stages read this machine's player.
+ * - The input stage reads this machine's devices, and no other player's
+ *   controls: naming another player there dies.
+ * - A game that reads a control declares it with `Input.controls`, or
+ *   doesn't compile.
  *
  * @category Capabilities
  */
 export const Read = <N extends string, A>(
-  control: Control<N, A>
-): Effect.Effect<A, never, Declared<N>> => lookup(stateOf, control);
+  control: Control<N, A>,
+  player?: string
+): Effect.Effect<A, never, Declared<N>> =>
+  player === undefined
+    ? lookup(stateOf, control)
+    : lookup(playersStateOf, [control, player] as const);
 
 /**
  * A control's name: its feature, a slash, and what it is, as `"game/Jump"`.
@@ -1192,10 +1230,10 @@ export const settingsOf = <P extends Plugin.Any, E = unknown>(
 
 // --- the state in the world ----------------------------------------------------
 
-// One singleton for all of it, the devices' codes and the controls' names
-// alike. It is written only when something changes, so a game nobody
-// touches hashes as it did, and always with a new object: a refused action
-// puts the old one back.
+// What the app reported itself, the devices' codes and the controls' names
+// alike: what an app that no session steps reports of its devices. It is
+// written only when something changes, so a game nobody touches hashes as it
+// did, and always with a new object: a refused action puts the old one back.
 const Held = Singleton.define("arcadekit/Input", {
   /**
    * Every button that has been down, a device's or a control's, and the
@@ -1205,6 +1243,14 @@ const Held = Singleton.define("arcadekit/Input", {
   buttons: Field.json<Buttons>({}),
   /** Every axis not at 0, a device's or a control's. */
   axes: Field.json<Axes>({}),
+});
+
+// What each player who reported with a name holds, as `Held` does, by the
+// name: a session's peers. Apart from `Held`, so that a game of one player
+// hashes as it did, and written as it is.
+const Named = Singleton.define("arcadekit/Input.Players", {
+  /** Each player's buttons and axes, in order of name. */
+  held: Field.json<Readonly<Record<string, Holding>>>({}),
 });
 
 const ReportSchema = Schema.Struct({
@@ -1232,6 +1278,10 @@ const ReportSchema = Schema.Struct({
  * them, and that read reports whatever differs from the devices. Where there
  * are none, the state lasts until the next report.
  *
+ * It sets the state of the player who issued it, its `from`: a session's
+ * peer by name, or the app's own when it has none. Each player's state is
+ * their own, and one report changes no other's.
+ *
  * The lists apply in the order they are declared: `up`, then `down`, then
  * `tapped`. A held button in both `up` and `down` was released and pressed
  * again, and is held. A held button in both `up` and `tapped` went up, then was
@@ -1243,20 +1293,64 @@ export const Report = Action.define("arcadekit/Input.Report", {
   payload: ReportSchema,
 });
 
-const report = Action.handler(Report, function* (payload) {
-  const held = yield* Singleton.Write(Held);
+const report = Action.handler(Report, function* (payload, { from }) {
   // It is applied at the start of a tick, before the tick is counted: the
   // tick whose systems see it first is the next.
   const tick = (yield* Time).tick + 1;
-  const buttons = nextButtons(held.buttons, payload, tick);
-  if (buttons !== undefined) {
-    held.buttons = buttons;
+  if (from === undefined) {
+    const held = yield* Singleton.Write(Held);
+    const buttons = nextButtons(held.buttons, payload, tick);
+    if (buttons !== undefined) {
+      held.buttons = buttons;
+    }
+    const axes = nextAxes(held.axes, payload.axes);
+    if (axes !== undefined) {
+      held.axes = axes;
+    }
+    return;
   }
-  const axes = nextAxes(held.axes, payload.axes);
-  if (axes !== undefined) {
-    held.axes = axes;
+  const named = yield* Singleton.Write(Named);
+  const before = named.held[from] ?? NOTHING_HELD;
+  const buttons = nextButtons(before.buttons, payload, tick);
+  const axes = nextAxes(before.axes, payload.axes);
+  if (buttons !== undefined || axes !== undefined) {
+    named.held = withHolding(named.held, from, {
+      buttons: buttons ?? before.buttons,
+      axes: axes ?? before.axes,
+    });
   }
 });
+
+const playersIn = (given: Given): readonly (string | undefined)[] => {
+  const world = service(given, World);
+  const named = Object.keys(world.singleton(Named).held);
+  return world.holds(Held) ? [undefined, ...named] : named;
+};
+
+/**
+ * Asks for the players whose controls the world holds: everyone who has
+ * reported, by the name their actions come `from`. A tick reads each one's
+ * controls with `Input.Read(control, player)`.
+ *
+ *   for (const player of yield* Input.Players) {
+ *     const move = yield* Input.Read(Move, player)
+ *   }
+ *
+ * **Details**
+ *
+ * - The app's own player, undefined, comes first, then the others in order
+ *   of name. In an app that no session steps, the app's own is the player at
+ *   the devices. In a session, each peer is the player of its name.
+ * - A player is listed from their first report that changed something, and
+ *   stays listed. One who never pressed a key isn't.
+ *
+ * @category Capabilities
+ */
+export const Players: Effect.Effect<
+  readonly (string | undefined)[],
+  never,
+  World
+> = lookup(playersIn, undefined);
 
 /**
  * Reads the devices into the game: works out what the controls say of them,
@@ -1271,10 +1365,9 @@ const ReadDevices = System.input("arcadekit/Input.Read", function* () {
     return;
   }
   const devices = yield* Devices;
-  const { controls, sampling, waiting } = yield* Board;
-  const world = whole(yield* World);
+  const { controls, held, sampling, waiting } = yield* Board;
   const { tick } = yield* Time;
-  let { axes, buttons } = world.singleton(Held);
+  let { axes, buttons } = held;
   // Read twice with no tick between, the state is what the world holds and
   // what was reported the first time.
   if (waiting.tick !== tick) {
@@ -1433,6 +1526,9 @@ export interface GamepadView {
  *   in the next tick, and isn't down.
  * - A held key released and pressed again between two ticks is both released
  *   and pressed in the next tick, and is down.
+ * - It is one player's keyboard: in the tick, the app's own player's, and in
+ *   the frame and input stages, this machine's player's. A tick of a session
+ *   reads each player's controls with `Input.Read(control, player)`.
  * - A game that reads it and leaves out `Input.plugin` doesn't compile.
  *
  * @category Views
@@ -1470,15 +1566,18 @@ export class Gamepads extends Context.Service<
 
 // --- the plugins ---------------------------------------------------------------
 
+/** Each player's faces in one stage, and the stage's own for no player. */
+type FacesOf = (player?: string) => Faces;
+
 /** How a stage reads one control. */
-const faceOf = (faces: Faces, control: AnyControl): Face<unknown> => {
+const faceOf = (faces: FacesOf, control: AnyControl): Face<unknown> => {
   switch (control.kind) {
     case "button":
-      return () => faces.button(control);
+      return (player) => faces(player).button(control);
     case "axis":
-      return () => faces.axis(control);
+      return (player) => faces(player).axis(control);
     case "stick":
-      return () => faces.stick(control);
+      return (player) => faces(player).stick(control);
     default: {
       const never: never = control;
       throw new Error(`Not a control: ${String(never)}`);
@@ -1491,13 +1590,14 @@ const faceOf = (faces: Faces, control: AnyControl): Face<unknown> => {
  * services of `S`, by the keys a game reads them with.
  */
 const contextOf = <S>(
-  faces: Faces,
+  faces: FacesOf,
   controls: readonly AnyControl[]
 ): Context.Context<S> => {
+  const own = faces();
   const services = new Map<string, unknown>([
-    [Keyboard.key, faces.keyboard],
-    [Pointer.key, faces.pointer],
-    [Gamepads.key, faces.gamepad],
+    [Keyboard.key, own.keyboard],
+    [Pointer.key, own.pointer],
+    [Gamepads.key, own.gamepad],
   ]);
   for (const control of controls) {
     services.set(keyOf(control.name).key, faceOf(faces, control));
@@ -1509,14 +1609,53 @@ const board = Layer.effectContext(
   Effect.gen(function* () {
     const world = whole(yield* World);
     const time = yield* Time;
-    const held = world.singleton(Held);
+    const me = yield* Local;
+    const own = world.singleton(Held);
+    const named = world.singleton(Named);
+    // What the world holds of a player: the app's own, or one named, who
+    // holds nothing until they report.
+    const holdingOf = (player: string | undefined): Holding =>
+      player === undefined
+        ? own
+        : {
+            get buttons() {
+              return (named.held[player] ?? NOTHING_HELD).buttons;
+            },
+            get axes() {
+              return (named.held[player] ?? NOTHING_HELD).axes;
+            },
+          };
+    // Each player's faces, made with `make` when a stage first reads them,
+    // and `fallback`'s for a read that names no player.
+    const facesBy = (
+      fallback: string | undefined,
+      make: (held: Holding) => Faces
+    ): FacesOf => {
+      const unnamed = make(holdingOf(fallback));
+      const made = new Map([[fallback, unnamed]]);
+      return (player) => {
+        if (player === undefined) {
+          return unnamed;
+        }
+        let faces = made.get(player);
+        if (faces === undefined) {
+          faces = make(holdingOf(player));
+          made.set(player, faces);
+        }
+        return faces;
+      };
+    };
     // The tick whoever asks belongs to. An action's handler runs before its
     // tick is counted, in a transaction of the world, which is how it is
     // known here: it is told what that tick's systems will be told.
     const now = (): number => time.tick + (world._recording ? 1 : 0);
-    const ticked = facesInWorld(
-      held,
-      (key, which) => (held.buttons[key]?.[which] ?? NEVER) === now()
+    // A tick runs the same on every peer, so it reads no player of this
+    // machine's: the app's own, for no player.
+    const ticked = facesBy(undefined, (held) =>
+      facesInWorld(
+        held,
+        (key, which) => (held.buttons[key]?.[which] ?? NEVER) === now()
+      )
     );
     const controls: AnyControl[] = [];
     const sampling = new Sampling();
@@ -1524,6 +1663,7 @@ const board = Layer.effectContext(
     const shape: Context.Service.Shape<typeof Board> = {
       controls,
       sampling,
+      held: holdingOf(me),
       waiting: { tick: NEVER, payloads: [] },
       declare: <C extends AnyControl>(declared: readonly C[]) => {
         for (const control of declared) {
@@ -1541,12 +1681,28 @@ const board = Layer.effectContext(
         return contextOf<Declared<C["name"]>>(ticked, declared);
       },
       frame: (undrawn: Readonly<Undrawn>) =>
-        contextOf(facesInWorld(held, drawnIn(held, time, undrawn)), controls),
-      input: (devices) => contextOf(facesInSample(devices, sampling), controls),
+        contextOf(
+          facesBy(me, (held) =>
+            facesInWorld(held, drawnIn(held, time, undrawn))
+          ),
+          controls
+        ),
+      input: (devices) => {
+        const sampled = facesInSample(devices, sampling);
+        return contextOf((player) => {
+          if (player !== undefined && player !== me) {
+            throw new Error(
+              `An input system read the controls of "${player}". The input stage reads this machine's devices, ${me === undefined ? "the app's own" : `"${me}"'s`}: read another player's controls in the tick or the frame stage.`
+            );
+          }
+          return sampled;
+        }, controls);
+      },
     };
-    return Context.make(Keyboard, ticked.keyboard).pipe(
-      Context.add(Pointer, ticked.pointer),
-      Context.add(Gamepads, ticked.gamepad),
+    const tick = ticked();
+    return Context.make(Keyboard, tick.keyboard).pipe(
+      Context.add(Pointer, tick.pointer),
+      Context.add(Gamepads, tick.gamepad),
       Context.add(Board, shape)
     );
   })
@@ -1570,17 +1726,17 @@ const board = Layer.effectContext(
  *   changed becomes one action in the log, `Input.Report`, and nothing is
  *   logged while nothing changes. Every system in a tick therefore sees the
  *   same state, and a replay sees the same state as the game.
- * - The state is a singleton of the world. It is saved with the game, restored
- *   when an action is refused, and included in the hash once something was
- *   pressed.
+ * - The state is each player's, in the world. It is saved with the game,
+ *   restored when an action is refused, and included in the hash once
+ *   something was pressed. A player who never reported has none.
  * - The devices win over a save. When a game is loaded from a save in which a
  *   key was held, and the key is no longer down, the first read releases it.
  *
  * **Gotchas**
  *
- * - It holds one state, for one player's devices. For several players, on one
- *   machine or several, write an input system that reads `Input.Devices` and
- *   issues actions that carry the player.
+ * - Each machine's devices are one player's. For several players at one
+ *   machine, write an input system that reads `Input.Devices` and issues
+ *   actions that carry the player.
  *
  * @category Plugins
  */

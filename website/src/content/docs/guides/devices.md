@@ -151,7 +151,7 @@ const Picking = System.input("game/Picking", function* () {
 ```
 
 - A control and the devices are read from the stage's sample, the same for every system of the stage, with the app's bindings. An action issued here is logged, and applied at the start of the next tick. The game declares `Pick` with `Input.controls`.
-- `Input.Devices` is the sample itself: the buttons that are `down`, the buttons `pressed` and `released` since the previous sample, the `axes`, and the axes that `moved`. It isn't part of the game, so a system of the tick or the frame stage can't require it. A game of several players reads it, or its controls, and issues actions that carry the player.
+- `Input.Devices` is the sample itself: the buttons that are `down`, the buttons `pressed` and `released` since the previous sample, the `axes`, and the axes that `moved`. It isn't part of the game, so a system of the tick or the frame stage can't require it. A game of several players at one machine reads it, or its controls, and issues actions that carry the player. Players on several machines each report their own controls, which a tick [reads by player](input.md#read-each-players-controls).
 
 ## Run the input stage
 
