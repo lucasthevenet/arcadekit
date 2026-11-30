@@ -105,6 +105,9 @@ export interface Built<E = never, HU = never> {
  * setup fails with, and with `Save.LoadRefused` only when it is given a save.
  * It throws when it is given both a save and a seed.
  *
+ * `me` is who plays at this machine, as the frame and input stages read it
+ * with `Me`: a session's `me`, and undefined for an app of its own.
+ *
  * @category Constructors
  */
 export const build = <
@@ -114,7 +117,8 @@ export const build = <
   SV extends Save.Save | undefined = undefined,
 >(
   game: Game<S, H, P>,
-  start: StartOptions<SV>
+  start: StartOptions<SV>,
+  me?: string
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
@@ -122,7 +126,7 @@ export const build = <
 > =>
   Effect.suspend(() => {
     const scope = Scope.makeUnsafe();
-    return Effect.onError(assemble(game, start, scope), (cause) =>
+    return Effect.onError(assemble(game, start, me, scope), (cause) =>
       Scope.close(scope, Exit.failCause(cause))
     );
   });
@@ -171,6 +175,7 @@ const assemble = <
 >(
   game: Game<S, H, P>,
   start: StartOptions<SV>,
+  me: string | undefined,
   scope: Scope.Closeable
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
@@ -331,6 +336,7 @@ const assemble = <
       actions,
       seed: seed ?? 0,
       locals,
+      me,
       undrawn,
       verifyFrames: start.verifyFrames === true,
     });

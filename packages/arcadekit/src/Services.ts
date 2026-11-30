@@ -253,6 +253,28 @@ export class Frame extends Context.Service<Frame, Readonly<FrameState>>()(
 ) {}
 
 /**
+ * Who plays at this machine, by the name its actions are handled with as
+ * their `from`. A frame or an input system reads it to draw the game from
+ * that player's point of view.
+ *
+ *   const me = yield* Me
+ *
+ * - In a session, it is the session's `me`.
+ * - In an app that no session steps, it is undefined, as the `from` of an
+ *   action the app issued itself is. A game that marks what each player owns
+ *   with the `from` of the action that made it finds this player's own by
+ *   `Me`, alone and in a session.
+ * - Each peer has its own, and a tick runs the same on every peer, so a
+ *   system of the tick, an action's handler, a state's hook and a plugin's
+ *   setup cannot require it. A handler reads its action's `from`.
+ *
+ * @category Services
+ */
+export class Me extends Context.Service<Me, string | undefined>()(
+  "arcadekit/Services.Me"
+) {}
+
+/**
  * What `spawn` and `add` are told of a component their commands were not asked
  * for. Nothing of a relation given bare: `Targeted` tells that, and two
  * messages would make one `never`. As with `Settable`, `N` is only in the
@@ -412,6 +434,7 @@ export type BuiltIn =
   | World
   | Time
   | Frame
+  | Me
   | Commands
   | Events
   | Actions

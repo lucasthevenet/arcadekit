@@ -2,7 +2,16 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Layer } from "effect";
 
 import * as Build from "../src/App/build.ts";
-import { App, Plugin, Replay, Save, World } from "../src/index.ts";
+import {
+  Action,
+  App,
+  Me,
+  Plugin,
+  Replay,
+  Save,
+  System,
+  World,
+} from "../src/index.ts";
 import { Session } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
 import { CoinGame, DELTA, Drop, HZ, game } from "./peers.ts";
@@ -237,5 +246,80 @@ describe("taking an app over", () => {
         (yield* single.read(World)).hash()
       );
     })
+  );
+});
+
+describe("who plays at this machine", () => {
+  /** What each stage read as `Me`, and the `from` the handler was given. */
+  const seen: [string, string | undefined][] = [];
+  const Claim = Action.define("se/Claim");
+  const claim = Action.handler(Claim, function* (_, { from }) {
+    seen.push(["from", from]);
+  });
+  const Press = System.input("se/Press", function* () {
+    seen.push(["input", yield* Me]);
+    (yield* Action.Actions).enqueue(Claim);
+  });
+  const Look = System.frame("se/Look", function* () {
+    seen.push(["frame", yield* Me]);
+  });
+  const Seat = App.define({
+    systems: [Press, Look] as const,
+    handlers: [claim] as const,
+  });
+
+  it.effect("is each peer's own name, in its frame and input systems", () =>
+    Effect.gen(function* () {
+      seen.length = 0;
+      const ada = yield* Session.make(Seat, {
+        seed: 1,
+        me: "ada",
+        others: ["grace"],
+        hz: HZ,
+      });
+      const grace = yield* Session.make(Seat, {
+        seed: 1,
+        me: "grace",
+        others: ["ada"],
+        hz: HZ,
+      });
+      for (const peer of [ada, grace]) {
+        yield* peer.app.input();
+        yield* peer.app.frame();
+      }
+      expect(seen).toEqual([
+        ["input", "ada"],
+        ["frame", "ada"],
+        ["input", "grace"],
+        ["frame", "grace"],
+      ]);
+    })
+  );
+
+  it.effect(
+    "is who this machine's actions are from, in a session and in an app of its own",
+    () =>
+      Effect.gen(function* () {
+        seen.length = 0;
+        const session = yield* Session.make(Seat, alone);
+        yield* session.tick();
+        yield* session.app.frame();
+        expect(seen).toEqual([
+          ["input", "ada"],
+          ["from", "ada"],
+          ["frame", "ada"],
+        ]);
+
+        seen.length = 0;
+        const app = yield* App.make(Seat);
+        yield* app.input();
+        yield* app.tick(DELTA);
+        yield* app.frame();
+        expect(seen).toEqual([
+          ["input", undefined],
+          ["from", undefined],
+          ["frame", undefined],
+        ]);
+      })
   );
 });

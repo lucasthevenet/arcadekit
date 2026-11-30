@@ -98,7 +98,10 @@ export interface Options<
   Me extends string = string,
   Others extends readonly string[] = readonly string[],
 > extends App.StartOptions<SV> {
-  /** This peer's name. */
+  /**
+   * This peer's name. Its frame and input systems read it with `yield* Me`,
+   * to draw the game from this player's point of view.
+   */
   readonly me: Me;
   /**
    * The names of the other peers of the game, in any order. Each peer is
@@ -405,7 +408,7 @@ export const make = <
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
 > =>
-  Effect.flatMap(build(game, options), ({ app, take }) =>
+  Effect.flatMap(build(game, options, options.me), ({ app, take }) =>
     // Options that describe no game throw, and the app made for them goes.
     Effect.onError(
       Effect.sync((): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
