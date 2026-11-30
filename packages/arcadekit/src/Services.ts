@@ -14,7 +14,6 @@ import type {
   ComponentDef,
   ComponentInput,
   Entity,
-  KeepersOf,
   RequiredOf,
   Schema,
   SingletonSpec,
@@ -27,7 +26,6 @@ import type { Spawned } from "./Ecs/Spawned.ts";
 import type { World as EcsWorld } from "./Ecs/World.ts";
 import type { ReadingEvents } from "./Event.ts";
 import type { Devices } from "./Input.ts";
-import type { Installed } from "./Plugin.ts";
 import type { Access, AddsOf, NameOf, WritesOf } from "./Query.ts";
 import { spawning, writing } from "./ServicesHanded.ts";
 import type * as Singleton from "./Singleton.ts";
@@ -281,16 +279,6 @@ type Filled<D> = D extends unknown
     : RequiredOf<D>
   : never;
 
-/** The plugins that keep these components or what they require, installed. */
-type InstalledKeepers<D> = D extends unknown
-  ? string extends KeepersOf<D>
-    ? never
-    : InstalledEach<KeepersOf<D>>
-  : never;
-type InstalledEach<Id extends string> = Id extends string
-  ? Installed<Id>
-  : never;
-
 /**
  * The commands of a system or a handler, which change the set of entities.
  * They are queued, and applied when the system or handler finishes. They
@@ -348,10 +336,7 @@ export interface Spawning<in N extends string> {
  * Naming the components puts them in the system's requirements, so that the
  * order of a list of systems can be checked. A system that watches a component
  * with `Query.added` or `Query.changed` is listed after the systems that spawn
- * it. See `System.Misordered`. A component that only a plugin acts on, as
- * `Timer.Lifetime`, puts that plugin there too, and so does one that requires
- * it, so a game that spawns either and leaves the plugin out doesn't compile.
- * See `Plugin.KeptBy`.
+ * it. See `System.Misordered`.
  *
  * @category Services
  */
@@ -368,9 +353,7 @@ export class Commands extends Context.Service<Commands, Spawning<never>>()(
   ): Effect.Effect<
     Spawning<NameOf<D[number]>>,
     never,
-    | Commands
-    | AddsOf<NameOf<D[number]> | Filled<D[number]>>
-    | InstalledKeepers<D[number]>
+    Commands | AddsOf<NameOf<D[number]> | Filled<D[number]>>
   > =>
     Effect.map(Effect.service(Commands), (commands) =>
       spawning<NameOf<D[number]>>(commands)

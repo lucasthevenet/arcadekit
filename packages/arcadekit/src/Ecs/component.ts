@@ -486,7 +486,6 @@ export interface Accessor {
 export type AccessorMode = "writes" | "notes" | "reads" | "frozen";
 
 declare const Requires: unique symbol;
-declare const Keepers: unique symbol;
 
 /**
  * A component's definition, as `Component.define`, `Component.tag` and
@@ -500,8 +499,6 @@ declare const Keepers: unique symbol;
  *   `Query.writes` was given. A name built at run time has the type `string`,
  *   and the compiler cannot tell such a component from another.
  * @typeParam R the names of the components a spawn or an add of it fills in
- * @typeParam K the names of what keeps it and what it requires: in a game,
- *   the plugins that act on them, as `Plugin.KeptBy` marks them
  *
  * @category Models
  */
@@ -510,7 +507,6 @@ export interface ComponentDef<
   St extends Storage = Storage,
   N extends string = string,
   R extends string = string,
-  K extends string = string,
 > {
   /** A number that tells definitions apart in this program. It is never saved. */
   readonly id: number;
@@ -568,15 +564,10 @@ export interface ComponentDef<
    */
   readonly [Requires]?: readonly [R];
   /**
-   * Holds no value. It carries the names of what keeps it and what it
-   * requires, in a tuple as the names of `requires` are.
-   */
-  readonly [Keepers]?: readonly [K];
-  /**
    * Pairs this component with a value, for `spawn` and `add`. It is a method,
    * so that a component of any fields is a `ComponentDef`.
    */
-  of(value: InputOf<S>): ComponentValue<S, N, R, K>;
+  of(value: InputOf<S>): ComponentValue<S, N, R>;
 }
 
 /**
@@ -589,10 +580,9 @@ export interface ComponentValue<
   S extends Schema = Schema,
   N extends string = string,
   R extends string = string,
-  K extends string = string,
 > {
   /** The component. */
-  readonly def: ComponentDef<S, Storage, N, R, K>;
+  readonly def: ComponentDef<S, Storage, N, R>;
   /** Its value. */
   readonly value: InputOf<S>;
 }
@@ -621,20 +611,6 @@ export type RequiredOf<I> = I extends { readonly def: infer D }
     ? R
     : never;
 
-/**
- * The names of what keeps a component and what it requires, at any depth,
- * and `never` for a component that nothing keeps. In a game, they are the
- * plugins that act on them, which `Plugin.KeptBy` names and `Commands.spawns`
- * requires. It reads a component or its value.
- *
- * @category Type-level
- */
-export type KeepersOf<I> = I extends { readonly def: infer D }
-  ? KeepersOf<D>
-  : I extends { readonly [Keepers]?: readonly [infer K extends string] }
-    ? K
-    : never;
-
 type NameIn<I> = I extends { readonly def: { readonly name: infer N } }
   ? N & string
   : I extends { readonly name: infer N extends string }
@@ -643,15 +619,6 @@ type NameIn<I> = I extends { readonly def: { readonly name: infer N } }
 
 /** A required component and what it requires, as one union of names. */
 type Closed<I> = I extends unknown ? NameIn<I> | RequiredOf<I> : never;
-
-// One requirement at a time, so that one whose keepers the compiler only knows
-// as `string` doesn't make the union `string` and hide the others'.
-/** What keeps the required components, as one union of names. */
-type Kept<I> = I extends unknown
-  ? string extends KeepersOf<I>
-    ? never
-    : KeepersOf<I>
-  : never;
 
 /** What `requires` is told of a component it can't take, and `unknown` for one it can. */
 type Requirable<I> = string extends NameIn<I> | RequiredOf<I>
@@ -1135,9 +1102,9 @@ const define = <
     readonly initial?: ValueOf<S>;
     readonly requires?: readonly ComponentInput[];
   }
-): ComponentDef<S, St, N, never, never> => {
+): ComponentDef<S, St, N, never> => {
   const fields = Object.keys(schema);
-  const def: ComponentDef<S, St, N, never, never> = {
+  const def: ComponentDef<S, St, N, never> = {
     id: nextId++,
     name,
     schema,
@@ -1201,7 +1168,7 @@ export const Component = {
         readonly [K in keyof Req]: Req[K] & Requirable<Req[K]>;
       };
     }
-  ): ComponentDef<S, St, N, Closed<Req[number]>, Kept<Req[number]>> =>
+  ): ComponentDef<S, St, N, Closed<Req[number]>> =>
     define(name, schema, options),
   /**
    * Defines a singleton, data the world holds once, which has the value
@@ -1233,7 +1200,7 @@ export const Component = {
       readonly storage?: St;
       readonly fields?: S;
     }
-  ): ComponentDef<RelationSchema<S>, St, N, never, never> =>
+  ): ComponentDef<RelationSchema<S>, St, N, never> =>
     define<RelationSchema<S>, St, N>(
       name,
       {
@@ -1260,6 +1227,5 @@ export const Component = {
         readonly [K in keyof Req]: Req[K] & Requirable<Req[K]>;
       };
     }
-  ): ComponentDef<{}, St, N, Closed<Req[number]>, Kept<Req[number]>> =>
-    define(name, {}, options),
+  ): ComponentDef<{}, St, N, Closed<Req[number]>> => define(name, {}, options),
 };

@@ -29,7 +29,6 @@
 import type { Effect, Layer } from "effect";
 
 import type * as Action from "./Action.ts";
-import type { ComponentDef, Schema, Storage } from "./Ecs/component.ts";
 import type { BuiltIn, Sim } from "./Services.ts";
 import type * as System from "./System.ts";
 
@@ -53,8 +52,7 @@ export type AnyHandler = Action.AnyHandler;
  *
  * @typeParam TickE    what the plugin's systems can fail with
  * @typeParam Han      the plugin's action handlers, from which `dispatch` is typed
- * @typeParam Provided services its layer provides to the whole app, and its
- *   `Plugin.Installed`
+ * @typeParam Provided services its layer provides to the whole app
  * @typeParam E        what building its layer or running its setup can fail with
  * @typeParam RIn      what its layer requires that its dependencies don't provide
  * @typeParam Needs    what its systems, handlers and setup require
@@ -109,45 +107,6 @@ export interface Plugin<
  */
 export type Any = Plugin<unknown, unknown, unknown, unknown, unknown, unknown>;
 
-/**
- * What a game requires where its code uses what only the plugin named `Id`
- * acts on: that the plugin is among the game's plugins. Every plugin
- * provides its own, by the name `Plugin.make` was given, so a game that
- * leaves the plugin out doesn't compile: `App.make` requires it from
- * outside, as `Installed<"arcadekit/Timer">`. It stands for nothing at run
- * time.
- *
- * @category Type-level
- */
-export interface Installed<out Id extends string> {
-  readonly "~arcadekit/Plugin.Installed": Id;
-}
-
-/**
- * The component `D`, marked as one that only the plugin named `Id` acts on,
- * as `Timer.Lifetime` is one that only `Timer.plugin` counts down. Naming
- * the component in `Commands.spawns` requires `Plugin.Installed<Id>`, so a
- * game that spawns or adds it and leaves the plugin out doesn't compile.
- *
- *   const Def = Component.define("physics/Velocity", { x: Field.f32 })
- *   export const Velocity: Plugin.KeptBy<typeof Def, "physics/Physics"> = Def
- *
- * A value of it, `Velocity.of({ x: 1 })`, is marked too, and so is a
- * component that `requires` it, bare or with a value, at any depth.
- *
- * @category Type-level
- */
-export type KeptBy<D extends ComponentDef, Id extends string> =
-  D extends ComponentDef<
-    infer S extends Schema,
-    infer St extends Storage,
-    infer N extends string,
-    infer R extends string,
-    infer K extends string
-  >
-    ? ComponentDef<S, St, N, R, (string extends K ? never : K) | Id>
-    : never;
-
 // Distributive, so they work on a union of plugins and give `never` for none.
 /**
  * The error a plugin's systems can fail with, or a union's.
@@ -168,8 +127,7 @@ export type HandlerOf<T> =
     ? X
     : never;
 /**
- * The services a plugin's layer provides and its `Plugin.Installed`, or a
- * union's.
+ * The services a plugin's layer provides, or a union's.
  *
  * @category Type-level
  */
@@ -254,9 +212,6 @@ type EffectNeeds<T> =
 type NameOf<T> = T extends { readonly name: infer N extends string }
   ? N
   : string;
-type InstalledIfLiteral<Id extends string> = string extends Id
-  ? never
-  : Installed<Id>;
 type OwnOf<T> =
   T extends Plugin<
     unknown,
@@ -468,7 +423,7 @@ export const make = <
 ): Plugin<
   SystemError<S[number]> | TickErrorOf<P[number]>,
   H[number] | HandlerOf<P[number]>,
-  LayerProvides<L> | ProvidedOf<P[number]> | InstalledIfLiteral<Id>,
+  LayerProvides<L> | ProvidedOf<P[number]>,
   LayerError<L> | EffectError<SU> | ErrorOf<P[number]>,
   | Exclude<LayerNeeds<L>, ProvidedOf<P[number]> | BuiltIn>
   | LayerNeedsOf<P[number]>,
