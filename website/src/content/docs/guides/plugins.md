@@ -90,7 +90,7 @@ If a layer or setup fails, `App.make` fails with that error.
 
 ## Require the plugin that keeps a component
 
-Some components do nothing without their plugin: a velocity that only `Physics` moves, or [`Timer.Lifetime`](timers.md#despawn-an-entity-after-a-while), which only `Timer.plugin` counts down. A game that spawns one and leaves the plugin out runs, and the component never changes. Mark such a component with [`Plugin.KeptBy`](/reference/arcadekit/Plugin#keptby) and the plugin's name, and that game doesn't compile:
+Some components do nothing without their plugin, such as a velocity that only `Physics` moves. A game that spawns one and leaves the plugin out runs, and the component never changes. Mark such a component with [`Plugin.KeptBy`](/reference/arcadekit/Plugin#keptby) and the plugin's name, and that game doesn't compile:
 
 ```ts title="physics.ts"
 import { Component, Field, Plugin, Query, System, Time } from "arcadekit";

@@ -28,14 +28,13 @@
 import { Effect } from "effect";
 import { dual } from "effect/Function";
 
-import { Component, Field } from "./Ecs/component.ts";
+import { Field } from "./Ecs/component.ts";
 import type { ComponentDef } from "./Ecs/component.ts";
-import * as Plugin from "./Plugin.ts";
-import * as Query from "./Query.ts";
-import { Commands, Time } from "./Services.ts";
+import { Time } from "./Services.ts";
 import type { Sim, World } from "./Services.ts";
 import * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
+import * as TimerWorld from "./TimerWorld.ts";
 
 /**
  * A field that holds a timer: the seconds it has left, in a `Float64Array`.
@@ -79,7 +78,7 @@ export const tick = (left: number, delta: number): number =>
 export const ready = (left: number): boolean => left <= 0;
 
 /**
- * The seconds an entity has left before `Timer.plugin` despawns it.
+ * The seconds an entity has left before the app despawns it.
  *
  * **When to use**
  *
@@ -87,11 +86,12 @@ export const ready = (left: number): boolean => left <= 0;
  * `Timer.lifetime` gives it a value. For a timer that the game reads and
  * restarts itself, use a `Timer.field` of its own component.
  *
- * **Gotchas**
+ * **Details**
  *
- * - A game that leaves out `Timer.plugin` doesn't compile if it spawns or
- *   adds a lifetime, or a component that requires one: `App.make` requires
- *   `Plugin.Installed<"arcadekit/Timer">`.
+ * - The app counts every lifetime down by each tick's `delta`, at the start of
+ *   each tick after the one it was spawned in, after the state hooks and
+ *   before every system. It despawns the entity on the tick its lifetime runs
+ *   out.
  *
  * @category Components
  */
@@ -99,11 +99,8 @@ export const Lifetime: ComponentDef<
   { left: typeof field },
   "table",
   "arcadekit/Timer.Lifetime",
-  never,
-  "arcadekit/Timer"
-> = Component.define("arcadekit/Timer.Lifetime", {
-  left: field,
-});
+  never
+> = TimerWorld.Lifetime;
 
 /**
  * Returns a `Timer.Lifetime` of `seconds`, to spawn or add with an entity.
@@ -113,35 +110,13 @@ export const Lifetime: ComponentDef<
  *
  * **Details**
  *
- * - `Timer.plugin` counts it down by each tick's `delta`, at the start of each
- *   tick after the one it was spawned in, and despawns the entity on the tick
- *   it runs out.
+ * - The app counts it down by each tick's `delta`, at the start of each tick
+ *   after the one it was spawned in, and despawns the entity on the tick it
+ *   runs out.
  *
  * @category Constructors
  */
 export const lifetime = (seconds: number) => Lifetime.of({ left: seconds });
-
-const Mortal = Query.all(Lifetime).pipe(Query.writes(Lifetime));
-
-const Expire = System.tick("arcadekit/Timer.Expire", function* () {
-  const { delta } = yield* Time;
-  const commands = yield* Commands;
-  (yield* Query.View(Mortal)).each((life, entity) => {
-    life.left = tick(life.left, delta);
-    if (life.left <= 0) {
-      commands.despawn(entity);
-    }
-  });
-}).pipe(System.inStage("preUpdate"));
-
-/**
- * The plugin that counts every `Timer.Lifetime` down, and despawns its entity
- * when it runs out. It runs in `"preUpdate"`, so the game's systems in
- * `"update"` never see an entity whose time is up.
- *
- * @category Plugins
- */
-export const plugin = Plugin.make("arcadekit/Timer", { systems: [Expire] });
 
 type TickStage = (typeof System.stages)[number];
 

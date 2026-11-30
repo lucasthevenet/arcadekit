@@ -27,6 +27,7 @@ import type { FrameState, TimeState } from "../Services.ts";
 import * as State from "../State.ts";
 import { despawnScoped, enter, pending, registryOf } from "../StateWorld.ts";
 import { spanLevel } from "../SystemBuild.ts";
+import { expire } from "../TimerWorld.ts";
 import type { Inbox } from "./Inbox.ts";
 import type { Runner } from "./Runner.ts";
 import type * as Schedule from "./Schedule.ts";
@@ -324,6 +325,7 @@ export const make = (parts: Parts): Loop => {
     if (states.states.length > 0) {
       yield* enterStates;
     }
+    expire(world, commands, time.delta);
     observer?.(undefined);
     yield* takeTurns(schedule.tick, "tick", true);
   });

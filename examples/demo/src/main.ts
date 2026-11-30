@@ -88,7 +88,7 @@ const launch = Action.handler(Launch, function* ({ speed }) {
 const Name = Component.define("demo/Name", { value: Field.json<string>("") });
 const Named = Query.all(Name, Position);
 const Demo = Plugin.make("Demo", {
-  plugins: [Physics.plugin, Timer.plugin, Sketch.plugin],
+  plugins: [Physics.plugin, Sketch.plugin],
   systems: [Fountain],
   handlers: [thaw, launch],
   // A rock, held in the air until it thaws.
