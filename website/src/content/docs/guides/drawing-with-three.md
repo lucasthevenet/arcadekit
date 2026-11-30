@@ -133,7 +133,7 @@ const Follow = System.frame("game/Follow", function* () {
 - `Three.Render` is the system that draws the scene. It runs in `"postFrame"`, so every frame-stage system has run before it, wherever each is listed and with no order declared. Those systems include `Three.instances`, `Three.objects`, and your own frame systems that move the camera or anything else.
 - `Three.Renderer` draws the scene, and comes from outside the app, because it needs a canvas. A game that installs `Three.plugin` without providing a renderer doesn't compile.
 - `Three.layerWebGL({ canvas, antialias: true })` provides a `WebGLRenderer` for a page, with the parameters Three.js accepts. `Three.layerRenderer(() => new WebGPURenderer({ canvas }))` provides a renderer that you create yourself, ready to draw. Initialise a `WebGPURenderer` before you provide it.
-- Each layer disposes of its renderer when the scope it is provided to closes. Provide it to the whole program, as the example above does with `Driver.run`.
+- Each layer disposes of its renderer when the scope it is provided to closes, and gives its WebGL context back to the page with `forceContextLoss`, when the renderer has it. A page has only a few contexts, so it can start run after run. Provide the layer to the whole program, as the example above does with `Driver.run`.
 
 Both layers take these options:
 
@@ -143,6 +143,62 @@ Both layers take these options:
 | `pixelRatio` | The page's `devicePixelRatio`, capped at 2 | How many pixels are drawn per CSS pixel |
 
 A layer fits only a perspective camera. The camera of `Three.camera2d` fits itself. Fit any other kind of camera yourself when the canvas's size changes, from `Three.Scene`'s `size`.
+
+## Post-process, or hold a frame still
+
+`Three.Render` calls the renderer's `render(scene, camera)` once a frame. To draw the frame through passes of your own, or to keep the last frame on the canvas while a menu is open, give `Three.layerRenderer` a renderer of your own that wraps Three.js's:
+
+```ts
+import { Three } from "@arcadekit/three";
+import { PerspectiveCamera, Scene, WebGLRenderer } from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RenderPixelatedPass } from "three/addons/postprocessing/RenderPixelatedPass.js";
+
+const canvas = document.querySelector("canvas")!;
+const menu = document.querySelector("dialog")!;
+
+const renderer = Three.layerRenderer(() => {
+  const webgl = new WebGLRenderer({ canvas });
+  const composer = new EffectComposer(webgl);
+  // Given the frame's scene and camera in `render`.
+  const pixels = new RenderPixelatedPass(
+    4,
+    new Scene(),
+    new PerspectiveCamera()
+  );
+  composer.addPass(pixels);
+  composer.addPass(new OutputPass());
+  return {
+    domElement: webgl.domElement,
+    setPixelRatio(ratio) {
+      webgl.setPixelRatio(ratio);
+      composer.setPixelRatio(ratio);
+    },
+    setSize(width, height, style) {
+      webgl.setSize(width, height, style);
+      composer.setSize(width, height);
+    },
+    render(scene, camera) {
+      // While the menu is open, the canvas keeps the last frame.
+      if (menu.open) return;
+      pixels.scene = scene;
+      pixels.camera = camera;
+      composer.render();
+    },
+    dispose() {
+      composer.dispose();
+      webgl.dispose();
+    },
+    forceContextLoss: () => webgl.forceContextLoss(),
+  };
+});
+```
+
+- Provide `renderer` as you would `Three.layerWebGL`, to the whole program.
+- The layer fits the wrapper to the canvas as it fits a renderer, through its `setPixelRatio` and `setSize`, so the wrapper passes them on to every part that has a size.
+- The frame's systems still run while the menu is open. Only the drawing is skipped.
+- Pass `forceContextLoss` on, so the page gets the context back when the run ends.
 
 ## Test without a canvas
 

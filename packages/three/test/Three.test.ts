@@ -4159,6 +4159,27 @@ describe("Three.layerRenderer", () => {
         expect(standIn.asked.filter((one) => one === "dispose").length).toBe(1);
       })
   );
+
+  it.effect(
+    "gives the WebGL context back after disposing of the renderer, when the renderer can",
+    () =>
+      Effect.gen(function* () {
+        const standIn = {
+          ...makeStandIn({}),
+          forceContextLoss() {
+            standIn.asked.push("forceContextLoss");
+          },
+        };
+        const { close, renderer } = yield* use(standIn);
+        renderer.render(scene, new PerspectiveCamera());
+        expect(standIn.asked).not.toContain("forceContextLoss");
+        yield* close;
+        expect(standIn.asked.slice(-2)).toEqual([
+          "dispose",
+          "forceContextLoss",
+        ]);
+      })
+  );
 });
 
 describe("the geometries and materials a system draws with", () => {

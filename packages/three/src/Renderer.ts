@@ -127,6 +127,28 @@ export const makeRecorder = (
  * The parts of a Three.js renderer that `Three.layerRenderer` uses.
  * `WebGLRenderer` and `WebGPURenderer` both have them.
  *
+ * **Details**
+ *
+ * A game that post-processes, or holds a frame still while a menu is open,
+ * gives the layer a `RendererLike` of its own that wraps its renderer.
+ * `Three.Render` calls its `render` once a frame, which runs the game's
+ * passes, or does nothing and leaves the last frame on the canvas.
+ *
+ *   Three.layerRenderer(() => {
+ *     const renderer = new WebGLRenderer({ canvas })
+ *     return {
+ *       domElement: renderer.domElement,
+ *       setPixelRatio: (ratio) => renderer.setPixelRatio(ratio),
+ *       setSize: (width, height, style) => renderer.setSize(width, height, style),
+ *       render(scene, camera) {
+ *         // While the menu is open, the canvas keeps the last frame.
+ *         if (!menu.open) renderer.render(scene, camera)
+ *       },
+ *       dispose: () => renderer.dispose(),
+ *       forceContextLoss: () => renderer.forceContextLoss(),
+ *     }
+ *   })
+ *
  * @category Models
  */
 export interface RendererLike {
@@ -139,6 +161,12 @@ export interface RendererLike {
   setSize(width: number, height: number, updateStyle?: boolean): void;
   render(scene: ThreeScene, camera: Camera): void;
   dispose(): void;
+  /**
+   * Gives the canvas's WebGL context back to the page. The layer calls it
+   * after `dispose`, if the renderer has it. A page has only a few contexts,
+   * and a run makes one. `WebGLRenderer` has it, and `WebGPURenderer` doesn't.
+   */
+  forceContextLoss?(): void;
 }
 
 /**
@@ -165,15 +193,18 @@ export interface FitOptions {
 
 /**
  * Returns a layer that provides `Three.Renderer` from a Three.js renderer you
- * create. The renderer is disposed of when the scope the layer is provided to
- * closes.
+ * create. When the scope the layer is provided to closes, the renderer is
+ * disposed of, and its WebGL context given back with `forceContextLoss` if it
+ * has one, so a page can start one run after another.
  *
  *   Three.layerRenderer(() => new WebGPURenderer({ canvas }))
  *
  * **When to use**
  *
- * Use for a renderer other than a `WebGLRenderer`, such as a `WebGPURenderer`.
- * For a `WebGLRenderer`, use `Three.layerWebGL`.
+ * Use for a renderer other than a `WebGLRenderer`, such as a `WebGPURenderer`,
+ * or for one of your own that wraps a renderer to post-process or to hold a
+ * frame still, as `Three.RendererLike` shows. For a plain `WebGLRenderer`, use
+ * `Three.layerWebGL`.
  *
  * **Gotchas**
  *
@@ -191,7 +222,11 @@ export const layerRenderer = (
     Effect.map(
       Effect.acquireRelease(
         Effect.sync(() => make()),
-        (renderer) => Effect.sync(() => renderer.dispose())
+        (renderer) =>
+          Effect.sync(() => {
+            renderer.dispose();
+            renderer.forceContextLoss?.();
+          })
       ),
       (renderer) => fitted(renderer, options)
     )
