@@ -15,11 +15,69 @@
  */
 import type * as Assets from "arcadekit/Assets";
 import type * as Color from "arcadekit/Color";
+import type { ComponentDef, QueryView } from "arcadekit/Ecs";
+import type * as Query from "arcadekit/Query";
 import type * as System from "arcadekit/System";
 import type { BufferGeometry, InstancedMesh, Material } from "three";
 
 import * as internal from "./InstancesSystem.ts";
 import type { Entries, KindOptions, Needs, TransformOf } from "./Three.ts";
+
+/**
+ * The components a kind's `place` reads, as `Query.all` takes them.
+ *
+ * @category Type-level
+ */
+export type Reads = readonly (ComponentDef | Query.Maybe)[];
+
+/** The loop `eachChunk` hands the columns of these components to. */
+type Run<R extends Reads> = Parameters<
+  QueryView<Query.Reading<Query.Unwrapped<R>>>["eachChunk"]
+>[0];
+
+/**
+ * How the game places each instance of a kind, in place of the system: the
+ * components it reads, and a loop that writes the instances from them.
+ *
+ *   const matrix = new Matrix4()
+ *
+ *   place: {
+ *     reads: [Transform3d.Position, Query.maybe(Elite)],
+ *     write: (matrices, colors, first, start, end, position, elite) => {
+ *       const size = elite === undefined ? 1 : 1.5
+ *       for (let i = start; i < end; i++) {
+ *         matrix.makeScale(size, size, size)
+ *         matrix.setPosition(position.x[i]!, position.y[i]!, position.z[i]!)
+ *         matrix.toArray(matrices, (first + i - start) * 16)
+ *       }
+ *     },
+ *   }
+ *
+ * `Three.instances` says how it is called.
+ *
+ * @category Options
+ */
+export interface Placement<R extends Reads = Reads> {
+  /**
+   * The components `write` reads, as `Query.all` takes them: `Query.maybe`
+   * for one an entity may lack. An entity is drawn only if it has each of the
+   * others.
+   */
+  readonly reads: R & { readonly [K in keyof R]: Query.Untagged<R[K]> };
+  /**
+   * Writes the instances of a run of rows: the matrix of row `i` as sixteen
+   * numbers of `matrices` from `(first + i - start) * 16`, and with `color`
+   * its colour as three numbers of `colors` from `(first + i - start) * 3`.
+   * It is given the columns of `reads` and the entities' ids, as `eachChunk`
+   * hands them out.
+   */
+  readonly write: (
+    matrices: Float32Array,
+    colors: Float32Array | undefined,
+    first: number,
+    ...run: Parameters<Run<R>>
+  ) => void;
+}
 
 /**
  * How an instance looks: its mesh's geometry and material.
@@ -36,7 +94,7 @@ export interface Look {
  *
  * @category Options
  */
-export interface InstancesShared extends KindOptions {
+export interface InstancesShared<R extends Reads = Reads> extends KindOptions {
   /**
    * `Color.Rgb`, for each instance to have its entity's colour, which
    * multiplies the material's own. An entity without one is drawn in the
@@ -60,6 +118,9 @@ export interface InstancesShared extends KindOptions {
    * however far it changes, since `snap` doesn't apply to it. It is
    * interpolated in the game's numbers, then converted by the space it has at
    * the later tick.
+   *
+   * With `place`, the game's `write` gives each instance its colour, and the
+   * system reads no `Color.Rgb`.
    */
   readonly color?: typeof Color.Rgb;
   /**
@@ -75,6 +136,13 @@ export interface InstancesShared extends KindOptions {
    * culling on here.
    */
   readonly prepare?: (mesh: InstancedMesh) => void;
+  /**
+   * The game's own placing of each instance, in place of the system's: the
+   * components it reads, and a loop that writes each instance's matrix from
+   * them, and its colour when the kind has `color`. `Three.instances` says
+   * how.
+   */
+  readonly place?: Placement<R>;
 }
 
 /**
@@ -83,7 +151,8 @@ export interface InstancesShared extends KindOptions {
  *
  * @category Options
  */
-export interface InstancesOptions extends InstancesShared, Look {}
+export interface InstancesOptions<R extends Reads = Reads>
+  extends InstancesShared<R>, Look {}
 
 /**
  * Makes a frame-stage system that draws every entity of a kind as one instance
@@ -151,15 +220,42 @@ export interface InstancesOptions extends InstancesShared, Look {}
  * - What interpolation keeps, each component's value a tick ago, is the app's,
  *   and isn't part of the world. The game's hash, log and save are the same with it or without.
  *
+ * With `place`, the game places each instance itself, from components of its
+ * own, such as an enemy that faces the hero, bobs, and grows when it is an
+ * elite:
+ *
+ * - Each frame, `write` is called once per run of rows of the entities drawn,
+ *   with the columns of `reads` and the entities' ids, as `eachChunk` hands
+ *   them out. Before them come the mesh's buffers, and `first`, the instance
+ *   of row `start`.
+ * - It writes each instance's matrix, all sixteen numbers in the order
+ *   `Matrix4.toArray` writes them. With `color`, it writes each instance's
+ *   colour too, in the renderer's linear numbers, as `Color.toArray` writes
+ *   a Three.js colour. A number it doesn't write is what the buffer held
+ *   before, from an earlier frame.
+ * - An entity is drawn while it has what `of` specifies, none of `without`,
+ *   the `Position` of the kind's `transform`, and each component of `reads`
+ *   not taken with `Query.maybe`. The system reads nothing else of the
+ *   entity.
+ * - `matrices` and `colors` are the mesh's own buffers, which are replaced
+ *   when the room doubles, so `write` keeps neither past its call.
+ * - The system calls `write` once per run, never per entity. For a `reads`
+ *   of up to eight components, it allocates nothing to call it.
+ * - It throws when it is also given `smooth: true`, since it has nothing of
+ *   its own to draw between two ticks.
+ *
  * **Gotchas**
  *
  * - Instances are drawn in no particular order.
  *
  * @category Systems
  */
-export function instances<const O extends KindOptions["of"]>(
+export function instances<
+  const O extends KindOptions["of"],
+  const R extends Reads = Reads,
+>(
   name: string,
-  options: InstancesOptions & {
+  options: InstancesOptions<R> & {
     readonly of: O;
     readonly transform: TransformOf<O>;
   }
@@ -176,7 +272,8 @@ export function instances<const O extends KindOptions["of"]>(
 export interface InstancesFromOptions<
   B extends Entries,
   L extends Look = Look,
-> extends InstancesShared {
+  R extends Reads = Reads,
+> extends InstancesShared<R> {
   /** The bundle the look is built from. The instances are drawn while it is loaded. */
   readonly from: Assets.Bundle<B>;
   /**
@@ -235,9 +332,10 @@ export function instancesFrom<
   B extends Entries,
   const O extends KindOptions["of"],
   L extends Look = Look,
+  const R extends Reads = Reads,
 >(
   name: string,
-  options: InstancesFromOptions<B, L> & {
+  options: InstancesFromOptions<B, L, R> & {
     readonly of: O;
     readonly transform: TransformOf<O>;
   }

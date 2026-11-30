@@ -3,7 +3,12 @@ import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
 
 import { FromAssets } from "./AssetsBuilt.ts";
-import type { InstancesOptions, InstancesShared, Look } from "./Instances.ts";
+import type {
+  InstancesOptions,
+  InstancesShared,
+  Look,
+  Reads,
+} from "./Instances.ts";
 import { Instances } from "./InstancesMesh.ts";
 import { Scene } from "./Scene.ts";
 import { Holdings, heldIn } from "./SceneHoldings.ts";
@@ -29,15 +34,34 @@ interface Sourced extends Kept {
  * Reads a kind's queries each frame and draws them into its instances. An
  * entity's table has a rotation or not, and a scale or not, and for a kind
  * with a colour, a colour or not: one query hands out each run with the
- * columns its table has, and the loop is chosen once per run.
+ * columns its table has, and the loop is chosen once per run. A kind the
+ * game places has one query of its own, whose runs go to its `write`.
  */
-const drawer = (options: InstancesShared & Placing) => {
+const drawer = (made: string, options: InstancesShared & Placing) => {
   const smooth = options.smooth === true;
   const flat = isFlat(options);
   const marked = required(options);
   const excluded = options.without ?? [];
-  const { color } = options;
+  const { color, place } = options;
   const { Position, Rotation, Scale } = options.transform;
+  if (place !== undefined) {
+    if (smooth) {
+      throw new Error(
+        `${made} was given both place and smooth: true. The game's place writes each instance where it likes, so the system has nothing to draw between two ticks. Leave out smooth, or place.`
+      );
+    }
+    const Placed = Query.all(...(place.reads as Reads)).pipe(
+      Query.with(Position, ...marked),
+      Query.without(...excluded)
+    );
+    return function* (drawn: Instances) {
+      drawn.begin(undefined);
+      (yield* Query.View(Placed)).eachChunk(
+        place.reads.length > 8 ? drawn.drawPlacedMany : drawn.drawPlaced
+      );
+      drawn.finish();
+    };
+  }
   const Plain = Query.all(
     Position,
     Query.maybe(Rotation),
@@ -77,7 +101,7 @@ export const instances = (
   of: Placeable<InstancesOptions>
 ): System.System<never, Needs, string, "frame"> => {
   const options = { ...of, transform: placedBy(of.transform) };
-  const draw = drawer(options);
+  const draw = drawer(`Three.instances("${name}")`, options);
   return System.frame(name, function* () {
     const kept = yield* Scene;
     let drawn = heldIn(kept).kept.get(name) as Instances | undefined;
@@ -104,7 +128,7 @@ export const bundledInstances = <B extends Entries, L extends Look>(
   of: Placeable<Bundled<B, L>>
 ): System.System<never, Needs | Assets.Store, string, "frame"> => {
   const options = { ...of, transform: placedBy(of.transform) };
-  const draw = drawer(options);
+  const draw = drawer(`Three.instancesFrom("${name}")`, options);
   return System.frame(name, function* () {
     const kept = yield* Scene;
     let sourced = heldIn(kept).kept.get(name) as

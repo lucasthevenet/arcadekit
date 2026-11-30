@@ -72,6 +72,8 @@ const Velocity = Component.define("th/Velocity", {
   y: Field.f32,
   z: Field.f32,
 });
+/** How large the game draws an entity, which only a kind it places reads. */
+const Size = Component.define("th/Size", { by: Field.f32 });
 
 // --- the hand of these tests, which changes a game from outside it ----------------
 /** Every component a test puts on an entity, by its name. */
@@ -92,6 +94,7 @@ const components: readonly ComponentDef[] = [
   Heavy,
   Color.Rgb,
   Velocity,
+  Size,
 ];
 const named = new Map(components.map((def) => [def.name, def]));
 const defOf = (name: string): ComponentDef => {
@@ -3421,6 +3424,246 @@ describe("a colour per instance", () => {
       expect(kept.parent).toBeNull();
     })
   );
+});
+
+describe("an instance the game places", () => {
+  /** Where every rock of these tests faces. */
+  const hero = new Vector3(2, 0, -3);
+  const up = new Vector3(0, 1, 0);
+  const at = new Vector3();
+  const sized = new Vector3();
+  const matrix = new Matrix4();
+  /** The entities `Faced` was handed, since the test last emptied it. */
+  const handed: Entity[] = [];
+  /**
+   * Rocks that the game places: each faces the hero, its z axis toward it,
+   * and is as large as its `Size` says, or 1 without one. Room for two, so
+   * that the room doubles while they are drawn.
+   */
+  const Faced = Three.instances("th/Faced", {
+    of: Rock,
+    transform: Transform3d,
+    geometry,
+    material,
+    capacity: 2,
+    place: {
+      reads: [Position, Query.maybe(Size)],
+      write: (matrices, _colors, first, start, end, position, size, ids) => {
+        for (let i = start; i < end; i++) {
+          handed.push(ids[i]!);
+          at.set(position.x[i]!, position.y[i]!, position.z[i]!);
+          const by = size === undefined ? 1 : size.by[i]!;
+          matrix.lookAt(hero, at, up);
+          matrix.scale(sized.setScalar(by)).setPosition(at);
+          matrix.toArray(matrices, (first + i - start) * 16);
+        }
+      },
+    },
+  });
+  const red = new ThreeColor(1, 0, 0);
+  const white = new ThreeColor(1, 1, 1);
+  /** Rocks the game colours: white while `Heavy`, as if just struck, and red otherwise. */
+  const Flashing = Three.instances("th/Flashing", {
+    of: Rock,
+    transform: Transform3d,
+    geometry,
+    material,
+    color: Color.Rgb,
+    place: {
+      reads: [Position, Query.maybe(Heavy)],
+      write: (matrices, colors, first, start, end, position, struck) => {
+        for (let i = start; i < end; i++) {
+          const instance = first + i - start;
+          matrix.makeTranslation(
+            position.x[i]!,
+            position.y[i]!,
+            position.z[i]!
+          );
+          matrix.toArray(matrices, instance * 16);
+          (struck === undefined ? red : white).toArray(colors!, instance * 3);
+        }
+      },
+    },
+  });
+  const play = Effect.fnUntraced(function* (
+    system: ReturnType<typeof Three.instances>
+  ) {
+    const renderer = makeRenderer();
+    const started = yield* start(
+      App.make(
+        App.define({ plugins: [Three.plugin, Hand], systems: [system] })
+      ),
+      renderer
+    );
+    return { ...started, mesh: () => meshOf(renderer.scene, system.name) };
+  });
+
+  /**
+   * Checks that a mesh of `Faced` draws exactly these rocks: each where it
+   * is, its z axis toward the hero as long as its size, and its other two
+   * axes as long. Found by where each is drawn.
+   */
+  const expectFaced = (
+    mesh: InstancedMesh,
+    world: ReadingWorld,
+    rocks: readonly Entity[]
+  ): void => {
+    expect(mesh.count).toBe(rocks.length);
+    const rows = rowsOf(mesh);
+    for (const rock of rocks) {
+      const { x, y, z } = world.get(rock, Position)!;
+      const by = world.get(rock, Size)?.by ?? 1;
+      const row = rows.find(
+        (one) =>
+          Math.abs(one[12]! - x) < 1e-5 &&
+          Math.abs(one[13]! - y) < 1e-5 &&
+          Math.abs(one[14]! - z) < 1e-5
+      );
+      expect(row, `the rock at ${x}, ${y}, ${z}`).toBeDefined();
+      const toward = hero
+        .clone()
+        .sub(new Vector3(x, y, z))
+        .normalize();
+      expect(row!.slice(8, 11)).toEqual(
+        [toward.x * by, toward.y * by, toward.z * by].map((one) =>
+          expect.closeTo(one, 5)
+        )
+      );
+      expect(new Vector3().fromArray(row!, 0).length()).toBeCloseTo(by, 5);
+      expect(new Vector3().fromArray(row!, 4).length()).toBeCloseTo(by, 5);
+      expect([row![3], row![7], row![11], row![15]]).toEqual([0, 0, 0, 1]);
+    }
+  };
+
+  it.effect(
+    "draws each instance as the game's write placed it, from components of the game's own, in every run of rows, until its entity is despawned",
+    () =>
+      Effect.gen(function* () {
+        const { app, hand, mesh, world } = yield* play(Faced);
+        const rocks = [
+          yield* hand.spawn(Rock, Position.of({ x: 2, y: 0, z: 0 })),
+          yield* hand.spawn(
+            Rock,
+            Position.of({ x: -4, y: 1, z: 5 }),
+            Size.of({ by: 3 })
+          ),
+          yield* hand.spawn(
+            Rock,
+            Position.of({ x: 7, y: -2, z: 1 }),
+            Size.of({ by: 0.5 }),
+            Heavy
+          ),
+          // Its turn is the game's to read, and the game's write reads none.
+          yield* hand.spawn(
+            Rock,
+            Position.of({ x: 0, y: 6, z: 0 }),
+            Rotation.of(Transform3d.axisAngle(1, 0, 0, 2)),
+            Scale.of({ x: 9, y: 9, z: 9 })
+          ),
+        ];
+        // Not rocks.
+        yield* hand.spawn(Ship, Position.of({ x: 5, y: 5, z: 5 }), Size);
+        handed.length = 0;
+        yield* app.frame();
+        const drawn = mesh();
+        expectFaced(drawn, world, rocks);
+        // Each rock's id, once, beside its columns.
+        expect(handed).toHaveLength(rocks.length);
+        expect(new Set(handed)).toEqual(new Set(rocks));
+        // One by hand: the rock straight in front of the hero faces it along
+        // -z, at the size of 1 it has without a Size.
+        expect(rowsOf(drawn)).toContainEqual([
+          -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 2, 0, 0, 1,
+        ]);
+
+        yield* hand.despawn(rocks[1]!);
+        yield* app.frame();
+        expect(mesh().count).toBe(3);
+        expectFaced(mesh(), world, [rocks[0]!, rocks[2]!, rocks[3]!]);
+
+        // A Size given later is read on the next frame.
+        yield* hand.add(rocks[0]!, Size.of({ by: 2 }));
+        yield* app.frame();
+        expectFaced(mesh(), world, [rocks[0]!, rocks[2]!, rocks[3]!]);
+      })
+  );
+
+  it.effect(
+    "gives each instance the colour the game's write gives it, and reads no Color.Rgb of its own",
+    () =>
+      Effect.gen(function* () {
+        const { app, hand, mesh } = yield* play(Flashing);
+        yield* hand.spawn(Rock, Position.of({ x: 1, y: 0, z: 0 }));
+        yield* hand.spawn(Rock, Position.of({ x: 2, y: 0, z: 0 }), Heavy);
+        yield* hand.spawn(
+          Rock,
+          Position.of({ x: 3, y: 0, z: 0 }),
+          Color.Rgb.of({ r: 0, g: 0, b: 1, space: Color.Linear })
+        );
+        yield* app.frame();
+        const drawn = mesh();
+        expect(drawn.count).toBe(3);
+        const colorOf = (x: number): number[] => {
+          const instance = rowsOf(drawn).findIndex((row) => row[12] === x);
+          return Array.from(
+            drawn.instanceColor!.array.subarray(instance * 3, instance * 3 + 3)
+          );
+        };
+        expect(colorOf(1)).toEqual([1, 0, 0]);
+        expect(colorOf(2)).toEqual([1, 1, 1]);
+        expect(colorOf(3)).toEqual([1, 0, 0]);
+      })
+  );
+
+  it("throws when it is also told to draw between two ticks, which it would do nothing of", () => {
+    expect(() =>
+      Three.instances("th/SmoothFaced", {
+        of: Rock,
+        transform: Transform3d,
+        geometry,
+        material,
+        smooth: true,
+        place: { reads: [Position], write: () => {} },
+      })
+    ).toThrow(/both place and smooth/u);
+  });
+
+  it("hands write the columns of what it reads, each typed as the query hands it out", () => {
+    const kinds = (): void => {
+      Three.instances("th/Typed", {
+        of: Rock,
+        transform: Transform3d,
+        geometry,
+        material,
+        place: {
+          reads: [Position, Query.maybe(Size)],
+          write: (matrices, colors, first, start, end, position, size, ids) => {
+            expectTypeOf(matrices).toEqualTypeOf<Float32Array>();
+            expectTypeOf(colors).toEqualTypeOf<Float32Array | undefined>();
+            expectTypeOf(first).toBeNumber();
+            expectTypeOf(end).toBeNumber();
+            expectTypeOf(ids[start]).toEqualTypeOf<Entity | undefined>();
+            // @ts-expect-error a column of what it reads is read-only
+            position.x[start] = 1;
+            // @ts-expect-error one taken with Query.maybe may be missing
+            void size.by;
+          },
+        },
+      });
+      Three.instances("th/Tagged", {
+        of: Rock,
+        transform: Transform3d,
+        geometry,
+        material,
+        place: {
+          // @ts-expect-error a tag has no column: Query.maybe tells whether an entity has it
+          reads: [Heavy],
+          write: () => {},
+        },
+      });
+    };
+    void kinds;
+  });
 });
 
 describe("Three.objects", () => {

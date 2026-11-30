@@ -71,6 +71,9 @@ export class Instances implements Kept {
   private readonly sizedLoop: Columns;
   private readonly turnedLoop: Columns;
   private readonly wholeLoop: Columns;
+  /** The game's own loop, for a kind it places, and how many components it reads. */
+  private readonly write: Columns | undefined;
+  private readonly reads: number;
 
   constructor(
     scene: ThreeScene,
@@ -90,6 +93,8 @@ export class Instances implements Kept {
     this.sizedLoop = flat ? this.sizedFlat : this.sized;
     this.turnedLoop = flat ? this.turnedFlat : this.turned;
     this.wholeLoop = flat ? this.wholeFlat : this.whole;
+    this.write = options.place?.write as Columns | undefined;
+    this.reads = options.place?.reads.length ?? 0;
     if (options.color !== undefined) {
       this.colors = new Float32Array(this.capacity * 3);
     }
@@ -161,6 +166,75 @@ export class Instances implements Kept {
     entities: EntityColumn
   ): void => {
     this.draw(start, end, position, rotation, scale, undefined, entities);
+  };
+
+  /**
+   * Hands a run of rows to the game's `write`, with room made for them: the
+   * columns of what it reads, then the entities' ids, as the query handed
+   * them out. They are taken one by one and passed on as many as they are,
+   * since gathering them into an array would allocate one per run. A kind
+   * that reads more than eight components has `drawPlacedMany`.
+   */
+  readonly drawPlaced = (
+    start: number,
+    end: number,
+    a?: unknown,
+    b?: unknown,
+    c?: unknown,
+    d?: unknown,
+    e?: unknown,
+    f?: unknown,
+    g?: unknown,
+    h?: unknown,
+    i?: unknown
+  ): void => {
+    const first = this.count;
+    this.reserve(end - start);
+    // Read after `reserve`, which may have made new buffers.
+    const { array, colors } = this;
+    const write = this.write!;
+    switch (this.reads) {
+      case 0:
+        return write(array, colors, first, start, end, a);
+      case 1:
+        return write(array, colors, first, start, end, a, b);
+      case 2:
+        return write(array, colors, first, start, end, a, b, c);
+      case 3:
+        return write(array, colors, first, start, end, a, b, c, d);
+      case 4:
+        return write(array, colors, first, start, end, a, b, c, d, e);
+      case 5:
+        return write(array, colors, first, start, end, a, b, c, d, e, f);
+      case 6:
+        return write(array, colors, first, start, end, a, b, c, d, e, f, g);
+      case 7:
+        return write(array, colors, first, start, end, a, b, c, d, e, f, g, h);
+      default:
+        return write(
+          array,
+          colors,
+          first,
+          start,
+          end,
+          a,
+          b,
+          c,
+          d,
+          e,
+          f,
+          g,
+          h,
+          i
+        );
+    }
+  };
+
+  /** `drawPlaced` for a kind that reads more than eight components. */
+  readonly drawPlacedMany = (start: number, end: number, ...run: unknown[]) => {
+    const first = this.count;
+    this.reserve(end - start);
+    this.write!(this.array, this.colors, first, start, end, ...run);
   };
 
   /** Writes the colours of these rows, for the instances from `from` on. */

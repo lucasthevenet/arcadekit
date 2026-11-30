@@ -72,6 +72,59 @@ A colour's `space` says how its numbers are drawn, [`Color.Srgb`](/reference/arc
 - A colour costs about 9 ns more per entity in `Color.Srgb`, mostly the conversion, and 5 ns more in `Color.Linear`. It allocates nothing.
 - With `smooth: true`, a colour is interpolated between two ticks like a position. `snap` doesn't apply to it, so no colour change is too large to interpolate. The system interpolates in your game's numbers and then converts them by the space the colour has at the later tick, so halfway between two hex codes is the hex code halfway between them.
 
+## Place each instance yourself
+
+```ts title="look.ts"
+import { Query } from "arcadekit";
+import { Color as ThreeColor, Matrix4, Vector3 } from "three";
+
+const Grunt = Component.tag("game/Grunt", { requires: [Transform3d.Position] });
+const Elite = Component.define("game/Elite", { size: Field.f32 });
+const Struck = Component.tag("game/Struck");
+
+// Where the hero is. A frame system of the game's own, listed before the
+// kind, keeps it here.
+const hero = new Vector3();
+const up = new Vector3(0, 1, 0);
+const at = new Vector3();
+const scale = new Vector3();
+const matrix = new Matrix4();
+const red = new ThreeColor("#c0392b");
+const white = new ThreeColor("#ffffff");
+
+const Grunts = Three.instances("game/Grunts", {
+  of: Grunt,
+  transform: Transform3d,
+  geometry,
+  material: new MeshStandardMaterial({ color: "#ffffff" }),
+  color: Color.Rgb,
+  place: {
+    reads: [Transform3d.Position, Query.maybe(Elite), Query.maybe(Struck)],
+    write: (matrices, colors, first, start, end, position, elite, struck) => {
+      for (let i = start; i < end; i++) {
+        const instance = first + i - start;
+        at.set(position.x[i]!, position.y[i]!, position.z[i]!);
+        // It faces the hero, and is as large as an elite is.
+        scale.setScalar(elite === undefined ? 1 : elite.size[i]!);
+        matrix.lookAt(hero, at, up).scale(scale).setPosition(at);
+        matrix.toArray(matrices, instance * 16);
+        // It is white while it is struck.
+        (struck === undefined ? red : white).toArray(colors!, instance * 3);
+      }
+    },
+  },
+});
+```
+
+`place` draws each instance of a kind as your game computes it, in place of the system's matrix and colour. Here each grunt faces the hero, grows when it is an elite, and is white while it is struck. Use it for anything you work out per instance from your components, or from what a frame system of your own keeps, such as the hero's position or the time for a bob.
+
+- `reads` names the components that `write` reads, as [`Query.all`](queries.md) takes them. `Query.maybe` takes one an entity may lack, or a tag, to be told whether the entity has it. An entity is drawn while it has every component in `of`, none in `without`, the `Position` of the kind's `transform`, and every component of `reads` not taken with `Query.maybe`.
+- Each frame, the system calls `write` once per run of rows, never per entity. It hands `write` the columns of `reads` and the entities' ids, as [`eachChunk`](queries.md#choose-how-to-loop) hands them out. Before them come the mesh's matrices, its colours when the kind has `color`, and `first`, the instance of row `start`.
+- `write` writes the sixteen numbers of each instance's matrix from `(first + i - start) * 16`, in the order that `Matrix4.toArray` writes them. With `color`, it writes each instance's three colour numbers from `(first + i - start) * 3`. These are the renderer's linear numbers, which a Three.js `Color` holds, and `Color.toArray` writes. A number that `write` doesn't write is what the buffer held before, from an earlier frame.
+- The system reads no `Rotation`, `Scale`, or `Color.Rgb` of a kind with `place`. For a `reads` of up to eight components, it allocates nothing to call `write`, so a `write` that allocates nothing, such as this one, draws the crowd with no allocation per entity.
+- `matrices` and `colors` are the mesh's own buffers, which are replaced when the room doubles. Keep neither past the call.
+- A kind with `place` and `smooth: true` throws when it is made. `write` places each instance where it likes, so the system has nothing of its own to interpolate.
+
 ## Keep one object per entity
 
 ```ts title="look.ts"

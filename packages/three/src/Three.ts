@@ -93,6 +93,8 @@ export type {
   InstancesOptions,
   InstancesShared,
   Look,
+  Placement,
+  Reads,
 } from "./Instances.ts";
 export { objects, objectsFrom } from "./Objects.ts";
 export type {

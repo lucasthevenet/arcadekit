@@ -366,6 +366,49 @@ export const variants: Record<string, Variant> = {
       instanced("p", Thing, Transform3d, { color: Color.Rgb, smooth: true })
     ),
   },
+  // The game's own loop, given as `place`, writing what the loop of a
+  // position and a scale writes: what it costs to hand the game the run.
+  placed: {
+    label: "instances, placed by the game: a position and a scale",
+    run: drawn(
+      () => [Thing, place(), size()],
+      () =>
+        Three.instances("r", {
+          of: Thing,
+          transform: Transform3d,
+          geometry,
+          material,
+          capacity: N,
+          place: {
+            reads: [Position, Scale],
+            write: (out, _colors, first, start, end, position, scale) => {
+              const { x, y, z } = position;
+              const { x: sx, y: sy, z: sz } = scale;
+              let at = first * 16;
+              for (let i = start; i < end; i++) {
+                out[at] = sx[i]!;
+                out[at + 1] = 0;
+                out[at + 2] = 0;
+                out[at + 3] = 0;
+                out[at + 4] = 0;
+                out[at + 5] = sy[i]!;
+                out[at + 6] = 0;
+                out[at + 7] = 0;
+                out[at + 8] = 0;
+                out[at + 9] = 0;
+                out[at + 10] = sz[i]!;
+                out[at + 11] = 0;
+                out[at + 12] = x[i]!;
+                out[at + 13] = y[i]!;
+                out[at + 14] = z[i]!;
+                out[at + 15] = 1;
+                at += 16;
+              }
+            },
+          },
+        })
+    ),
+  },
   instancesFrom: {
     label: "Three.instancesFrom: a position",
     run: drawn(
