@@ -239,6 +239,11 @@ export interface FrameState {
   delta: number;
   /** The number of frames run so far, including this one. */
   count: number;
+  /**
+   * The real seconds since the first frame: the sum of every frame's `delta`,
+   * including this one's. An animation that runs on its own clock reads it.
+   */
+  time: number;
 }
 
 /**
