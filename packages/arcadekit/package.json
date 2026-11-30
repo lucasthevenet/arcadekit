@@ -197,6 +197,11 @@
       "types": "./dist/Sound.d.ts",
       "default": "./dist/Sound.js"
     },
+    "./Spatial": {
+      "source": "./src/Spatial.ts",
+      "types": "./dist/Spatial.d.ts",
+      "default": "./dist/Spatial.js"
+    },
     "./State": {
       "source": "./src/State.ts",
       "types": "./dist/State.d.ts",
