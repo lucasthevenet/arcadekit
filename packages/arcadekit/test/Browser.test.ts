@@ -1069,6 +1069,159 @@ describe("a page's devices", () => {
         ]);
       })
   );
+
+  it.effect(
+    "keeps each finger on the target in a slot of its own, with its place and how far it moved since the last sample",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        const canvas = new Listened();
+        canvas.box = { left: 100, top: 0 };
+        const finger = (
+          pointerId: number,
+          clientX: number,
+          clientY: number
+        ) => ({
+          pointerType: "touch",
+          pointerId,
+          button: 0,
+          buttons: 1,
+          clientX,
+          clientY,
+        });
+        /** The fingers' axes of a sample. */
+        const fingers = (devices: Input.Sample) =>
+          Object.fromEntries(
+            Array.from(devices.axes).filter(([code]) =>
+              code.startsWith("Touch")
+            )
+          );
+        yield* run(
+          Effect.gen(function* () {
+            const listener = yield* listen;
+            // Two fingers at once: the first takes slot 0, the next slot 1.
+            canvas.send("pointerdown", finger(7, 110, 50));
+            canvas.send("pointerdown", finger(9, 500, 60));
+            page.send("pointermove", finger(7, 130, 40));
+            page.send("pointermove", finger(9, 480, 60));
+            page.send("pointermove", finger(9, 470, 65));
+            const both = listener.sample();
+            expect(told(both).pressed).toEqual([
+              "Pointer0",
+              "Touch0",
+              "Touch1",
+            ]);
+            expect(fingers(both)).toEqual({
+              Touch0X: 30,
+              Touch0Y: 40,
+              Touch0DeltaX: 20,
+              Touch0DeltaY: -10,
+              Touch1X: 370,
+              Touch1Y: 65,
+              Touch1DeltaX: -30,
+              Touch1DeltaY: 5,
+            });
+            // The first is lifted, and the second keeps its slot.
+            page.send("pointerup", { ...finger(7, 130, 40), buttons: 0 });
+            const lifted = told(listener.sample());
+            expect(lifted.released).toContain("Touch0");
+            expect(lifted.down).toEqual(["Touch1"]);
+            expect(lifted.axes).toMatchObject({
+              Touch0DeltaX: 0,
+              Touch1DeltaX: 0,
+            });
+            // The next finger takes the lowest slot free, and has moved only
+            // as far as it went itself.
+            canvas.send("pointerdown", finger(11, 200, 10));
+            page.send("pointermove", finger(11, 205, 10));
+            const next = listener.sample();
+            expect(told(next).pressed).toContain("Touch0");
+            expect(fingers(next)).toMatchObject({
+              Touch0X: 105,
+              Touch0Y: 10,
+              Touch0DeltaX: 5,
+              Touch0DeltaY: 0,
+            });
+            // A finger the browser takes for itself, as for a scroll, is
+            // lifted, and the page losing focus lifts every one.
+            page.send("pointercancel", finger(9, 470, 65));
+            expect(told(listener.sample()).released).toContain("Touch1");
+            page.send("blur");
+            expect(told(listener.sample()).released).toContain("Touch0");
+            // A mouse is no finger.
+            canvas.send("pointerdown", {
+              ...finger(1, 150, 10),
+              pointerType: "mouse",
+            });
+            expect(told(listener.sample()).pressed).toEqual(["Pointer0"]);
+          }).pipe(
+            Effect.provide(
+              Browser.layer({
+                window: page,
+                target: canvas,
+                gamepads: () => [],
+                sounds: false,
+              })
+            )
+          )
+        );
+        expect(page.total).toBe(0);
+        expect(canvas.total).toBe(0);
+      })
+  );
+
+  it.effect(
+    "gives a tick two fingers at once, a stick and a look, each by its slot",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        const seen: unknown[] = [];
+        const views = new Set<Input.TouchView>();
+        const Steer = System.tick("Steer", function* () {
+          const pointer = yield* Input.Pointer;
+          const [stick, look] = [pointer.touch(0), pointer.touch(1)];
+          views.add(look);
+          seen.push({
+            stick: [stick.held, stick.pressed, stick.x, stick.y],
+            look: [look.held, look.released, look.deltaX, look.deltaY],
+          });
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const app = yield* App.make(
+              App.define({ plugins: [Input.plugin], systems: [Steer] })
+            );
+            const finger = (pointerId: number, clientX: number) => ({
+              pointerType: "touch",
+              pointerId,
+              button: 0,
+              buttons: 1,
+              clientX,
+              clientY: 300,
+            });
+            page.send("pointerdown", finger(4, 60));
+            page.send("pointerdown", finger(5, 600));
+            page.send("pointermove", finger(5, 640));
+            yield* app.input();
+            yield* app.tick(0.1);
+            page.send("pointermove", finger(5, 610));
+            page.send("pointerup", { ...finger(5, 610), buttons: 0 });
+            yield* app.input();
+            yield* app.tick(0.1);
+          }).pipe(
+            Effect.provide(
+              Browser.layer({ window: page, gamepads: () => [], sounds: false })
+            )
+          )
+        );
+        expect(seen).toEqual([
+          { stick: [true, true, 60, 300], look: [true, false, 40, 0] },
+          { stick: [true, false, 60, 300], look: [false, true, -30, 0] },
+        ]);
+        // Each slot is read through one view, made once.
+        expect(views.size).toBe(1);
+      })
+  );
 });
 
 describe("a picture", () => {

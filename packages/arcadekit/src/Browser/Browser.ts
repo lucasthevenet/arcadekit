@@ -161,6 +161,11 @@ export interface Options {
  * - `PointerLocked` follows the document's `pointerLockElement`, whoever
  *   locked the pointer. With `pointerLock`, a press on `target` asks to lock
  *   it there, and the app lets go of that lock when it is closed.
+ * - Each finger that comes down on `target` takes the lowest slot of
+ *   `Input.touch` free, by its `pointerId`, and keeps it until it is lifted,
+ *   or taken by the browser, or the page loses focus. Its deltas are how far
+ *   its place moved since the last sample. Each finger is the pointer too, as
+ *   before.
  * - Gamepads are read when the input stage samples the devices, once before
  *   each tick. Unplugging one releases all its inputs.
  * - An asset's path is read against the document's base, its `<base href>`,

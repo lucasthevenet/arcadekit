@@ -1292,6 +1292,13 @@ describe("the picture of the devices in the world", () => {
           "Pad2Button7",
           "Pad3Axis1",
         ]);
+        expect(Input.touch(2)).toEqual({
+          down: "Touch2",
+          x: "Touch2X",
+          y: "Touch2Y",
+          deltaX: "Touch2DeltaX",
+          deltaY: "Touch2DeltaY",
+        });
       }).pipe(withSource(source));
     })
   );

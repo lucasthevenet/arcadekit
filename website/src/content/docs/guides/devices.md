@@ -20,7 +20,7 @@ const Aim = System.tick("game/Aim", function* () {
 });
 ```
 
-- `Input.Keyboard` has `down`, `pressed`, and `released`. `Input.Pointer` has `x`, `y`, the `deltaX`, `deltaY`, `wheel`, and `locked` of [mouse look](#turn-the-camera-with-the-mouse), and the same three for a button, the primary button by default. A gamepad of `Input.Gamepads` has `axis(n)` and the same three for a button. Each stage reads them as it reads a control.
+- `Input.Keyboard` has `down`, `pressed`, and `released`. `Input.Pointer` has `x`, `y`, the `deltaX`, `deltaY`, `wheel`, and `locked` of [mouse look](#turn-the-camera-with-the-mouse), the same three for a button, the primary button by default, and `touch(slot)`, [a finger](#read-two-fingers-at-once). A gamepad of `Input.Gamepads` has `axis(n)` and the same three for a button. Each stage reads them as it reads a control.
 - A game that reads them and leaves out the plugin doesn't compile.
 
 ## Turn the camera with the mouse
@@ -74,6 +74,41 @@ Browser.runMain(Driver.run(App.define({ plugins: [Game] }), { hz: 60 }), {
 - `locked` says whether the page holds the pointer locked, whoever locked it. With `pointerLock: true`, a press on the `target` locks the pointer there. Escape lets go of it, and the next press locks it again. The app lets go of that lock when it is closed.
 - A frame system reads what the last tick read, and so the same movement in every frame until the next tick. Turn the camera in a tick, as above, and draw it from the world.
 - They are the axes `Input.pointerDeltaX`, `Input.pointerDeltaY`, `Input.pointerWheel`, and `Input.pointerLocked`, which is 1 while the pointer is locked. They reach the game through `Input.Report` as every axis does, so a replay turns the camera as the game did.
+
+## Read two fingers at once
+
+On a touch screen, `pointer.touch(slot)` is one finger on the `target`. The first finger down takes slot 0, and each one after it the lowest slot free, which it keeps until it is lifted. A thumb on the left half moves the hero while one on the right half turns the camera:
+
+```ts
+import { Field, Input, Singleton, System } from "arcadekit";
+
+const Hero = Singleton.define(
+  "game/Hero",
+  { x: Field.f64, yaw: Field.f64 },
+  { x: 0, yaw: 0 }
+);
+
+const Steer = System.tick("game/Steer", function* () {
+  const pointer = yield* Input.Pointer;
+  const hero = yield* Singleton.Write(Hero);
+  for (let slot = 0; slot < 4; slot++) {
+    const finger = pointer.touch(slot);
+    if (!finger.held) {
+      continue;
+    }
+    if (finger.x < 400) {
+      hero.x += finger.deltaX * 0.01;
+    } else {
+      hero.yaw -= finger.deltaX * 0.005;
+    }
+  }
+});
+```
+
+- A finger has `held`, `pressed`, and `released`, its place `x` and `y` from the top left of the `target`, and `deltaX` and `deltaY`, how far it moved since the previous sample. `pressed` says a new finger took the slot.
+- Each finger is still the pointer, as before, so a game that reads only `x`, `y`, and the primary button plays as it did.
+- A finger lifted, taken by the browser, or lost when the page loses focus, is released. Give the `target` `touch-action: none` in its CSS, or the browser takes a finger that moves for a scroll.
+- Each slot is read through one view, made the first time it is read, so reading the fingers in every tick makes nothing. `Input.touch(slot)` gives the codes of a slot, which `Input.makeManualSource()` presses and moves in a test.
 
 ## Write an input system of your own
 

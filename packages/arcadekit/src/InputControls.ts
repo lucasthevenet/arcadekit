@@ -17,6 +17,8 @@ import type {
   Stick,
   StickBindings,
   StickState,
+  TouchCodes,
+  TouchView,
 } from "./Input.ts";
 import * as System from "./System.ts";
 
@@ -594,6 +596,15 @@ export const padAxisCode = (
   axis: number
 ): `Pad${number}Axis${number}` => `Pad${pad}Axis${axis}`;
 
+/** @internal The codes of a finger's slot, as `Input.touch` makes them. */
+export const touchCodes = (slot: number): TouchCodes => ({
+  down: `Touch${slot}`,
+  x: `Touch${slot}X`,
+  y: `Touch${slot}Y`,
+  deltaX: `Touch${slot}DeltaX`,
+  deltaY: `Touch${slot}DeltaY`,
+});
+
 /** What a stage reads a button or an axis of the devices with. */
 interface Reading {
   readonly down: (code: ButtonCode) => boolean;
@@ -602,12 +613,41 @@ interface Reading {
   readonly axis: (code: AxisCode) => number;
 }
 
+/** A finger's slot, read with `reading`. */
+const touchOf = (
+  { axis, down, pressed, released }: Reading,
+  codes: TouchCodes
+): TouchView => ({
+  get held() {
+    return down(codes.down);
+  },
+  get pressed() {
+    return pressed(codes.down);
+  },
+  get released() {
+    return released(codes.down);
+  },
+  get x() {
+    return axis(codes.x);
+  },
+  get y() {
+    return axis(codes.y);
+  },
+  get deltaX() {
+    return axis(codes.deltaX);
+  },
+  get deltaY() {
+    return axis(codes.deltaY);
+  },
+});
+
 /** The keyboard, the pointer and the gamepads, read with `reading`. */
 const devicesOf = (
   reading: Reading
 ): Pick<Faces, "keyboard" | "pointer" | "gamepad"> => {
   const { axis, down, pressed, released } = reading;
   const pads: GamepadView[] = [];
+  const touches: TouchView[] = [];
   return {
     keyboard: { down, pressed, released },
     pointer: {
@@ -632,6 +672,7 @@ const devicesOf = (
       down: (button = 0) => down(pointerCode(button)),
       pressed: (button = 0) => pressed(pointerCode(button)),
       released: (button = 0) => released(pointerCode(button)),
+      touch: (slot) => (touches[slot] ??= touchOf(reading, touchCodes(slot))),
     },
     gamepad: (index) =>
       (pads[index] ??= {

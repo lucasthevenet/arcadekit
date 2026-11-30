@@ -14,6 +14,36 @@ interface Locks extends EventTarget {
   readonly exitPointerLock?: () => void;
 }
 
+/** A finger on the target, in the slot it took when it came down. */
+class Finger {
+  /** Its `pointerId` while it is down, and undefined while the slot is free. */
+  id: number | undefined = undefined;
+  /** How far it moved since the last sample. */
+  movedX = 0;
+  movedY = 0;
+  private placed = false;
+  private x = 0;
+  private y = 0;
+
+  constructor(readonly codes: Input.TouchCodes) {}
+
+  /** Moves it to a place. A finger that has just come down moved nowhere. */
+  moveTo(x: number, y: number): void {
+    if (this.placed) {
+      this.movedX += x - this.x;
+      this.movedY += y - this.y;
+    }
+    this.placed = true;
+    this.x = x;
+    this.y = y;
+  }
+
+  lift(): void {
+    this.id = undefined;
+    this.placed = false;
+  }
+}
+
 /**
  * Listens to the page's keyboard, pointer and gamepads, for `Browser.layer`'s
  * input source, until stopped.
@@ -86,8 +116,27 @@ export const listen = (
     }
     state.release(code);
   });
+  // The fingers on the target, by slot. Each takes the lowest slot free when
+  // it comes down, and keeps it until it is lifted.
+  const fingers: Finger[] = [];
+  const fingerOf = (event: PointerEvent): Finger | undefined =>
+    event.pointerType === "touch"
+      ? fingers.find((finger) => finger.id === event.pointerId)
+      : undefined;
+  const liftFinger = (event: PointerEvent): void => {
+    const finger = fingerOf(event);
+    if (finger !== undefined) {
+      state.release(finger.codes.down);
+      finger.lift();
+    }
+  };
   // A page that loses the keyboard is not told when a key goes up.
-  on(page, "blur", () => state.releaseAll((code) => !isPad(code)));
+  on(page, "blur", () => {
+    state.releaseAll((code) => !isPad(code));
+    for (const finger of fingers) {
+      finger.lift();
+    }
+  });
   // How far the pointer moved and the wheel turned since the last sample.
   let movedX = 0;
   let movedY = 0;
@@ -108,8 +157,16 @@ export const listen = (
   }
   const place = (event: PointerEvent): void => {
     const box = target.getBoundingClientRect?.();
-    state.move(Input.pointerX, event.clientX - (box?.left ?? 0));
-    state.move(Input.pointerY, event.clientY - (box?.top ?? 0));
+    const x = event.clientX - (box?.left ?? 0);
+    const y = event.clientY - (box?.top ?? 0);
+    state.move(Input.pointerX, x);
+    state.move(Input.pointerY, y);
+    const finger = fingerOf(event);
+    if (finger !== undefined) {
+      finger.moveTo(x, y);
+      state.move(finger.codes.x, x);
+      state.move(finger.codes.y, y);
+    }
   };
   // A page reports one press, when the first button goes down, and one
   // release, when the last goes up. A button that changes while another is
@@ -140,6 +197,15 @@ export const listen = (
     }
   };
   on(target, "pointerdown", (event: PointerEvent) => {
+    if (event.pointerType === "touch") {
+      let finger = fingers.find((one) => one.id === undefined);
+      if (finger === undefined) {
+        finger = new Finger(Input.touch(fingers.length));
+        fingers.push(finger);
+      }
+      finger.id = event.pointerId;
+      state.press(finger.codes.down);
+    }
     place(event);
     held = true;
     state.press(Input.pointerButton(event.button));
@@ -170,6 +236,7 @@ export const listen = (
   });
   on(page, "pointerup", (event: PointerEvent) => {
     place(event);
+    liftFinger(event);
     state.release(Input.pointerButton(event.button));
     if (event.buttons === 0) {
       letGo();
@@ -177,7 +244,10 @@ export const listen = (
       follow(event.buttons);
     }
   });
-  on(page, "pointercancel", letGo);
+  on(page, "pointercancel", (event: PointerEvent) => {
+    liftFinger(event);
+    letGo();
+  });
 
   // Gamepads send no events worth having: they are read when sampled.
   let knownButtons = new Set<Input.PadButtonCode>();
@@ -238,6 +308,12 @@ export const listen = (
         movedX = 0;
         movedY = 0;
         turned = 0;
+        for (const finger of fingers) {
+          state.move(finger.codes.deltaX, finger.movedX);
+          state.move(finger.codes.deltaY, finger.movedY);
+          finger.movedX = 0;
+          finger.movedY = 0;
+        }
         return state.sample();
       },
     },
