@@ -34,6 +34,7 @@ import {
   Plugin,
   Query,
   Replay,
+  Spatial,
   System,
   Time,
   Timeline,
@@ -560,6 +561,89 @@ const occupying = (): number => {
   });
 };
 
+const Placed = Query.all(Transform2d.Position);
+const HORDE = 2000;
+const NEAR = 2;
+
+/**
+ * Two thousand entities on 100 by 100, and each asks who is within 2 of it,
+ * as a horde that keeps apart does: about three each, itself included. A
+ * pass reads where every entity is, then asks two thousand times, by
+ * `Spatial` with cells of 4 or by testing every entity, and throws unless
+ * both find the same rows.
+ */
+const crowding = (how: "rebuild" | "index" | "every"): number => {
+  const world = new World();
+  let seed = 1;
+  const next = () => {
+    seed = (seed * 16_807) % 2_147_483_647;
+    return seed / 2_147_483_647;
+  };
+  const xs = new Float64Array(HORDE);
+  const ys = new Float64Array(HORDE);
+  for (let i = 0; i < HORDE; i++) {
+    xs[i] = next() * 100;
+    ys[i] = next() * 100;
+    world.spawn(Transform2d.Position.of({ x: xs[i]!, y: ys[i]! }));
+  }
+  const view = world.view(Placed);
+  const found: number[] = [];
+  const reach = NEAR * NEAR;
+  let expected = 0;
+  for (let i = 0; i < HORDE; i++) {
+    for (let j = 0; j < HORDE; j++) {
+      const dx = xs[j]! - xs[i]!;
+      const dy = ys[j]! - ys[i]!;
+      expected += dx * dx + dy * dy <= reach ? 1 : 0;
+    }
+  }
+  let rows = 0;
+  let ms: number;
+  if (how === "every") {
+    const px = new Float64Array(HORDE);
+    const py = new Float64Array(HORDE);
+    let read = 0;
+    const place = (position: { readonly x: number; readonly y: number }) => {
+      px[read] = position.x;
+      py[read] = position.y;
+      read++;
+    };
+    ms = measure(() => {
+      read = 0;
+      view.each(place);
+      rows = 0;
+      for (let i = 0; i < HORDE; i++) {
+        let count = 0;
+        for (let j = 0; j < HORDE; j++) {
+          const dx = px[j]! - xs[i]!;
+          const dy = py[j]! - ys[i]!;
+          if (dx * dx + dy * dy <= reach) {
+            found[count++] = j;
+          }
+        }
+        rows += count;
+      }
+    });
+  } else {
+    const index = Spatial.make({ cell: NEAR * 2 });
+    ms = measure(() => {
+      Spatial.rebuild(index, view, "x", "y");
+      if (how === "rebuild") {
+        rows = expected;
+        return;
+      }
+      rows = 0;
+      for (let i = 0; i < HORDE; i++) {
+        rows += Spatial.within(index, xs[i]!, ys[i]!, NEAR, found);
+      }
+    });
+  }
+  if (rows !== expected) {
+    throw new Error(`${rows} rows were found where ${expected} are near.`);
+  }
+  return ms;
+};
+
 const variants: Record<string, Variant> = {
   // The storage core's own, which `bench/core.ts` holds and CI compares.
   ...coreVariants,
@@ -769,6 +853,21 @@ const variants: Record<string, Variant> = {
     unit: "matches",
     label: "Grid.occupants: one of 1,000 moves on 80 by 50",
     run: occupying,
+  },
+  spatialRebuild: {
+    unit: "matches",
+    label: "Spatial.rebuild: 2,000 entities",
+    run: () => crowding("rebuild"),
+  },
+  spatialNear: {
+    unit: "matches",
+    label: "Spatial: rebuilt, then 2,000 asked within 2",
+    run: () => crowding("index"),
+  },
+  spatialEvery: {
+    unit: "matches",
+    label: "every entity tested: 2,000 asked within 2",
+    run: () => crowding("every"),
   },
 };
 
