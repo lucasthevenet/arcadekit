@@ -87,6 +87,11 @@
       "types": "./dist/Event.d.ts",
       "default": "./dist/Event.js"
     },
+    "./Exact": {
+      "source": "./src/Exact.ts",
+      "types": "./dist/Exact.d.ts",
+      "default": "./dist/Exact.js"
+    },
     "./Field": {
       "source": "./src/Field.ts",
       "types": "./dist/Field.d.ts",
@@ -196,6 +201,11 @@
       "source": "./src/Sound.ts",
       "types": "./dist/Sound.d.ts",
       "default": "./dist/Sound.js"
+    },
+    "./Spatial": {
+      "source": "./src/Spatial.ts",
+      "types": "./dist/Spatial.d.ts",
+      "default": "./dist/Spatial.js"
     },
     "./State": {
       "source": "./src/State.ts",

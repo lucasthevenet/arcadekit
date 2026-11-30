@@ -176,7 +176,7 @@ describe("the package's entries", () => {
     expect(subpaths).toContain("./Net");
     expect(subpaths).toContain("./Net/Session");
     expect(subpaths).toContain("./Ecs");
-    expect(subpaths.length).toBe(43);
+    expect(subpaths.length).toBe(45);
     // Every source file is behind some entry.
     const reached = new Set(entries.flatMap(({ file }) => reach(file).files));
     expect(Object.keys(sources).filter((file) => !reached.has(file))).toEqual(
@@ -259,6 +259,7 @@ describe("the package's entries", () => {
       "Component",
       "Driver",
       "Event",
+      "Exact",
       "Field",
       "Grid",
       "Input",
@@ -272,6 +273,7 @@ describe("the package's entries", () => {
       "Setting",
       "Singleton",
       "Sound",
+      "Spatial",
       "State",
       "System",
       "Test",
