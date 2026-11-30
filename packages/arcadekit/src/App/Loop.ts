@@ -214,7 +214,7 @@ export const make = (parts: Parts): Loop => {
   let observer: ((system: string | undefined) => void) | undefined;
   // What the world hashed to when the stage between ticks began.
   let frameHash = 0;
-  const drawing: FrameState = { alpha: 0, delta: 0, count: 0 };
+  const drawing: FrameState = { alpha: 0, delta: 0, count: 0, time: 0 };
 
   /**
    * Gives each system of a list its turn, in order. Each runs as itself:
@@ -425,6 +425,7 @@ export const make = (parts: Parts): Loop => {
     drawing.alpha = alpha;
     drawing.delta = delta;
     drawing.count++;
+    drawing.time += delta;
     try {
       return between("frame");
     } finally {
