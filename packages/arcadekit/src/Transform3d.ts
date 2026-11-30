@@ -28,8 +28,8 @@
 import { Component, Field } from "./Ecs/component.ts";
 import type { Entity } from "./Ecs/component.ts";
 import type { EntityColumn } from "./Ecs/query.ts";
+import * as Exact from "./Exact.ts";
 import { Row, smoothingPlaces } from "./TransformSmooth.ts";
-import { cosine, sine } from "./Util/trig.ts";
 
 /**
  * An entity's position, in the game's units. Added without a value, it is at
@@ -140,8 +140,8 @@ export const axisAngle = (
   const ax = x / largest;
   const ay = y / largest;
   const az = z / largest;
-  const sin = sine(angle / 2) / Math.sqrt(ax * ax + ay * ay + az * az);
-  return { x: ax * sin, y: ay * sin, z: az * sin, w: cosine(angle / 2) };
+  const sin = Exact.sin(angle / 2) / Math.sqrt(ax * ax + ay * ay + az * az);
+  return { x: ax * sin, y: ay * sin, z: az * sin, w: Exact.cos(angle / 2) };
 };
 
 /**

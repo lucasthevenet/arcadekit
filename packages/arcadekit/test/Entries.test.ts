@@ -259,6 +259,7 @@ describe("the package's entries", () => {
       "Component",
       "Driver",
       "Event",
+      "Exact",
       "Field",
       "Grid",
       "Input",

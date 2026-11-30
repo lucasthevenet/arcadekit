@@ -1,13 +1,25 @@
 /**
- * A sine and a cosine that give the same bits in every JavaScript engine,
- * where ECMAScript lets each engine round `Math.sin` and `Math.cos` its own
- * way. They are fdlibm's, as V8's `Math.sin` and `Math.cos` are, made of `+`,
- * `-`, `*` and `/`, which IEEE 754 rounds one way. Below 2^20 π/2 they give
- * V8's bits. Above it, the angle is first taken modulo 2π with `%`, which is
- * exact, and the result is within a rounding of the angle itself.
+ * A sine, a cosine, a length and a whole power that give the same bits in
+ * every JavaScript engine, for a tick to call in place of `Math.sin`,
+ * `Math.cos`, `Math.hypot` and `**`.
  *
- * `kernelSin`, `kernelCos`, the reduction by π/2 and their constants are a
- * port of fdlibm's `k_sin.c`, `k_cos.c` and `e_rem_pio2.c`, which carry this
+ *   (yield* Query.View(Orbiting)).each((position, orbit) => {
+ *     position.x = orbit.radius * Exact.cos(orbit.angle)
+ *     position.y = orbit.radius * Exact.sin(orbit.angle)
+ *   })
+ *
+ * ECMAScript lets each engine round `Math.sin`, `Math.cos`, `Math.hypot` and
+ * `**` its own way, so two engines can give different bits for one call, and
+ * peers in two engines end on different worlds. These are made of `+`, `-`,
+ * `*`, `/`, `%` and `Math.sqrt`, which IEEE 754 rounds one way on every
+ * machine. Each takes numbers and allocates nothing.
+ */
+import { length } from "./Vec2.ts";
+
+/*
+ * The sine and the cosine are fdlibm's, as V8's `Math.sin` and `Math.cos`
+ * are. `kernelSin`, `kernelCos`, the reduction by π/2 and their constants are
+ * a port of fdlibm's `k_sin.c`, `k_cos.c` and `e_rem_pio2.c`, which carry this
  * notice:
  *
  * ====================================================
@@ -141,11 +153,15 @@ const turned = (x: number, quarters: number): number => {
 };
 
 /**
- * The sine of `x`, the same in every engine.
+ * Returns the sine of `x` radians, the same in every engine.
  *
- * @internal
+ * Below 2^20 π/2 it gives the bits of V8's `Math.sin`. Above it, the angle is
+ * first taken modulo 2π with `%`, which is exact, and the result is within a
+ * rounding of the angle itself. It is `NaN` for an infinite angle or `NaN`.
+ *
+ * @category Utilities
  */
-export const sine = (x: number): number => {
+export const sin = (x: number): number => {
   const ix = highWordOfMagnitude(x);
   if (ix <= 0x3fe921fb) {
     return kernelSin(x, 0, false);
@@ -153,15 +169,19 @@ export const sine = (x: number): number => {
   if (ix >= 0x7ff00000) {
     return Number.NaN;
   }
-  return ix > 0x413921fb ? sine(x % TURN) : turned(x, 0);
+  return ix > 0x413921fb ? sin(x % TURN) : turned(x, 0);
 };
 
 /**
- * The cosine of `x`, the same in every engine.
+ * Returns the cosine of `x` radians, the same in every engine.
  *
- * @internal
+ * Below 2^20 π/2 it gives the bits of V8's `Math.cos`. Above it, the angle is
+ * first taken modulo 2π with `%`, which is exact, and the result is within a
+ * rounding of the angle itself. It is `NaN` for an infinite angle or `NaN`.
+ *
+ * @category Utilities
  */
-export const cosine = (x: number): number => {
+export const cos = (x: number): number => {
   const ix = highWordOfMagnitude(x);
   if (ix <= 0x3fe921fb) {
     return kernelCos(x, 0);
@@ -169,5 +189,43 @@ export const cosine = (x: number): number => {
   if (ix >= 0x7ff00000) {
     return Number.NaN;
   }
-  return ix > 0x413921fb ? cosine(x % TURN) : turned(x, 1);
+  return ix > 0x413921fb ? cos(x % TURN) : turned(x, 1);
+};
+
+/**
+ * Returns the length of a vector, `Math.sqrt(x * x + y * y)`, the same in
+ * every engine. It is `Vec2.length`: a vector too long or too short for a
+ * double to hold the square of its length is scaled by a power of two first.
+ *
+ *   Exact.hypot(3, 4)   // 5
+ *
+ * @category Utilities
+ */
+export const hypot: (x: number, y: number) => number = length;
+
+/**
+ * Returns `base` to the power of a whole `exponent`, the same in every engine,
+ * where `base ** exponent` may differ in its last bits.
+ *
+ *   Exact.powInt(0.5, 3)   // 0.125
+ *
+ * It multiplies by squaring, once per bit of the exponent, and takes 1 over
+ * the result for a negative exponent. It is `NaN` for an exponent that is not
+ * a whole number, and 1 for an exponent of 0, as `**` is.
+ *
+ * @category Utilities
+ */
+export const powInt = (base: number, exponent: number): number => {
+  if (!Number.isInteger(exponent)) {
+    return Number.NaN;
+  }
+  let result = 1;
+  let square = base;
+  for (let left = Math.abs(exponent); left > 0; left = Math.floor(left / 2)) {
+    if (left % 2 === 1) {
+      result *= square;
+    }
+    square *= square;
+  }
+  return exponent < 0 ? 1 / result : result;
 };
