@@ -73,6 +73,7 @@ import * as Plugin from "./Plugin.ts";
 import { Frame, Random } from "./Services.ts";
 import type { Events } from "./Services.ts";
 import { Entry, playing, soundsOf } from "./SoundSheet.ts";
+import type { Pace } from "./SoundSheet.ts";
 import * as System from "./System.ts";
 import { make as makeSystem } from "./SystemBuild.ts";
 import { lookup } from "./Util/lookup.ts";
@@ -749,13 +750,20 @@ export class Player extends Context.Service<Player, PlayerShape>()(
 /**
  * What `Sound.plugin`'s player does around a frame, by the player: forget what
  * the last frame asked for, which a failed frame never played, and play what
- * was asked for since the frame began.
+ * was asked for since the frame began. A game that paces no sound pays for no
+ * pace: the frame's `delta` is read only once a paced sound was asked for, and
+ * its `Random` only in a frame that asked for one with jitter.
  */
 const frames = new WeakMap<
   PlayerShape,
   {
+    /** Whether a paced sound was ever asked for. Each frame's `delta` counts from then on. */
+    readonly paced: boolean;
+    /** Whether this frame asked for a paced sound with jitter. */
+    readonly jitters: boolean;
     readonly begin: (delta: number) => void;
-    readonly flush: (random: Rng) => void;
+    /** Given the frame's `Random` when this frame `jitters`. */
+    readonly flush: (random: Rng | undefined) => void;
   }
 >();
 
@@ -822,6 +830,9 @@ const checked = (bus: Bus, volume: number): number => {
   return volume;
 };
 
+const paceOf = (cue: Playable): Pace | undefined =>
+  cue.data instanceof Entry ? cue.data.pace : undefined;
+
 const playerLayer = Layer.effect(
   Player,
   Effect.gen(function* () {
@@ -862,8 +873,11 @@ const playerLayer = Layer.effect(
       Playable,
       { volume: number; rate: number; bus: Bus }
     >();
-    // The seconds of the frames so far, which space a paced sound's starts.
+    // The seconds of the frames since a paced sound was first asked for,
+    // which space a paced sound's starts.
     let now = 0;
+    let paced = false;
+    let jitters = false;
     // Of each paced sound, when it last started, and how many of it sound.
     const voices = new Map<Playable, { last: number; live: number }>();
     const player: PlayerShape = {
@@ -877,6 +891,11 @@ const playerLayer = Layer.effect(
             rate: options?.rate ?? 1,
             bus: options?.bus ?? EffectsBus,
           });
+          const pace = paceOf(cue);
+          if (pace !== undefined) {
+            paced = true;
+            jitters ||= pace.rateJitter > 0 || pace.volumeJitter > 0;
+          }
         } else if (volume > already.volume) {
           already.volume = volume;
           already.rate = options?.rate ?? 1;
@@ -947,12 +966,19 @@ const playerLayer = Layer.effect(
       },
     };
     frames.set(player, {
+      get paced() {
+        return paced;
+      },
+      get jitters() {
+        return jitters;
+      },
       begin(delta) {
         now += delta;
         for (const told of channels.values()) {
           told.said = false;
         }
         asked.clear();
+        jitters = false;
       },
       flush(random) {
         for (const [channel, told] of channels) {
@@ -977,7 +1003,7 @@ const playerLayer = Layer.effect(
         for (const [cue, how] of asked) {
           let volume = how.volume * busVolume(how.bus);
           let { rate } = how;
-          const pace = cue.data instanceof Entry ? cue.data.pace : undefined;
+          const pace = paceOf(cue);
           if (pace === undefined) {
             speaker.play(cue, { volume, rate }, uncounted);
             continue;
@@ -990,14 +1016,17 @@ const playerLayer = Layer.effect(
           ) {
             continue;
           }
-          if (pace.rateJitter > 0) {
-            rate *= random.range(1 - pace.rateJitter, 1 + pace.rateJitter);
-          }
-          if (pace.volumeJitter > 0) {
-            volume *= random.range(
-              1 - pace.volumeJitter,
-              1 + pace.volumeJitter
-            );
+          // Given when any sound asked for has jitter, so whenever this one has.
+          if (random !== undefined) {
+            if (pace.rateJitter > 0) {
+              rate *= random.range(1 - pace.rateJitter, 1 + pace.rateJitter);
+            }
+            if (pace.volumeJitter > 0) {
+              volume *= random.range(
+                1 - pace.volumeJitter,
+                1 + pace.volumeJitter
+              );
+            }
           }
           voice.last = now;
           voice.live += 1;
@@ -1018,12 +1047,18 @@ const playerLayer = Layer.effect(
 
 /** Forgets what the last frame asked to hear, before any system asks. */
 const Begin = System.frame("arcadekit/Sound.Begin", function* () {
-  frames.get(yield* Player)?.begin((yield* Frame).delta);
+  const around = frames.get(yield* Player);
+  if (around !== undefined) {
+    around.begin(around.paced ? (yield* Frame).delta : 0);
+  }
 }).pipe(System.inStage("preFrame"));
 
 /** Plays what the frame's systems asked to hear, once they have all run. */
 const Flush = System.frame("arcadekit/Sound.Flush", function* () {
-  frames.get(yield* Player)?.flush(yield* Random);
+  const around = frames.get(yield* Player);
+  if (around !== undefined) {
+    around.flush(around.jitters ? yield* Random : undefined);
+  }
 }).pipe(System.inStage("postFrame"));
 
 /**
