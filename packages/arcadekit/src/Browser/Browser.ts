@@ -217,14 +217,31 @@ export const saves = (name: string): Save.StoreShape => storage.saves(name);
 /**
  * Where a page keeps a game's settings: its local storage, under the game's
  * name. Give it to `Setting.layer`. A setting is read from the storage the
- * first time it is asked for, and from memory after.
+ * first time it is asked for, and from memory after. `Setting.update` reads
+ * the storage each time.
  *
  *   Effect.provide(Setting.layer(Browser.settings("mygame")))
  *
+ * A setting of key `game/Volume` is kept under `mygame/setting/game/Volume`.
+ * A `prefix` keeps it under another: with `{ prefix: "mygame/" }`, a setting
+ * of key `save` is the text a game kept before under `mygame/save`.
+ *
+ * **Gotchas**
+ *
+ * - From memory, a read doesn't see what another tab of the site kept since
+ *   the first. With `cache: false`, every read is from the storage.
+ *
  * @category Services
  */
-export const settings = (name: string): Setting.StoreShape =>
-  storage.settings(name);
+export const settings = (
+  name: string,
+  options?: {
+    /** What each setting's key is prefixed with in the storage. Defaults to `<name>/setting/`. */
+    readonly prefix?: string;
+    /** Whether a setting is read from memory after the first read. Defaults to `true`. */
+    readonly cache?: boolean;
+  }
+): Setting.StoreShape => storage.settings(name, options);
 
 /**
  * Makes an image asset, an `ImageBitmap` decoded and ready to draw, which is
