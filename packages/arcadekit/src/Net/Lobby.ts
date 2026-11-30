@@ -22,8 +22,10 @@
  *
  * A peer may set the settings at any time before the game begins. The
  * settings set last win, the same on every peer, and a change of them takes
- * back every peer's word that it is ready. The game begins once the lobby
- * holds `players` peers and each is ready for the same settings.
+ * back every peer's word that it is ready. The game begins once each peer in
+ * the lobby is ready for the same settings, when `players` lets that many
+ * play, or once a peer begins it with `lobby.begin()`, with whoever is in the
+ * lobby.
  *
  * The lobby reads what arrives every 20 milliseconds from the moment it is
  * joined until the game begins, and `lobby.subscribe` tells a listener each
@@ -77,6 +79,16 @@ type Word = typeof Word.Type;
 const readWord = Schema.decodeUnknownExit(Word);
 
 /**
+ * How many peers may play: the fewest and the most, whole numbers from 1.
+ *
+ * @category Models
+ */
+export interface Players {
+  readonly min: number;
+  readonly max: number;
+}
+
+/**
  * Options for a lobby: this peer's name, how many play, and the schema of the
  * game's settings.
  *
@@ -85,8 +97,12 @@ const readWord = Schema.decodeUnknownExit(Word);
 export interface Options<S extends Schema.Codec<unknown, unknown>> {
   /** This peer's name, as its transport says it to the others. */
   readonly me: string;
-  /** How many peers play, a whole number from 1. The game begins with that many. */
-  readonly players: number;
+  /**
+   * How many peers play: a whole number from 1, or the fewest and the most,
+   * `{ min: 2, max: 4 }`. The game begins with whoever is in the lobby, when
+   * that many may play.
+   */
+  readonly players: number | Players;
   /**
    * The schema of the game's settings, which travel in their JSON form. With
    * one, the game begins only once a peer has set them. Without one, the
@@ -130,6 +146,18 @@ export class Full extends Data.TaggedError("LobbyFull")<{
 }
 
 /**
+ * The lobby can't begin as it is. `reason` names why: `"too few"` or
+ * `"too many"` peers are in it for its `players`, or `"no settings"`, for a
+ * game whose settings nobody has set. Each can pass as the lobby changes.
+ *
+ * @category Errors
+ */
+export class Refused extends Data.TaggedError("LobbyRefused")<{
+  readonly reason: "too few" | "too many" | "no settings";
+  readonly message: string;
+}> {}
+
+/**
  * A lobby this peer is in, from `Lobby.join`. What it says of the room is
  * what it read last, at most 20 milliseconds ago, until the game begins.
  *
@@ -139,8 +167,8 @@ export class Full extends Data.TaggedError("LobbyFull")<{
 export interface Lobby<A> {
   /** This peer's name. */
   readonly me: string;
-  /** How many peers play. */
-  readonly players: number;
+  /** How many peers may play. A number given for it is both the min and the max. */
+  readonly players: Players;
   /** The peers in the lobby, this one too, in order of name. */
   readonly members: readonly string[];
   /** The settings set last, or `undefined` while nobody has set them. */
@@ -157,6 +185,13 @@ export interface Lobby<A> {
    * with the peers in the lobby. It dies once the game has begun.
    */
   readonly ready: () => Effect.Effect<void, Transport.Closed>;
+  /**
+   * Begins the game now, with the peers in the lobby and the settings set
+   * last, whether they are ready or not, and tells the others, who begin with
+   * the same. It fails with `Lobby.Refused` when the lobby can't begin as it
+   * is. Once the game has begun, it does nothing.
+   */
+  readonly begin: () => Effect.Effect<void, Transport.Closed | Refused>;
   /**
    * Waits until the game begins, and succeeds with what the players agreed.
    * Run again, it succeeds with the same. It fails with `Lobby.Full` when the
@@ -209,6 +244,10 @@ const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  *   again whenever a peer speaks in the lobby or joins the room, for as long
  *   as its connection is open, so a peer that lost the first saying begins
  *   on the next one: once the player hears it, and it hears the player.
+ * - Two peers that call `lobby.begin()` in the moment a peer joins or leaves
+ *   can begin with other players, and their sessions stop with
+ *   `Drift.Unlike`. A game lets one peer begin, such as the one that opened
+ *   the room.
  * - A second `Transport.connect` on the program's transport opens a second
  *   socket under this peer's name, which a relay refuses: connect with
  *   `lobby.connect`.
@@ -225,11 +264,20 @@ export const join = <
   Transport.Transport | Scope.Scope
 > =>
   Effect.gen(function* () {
-    const { me, players } = options;
-    if (!Number.isSafeInteger(players) || players < 1) {
+    const { me } = options;
+    const players: Players =
+      typeof options.players === "number"
+        ? { min: options.players, max: options.players }
+        : { min: options.players.min, max: options.players.max };
+    if (
+      !Number.isSafeInteger(players.min) ||
+      !Number.isSafeInteger(players.max) ||
+      players.min < 1 ||
+      players.max < players.min
+    ) {
       return yield* Effect.die(
         new Error(
-          `A lobby's players are a whole number from 1, and this one is ${players}.`
+          `A lobby's players are a whole number from 1, or a min and a max of them with the min no more than the max, and this one is ${typeof options.players === "number" ? options.players : `{ min: ${players.min}, max: ${players.max} }`}.`
         )
       );
     }
@@ -380,14 +428,38 @@ export const join = <
         return sayBegun;
       });
 
+    /** Why the game can't begin with these players, if it can't. */
+    const unready = (all: readonly string[]): Refused | undefined => {
+      const who = `${all.join(", ")} ${all.length === 1 ? "is" : "are"} in the lobby`;
+      if (all.length < players.min) {
+        return new Refused({
+          reason: "too few",
+          message: `${who}, and the game begins with ${players.min} players at least. Begin once more have joined.`,
+        });
+      }
+      if (all.length > players.max) {
+        return new Refused({
+          reason: "too many",
+          message: `${who}, and the game begins with ${players.max} players at most. Begin once some have left.`,
+        });
+      }
+      if (needsSettings && current.version === 0) {
+        return new Refused({
+          reason: "no settings",
+          message:
+            "Nobody has set the game's settings. Set them with lobby.set, then begin.",
+        });
+      }
+      return undefined;
+    };
+
     /** What every peer in the lobby is ready for, once it is the same. */
     const agreed = (): Ready | undefined => {
       const all = members();
       if (
-        all.length !== players ||
-        (needsSettings && current.version === 0) ||
         mine === undefined ||
-        !same(mine, current)
+        !same(mine, current) ||
+        unready(all) !== undefined
       ) {
         return undefined;
       }
@@ -534,6 +606,18 @@ export const join = <
             );
           })
         ),
+      begin: () =>
+        Effect.suspend((): Effect.Effect<void, Transport.Closed | Refused> => {
+          // The game has begun, or began without this peer.
+          if (Deferred.isDoneUnsafe(decided)) {
+            return Effect.void;
+          }
+          const all = members();
+          const refused = unready(all);
+          return refused === undefined
+            ? beginWith({ key: current, players: all })
+            : Effect.fail(refused);
+        }),
       start: Deferred.await(decided),
       subscribe: (listener) => {
         // As the lobby has it now, before the listener is kept: one that
