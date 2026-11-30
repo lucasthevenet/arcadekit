@@ -40,6 +40,23 @@ export type Buttons = Readonly<Record<string, Marks>>;
 /** @internal Every axis not at 0, by its code or its control's key. */
 export type Axes = Readonly<Record<string, number>>;
 
+/**
+ * What the world holds of one player's devices and controls. A type, not an
+ * interface, so that a JSON field can hold it.
+ *
+ * @internal
+ */
+export type Holding = {
+  readonly buttons: Buttons;
+  readonly axes: Axes;
+};
+
+/** @internal What a player who never reported holds: nothing. */
+export const NOTHING_HELD: Holding = Object.freeze({
+  buttons: Object.freeze({}),
+  axes: Object.freeze({}),
+});
+
 /** @internal The tick of a button that never went down, or never up. */
 export const NEVER = -1;
 
@@ -123,8 +140,8 @@ export class Undrawn {
 }
 
 /**
- * Each control's state as one stage reads it, and the devices beside them:
- * what `Input.plugin` gives a stage.
+ * Each control's state as one stage reads it of one player, and that
+ * player's devices beside them: what `Input.plugin` gives a stage.
  *
  * @internal
  */
@@ -150,6 +167,11 @@ export class Board extends Context.Service<
     readonly controls: readonly AnyControl[];
     readonly sampling: Sampling;
     /**
+     * What the world holds of this machine's player, which the input stage
+     * compares the devices with.
+     */
+    readonly held: Holding;
+    /**
      * What the input stage has reported since the tick `tick`: queued and
      * not applied yet, so the world is behind by these.
      */
@@ -164,6 +186,17 @@ export class Board extends Context.Service<
     readonly input: (devices: Sample) => Context.Context<unknown>;
   }
 >()("arcadekit/Input.Board") {}
+
+/**
+ * Who plays at this machine, by the name its actions are handled with as
+ * their `from`: a session's `me`, and undefined in an app that no session
+ * steps. The app gives it to the plugins' layers as they are built.
+ *
+ * @internal
+ */
+export const Local: Context.Reference<string | undefined> = Context.Reference<
+  string | undefined
+>("arcadekit/Input.Local", { defaultValue: () => undefined });
 
 /**
  * The bindings the game set while it runs, by control name, for each app:
@@ -364,6 +397,18 @@ export const nextAxes = (
   }
   return changed ? sorted(after) : undefined;
 };
+
+/**
+ * Returns what each named player holds once `name` holds `holding`, in order
+ * of name: two games whose players hold the same hold the same data.
+ *
+ * @internal
+ */
+export const withHolding = (
+  players: Readonly<Record<string, Holding>>,
+  name: string,
+  holding: Holding
+): Record<string, Holding> => sorted({ ...players, [name]: holding });
 
 /**
  * Returns what must be reported for the world to match what the devices and
@@ -701,7 +746,7 @@ export type Went = 1 | 2;
  * @internal
  */
 export const drawnIn = (
-  held: { readonly buttons: Buttons },
+  held: Pick<Holding, "buttons">,
   time: { readonly tick: number },
   undrawn: Readonly<Undrawn>
 ): ((key: string, which: Went) => boolean) => {
@@ -733,7 +778,7 @@ export const drawnIn = (
  * @internal
  */
 export const facesInWorld = (
-  held: { readonly buttons: Buttons; readonly axes: Axes },
+  held: Holding,
   went: (key: string, which: Went) => boolean
 ): Faces => {
   // A device's code or a control's name: the world keeps both alike.
