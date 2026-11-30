@@ -59,6 +59,7 @@ import { Context, Effect, Equal, Exit, Layer } from "effect";
 import * as Action from "./Action.ts";
 import { jsonFormOf } from "./ActionIntake.ts";
 import type * as Event from "./Event.ts";
+import type { EventBus } from "./EventBus.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Services from "./Services.ts";
 import type * as Singleton from "./Singleton.ts";
@@ -244,6 +245,12 @@ interface Slot {
   readonly listeners: Set<Listener>;
 }
 
+/** An event the UI listens to: its listeners, and where they are in it. */
+interface Hearing {
+  readonly reader: Event.Reader<unknown>;
+  readonly listeners: Set<Listener>;
+}
+
 /**
  * Hands each value to every listener that is still listening, even if one of
  * them throws, and returns what the first to throw threw: the frame then
@@ -275,10 +282,10 @@ interface Opened extends PortValue {
   readonly ui: Bridge<Action.Any>;
 }
 
-const open = (): Opened => {
+const open = (events: EventBus): Opened => {
   const slots = new Map<string, Slot>();
-  /** The listeners of each event the UI listens to, and of no other. */
-  const listening = new Map<Event.Event<unknown>, Set<Listener>>();
+  /** Each event the UI listens to, and no other. */
+  const listening = new Map<Event.Event<unknown>, Hearing>();
   let sent: Sent[] = [];
   const slotOf = (view: View<unknown>): Slot => {
     let slot = slots.get(view.name);
@@ -304,16 +311,20 @@ const open = (): Opened => {
     ): () => void {
       if ("event" in view) {
         const { event } = view;
-        let listeners = listening.get(event);
-        if (listeners === undefined) {
-          listeners = new Set();
-          listening.set(event, listeners);
-        }
-        listeners.add(listener);
+        const hearing = listening.get(event) ?? {
+          // From the frame before: what the ticks since then emitted is heard.
+          reader: events.sinceFrame(event),
+          listeners: new Set<Listener>(),
+        };
+        listening.set(event, hearing);
+        hearing.listeners.add(listener);
         return () => {
-          listeners.delete(listener);
+          hearing.listeners.delete(listener);
           // An event nobody listens to any more is read no more.
-          if (listeners.size === 0 && listening.get(event) === listeners) {
+          if (
+            hearing.listeners.size === 0 &&
+            listening.get(event) === hearing
+          ) {
             listening.delete(event);
           }
         };
@@ -359,14 +370,14 @@ const open = (): Opened => {
       }
       return true;
     },
-    tell(events) {
+    tell() {
       // Nobody listens: nothing is read, and nothing is made.
       if (listening.size === 0) {
         return;
       }
       let failure: { readonly error: unknown } | undefined;
-      for (const [event, listeners] of listening) {
-        const told = events.handle(event).read();
+      for (const { listeners, reader } of listening.values()) {
+        const told = reader.read();
         if (told.length > 0) {
           // Handed even after a failure, which `failure ??= hand(…)` skips.
           const thrown = hand(listeners, told);
@@ -418,7 +429,8 @@ export interface PortShape {
 
 interface PortValue extends PortShape {
   readonly take: () => readonly Sent[];
-  readonly tell: (events: Event.ReadingEvents) => void;
+  /** Hands the UI the events it listens to: undefined with no UI there. */
+  readonly tell: (() => void) | undefined;
 }
 
 /**
@@ -437,7 +449,7 @@ const alone: PortValue = {
   watched: () => false,
   publish: () => false,
   take: () => NOTHING,
-  tell: () => {},
+  tell: undefined,
 };
 
 const portLayer = Layer.unwrap(
@@ -445,7 +457,8 @@ const portLayer = Layer.unwrap(
     const mount = yield* Ui;
     let port = alone;
     if (mount !== undefined) {
-      const { ui, ...opened } = open();
+      // A plugin's layer is built on the tick's own services: the app's bus.
+      const { ui, ...opened } = open((yield* Services.Events) as EventBus);
       const unmount = mount(ui);
       if (typeof unmount === "function") {
         yield* Effect.addFinalizer(() => Effect.sync(unmount));
@@ -473,15 +486,6 @@ const Send = System.input("arcadekit/View.Send", function* () {
 });
 
 /**
- * Hands the UI the events it listens to, once the frame's views are
- * published. Read in the frame stage, each is heard once, across a rollback
- * too.
- */
-const Tell = System.frame("arcadekit/View.Tell", function* () {
-  (yield* Outlet).tell(yield* Services.Events);
-}).pipe(System.inStage("postFrame"));
-
-/**
  * Connects an app to its UI: with `View.mount`, it makes the bridge and hands
  * it to the UI when the app is made. A plugin whose systems are made with
  * `View.publish`, whose UI sends actions, or whose UI hears events lists it
@@ -491,14 +495,15 @@ const Tell = System.frame("arcadekit/View.Tell", function* () {
  *   order they were sent, with `Actions.enqueue`: logged, and applied at the
  *   start of the tick.
  * - The events the UI listens to, as `View.events` declares them, are handed
- *   to it at the end of the frame stage, after the views are published.
+ *   to it once the frame stage has run, after the views are published. While
+ *   it listens to none, the frame reads none.
  * - Without `View.mount`, the plugin does nothing.
  *
  * @category Plugins
  */
 export const plugin = Plugin.make("arcadekit/View", {
   layer: portLayer,
-  systems: [Send, Tell],
+  systems: [Send],
 });
 
 /** Refuses a game without `View.plugin`, whose app would hand out no bridge. */

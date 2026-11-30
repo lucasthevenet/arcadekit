@@ -1354,6 +1354,46 @@ describe("an event the UI hears", () => {
       })
   );
 
+  it.effect(
+    "is heard from the frame before by a listener a view's listener starts as the frame is drawn",
+    () =>
+      Effect.gen(function* () {
+        const Clock = View.define("vw/Clock", 0);
+        const Shown = App.define({
+          plugins: [View.plugin],
+          systems: [
+            View.publish(Clock, function* () {
+              return (yield* Time).tick;
+            }),
+          ],
+          handlers: Granting.handlers,
+        });
+        const kept = keeper<typeof Grant>();
+        const app = yield* App.make(Shown).pipe(
+          Effect.provide(View.mount(Shown, kept.mount))
+        );
+        const ui = kept.ui();
+        const heard: string[] = [];
+        // A UI that shows a panel of relics once the clock moves, as one
+        // that mounts a part of itself when a view changes.
+        ui.subscribe(Clock, (tick) => {
+          if (tick === 1) {
+            ui.subscribe(Relics, ({ relic }) => {
+              heard.push(relic);
+            });
+          }
+        });
+        yield* app.enqueue(Grant, { relic: "axe" });
+        yield* app.tick(1);
+        yield* app.frame();
+        expect(heard).toEqual(["axe"]);
+        yield* app.enqueue(Grant, { relic: "bow" });
+        yield* app.tick(1);
+        yield* app.frame();
+        expect(heard).toEqual(["axe", "bow"]);
+      })
+  );
+
   it("is typed by its event, and is no view to read", () => {
     const Ended = View.events(Event.define("vw/Ended"));
     const check = (ui: View.Bridge) => {

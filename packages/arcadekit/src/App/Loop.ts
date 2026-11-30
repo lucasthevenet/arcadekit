@@ -141,6 +141,11 @@ export interface Parts {
   readonly locals: Stage.LocalStore;
   /** The ticks no frame has drawn yet, which a rewind moves back. */
   readonly undrawn: Undrawn;
+  /**
+   * Hands a UI the events it listens to, once each frame is drawn: what
+   * `View.plugin` gives with a UI there, and undefined otherwise.
+   */
+  readonly told: (() => void) | undefined;
   /** Whether the stages between ticks are checked to leave the world as it was. */
   readonly verifyFrames: boolean;
 }
@@ -205,6 +210,7 @@ export const make = (parts: Parts): Loop => {
     schedule,
     spans,
     time,
+    told,
     verifyFrames,
     world,
   } = parts;
@@ -411,6 +417,23 @@ export const make = (parts: Parts): Loop => {
     return drew === undefined || Exit.isFailure(exit) ? exit : Exit.die(drew);
   };
 
+  /**
+   * Hands the UI the events it listens to, once the frame stage has run. It
+   * is part of the frame: a listener that throws fails the frame, and the app
+   * refuses a tick or a frame asked for there.
+   */
+  const tell = (hand: () => void): Exit.Exit<void, unknown> => {
+    runner.between = "frame";
+    try {
+      hand();
+      return Exit.void;
+    } catch (error) {
+      return Exit.die(error);
+    } finally {
+      runner.between = undefined;
+    }
+  };
+
   const runFrameStage = (
     alpha: number,
     delta = 0
@@ -420,16 +443,24 @@ export const make = (parts: Parts): Loop => {
         `App.frame was called from inside a ${busy}. The frame stage runs between ticks.`
     );
     if (schedule.frame.length === 0) {
-      return Exit.void;
+      if (told === undefined) {
+        return Exit.void;
+      }
+      // No system draws, and still the frame ends here: a listener the UI
+      // adds from now on hears what the ticks emit from here.
+      events.ended("frame", time.tick);
+      return tell(told);
     }
     drawing.alpha = alpha;
     drawing.delta = delta;
     drawing.count++;
+    let exit: Exit.Exit<void, unknown>;
     try {
-      return between("frame");
+      exit = between("frame");
     } finally {
       undrawn.framed(time.tick);
     }
+    return told === undefined || Exit.isFailure(exit) ? exit : tell(told);
   };
 
   const runInputStage = (): Exit.Exit<void, unknown> => {

@@ -1,7 +1,6 @@
 import { Context } from "effect";
 
 import type * as Action from "./Action.ts";
-import type { ReadingEvents } from "./Event.ts";
 import type { Bridge, Sent } from "./View.ts";
 
 /**
@@ -15,14 +14,15 @@ export class Intake extends Context.Service<
 >()("arcadekit/View.Intake") {}
 
 /**
- * The events a UI listens to, for the frame stage. `tell` hands the UI what
- * the ticks emitted of them since the stage last ran, and reads nothing when
- * the UI listens to none.
+ * The events a UI listens to, for the app to hand it once each frame is
+ * drawn. `tell` hands the UI what the ticks emitted of them since the frame
+ * before, and reads nothing when the UI listens to none. It is undefined
+ * where no UI is there, and the app then keeps no event for it.
  * @internal
  */
 export class Outlet extends Context.Service<
   Outlet,
-  { readonly tell: (events: ReadingEvents) => void }
+  { readonly tell: (() => void) | undefined }
 >()("arcadekit/View.Outlet") {}
 
 /** @internal What the UI of an app is handed its bridge by, if it has a UI. */
