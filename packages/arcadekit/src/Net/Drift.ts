@@ -59,7 +59,13 @@ export class Drifted extends Data.TaggedError("DriftDrifted")<{
   }
 }
 
-const parts: readonly (keyof Made)[] = ["game", "hz", "peers", "start"];
+const parts: readonly (keyof Made)[] = [
+  "alike",
+  "game",
+  "hz",
+  "peers",
+  "start",
+];
 
 /** Returns the parts in which two peers were made differently. */
 const differences = (one: Made, other: Made): (keyof Made)[] =>
@@ -70,6 +76,9 @@ const differences = (one: Made, other: Made): (keyof Made)[] =>
       : one[part] !== other[part]
   );
 
+const alikeOf = ({ alike }: Made): string =>
+  alike === undefined ? "no alike" : `alike "${alike}"`;
+
 const list = (names: readonly string[]): string =>
   names.length === 1
     ? names[0]!
@@ -77,9 +86,9 @@ const list = (names: readonly string[]): string =>
 
 /**
  * The peers were not made alike. Another peer's first message says it was
- * made with another game, another `hz`, other names or another start than
- * this one. It is found before either peer runs a tick it is sure of, and
- * every later tick of the session fails with it.
+ * made with another game, another `alike`, another `hz`, other names or
+ * another start than this one. It is found before either peer runs a tick it
+ * is sure of, and every later tick of the session fails with it.
  *
  * @category Errors
  */
@@ -99,6 +108,9 @@ export class Unlike extends Data.TaggedError("DriftUnlike")<{
     const { mine, other, peer, theirs } = this;
     const said = this.differ.map((part) => {
       switch (part) {
+        case "alike": {
+          return `"${peer}" was made with ${alikeOf(mine)} and "${other}" with ${alikeOf(theirs)}, so they hold other data. Give every peer the same alike, from the same build of the game`;
+        }
         case "game": {
           return "they play another game: a system of the tick, a hook of a state or a handler that one has and the other hasn't, systems that run in another order, or another version. Give every peer the same App.define";
         }

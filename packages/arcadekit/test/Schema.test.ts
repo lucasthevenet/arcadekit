@@ -790,13 +790,19 @@ describe("saving and replaying", () => {
           tick: 12,
           actions: [{ name: "g/Move", payload: { dx: 1 } }],
           hashChecks: [{ tick: 11, hash: 4_294_967_295 }],
-          made: { game: 99, hz: 60, peers: ["ada", "bob"], start: 0 },
+          made: {
+            alike: "v1",
+            game: 99,
+            hz: 60,
+            peers: ["ada", "bob"],
+            start: 0,
+          },
           heard: 10,
           at: 12,
           lead: -3,
         };
         const messageBytes =
-          "442162160a1f286741441f071818036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f76650f09020361646103626f62c60101780014";
+          "4821b27549f5f9f8ae901f071818036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f7665130109020361646103626f62c60102763101780014";
         expect(hex(yield* Message.encode(message))).toBe(messageBytes);
         expect(Message.decode(bytesOf(messageBytes))).toEqual(
           Exit.succeed(message)

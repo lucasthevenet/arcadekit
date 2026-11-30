@@ -1431,6 +1431,55 @@ describe("peers that were not made alike", () => {
   );
 
   it.effect(
+    "stop before either runs a tick when they were given another alike, and play when given the same",
+    () =>
+      Effect.gen(function* () {
+        const seat = (me: string, other: string, data: string | undefined) =>
+          Session.make(CoinGame, {
+            ...alike,
+            me,
+            others: [other],
+            ...(data === undefined ? {} : { alike: data }),
+          });
+        for (const [mine, theirs, said] of [
+          [
+            "levels-1",
+            "levels-2",
+            'alike "levels-1" and "grace" with alike "levels-2"',
+          ],
+          ["levels-1", undefined, 'alike "levels-1" and "grace" with no alike'],
+        ] as const) {
+          const { stopped, ticks, confirmed } = yield* madeApart([
+            ["ada", seat("ada", "grace", mine)],
+            ["grace", seat("grace", "ada", theirs)],
+          ]);
+          expect(stopped.size).toBe(2);
+          const found = unlike(stopped.get("ada"));
+          expect([found.differ, found.mine.alike, found.theirs.alike]).toEqual([
+            ["alike"],
+            mine,
+            theirs,
+          ]);
+          expect(found.message).toBe(
+            `The peers "ada" and "grace" were not made alike: "ada" was made with ${said}, so they hold other data. Give every peer the same alike, from the same build of the game.`
+          );
+          expect(unlike(stopped.get("grace")).differ).toEqual(["alike"]);
+          // No tick ran, nor any tick either is sure of.
+          expect([ticks, confirmed]).toEqual([
+            [0, 0],
+            [0, 0],
+          ]);
+        }
+        const { stopped, ticks } = yield* madeApart([
+          ["ada", seat("ada", "grace", "levels-1")],
+          ["grace", seat("grace", "ada", "levels-1")],
+        ]);
+        expect(stopped.size).toBe(0);
+        expect(ticks[0]).toBeGreaterThan(20);
+      })
+  );
+
+  it.effect(
     "stop, every one of them, when one was given names that leave a peer out",
     () =>
       Effect.gen(function* () {
@@ -1635,6 +1684,7 @@ describe("a message between peers", () => {
           { tick: 12, hash: 4_294_967_295 },
         ],
         made: {
+          alike: "levels-1",
           game: 4_294_967_295,
           hz: 60,
           peers: ["ada", "grace"],
@@ -1697,6 +1747,7 @@ describe("a message between peers", () => {
           ),
           made: Schema.optionalKey(
             Schema.Struct({
+              alike: Schema.optionalKey(Schema.String),
               game: Schema.Int,
               hz: Schema.Finite,
               peers: Schema.Array(Schema.String),
