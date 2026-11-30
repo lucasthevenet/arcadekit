@@ -43,7 +43,8 @@
  * - `Three.objects` keeps one `Object3D` per entity, for the few entities that
  *   are more than a copy of one mesh. The object exists from the frame the
  *   entity first matches to the frame it stops matching, and receives the
- *   entity's transform each frame.
+ *   entity's transform each frame. Its `update` sets the rest of it each
+ *   frame from the entity's components.
  *
  * Either system takes a look that exists from the start. `Three.instancesFrom`
  * and `Three.objectsFrom` build one `from` a bundle's assets instead, while the
@@ -99,6 +100,7 @@ export type {
   ObjectsFromOptions,
   ObjectsOptions,
   ObjectsShared,
+  ValuesOf,
 } from "./Objects.ts";
 export { camera2d, toPlane } from "./Camera.ts";
 export type { Bounds, Camera2dOptions } from "./Camera.ts";

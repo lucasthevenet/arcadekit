@@ -30,6 +30,7 @@ import {
   Color,
   Commands,
   Component,
+  Field,
   Plugin,
   Query,
   Transform2d,
@@ -52,6 +53,8 @@ const Thing = Component.tag("bench/Thing", {
 const FlatThing = Component.tag("bench/FlatThing", {
   requires: [Transform2d.Position],
 });
+/** What an object's `update` reads, beside the entity's transform. */
+const Lean = Component.define("bench/Lean", { angle: Field.f32 });
 const geometry = new BoxGeometry(1, 1, 1);
 const material = new MeshBasicMaterial();
 
@@ -301,6 +304,32 @@ export const variants: Record<string, Variant> = {
           make: () => new Object3D(),
         })
     ),
+  },
+  objectsUpdate: {
+    label: "objects: an Object3D each, all three copied, and update",
+    run: () => {
+      let updates = 0;
+      const measured = drawn(
+        () => [Thing, place(), turn(), size(), Lean.of({ angle: 1 })],
+        () =>
+          Three.objects("r", {
+            of: Thing,
+            transform: Transform3d,
+            make: () => new Object3D(),
+            reads: [Lean],
+            update: (object, _entity, lean) => {
+              object.rotation.z = lean.angle;
+              updates++;
+            },
+          })
+      )();
+      // A build without `update` draws the objects all the same, and this
+      // would measure them alone.
+      if (updates === 0) {
+        throw new Error("Three.objects called no update");
+      }
+      return measured;
+    },
   },
   objectsFlat: {
     label: "objects, flat: an Object3D each, all three copied",

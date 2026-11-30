@@ -1,6 +1,6 @@
 import * as Assets from "arcadekit/Assets";
 import { entityIndex } from "arcadekit/Ecs";
-import type { Entity, EntityColumn } from "arcadekit/Ecs";
+import type { ComponentDef, Entity, EntityColumn } from "arcadekit/Ecs";
 import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
 import type { Object3D, Scene as ThreeScene } from "three";
@@ -21,16 +21,65 @@ import type { Angle, Columns, Xy, Xyz, Xyzw } from "./Util/Columns.ts";
 interface Bundled<
   B extends Entries,
   O extends Object3D,
-> extends ObjectsShared<O> {
+  R extends readonly ComponentDef[],
+> extends ObjectsShared<O, R> {
   readonly from: Assets.Bundle<B>;
   readonly make: (entity: Entity, assets: Assets.Loaded<B>) => O;
 }
 
 /** Either set of options, as the class that keeps the objects sees them. */
-interface ObjectsOf<O extends Object3D> extends ObjectsShared<O>, Placing {
+interface ObjectsOf<O extends Object3D>
+  extends Omit<ObjectsShared<O>, "reads" | "update">, Placing {
   // Handed the assets of its bundle, or none for a kind without one.
   readonly make: (entity: Entity, assets: never) => O;
+  readonly reads?: readonly ComponentDef[];
+  // Handed what `each` hands of the components the kind reads, whatever
+  // they are.
+  update?(
+    this: void,
+    object: O,
+    entity: Entity,
+    ...values: readonly unknown[]
+  ): void;
 }
+
+/**
+ * The loop `each` calls for a kind with an `update`. `each` hands what the
+ * kind reads first and the entity last, and `update` takes the object and the
+ * entity first. Up to three components are passed on one by one, as `each`
+ * passes them: a rest parameter called so allocated an array per entity.
+ */
+const handing = <O extends Object3D>(
+  update: NonNullable<ObjectsOf<O>["update"]>,
+  objectOf: (entity: Entity) => O,
+  reads: number
+): ((...handed: never[]) => void) => {
+  switch (reads) {
+    case 0:
+      return (entity: Entity) => update(objectOf(entity), entity);
+    case 1:
+      return (a: unknown, entity: Entity) =>
+        update(objectOf(entity), entity, a);
+    case 2:
+      return (a: unknown, b: unknown, entity: Entity) =>
+        update(objectOf(entity), entity, a, b);
+    case 3:
+      return (a: unknown, b: unknown, c: unknown, entity: Entity) =>
+        update(objectOf(entity), entity, a, b, c);
+    default: {
+      const values: unknown[] = [];
+      return (...handed: unknown[]) => {
+        // What `each` hands last is the entity, at an index no type names.
+        // oxlint-disable-next-line arcadekit/id-casts
+        const entity = handed[reads] as Entity;
+        for (let k = 0; k < reads; k++) {
+          values[k] = handed[k];
+        }
+        update(objectOf(entity), entity, ...values);
+      };
+    }
+  }
+};
 
 /** One object per entity, by entity index, and the loops that position them. */
 class Objects<O extends Object3D> implements Kept {
@@ -56,6 +105,8 @@ class Objects<O extends Object3D> implements Kept {
   private readonly placedLoop: Columns;
   private readonly turnedLoop: Columns;
   private readonly sizedLoop: Columns;
+  /** The loop that hands each object to `update`, for a kind that has one. */
+  readonly updated: ((...handed: never[]) => void) | undefined;
 
   constructor(
     scene: ThreeScene,
@@ -71,6 +122,14 @@ class Objects<O extends Object3D> implements Kept {
     this.placedLoop = this.flat ? this.placedFlat : this.placed;
     this.turnedLoop = this.flat ? this.turnedFlat : this.turned;
     this.sizedLoop = this.flat ? this.sizedFlat : this.sized;
+    this.updated =
+      options.update === undefined
+        ? undefined
+        : handing(
+            options.update,
+            (entity) => this.objects[entityIndex(entity)]!,
+            options.reads?.length ?? 0
+          );
   }
 
   /**
@@ -326,20 +385,26 @@ class Objects<O extends Object3D> implements Kept {
   }
 }
 /** Reads a kind's query each frame and places its objects. */
-const placer = <O extends Object3D>(options: ObjectsShared<O> & Placing) => {
+const placer = <O extends Object3D>(options: ObjectsOf<O>) => {
   const smooth = options.smooth === true;
   const flat = isFlat(options);
   const { Position, Rotation, Scale } = options.transform;
+  const without = options.without ?? [];
   // One query for every entity of the kind, handed a rotation and a scale
   // for the tables that have them.
   const Placed = Query.all(
     Position,
     Query.maybe(Rotation),
     Query.maybe(Scale)
-  ).pipe(
-    Query.with(...required(options)),
-    Query.without(...(options.without ?? []))
-  );
+  ).pipe(Query.with(...required(options)), Query.without(...without));
+  // Of those, the ones that have what `update` reads, handed it.
+  const Updated =
+    options.update === undefined
+      ? undefined
+      : Query.all(...(options.reads ?? [])).pipe(
+          Query.with(Position, ...required(options)),
+          Query.without(...without)
+        );
   return function* (held: Objects<O>) {
     const placed = yield* Query.View(Placed);
     // Every entity that is one of these is found here, and its object made
@@ -347,6 +412,11 @@ const placer = <O extends Object3D>(options: ObjectsShared<O> & Placing) => {
     held.begin(smooth ? yield* storesOf(flat, false) : undefined);
     placed.eachChunk(held.draw);
     held.finish();
+    if (Updated !== undefined) {
+      (yield* Query.View(Updated)).each(
+        held.updated as (...handed: unknown[]) => void
+      );
+    }
   };
 };
 
@@ -355,9 +425,9 @@ const placer = <O extends Object3D>(options: ObjectsShared<O> & Placing) => {
  *
  * @internal
  */
-export const objects = <O extends Object3D>(
+export const objects = <O extends Object3D, R extends readonly ComponentDef[]>(
   name: string,
-  of: Placeable<ObjectsOptions<O>>
+  of: Placeable<ObjectsOptions<O, R>>
 ): System.System<never, Needs, string, "frame"> => {
   const options = { ...of, transform: placedBy(of.transform) };
   const place = placer(options);
@@ -382,9 +452,13 @@ export const objects = <O extends Object3D>(
  *
  * @internal
  */
-export const bundledObjects = <B extends Entries, O extends Object3D>(
+export const bundledObjects = <
+  B extends Entries,
+  O extends Object3D,
+  R extends readonly ComponentDef[],
+>(
   name: string,
-  of: Placeable<Bundled<B, O>>
+  of: Placeable<Bundled<B, O, R>>
 ): System.System<never, Needs | Assets.Store, string, "frame"> => {
   const options = { ...of, transform: placedBy(of.transform) };
   const place = placer(options);

@@ -14,7 +14,8 @@
  * requires `Three.plugin`.
  */
 import type * as Assets from "arcadekit/Assets";
-import type { Entity } from "arcadekit/Ecs";
+import type { ComponentDef, Entity, FieldDef, ValueOf } from "arcadekit/Ecs";
+import type * as Query from "arcadekit/Query";
 import type * as System from "arcadekit/System";
 import type { Object3D } from "three";
 
@@ -28,6 +29,7 @@ import type { Entries, KindOptions, Needs, TransformOf } from "./Three.ts";
  */
 export interface ObjectsShared<
   O extends Object3D = Object3D,
+  R extends readonly ComponentDef[] = readonly [],
 > extends KindOptions {
   /**
    * Called with an entity's object after it is removed from the scene, when
@@ -39,7 +41,35 @@ export interface ObjectsShared<
    * with them.
    */
   readonly free?: (object: O, entity: Entity) => void;
+  /**
+   * The components `update` is handed, in this order. Defaults to none. A tag
+   * has no fields to hand, so one doesn't compile, and one the compiler knows
+   * only as a `ComponentDef` throws: put a tag in `of`.
+   */
+  readonly reads?: R & { readonly [K in keyof R]: Query.Untagged<R[K]> };
+  /**
+   * Called each frame with every object, its entity, and the entity's
+   * components of `reads`, read-only. It is called after the object is given
+   * the entity's transform, and only for an entity that has every component
+   * of `reads`. Use it to set what else of an object follows the game, such
+   * as how far a part of it is turned.
+   */
+  readonly update?: (object: O, entity: Entity, ...values: ValuesOf<R>) => void;
 }
+
+/**
+ * What `update` is handed of the components a kind `reads`: the fields of
+ * each, read-only, in the order of `reads`.
+ *
+ * @category Type-level
+ */
+export type ValuesOf<R extends readonly ComponentDef[]> = {
+  -readonly [K in keyof R]: R[K] extends ComponentDef<
+    infer S extends Record<string, FieldDef<unknown, unknown>>
+  >
+    ? Readonly<ValueOf<S>>
+    : never;
+};
 
 /**
  * The options of `Three.objects`, whose `make` needs no assets.
@@ -48,7 +78,8 @@ export interface ObjectsShared<
  */
 export interface ObjectsOptions<
   O extends Object3D = Object3D,
-> extends ObjectsShared<O> {
+  R extends readonly ComponentDef[] = readonly [],
+> extends ObjectsShared<O, R> {
   /**
    * Creates an entity's object, on the first frame the entity matches. The
    * object is added to the scene, and given the entity's transform.
@@ -83,8 +114,25 @@ export interface ObjectsOptions<
  *   `Rotation` and `Scale` when the entity has them, all from the kind's
  *   `transform`. A rotation of any length is applied as a unit quaternion. An
  *   entity that loses its `Rotation` or `Scale` is drawn as if it never had
- *   it. Your game sets anything else about an object, in `make` or in a frame
- *   system of its own.
+ *   it. Your game sets anything else about an object in `make`, or each frame
+ *   in `update`.
+ * - `update` is called each frame for every object whose entity has the
+ *   components of `reads`, after the objects are placed, turned and sized,
+ *   with those components as the last tick left them:
+ *
+ *     Three.objects("game/Heroes", {
+ *       of: Hero,
+ *       transform: Transform3d,
+ *       make: () => rig(),
+ *       reads: [Lean],
+ *       update: (hero, entity, lean) => {
+ *         hero.rotation.z = lean.angle
+ *       },
+ *     })
+ *
+ *   It is not called for an entity that was despawned or no longer matches. With
+ *   `smooth: true`, the object it is handed is already where it is drawn,
+ *   between two ticks, and the components are as the last tick left them.
  * - For a kind of `Transform2d`, the system sets the object's x and y, its
  *   rotation about the z axis, and its scale along x and y. Its z position,
  *   tilt and depth scale stay as `make` set them. Set the z position in `make`
@@ -105,9 +153,10 @@ export interface ObjectsOptions<
 export function objects<
   const K extends KindOptions["of"],
   O extends Object3D = Object3D,
+  const R extends readonly ComponentDef[] = readonly [],
 >(
   name: string,
-  options: ObjectsOptions<O> & {
+  options: ObjectsOptions<O, R> & {
     readonly of: K;
     readonly transform: TransformOf<K>;
   }
@@ -124,7 +173,8 @@ export function objects<
 export interface ObjectsFromOptions<
   B extends Entries,
   O extends Object3D = Object3D,
-> extends ObjectsShared<O> {
+  R extends readonly ComponentDef[] = readonly [],
+> extends ObjectsShared<O, R> {
   /** The bundle the objects are built from. Objects exist while it is loaded. */
   readonly from: Assets.Bundle<B>;
   /**
@@ -170,9 +220,10 @@ export function objectsFrom<
   B extends Entries,
   const K extends KindOptions["of"],
   O extends Object3D = Object3D,
+  const R extends readonly ComponentDef[] = readonly [],
 >(
   name: string,
-  options: ObjectsFromOptions<B, O> & {
+  options: ObjectsFromOptions<B, O, R> & {
     readonly of: K;
     readonly transform: TransformOf<K>;
   }

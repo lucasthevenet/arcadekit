@@ -72,6 +72,8 @@ const Velocity = Component.define("th/Velocity", {
   y: Field.f32,
   z: Field.f32,
 });
+/** How far a ship leans, which only its object shows. */
+const Lean = Component.define("th/Lean", { angle: Field.f32 });
 
 // --- the hand of these tests, which changes a game from outside it ----------------
 /** Every component a test puts on an entity, by its name. */
@@ -92,6 +94,7 @@ const components: readonly ComponentDef[] = [
   Heavy,
   Color.Rgb,
   Velocity,
+  Lean,
 ];
 const named = new Map(components.map((def) => [def.name, def]));
 const defOf = (name: string): ComponentDef => {
@@ -3834,6 +3837,185 @@ describe("Three.objects", () => {
       expect(renderer.scene?.children).toEqual([]);
     })
   );
+
+  describe("update", () => {
+    /** Leans every ship a quarter further each tick, and slides it ten along x. */
+    const Tilt = System.tick("th/Tilt", function* () {
+      (yield* Query.View(Query.all(Lean).pipe(Query.writes(Lean)))).each(
+        (lean) => {
+          lean.angle += 0.25;
+        }
+      );
+      (yield* Query.View(
+        Query.all(Position).pipe(Query.with(Ship), Query.writes(Position))
+      )).each((position) => {
+        position.x += 10;
+      });
+    });
+    /** Ships that lean, and each call of `update`: whose object, and where it was. */
+    const leaning = (smooth: boolean) => {
+      const objects = new Map<Entity, Object3D>();
+      const calls: { readonly entity: Entity; readonly x: number }[] = [];
+      const Leaning = Three.objects("th/Leaning", {
+        of: Ship,
+        transform: Transform3d,
+        without: [Hidden],
+        smooth,
+        make: (entity) => {
+          const object = new Group();
+          objects.set(entity, object);
+          return object;
+        },
+        reads: [Lean],
+        update: (object, entity, lean) => {
+          expectTypeOf(lean).toEqualTypeOf<Readonly<{ angle: number }>>();
+          object.rotation.z = lean.angle;
+          calls.push({ entity, x: object.position.x });
+        },
+      });
+      return { objects, calls, Leaning };
+    };
+
+    it.effect(
+      "sets an object from its entity's components each frame, after placing it, and only while the entity is drawn",
+      () =>
+        Effect.gen(function* () {
+          const { calls, Leaning, objects } = leaning(false);
+          const renderer = makeRenderer();
+          const { app, hand } = yield* start(
+            App.make(
+              App.define({
+                plugins: [Three.plugin, Hand],
+                systems: [Tilt, Leaning],
+              })
+            ),
+            renderer
+          );
+          const tilted = yield* hand.spawn(
+            Ship,
+            Position.of({ x: 1, y: 0, z: 0 }),
+            Lean.of({ angle: 0.5 })
+          );
+          // Drawn, and not leaning: it has nothing `update` reads.
+          const upright = yield* hand.spawn(
+            Ship,
+            Position.of({ x: 2, y: 0, z: 0 })
+          );
+          const hidden = yield* hand.spawn(
+            Ship,
+            Hidden,
+            Position.of({ x: 3, y: 0, z: 0 }),
+            Lean.of({ angle: 1 })
+          );
+          yield* app.frame();
+          expect(calls).toEqual([{ entity: tilted, x: 1 }]);
+          expect(objects.get(tilted)!.rotation.z).toBe(0.5);
+          expect(objects.get(upright)!.rotation.z).toBe(0);
+          expect(objects.has(hidden)).toBe(false);
+          // A tick changes the lean, which the next frame shows, where the
+          // object has moved to.
+          calls.length = 0;
+          yield* app.tick(1 / 60);
+          expect(objects.get(tilted)!.rotation.z).toBe(0.5);
+          yield* app.frame();
+          expect(calls).toEqual([{ entity: tilted, x: 11 }]);
+          expect(objects.get(tilted)!.rotation.z).toBe(0.75);
+          // Despawned, its object is freed and not updated.
+          calls.length = 0;
+          yield* hand.despawn(tilted);
+          yield* app.frame();
+          expect(calls).toEqual([]);
+          expect(renderer.scene?.children).toEqual([objects.get(upright)]);
+        })
+    );
+
+    it.effect(
+      "hands over an object drawn smoothly where it is drawn, between two ticks",
+      () =>
+        Effect.gen(function* () {
+          const { calls, Leaning, objects } = leaning(true);
+          const { app, hand } = yield* start(
+            App.make(
+              App.define({
+                plugins: [Three.plugin, Hand],
+                systems: [Tilt, Leaning],
+              })
+            ),
+            makeRenderer()
+          );
+          const ship = yield* hand.spawn(
+            Ship,
+            Position.of({ x: 0, y: 0, z: 0 }),
+            Lean.of({ angle: 0 })
+          );
+          yield* app.frame();
+          yield* app.tick(1);
+          calls.length = 0;
+          yield* app.frame(0.5);
+          // Halfway along, and leaning as the last tick left it.
+          expect(calls).toEqual([{ entity: ship, x: 5 }]);
+          expect(objects.get(ship)!.rotation.z).toBe(0.25);
+        })
+    );
+
+    it("is handed the components of reads, in their order, and none for a kind that reads none", () => {
+      const make = () => new Object3D();
+      const kinds = (): void => {
+        Three.objects("th/Both", {
+          of: Ship,
+          transform: Transform3d,
+          make,
+          reads: [Lean, Velocity],
+          update: (object, entity, lean, velocity) => {
+            expectTypeOf(object).toEqualTypeOf<Object3D>();
+            expectTypeOf(entity).toEqualTypeOf<Entity>();
+            expectTypeOf(lean).toEqualTypeOf<Readonly<{ angle: number }>>();
+            expectTypeOf(velocity).toEqualTypeOf<
+              Readonly<{ x: number; y: number; z: number }>
+            >();
+          },
+        });
+        Three.objects("th/None", {
+          of: Ship,
+          transform: Transform3d,
+          make: () => new Group(),
+          update: (object) => {
+            expectTypeOf(object).toEqualTypeOf<Group>();
+          },
+        });
+        Three.objects("th/Unread", {
+          of: Ship,
+          transform: Transform3d,
+          make,
+          // @ts-expect-error a kind that reads nothing hands nothing
+          update: (_object, _entity, _lean) => {},
+        });
+      };
+      const tagged = (): void => {
+        Three.objects("th/Tagged", {
+          of: Ship,
+          transform: Transform3d,
+          make,
+          // @ts-expect-error a tag has no fields to hand
+          reads: [Heavy],
+          update: () => {},
+        });
+      };
+      expect(kinds).toBeTypeOf("function");
+      expect(tagged).toThrow(/a tag, which has no data/);
+      // Nor does one the compiler knows only as a component.
+      const unknown: ComponentDef = Heavy;
+      expect(() =>
+        Three.objects("th/Unknown", {
+          of: Ship,
+          transform: Transform3d,
+          make,
+          reads: [unknown],
+          update: () => {},
+        })
+      ).toThrow(/a tag, which has no data/);
+    });
+  });
 });
 
 describe("Three.plugin", () => {

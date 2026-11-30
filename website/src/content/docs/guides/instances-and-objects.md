@@ -94,7 +94,7 @@ const Ships = Three.objects("game/Ships", {
 
 - The system calls `make` on the first frame an entity belongs to the kind, and adds its object to the scene. On the frame the entity no longer belongs or is despawned, the system removes the object and passes it to `free`. Anything left when the app is closed is freed then.
 - Each frame, every object receives its entity's `Position`, and its `Rotation` and `Scale` if the entity has them. A rotation of any length is applied as a unit quaternion. An entity that loses one is drawn as if it never had it.
-- Set everything else about an object, its colour included, in `make` or in a frame system of your own. An object's colour is its material's.
+- Set everything else about an object, its colour included, in `make`, or each frame in [`update`](#update-an-object-each-frame). An object's colour is its material's.
 - For a kind of `Transform2d`, an object gets x and y, its rotation about the z axis, and its scale along x and y. Its z position, its tilt, and its scale along z stay as `make` left them.
 - Objects aren't nested in the scene. An entity's position is its position in the scene, not relative to a parent. Attach child objects to an object in `make`.
 - An entity that reuses a despawned entity's slot gets its own object.
@@ -102,6 +102,35 @@ const Ships = Three.objects("game/Ships", {
 - The system finds new and removed entities by visiting every entity of the kind each frame, as it does anyway to place them. It watches no component for changes, so it adds nothing to the cost of a tick.
 
 The system disposes of the geometries and materials of what `make` creates when the app is closed or the bundle they were made from is released, once no other system draws with them. Use `free` to dispose of what one entity's object alone uses as soon as the entity goes, such as a material made for it. Use it also for anything else that `make` created, such as a texture.
+
+## Update an object each frame
+
+```ts title="look.ts"
+import { Group } from "three";
+
+const Hero = Component.tag("game/Hero", { requires: [Transform3d.Position] });
+const Lean = Component.define("game/Lean", { angle: Field.f32 });
+
+const Heroes = Three.objects("game/Heroes", {
+  of: Hero,
+  transform: Transform3d,
+  make: () => new Group().add(new Mesh(hull, paint)),
+  reads: [Lean],
+  update: (hero, entity, lean) => {
+    hero.rotation.z = lean.angle;
+  },
+});
+```
+
+`update` sets what else of an object follows the game, such as how far a hero leans or how full an altar's ring is. Each frame, the system calls it with every object, its entity, and the entity's components that `reads` names.
+
+- It is called after every object of the kind is placed, turned and sized, so what it sets of the transform wins.
+- It is handed the components of `reads` in their order, read-only, as the last tick left them. A tag has no fields to hand, and the system refuses one.
+- It is called only for an entity that has every component of `reads`. An entity without one is still drawn, and its object keeps what `update` last set.
+- It is never called for an entity that was despawned or no longer belongs to the kind.
+- With `smooth: true`, the object it is handed is already where it is drawn, between two ticks.
+- The components are handed as `each` hands them, through objects that are reused from one entity to the next, so nothing is allocated per entity. Read them in `update`, and don't keep them.
+- `Three.objectsFrom` takes `reads` and `update` too.
 
 Instances and objects built from a level's assets, such as a model, are made with `Three.instancesFrom` and `Three.objectsFrom`, which name the bundle they come `from`. See [textures and models](textures-and-models.md).
 
