@@ -1162,6 +1162,96 @@ describe("what a page keeps beyond a visit", () => {
         );
       })
   );
+
+  it.effect(
+    "updates a setting over what another tab kept since the first read, and reads past memory with no cache",
+    () =>
+      Effect.gen(function* () {
+        const page = makeStorage();
+        vi.stubGlobal("localStorage", page.storage);
+        const Best = Setting.define(
+          "br/Best",
+          Schema.Record(Schema.String, Schema.Number),
+          {}
+        );
+        const tab = <A, E>(
+          store: Setting.StoreShape,
+          effect: Effect.Effect<A, E, Setting.Store>
+        ) => Effect.provide(effect, Setting.layer(store));
+        const one = Browser.settings("mine");
+        const another = Browser.settings("mine");
+        expect(yield* tab(one, Setting.get(Best))).toEqual({});
+        yield* tab(another, Setting.set(Best, { knight: 3 }));
+        // A read is from memory, as it was.
+        expect(yield* tab(one, Setting.get(Best))).toEqual({});
+        yield* tab(
+          one,
+          Setting.update(Best, (best) => ({ ...best, archer: 5 }))
+        );
+        expect(page.items.get("mine/setting/br/Best")).toBe(
+          '{"knight":3,"archer":5}'
+        );
+        expect(yield* tab(one, Setting.get(Best))).toEqual({
+          knight: 3,
+          archer: 5,
+        });
+        // With no cache, a read is from the storage each time.
+        const fresh = Browser.settings("mine", { cache: false });
+        expect(yield* tab(fresh, Setting.get(Best))).toEqual({
+          knight: 3,
+          archer: 5,
+        });
+        yield* tab(another, Setting.set(Best, { knight: 4 }));
+        expect(yield* tab(fresh, Setting.get(Best))).toEqual({ knight: 4 });
+        yield* tab(
+          fresh,
+          Setting.update(Best, (best) => ({ ...best, archer: 6 }))
+        );
+        expect(page.items.get("mine/setting/br/Best")).toBe(
+          '{"knight":4,"archer":6}'
+        );
+      })
+  );
+
+  it.effect(
+    "keeps settings under a prefix given, so a record a game kept before is read, updated, and refused when it is no record",
+    () =>
+      Effect.gen(function* () {
+        const page = makeStorage();
+        vi.stubGlobal("localStorage", page.storage);
+        page.items.set("mine/save", '{"knight":3}');
+        page.items.set("theirs/save", "{ not json");
+        const Best = Setting.define(
+          "save",
+          Schema.Record(Schema.String, Schema.Number),
+          {}
+        );
+        const kept = Setting.layer(
+          Browser.settings("mine", { prefix: "mine/" })
+        );
+        expect(yield* Effect.provide(Setting.get(Best), kept)).toEqual({
+          knight: 3,
+        });
+        yield* Effect.provide(
+          Setting.update(Best, (best) => ({ ...best, archer: 5 })),
+          kept
+        );
+        expect(page.items.get("mine/save")).toBe('{"knight":3,"archer":5}');
+        expect([...page.items.keys()].toSorted()).toEqual([
+          "mine/save",
+          "theirs/save",
+        ]);
+        // What isn't a record fails the update, and is left as it was.
+        const refused = yield* Effect.flip(
+          Effect.provide(
+            Setting.update(Best, (best) => ({ ...best, archer: 5 })),
+            Setting.layer(Browser.settings("theirs", { prefix: "theirs/" }))
+          )
+        );
+        expect(refused).toBeInstanceOf(Setting.Invalid);
+        expect(page.items.get("theirs/save")).toBe("{ not json");
+      })
+  );
 });
 
 describe("Browser.runMain", () => {
