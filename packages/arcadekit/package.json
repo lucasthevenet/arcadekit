@@ -192,6 +192,11 @@
       "types": "./dist/Singleton.d.ts",
       "default": "./dist/Singleton.js"
     },
+    "./Smooth": {
+      "source": "./src/Smooth.ts",
+      "types": "./dist/Smooth.d.ts",
+      "default": "./dist/Smooth.js"
+    },
     "./Sound": {
       "source": "./src/Sound.ts",
       "types": "./dist/Sound.d.ts",
