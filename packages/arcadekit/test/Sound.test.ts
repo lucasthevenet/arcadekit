@@ -626,12 +626,18 @@ describe("Sound.makeRecorder", () => {
           Sound.layerNowhere
         );
         const sound = Sound.makeRecorder();
-        sound.play(a, { volume: 1, rate: 1 });
-        sound.play(b, { volume: 0.5, rate: 2 });
+        const ended: string[] = [];
+        sound.play(a, { volume: 1, rate: 1 }, () => ended.push("a"));
+        sound.play(b, { volume: 0.5, rate: 2 }, () => ended.push("b"));
         expect(sound.played).toEqual([
           { cue: "a", volume: 1, rate: 1 },
           { cue: "b", volume: 0.5, rate: 2 },
         ]);
+        // Its cues sound until it ends them, each once.
+        expect(ended).toEqual([]);
+        sound.end();
+        sound.end();
+        expect(ended).toEqual(["a", "b"]);
         // Each its own.
         expect(Sound.makeRecorder().played).toEqual([]);
       })
@@ -706,8 +712,8 @@ describe("a cue sheet", () => {
         );
         const loaded = Sound.clip("chirp", { samples: 2 });
         const sound = Sound.makeRecorder();
-        sound.play(coin, { volume: 1, rate: 1 });
-        sound.play(loaded, { volume: 1, rate: 1 });
+        sound.play(coin, { volume: 1, rate: 1 }, () => {});
+        sound.play(loaded, { volume: 1, rate: 1 }, () => {});
         sound.music("music", coin, { volume: 1, fade: 0, once: false });
         expect(sound.played).toEqual([
           { cue: "coin", volume: 1, rate: 1 },
@@ -718,6 +724,148 @@ describe("a cue sheet", () => {
         ]);
       })
   );
+});
+
+describe("a paced sound", () => {
+  const Hits = Sound.sheet("sd/Hits", {
+    hit: { file: "/hit.wav", maxVoices: 3 },
+    step: { file: "/step.wav", minGap: 0.1 },
+    tick: { file: "/tick.wav", minGap: 0.05 },
+    swing: { file: "/swing.wav", rateJitter: 0.1, volumeJitter: 0.2 },
+  });
+
+  /** An app whose every frame plays one sound of `Hits` as many times as `plays.times`. */
+  const playing = Effect.fnUntraced(function* (
+    cue: "hit" | "step" | "tick" | "swing",
+    options?: Sound.PlayOptions,
+    seed = 1
+  ) {
+    const sound = Sound.makeRecorder();
+    const plays = { times: 1 };
+    const Hit = System.frame("sd/Hit", function* () {
+      const clip = (yield* Sound.Clips(Hits))[cue];
+      const player = yield* Sound.Player;
+      for (let i = 0; i < plays.times; i++) {
+        player.play(clip, options);
+      }
+    });
+    const app = yield* App.make(
+      App.define({ plugins: [Sound.plugin], systems: [Hit] }),
+      { seed, verifyFrames: true }
+    ).pipe(Effect.provide(Sound.layer(sound)));
+    return { app, sound, plays };
+  });
+
+  it.effect(
+    "starts no more of it at once than its maxVoices, and again once they end",
+    () =>
+      Effect.gen(function* () {
+        const { app, plays, sound } = yield* playing("hit");
+        plays.times = 10;
+        // Ten plays in one frame are one, as of any cue.
+        yield* app.frame(1, 1 / 60);
+        expect(sound.played.length).toBe(1);
+        // Each frame starts one while the others sound, up to three.
+        for (let i = 0; i < 5; i++) {
+          yield* app.frame(1, 1 / 60);
+        }
+        expect(sound.played.length).toBe(3);
+        // They end, and it starts again, up to three.
+        sound.end();
+        yield* app.frame(1, 1 / 60);
+        expect(sound.played.length).toBe(4);
+        for (let i = 0; i < 5; i++) {
+          yield* app.frame(1, 1 / 60);
+        }
+        expect(sound.played.length).toBe(6);
+      })
+  );
+
+  it.effect(
+    "starts it no sooner than its minGap after its last start, in the frames' seconds",
+    () =>
+      Effect.gen(function* () {
+        const step = yield* playing("step");
+        // Two plays 0.05 s apart start one.
+        yield* step.app.frame(1, 0.05);
+        yield* step.app.frame(1, 0.05);
+        expect(step.sound.played.length).toBe(1);
+        // 0.1 s after it, another.
+        yield* step.app.frame(1, 0.05);
+        expect(step.sound.played.length).toBe(2);
+        // At 60 frames a second, a gap of 0.05 s is every third frame.
+        const tick = yield* playing("tick");
+        const started: number[] = [];
+        for (let frame = 1; frame <= 12; frame++) {
+          const before = tick.sound.played.length;
+          yield* tick.app.frame(1, 1 / 60);
+          if (tick.sound.played.length > before) {
+            started.push(frame);
+          }
+        }
+        expect(started).toEqual([1, 4, 7, 10]);
+      })
+  );
+
+  it.effect(
+    "draws each start's rate and volume within its jitter, the same from the same seed, and leaves the game as it was",
+    () =>
+      Effect.gen(function* () {
+        const heard = Effect.fnUntraced(function* (seed: number) {
+          // Made with verifyFrames: a frame that drew from the world's
+          // generator would fail.
+          const { app, sound } = yield* playing(
+            "swing",
+            { volume: 0.5, rate: 2 },
+            seed
+          );
+          for (let i = 0; i < 40; i++) {
+            yield* app.frame(1, 1 / 60);
+          }
+          return sound.played;
+        });
+        const played = yield* heard(7);
+        const rates = played.map((one) => one.rate);
+        const volumes = played.map((one) => one.volume);
+        expect(played.length).toBe(40);
+        for (const rate of rates) {
+          expect(rate).toBeGreaterThanOrEqual(1.8);
+          expect(rate).toBeLessThanOrEqual(2.2);
+        }
+        for (const volume of volumes) {
+          expect(volume).toBeGreaterThanOrEqual(0.4);
+          expect(volume).toBeLessThanOrEqual(0.6);
+        }
+        // Each its own, on both sides of what was asked.
+        expect(new Set(rates).size).toBe(40);
+        expect(Math.min(...rates)).toBeLessThan(2);
+        expect(Math.max(...rates)).toBeGreaterThan(2);
+        expect(Math.min(...volumes)).toBeLessThan(0.5);
+        expect(Math.max(...volumes)).toBeGreaterThan(0.5);
+        expect(yield* heard(7)).toEqual(played);
+        expect(yield* heard(8)).not.toEqual(played);
+      })
+  );
+
+  it("is refused when its pace is out of range", () => {
+    const pacing = (pace: Omit<Sound.SheetEntry, "file">) => () =>
+      Sound.sheet("sd/Bad", { hit: { file: "/hit.wav", ...pace } });
+    for (const wrong of [
+      { maxVoices: 0 },
+      { maxVoices: 1.5 },
+      { minGap: -1 },
+      { rateJitter: 1 },
+      { volumeJitter: 1.5 },
+      { minGap: Number.NaN },
+    ]) {
+      expect(pacing(wrong)).toThrow(
+        'The sound "hit" of the sheet "sd/Bad" is paced out of range'
+      );
+    }
+    expect(
+      pacing({ maxVoices: 1, rateJitter: 0.99, volumeJitter: 1 })
+    ).not.toThrow();
+  });
 });
 
 describe("a bus", () => {
