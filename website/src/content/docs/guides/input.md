@@ -63,9 +63,52 @@ A control is read the same way in every stage, and each stage is told what it ca
 - In the tick, `pressed` and `released` are true during the one tick that first sees the change. Every system of that tick sees them, and so do the handlers of the actions that the tick applies.
 - A frame system sees each press and each release once, in the first frame drawn after its tick, whether a tick has several frames or a frame has several ticks. After a [rewind](capturing-and-rewinding.md), the ticks run again are new to it, as their events are. After a rewind with `{ again: true }`, as a [rollback session](sessions.md) makes on every wrong prediction, a press the last frame showed isn't shown again, and one that only the ticks run again have is shown once.
 - A button pressed and released between two ticks is both pressed and released in the same tick, and isn't held. A held button released and pressed again between two ticks is both released and pressed, and is held.
-- The state is a singleton of the world. It is saved with the game, restored when an action is refused, and included in the hash once something has been pressed. A game nobody has touched hashes the same as one with no input at all.
+- The state is each player's, in the world. It is saved with the game, restored when an action is refused, and included in the hash once something has been pressed. A game nobody has touched hashes the same as one with no input at all.
 - The devices override a save. When a game is loaded from a save in which a key was held, and the key isn't down now, the first sample releases it.
-- The state describes one player's devices. For several players, on one machine or several, [write an input system](devices.md#write-an-input-system-of-your-own) that issues actions that carry the player.
+- A tick of a [session](sessions.md) names the player whose control it reads, as [read each player's controls](#read-each-players-controls) shows.
+
+## Read each player's controls
+
+In a session, every peer reports its own controls, and the world keeps each player's apart. A tick reads one player's by the name their actions come `from`, so each hero follows its own player's stick:
+
+```ts
+import { Component, Field, Input, Query, System, Time } from "arcadekit";
+
+const Move = Input.stick("game/Move", {
+  left: ["KeyA"],
+  right: ["KeyD"],
+  up: ["KeyW"],
+  down: ["KeyS"],
+});
+
+// Each hero holds its player's name, the `from` of the action that made it.
+const Hero = Component.define("game/Hero", {
+  player: Field.json<string>(""),
+  x: Field.f32,
+  y: Field.f32,
+});
+const Heroes = Query.all(Hero).pipe(Query.writes(Hero));
+
+const Walk = System.tick("game/Walk", function* () {
+  const { delta } = yield* Time;
+  const heroes = yield* Query.View(Heroes);
+  for (const player of yield* Input.Players) {
+    const move = yield* Input.Read(Move, player);
+    heroes.each((hero) => {
+      if (hero.player === player) {
+        hero.x += move.x * 5 * delta;
+        hero.y += move.y * 5 * delta;
+      }
+    });
+  }
+});
+```
+
+- `Input.Players` lists everyone who has reported: the app's own, `undefined`, first, then the others in order of name. A player is listed from their first report that changed something, and stays listed. One who never pressed a key isn't.
+- `Input.Read(control, player)` reads that player's control. Without a player, a tick reads the app's own, which is the player at the devices in an app that no session steps. In a session every peer's report carries the peer's name, so a tick names the player.
+- A frame system reads any player's the same way, and this machine's player's without one. An input system reads this machine's devices, and naming another player there dies.
+- `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads` are one player's: the app's own in the tick, and this machine's player's in the frame and input stages.
+- Each machine's devices are one player's. For several players at one machine, [write an input system](devices.md#write-an-input-system-of-your-own) that issues actions that carry the player.
 
 ## Rebind a control
 
@@ -154,7 +197,7 @@ Browser.runMain(
 
 ## Name keys, buttons, and axes
 
-A key's code is the browser's `KeyboardEvent.code`, such as `"KeyA"`, `"Space"`, or `"ArrowLeft"`: where the key is, whatever its layout prints on it. `Input.KeyCode` lists them, so a code spelt wrong doesn't compile, in a control's bindings, in `Input.Keyboard`, or in `preventDefault`. `Input.isKeyCode` checks a string that comes from elsewhere. Other codes come from `Input.pointerButton(n)`, `Input.padButton(pad, n)`, `Input.padAxis(pad, n)`, and `Input.padStick(pad, "left")`. The pointer's position is the axes `Input.pointerX` and `Input.pointerY`, in CSS pixels from the top left of the `target` passed to `Browser.runMain`.
+A key's code is the browser's `KeyboardEvent.code`, such as `"KeyA"`, `"Space"`, or `"ArrowLeft"`: where the key is, whatever its layout prints on it. `Input.KeyCode` lists them, so a code spelt wrong doesn't compile, in a control's bindings, in `Input.Keyboard`, or in `preventDefault`. `Input.isKeyCode` checks a string that comes from elsewhere. Other codes come from `Input.pointerButton(n)`, `Input.touch(slot)` for [a finger](devices.md#read-two-fingers-at-once), `Input.padButton(pad, n)`, `Input.padAxis(pad, n)`, and `Input.padStick(pad, "left")`. The pointer's position is the axes `Input.pointerX` and `Input.pointerY`, in CSS pixels from the top left of the `target` passed to `Browser.runMain`. How far it moved and the wheel turned since the previous sample, and whether it is locked, are `Input.pointerDeltaX`, `Input.pointerDeltaY`, `Input.pointerWheel`, and `Input.pointerLocked`, which [mouse look](devices.md#turn-the-camera-with-the-mouse) reads.
 
 A gamepad with the browser's standard mapping numbers its buttons and axes as follows. A button is either down or up, triggers included.
 

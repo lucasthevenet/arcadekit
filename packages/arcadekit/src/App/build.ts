@@ -25,7 +25,7 @@ import type { Spawned } from "../Ecs/Spawned.ts";
 import { World as EcsWorld } from "../Ecs/World.ts";
 import { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
-import { Undrawn } from "../InputControls.ts";
+import { Local, Undrawn } from "../InputControls.ts";
 import type { Migration } from "../Migrate.ts";
 import * as Plugin from "../Plugin.ts";
 import { flatten } from "../PluginOrder.ts";
@@ -105,8 +105,9 @@ export interface Built<E = never, HU = never> {
  * setup fails with, and with `Save.LoadRefused` only when it is given a save.
  * It throws when it is given both a save and a seed.
  *
- * `me` is who plays at this machine, as the frame and input stages read it
- * with `Me`: a session's `me`, and undefined for an app of its own.
+ * `me` is who plays at this machine, by the name its actions are handled
+ * with, as the frame and input stages read it with `Me`: a session's `me`,
+ * and undefined for an app of its own.
  *
  * @category Constructors
  */
@@ -257,7 +258,9 @@ const assemble = <
         layer = Layer.provideMerge(plugin.layer, layer);
       }
     }
-    const built = yield* Layer.buildWithScope(layer, scope);
+    const built = yield* Layer.buildWithScope(layer, scope).pipe(
+      Effect.provideService(Local, me)
+    );
     // Everything the caller provided (their services, resource overrides) is
     // captured once here and handed to every system and handler, with the
     // app's own scope in place of any the caller had.

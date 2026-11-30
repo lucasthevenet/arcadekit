@@ -212,6 +212,7 @@ const Follow = System.frame("game/Follow", function* () {
 ## Prepare a game for online play
 
 - **Check `from`, not the payload.** A handler receives the peer that issued an action. Check permissions against `from`, never against a name in the payload. See [check who issued an action](events-and-actions.md#check-who-issued-an-action).
+- **Read each player's controls by name.** Each peer reports its own controls, and the world keeps each player's apart. A tick reads one player's with `Input.Read(control, player)`, for each of `Input.Players`, so each hero follows its own player's stick on every peer. Without a player, a tick reads none of the session's. See [read each player's controls](input.md#read-each-players-controls).
 - **Keep everything the simulation reads in the world.** A rewind restores the world and the app's pending work, and nothing else.
   - A variable of a module that a system reads isn't restored, and nothing tells it the game rewound. A counter kept there goes on from the future that the rewind gave up. A tick system can't require a service of your own, which could keep such state. `Session.syncTest` runs each tick twice from the same moment, and names the first system that ran differently. See [testing several peers](testing-peers.md#check-that-a-rewind-runs-the-same).
   - A `Field.transient` field is `undefined` afterwards where something changed its table since the moment, and keeps its value elsewhere. See [capturing and rewinding](capturing-and-rewinding.md).
