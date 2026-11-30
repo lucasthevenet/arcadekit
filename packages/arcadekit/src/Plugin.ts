@@ -610,7 +610,7 @@ type Listed<Eff, Id extends string, P extends readonly Any[], Ok> = [
  * @category Models
  */
 export interface Definition<
-  out Id extends string,
+  Id extends string,
   P extends readonly Any[] = readonly [],
 > {
   /** The plugin's name, as `Plugin.define` was given it. */
