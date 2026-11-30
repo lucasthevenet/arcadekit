@@ -8,6 +8,7 @@ import {
   Fiber,
   Layer,
   Schema,
+  Scope,
 } from "effect";
 
 import * as Browser from "../src/Browser/Browser.ts";
@@ -24,6 +25,7 @@ import {
   Query,
   Save,
   Singleton,
+  Sound,
   System,
   Time,
 } from "../src/index.ts";
@@ -537,5 +539,390 @@ describe("Driver.run", () => {
       vi.advanceTimersByTime(50);
       expect(made!.time.tick).toBe(ticks);
     }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())))
+  );
+});
+
+describe("Driver.start", () => {
+  it.effect(
+    "hands back the app it made, and runs it until the scope it was started in closes, which closes the app and leaves nothing running",
+    () =>
+      Effect.gen(function* () {
+        const { Game, log } = makeGame();
+        const display = Driver.makeManualDisplay();
+        const scope = Scope.makeUnsafe();
+        const run = yield* Scope.provide(
+          Driver.start(App.define({ plugins: [Game] }), { hz: 60 }).pipe(
+            Effect.provideService(Driver.Display, display)
+          ),
+          scope
+        );
+        expect(log).toEqual(["sound opened", "setup"]);
+        expect(display.pending).toBe(1);
+        expect(display.watching).toBe(1);
+        turn(display, 4);
+        expect(run.app.time.tick).toBe(3);
+        expect(yield* position(run.app)).toBeCloseTo(3, 4);
+
+        yield* Scope.close(scope, Exit.void);
+        expect(log.slice(2)).toEqual(["first frame", "sound closed"]);
+        expect(display.pending).toBe(0);
+        expect(display.watching).toBe(0);
+        expect(display.frame(1000)).toBe(0);
+        expect(run.app.time.tick).toBe(3);
+        // Stopped already, it closes nothing more.
+        yield* run.stop;
+        expect(log.slice(4)).toEqual([]);
+      })
+  );
+
+  it.effect(
+    "pauses: no tick and no frame runs, and on resume the time it was paused doesn't count",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        let frames = 0;
+        const Count = System.frame("run/Count", function* () {
+          frames++;
+        });
+        const scope = Scope.makeUnsafe();
+        const run = yield* Scope.provide(
+          Driver.start(App.define({ systems: [Count] }), { hz: 60 }).pipe(
+            Effect.provideService(Driver.Display, display)
+          ),
+          scope
+        );
+        turn(display, 4);
+        expect(run.app.time.tick).toBe(3);
+        expect(frames).toBe(4);
+        expect(run.paused).toBe(false);
+
+        yield* run.pause;
+        expect(run.paused).toBe(true);
+        // No frame is asked for, so none runs.
+        expect(display.pending).toBe(0);
+        expect(display.frame(5000)).toBe(0);
+        expect(run.app.time.tick).toBe(3);
+        expect(frames).toBe(4);
+        // Nor does the tab coming back ask for one, nor a second pause.
+        display.hide();
+        display.show();
+        yield* run.pause;
+        expect(display.pending).toBe(0);
+
+        // Ten minutes later.
+        yield* run.resume;
+        expect(run.paused).toBe(false);
+        expect(display.pending).toBe(1);
+        const later = 600_000;
+        display.frame(later);
+        // The first frame back draws the game where it stood, and runs no tick.
+        expect(run.app.time.tick).toBe(3);
+        expect(frames).toBe(5);
+        turn(display, 3, later + 1000 / 60);
+        expect(run.app.time.tick).toBe(6);
+        // Six ticks of the game's time, and none of the time it was paused.
+        expect(run.app.time.elapsed).toBeCloseTo(6 / 60, 9);
+        // A second resume asks for no second frame.
+        yield* run.resume;
+        expect(display.pending).toBe(1);
+
+        // Resumed while its tab is hidden, it waits for the tab.
+        display.hide();
+        yield* run.pause;
+        yield* run.resume;
+        expect(display.pending).toBe(0);
+        display.show();
+        expect(display.pending).toBe(1);
+        yield* Scope.close(scope, Exit.void);
+        expect(display.watching).toBe(0);
+      })
+  );
+
+  it.effect("stops when told: the app is closed, and join is interrupted", () =>
+    Effect.gen(function* () {
+      const { Game, log } = makeGame();
+      const display = Driver.makeManualDisplay();
+      const scope = Scope.makeUnsafe();
+      const run = yield* Scope.provide(
+        Driver.start(App.define({ plugins: [Game] }), { hz: 60 }).pipe(
+          Effect.provideService(Driver.Display, display)
+        ),
+        scope
+      );
+      const joined = yield* Effect.forkChild(run.join, {
+        startImmediately: true,
+      });
+      turn(display, 2);
+      yield* run.stop;
+      expect(log.at(-1)).toBe("sound closed");
+      expect(display.pending).toBe(0);
+      expect(display.watching).toBe(0);
+      const exit = yield* Fiber.await(joined);
+      assert(Exit.isFailure(exit));
+      expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+      // Once stopped, it stays stopped.
+      yield* run.resume;
+      expect(display.pending).toBe(0);
+      yield* run.stop;
+      yield* Scope.close(scope, Exit.void);
+      expect(log.filter((line) => line === "sound closed").length).toBe(1);
+    })
+  );
+
+  it.effect(
+    "ends when a tick fails, closing the app, and join fails with what the tick failed with",
+    () =>
+      Effect.gen(function* () {
+        class Jammed extends Data.TaggedError("Jammed")<{}> {}
+        const Jam = System.tick("Jam", function* () {
+          if ((yield* Time).tick === 2) {
+            return yield* new Jammed();
+          }
+        });
+        const { Game, log } = makeGame();
+        const display = Driver.makeManualDisplay();
+        const run = yield* Driver.start(
+          App.define({ plugins: [Game], systems: [Jam] }),
+          { hz: 60 }
+        ).pipe(Effect.provideService(Driver.Display, display));
+        expectTypeOf(run.join).toEqualTypeOf<Effect.Effect<never, Jammed>>();
+        const joined = yield* Effect.forkChild(run.join, {
+          startImmediately: true,
+        });
+        turn(display, 3);
+        expect(yield* Fiber.await(joined)).toEqual(Exit.fail(new Jammed()));
+        expect(log.at(-1)).toBe("sound closed");
+        expect(display.pending).toBe(0);
+        expect(display.watching).toBe(0);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "fails with what making the app fails with, and leaves nothing running",
+    () =>
+      Effect.gen(function* () {
+        class NoSound extends Data.TaggedError("NoSound")<{}> {}
+        const Silent = Plugin.make("Silent", {
+          layer: Layer.effectDiscard(Effect.fail(new NoSound())),
+        });
+        const display = Driver.makeManualDisplay();
+        const exit = yield* Effect.exit(
+          Effect.scoped(
+            Driver.start(App.define({ plugins: [Silent] }), { hz: 60 })
+          )
+        ).pipe(Effect.provideService(Driver.Display, display));
+        assert(Exit.isFailure(exit));
+        const typed: Cause.Cause<NoSound> = exit.cause;
+        expect(Cause.squash(typed)).toEqual(new NoSound());
+        expect(display.pending).toBe(0);
+        expect(display.watching).toBe(0);
+        // @ts-expect-error it takes no ready: what it hands back holds the app
+        void Driver.start(App.define({ plugins: [Silent] }), {
+          hz: 60,
+          ready: () => Effect.void,
+        });
+      })
+  );
+
+  it.effect(
+    "lets go of the app it was making when the start is interrupted",
+    () =>
+      Effect.gen(function* () {
+        const log: string[] = [];
+        const Slow = Plugin.make("Slow", {
+          layer: Layer.effectDiscard(
+            Effect.andThen(
+              Effect.acquireRelease(
+                Effect.sync(() => log.push("opened")),
+                () => Effect.sync(() => log.push("closed"))
+              ),
+              Effect.never
+            )
+          ),
+        });
+        const display = Driver.makeManualDisplay();
+        const scope = Scope.makeUnsafe();
+        const starting = yield* Effect.forkChild(
+          Scope.provide(
+            Driver.start(App.define({ plugins: [Slow] }), { hz: 60 }).pipe(
+              Effect.provideService(Driver.Display, display)
+            ),
+            scope
+          ),
+          { startImmediately: true }
+        );
+        expect(log).toEqual(["opened"]);
+        yield* Fiber.interrupt(starting);
+        // The scope is still open, and holds no run.
+        expect(log).toEqual(["opened", "closed"]);
+        expect(display.pending).toBe(0);
+        expect(display.watching).toBe(0);
+        yield* Scope.close(scope, Exit.void);
+
+        // Started in that scope, closed now, it makes nothing.
+        const exit = yield* Effect.exit(
+          Scope.provide(
+            Driver.start(App.define({ plugins: [Slow] }), { hz: 60 }).pipe(
+              Effect.provideService(Driver.Display, display)
+            ),
+            scope
+          )
+        );
+        assert(Exit.isFailure(exit));
+        expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+        expect(log).toEqual(["opened", "closed"]);
+        expect(display.pending).toBe(0);
+      })
+  );
+
+  it.effect("starts a session at its own hz, and closes it when stopped", () =>
+    Effect.gen(function* () {
+      let ticks = 0;
+      let closed = 0;
+      const session: Driver.Paced & Driver.Closes = {
+        hz: 30,
+        tick: () =>
+          Effect.sync(() => {
+            ticks++;
+          }),
+        frame: () => Effect.void,
+        close: Effect.sync(() => {
+          closed++;
+        }),
+      };
+      const display = Driver.makeManualDisplay();
+      const run = yield* Driver.start(Effect.succeed(session)).pipe(
+        Effect.provideService(Driver.Display, display)
+      );
+      expect(run.app).toBe(session);
+      turn(display, 5);
+      expect(ticks).toBe(2);
+      yield* run.stop;
+      expect(closed).toBe(1);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "runs two apps side by side: each pauses and stops by itself, and the scope stops both",
+    () =>
+      Effect.gen(function* () {
+        const game = makeGame();
+        const demo = makeGame();
+        const display = Driver.makeManualDisplay();
+        const scope = Scope.makeUnsafe();
+        const [played, shown] = yield* Scope.provide(
+          Effect.all([
+            Driver.start(App.define({ plugins: [game.Game] }), { hz: 60 }),
+            Driver.start(App.define({ plugins: [demo.Game] }), { hz: 30 }),
+          ]).pipe(Effect.provideService(Driver.Display, display)),
+          scope
+        );
+        // Each asks for its own frame of the one display.
+        expect(display.pending).toBe(2);
+        turn(display, 3);
+        expect(played.app.time.tick).toBe(2);
+        expect(shown.app.time.tick).toBe(1);
+
+        yield* shown.pause;
+        expect(display.pending).toBe(1);
+        turn(display, 2, 3000 / 60);
+        expect(played.app.time.tick).toBe(4);
+        expect(shown.app.time.tick).toBe(1);
+
+        yield* shown.resume;
+        yield* played.stop;
+        expect(game.log.at(-1)).toBe("sound closed");
+        expect(demo.log.includes("sound closed")).toBe(false);
+        expect(display.pending).toBe(1);
+        turn(display, 3, 1000);
+        expect(shown.app.time.tick).toBe(2);
+        expect(played.app.time.tick).toBe(4);
+
+        yield* Scope.close(scope, Exit.void);
+        expect(demo.log.at(-1)).toBe("sound closed");
+        expect(display.pending).toBe(0);
+        expect(display.watching).toBe(0);
+      })
+  );
+
+  it.effect(
+    "runs a demo beside a game on one page: given a page of its own, the demo hears only that page, and both are heard through the sound around them",
+    () =>
+      Effect.gen(function* () {
+        const page = new EventTarget();
+        const lesson = new EventTarget();
+        const display = Driver.makeManualDisplay();
+        // The page's sound, which counts the apps it is open for.
+        let open = 0;
+        const output: Sound.OutputShape = {
+          open: Effect.acquireRelease(
+            Effect.sync((): Sound.Speaker => {
+              open++;
+              return { play() {}, music() {} };
+            }),
+            () =>
+              Effect.sync(() => {
+                open--;
+              })
+          ),
+        };
+        /** A game that notes whether KeyA is down, each tick. */
+        const watching = (seen: boolean[]) =>
+          App.define({
+            plugins: [Input.plugin, Sound.plugin],
+            systems: [
+              System.tick("Watch", function* () {
+                seen.push((yield* Input.Keyboard).down("KeyA"));
+              }),
+            ],
+          });
+        const game: boolean[] = [];
+        const demo: boolean[] = [];
+        // A display turned by hand in place of each page's: what is provided
+        // nearer a game is the one it gets.
+        const turned = Effect.provideService(Driver.Display, display);
+        const scope = Scope.makeUnsafe();
+        const [, shown] = yield* Scope.provide(
+          Effect.all([
+            Driver.start(watching(game), { hz: 60 }).pipe(turned),
+            Driver.start(watching(demo), { hz: 60 }).pipe(
+              turned,
+              Effect.provide(
+                Browser.layer({
+                  window: lesson,
+                  gamepads: () => [],
+                  sounds: false,
+                })
+              )
+            ),
+          ]).pipe(
+            Effect.provide(
+              Browser.layer({ window: page, gamepads: () => [], sounds: false })
+            ),
+            Effect.provideService(Sound.Output, output)
+          ),
+          scope
+        );
+        expect(open).toBe(2);
+        turn(display, 2);
+        page.dispatchEvent(
+          Object.assign(new Event("keydown"), { code: "KeyA", repeat: false })
+        );
+        turn(display, 1, 2000 / 60);
+        lesson.dispatchEvent(
+          Object.assign(new Event("keydown"), { code: "KeyA", repeat: false })
+        );
+        turn(display, 1, 3000 / 60);
+        expect(game).toEqual([false, true, true]);
+        expect(demo).toEqual([false, false, true]);
+
+        // Paused, the demo's app is open, and so is its sound.
+        yield* shown.pause;
+        expect(open).toBe(2);
+        yield* shown.stop;
+        expect(open).toBe(1);
+        yield* Scope.close(scope, Exit.void);
+        expect(open).toBe(0);
+      })
   );
 });
