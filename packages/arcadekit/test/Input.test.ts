@@ -1272,6 +1272,10 @@ describe("the picture of the devices in the world", () => {
         expect([
           Input.pointerX,
           Input.pointerY,
+          Input.pointerDeltaX,
+          Input.pointerDeltaY,
+          Input.pointerWheel,
+          Input.pointerLocked,
           Input.pointerButton(),
           Input.pointerButton(1),
           Input.padButton(2, 7),
@@ -1279,11 +1283,22 @@ describe("the picture of the devices in the world", () => {
         ]).toEqual([
           "PointerX",
           "PointerY",
+          "PointerDeltaX",
+          "PointerDeltaY",
+          "PointerWheel",
+          "PointerLocked",
           "Pointer0",
           "Pointer1",
           "Pad2Button7",
           "Pad3Axis1",
         ]);
+        expect(Input.touch(2)).toEqual({
+          down: "Touch2",
+          x: "Touch2X",
+          y: "Touch2Y",
+          deltaX: "Touch2DeltaX",
+          deltaY: "Touch2DeltaY",
+        });
       }).pipe(withSource(source));
     })
   );

@@ -65,6 +65,7 @@ import {
   padAxisCode,
   padButtonCode,
   pointerCode,
+  touchCodes,
 } from "./InputControls.ts";
 import type {
   Axes,
@@ -298,12 +299,24 @@ export type PointerButtonCode = `Pointer${number}`;
 export type PadButtonCode = `Pad${number}Button${number}`;
 
 /**
- * The code of anything that is held down: a key, a pointer button or a
- * gamepad's button.
+ * The code of a finger's slot on a touch screen, held while a finger is in
+ * it, as `Input.touch(n).down` gives it.
  *
  * @category Models
  */
-export type ButtonCode = KeyCode | PointerButtonCode | PadButtonCode;
+export type TouchCode = `Touch${number}`;
+
+/**
+ * The code of anything that is held down: a key, a pointer button, a
+ * finger's slot or a gamepad's button.
+ *
+ * @category Models
+ */
+export type ButtonCode =
+  | KeyCode
+  | PointerButtonCode
+  | TouchCode
+  | PadButtonCode;
 
 /**
  * The code of a gamepad's axis, as `Input.padAxis(pad, n)` returns it.
@@ -313,12 +326,29 @@ export type ButtonCode = KeyCode | PointerButtonCode | PadButtonCode;
 export type PadAxisCode = `Pad${number}Axis${number}`;
 
 /**
- * The code of anything that has a value: the pointer's position on either
- * axis, or a gamepad's axis.
+ * The code of an axis of a finger's slot: its place or its movement, as
+ * `Input.touch(n)` gives them.
  *
  * @category Models
  */
-export type AxisCode = typeof pointerX | typeof pointerY | PadAxisCode;
+export type TouchAxisCode = `Touch${number}${"X" | "Y" | "DeltaX" | "DeltaY"}`;
+
+/**
+ * The code of anything that has a value: the pointer's position, its
+ * movement, its wheel or its lock, a finger's place or movement, or a
+ * gamepad's axis.
+ *
+ * @category Models
+ */
+export type AxisCode =
+  | typeof pointerX
+  | typeof pointerY
+  | typeof pointerDeltaX
+  | typeof pointerDeltaY
+  | typeof pointerWheel
+  | typeof pointerLocked
+  | TouchAxisCode
+  | PadAxisCode;
 
 const known: ReadonlySet<string> = new Set(keyCodes);
 
@@ -344,6 +374,37 @@ export const pointerX = "PointerX";
  * @category Constants
  */
 export const pointerY = "PointerY";
+/**
+ * The code of the pointer's horizontal movement, whose value is how far it
+ * moved right since the previous sample, in CSS pixels, and is negative to
+ * the left. It moves while the pointer is locked, when `PointerX` stays put.
+ *
+ * @category Constants
+ */
+export const pointerDeltaX = "PointerDeltaX";
+/**
+ * The code of the pointer's vertical movement, whose value is how far it
+ * moved down since the previous sample, in CSS pixels, and is negative up.
+ *
+ * @category Constants
+ */
+export const pointerDeltaY = "PointerDeltaY";
+/**
+ * The code of the wheel, whose value is how far it turned since the previous
+ * sample, in the CSS pixels a page would scroll: positive toward the player,
+ * as a page scrolls down.
+ *
+ * @category Constants
+ */
+export const pointerWheel = "PointerWheel";
+/**
+ * The code of the pointer's lock, whose value is 1 while the page holds the
+ * pointer locked, hidden and moving only by `PointerDeltaX` and
+ * `PointerDeltaY`, and 0 otherwise.
+ *
+ * @category Constants
+ */
+export const pointerLocked = "PointerLocked";
 
 /**
  * Returns the code of a pointer button, or of the primary button when given
@@ -354,6 +415,33 @@ export const pointerY = "PointerY";
  */
 export const pointerButton = (button = 0): PointerButtonCode =>
   pointerCode(button);
+
+/**
+ * A finger's slot on a touch screen: the codes of its button and its axes.
+ *
+ * @category Models
+ */
+export interface TouchCodes {
+  /** The button held while a finger is in the slot. */
+  readonly down: TouchCode;
+  /** The finger's place, in CSS pixels from the left of the target. */
+  readonly x: TouchAxisCode;
+  /** The finger's place, in CSS pixels from the top of the target. */
+  readonly y: TouchAxisCode;
+  /** How far the finger moved right since the previous sample. */
+  readonly deltaX: TouchAxisCode;
+  /** How far the finger moved down since the previous sample. */
+  readonly deltaY: TouchAxisCode;
+}
+
+/**
+ * Returns the codes of a finger's slot on a touch screen. The first finger
+ * on the target takes slot 0, and each one after it the lowest slot free,
+ * which it keeps until it is lifted.
+ *
+ * @category Utilities
+ */
+export const touch = (slot: number): TouchCodes => touchCodes(slot);
 
 /**
  * Returns the code of a gamepad button. Gamepads and their buttons are
@@ -694,6 +782,7 @@ export interface StickBindings {
 const buttonCode = Schema.Union([
   Schema.Literals(keyCodes),
   Schema.TemplateLiteral(["Pointer", Schema.Number]),
+  Schema.TemplateLiteral(["Touch", Schema.Number]),
   Schema.TemplateLiteral(["Pad", Schema.Number, "Button", Schema.Number]),
 ]);
 const padAxisSchema = Schema.TemplateLiteral([
@@ -1239,12 +1328,54 @@ export interface PointerView {
   readonly x: number;
   /** CSS pixels from the top of that target. */
   readonly y: number;
+  /**
+   * CSS pixels the pointer moved right since the previous sample, negative
+   * to the left. It moves while the pointer is locked, when `x` stays put.
+   */
+  readonly deltaX: number;
+  /** CSS pixels the pointer moved down since the previous sample, negative up. */
+  readonly deltaY: number;
+  /**
+   * How far the wheel turned since the previous sample, in the CSS pixels a
+   * page would scroll: positive toward the player.
+   */
+  readonly wheel: number;
+  /** Whether the page holds the pointer locked: hidden, and moving only by `deltaX` and `deltaY`. */
+  readonly locked: boolean;
   /** Returns whether a button is held down. The button defaults to 0, the primary button. */
   readonly down: (button?: number) => boolean;
   /** Returns whether a button went down, as `KeyboardView.pressed` says. The button defaults to 0, the primary button. */
   readonly pressed: (button?: number) => boolean;
   /** Returns whether a button went up, as `KeyboardView.released` says. The button defaults to 0, the primary button. */
   readonly released: (button?: number) => boolean;
+  /**
+   * Returns a finger's slot on a touch screen. The first finger on the
+   * target takes slot 0, and each one after it the lowest slot free, which
+   * it keeps until it is lifted.
+   */
+  readonly touch: (slot: number) => TouchView;
+}
+
+/**
+ * A finger's slot on a touch screen, as a system reads it.
+ *
+ * @category Models
+ */
+export interface TouchView {
+  /** Whether a finger is in the slot. */
+  readonly held: boolean;
+  /** Whether a finger came down into the slot, as `KeyboardView.pressed` says. */
+  readonly pressed: boolean;
+  /** Whether the slot's finger was lifted, as `KeyboardView.released` says. */
+  readonly released: boolean;
+  /** CSS pixels from the left of the target, where the finger is or was last. */
+  readonly x: number;
+  /** CSS pixels from the top of the target. */
+  readonly y: number;
+  /** CSS pixels the finger moved right since the previous sample, negative to the left. */
+  readonly deltaX: number;
+  /** CSS pixels the finger moved down since the previous sample, negative up. */
+  readonly deltaY: number;
 }
 
 /**

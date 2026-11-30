@@ -56,7 +56,7 @@ export interface GamepadLike {
 }
 
 /**
- * The parts of an element the pointer is measured against.
+ * The parts of an element the pointer is measured against, and locked to.
  *
  * @category Models
  */
@@ -65,6 +65,7 @@ export interface PointerTarget extends EventTarget {
     readonly left: number;
     readonly top: number;
   };
+  readonly requestPointerLock?: () => unknown;
 }
 
 /**
@@ -80,6 +81,13 @@ export interface Options {
    * window.
    */
   readonly target?: PointerTarget;
+  /**
+   * Whether a press on `target` locks the pointer to it, for a camera turned
+   * with the mouse. The pointer is hidden, and only `PointerDeltaX` and
+   * `PointerDeltaY` move. Escape lets go of it, and the next press locks it
+   * again. Defaults to false.
+   */
+  readonly pointerLock?: boolean;
   /**
    * The codes of the keys whose default action in the page is prevented, such
    * as the arrows and the space bar, which scroll it.
@@ -146,6 +154,18 @@ export interface Options {
  * - Mouse buttons held together are tracked individually, even though the page
  *   reports every press but the first, and every release but the last, as
  *   moves.
+ * - `PointerDeltaX` and `PointerDeltaY` are the sum of the pointer's
+ *   `movementX` and `movementY` since the last sample, and `PointerWheel` the
+ *   sum of the wheel's `deltaY` over `target`, a line counted as 40 CSS
+ *   pixels and a page as 800. Each sample starts them again from 0.
+ * - `PointerLocked` follows the document's `pointerLockElement`, whoever
+ *   locked the pointer. With `pointerLock`, a press on `target` asks to lock
+ *   it there, and the app lets go of that lock when it is closed.
+ * - Each finger that comes down on `target` takes the lowest slot of
+ *   `Input.touch` free, by its `pointerId`, and keeps it until it is lifted,
+ *   or taken by the browser, or the page loses focus. Its deltas are how far
+ *   its place moved since the last sample. Each finger is the pointer too, as
+ *   before.
  * - Gamepads are read when the input stage samples the devices, once before
  *   each tick. Unplugging one releases all its inputs.
  * - An asset's path is read against the document's base, its `<base href>`,
