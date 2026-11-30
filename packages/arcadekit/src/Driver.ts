@@ -7,6 +7,7 @@
  *   const step = Driver.fixedStep(app, { hz: 60 })   // by hand: yield* step(seconds)
  *   yield* Driver.frames(app, { hz: 60 })            // in a page, once per repaint
  *   yield* Driver.interval(app, { hz: 60 })          // on a timer
+ *   yield* Driver.eachFrame((delta) => ...)          // no app, once per repaint
  *
  * A session ticks at the `hz` all its peers are made with, so its driver
  * takes no `hz`: `Driver.frames(session)`.
@@ -454,10 +455,14 @@ export const makeManualDisplay = (): ManualDisplay => {
   };
 };
 
-/** Returns what `frames` returns for a pace. */
-const loop = Effect.fnUntraced(function* <E>(pace: Pace<E>) {
+/**
+ * Runs `advance` once per frame of the display, with the real seconds since
+ * the frame before, until interrupted.
+ */
+const loop = Effect.fnUntraced(function* <E>(
+  advance: (delta: number) => Effect.Effect<unknown, E>
+) {
   const display = yield* Display;
-  const advance = stepper(pace);
   // When the frame before this one was, or undefined when time starts
   // over: at the first frame, and after the tab was hidden.
   let last: number | undefined;
@@ -567,8 +572,35 @@ export function frames<E>(
   target: Tickable<E> | Paced<E>,
   options?: StepOptions | PacedOptions
 ): Effect.Effect<never, E> {
-  return loop(paceOf(target, options));
+  return loop(stepper(paceOf(target, options)));
 }
+
+/**
+ * Calls `fn` once per frame of the display until interrupted, with the real
+ * seconds since the frame before. It needs no app: a menu polls a gamepad or
+ * moves a cursor with it.
+ *
+ *   Browser.runMain(Driver.eachFrame((delta) => menu.update(delta)))
+ *
+ * Beside a game, fork it into a scope, such as the scope of `Driver.run`'s
+ * `ready`, and it stops when the scope closes:
+ *
+ *   yield* Effect.forkScoped(Driver.eachFrame((delta) => cursor.move(delta)))
+ *
+ * - The first frame's `delta` is 0. Time is measured from it.
+ * - While the tab is hidden, `fn` is not called, and the hidden time doesn't
+ *   count: the first frame after it has a `delta` of 0.
+ * - Interrupting the fiber that runs it cancels its pending frame request and
+ *   stops watching the tab.
+ * - If `fn` throws, it stops the same way and dies with what `fn` threw.
+ *
+ * It follows `Display`, as `frames` does: `Browser.display` in a page, and a
+ * timer at 60 frames a second elsewhere.
+ *
+ * @category Running
+ */
+export const eachFrame = (fn: (delta: number) => void): Effect.Effect<never> =>
+  loop((delta) => Effect.sync(() => fn(delta)));
 
 /**
  * What `Driver.run` closes when it ends, beside the app it makes: a session,
@@ -615,7 +647,7 @@ const runMade = <
           restore(
             Effect.andThen(
               options?.ready?.(target) ?? Effect.void,
-              loop(paceOf(target, options))
+              loop(stepper(paceOf(target, options)))
             )
           ),
           target.close

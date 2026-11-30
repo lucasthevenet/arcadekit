@@ -472,6 +472,86 @@ describe("the frame loop", () => {
   );
 });
 
+describe("a loop with no app", () => {
+  it.effect(
+    "calls its function once a frame with the seconds since the last, and leaves nothing behind when its scope closes",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const deltas: number[] = [];
+        const scope = Scope.makeUnsafe();
+        yield* Scope.provide(
+          Effect.forkScoped(
+            Driver.eachFrame((delta) => {
+              deltas.push(delta);
+            }).pipe(withDisplay(display)),
+            { startImmediately: true }
+          ),
+          scope
+        );
+        expect(display.pending).toBe(1);
+        display.frame(1000);
+        display.frame(1016);
+        display.frame(1066);
+        expect(deltas).toEqual([0, 0.016, 0.05]);
+        expect(display.pending).toBe(1);
+        yield* Scope.close(scope, Exit.void);
+        expect(display.pending).toBe(0);
+        expect(display.watching).toBe(0);
+        expect(display.frame(1100)).toBe(0);
+        expect(deltas.length).toBe(3);
+      })
+  );
+
+  it.effect(
+    "is not called while the tab is hidden, and counts no hidden time",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const deltas: number[] = [];
+        const fiber = yield* Effect.forkChild(
+          Driver.eachFrame((delta) => {
+            deltas.push(delta);
+          }).pipe(withDisplay(display)),
+          { startImmediately: true }
+        );
+        display.frame(0);
+        display.frame(20);
+        display.hide();
+        expect(display.pending).toBe(0);
+        display.show();
+        display.frame(5000);
+        display.frame(5010);
+        expect(deltas).toEqual([0, 0.02, 0, 0.01]);
+        yield* Fiber.interrupt(fiber);
+      })
+  );
+
+  it.effect("stops and dies with what its function throws", () =>
+    Effect.gen(function* () {
+      const display = Driver.makeManualDisplay();
+      let calls = 0;
+      const fiber = yield* Effect.forkChild(
+        Driver.eachFrame(() => {
+          calls++;
+          if (calls === 2) {
+            throw new Error("the cursor is gone");
+          }
+        }).pipe(withDisplay(display)),
+        { startImmediately: true }
+      );
+      turn(display, 3, 0);
+      const exit = yield* Fiber.await(fiber);
+      const defect = Result.getOrThrow(Exit.findDefect(exit));
+      assert.instanceOf(defect, Error);
+      expect(defect.message).toBe("the cursor is gone");
+      expect(calls).toBe(2);
+      expect(display.pending).toBe(0);
+      expect(display.watching).toBe(0);
+    })
+  );
+});
+
 describe("the display when none is provided", () => {
   it.effect("is a timer, and stops with the loop", () =>
     Effect.gen(function* () {
