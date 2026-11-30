@@ -163,6 +163,26 @@ Two machines' clocks never run at quite the same rate. A peer whose clock runs f
 
 A driver runs a session's ticks at half their rate while its `lead` is 2 or more, so the others catch up. A program that steps a session by hand reads `session.lead` and waits a tick itself.
 
+## Keep playing in a background tab
+
+```ts sketch
+Browser.runMain(program, {
+  target: document.querySelector("canvas")!,
+  whenHidden: "play",
+});
+```
+
+A page pauses its frame loop while it is hidden, as when its player shows another tab, and the other peers wait for a peer that is paused. With `whenHidden: "play"`, a co-op game goes on while one player looks at another tab, and that player's peer keeps sending and receiving on every tick.
+
+- While the page is shown, the loop follows its repaints, as without the option.
+- While it is hidden, a worker's timer calls the loop 60 times a second, since a hidden page slows its own timers to once a second. `Driver.Display` never says the page is hidden.
+- While it is hidden, Effect's scheduler runs what it queues in tasks that a `MessageChannel` posts, which a hidden page doesn't slow down. A WebSocket's messages go out and come in on every tick.
+- The frame stage runs in each frame, though nobody sees it. The page's sound sleeps until the page is shown again.
+- A timer of the game's own, such as `Effect.sleep`, still fires at most once a second while the page is hidden.
+- The worker runs a script from a Blob URL. A page whose Content Security Policy restricts workers must allow `worker-src blob:`.
+
+A single-player game leaves the option out, and pauses while nobody sees it.
+
 ## Prepare a game for online play
 
 - **Check `from`, not the payload.** A handler receives the peer that issued an action. Check permissions against `from`, never against a name in the payload. See [check who issued an action](events-and-actions.md#check-who-issued-an-action).

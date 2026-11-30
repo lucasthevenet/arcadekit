@@ -62,6 +62,7 @@ Each tick needs a message from every peer, so a session depends on every peer fo
 - The peers are fixed when the session is made. No peer joins later, and a peer that stops, or leaves for good, is waited for.
 - Every message must arrive. A lost message leaves a tick that no peer can confirm, and the game stops for everyone. [Transports and relays](../guides/transports-and-relays.md) shows how a session sends again what a dropped socket lost.
 - A session can't rest. The other peers wait for its message on every tick, so it ticks at its `hz` even when nothing moves. `ticks: "whenNeeded"` is for single-player games.
+- A page pauses while it is hidden, so the others wait for a peer whose player shows another tab, unless the page [keeps playing in a background tab](../guides/sessions.md#keep-playing-in-a-background-tab).
 - Peers that were not made alike, or that drift apart, stop, since they no longer play one game.
 
 [Make a session](../guides/sessions.md#make-a-session) shows how to see which peers a tick waits for.
