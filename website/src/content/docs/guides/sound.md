@@ -49,6 +49,33 @@ Browser.runMain(Driver.run(App.define({ plugins: [Game] }), { hz: 60 }), {
 
 `Sound.plugin` provides `Sound.Player`, the service that plays sounds. A frame system plays a sound that no event stands for through it, as in `player.play((yield* Sound.Clips(Sfx)).click, { volume: 0.5 })`. The sound plays with the rest of its frame, merged with any other request for the same cue. A system of the tick or the input stage, or an action handler, that requires `Sound.Player` doesn't compile.
 
+## Pace a sound that plays many times a second
+
+A horde's hits come hundreds a second. Played as they come, they pile up into one roar, and every hit sounds the same. Give such a sound to its sheet with its pace, and it starts only as often as the pace allows, and each start varies:
+
+```ts
+import { Sound } from "arcadekit";
+
+const Sfx = Sound.sheet("game/Sfx", {
+  coin: "/coin.wav",
+  hit: {
+    file: "/hit.wav",
+    minGap: 0.05,
+    maxVoices: 4,
+    rateJitter: 0.08,
+    volumeJitter: 0.15,
+  },
+});
+```
+
+- `minGap` is the least time, in seconds, from one start of the sound to the next. A play sooner is dropped. The time is the frames' time, the sum of each frame's `delta`.
+- `maxVoices` is how many of the sound can play at once. A play while that many are playing is dropped, until one of them ends.
+- `rateJitter` varies each start's rate. At 0.08, each start plays at 0.92 to 1.08 times the rate it was asked for, drawn evenly, which also moves its pitch. `volumeJitter` does the same for the volume. Both are drawn from the frame stage's `Random`, the app's own generator, so they change nothing in the game, and a test with the same seed hears the same.
+- A dropped play is never heard later, and nothing that is playing is cut short to make room, which would be heard as a click.
+- The pace applies after the frame's merge: a sound requested several times in one frame is one play, and the pace decides whether it starts.
+- Each of the four is optional. A sound with none starts whenever it is played, at the rate and volume asked for. A value out of range, such as `maxVoices: 0` or `rateJitter: 1`, makes `Sound.sheet` throw.
+- The pace is a cue's. A track on a channel isn't paced.
+
 ## Play music that follows the game
 
 ```ts
@@ -141,7 +168,7 @@ The menu's UI sends `Choose` with what the player picked, `{ music: 0.5, effects
 
 Sound follows real time and isn't part of the game. A game with sound has the same hash, log, and save as one without. A replay or a server runs no frame stage, so it plays nothing.
 
-`Sound.Output` is where sound goes: how to open a speaker. It is a `Context.Reference` whose default goes nowhere, and then the cue system reads nothing. `Sound.plugin` opens the output when the app is made, and lets go of the speaker when the app is closed. `Sound.layer(speaker)` provides a speaker made by hand, open already. A test provides `Sound.makeRecorder()`, which plays nothing and records what it was asked. It records the cues in `played`, what each channel was told in `scored`, and what each channel plays now in `playing`. See [testing](testing.md#record-the-sound).
+`Sound.Output` is where sound goes: how to open a speaker. It is a `Context.Reference` whose default goes nowhere, and then the cue system reads nothing. `Sound.plugin` opens the output when the app is made, and lets go of the speaker when the app is closed. `Sound.layer(speaker)` provides a speaker made by hand, open already. A test provides `Sound.makeRecorder()`, which plays nothing and records what it was asked. It records the cues in `played`, what each channel was told in `scored`, and what each channel plays now in `playing`. Its cues play until its `end()`, so a sound with `maxVoices` starts again in a test only after it. See [testing](testing.md#record-the-sound).
 
 A system that asks for a sheet's clips has the sheet's `Sound.Plays` in its type, and so has the game, and only what says where the sound goes provides it. A page provides it for each sheet in its `sounds`, so a page not given one [doesn't compile](sound-in-a-page.md#give-the-page-its-cue-sheets). `Sound.layer(speaker)` and `Test.make` provide it for every sheet, and so does `Sound.layerNowhere`, which a server or a replay of such a game provides.
 

@@ -2196,6 +2196,8 @@ describe("a page's sound", () => {
       }[],
       /** Every source that was started as a channel's track. */
       loops: [] as Looped[],
+      /** Ends each cue that was started, in the order they were, as its end would. */
+      endings: [] as (() => void)[],
       resumed: 0,
       suspended: 0,
       closed: 0,
@@ -2229,6 +2231,7 @@ describe("a page's sound", () => {
             }
           },
           playbackRate: { value: 1 },
+          onended: null as ((event: globalThis.Event) => unknown) | null,
           connect(to: unknown) {
             gain = to as Gain;
             return to;
@@ -2246,6 +2249,9 @@ describe("a page's sound", () => {
               audio.loops.push(looped);
               return;
             }
+            audio.endings.push(() =>
+              source.onended?.(new globalThis.Event("ended"))
+            );
             audio.started.push({
               buffer: source.buffer,
               rate: source.playbackRate.value,
@@ -2378,8 +2384,9 @@ describe("a page's sound", () => {
     return {
       play: (
         cue: string | Sound.Clip,
-        options: Parameters<Sound.Speaker["play"]>[1]
-      ) => speaker.play(clipOf(cue), options),
+        options: Parameters<Sound.Speaker["play"]>[1],
+        ended: () => void = () => {}
+      ) => speaker.play(clipOf(cue), options, ended),
       music: (
         channel: string,
         track: string | Sound.Clip | undefined,
@@ -2539,6 +2546,31 @@ describe("a page's sound", () => {
   );
 
   it.effect(
+    "says a cue has ended when its source ends, and at once for one it doesn't start",
+    () =>
+      Effect.gen(function* () {
+        const { audio, output, page } = yield* build({ coin: "/coin.wav" });
+        const ended: string[] = [];
+        const cue = (name: string) =>
+          output.play("coin", { volume: 1, rate: 1 }, () => ended.push(name));
+        // Before the first touch nothing starts.
+        cue("untouched");
+        expect(ended).toEqual(["untouched"]);
+        page.send("keydown", { code: "Enter" });
+        cue("heard");
+        expect(audio.started.length).toBe(1);
+        expect(ended).toEqual(["untouched"]);
+        audio.endings[0]!();
+        expect(ended).toEqual(["untouched", "heard"]);
+        // Asleep, nothing starts either.
+        audio.state = "suspended";
+        cue("asleep");
+        expect(audio.started.length).toBe(1);
+        expect(ended).toEqual(["untouched", "heard", "asleep"]);
+      })
+  );
+
+  it.effect(
     "says once that a cue came before the first touch, by the first one's name, and not where no touch would help",
     () =>
       Effect.gen(function* () {
@@ -2615,10 +2647,10 @@ describe("a page's sound", () => {
           Sound.Clips(Sheet),
           Sound.layerNowhere
         );
-        output.play(coin, { volume: 1, rate: 1 });
+        output.play(coin, { volume: 1, rate: 1 }, () => {});
         output.music("score", coin, { volume: 1, fade: 0, once: false });
         page.send("pointerdown");
-        output.play(coin, { volume: 1, rate: 1 });
+        output.play(coin, { volume: 1, rate: 1 }, () => {});
         // No touch would have helped, so nothing is said of one.
         expect(logged).toEqual([]);
         yield* Scope.close(scope, Exit.void);
@@ -3352,7 +3384,7 @@ describe("a page's sound", () => {
         expect(bare.total).toBe(2);
         bare.send("pointerdown");
         bare.send("keydown", { code: "Enter" });
-        quiet.play(Sound.clip("x", {}), { volume: 1, rate: 1 });
+        quiet.play(Sound.clip("x", {}), { volume: 1, rate: 1 }, () => {});
         quiet.music("score", Sound.clip("y", {}), {
           volume: 1,
           fade: 1,

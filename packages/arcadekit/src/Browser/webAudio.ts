@@ -337,10 +337,11 @@ const openPage = (
   return {
     holders: 0,
     speaker: {
-      play(cue, { rate, volume }) {
+      play(cue, { rate, volume }, ended) {
         const buffer = bufferOf(cue);
         // Before the first touch, or before the file is here.
         if (audio === undefined || buffer === undefined) {
+          ended();
           // Before the first touch, on a page that could play it after:
           // said once, since nothing else tells why a game that opens
           // with a sound is not heard.
@@ -358,9 +359,11 @@ const openPage = (
         // is seen again: a cue started now would wait, and be heard with
         // every other that waited, all at once, when the audio wakes.
         if (audio.state !== undefined && audio.state !== "running") {
+          ended();
           return;
         }
         if (buffer instanceof Streamed) {
+          ended();
           // To be heard at once, a cue is decoded and waiting.
           if (!missing.has(buffer.url)) {
             missing.add(buffer.url);
@@ -375,6 +378,7 @@ const openPage = (
         const source = audio.createBufferSource();
         source.buffer = buffer;
         source.playbackRate.value = rate;
+        source.onended = ended;
         const gain = audio.createGain();
         gain.gain.value = volume * master;
         source.connect(gain);
@@ -466,7 +470,7 @@ export const layerSound = (
               return hold.page.speaker;
             };
             return {
-              play: (cue, options) => use().play(cue, options),
+              play: (cue, options, ended) => use().play(cue, options, ended),
               music: (channel, track, options) =>
                 use().music(channel, track, options),
             };

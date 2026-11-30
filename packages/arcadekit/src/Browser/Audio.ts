@@ -37,6 +37,8 @@ export interface ContextLike {
     buffer: unknown;
     loop: boolean;
     readonly playbackRate: { value: number };
+    /** Called once it has stopped, which frees a voice of a sound with `maxVoices`. */
+    onended: ((event: Event) => unknown) | null;
     connect(to: unknown): unknown;
     start(): void;
     stop(when?: number): void;
