@@ -11,7 +11,7 @@
  * No Effect dependency.
  */
 import type { Column } from "./Column.ts";
-import type { FieldKind, RefCodec } from "./component.ts";
+import type { FieldKind, NumberColumn, RefCodec } from "./component.ts";
 
 /** Folds one 32-bit word into a hash state. */
 export const add = (state: number, word: number): number => {
@@ -265,15 +265,29 @@ export const addColumn = (
 
 /**
  * Like `addColumn`, but folds each row into its own state, `states[i]`. Used
- * where the order of the rows must not matter.
+ * where the order of the rows must not matter. A row of a `Field.array` is
+ * its `length` numbers, folded in as `addColumn` folds them.
  */
 export const addColumnPerRow = (
   states: Int32Array,
   kind: FieldKind,
   column: Column,
   count: number,
-  codec?: RefCodec<unknown>
+  codec?: RefCodec<unknown>,
+  length?: number
 ): void => {
+  if (length !== undefined) {
+    const numbers = column as NumberColumn;
+    for (let i = 0; i < count; i++) {
+      states[i] = addColumn(
+        states[i]!,
+        kind,
+        numbers.subarray(i * length, i * length + length),
+        length
+      );
+    }
+    return;
+  }
   switch (kind) {
     case "f32": {
       const { buffer, byteOffset } = column as Float32Array;
@@ -331,19 +345,28 @@ const KIND_CODE: Record<FieldKind, number> = {
   transient: 10,
 };
 
+/** What a `Field.array`'s type is folded in with, before its length. */
+const ARRAY = 0x41_52_52_59;
+
 /**
  * Returns a component's identity as the hash sees it: its name, and the name
- * and type of each field, in definition order.
+ * and type of each field, in definition order. A `Field.array`'s type is its
+ * numbers' type and its length.
  */
 export const shapeOf = (
   name: string,
   fields: readonly string[],
-  kinds: readonly FieldKind[]
+  kinds: readonly FieldKind[],
+  lengths: readonly (number | undefined)[]
 ): number => {
   let h = addString(0, name);
   h = add(h, fields.length);
   for (let f = 0; f < fields.length; f++) {
     h = add(addString(h, fields[f]!), KIND_CODE[kinds[f]!]);
+    const length = lengths[f];
+    if (length !== undefined) {
+      h = add(add(h, ARRAY), length);
+    }
   }
   return finish(h);
 };

@@ -28,6 +28,7 @@
  */
 import { ChangeLog, RemovedReader } from "./changes.ts";
 import type { ChangeCursor, ChangeKind, SavedChanges } from "./changes.ts";
+import { copyRow } from "./Column.ts";
 import type { Column } from "./Column.ts";
 import {
   GENERATIONS,
@@ -44,12 +45,15 @@ import {
   refuseRetarget,
   targetOf,
   targetless,
+  writeNumbers,
 } from "./component.ts";
 import type {
   ComponentDef,
   ComponentInput,
   ComponentValue,
   Entity,
+  FieldKind,
+  NumberColumn,
   Schema,
   SingletonSpec,
   SingletonValue,
@@ -93,15 +97,29 @@ const FREE = -2;
 const SLOTS = INDEX_MASK + 1;
 /** What `hash` folds in before each singleton, to distinguish it from a sparse set. */
 const SINGLETON = 0x53_49_4e_47;
-/** A singleton's row as a moment keeps it: without its `transient` fields. */
-const keptRow = (single: Single): Record<string, unknown> => {
+/**
+ * A singleton's row as a moment keeps it: without its `transient` fields, and
+ * with a copy of each `Field.array`. A moment shares the last one kept while
+ * the singleton is not written since.
+ */
+const keptRow = (single: Single, at: number): Record<string, unknown> => {
+  if (single.kept !== undefined && single.version <= single.keptAt) {
+    single.keptAt = at;
+    return single.kept;
+  }
   const { def } = single;
   const row: Record<string, unknown> = {};
   for (let f = 0; f < def.fields.length; f++) {
     if (def.kinds[f] !== "transient") {
-      row[def.fields[f]!] = single.columns[def.fields[f]!]![0];
+      const column = single.columns[def.fields[f]!]!;
+      row[def.fields[f]!] =
+        def.lengths[f] === undefined
+          ? column[0]
+          : (column as NumberColumn).slice();
     }
   }
+  single.kept = row;
+  single.keptAt = at;
   return row;
 };
 
@@ -117,12 +135,18 @@ const rowsHash = (
       h,
       def.kinds[f]!,
       columns[def.fields[f]!]!,
-      count,
+      count * (def.lengths[f] ?? 1),
       def.codecs[f]
     );
   }
   return finish(h);
 };
+
+/** A field's kind in words: `f64`, or `f64[4]` for a `Field.array` of four. */
+const kindText = (
+  kind: FieldKind | undefined,
+  length: number | undefined
+): string => (length === undefined ? `${kind}` : `${kind}[${length}]`);
 
 const storageOf = (def: ComponentDef): 0 | 1 | 2 =>
   def.single ? 2 : def.storage === "sparse" ? 1 : 0;
@@ -1129,9 +1153,20 @@ export class World {
     }
     for (const key in value) {
       const given = value[key];
+      const field = def.schema[key]!;
       // A number named and not given is left as it was: `set` writes the
       // fields it is handed, and an undefined would be NaN among floats.
-      if (given !== undefined || isBoxed(def.schema[key]!.kind)) {
+      if (field.length !== undefined) {
+        if (given !== undefined) {
+          writeNumbers(
+            cols[key] as NumberColumn,
+            row,
+            field.length,
+            given as ArrayLike<number>,
+            `${def.name}.${key}`
+          );
+        }
+      } else if (given !== undefined || isBoxed(field.kind)) {
         cols[key]![row] = given;
       }
     }
@@ -1236,27 +1271,40 @@ export class World {
    * rollback restores it. Reading it changes nothing, so a world that has only
    * read a singleton hashes the same as one that never read it. Given a
    * component that is not a singleton, it throws.
+   *
+   * A `Field.array` reads as the world's own numbers, which a loop writes in
+   * place, and no assignment tells the world of that. With `writes`, a
+   * singleton that has an array field counts as written, as a term a query
+   * writes counts as written: what is written in place through the value
+   * from then on is hashed, saved, captured and rolled back with the rest.
+   * Ask for it again each tick that writes it.
+   *
+   *   world.singleton(Ground, { writes: true }).heights[i] = h
    */
-  singleton<S extends Schema>(spec: SingletonSpec<S>): SingletonValue<S> {
-    const found = this.singles[spec.component.id];
-    if (found !== undefined) {
-      if (found.initial === undefined) {
-        // Made by a load, which knew its fields and not its initial value.
-        found.initial = spec.initial;
-        if (!found.written) {
-          writeRow(spec.component, found.columns, 0, spec.initial);
-        }
+  singleton<S extends Schema>(
+    spec: SingletonSpec<S>,
+    options?: { readonly writes?: boolean }
+  ): SingletonValue<S> {
+    let single = this.singles[spec.component.id];
+    if (single === undefined) {
+      if (!spec.component.single) {
+        throw new Error(
+          `"${spec.component.name}" is a component, not a singleton. Define a singleton with Component.singleton.`
+        );
       }
-      return found.value as SingletonValue<S>;
+      single = this.single(spec.component);
+      single.initial = spec.initial;
+      writeRow(spec.component, single.columns, 0, spec.initial);
+    } else if (single.initial === undefined) {
+      // Made by a load, which knew its fields and not its initial value.
+      single.initial = spec.initial;
+      if (!single.written) {
+        writeRow(spec.component, single.columns, 0, spec.initial);
+      }
     }
-    if (!spec.component.single) {
-      throw new Error(
-        `"${spec.component.name}" is a component, not a singleton. Define a singleton with Component.singleton.`
-      );
+    if (options?.writes === true && single.arrays) {
+      this.writing(single);
     }
-    const single = this.single(spec.component);
-    single.initial = spec.initial;
-    writeRow(spec.component, single.columns, 0, spec.initial);
     return single.value as SingletonValue<S>;
   }
 
@@ -1285,19 +1333,39 @@ export class World {
         version: this.version.now,
         hash: 0,
         hashedAt: -1,
+        arrays: def.lengths.some((length) => length !== undefined),
+        kept: undefined,
+        keptAt: -1,
       };
       const made = single;
-      for (const field of def.fields) {
+      for (let f = 0; f < def.fields.length; f++) {
+        const field = def.fields[f]!;
+        const length = def.lengths[f];
         const column = columns[field]!;
         Object.defineProperty(value, field, {
           enumerable: true,
+          // A `Field.array`'s one row is its whole column.
           get: def.bools.includes(field)
             ? () => column[0] !== 0
-            : () => column[0],
-          set: (to: unknown) => {
-            this.writing(made);
-            column[0] = to;
-          },
+            : length === undefined
+              ? () => column[0]
+              : () => column,
+          set:
+            length === undefined
+              ? (to: unknown) => {
+                  this.writing(made);
+                  column[0] = to;
+                }
+              : (to: ArrayLike<number>) => {
+                  this.writing(made);
+                  writeNumbers(
+                    column as NumberColumn,
+                    0,
+                    length,
+                    to,
+                    `${def.name}.${field}`
+                  );
+                },
         });
       }
       this.singles[def.id] = single;
@@ -1469,8 +1537,16 @@ export class World {
       }
       for (let f = 0; f < def.fields.length; f++) {
         const column = cols[def.fields[f]!]!;
+        const length = def.lengths[f];
         if (row !== WHOLE) {
-          column[row] = copies[f];
+          if (length === undefined) {
+            column[row] = copies[f];
+          } else {
+            (column as NumberColumn).set(
+              copies[f] as NumberColumn,
+              row * length
+            );
+          }
         } else if (isBoxed(def.kinds[f]!)) {
           const from = copies[f] as unknown[];
           for (let r = 0; r < count; r++) {
@@ -1478,7 +1554,7 @@ export class World {
           }
         } else {
           (column as Float32Array).set(
-            (copies[f] as Float32Array).subarray(0, count)
+            (copies[f] as Float32Array).subarray(0, count * (length ?? 1))
           );
         }
       }
@@ -1555,7 +1631,8 @@ export class World {
     for (let f = 0; f < def.fields.length; f++) {
       const column = cols[def.fields[f]!]!;
       const kept = copies[f] as Column | undefined;
-      if (kept === undefined || kept.length < count) {
+      const values = count * (def.lengths[f] ?? 1);
+      if (kept === undefined || kept.length < values) {
         // Room for the column as it is now; a column only grows by doubling.
         copies[f] = column.slice(0, column.length);
       } else if (isBoxed(def.kinds[f]!)) {
@@ -1564,7 +1641,9 @@ export class World {
           to[r] = column[r];
         }
       } else {
-        (kept as Float32Array).set((column as Float32Array).subarray(0, count));
+        (kept as Float32Array).set(
+          (column as Float32Array).subarray(0, values)
+        );
       }
     }
     this.saved.push({ cols, copies, count, def, owner, row: WHOLE });
@@ -1582,7 +1661,13 @@ export class World {
     }
     const copies: unknown[] = [];
     for (let f = 0; f < def.fields.length; f++) {
-      copies.push(cols[def.fields[f]!]![row]);
+      const length = def.lengths[f];
+      const column = cols[def.fields[f]!]!;
+      copies.push(
+        length === undefined
+          ? column[row]
+          : (column as NumberColumn).slice(row * length, row * length + length)
+      );
     }
     this.saved.push({ cols, copies, count: 1, def, owner, row });
   }
@@ -1610,7 +1695,7 @@ export class World {
       );
     }
     this.componentsByName.set(def.name, def);
-    this.shapes[def.id] = shapeOf(def.name, def.fields, def.kinds);
+    this.shapes[def.id] = shapeOf(def.name, def.fields, def.kinds, def.lengths);
     this.registered[def.id] = true;
   }
 
@@ -1890,8 +1975,11 @@ export class World {
     for (const table of tables) {
       estimate += 64 + table.count * 8;
       for (const def of table.defs) {
-        for (const kind of def.kinds) {
-          estimate += table.count * (isBoxed(kind) ? 8 : WIDTH[kind as "f32"]);
+        for (let f = 0; f < def.kinds.length; f++) {
+          const kind = def.kinds[f]!;
+          estimate +=
+            table.count *
+            (isBoxed(kind) ? 8 : WIDTH[kind as "f32"] * (def.lengths[f] ?? 1));
         }
       }
     }
@@ -2157,7 +2245,7 @@ export class World {
         this.nextIndex = slots;
       },
       // Checked against the one this program defines.
-      component: (name, storage, fields, kinds) => {
+      component: (name, storage, fields, kinds, lengths) => {
         const def = this.componentsByName.get(name) ?? definedComponent(name);
         if (def === undefined) {
           throw new SnapshotError(
@@ -2172,14 +2260,20 @@ export class World {
         let same =
           storage === storageOf(def) && fields.length === def.fields.length;
         for (let f = 0; same && f < fields.length; f++) {
-          same = fields[f] === def.fields[f] && kinds[f] === def.kinds[f];
+          same =
+            fields[f] === def.fields[f] &&
+            kinds[f] === def.kinds[f] &&
+            lengths[f] === def.lengths[f];
         }
         if (!same) {
           const was = fields
-            .map((field, f) => `${field}: ${kinds[f]}`)
+            .map((field, f) => `${field}: ${kindText(kinds[f], lengths[f])}`)
             .join(", ");
           const is = def.fields
-            .map((field, f) => `${field}: ${def.kinds[f]}`)
+            .map(
+              (field, f) =>
+                `${field}: ${kindText(def.kinds[f], def.lengths[f])}`
+            )
             .join(", ");
           throw new SnapshotError(
             "component changed",
@@ -2518,7 +2612,8 @@ export class World {
           def.kinds[f]!,
           set.columns[def.fields[f]!]!,
           count,
-          def.codecs[f]
+          def.codecs[f],
+          def.lengths[f]
         );
       }
       let members = 0;
@@ -2622,7 +2717,7 @@ export class World {
       tables: this.tables.map((table) => table.keep(at)),
       sets: this.sparseList.map((set) => set.keep(at)),
       singles: this.writtenSingles().map(
-        (single) => [single, keptRow(single)] as const
+        (single) => [single, keptRow(single, at)] as const
       ),
       slots: this.nextIndex,
       alive: this.alive,
@@ -3019,7 +3114,7 @@ export class World {
       const dst = to.columns[def.id]!;
       for (let f = 0; f < def.fields.length; f++) {
         const name = def.fields[f];
-        dst[name!]![newRow] = src[name!]![oldRow];
+        copyRow(src[name!]!, oldRow, dst[name!]!, newRow, def.lengths[f]);
       }
     }
     const moved = from.swapRemove(oldRow);

@@ -5,7 +5,7 @@
  *
  * No Effect dependency.
  */
-import { growColumn, makeColumn } from "./Column.ts";
+import { growColumn, makeColumn, moveRow } from "./Column.ts";
 import type { Column } from "./Column.ts";
 import {
   NO_ENTITY,
@@ -13,8 +13,14 @@ import {
   entityOf,
   idOf,
   isBoxed,
+  writeNumbers,
 } from "./component.ts";
-import type { ComponentDef, Entity, FieldKind } from "./component.ts";
+import type {
+  ComponentDef,
+  Entity,
+  FieldKind,
+  NumberColumn,
+} from "./component.ts";
 import { refuseUnsaved } from "./format.ts";
 
 /** A component's columns, by field. @internal */
@@ -47,7 +53,10 @@ export interface Kept {
 export const makeColumns = (def: ComponentDef, capacity: number): Columns => {
   const cols: Columns = {};
   for (let f = 0; f < def.fields.length; f++) {
-    cols[def.fields[f]!] = makeColumn(def.kinds[f]!, capacity);
+    cols[def.fields[f]!] = makeColumn(
+      def.kinds[f]!,
+      capacity * (def.lengths[f] ?? 1)
+    );
   }
   return cols;
 };
@@ -60,7 +69,11 @@ export const growColumns = (
 ): void => {
   for (let f = 0; f < def.fields.length; f++) {
     const name = def.fields[f];
-    cols[name!] = growColumn(def.kinds[f]!, cols[name!]!, capacity);
+    cols[name!] = growColumn(
+      def.kinds[f]!,
+      cols[name!]!,
+      capacity * (def.lengths[f] ?? 1)
+    );
   }
 };
 
@@ -75,7 +88,8 @@ const notGiven = (kind: FieldKind): unknown =>
 
 /**
  * Writes one row of a component, a number that isn't given as 0 and an entity
- * that isn't given as none.
+ * that isn't given as none. A `Field.array` is copied in, and holds zeros
+ * where it isn't given.
  * @internal
  */
 export const writeRow = (
@@ -89,11 +103,28 @@ export const writeRow = (
   for (let f = 0; f < def.fields.length; f++) {
     const name = def.fields[f];
     const given = from === undefined ? undefined : from[name!];
-    cols[name!]![row] = given === undefined ? notGiven(def.kinds[f]!) : given;
+    const length = def.lengths[f];
+    if (length === undefined) {
+      cols[name!]![row] = given === undefined ? notGiven(def.kinds[f]!) : given;
+    } else if (given === undefined) {
+      (cols[name!] as NumberColumn).fill(
+        0,
+        row * length,
+        row * length + length
+      );
+    } else {
+      writeNumbers(
+        cols[name!] as NumberColumn,
+        row,
+        length,
+        given as ArrayLike<number>,
+        `${def.name}.${name!}`
+      );
+    }
   }
 };
 
-/** Reads one row of a component as an object. @internal */
+/** Reads one row of a component as an object, a `Field.array` copied. @internal */
 export const readRow = (
   def: ComponentDef,
   cols: Columns,
@@ -102,7 +133,14 @@ export const readRow = (
   const out: Record<string, unknown> = {};
   for (let f = 0; f < def.fields.length; f++) {
     const name = def.fields[f];
-    out[name!] = cols[name!]![row];
+    const length = def.lengths[f];
+    out[name!] =
+      length === undefined
+        ? cols[name!]![row]
+        : (cols[name!] as NumberColumn).slice(
+            row * length,
+            row * length + length
+          );
   }
   for (let b = 0; b < def.bools.length; b++) {
     const name = def.bools[b]!;
@@ -303,7 +341,7 @@ export class Table {
       for (let f = 0; f < def.fields.length; f++) {
         if (def.kinds[f] !== "transient") {
           const name = def.fields[f]!;
-          copy[name] = cols[name]!.slice(0, count);
+          copy[name] = cols[name]!.slice(0, count * (def.lengths[f] ?? 1));
         }
       }
       columns[id] = copy;
@@ -348,7 +386,7 @@ export class Table {
       for (let f = 0; f < def.fields.length; f++) {
         const col = cols[def.fields[f]!]!;
         if (row !== last) {
-          col[row] = col[last];
+          moveRow(col, last, row, def.lengths[f]);
         }
         if (isBoxed(def.kinds[f]!)) {
           col[last] = undefined;
@@ -486,7 +524,10 @@ export class SparseSet {
       for (let f = 0; f < def.fields.length; f++) {
         if (def.kinds[f] !== "transient") {
           const name = def.fields[f]!;
-          columns[name] = this.columns[name]!.slice(0, count);
+          columns[name] = this.columns[name]!.slice(
+            0,
+            count * (def.lengths[f] ?? 1)
+          );
         }
       }
       kept = { set: this, count, members: this.dense.slice(0, count), columns };
@@ -512,7 +553,7 @@ export class SparseSet {
     for (let f = 0; f < def.fields.length; f++) {
       const col = this.columns[def.fields[f]!]!;
       if (pos !== last) {
-        col[pos] = col[last];
+        moveRow(col, last, pos, def.lengths[f]);
       }
       if (isBoxed(def.kinds[f]!)) {
         col[last] = undefined;

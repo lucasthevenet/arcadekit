@@ -450,6 +450,7 @@ describe("required components", () => {
       | "schema"
       | "fields"
       | "kinds"
+      | "lengths"
       | "codecs"
       | "bools"
       | "storage"
@@ -461,7 +462,7 @@ describe("required components", () => {
       | "of"
     >();
     expectTypeOf<Exclude<keyof typeof Field.f32, symbol>>().toEqualTypeOf<
-      "kind" | "codec" | "initial" | "bool"
+      "kind" | "codec" | "initial" | "bool" | "length"
     >();
     expectTypeOf<ValueOf<typeof Rock.schema>>().toEqualTypeOf<{
       hp: number;
