@@ -5,10 +5,13 @@ import {
   Action,
   App,
   Assets,
+  Commands,
+  Component,
   Event,
   Field,
   Input,
   Plugin,
+  Query,
   Singleton,
   Sound,
   System,
@@ -160,4 +163,68 @@ describe("a game under test", () => {
       expect(game.app.time.elapsed).toBeCloseTo(1 / 30);
     })
   );
+});
+
+describe("a game under test with plugins of the test's own", () => {
+  const Health = Component.define("ts/Health", { hp: Field.i32 });
+  // A rules plugin, as a harness hands one out with what it stages.
+  const Staged = Plugin.make("ts/Staged", {
+    setup: Effect.gen(function* () {
+      (yield* Commands.spawns(Health)).spawn(Health.of({ hp: 10 }));
+    }),
+  });
+  const Harnessed = App.define({ plugins: [Staged] });
+  // A test's stand-in for a part of the rules.
+  const Striking = Plugin.make("ts/Striking", {
+    systems: [
+      System.tick("ts/Strike", function* () {
+        (yield* Query.View(Query.all(Health).pipe(Query.writes(Health)))).each(
+          (health) => {
+            health.hp -= 3;
+          }
+        );
+      }),
+    ],
+  });
+
+  it.effect("runs them after the game's plugins", () =>
+    Effect.gen(function* () {
+      const game = yield* Test.make(Harnessed, { plugins: [Striking] });
+      yield* game.step();
+      yield* game.step();
+      const [health] = (yield* game.app.read(
+        Query.View(Query.all(Health))
+      )).single();
+      expect(health.hp).toBe(4);
+    })
+  );
+
+  it("checks the order of the game they make, as App.define does", () => {
+    const Healing = App.define({
+      plugins: [Staged],
+      systems: [
+        System.tick("ts/Heal", function* () {
+          (yield* Query.View(
+            Query.all(Health).pipe(Query.writes(Health))
+          )).each((health) => {
+            health.hp += 1;
+          });
+        }),
+      ],
+    });
+    const Watching = Plugin.make("ts/Watching", {
+      systems: [
+        System.tick("ts/Watch", function* () {
+          yield* Query.View(Query.all(Health).pipe(Query.changed(Health)));
+        }),
+      ],
+    });
+    // @ts-expect-error ts/Watch runs ahead of ts/Heal, which writes what it watches
+    void Test.make(Healing, { plugins: [Watching] });
+    // A helper can't take the list: the compiler reads no order in it.
+    const harness = <P extends App.Plugins>(plugins: readonly [...P]) =>
+      // @ts-expect-error a list typed by a generic is refused
+      App.define({ plugins: [Staged, ...plugins] });
+    expect(harness).toBeTypeOf("function");
+  });
 });

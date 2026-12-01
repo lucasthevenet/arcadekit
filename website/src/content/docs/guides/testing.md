@@ -45,7 +45,9 @@ it.effect("adds points", () =>
 - `yield* game.rest()` steps until the app is settled, as a driver that ticks only when needed would, and succeeds with the number of ticks it ran. It dies after 1000 ticks, or the limit it is given, for a game that never settles.
 - `game.app` is the app itself. `app.dispatch` applies an action at once, for testing a rule and its refusals: it fails with the refusal, and `yield* Effect.exit(app.dispatch(...))` gives the outcome as a value. `app.read` takes `World`, `Time`, a query that only reads, a singleton or a state, and nothing that writes. A tick fails with what a system fails with, and a call made where it may not be, such as `app.tick` from inside a tick, dies with a message that says so.
 
-A test changes the game as a player does, with an action. It sets the scene with a plugin of its own, whose `setup` spawns what the test needs.
+A test changes the game as a player does, with an action. It sets the scene with a plugin of its own, whose `setup` spawns what the test needs. `Test.make(game, { plugins: [Staged] })` adds such plugins to a game the test didn't define. They are installed after the game's plugins, so their systems run ahead of the game's own, and the order is checked as `App.define` checks it.
+
+- The test writes that list where it calls `Test.make`. A helper that takes the plugins or the systems as an argument can't hand them on to `App.define`, `Plugin.make` or `Test.make`: the compiler reads no order in a list typed by a generic, so it refuses it.
 
 - An app has a scope of its own, so making one needs no `Effect.scoped`. It holds what it opened until `app.close`. The stand-ins hold nothing. A test that opens something real, such as a page's devices or a socket, closes the app when it is done.
 - Game time is `Time`, and a test advances it by ticking. A step is a sixtieth of a second of game time, however long the test takes. Effect's `TestClock`, which `it.effect` provides, doesn't affect it. A test that waits in real time, on a socket or a timer of the page, is `it.live`.
