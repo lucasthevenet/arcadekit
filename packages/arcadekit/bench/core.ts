@@ -358,6 +358,76 @@ export const inUnit = (
           ? { value: ms / 1e6, unit: "MB held" }
           : { value: (ms * 1e6) / N, unit: "ns/entity" };
 
+/**
+ * What a hash check costs a world of 1,000 entities that holds a stage's
+ * ground, 101 by 101 heights in f64: as a `Field.array`, as a `Field.ref`
+ * whose codec writes base64 text, as grimbonk's port held them for want of
+ * an array field, or not at all. A hash check is a full hash, which a replay
+ * and a session take, and which hashes every column again.
+ */
+const groundHash = (held: "array" | "ref" | "none"): Variant => ({
+  unit: "matches",
+  label: `world._fullHash(): 1,000 entities, ${held === "none" ? "and no ground" : held === "array" ? "and 101 × 101 f64 heights in a Field.array" : "and the heights in a Field.ref of base64"}`,
+  run: () => {
+    const side = 101;
+    const heights = Float64Array.from(
+      { length: side * side },
+      (_, i) => Math.sin(i) * 7
+    );
+    const Body = Component.define("bench/Body", {
+      x: Field.f64,
+      y: Field.f64,
+      z: Field.f64,
+    });
+    const world = new World();
+    for (let i = 0; i < 1000; i++) {
+      world.spawn(Body.of({ x: i, y: 0, z: i }));
+    }
+    // Made here, so that no other variant's program has them.
+    if (held === "array") {
+      const Ground = Component.singleton(
+        "bench/Ground",
+        { heights: Field.array(Field.f64, side * side) },
+        { heights }
+      );
+      world.singleton(Ground).heights = heights;
+    } else if (held === "ref") {
+      const Ground = Component.singleton(
+        "bench/Ground",
+        {
+          heights: Field.ref<Float64Array>(
+            {
+              encode: (value) =>
+                Buffer.from(
+                  value.buffer,
+                  value.byteOffset,
+                  value.byteLength
+                ).toString("base64"),
+              decode: (data) =>
+                new Float64Array(
+                  Uint8Array.from(Buffer.from(data as string, "base64")).buffer
+                ),
+            },
+            new Float64Array(0)
+          ),
+        },
+        { heights: new Float64Array(0) }
+      );
+      world.singleton(Ground).heights = heights;
+    }
+    let sink = 0;
+    const ms = measure(
+      () => {
+        sink ^= world._fullHash();
+      },
+      300,
+      80
+    );
+    void sink;
+    return ms;
+  },
+});
+
 export const variants: Record<string, Variant> = {
   raw: {
     label: "eachChunk: raw typed-array columns",
@@ -938,6 +1008,10 @@ export const variants: Record<string, Variant> = {
       return ms;
     },
   },
+
+  hashGround: groundHash("array"),
+  hashGroundRef: groundHash("ref"),
+  hashGroundNone: groundHash("none"),
 
   // Change detection. A write is noticed per row, and only for a component
   // some query watches: here Position, watched by `Repositioned`. Before

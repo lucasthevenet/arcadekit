@@ -25,8 +25,12 @@ export interface SnapshotComponent {
   name: string;
   /** Where its data is stored: in tables, in a sparse set, or as a single value for the world. */
   storage: "table" | "sparse" | "singleton";
-  /** Its fields, each with its name and kind, in the order they were defined. */
-  fields: { name: string; kind: FieldKind }[];
+  /**
+   * Its fields, each with its name and kind, in the order they were defined.
+   * A `Field.array` has its `length` too, the numbers each value holds, which
+   * its column holds row after row.
+   */
+  fields: { name: string; kind: FieldKind; length?: number }[];
 }
 
 /**
@@ -148,6 +152,7 @@ const listed = (component: SnapshotComponent): Listed => ({
   name: component.name,
   fields: component.fields.map((field) => field.name),
   kinds: component.fields.map((field) => field.kind),
+  lengths: component.fields.map((field) => field.length),
   component,
 });
 
@@ -157,9 +162,9 @@ const columnsFor = (
   count: number
 ): Record<string, Column> => {
   const columns: Record<string, Column> = {};
-  for (const { kind, name } of component.fields) {
+  for (const { kind, length, name } of component.fields) {
     if (kind !== "transient") {
-      columns[name] = columnOf(kind, count);
+      columns[name] = columnOf(kind, count * (length ?? 1));
     }
   }
   return columns;
@@ -186,7 +191,7 @@ const reading = (): [SnapshotContents, Target<Listed>] => {
     freed(indexes) {
       contents.freed = [...indexes];
     },
-    component(name, code, names, kinds) {
+    component(name, code, names, kinds, lengths) {
       const storage = STORAGES[code];
       if (storage === undefined) {
         throw corrupt(
@@ -199,7 +204,12 @@ const reading = (): [SnapshotContents, Target<Listed>] => {
         if (kind === undefined) {
           throw corrupt("a field is of a kind this version does not know");
         }
-        fields.push({ name: field, kind });
+        const length = lengths[f];
+        fields.push(
+          length === undefined
+            ? { name: field, kind }
+            : { name: field, kind, length }
+        );
       }
       const component: SnapshotComponent = { name, storage, fields };
       contents.components.push(component);
@@ -321,10 +331,10 @@ export const writeSnapshot = (contents: SnapshotContents): Uint8Array => {
     columns: Record<string, Column> | undefined,
     count: number
   ): Record<string, Column> => {
-    for (const { kind, name } of component.fields) {
-      if (kind !== "transient" && columns?.[name]?.length !== count) {
+    for (const { kind, length = 1, name } of component.fields) {
+      if (kind !== "transient" && columns?.[name]?.length !== count * length) {
         throw corrupt(
-          `"${component.name}.${name}" has no column of ${count} values`
+          `"${component.name}.${name}" has no column of ${count * length} values`
         );
       }
     }

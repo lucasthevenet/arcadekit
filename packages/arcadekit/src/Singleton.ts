@@ -20,12 +20,14 @@ import { Component } from "./Ecs/component.ts";
 import type {
   ComponentDef,
   FieldDef,
+  ReadOnlyValue,
   Schema,
   SingletonSpec,
   ValueOf,
 } from "./Ecs/component.ts";
 import { World } from "./Services.ts";
 import type { Sim } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
 
@@ -51,10 +53,11 @@ interface Writes extends WritesObject {}
  * plain data, and so is a spread of it, `{ ...(yield* Singleton.Read(Score)) }`. Whole, it is
  * refused as a view's value, by `View.publish` and `View.Port.publish`, and as
  * what `when` returns, since it would never differ from one frame to the next.
+ * A `Field.array` reads as the world's own numbers, typed read-only.
  *
  * @category Models
  */
-export type Read<S extends Schema> = Readonly<ValueOf<S>> & Live;
+export type Read<S extends Schema> = ReadOnlyValue<ValueOf<S>, S> & Live;
 
 /**
  * The value `yield* Singleton.Write(T)` gives for the singleton `T`: the world's own
@@ -100,6 +103,16 @@ const valueOf = <S extends Schema>(
   singleton: Singleton<S>
 ): Read<S> => service(given, World).singleton(singleton);
 
+// A singleton with a `Field.array` counts as written when it is asked for:
+// what is written in place through its numbers is not seen.
+const writableOf = <S extends Schema>(
+  given: Given,
+  singleton: Singleton<S>
+): ValueOf<S> & Live & Writes =>
+  whole(service(given, World)).singleton(singleton, {
+    writes: true,
+  }) as ValueOf<S> & Live & Writes;
+
 /**
  * Asks for a singleton's value in the world, read-only, as a
  * `Singleton.Read`. The code of any stage can ask.
@@ -120,18 +133,16 @@ export const Read = <S extends Schema>(
  *   const score = yield* Singleton.Write(Score)
  *   score.points += 10
  *
+ * A singleton with a `Field.array` counts as written once it is asked for,
+ * so that what is written in place through its numbers is hashed, saved and
+ * rewound. Ask for it with `Singleton.Read` where the code only reads it.
+ *
  * @category Capabilities
  */
 export const Write = <S extends Schema>(
   singleton: Singleton<S>
 ): Effect.Effect<ValueOf<S> & Live & Writes, never, World | Sim> =>
-  lookup(
-    valueOf as (
-      given: Given,
-      singleton: Singleton<S>
-    ) => ValueOf<S> & Live & Writes,
-    singleton
-  );
+  lookup(writableOf, singleton);
 
 /**
  * Defines a singleton from its name, its fields, and `initial`, its value in a

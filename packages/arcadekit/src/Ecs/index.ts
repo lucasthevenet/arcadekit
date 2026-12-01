@@ -22,20 +22,23 @@
  */
 export {
   Component,
+  Entity,
   entityGeneration,
   entityIndex,
   Field,
 } from "./component.ts";
 export type { PatchOf, RelationDef, TargetField } from "./relation.ts";
 export type {
+  ArrayFieldDef,
   ComponentDef,
   ComponentInput,
   ComponentValue,
-  Entity,
   FieldDef,
   FieldKind,
   InputOf,
+  NumberColumn,
   OnTargetDespawn,
+  ReadOnlyValue,
   ReadonlyColumn,
   WritableColumn,
   RefCodec,

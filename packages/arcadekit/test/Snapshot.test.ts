@@ -487,11 +487,11 @@ describe("a snapshot that cannot be loaded", () => {
       expect(problemOf(() => loaded(bytes)).problem).toBe("not a snapshot");
     }
     const newer = sample();
-    new DataView(newer.buffer).setUint32(4, 5, true);
+    new DataView(newer.buffer).setUint32(4, 6, true);
     const error = problemOf(() => loaded(newer));
     expect(error.problem).toBe("newer format");
     expect(error.message).toMatch(
-      /format 5, and this version reads formats 1 to 4/
+      /format 6, and this version reads formats 1 to 5/
     );
   });
 

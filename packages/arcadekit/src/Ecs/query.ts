@@ -1295,10 +1295,12 @@ export class QueryView<D extends Terms = Terms> {
                 : [{ columns, count: table.count }];
             })
           : [set];
+      const def = this.spec.terms[k]!;
       for (const { columns, count } of held) {
         for (const field of this.readOnlyFields[k]!) {
           const column = columns[field]!;
-          kept.push({ term: k, field, column, copy: column.slice(0, count) });
+          const values = count * (def.lengths[def.fields.indexOf(field)] ?? 1);
+          kept.push({ term: k, field, column, copy: column.slice(0, values) });
         }
       }
     }
