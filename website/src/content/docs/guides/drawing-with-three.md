@@ -88,14 +88,14 @@ A frame-stage system of one of two types draws each kind of entity:
 - `Three.instances` draws every entity of a kind as an instance of one mesh. Use it for crowds.
 - `Three.objects` keeps one `Object3D` per entity, for the few entities that are more than a copy of one mesh.
 
-[Instances and objects](instances-and-objects.md) covers both. [Textures and models](textures-and-models.md) covers looks built from a level's files, and [interpolation](between-two-ticks.md) covers smooth motion at any refresh rate.
+[Instances and objects](instances-and-objects.md) covers both, and how a frame system of your own draws what they don't, into a `Three.batch` or a `Three.pool`. [Textures and models](textures-and-models.md) covers looks built from a level's files, and [interpolation](between-two-ticks.md) covers smooth motion at any refresh rate.
 
 ## Choose an entry point
 
 | Entry | Contents | Imports |
 | --- | --- | --- |
 | `@arcadekit/three` | Both modules below, as `import { Gltf, Three } from "@arcadekit/three"` | `arcadekit`, `effect`, `three` |
-| `@arcadekit/three/Three` | The plugin, the scene, the renderer, `instances` and `objects`, `instancesFrom` and `objectsFrom` for a look built from a bundle, `texture`, `sprite`, `camera2d`, and `toPlane` | `arcadekit`, `effect`, `three` |
+| `@arcadekit/three/Three` | The plugin, the scene, the renderer, `instances` and `objects`, `instancesFrom` and `objectsFrom` for a look built from a bundle, `batch` and `pool` for what a frame system of the game's own draws, `texture`, `sprite`, `camera2d`, and `toPlane` | `arcadekit`, `effect`, `three` |
 | `@arcadekit/three/Gltf` | `model`, the glTF asset, and `mesh` | `arcadekit`, `effect`, `three`, and Three.js's glTF loader from `three/addons` |
 
 Models have their own module because they bring Three.js's glTF loader, which a game without models doesn't need to ship. Nothing in `Three` imports the loader, so a game whose bundles hold textures alone draws them with `Three` and never loads it.

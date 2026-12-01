@@ -1,8 +1,15 @@
+import * as Assets from "arcadekit/Assets";
 import { entityIndex } from "arcadekit/Ecs";
 import type { Entity, EntityColumn } from "arcadekit/Ecs";
+import { Effect } from "effect";
 import type { Object3D, Scene as ThreeScene } from "three";
 
-import type { Holdings, Kept } from "./SceneHoldings.ts";
+import { FromAssets } from "./AssetsBuilt.ts";
+import { Scene } from "./Scene.ts";
+import type { SceneShape } from "./Scene.ts";
+import { Holdings, heldIn } from "./SceneHoldings.ts";
+import type { Kept } from "./SceneHoldings.ts";
+import type { Entries } from "./Three.ts";
 
 /**
  * One `Object3D` per entity, kept while a system claims it each frame. An
@@ -125,5 +132,90 @@ export class PoolObjects<O extends Object3D> implements Kept {
     }
     this.live.length = 0;
     this.holdings.letGo();
+  }
+}
+
+/**
+ * A pool whose objects need no assets: what `Three.pool` makes. Each app has
+ * its objects, kept with what the scene holds, by the pool.
+ *
+ * @internal
+ */
+export class PoolHandle<O extends Object3D> {
+  private readonly use: Effect.Effect<PoolObjects<O>, never, Scene>;
+
+  constructor(
+    readonly name: string,
+    options: {
+      readonly make: (entity: Entity) => O;
+      readonly free?: ((object: O, entity: Entity) => void) | undefined;
+    }
+  ) {
+    this.use = Effect.map(Scene, (shown) => {
+      const { kept, owned } = heldIn(shown);
+      let made = kept.get(this) as PoolObjects<O> | undefined;
+      if (made === undefined) {
+        made = new PoolObjects(
+          shown.scene,
+          options.make,
+          options.free,
+          new Holdings(owned)
+        );
+        kept.set(this, made);
+      }
+      return made;
+    });
+  }
+
+  [Symbol.iterator]() {
+    return this.use[Symbol.iterator]();
+  }
+}
+
+/**
+ * A pool whose objects are made from a bundle's assets: what `Three.pool`
+ * makes with `from`.
+ *
+ * @internal
+ */
+export class BundledPoolHandle<O extends Object3D> {
+  private readonly use: Effect.Effect<
+    PoolObjects<O> | undefined,
+    never,
+    Scene | Assets.Store
+  >;
+
+  constructor(
+    readonly name: string,
+    options: {
+      readonly from: Assets.Bundle<Entries>;
+      readonly make: (entity: Entity, assets: never) => O;
+      readonly free?: ((object: O, entity: Entity) => void) | undefined;
+    }
+  ) {
+    const made = (shown: SceneShape, store: Assets.StoreShape) => {
+      const { kept, owned } = heldIn(shown);
+      let sourced = kept.get(this) as FromAssets<PoolObjects<O>> | undefined;
+      if (sourced === undefined) {
+        sourced = new FromAssets(
+          store,
+          options.from,
+          (assets: never) =>
+            new PoolObjects(
+              shown.scene,
+              (entity) => options.make(entity, assets),
+              options.free,
+              new Holdings(owned)
+            )
+        );
+        kept.set(this, sourced);
+      }
+      return sourced.now();
+    };
+    this.use = Effect.zipWith(Scene, Assets.Store, made);
+  }
+
+  [Symbol.iterator]() {
+    return this.use[Symbol.iterator]();
   }
 }

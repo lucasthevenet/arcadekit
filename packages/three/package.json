@@ -37,6 +37,11 @@
       "types": "./dist/Assets.d.ts",
       "default": "./dist/Assets.js"
     },
+    "./Batch": {
+      "source": "./src/Batch.ts",
+      "types": "./dist/Batch.d.ts",
+      "default": "./dist/Batch.js"
+    },
     "./Camera": {
       "source": "./src/Camera.ts",
       "types": "./dist/Camera.d.ts",
@@ -56,6 +61,11 @@
       "source": "./src/Objects.ts",
       "types": "./dist/Objects.d.ts",
       "default": "./dist/Objects.js"
+    },
+    "./Pool": {
+      "source": "./src/Pool.ts",
+      "types": "./dist/Pool.d.ts",
+      "default": "./dist/Pool.js"
     },
     "./Renderer": {
       "source": "./src/Renderer.ts",

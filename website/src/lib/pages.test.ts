@@ -56,10 +56,12 @@ describe("the site's pages", () => {
     expect(pages.packages[1]?.modules).toStrictEqual(["Arcade"]);
     expect(pages.packages[2]?.modules).toStrictEqual([
       "Assets",
+      "Batch",
       "Camera",
       "Gltf",
       "Instances",
       "Objects",
+      "Pool",
       "Renderer",
       "Scene",
       "Sprite",
@@ -164,9 +166,11 @@ describe("the sidebar", () => {
       {
         label: "Drawing",
         items: [
+          "reference/three/Batch",
           "reference/three/Camera",
           "reference/three/Instances",
           "reference/three/Objects",
+          "reference/three/Pool",
           "reference/three/Sprite",
         ],
       },

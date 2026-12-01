@@ -1,4 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import {
+  afterEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  vi,
+} from "@effect/vitest";
 /// <reference types="node" />
 import {
   Action,
@@ -9,6 +16,7 @@ import {
   Component,
   EntityId,
   Plugin,
+  Query,
   State,
   System,
   Transform3d,
@@ -271,6 +279,10 @@ const makeTrees = (
   });
   return { Trees, freed, looks };
 };
+
+/** What a system requires, as the compiler reads it. */
+type Requires<S> =
+  S extends System.System<infer _E, infer R, infer _N, infer _S> ? R : never;
 
 describe("instances whose look is made of assets", () => {
   it.effect(
@@ -1194,4 +1206,192 @@ describe("a manager of Three.js's requests", () => {
       expect(failure).toMatchObject({ url: "/draco/decoder.js" });
     })
   );
+});
+
+describe("a batch and a pool made of assets", () => {
+  const Trees = Query.all(Position).pipe(Query.with(Tree));
+  const Herd = Query.all(Position).pipe(Query.with(Deer));
+
+  it.effect(
+    "give a system a batch built from what the app holds loaded, nothing while it holds none, and let go of it when the bundle is released",
+    () =>
+      Effect.gen(function* () {
+        const log: string[] = [];
+        const Forest = makeForest(log);
+        const looks: {
+          readonly bark: Bark;
+          readonly material: MeshBasicMaterial;
+        }[] = [];
+        const Barks = Three.batch("ta/Barks", {
+          from: Forest,
+          capacity: 1,
+          look: ({ bark }) => {
+            log.push(`look ${bark.load}`);
+            const look = { geometry, material: new MeshBasicMaterial(), bark };
+            looks.push(look);
+            return look;
+          },
+          free: (look) => {
+            log.push(`free ${look.bark.load}`);
+          },
+        });
+        /** Whether the system found the batch, each frame. */
+        const found: boolean[] = [];
+        const DrawBarks = System.frame("ta/DrawBarks", function* () {
+          const out = yield* Barks;
+          found.push(out !== undefined);
+          if (out === undefined) {
+            return;
+          }
+          (yield* Query.View(Trees)).eachChunk((start, end, position) => {
+            const offset = out.add(start, end);
+            for (let i = start; i < end; i++) {
+              const at = (offset + i) * 16;
+              out.matrices.fill(0, at, at + 16);
+              out.matrices[at + 12] = position.x[i]!;
+            }
+          });
+        });
+        const { app, enter, mesh, renderer, spawn } = yield* play(
+          App.define({ ...forest, systems: [during(Forest), DrawBarks] })
+        );
+        yield* spawn("tree", 1);
+        yield* spawn("tree", 2);
+        yield* app.frame();
+        expect(found).toEqual([false]);
+        expect(renderer.drew).toEqual([]);
+
+        yield* enter("forest");
+        expect(found).toEqual([false, true]);
+        expect(log).toEqual(["open 1", "look 1"]);
+        const first = mesh()!;
+        expect(first.name).toBe("ta/Barks");
+        expect(first.material).toBe(looks[0]!.material);
+        expect(xs(first)).toEqual([1, 2]);
+        // Room for one was asked for, and two were drawn.
+        expect(first.instanceMatrix.array.length).toBe(2 * 16);
+        log.length = 0;
+
+        yield* enter("menu");
+        // The bark first, which is the bundle's, then what was made of it.
+        expect(log).toEqual(["close 1", "free 1"]);
+        expect(renderer.drew).toEqual([]);
+        expect(first.parent).toBeNull();
+        expect(found.at(-1)).toBe(false);
+        log.length = 0;
+
+        yield* enter("forest");
+        expect(log).toEqual(["open 2", "look 2"]);
+        const second = mesh()!;
+        expect(second).not.toBe(first);
+        expect(second.material).toBe(looks[1]!.material);
+        expect(xs(second)).toEqual([1, 2]);
+        // The room the first had grown to.
+        expect(second.instanceMatrix.array.length).toBe(2 * 16);
+        expect(renderer.stale).toBe(0);
+      })
+  );
+
+  it.effect(
+    "give a system a pool whose objects are made of what the app holds loaded, and let go of every one when the bundle is released",
+    () =>
+      Effect.gen(function* () {
+        const log: string[] = [];
+        const Forest = makeForest(log);
+        const Deers = Three.pool("ta/Deers", {
+          from: Forest,
+          make: (entity, { bark }) => {
+            const object = new Object3D();
+            object.name = `deer ${named(entity)} of ${bark.load}`;
+            object.userData = { bark };
+            log.push(`make ${named(entity)} of ${bark.load}`);
+            return object;
+          },
+          free: (object, entity) => {
+            log.push(
+              `free ${named(entity)} of ${(object.userData as { bark: Bark }).bark.load}`
+            );
+          },
+        });
+        const found: boolean[] = [];
+        const PlaceDeer = System.frame("ta/PlaceDeer", function* () {
+          const pool = yield* Deers;
+          found.push(pool !== undefined);
+          if (pool === undefined) {
+            return;
+          }
+          (yield* Query.View(Herd)).eachChunk(
+            (start, end, position, entities) => {
+              const objects = pool.claim(start, end, entities);
+              for (let i = start; i < end; i++) {
+                objects[i]!.position.x = position.x[i]!;
+              }
+            }
+          );
+        });
+        const { app, enter, renderer, spawn } = yield* play(
+          App.define({ ...forest, systems: [during(Forest), PlaceDeer] })
+        );
+        const one = yield* spawn("deer", 1);
+        const two = yield* spawn("deer", 2);
+        yield* app.frame();
+        expect(found).toEqual([false]);
+
+        yield* enter("forest");
+        expect(log).toEqual([
+          "open 1",
+          `make ${named(one)} of 1`,
+          `make ${named(two)} of 1`,
+        ]);
+        expect(
+          renderer.scene!.children.map((child) => child.position.x)
+        ).toEqual([1, 2]);
+        log.length = 0;
+
+        yield* enter("menu");
+        expect(log[0]).toBe("close 1");
+        expect(log.slice(1).toSorted()).toEqual(
+          [`free ${named(one)} of 1`, `free ${named(two)} of 1`].toSorted()
+        );
+        expect(renderer.drew).toEqual([]);
+        expect(found.at(-1)).toBe(false);
+        log.length = 0;
+
+        yield* enter("forest");
+        expect(log.toSorted()).toEqual(
+          [
+            "open 2",
+            `make ${named(one)} of 2`,
+            `make ${named(two)} of 2`,
+          ].toSorted()
+        );
+        expect(renderer.stale).toBe(0);
+      })
+  );
+
+  it("say in their types that a system that yields them needs the app's assets, and is given nothing while they aren't loaded", () => {
+    const kinds = (): void => {
+      const Forest = makeForest([]);
+      const Barks = Three.batch("ta/Typed", {
+        from: Forest,
+        look: () => ({ geometry, material: new MeshBasicMaterial() }),
+      });
+      const Deers = Three.pool("ta/TypedDeer", {
+        from: Forest,
+        make: () => new Object3D(),
+      });
+      const Use = System.frame("ta/Use", function* () {
+        expectTypeOf(yield* Barks).toEqualTypeOf<
+          Three.BatchFrame | undefined
+        >();
+        expectTypeOf(yield* Deers).toEqualTypeOf<
+          Three.PoolFrame<Object3D> | undefined
+        >();
+      });
+      expectTypeOf<Requires<typeof Use>>().toEqualTypeOf<
+        Three.Scene | Assets.Store
+      >();
+    };
+    void kinds;
+  });
 });

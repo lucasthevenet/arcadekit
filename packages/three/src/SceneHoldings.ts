@@ -33,13 +33,14 @@ export type Owned = BufferGeometry | Material;
 
 /**
  * What the systems of this package keep in a scene: the meshes and objects,
- * by the name of the system that keeps them, and how many systems draw with
- * each geometry and material.
+ * by the name of the system that keeps them, or by the batch or the pool
+ * that holds them, and how many systems draw with each geometry and
+ * material.
  *
  * @internal
  */
 export interface Held {
-  readonly kept: Map<string, Kept>;
+  readonly kept: Map<unknown, Kept>;
   readonly owned: Map<Owned, number>;
   /**
    * The size of the canvas, in CSS pixels, when the scene was last rendered:
