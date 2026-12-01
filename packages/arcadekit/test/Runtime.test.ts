@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Context, Data, Effect, Exit, Metric, Schema } from "effect";
 
 import { TickScheduler } from "../src/App/TickScheduler.ts";
@@ -289,6 +289,44 @@ describe("systems", () => {
           expect(yield* thrown(app.tick(1))).toThrow(TypeError);
         }
         expect(given.difficulty).toBe(3);
+      })
+  );
+
+  it.effect(
+    "read a resource with no default, which App.make requires until a layer gives it",
+    () =>
+      Effect.gen(function* () {
+        // Loaded content, as a game reads it into the rules.
+        interface Content {
+          readonly enemies: readonly { readonly hp: number }[];
+        }
+        const Loaded = Resource.required<Content>()("rt/Content");
+        const seen: number[] = [];
+        const Spawn = System.tick("rt/Spawn", function* () {
+          const content = yield* Loaded;
+          seen.push(content.enemies[0]!.hp);
+          // @ts-expect-error: its value is read-only, as a default is.
+          content.enemies[0]!.hp = 1;
+        });
+        const game = App.define({
+          plugins: [
+            Plugin.make("rt/Rules", {
+              setup: Effect.gen(function* () {
+                seen.push((yield* Loaded).enemies.length);
+              }),
+            }),
+          ],
+          systems: [Spawn],
+        });
+        expectTypeOf(App.make(game)).toEqualTypeOf<
+          Effect.Effect<App.App, never, Resource.Required<"rt/Content">>
+        >();
+        const given: Content = { enemies: [{ hp: 30 }] };
+        const app = yield* App.make(game).pipe(
+          Effect.provide(Resource.layer(Loaded, given))
+        );
+        expect(yield* thrown(app.tick(1))).toThrow(TypeError);
+        expect(seen).toEqual([1, 30]);
       })
   );
 

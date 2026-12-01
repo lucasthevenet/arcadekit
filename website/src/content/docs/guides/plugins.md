@@ -103,6 +103,16 @@ A system reads it with `yield* Gravity`. It is configuration, not game state, an
 
 A resource's default is created once and shared by every app in the process, so its value is read-only. Its type says so all the way down, and a plain object or array is frozen, so a write to it throws. To change it for an app, provide another value with `Resource.layer`.
 
+A value that has no sensible default, such as content the game loads before it starts, is a resource made with `Resource.required`. A system that reads it requires it, and so does `App.make`, so an app that no layer gives it doesn't compile:
+
+```ts sketch
+const Content = Resource.required<GameContent>()("game/Content");
+
+App.make(Game).pipe(Effect.provide(Resource.layer(Content, loaded)));
+```
+
+Its key is a literal the compiler reads, which tells two required resources apart, so the type of its value is given in a call of its own.
+
 ## Lay out a game's folders
 
 Give each plugin its own folder, and make the app in a file at the root:

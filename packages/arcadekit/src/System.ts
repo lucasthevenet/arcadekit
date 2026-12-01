@@ -32,6 +32,7 @@ import type {
   Pointer,
 } from "./Input.ts";
 import type { Access, Adds, Watches, WatchesAdded, Writes } from "./Query.ts";
+import type { Required } from "./Resource.ts";
 import type { Sim } from "./Services.ts";
 import type {
   Commands,
@@ -202,8 +203,9 @@ type Refused<R, Ban> =
  * What the tick may require: the built-in services of the simulation, and
  * what yielding a query, a singleton, a state or an event puts there, the
  * state of the devices and of the controls that `Input.plugin` keeps in
- * the world. A resource requires nothing. A service of the game's own would
- * keep what no save, rewind or refused action sees.
+ * the world. A resource made with `Resource.make` requires nothing, and one
+ * made with `Resource.required` requires itself. A service of the game's own
+ * would keep what no save, rewind or refused action sees.
  */
 type TickBan = Only<
   | World
@@ -218,6 +220,7 @@ type TickBan = Only<
   | Pointer
   | Gamepads
   | Declared<string>
+  | Required<string>
 >;
 type FrameBan =
   | Sim
