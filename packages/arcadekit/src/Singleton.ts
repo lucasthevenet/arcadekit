@@ -21,29 +21,15 @@ import type {
   ComponentDef,
   FieldDef,
   Schema,
+  SingletonRead,
   SingletonSpec,
+  SingletonValue,
   ValueOf,
 } from "./Ecs/component.ts";
 import { World } from "./Services.ts";
 import type { Sim } from "./Services.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
-
-declare const LiveBrand: unique symbol;
-
-// A getter of a class, which a spread drops: a copy is not the world's object.
-declare abstract class LiveObject {
-  get [LiveBrand](): true;
-}
-interface Live extends LiveObject {}
-
-declare const WritesBrand: unique symbol;
-
-// The same, for the value that `writes` gives: a read is not a write.
-declare abstract class WritesObject {
-  get [WritesBrand](): true;
-}
-interface Writes extends WritesObject {}
 
 /**
  * A singleton's value as `yield*` and `World.singleton` read it: the world's
@@ -54,7 +40,7 @@ interface Writes extends WritesObject {}
  *
  * @category Models
  */
-export type Read<S extends Schema> = Readonly<ValueOf<S>> & Live;
+export type Read<S extends Schema> = SingletonRead<S>;
 
 /**
  * The value `yield* Singleton.Write(T)` gives for the singleton `T`: the world's own
@@ -71,7 +57,7 @@ export type Read<S extends Schema> = Readonly<ValueOf<S>> & Live;
  * @category Models
  */
 export type Write<T extends Singleton<Schema>> =
-  T extends Singleton<infer S> ? ValueOf<S> & Live & Writes : never;
+  T extends Singleton<infer S> ? SingletonValue<S> : never;
 
 /**
  * A singleton's definition, as `Singleton.define` makes it.
@@ -124,12 +110,9 @@ export const Read = <S extends Schema>(
  */
 export const Write = <S extends Schema>(
   singleton: Singleton<S>
-): Effect.Effect<ValueOf<S> & Live & Writes, never, World | Sim> =>
+): Effect.Effect<SingletonValue<S>, never, World | Sim> =>
   lookup(
-    valueOf as (
-      given: Given,
-      singleton: Singleton<S>
-    ) => ValueOf<S> & Live & Writes,
+    valueOf as (given: Given, singleton: Singleton<S>) => SingletonValue<S>,
     singleton
   );
 

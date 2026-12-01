@@ -40,6 +40,7 @@ import {
   isBoxed,
   isComponentDef,
   makeEntity,
+  placedOf,
   refuseRetarget,
   targetOf,
   targetless,
@@ -51,6 +52,7 @@ import type {
   Entity,
   Schema,
   SingletonSpec,
+  SingletonValue,
   ValueOf,
 } from "./component.ts";
 import { read, write } from "./format.ts";
@@ -71,6 +73,7 @@ import { NOT_PLACED, WHOLE } from "./records.ts";
 import type { Saved, Single } from "./records.ts";
 import type { PatchOf, RelationDef, Targeted } from "./relation.ts";
 import { STORAGES, SnapshotError, WIDTH, corrupt } from "./snapshot.ts";
+import type { Spawned } from "./Spawned.ts";
 import type { Store } from "./Store.ts";
 import type { Columns, Kept, KeptSet, Versions } from "./Table.ts";
 import {
@@ -433,6 +436,19 @@ export class World {
     }
     const index = entityIndex(ref);
     return makeEntity(index, this.gens[index]!);
+  }
+
+  /**
+   * Returns the entity of an id that a `CommandBuffer`'s `spawn` returned,
+   * once the spawn is applied. Returns undefined before then, once the entity
+   * is despawned, and for a spawn that was never applied.
+   */
+  placed(id: Spawned): Entity | undefined {
+    const entity = placedOf(id);
+    return this.isAlive(entity) &&
+      this.recTable[entityIndex(entity)] !== NOT_PLACED
+      ? entity
+      : undefined;
   }
 
   /**
@@ -1221,7 +1237,7 @@ export class World {
    * read a singleton hashes the same as one that never read it. Given a
    * component that is not a singleton, it throws.
    */
-  singleton<S extends Schema>(spec: SingletonSpec<S>): ValueOf<S> {
+  singleton<S extends Schema>(spec: SingletonSpec<S>): SingletonValue<S> {
     const found = this.singles[spec.component.id];
     if (found !== undefined) {
       if (found.initial === undefined) {
@@ -1231,7 +1247,7 @@ export class World {
           writeRow(spec.component, found.columns, 0, spec.initial);
         }
       }
-      return found.value as ValueOf<S>;
+      return found.value as SingletonValue<S>;
     }
     if (!spec.component.single) {
       throw new Error(
@@ -1241,7 +1257,7 @@ export class World {
     const single = this.single(spec.component);
     single.initial = spec.initial;
     writeRow(spec.component, single.columns, 0, spec.initial);
-    return single.value as ValueOf<S>;
+    return single.value as SingletonValue<S>;
   }
 
   /**

@@ -125,6 +125,7 @@ export const Fall = System.tick("game/Fall", function* () {
 - `WritingWorld<N>` is the world that sets the components named `N`. A world that sets more is one too, so `Fall`'s world, which sets health and positions, is a world that sets health. One that sets less, or only reads, doesn't compile.
 - `Spawning<N>` is the same for commands, and `Singleton.Write<typeof Score>` is what `yield* Singleton.Write(Score)` gives.
 - The function asks for nothing with `yield*`, so it adds nothing to a system's requirements. What the system asked for is what the [order check](#order-systems) reads, so the system names what the function writes.
+- The storage core's `World` and `CommandBuffer`, from `arcadekit/Ecs`, are such a world and such commands, and `world.singleton(Score)` is such a singleton. A test calls the function on them, with no app.
 
 ## Order systems
 

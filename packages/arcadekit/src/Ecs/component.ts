@@ -40,7 +40,7 @@ declare const EntityBrand: unique symbol;
  *
  * @category Models
  */
-export type Entity = Entity.Ref & { readonly [EntityBrand]: true };
+export type Entity = Entity.Ref & Spawned & { readonly [EntityBrand]: true };
 
 export declare namespace Entity {
   /**
@@ -683,6 +683,38 @@ export interface SingletonSpec<S extends Schema = Schema> {
   /** Its value in a world that hasn't written it. */
   readonly initial: ValueOf<S>;
 }
+
+declare const LiveBrand: unique symbol;
+declare const WritesBrand: unique symbol;
+
+// A getter of a class, which a spread drops: a copy is not the world's object.
+declare abstract class LiveObject {
+  get [LiveBrand](): true;
+}
+// The same, for a value whose fields can be assigned: a read is not a write.
+declare abstract class WritesObject {
+  get [WritesBrand](): true;
+}
+interface Live extends LiveObject {}
+interface Writable extends WritesObject {}
+
+/**
+ * A singleton's value, read-only: the world's own object, the same on every
+ * read. A game names it `Singleton.Read`.
+ *
+ * @category Models
+ */
+export type SingletonRead<S extends Schema> = Readonly<ValueOf<S>> & Live;
+
+/**
+ * A singleton's value as the world holds it: its own object, the same on
+ * every read, whose fields are assigned in place. `World.singleton` returns
+ * it, and it is a `Singleton.Read` and a `Singleton.Write`, as a rule
+ * function takes them.
+ *
+ * @category Models
+ */
+export type SingletonValue<S extends Schema> = ValueOf<S> & Live & Writable;
 
 // A component's name is its identity in a save, on the network and in a tool.
 // A world keeps the names of the components it stores and refuses two with one
