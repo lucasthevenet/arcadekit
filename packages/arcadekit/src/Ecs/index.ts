@@ -62,6 +62,6 @@ export type { SnapshotProblem } from "./snapshot.ts";
 export { RemovedReader } from "./changes.ts";
 export type { ChangeKind, SavedChanges } from "./changes.ts";
 export { CommandBuffer } from "./commands.ts";
-export { PointingView, QueryView } from "./query.ts";
+export { PointingView, QueryView, ViewRows } from "./query.ts";
 export type { EntityColumn, QuerySpec, SparseColumns, Terms } from "./query.ts";
 export { World } from "./World.ts";

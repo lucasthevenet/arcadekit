@@ -42,6 +42,7 @@ export type {
   PointingView,
   QueryView,
   SparseColumns,
+  ViewRows,
 } from "./Ecs/query.ts";
 export * as Event from "./Event.ts";
 export * as Exact from "./Exact.ts";

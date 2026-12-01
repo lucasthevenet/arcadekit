@@ -229,6 +229,48 @@ const Wrap = System.tick("game/Wrap", function* () {
 - A change query throws, since it has no one entity.
 - A tag is not a term, since it has no data: `Query.all(Position, Player)` doesn't compile. Require it with `Query.with`, as above, or take it as `Query.maybe(Player)` to be told whether an entity has it.
 
+## Reach a few entities by their ids
+
+`rows()` hands out the view's entities by row, with a row by id. A system that touches a few entities of many, such as a blast that hits the enemies a [spatial index](overlaps.md#find-who-is-near-a-place) found, reads and writes them this way:
+
+```ts
+import { Component, Field, Query, Singleton, Spatial, System } from "arcadekit";
+
+const Enemy = Component.define("game/Enemy", { x: Field.f64, z: Field.f64 });
+const Health = Component.define("game/Health", { hp: Field.f64 });
+const Crowd = Singleton.define(
+  "game/Crowd",
+  { near: Field.transient<Spatial.Index>() },
+  { near: undefined }
+);
+
+const Placed = Query.all(Enemy);
+const Horde = Query.all(Enemy, Health).pipe(Query.writes(Health));
+
+const Blast = System.tick("game/Blast", function* () {
+  const crowd = yield* Singleton.Write(Crowd);
+  crowd.near ??= Spatial.make({ cell: 2 });
+  const { near } = crowd;
+  Spatial.rebuild(near, yield* Query.View(Placed), "x", "z");
+  const horde = (yield* Query.View(Horde)).rows();
+  const { hp } = horde.columns(Health);
+  const found: number[] = [];
+  const count = Spatial.within(near, 0, 0, 3, found);
+  for (let i = 0; i < count; i++) {
+    const row = horde.rowOf(near.entities[found[i]!]!);
+    if (row !== -1) {
+      hp[row]! -= 5;
+    }
+  }
+});
+```
+
+- The rows are those of the one table that holds the query's entities. `count` is how many there are, `entities[row]` is a row's id, and `rowOf(entity)` is an entity's row, or -1 when it isn't one of them: despawned, or in another table.
+- `columns(component)` hands out a term's columns, indexed by row, as `eachChunk` does: read-only for a term the query only reads. A lookup and a write make no object, where `world.get` and `world.set` make one per call and cost about ten times as much.
+- Like `eachChunk`, `rows()` can't tell which rows were written, so every row counts as written for a change query that watches a term the query writes.
+- The rows are the view's own, and hold until the world's entities change, when the system's commands are applied: read them in the system that asked, and ask again in the next. A spawn or a despawn the system queues waits until then, and so do the rows. After the change, reading them throws.
+- It throws when the entities are in more than one table, as when some of them have a component the others don't. Give them all the same components, or narrow the query with `Query.without`. A table left with none of them doesn't count. It also throws for a change query, and for a query that names a sparse component, whose matches are only some of a table's rows.
+
 ## What a view has
 
 `yield* Query.View(query)` gives a view of a query, and so does `yield* app.read(Query.View(query))` outside the game, in a test or a tool:
@@ -238,6 +280,7 @@ const Wrap = System.tick("game/Wrap", function* () {
 | `each(fn)` | Calls `fn` for each entity, with an accessor for each term and then its id |
 | `eachChunk(fn)` | Calls `fn` for each run of rows, with the raw columns |
 | `single()` | Returns the accessors and the id of the one entity the query matches, and throws for none or several |
+| `rows()` | Returns the entities by row: their count, their ids, a row by id and each term's columns. See [above](#reach-a-few-entities-by-their-ids) |
 | `count()` | Counts the matching entities without visiting them. For a change query, the ones left to visit |
 | `entities()` | Returns the ids, in the order a loop visits them. For a change query, it counts as a visit |
 | `pointingAt(relation, target)` | Narrows `each` and `eachChunk` to the entities that point at `target`. See [relations](relations.md#visit-the-entities-that-point-at-a-target) |
