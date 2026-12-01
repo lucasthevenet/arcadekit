@@ -110,6 +110,18 @@ export const View = <D extends Terms, W extends Watching>(
 ): Effect.Effect<QueryView<D>, never, Needs<D, W>> => lookup(viewOf, query);
 
 /**
+ * The view `yield* Query.View(query)` gives for a query of type `Q`, for a
+ * function that takes it:
+ *
+ *   const Moving = Query.all(Position, Velocity).pipe(Query.writes(Position))
+ *   const step = (moving: Query.ViewOf<typeof Moving>, dt: number) => { ... }
+ *
+ * @category Type-level
+ */
+export type ViewOf<Q> =
+  Q extends Query<infer D, infer _W> ? QueryView<D> : never;
+
+/**
  * Matches entities that have all of these components, and passes their data to
  * the loop. The query only reads them, unless `Query.writes` names them. A
  * component given as `Query.maybe(Rotation)` is passed when an entity has it,

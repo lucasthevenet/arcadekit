@@ -124,6 +124,8 @@ export const Fall = System.tick("game/Fall", function* () {
 
 - `WritingWorld<N>` is the world that sets the components named `N`. A world that sets more is one too, so `Fall`'s world, which sets health and positions, is a world that sets health. One that sets less, or only reads, doesn't compile.
 - `Spawning<N>` is the same for commands, and `Singleton.Write<typeof Score>` is what `yield* Singleton.Write(Score)` gives.
+- `Query.ViewOf<typeof Moving>` is what `yield* Query.View(Moving)` gives, `Component.ColumnsOf<typeof Health>` is the columns `eachChunk` hands out for a component the query writes, and `Event.PayloadOf<typeof Hit>` is what an event's reader reads.
+- A helper that takes an Effect to run as the tick does, such as a test's `setup`, bounds what it requires by `System.TickServices`: `<R extends System.TickServices>(stage: Effect.Effect<void, never, R>)`. A plugin's `setup` takes it as it is.
 - The function asks for nothing with `yield*`, so it adds nothing to a system's requirements. What the system asked for is what the [order check](#order-systems) reads, so the system names what the function writes.
 - The storage core's `World` and `CommandBuffer`, from `arcadekit/Ecs`, are such a world and such commands, and `world.singleton(Score)` is such a singleton. A test calls the function on them, with no app.
 

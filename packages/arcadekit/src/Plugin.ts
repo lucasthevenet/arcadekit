@@ -392,6 +392,7 @@ export const make = <
   L extends Layer.Layer<never, unknown, unknown> = Layer.Layer<never>,
   SU extends Effect.Effect<void, unknown, unknown> = Effect.Effect<void>,
   P extends readonly Any[] = readonly [],
+  SR extends System.TickServices = never,
 >(
   name: Id,
   options: {
@@ -416,9 +417,13 @@ export const make = <
      * running when it ends, or `App.make` dies. It doesn't run when the app
      * is loaded from a save, which already holds those entities. It runs as a
      * system of the tick does, so real time, `Frame`, sound, a view and the
-     * devices don't compile here.
+     * devices don't compile here. An Effect whose requirements are a type
+     * parameter bounded by `System.TickServices` passes too, as a helper
+     * hands one on.
      */
-    readonly setup?: System.TickEffect<SU>;
+    readonly setup?:
+      | System.TickEffect<SU>
+      | Effect.Effect<void, EffectError<SU>, SR>;
   } & Checked<P, S, H>
 ): Plugin<
   SystemError<S[number]> | TickErrorOf<P[number]>,
