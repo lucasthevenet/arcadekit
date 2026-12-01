@@ -103,33 +103,35 @@ const say = (text: string) =>
     status.textContent = text;
   });
 
-const program = Driver.run(
+const program = Effect.scoped(
   Effect.gen(function* () {
-    const session = yield* Session.make(Duel, {
-      seed: 1,
-      me: "ada",
-      others: ["grace"],
-      hz: 60,
-    });
-    return yield* Transport.connect(session);
-  }),
-  {
-    // Handed the connection before the first frame. What it forks lasts
-    // as long as the run.
-    ready: (online) =>
-      Effect.forkScoped(
-        Effect.repeat(
-          Effect.suspend(() =>
-            say(
-              online.waitingFor.length === 0
-                ? ""
-                : `Waiting for ${online.waitingFor.join(", ")}`
-            )
-          ),
-          Schedule.spaced("250 millis")
-        )
-      ),
-  }
+    const run = yield* Driver.start(
+      Effect.gen(function* () {
+        const session = yield* Session.make(Duel, {
+          seed: 1,
+          me: "ada",
+          others: ["grace"],
+          hz: 60,
+        });
+        return yield* Transport.connect(session);
+      })
+    );
+    const online = run.app;
+    // What the page says while it waits, for as long as the run.
+    yield* Effect.forkScoped(
+      Effect.repeat(
+        Effect.suspend(() =>
+          say(
+            online.waitingFor.length === 0
+              ? ""
+              : `Waiting for ${online.waitingFor.join(", ")}`
+          )
+        ),
+        Schedule.spaced("250 millis")
+      )
+    );
+    return yield* run.join;
+  })
 ).pipe(
   Effect.catchTags({
     DriftDrifted: (drifted) =>
@@ -151,9 +153,9 @@ Browser.runMain(program, { target: document.querySelector("canvas")! });
 
 `Transport.connect` connects the session to a transport and returns the session connected, which a driver steps in the session's place. The driver ticks it `hz` times a second, the rate every peer is made with, and draws the game through it. A driver of a session takes neither `hz` nor `ticks`, and giving it either doesn't compile.
 
-- The connection is the session and more: its `app`, `waitingFor`, `confirmed`, `drifted` and `stats` are the session's, and `away` lists the peers the transport said left. `Driver.run` hands it to `ready`, where a page reads what to show the player.
-- What ends the game is a failure of `Driver.run`, caught by its tag: `"DriftDrifted"` and `"DriftUnlike"` for peers that are [no longer playing one game](detecting-drift.md), `"TransportLeft"` for a peer that stayed away, `"TransportClosed"` for a socket closed for good, and `"SaveRefused"` for a game that can't be captured.
-- Its `close` stops listening on the transport and closes the session. `Driver.run` closes it when it ends, as it closes an app.
+- The connection is the session and more: its `app`, `waitingFor`, `confirmed`, `drifted` and `stats` are the session's, and `away` lists the peers the transport said left. `Driver.start` hands it back as `run.app`, where a page reads what to show the player.
+- What ends the game is a failure of the run's `join`, caught by its tag: `"DriftDrifted"` and `"DriftUnlike"` for peers that are [no longer playing one game](detecting-drift.md), `"TransportLeft"` for a peer that stayed away, `"TransportClosed"` for a socket closed for good, and `"SaveRefused"` for a game that can't be captured.
+- Its `close` stops listening on the transport and closes the session. The run closes it when it ends, as it closes an app.
 - Key presses, the UI and `session.app.enqueue` all feed this peer's next message, as in a single-player game.
 - `session.tick()` takes no delta. Each tick simulates `1 / hz` seconds.
 
@@ -224,32 +226,26 @@ const leave = Action.handler(Leave, function* (_, { from }) {
 });
 const Game = Plugin.make("game/Game", { handlers: [leave] });
 const Raid = App.define({ plugins: [Game] });
-const button = document.querySelector("button")!;
-
-const program = Driver.run(
+const program = Effect.scoped(
   Effect.gen(function* () {
-    const session = yield* Session.make(Raid, {
-      seed: 1,
-      me: "ada",
-      others: ["edsger", "grace"],
-      hz: 60,
-    });
-    return yield* Transport.connect(session);
-  }),
-  {
-    ready: (online) =>
+    const run = yield* Driver.start(
       Effect.gen(function* () {
-        const runPromise = Effect.runPromiseWith(yield* Effect.context());
-        button.onclick = () =>
-          runPromise(
-            Effect.gen(function* () {
-              yield* online.app.enqueue(Leave);
-              // Until every other peer has heard it.
-              yield* online.leave;
-            })
-          ).then(() => location.assign("/"));
-      }),
-  }
+        const session = yield* Session.make(Raid, {
+          seed: 1,
+          me: "ada",
+          others: ["edsger", "grace"],
+          hz: 60,
+        });
+        return yield* Transport.connect(session);
+      })
+    );
+    // Ten minutes in, this peer leaves.
+    yield* Effect.sleep("10 minutes");
+    yield* run.app.app.enqueue(Leave);
+    // Until every other peer has heard it.
+    yield* run.app.leave;
+    yield* run.stop;
+  })
 ).pipe(
   Effect.provide(
     Transport.layerWebSocket(
@@ -268,8 +264,8 @@ A peer leaves with `online.leave`, and the others play on without it. What leavi
 
 - `leave` makes this peer's messages up to its last tick, the one its next message would be for, and flags the last one as its last. What the player issued since its previous message, `Leave` here, applies on that tick on every peer, with this peer as `from`. Take its hero out there, as any action would.
 - Once a peer has every message of the one that left, no later tick waits for it, and no hash check waits for its hash. Each peer's `left` lists it, and its `waitingFor` and `away` never do. Its socket closing fails no tick with `Transport.Left`.
-- `online.leave` sends the last messages, then waits until every other peer has heard them. It sends them again to a peer that joins again after its socket dropped. It waits for as long as `awayFor`, and succeeds with whether every other peer heard them. The button runs it with `runPromise`, since it waits for the network.
-- The peer that left runs ticks up to its last, and no more. Its page ends the run once `leave` is done, here by going back to its first page.
+- `online.leave` sends the last messages, then waits until every other peer has heard them. It sends them again to a peer that joins again after its socket dropped. It waits for as long as `awayFor`, and succeeds with whether every other peer heard them. A menu's Leave button runs it in a `Command.Service` of the game's own, since it waits for the network.
+- The peer that left runs ticks up to its last, and no more. Its page ends the run once `leave` is done, here by stopping it.
 - A session stepped by hand leaves with `session.leave`. It puts the last messages in `outgoing`, and keeps them for `resend` until every other peer has heard them.
 
 A peer that crashes, or whose tab closes, says nothing, so the others wait for it. After `awayFor`, the game ends for every peer with `Transport.Left`. Dropping such a peer needs every peer left to agree on its last tick, which a session doesn't do.

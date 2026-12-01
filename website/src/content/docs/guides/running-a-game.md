@@ -35,7 +35,6 @@ On each repaint, it runs the ticks that are due at `hz`, then the frame stage. I
 | `hz` | Required | The ticks per second, whatever the frame rate |
 | `ticks` | `"always"` | `"whenNeeded"` ticks only while the game changes. See [tick only when needed](#tick-only-when-needed) |
 | `maxStepsPerCall` | `5` | The most ticks that one frame runs after a freeze. The loop drops the ticks still owed |
-| `ready` | None | A step that has the app once it is made, before its first frame. See [call the app from outside an Effect](#call-the-app-from-outside-an-effect) |
 
 `Browser.runMain` is the page's `runMain`. It reports failures, and it provides the page's display and devices to the whole program. The loop follows `requestAnimationFrame`, and the input stage reads the keyboard, the pointer, and the gamepads. Its options:
 
@@ -61,7 +60,9 @@ Given a `save`, the app resumes from it instead of starting fresh. Making it can
 
 Provide the services your game needs to `Driver.run`, as in `Driver.run(...).pipe(Effect.provide(Screen.layer))`. A missing service is a compile error. Provide them to `Driver.run` as a whole, not to a part of it. A layer releases what it acquires when the effect it was provided to ends, so a layer provided to the whole program lasts as long as the game. `Browser.layer` acquires nothing itself. The app opens the page's devices in a scope of its own, and `Sound.plugin` opens the page's sound there too. The app lets go of both when it is closed.
 
-## Call the app from outside an Effect
+## Use the app while it runs
+
+`Driver.start` starts a run and hands it back, with the app it made. A program that does something with the app while the game plays starts the run, then yields what it does:
 
 ```ts
 import { Action, App, Driver, Plugin } from "arcadekit";
@@ -72,70 +73,60 @@ const NewGame = Action.define("game/NewGame");
 const newGame = Action.handler(NewGame, function* () {});
 const Game = Plugin.make("game/Game", { handlers: [newGame] });
 
-const button = document.querySelector("button")!;
-
-Browser.runMain(
-  Driver.run(App.define({ plugins: [Game] }), {
-    hz: 60,
-    ready: (app) =>
-      Effect.gen(function* () {
-        const runSync = Effect.runSyncWith(yield* Effect.context());
-        button.onclick = () => runSync(app.enqueue(NewGame));
-      }),
-  }),
-  { target: document.querySelector("canvas")! }
-);
-```
-
-`ready` connects something outside the game to the app before its first frame. What it acquires is released when the run ends. When it fails, `Driver.run` closes the app and fails with what `ready` failed with. `Driver.start` hands back the app as a value instead. See [start, pause, and stop a run from a UI](#start-pause-and-stop-a-run-from-a-ui).
-
-Each method of an app returns an Effect, which a program and a test yield. A button's `onclick`, or a function typed in the browser's console, runs outside any Effect. Such a function runs the app's method with `runSync`, which `ready` makes from the program's context, as above.
-
-- `runSync` returns what `app.enqueue` or `app.inspect` gives. It throws what the method fails with to the function that called it, such as the `Action.InvalidPayload` of a payload that the action's schema doesn't take. `Effect.runForkWith` would lose the failure in a fiber that nobody reads.
-- A UI doesn't need the app, because the app hands it [the view bridge](ui.md). Its buttons run `ui.send(NewGame)`, an Effect that fails with the same `Action.InvalidPayload`.
-- The page hands the browser's console its functions the same way. See [inspect an app](debugging.md#inspect-an-app).
-
-## Start, pause, and stop a run from a UI
-
-A title screen starts a run when the player picks Play. A pause menu pauses the run and resumes it, and Quit stops it and goes back to the title, where Play starts another. `Driver.start` starts a run and hands it back:
-
-```ts
-import { App, Driver, Plugin } from "arcadekit";
-import { Browser } from "arcadekit/Browser";
-import { Effect } from "effect";
-import type { Scope } from "effect";
-
-const Game = Plugin.make("game/Game", {});
-const Catch = App.define({ plugins: [Game] });
-
-const play = document.querySelector<HTMLButtonElement>("#play")!;
-const pause = document.querySelector<HTMLButtonElement>("#pause")!;
-const quit = document.querySelector<HTMLButtonElement>("#quit")!;
-
 Browser.runMain(
   Effect.scoped(
     Effect.gen(function* () {
-      const context = yield* Effect.context<Scope.Scope>();
-      const runSync = Effect.runSyncWith(context);
-      const runPromise = Effect.runPromiseWith(context);
-      const start = Effect.gen(function* () {
-        const run = yield* Driver.start(Catch, { seed: Date.now(), hz: 60 });
-        pause.onclick = () => runSync(run.paused ? run.resume : run.pause);
-        quit.onclick = () => runPromise(run.stop);
+      const run = yield* Driver.start(App.define({ plugins: [Game] }), {
+        hz: 60,
       });
-      play.onclick = () => runPromise(start);
-      return yield* Effect.never;
+      yield* run.app.enqueue(NewGame);
+      return yield* run.join;
     })
   ),
   { target: document.querySelector("canvas")! }
 );
 ```
 
-`Driver.start` makes the app and runs it as `Driver.run` does, in the background of the scope it is started in. It succeeds with the run once the app is made. It takes the options of `Driver.run` but `ready`, and fails with what making the app fails with. The run it hands back has these members:
+Each method of an app returns an Effect, which a program and a test yield. The run belongs to the program's scope, and `join` waits for it to end: the program fails with what a tick or a frame fails with.
+
+- A UI doesn't need the app. A game's menus and HUD are built with Effect UI, whose canvas starts, pauses and replaces runs as its Model says, and reads their views and sends their actions. See [a UI](ui.md).
+- The page hands the browser's console the app's methods with `runSync`. See [inspect an app](debugging.md#inspect-an-app).
+
+## Start, pause, and stop a run
+
+A title screen starts a run when the player picks Play. A pause menu pauses the run and resumes it, and Quit stops it and goes back to the title, where Play starts another. `Driver.start` starts a run and hands it back, and its `pause`, `resume` and `stop` are Effects:
+
+```ts
+import { App, Driver, Plugin } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect } from "effect";
+
+const Game = Plugin.make("game/Game", {});
+const Catch = App.define({ plugins: [Game] });
+
+Browser.runMain(
+  Effect.scoped(
+    Effect.gen(function* () {
+      const run = yield* Driver.start(Catch, { seed: 1, hz: 60 });
+      // A minute in, the game rests for five seconds.
+      yield* Effect.sleep("1 minute");
+      yield* run.pause;
+      yield* Effect.sleep("5 seconds");
+      yield* run.resume;
+      return yield* run.join;
+    })
+  ),
+  { target: document.querySelector("canvas")! }
+);
+```
+
+A UI built with Effect UI calls none of these itself: [its canvas](ui.md#put-the-runs-on-a-canvas) starts a run when its Model names one, pauses it while its Model says, and stops it when the Model names another or none.
+
+`Driver.start` makes the app and runs it as `Driver.run` does, in the background of the scope it is started in. It succeeds with the run once the app is made. It takes the options of `Driver.run`, and fails with what making the app fails with. The run it hands back has these members:
 
 | Member | What it does |
 | --- | --- |
-| `app` | The app the run made, the one `ready` would be given |
+| `app` | The app the run made |
 | `ui` | The bridge the app hands its UI, for a game with `View.plugin`: its views as `changes`, its events as `events`, and `send`. `undefined` for a game without it |
 | `pause` | Pauses the run. No tick runs, and neither does the input stage. The frame stage runs each frame |
 | `resume` | Resumes the run. The time it was paused doesn't count |
@@ -143,8 +134,8 @@ Browser.runMain(
 | `stop` | Stops the loop and closes the app |
 | `join` | Waits for the run to end. It fails with what a tick or a frame fails with, and is interrupted when the run is stopped |
 
-- The run belongs to the scope it is started in. Here that is the program's scope, which `Effect.scoped` gives the program, and which `Browser.runMain` closes when the page closes, so a run still playing then is stopped. The context that the page's functions run in holds that scope.
-- `pause`, `resume`, and `stop` are Effects, as an app's methods are. `pause` and `resume` finish at once, so `runSync` runs them. Making an app and closing it can wait on what its plugins acquire and release, so `runPromise` runs `start` and `stop`.
+- The run belongs to the scope it is started in. Here that is the program's scope, which `Effect.scoped` gives the program, and which `Browser.runMain` closes when the page closes, so a run still playing then is stopped.
+- `pause`, `resume`, and `stop` are Effects, as an app's methods are. `pause` and `resume` finish at once. Making an app and closing it can wait on what its plugins acquire and release.
 - A paused run runs no tick and no input stage, so the game stands still. Its frame stage runs each frame, with `Frame.time` and `Frame.delta` going on and `Frame.alpha` held, so a sky or a camera that a frame system animates goes on behind a pause menu. The app stays open: it still listens to the devices, and its sound goes on, music included.
 - A key pressed while the run is paused reaches the game when it resumes. The first tick after `resume` reads it as pressed.
 - The game doesn't catch up on the time it was paused. Ticks are owed again from the first frame after `resume`.
