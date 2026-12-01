@@ -1,5 +1,6 @@
 import {
   Action,
+  App,
   Assets,
   Commands,
   Component,
@@ -31,10 +32,17 @@ import * as Browser from "arcadekit/Browser/Browser";
  */
 import { Context, Layer, Schema } from "effect";
 
-import { Hud, Menu, Quit, Start, TogglePause } from "./protocol.ts";
+import {
+  Caught,
+  HEIGHT,
+  Hud,
+  Menu,
+  Quit,
+  Start,
+  TogglePause,
+  WIDTH,
+} from "./protocol.ts";
 
-export const WIDTH = 480;
-export const HEIGHT = 320;
 const BASKET = { width: 64, y: HEIGHT - 24, speed: 260 };
 
 // --- the simulation ------------------------------------------------------------
@@ -53,11 +61,8 @@ const Basket = Singleton.define(
 );
 const Phase = State.define("page/Phase", ["title", "playing", "paused"]);
 // What happened, said by the simulation for whoever wants to know. It
-// knows nothing of the sounds they are played as.
-const Caught = Event.define(
-  "page/Caught",
-  Schema.Struct({ stars: Schema.Int })
-);
+// knows nothing of the sounds they are played as, nor of the UI, which hears
+// `Caught` too: it is in protocol.ts.
 const Started = Event.define("page/Started");
 const playing = System.runIf(State.is(Phase, "playing"));
 
@@ -225,17 +230,15 @@ const LevelAssets = Assets.during(Level).pipe(
 const Begin = Assets.onReady(Level, scatter, ({ layout }) => layout);
 
 // --- drawing: the frame stage ----------------------------------------------------
-// The canvas a frame system draws on is the page's, and the app is given it
-// as a service, which a test gives a canvas of its own in place of.
+// The canvas a frame system draws on is the one the UI mounts the run on,
+// and the app is given it as a service, which a test gives a canvas of its
+// own in place of.
 export class Screen extends Context.Service<
   Screen,
   { readonly canvas: CanvasRenderingContext2D }
 >()("page/Screen") {
-  static readonly layer = Layer.sync(Screen, () => ({
-    canvas: (document.querySelector("#game") as HTMLCanvasElement).getContext(
-      "2d"
-    )!,
-  }));
+  static readonly layer = (canvas: HTMLCanvasElement): Layer.Layer<Screen> =>
+    Layer.sync(Screen, () => ({ canvas: canvas.getContext("2d")! }));
 }
 
 const Draw = System.frame("Draw", function* () {
@@ -338,3 +341,6 @@ export const Game = Plugin.make("Game", {
     ShowHud,
   ],
 });
+
+/** The game: what each run of the page plays. */
+export const Catch = App.define({ plugins: [Game] });

@@ -16,8 +16,8 @@ type Calls = readonly [unknown, unknown, unknown];
  * The calls from `V` that return an `Exit`, each named from `Path` as a game
  * writes it: `Relay.make().connect` is `connect` of what `Relay.make()`
  * returns, `(yield* Save.Store).get` is `get` of the service, and
- * `View.mount((x) => x.send)` is `send` of what `View.mount` passes the
- * function it is given. A call, a service and an element each take one of
+ * `F((x) => x.send)` is `send` of what a function `F` passes the function
+ * it is given. A call, a service and an element each take one of
  * the calls `Left`. It goes into the methods of what a call returns or a
  * service gives. It skips their data, and a member that may be missing, which
  * is a game's to give. It stops at a schema, bytes and `Others`, whose

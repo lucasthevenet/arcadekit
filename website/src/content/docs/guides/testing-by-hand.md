@@ -30,14 +30,13 @@ it.effect("plays nothing before the first frame", () =>
 );
 ```
 
-Each service a program provides from outside an app has a layer, `X.layer(implementation)`, and a stand-in its module makes for a test. The layer takes the contract in the last column, so a stand-in of your own implements it. `Test.make` provides the first four:
+Each service a program provides from outside an app has a layer, `X.layer(implementation)`, and a stand-in its module makes for a test. The layer takes the contract in the last column, so a stand-in of your own implements it. `Test.make` provides the first three, and hands out the bridge of a game with `View.plugin`, as `Driver.start` does:
 
 | Service | Layer | Stand-in | Contract |
 | --- | --- | --- | --- |
 | `Input.Source` | `Input.layer` | `Input.makeManualSource()` | `Input.Listener` |
 | `Sound.Output` | `Sound.layer` | `Sound.makeRecorder()` | `Sound.Speaker` |
 | `Assets.Loader` | `Assets.layer` | `Assets.makeMemory(files)` | `Assets.LoaderShape` |
-| `View`'s UI | `View.mount(game, mount)` | the bridge it hands `mount` | `mount`, handed a `View.Bridge` |
 | `Driver.Display` | `Driver.layer` | `Driver.makeManualDisplay()` | `Driver.DisplayShape` |
 | `Transport.Transport` | `Transport.layer` | `Transport.makeHub().port(peer)` | `Transport.Listener` |
 | `Three.Renderer` | `Three.layer` | `Three.makeRecorder()` | `Three.RendererShape` |

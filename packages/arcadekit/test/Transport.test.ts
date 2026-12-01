@@ -641,24 +641,25 @@ describe("a session joined to a transport", () => {
               )) as [Seat];
               let online: Seat["connected"] | undefined;
               const fiber = yield* Effect.forkChild(
-                Driver.run(
-                  Effect.flatMap(
-                    Session.make(CoinGame, {
-                      seed: 5,
-                      hashEvery: 1,
-                      me: "ada",
-                      others: ["grace"],
-                      hz: HZ,
-                      ahead: 0,
-                    }),
-                    (session) => Transport.connect(session, { awayFor: 1000 })
-                  ),
-                  {
-                    ready: (connected) =>
-                      Effect.sync(() => {
-                        online = connected;
-                      }),
-                  }
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    const run = yield* Driver.start(
+                      Effect.flatMap(
+                        Session.make(CoinGame, {
+                          seed: 5,
+                          hashEvery: 1,
+                          me: "ada",
+                          others: ["grace"],
+                          hz: HZ,
+                          ahead: 0,
+                        }),
+                        (session) =>
+                          Transport.connect(session, { awayFor: 1000 })
+                      )
+                    );
+                    online = run.app;
+                    return yield* run.join;
+                  })
                 ).pipe(
                   Effect.catchTags({
                     TransportLeft: (left) =>

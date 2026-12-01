@@ -1177,13 +1177,8 @@ export interface Settings<N extends string, E = never> {
  * that depends on it, and the handle it returns takes only the controls that
  * plugin declares.
  *
- *   Driver.run(Game, {
- *     hz: 60,
- *     ready: (app) => {
- *       const settings = Input.settingsOf(app, Controls)
- *       return settings.rebind(Jump, ["KeyK"])
- *     },
- *   })
+ *   const run = yield* Driver.start(Game, { hz: 60 })
+ *   yield* Input.settingsOf(run.app, Controls).rebind(Jump, ["KeyK"])
  *
  * **Details**
  *

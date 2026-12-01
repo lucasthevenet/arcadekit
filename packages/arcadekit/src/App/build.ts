@@ -4,7 +4,7 @@
  * continues from, and makes the app's services, runner, inbox and loop.
  * `App.make` makes its app here.
  */
-import { Context, Effect, Exit, Layer, Metric, Scope } from "effect";
+import { Context, Effect, Exit, Layer, Metric, Option, Scope } from "effect";
 import * as Scheduler from "effect/Scheduler";
 
 import * as Action from "../Action.ts";
@@ -36,6 +36,7 @@ import { Time, World } from "../Services.ts";
 import type { TimeState } from "../Services.ts";
 import { reading } from "../ServicesHanded.ts";
 import { prepare, refuseRemovedScopes } from "../StateWorld.ts";
+import { Outlet } from "../ViewServices.ts";
 import * as Inbox from "./Inbox.ts";
 import * as Loop from "./Loop.ts";
 import { hold, moved } from "./Parts.ts";
@@ -313,9 +314,14 @@ const assemble = <
       scope,
       Effect.sync(() => locals.release())
     );
+    // What a UI hears of the game once each frame is drawn: `View.plugin`
+    // with a UI there.
+    const told = Option.getOrUndefined(
+      Context.getOption(context, Outlet)
+    )?.tell;
     // What runs between ticks hears the events of every tick, the first
-    // among them: they are kept for it from the start.
-    if (schedule.frame.length > 0) {
+    // among them: they are kept for it from the start. So does the UI.
+    if (schedule.frame.length > 0 || told !== undefined) {
       events.expect("frame", time.tick);
     }
     if (schedule.input.length > 0) {
@@ -341,6 +347,7 @@ const assemble = <
       locals,
       me,
       undrawn,
+      told,
       verifyFrames: start.verifyFrames === true,
     });
     // What a run ends with is what the game's systems fail with: the loop

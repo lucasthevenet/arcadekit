@@ -417,9 +417,8 @@ export const Asked = Event.define(
  * for, in `Save.Store`. Nothing outside the game watches its world for the
  * moment: the rules say when.
  *
- *   Driver.run(Game, { hz: 60, ready: (app) => Save.autosave(app) }).pipe(
- *     Effect.provide(Save.layer(Browser.saves("mygame")))
- *   )
+ *   const run = yield* Driver.start(Game, { hz: 60 })
+ *   yield* Save.autosave(run.app)   // with Save.layer(Browser.saves("mygame"))
  *
  * **Details**
  *

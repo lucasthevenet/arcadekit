@@ -1247,37 +1247,24 @@ const Puzzle = App.define({
 
 describe("the turns of a game kept by Timeline.keep", () => {
   it.effect(
-    "go back three turns and forward one under Driver.run, from the keys and the UI, to where the game was",
+    "go back three turns and forward one under a driver, from the keys and the UI, to where the game was",
     () =>
       Effect.gen(function* () {
         const display = Driver.makeManualDisplay();
         const keys = Input.makeManualSource();
         let ui: View.Bridge<typeof Timeline.Undo> | undefined;
         let made: App.Any | undefined;
-        yield* Effect.forkScoped(
-          Driver.run(Puzzle, {
-            hz: 60,
-            ticks: "whenNeeded",
-            ready: (app) =>
-              Effect.andThen(
-                Effect.sync(() => {
-                  made = app;
-                }),
-                Timeline.keep(app)
-              ),
-          }).pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Driver.layer(display),
-                Input.layer(keys),
-                View.mount(Puzzle, (bridge) => {
-                  ui = bridge;
-                })
-              )
-            )
-          ),
-          { startImmediately: true }
+        const run = yield* Driver.start(Puzzle, {
+          hz: 60,
+          ticks: "whenNeeded",
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(Driver.layer(display), Input.layer(keys))
+          )
         );
+        yield* Timeline.keep(run.app);
+        made = run.app;
+        ui = run.ui;
         let now = 0;
         /** Frames until the game is at rest. */
         const rest = () => {
@@ -1294,7 +1281,7 @@ describe("the turns of a game kept by Timeline.keep", () => {
         };
         const app = made!;
         const world = yield* app.read(World);
-        ui!.subscribe(Where, () => {});
+        View.listen(ui!, Where, () => {});
         rest();
         const hashes = [world.hash()];
         const path: readonly Input.KeyCode[] = [
@@ -1317,7 +1304,7 @@ describe("the turns of a game kept by Timeline.keep", () => {
         press("KeyZ");
         expect(world.hash()).toBe(hashes[3]);
         press("KeyZ");
-        ui!.send(Timeline.Undo);
+        yield* ui!.send(Timeline.Undo);
         rest();
         expect(world.hash()).toBe(hashes[1]);
         expect(ui!.get(Where)).toEqual({ x: 1, y: 0 });

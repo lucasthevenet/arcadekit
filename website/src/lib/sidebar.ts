@@ -156,7 +156,7 @@ export const OUTLINE: readonly (Group & {
     // A group for each package, with its page and its modules (packageGroups).
     label: "Packages",
     section: "packages",
-    items: ["reference/arcadekit", "reference/three"],
+    items: ["reference/arcadekit", "reference/three", "reference/effect-ui"],
   },
 ];
 

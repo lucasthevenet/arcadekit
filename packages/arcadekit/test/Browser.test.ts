@@ -17,6 +17,7 @@ import {
   Option,
   Schema,
   Scope,
+  Stream,
 } from "effect";
 import type { Scope as ScopeType } from "effect";
 import { Socket } from "effect/socket";
@@ -1225,6 +1226,59 @@ describe("a page's devices", () => {
   );
 });
 
+describe("Browser.presses", () => {
+  it.effect(
+    "hands each press of a button once in a frame, with no app, and none of one held before it started",
+    () =>
+      Effect.gen(function* () {
+        const source = Input.makeManualSource();
+        const display = Driver.makeManualDisplay();
+        const Down = Input.button("menu/Down", [
+          "ArrowDown",
+          Input.padButton(0, 13),
+        ]);
+        const Pick = Input.button("menu/Pick", ["Enter"]);
+        // Held from the screen before.
+        source.press("Enter");
+        const heard: string[] = [];
+        const reading = yield* Effect.forkChild(
+          Stream.runForEach(Browser.presses([Down, Pick]), (button) =>
+            Effect.sync(() => {
+              heard.push(button.name);
+            })
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(Input.layer(source), Driver.layer(display))
+            )
+          ),
+          { startImmediately: true }
+        );
+        const frame = Effect.fnUntraced(function* (now: number) {
+          display.frame(now);
+          yield* Effect.yieldNow;
+        });
+        expect(display.pending).toBe(1);
+        yield* frame(0);
+        expect(heard).toEqual([]);
+        // Both of Down's codes in one frame, and a key no button has.
+        source.press("ArrowDown");
+        source.press(Input.padButton(0, 13));
+        source.tap("KeyQ");
+        yield* frame(16);
+        expect(heard).toEqual(["menu/Down"]);
+        // Enter counts once it is let go and pressed again.
+        source.release("Enter");
+        yield* frame(32);
+        source.press("Enter");
+        yield* frame(48);
+        expect(heard).toEqual(["menu/Down", "menu/Pick"]);
+        // Ended, it asks for no frame.
+        yield* Fiber.interrupt(reading);
+        expect(display.pending).toBe(0);
+      })
+  );
+});
+
 describe("a picture", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -1285,13 +1339,16 @@ describe("Browser.layer", () => {
         const page = makePage();
         let made: App.Any | undefined;
         const fiber = yield* Effect.forkChild(
-          Driver.run(App.define({ plugins: [Flying] }), {
-            hz: 60,
-            ready: (app) =>
-              Effect.sync(() => {
-                made = app;
-              }),
-          }).pipe(Effect.provide(Browser.layer({ gamepads: () => [] }))),
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                App.define({ plugins: [Flying] }),
+                { hz: 60 }
+              );
+              made = run.app;
+              return yield* run.join;
+            })
+          ).pipe(Effect.provide(Browser.layer({ gamepads: () => [] }))),
           { startImmediately: true }
         );
         // The frame loop asks the page for its frames, and watches its tab.
@@ -1944,13 +2001,16 @@ describe("Browser.runMain", () => {
         let made: App.Any | undefined;
         let ended: Exit.Exit<unknown, unknown> | undefined;
         Browser.runMain(
-          Driver.run(App.define({ plugins: [Sound] }), {
-            hz: 60,
-            ready: (app) =>
-              Effect.sync(() => {
-                made = app;
-              }),
-          }),
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                App.define({ plugins: [Sound] }),
+                { hz: 60 }
+              );
+              made = run.app;
+              return yield* run.join;
+            })
+          ),
           {
             gamepads: () => [],
             preventDefault: ["Space"],
