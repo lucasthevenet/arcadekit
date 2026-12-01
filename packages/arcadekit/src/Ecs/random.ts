@@ -133,7 +133,8 @@ export class Rng {
   /**
    * Returns an integer from `min` to `max`, both inclusive: `int(1, 6)` rolls a
    * die. Every value is equally likely. Both must be integers, with `max` no
-   * less than `min` and at most 2^32 - 1 above it, or it throws.
+   * less than `min` and at most 2^32 - 1 above it, or it throws. Version
+   * 0.7.0's `int(n)` gave 0 to `n - 1`, which is `int(0, n - 1)`.
    */
   int(min: number, max: number): number {
     const range = max - min + 1;

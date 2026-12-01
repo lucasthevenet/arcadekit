@@ -876,6 +876,14 @@ describe("a field that holds an object", () => {
       call: Field.json<() => void>(() => {}),
     });
     expect(Notes.kinds).toEqual(["json", "json", "json", "json"]);
+    // An object's type is an alias: an interface has no index signature.
+    type Card = { readonly name: string };
+    interface Drawn {
+      readonly name: string;
+    }
+    Field.json<readonly Card[]>([]);
+    // @ts-expect-error Index signature for type 'string' is missing in type 'Drawn'.
+    Field.json<readonly Drawn[]>([]);
   });
 
   it("is read-only where it is read, and replaced with set", () => {

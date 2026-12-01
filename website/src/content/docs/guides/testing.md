@@ -5,7 +5,7 @@ description: "An arcadekit game runs under Node with nothing but its plugins, so
 
 An arcadekit game runs under Node with nothing but its plugins, so its **tests** need no browser. A test steps an app by hand, and gives it stand-ins for what a page provides: devices, sound, files, a UI, a display, a renderer and a network. The test drives each stand-in itself, so it controls when things happen and can inspect what the game asked for.
 
-The examples use [Vitest](https://vitest.dev) with [`@effect/vitest`](https://github.com/Effect-TS/effect/tree/main/packages/vitest), whose `it.effect` runs a test that is an Effect. Each method of an app returns an Effect, and a test yields each one.
+The examples use [Vitest](https://vitest.dev) with [`@effect/vitest`](https://github.com/Effect-TS/effect/tree/main/packages/vitest), whose `it.effect` runs a test that is an Effect. Each method of an app returns an Effect, and a test yields each one. A project without `@effect/vitest` [runs the Effect itself](#test-without-effectvitest).
 
 ## Make a game under test
 
@@ -50,6 +50,30 @@ A test changes the game as a player does, with an action. It sets the scene with
 - An app has a scope of its own, so making one needs no `Effect.scoped`. It holds what it opened until `app.close`. The stand-ins hold nothing. A test that opens something real, such as a page's devices or a socket, closes the app when it is done.
 - Game time is `Time`, and a test advances it by ticking. A step is a sixtieth of a second of game time, however long the test takes. Effect's `TestClock`, which `it.effect` provides, doesn't affect it. A test that waits in real time, on a socket or a timer of the page, is `it.live`.
 - Vitest's `toEqual` treats two `Data.TaggedError` errors that differ only in their `message` as equal, since `message` isn't enumerable. When a test compares a failure, compare the `message` too.
+
+## Test without @effect/vitest
+
+`@effect/vitest` is a convenience. A plain Vitest test, or a test of any other runner, runs the same Effect with `Effect.runPromise` and returns the promise:
+
+```ts title="ticks.test.ts"
+import { App, Plugin, Test } from "arcadekit";
+import { Effect } from "effect";
+import { expect, it } from "vitest";
+
+const Rules = Plugin.make("game/Rules", {});
+
+it("ticks", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const game = yield* Test.make(App.define({ plugins: [Rules] }));
+      yield* game.step();
+      expect(game.app.time.tick).toBe(1);
+    })
+  ));
+```
+
+- The app has a scope of its own, so the Effect needs no `Effect.scoped`, as under `it.effect`.
+- `Effect.runPromise` rejects with the Effect's failure, so a test that fails fails the same way. What `it.effect` adds is Effect's `TestClock`, which an app's ticks don't read anyway.
 
 ## Drive the devices
 

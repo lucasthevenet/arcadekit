@@ -121,6 +121,13 @@ export const entity = Field.entity;
  * A type that holds anything else, such as a `Date`, a `Map` or a class,
  * doesn't compile. Give it `Field.schema` or `Field.ref`.
  *
+ * Write an object's type as a type alias, not an interface. An interface
+ * has no index signature, so `Field.json<Card>` of `interface Card` doesn't
+ * compile, and the error says "Index signature for type 'string' is missing".
+ *
+ *   type Card = { readonly name: string; readonly cost: number }
+ *   hand: Field.json<readonly Card[]>([])
+ *
  * The value reads as read-only all the way down. Replace an array or an
  * object, with `world.set` or an assignment to the field in `each`. A change
  * made in place is one that no change query sees and no refused action undoes.
