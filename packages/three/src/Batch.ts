@@ -15,12 +15,21 @@
  */
 import type * as Assets from "arcadekit/Assets";
 import type { Effect } from "effect";
-import type { InstancedMesh } from "three";
+import type { BufferGeometry, InstancedMesh, Material } from "three";
 
 import { BatchHandle, BundledBatchHandle } from "./BatchMesh.ts";
-import type { Look } from "./Instances.ts";
 import type { Scene } from "./Scene.ts";
 import type { Entries } from "./Three.ts";
+
+/**
+ * How an instance looks: its mesh's geometry and material.
+ *
+ * @category Models
+ */
+export interface Look {
+  readonly geometry: BufferGeometry;
+  readonly material: Material | Material[];
+}
 
 /**
  * The per-instance attributes of a batch, by name, and how many numbers each

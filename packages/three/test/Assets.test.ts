@@ -251,12 +251,10 @@ const makeTrees = (
     [];
   const freed: unknown[] = [];
   const meshes: InstancedMesh[] = [];
-  const Trees = Three.instancesFrom("ta/Trees", {
-    of: Tree,
-    transform: Transform3d,
+  const Barks = Three.batch("ta/Trees", {
     from: Forest,
     capacity: 2,
-    ...more,
+    color: more.color !== undefined,
     look: ({ bark }) => {
       log.push(`look ${bark.load}`);
       const look = { geometry, material: new MeshBasicMaterial(), bark };
@@ -276,6 +274,11 @@ const makeTrees = (
       // The renderer of these tests looks here for what a thing is made of.
       mesh.userData = { bark: looks.at(-1)!.bark };
     },
+  });
+  const Trees = Three.instances(Barks, {
+    of: Tree,
+    transform: Transform3d,
+    ...more,
   });
   return { Trees, freed, looks };
 };
@@ -656,46 +659,46 @@ describe("instances whose look is made of assets", () => {
   it("say in their types what the look is made of, and that they need the app's assets", () => {
     const Forest = makeForest([]);
     const material = new MeshBasicMaterial();
-    const Plain = Three.instances("ta/Plain", {
-      of: Tree,
-      transform: Transform3d,
-      geometry,
-      material,
-    });
-    const From = Three.instancesFrom("ta/From", {
-      of: Tree,
-      transform: Transform3d,
-      from: Forest,
-      look: ({ bark }) => {
-        // A level's bark, as the bundle says, and nothing it does not hold.
-        const size: number = bark.size;
-        return { geometry, material, size };
-      },
-      free: (look) => {
-        const size: number = look.size;
-        void size;
-      },
-    });
-    Three.instancesFrom("ta/Wrong", {
-      of: Tree,
-      transform: Transform3d,
-      from: Forest,
-      // @ts-expect-error the forest has no leaves
-      look: ({ leaves }) => ({ geometry, material, leaves }),
-    });
-    Three.instances("ta/Both", {
-      of: Tree,
-      transform: Transform3d,
-      geometry,
-      material,
-      // @ts-expect-error a look that is there is not also made of a bundle
-      from: Forest,
-    });
+    const Plain = Three.instances(
+      Three.batch("ta/Plain", { geometry, material }),
+      { of: Tree, transform: Transform3d }
+    );
+    const From = Three.instances(
+      Three.batch("ta/From", {
+        from: Forest,
+        look: ({ bark }) => {
+          // A level's bark, as the bundle says, and nothing it does not hold.
+          const size: number = bark.size;
+          return { geometry, material, size };
+        },
+        free: (look) => {
+          const size: number = look.size;
+          void size;
+        },
+      }),
+      { of: Tree, transform: Transform3d }
+    );
+    Three.instances(
+      Three.batch("ta/Wrong", {
+        from: Forest,
+        // @ts-expect-error the forest has no leaves
+        look: ({ leaves }) => ({ geometry, material, leaves }),
+      }),
+      { of: Tree, transform: Transform3d }
+    );
+    Three.instances(
+      Three.batch("ta/Both", {
+        // @ts-expect-error a look that is there is not also made of a bundle
+        geometry,
+        material,
+        from: Forest,
+      }),
+      { of: Tree, transform: Transform3d }
+    );
     // @ts-expect-error a bundle is not a look until something makes one of it
-    Three.instancesFrom("ta/Half", {
+    Three.instances(Three.batch("ta/Half", { from: Forest }), {
       of: Tree,
       transform: Transform3d,
-      from: Forest,
     });
     // One that draws from a bundle needs the store of assets, which
     // `Assets.plugin` gives; one whose look is there does not.
@@ -721,17 +724,14 @@ describe("instances whose look is made of assets", () => {
           App.define({
             plugins: [Three.plugin, Grove],
             systems: [
-              Three.instances("ta/Plain", {
+              Three.instances(Three.batch("ta/Plain", { geometry, material }), {
                 of: Tree,
                 transform: Transform3d,
-                geometry,
-                material,
               }),
-              Three.objects("ta/Things", {
-                of: Deer,
-                transform: Transform3d,
-                make: () => new Object3D(),
-              }),
+              Three.objects(
+                Three.pool("ta/Things", { make: () => new Object3D() }),
+                { of: Deer, transform: Transform3d }
+              ),
             ],
           })
         ).pipe(Effect.provide(renderer.layer));
@@ -745,23 +745,24 @@ describe("instances whose look is made of assets", () => {
 describe("objects made of assets", () => {
   /** Deer, each an object made of the forest's bark. */
   const makeDeer = (Forest: Forest, log: string[]) =>
-    Three.objectsFrom("ta/Deer", {
-      of: Deer,
-      transform: Transform3d,
-      from: Forest,
-      make: (entity, { bark }) => {
-        const object = new Object3D();
-        object.name = `deer ${named(entity)} of ${bark.load}`;
-        object.userData = { bark };
-        log.push(`make ${named(entity)} of ${bark.load}`);
-        return object;
-      },
-      free: (object, entity) => {
-        log.push(
-          `free ${named(entity)} of ${(object.userData as { bark: Bark }).bark.load}`
-        );
-      },
-    });
+    Three.objects(
+      Three.pool("ta/Deer", {
+        from: Forest,
+        make: (entity, { bark }) => {
+          const object = new Object3D();
+          object.name = `deer ${named(entity)} of ${bark.load}`;
+          object.userData = { bark };
+          log.push(`make ${named(entity)} of ${bark.load}`);
+          return object;
+        },
+        free: (object, entity) => {
+          log.push(
+            `free ${named(entity)} of ${(object.userData as { bark: Bark }).bark.load}`
+          );
+        },
+      }),
+      { of: Deer, transform: Transform3d }
+    );
 
   it.effect(
     "are made while the app holds the bundle loaded, of what it holds, and all let go when it does not",
@@ -880,30 +881,31 @@ describe("objects made of assets", () => {
 
   it("say in their types what an object is made of", () => {
     const Forest = makeForest([]);
-    const Made = Three.objectsFrom("ta/Made", {
-      of: Deer,
-      transform: Transform3d,
-      from: Forest,
-      make: (_entity: Entity, { bark }) => {
-        const size: number = bark.size;
-        void size;
-        return new InstancedMesh(geometry, new MeshBasicMaterial(), 1);
-      },
-      // The object is the one `make` gives.
-      free: (object) => object.dispose(),
-    });
-    Three.objectsFrom("ta/Wrong", {
-      of: Deer,
-      transform: Transform3d,
-      from: Forest,
-      // @ts-expect-error the forest has no leaves
-      make: (_entity, { leaves }) => new Object3D().add(leaves),
-    });
-    const Plain = Three.objects("ta/Plain", {
-      of: Deer,
-      transform: Transform3d,
-      make: () => new Object3D(),
-    });
+    const Made = Three.objects(
+      Three.pool("ta/Made", {
+        from: Forest,
+        make: (_entity: Entity, { bark }) => {
+          const size: number = bark.size;
+          void size;
+          return new InstancedMesh(geometry, new MeshBasicMaterial(), 1);
+        },
+        // The object is the one `make` gives.
+        free: (object) => object.dispose(),
+      }),
+      { of: Deer, transform: Transform3d }
+    );
+    Three.objects(
+      Three.pool("ta/Wrong", {
+        from: Forest,
+        // @ts-expect-error the forest has no leaves
+        make: (_entity, { leaves }) => new Object3D().add(leaves),
+      }),
+      { of: Deer, transform: Transform3d }
+    );
+    const Plain = Three.objects(
+      Three.pool("ta/Plain", { make: () => new Object3D() }),
+      { of: Deer, transform: Transform3d }
+    );
     // @ts-expect-error the store of assets is one thing more to need
     const also: typeof Plain = Made;
     expect(also.name).toBe("ta/Made");
@@ -1104,15 +1106,16 @@ describe("a texture", () => {
         const Forest = Assets.bundle("ta/Forest", {
           bark: Three.texture("/bark.png"),
         });
-        const Trees = Three.instancesFrom("ta/Trees", {
-          of: Tree,
-          transform: Transform3d,
-          from: Forest,
-          look: ({ bark }) => ({
-            geometry,
-            material: new MeshBasicMaterial({ map: bark }),
+        const Trees = Three.instances(
+          Three.batch("ta/Trees", {
+            from: Forest,
+            look: ({ bark }) => ({
+              geometry,
+              material: new MeshBasicMaterial({ map: bark }),
+            }),
           }),
-        });
+          { of: Tree, transform: Transform3d }
+        );
         const { app, enter, mesh, renderer, spawn } = yield* play(
           App.define({
             ...forest,

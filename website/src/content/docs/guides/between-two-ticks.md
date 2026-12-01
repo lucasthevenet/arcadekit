@@ -14,13 +14,13 @@ import { IcosahedronGeometry, MeshStandardMaterial } from "three";
 
 const Rock = Component.tag("game/Rock", { requires: [Transform3d.Position] });
 
-const Rocks = Three.instances("game/Rocks", {
-  of: Rock,
-  transform: Transform3d,
-  geometry: new IcosahedronGeometry(1),
-  material: new MeshStandardMaterial({ color: "#8a8f98" }),
-  smooth: true,
-});
+const Rocks = Three.instances(
+  Three.batch("game/Rocks", {
+    geometry: new IcosahedronGeometry(1),
+    material: new MeshStandardMaterial({ color: "#8a8f98" }),
+  }),
+  { of: Rock, transform: Transform3d, smooth: true }
+);
 ```
 
 ## Decide whether to interpolate

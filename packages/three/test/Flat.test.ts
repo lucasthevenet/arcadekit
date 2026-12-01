@@ -126,19 +126,20 @@ const lookOf = (height: number, smooth = false) =>
         within: level,
         smooth,
       }),
-      Three.instancesFrom("fl/Crates", {
-        of: Crate,
-        transform: Transform2d,
-        from: Deck,
-        look: ({ face: picture }) => Three.sprite(picture),
-      }),
-      Three.instancesFrom("fl/Players", {
-        of: Player,
-        transform: Transform2d,
-        from: Deck,
-        smooth,
-        look: ({ face: picture }) => Three.sprite(picture, { height: 2 }),
-      }),
+      Three.instances(
+        Three.batch("fl/Crates", {
+          from: Deck,
+          look: ({ face: picture }) => Three.sprite(picture),
+        }),
+        { of: Crate, transform: Transform2d }
+      ),
+      Three.instances(
+        Three.batch("fl/Players", {
+          from: Deck,
+          look: ({ face: picture }) => Three.sprite(picture, { height: 2 }),
+        }),
+        { of: Player, transform: Transform2d, smooth }
+      ),
       Aiming,
     ],
   });

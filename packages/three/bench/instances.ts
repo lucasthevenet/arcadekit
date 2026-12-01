@@ -162,14 +162,15 @@ const instanced =
     more: { readonly smooth?: boolean; readonly color?: typeof Color.Rgb } = {}
   ) =>
   () =>
-    Three.instances(name, {
-      of,
-      transform,
-      geometry,
-      material,
-      capacity: N,
-      ...more,
-    });
+    Three.instances(
+      Three.batch(name, {
+        geometry,
+        material,
+        capacity: N,
+        color: more.color !== undefined,
+      }),
+      { of, transform, ...more }
+    );
 
 // A flat game's entities: fewer columns, and a sine and a cosine for a turn.
 const placeFlat = () =>
@@ -355,10 +356,9 @@ export const variants: Record<string, Variant> = {
     run: drawn(
       () => [Thing, place(), turn(), size()],
       () =>
-        Three.objects("e", {
+        Three.objects(Three.pool("e", { make: () => new Object3D() }), {
           of: Thing,
           transform: Transform3d,
-          make: () => new Object3D(),
         })
     ),
   },
@@ -367,10 +367,9 @@ export const variants: Record<string, Variant> = {
     run: drawn(
       () => [FlatThing, placeFlat(), turnFlat(), sizeFlat()],
       () =>
-        Three.objects("j", {
+        Three.objects(Three.pool("j", { make: () => new Object3D() }), {
           of: FlatThing,
           transform: Transform2d,
-          make: () => new Object3D(),
         })
     ),
   },
@@ -438,17 +437,18 @@ export const variants: Record<string, Variant> = {
     ),
   },
   instancesFrom: {
-    label: "Three.instancesFrom: a position",
+    label: "instances of a batch from a bundle: a position",
     run: drawn(
       () => [Thing, place()],
       () =>
-        Three.instancesFrom("q", {
-          of: Thing,
-          transform: Transform3d,
-          from: Level,
-          look: ({ bark }) => ({ geometry, material: bark }),
-          capacity: N,
-        }),
+        Three.instances(
+          Three.batch("q", {
+            from: Level,
+            look: ({ bark }) => ({ geometry, material: bark }),
+            capacity: N,
+          }),
+          { of: Thing, transform: Transform3d }
+        ),
       () => Assets.during(Level)
     ),
   },

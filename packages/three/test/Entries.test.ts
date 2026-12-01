@@ -222,7 +222,7 @@ describe("the entries of @arcadekit/three", () => {
     // A flat game draws a bundle's textures as sprites through a camera of
     // its own with Three alone, which reaches no file of Gltf.
     expect(reach(sourceOf("./Three")).files).not.toContain("../src/Gltf.ts");
-    for (const key of ["instancesFrom", "objectsFrom", "sprite", "camera2d"]) {
+    for (const key of ["batch", "pool", "sprite", "camera2d"]) {
       expect(Object.keys(Main.Three)).toContain(key);
     }
   });

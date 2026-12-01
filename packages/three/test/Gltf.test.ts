@@ -720,18 +720,20 @@ describe("a level's models", () => {
         const Fleet = Assets.bundle("gl/Fleet", {
           ship: Gltf.model("/tri.glb"),
         });
-        const Ships = Three.objectsFrom("gl/Ships", {
-          of: Ship,
-          transform: Transform3d,
-          from: Fleet,
-          make: (_entity, { ship }) => ship.scene.clone(),
-        });
-        const Rocks = Three.instancesFrom("gl/Rocks", {
-          of: Rock,
-          transform: Transform3d,
-          from: Fleet,
-          look: ({ ship }) => Gltf.mesh(ship, "Tri"),
-        });
+        const Ships = Three.objects(
+          Three.pool("gl/Ships", {
+            from: Fleet,
+            make: (_entity, { ship }) => ship.scene.clone(),
+          }),
+          { of: Ship, transform: Transform3d }
+        );
+        const Rocks = Three.instances(
+          Three.batch("gl/Rocks", {
+            from: Fleet,
+            look: ({ ship }) => Gltf.mesh(ship, "Tri"),
+          }),
+          { of: Rock, transform: Transform3d }
+        );
         let scene: Scene | undefined;
         const renderer = Three.layer({
           render(drawn) {

@@ -10,7 +10,7 @@ import type { Scene as ThreeScene } from "three";
 
 import { FromAssets } from "./AssetsBuilt.ts";
 import type { Attributes } from "./Batch.ts";
-import type { Look } from "./Instances.ts";
+import type { Look } from "./Batch.ts";
 import { Scene } from "./Scene.ts";
 import type { SceneShape } from "./Scene.ts";
 import { Holdings, heldIn } from "./SceneHoldings.ts";
@@ -73,7 +73,8 @@ export class BatchMesh implements Kept {
   /** The part of each buffer uploaded to the renderer, the same objects every frame. */
   private readonly range = { start: 0, count: 0 };
   private readonly colorRange = { start: 0, count: 0 };
-  private readonly colored: boolean;
+  /** Whether each instance has a colour. */
+  readonly colored: boolean;
   private readonly owns: Own[] = [];
 
   constructor(
@@ -277,12 +278,14 @@ interface Bundled extends BatchMeshOptions {
  */
 export class BatchHandle {
   private readonly use: Effect.Effect<BatchMesh, never, Scene>;
+  /** The mesh of the app whose scene this is, made the first time it is asked for. */
+  readonly meshIn: (shown: SceneShape) => BatchMesh;
 
   constructor(
     readonly name: string,
     options: Look & BatchMeshOptions
   ) {
-    this.use = Effect.map(Scene, (shown) => {
+    this.meshIn = (shown) => {
       const { kept, owned } = heldIn(shown);
       let made = kept.get(this) as BatchMesh | undefined;
       if (made === undefined) {
@@ -296,7 +299,8 @@ export class BatchHandle {
         kept.set(this, made);
       }
       return made;
-    });
+    };
+    this.use = Effect.map(Scene, this.meshIn);
   }
 
   [Symbol.iterator]() {
@@ -316,12 +320,20 @@ export class BundledBatchHandle {
     never,
     Scene | Assets.Store
   >;
+  /**
+   * The mesh of the app whose scene this is, built from what its store holds
+   * loaded, or none while it holds none.
+   */
+  readonly meshIn: (
+    shown: SceneShape,
+    store: Assets.StoreShape
+  ) => BatchMesh | undefined;
 
   constructor(
     readonly name: string,
     options: Bundled
   ) {
-    const made = (shown: SceneShape, store: Assets.StoreShape) => {
+    this.meshIn = (shown, store) => {
       const { kept, owned } = heldIn(shown);
       let sourced = kept.get(this) as FromAssets<Sourced> | undefined;
       if (sourced === undefined) {
@@ -351,7 +363,7 @@ export class BundledBatchHandle {
       }
       return sourced.now()?.batch;
     };
-    this.use = Effect.zipWith(Scene, Assets.Store, made);
+    this.use = Effect.zipWith(Scene, Assets.Store, this.meshIn);
   }
 
   [Symbol.iterator]() {

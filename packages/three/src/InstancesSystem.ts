@@ -1,39 +1,29 @@
 import * as Assets from "arcadekit/Assets";
+import type * as Color from "arcadekit/Color";
 import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
 
-import { FromAssets } from "./AssetsBuilt.ts";
-import { BatchMesh } from "./BatchMesh.ts";
-import type { InstancesOptions, InstancesShared, Look } from "./Instances.ts";
+import type { Batch, BundledBatch } from "./Batch.ts";
+import { BundledBatchHandle } from "./BatchMesh.ts";
+import type { BatchHandle } from "./BatchMesh.ts";
 import { Instances } from "./InstancesLoops.ts";
 import { Scene } from "./Scene.ts";
 import type { SceneShape } from "./Scene.ts";
-import { Holdings, heldIn } from "./SceneHoldings.ts";
-import type { Kept } from "./SceneHoldings.ts";
-import type { Entries, Needs } from "./Three.ts";
+import type { KindOptions, Needs } from "./Three.ts";
 import { isFlat, placedBy, required } from "./ThreeKind.ts";
 import type { Placeable, Placing } from "./ThreeKind.ts";
 import { storesOf } from "./ThreeSmooth.ts";
 
-/** The options of `Three.instancesFrom`, as its system reads them. */
-interface Bundled<B extends Entries, L extends Look> extends InstancesShared {
-  readonly from: Assets.Bundle<B>;
-  readonly look: (assets: Assets.Loaded<B>) => L;
-  readonly free?: (look: L) => void;
-}
-
-/** The instances of a look built from assets, while those assets are loaded. */
-interface Sourced extends Kept {
-  readonly instances: Instances;
-}
+/** The options of `Three.instances`, as its system reads them. */
+type Kind = KindOptions & { readonly color?: typeof Color.Rgb | undefined };
 
 /**
- * Reads a kind's queries each frame and draws them into its instances. An
+ * Reads a kind's queries each frame and draws them into a batch. An
  * entity's table has a rotation or not, and a scale or not, and for a kind
  * with a colour, a colour or not: one query hands out each run with the
  * columns its table has, and the loop is chosen once per run.
  */
-const drawer = (options: InstancesShared & Placing) => {
+const drawer = (options: Kind & Placing) => {
   const smooth = options.smooth === true;
   const flat = isFlat(options);
   const marked = required(options);
@@ -69,99 +59,48 @@ const drawer = (options: InstancesShared & Placing) => {
 };
 
 /**
- * The system of `Three.instances`.
+ * The system of `Three.instances`. Each app has its loops, by its scene,
+ * kept apart from what `Three.Render` visits each frame, which they need
+ * nothing of: the batch is its handle's. What a frame does is in plain
+ * functions, out of the system's generator: one that holds fewer values
+ * allocates less each time it runs.
  *
  * @internal
  */
 export const instances = (
-  name: string,
-  of: Placeable<InstancesOptions>
-): System.System<never, Needs, string, "frame"> => {
+  batch: Batch | BundledBatch,
+  of: Placeable<Kind>
+): System.System<never, Needs | Assets.Store, string, "frame"> => {
   const options = { ...of, transform: placedBy(of.transform) };
+  const name = options.name ?? batch.name;
   const draw = drawer(options);
-  // Out of the system's body, which a frame runs as a generator: one that
-  // holds fewer values allocates less each time it runs.
-  const made = (kept: SceneShape): Instances => {
-    const { kept: held, owned } = heldIn(kept);
-    let drawn = held.get(name) as Instances | undefined;
+  const loops = new WeakMap<SceneShape, Instances>();
+  const loopsIn = (shown: SceneShape): Instances => {
+    let drawn = loops.get(shown);
     if (drawn === undefined) {
-      drawn = new Instances(
-        new BatchMesh(
-          kept.scene,
-          name,
-          options,
-          { ...options, color: options.color !== undefined },
-          new Holdings(owned)
-        ),
-        name,
-        options
-      );
-      held.set(name, drawn);
+      drawn = new Instances(name, options);
+      loops.set(shown, drawn);
     }
     return drawn;
   };
+  // Made by `Three.batch`, whose handles are these classes.
+  const handle = batch as unknown as BatchHandle | BundledBatchHandle;
+  if (handle instanceof BundledBatchHandle) {
+    // None while the bundle isn't loaded.
+    const ready = (shown: SceneShape, store: Assets.StoreShape) => {
+      const out = handle.meshIn(shown, store);
+      return out === undefined ? undefined : loopsIn(shown).fill(out);
+    };
+    return System.frame(name, function* () {
+      const drawn = ready(yield* Scene, yield* Assets.Store);
+      if (drawn !== undefined) {
+        yield* draw(drawn);
+      }
+    });
+  }
+  const ready = (shown: SceneShape) =>
+    loopsIn(shown).fill(handle.meshIn(shown));
   return System.frame(name, function* () {
-    const drawn = made(yield* Scene);
-    yield* draw(drawn);
-  });
-};
-
-/**
- * The system of `Three.instancesFrom`.
- *
- * @internal
- */
-export const bundledInstances = <B extends Entries, L extends Look>(
-  name: string,
-  of: Placeable<Bundled<B, L>>
-): System.System<never, Needs | Assets.Store, string, "frame"> => {
-  const options = { ...of, transform: placedBy(of.transform) };
-  const draw = drawer(options);
-  return System.frame(name, function* () {
-    const kept = yield* Scene;
-    let sourced = heldIn(kept).kept.get(name) as
-      | FromAssets<Sourced>
-      | undefined;
-    if (sourced === undefined) {
-      // The room the instances came to need is kept from one loading of
-      // the bundle to the next.
-      let room = options.capacity ?? 256;
-      const { scene } = kept;
-      const { owned } = heldIn(kept);
-      sourced = new FromAssets(
-        yield* Assets.Store,
-        options.from,
-        (assets: Assets.Loaded<B>): Sourced => {
-          const look = options.look(assets);
-          const batch = new BatchMesh(
-            scene,
-            name,
-            look,
-            {
-              ...options,
-              color: options.color !== undefined,
-              capacity: room,
-            },
-            new Holdings(owned)
-          );
-          return {
-            instances: new Instances(batch, name, options),
-            finish: batch.finish,
-            dispose: () => {
-              ({ room } = batch);
-              batch.dispose();
-              options.free?.(look);
-            },
-          };
-        }
-      );
-      heldIn(kept).kept.set(name, sourced);
-    }
-    const drawn = sourced.now()?.instances;
-    // Its assets are not there: nothing of it is in the scene.
-    if (drawn === undefined) {
-      return;
-    }
-    yield* draw(drawn);
+    yield* draw(ready(yield* Scene));
   });
 };

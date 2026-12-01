@@ -4,12 +4,13 @@
  *
  *   import * as Sprite from "@arcadekit/three/Sprite"
  *
- *   const Cards = Three.instancesFrom("game/Cards", {
- *     of: Card,
- *     transform: Transform2d,
- *     from: Deck,
- *     look: ({ face }) => Sprite.sprite(face, { height: 4 }),
- *   })
+ *   const Cards = Three.instances(
+ *     Three.batch("game/Cards", {
+ *       from: Deck,
+ *       look: ({ face }) => Sprite.sprite(face, { height: 4 }),
+ *     }),
+ *     { of: Card, transform: Transform2d }
+ *   )
  *
  * `@arcadekit/three/Three` gives the same exports. A sprite is a look like any
  * other, so `Three.instances` draws a crowd of it and `Three.objects` makes a
@@ -18,7 +19,7 @@
 import { MeshBasicMaterial, PlaneGeometry } from "three";
 import type { Texture } from "three";
 
-import type { Look } from "./Instances.ts";
+import type { Look } from "./Batch.ts";
 
 /**
  * A sprite's look: a quad in the x-y plane, centred on its entity, and a
@@ -61,7 +62,7 @@ const sizeOf = (
   const down = image?.height ?? 0;
   if (!(across > 0 && down > 0)) {
     throw new Error(
-      `Three.sprite was given a texture whose picture has no size yet, so the quad's shape can't follow it. Build the look once the picture is loaded, as Three.instancesFrom's look is, or give both width and height.`
+      `Three.sprite was given a texture whose picture has no size yet, so the quad's shape can't follow it. Build the look once the picture is loaded, as the look of a Three.batch from a bundle is, or give both width and height.`
     );
   }
   return width === undefined
