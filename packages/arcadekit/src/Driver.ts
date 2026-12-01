@@ -148,6 +148,8 @@ interface Pace<E> {
   readonly maxSteps: number;
   readonly whenNeeded: boolean;
   readonly lead: () => number;
+  /** Whether the run is paused, which runs frames and no tick. */
+  readonly paused?: () => boolean;
 }
 
 /** The lead at which a driver runs a session's ticks at half their rate. */
@@ -189,11 +191,20 @@ const stepper = <E>({
   maxSteps,
   whenNeeded,
   lead,
+  paused,
 }: Pace<E>): ((realDelta: number) => Effect.Effect<number, E>) => {
   let accumulator = 0;
   // Whether the call before this one found the game at rest.
   let resting = false;
   return Effect.fnUntraced(function* (realDelta: number) {
+    if (paused?.() === true) {
+      // The time paused is not owed, and the frame stays where it was
+      // between two ticks.
+      if (app.frame !== undefined) {
+        yield* app.frame(Math.min(1, accumulator / dt), realDelta);
+      }
+      return 0;
+    }
     // The time spent at rest is not owed. A game at rest has one tick
     // ready, so that the tick a move asks for runs in the frame the move
     // arrives in, and no more than that one.
@@ -604,7 +615,10 @@ export interface ReadyOptions<A, E, R> {
   readonly ready?: (app: A) => Effect.Effect<unknown, E, R>;
 }
 
-/** Runs what `made` makes until interrupted, and closes it however it ends. */
+/**
+ * Runs what `made` makes until interrupted, and closes it however it ends.
+ * While `paused` says so, it runs frames and no tick.
+ */
 const runMade = <
   E3,
   A extends (Tickable<E3> | Paced<E3>) & Closes,
@@ -614,7 +628,8 @@ const runMade = <
   R2,
 >(
   made: Effect.Effect<A, E, R>,
-  options: ((StepOptions | PacedOptions) & ReadyOptions<A, E2, R2>) | undefined
+  options: ((StepOptions | PacedOptions) & ReadyOptions<A, E2, R2>) | undefined,
+  paused: () => boolean = () => false
 ): Effect.Effect<never, E | E2 | E3, Exclude<R | R2, Scope.Scope>> =>
   // Closed however `ready` or the loop ends, with nothing between the making
   // and them that an interruption could slip into.
@@ -625,7 +640,7 @@ const runMade = <
           restore(
             Effect.andThen(
               options?.ready?.(target) ?? Effect.void,
-              loop(paceOf(target, options))
+              loop({ ...paceOf(target, options), paused })
             )
           ),
           target.close
@@ -773,15 +788,16 @@ export interface Running<A, E = never> {
   /** The app the run made. The run closes it when it stops. */
   readonly app: A;
   /**
-   * Pauses the run. A paused run asks for no frame, as when its tab is
-   * hidden: no tick runs, and neither does the input stage or the frame
-   * stage. Pausing a paused run does nothing.
+   * Pauses the run. A paused run runs no tick and no input stage, and the
+   * game stands still. Its frame stage runs each frame as before:
+   * `Frame.time` and `Frame.delta` go on, and `Frame.alpha` stays where it
+   * was. Pausing a paused run does nothing.
    */
   readonly pause: Effect.Effect<void>;
   /**
-   * Resumes a paused run. The time it was paused doesn't count: the first
-   * frame after it draws the game where it stood and runs no tick. Resuming
-   * a run that isn't paused does nothing.
+   * Resumes a paused run. The time it was paused doesn't count: the ticks
+   * owed start from the first frame after it. Resuming a run that isn't
+   * paused does nothing.
    */
   readonly resume: Effect.Effect<void>;
   /** Whether the run is paused. */
@@ -801,43 +817,6 @@ export interface Running<A, E = never> {
 }
 
 /**
- * The display of a run that can be paused: the display it is given, hidden
- * while the run is paused, so that the loop keeps to a pause as it keeps to
- * a hidden tab.
- */
-const pausable = (display: DisplayShape) => {
-  let paused = false;
-  const listeners = new Set<() => void>();
-  const set = (value: boolean): Effect.Effect<void> =>
-    Effect.sync(() => {
-      if (paused === value) {
-        return;
-      }
-      paused = value;
-      for (const listener of Array.from(listeners)) {
-        listener();
-      }
-    });
-  return {
-    display: {
-      request: (callback) => display.request(callback),
-      hidden: () => paused || display.hidden(),
-      onVisibilityChange(listener) {
-        listeners.add(listener);
-        const unwatch = display.onVisibilityChange(listener);
-        return () => {
-          listeners.delete(listener);
-          unwatch();
-        };
-      },
-    } satisfies DisplayShape,
-    pause: set(true),
-    resume: set(false),
-    paused: () => paused,
-  };
-};
-
-/**
  * Runs what `made` makes as `runMade` does, in a fiber of the scope, and
  * hands back the run once its app is made.
  */
@@ -849,7 +828,7 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
   // between the fork and the wait that an interruption could slip into.
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const pausing = pausable(yield* Display);
+      let paused = false;
       // The app, or why it wasn't made, which the start succeeds or fails
       // with. The run itself fails only as a tick or a frame does.
       const making = yield* Deferred.make<A, E>();
@@ -859,8 +838,9 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
             Effect.onExit((exit) => Deferred.done(making, exit)),
             Effect.catchCause(() => Effect.interrupt)
           ),
-          options
-        ).pipe(Effect.provideService(Display, pausing.display)),
+          options,
+          () => paused
+        ),
         { startImmediately: true }
       );
       // A run forked into a scope that is closed already never starts.
@@ -871,10 +851,14 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
       );
       return {
         app,
-        pause: pausing.pause,
-        resume: pausing.resume,
+        pause: Effect.sync(() => {
+          paused = true;
+        }),
+        resume: Effect.sync(() => {
+          paused = false;
+        }),
         get paused() {
-          return pausing.paused();
+          return paused;
         },
         stop: Fiber.interrupt(fiber),
         join: Fiber.join(fiber),
@@ -901,13 +885,14 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
  * closed. A run started in the scope of a program that `Browser.runMain`
  * runs is stopped when the page closes.
  *
- * - A paused run asks for no frame, as when its tab is hidden. No tick runs,
- *   and neither does the input stage or the frame stage, so the screen keeps
- *   the frame drawn last. The app stays open: its devices are listened to,
- *   and the page's sound goes on, music included.
- * - The time a run was paused doesn't count. The first frame after `resume`
- *   draws the game where it stood and runs no tick, and time is measured
- *   from it.
+ * - A paused run runs no tick and no input stage, so the game stands still.
+ *   Its frame stage runs each frame, with `Frame.time` going on and
+ *   `Frame.alpha` held, so what a frame system animates on its own clock,
+ *   such as a sky or a camera, goes on. The app stays open: its devices are
+ *   listened to, and the page's sound goes on, music included.
+ * - The time a run was paused doesn't count. Ticks are owed again from the
+ *   first frame after `resume`, so the game doesn't catch up.
+ * - While its tab is hidden, a run asks for no frame, paused or not.
  * - When a tick or a frame fails or dies, the run closes its app, and `join`
  *   fails or dies with it. Nothing else reports it.
  * - Runs started in one scope run side by side, each with its own loop and

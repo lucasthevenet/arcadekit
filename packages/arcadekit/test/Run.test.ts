@@ -576,64 +576,76 @@ describe("Driver.start", () => {
   );
 
   it.effect(
-    "pauses: no tick and no frame runs, and on resume the time it was paused doesn't count",
+    "pauses: no tick runs, the frame stage runs each frame with its time going on and its alpha held, and on resume the time it was paused doesn't count",
     () =>
       Effect.gen(function* () {
         const display = Driver.makeManualDisplay();
-        let frames = 0;
-        const Count = System.frame("run/Count", function* () {
-          frames++;
+        const frames: { alpha: number; delta: number; time: number }[] = [];
+        let inputs = 0;
+        const Draw = System.frame("run/Draw", function* () {
+          const { alpha, delta, time } = yield* Frame;
+          frames.push({ alpha, delta, time });
+        });
+        const Read = System.input("run/Read", function* () {
+          inputs++;
         });
         const scope = Scope.makeUnsafe();
         const run = yield* Scope.provide(
-          Driver.start(App.define({ systems: [Count] }), { hz: 60 }).pipe(
+          Driver.start(App.define({ systems: [Draw, Read] }), { hz: 60 }).pipe(
             Effect.provideService(Driver.Display, display)
           ),
           scope
         );
-        turn(display, 4);
-        expect(run.app.time.tick).toBe(3);
-        expect(frames).toBe(4);
+        /** A frame every 25 ms, a tick and a half, from `from` ms. */
+        const every25 = (count: number, from: number): void => {
+          for (let i = 0; i < count; i++) {
+            display.frame(from + i * 25);
+          }
+        };
+        every25(2, 0);
+        // 25 ms in: one tick, and half of the next.
+        expect(run.app.time.tick).toBe(1);
+        expect(inputs).toBe(1);
+        expect(frames.at(-1)!.alpha).toBeCloseTo(0.5, 9);
         expect(run.paused).toBe(false);
 
         yield* run.pause;
         expect(run.paused).toBe(true);
-        // No frame is asked for, so none runs.
-        expect(display.pending).toBe(0);
-        expect(display.frame(5000)).toBe(0);
-        expect(run.app.time.tick).toBe(3);
-        expect(frames).toBe(4);
-        // Nor does the tab coming back ask for one, nor a second pause.
-        display.hide();
-        display.show();
+        // A second of frames, paused.
+        every25(40, 50);
+        expect(run.app.time.tick).toBe(1);
+        expect(inputs).toBe(1);
+        expect(frames.length).toBe(42);
+        for (const frame of frames.slice(2)) {
+          expect(frame.alpha).toBeCloseTo(0.5, 9);
+          expect(frame.delta).toBeCloseTo(0.025, 9);
+        }
+        expect(frames.at(-1)!.time).toBeCloseTo(41 * 0.025, 9);
+        // A second pause changes nothing.
         yield* run.pause;
-        expect(display.pending).toBe(0);
+        expect(display.pending).toBe(1);
 
-        // Ten minutes later.
         yield* run.resume;
         expect(run.paused).toBe(false);
-        expect(display.pending).toBe(1);
-        const later = 600_000;
-        display.frame(later);
-        // The first frame back draws the game where it stood, and runs no tick.
+        every25(1, 1050);
+        // The half tick owed before the pause and this frame's 25 ms: two
+        // ticks, and none for the second it was paused.
         expect(run.app.time.tick).toBe(3);
-        expect(frames).toBe(5);
-        turn(display, 3, later + 1000 / 60);
-        expect(run.app.time.tick).toBe(6);
-        // Six ticks of the game's time, and none of the time it was paused.
-        expect(run.app.time.elapsed).toBeCloseTo(6 / 60, 9);
-        // A second resume asks for no second frame.
+        expect(inputs).toBe(3);
+        expect(frames.at(-1)!.alpha).toBeCloseTo(0, 9);
+        expect(run.app.time.elapsed).toBeCloseTo(3 / 60, 9);
+        // A second resume changes nothing.
         yield* run.resume;
         expect(display.pending).toBe(1);
 
-        // Resumed while its tab is hidden, it waits for the tab.
-        display.hide();
+        // While its tab is hidden, a paused run asks for no frame either.
         yield* run.pause;
-        yield* run.resume;
+        display.hide();
         expect(display.pending).toBe(0);
         display.show();
         expect(display.pending).toBe(1);
         yield* Scope.close(scope, Exit.void);
+        expect(display.pending).toBe(0);
         expect(display.watching).toBe(0);
       })
   );
@@ -824,7 +836,8 @@ describe("Driver.start", () => {
         expect(shown.app.time.tick).toBe(1);
 
         yield* shown.pause;
-        expect(display.pending).toBe(1);
+        // Paused, it still draws each frame.
+        expect(display.pending).toBe(2);
         turn(display, 2, 3000 / 60);
         expect(played.app.time.tick).toBe(4);
         expect(shown.app.time.tick).toBe(1);
@@ -834,7 +847,7 @@ describe("Driver.start", () => {
         expect(game.log.at(-1)).toBe("sound closed");
         expect(demo.log.includes("sound closed")).toBe(false);
         expect(display.pending).toBe(1);
-        turn(display, 3, 1000);
+        turn(display, 3, 5000 / 60);
         expect(shown.app.time.tick).toBe(2);
         expect(played.app.time.tick).toBe(4);
 

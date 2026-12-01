@@ -136,7 +136,7 @@ Browser.runMain(
 | Member | What it does |
 | --- | --- |
 | `app` | The app the run made, the one `ready` would be given |
-| `pause` | Pauses the run. No tick runs, and neither does the input stage or the frame stage |
+| `pause` | Pauses the run. No tick runs, and neither does the input stage. The frame stage runs each frame |
 | `resume` | Resumes the run. The time it was paused doesn't count |
 | `paused` | Whether the run is paused |
 | `stop` | Stops the loop and closes the app |
@@ -144,9 +144,9 @@ Browser.runMain(
 
 - The run belongs to the scope it is started in. Here that is the program's scope, which `Effect.scoped` gives the program, and which `Browser.runMain` closes when the page closes, so a run still playing then is stopped. The context that the page's functions run in holds that scope.
 - `pause`, `resume`, and `stop` are Effects, as an app's methods are. `pause` and `resume` finish at once, so `runSync` runs them. Making an app and closing it can wait on what its plugins acquire and release, so `runPromise` runs `start` and `stop`.
-- A paused run asks for no frame, as when its tab is hidden. The canvas keeps the frame drawn last, and a menu that the page shows over it is the page's to animate. The app stays open: it still listens to the devices, and its sound goes on, music included.
+- A paused run runs no tick and no input stage, so the game stands still. Its frame stage runs each frame, with `Frame.time` and `Frame.delta` going on and `Frame.alpha` held, so a sky or a camera that a frame system animates goes on behind a pause menu. The app stays open: it still listens to the devices, and its sound goes on, music included.
 - A key pressed while the run is paused reaches the game when it resumes. The first tick after `resume` reads it as pressed.
-- The first frame after `resume` draws the game where it stood and runs no tick. Time counts from that frame, so the game doesn't catch up on the time it was paused.
+- The game doesn't catch up on the time it was paused. Ticks are owed again from the first frame after `resume`.
 - When a tick or a frame fails, the run closes its app, and only `join` hears of it. Yield `join` where the page handles a run that ended, as the next example does.
 
 ## Run two games on one page
