@@ -20,6 +20,7 @@ import {
   Stream,
 } from "effect";
 import type { Scope as ScopeType } from "effect";
+import { Socket } from "effect/socket";
 
 import * as Audio from "../src/Browser/Audio.ts";
 import * as Browser from "../src/Browser/Browser.ts";
@@ -1427,6 +1428,304 @@ describe("Browser.layer", () => {
         );
         expect(own).toEqual({ level: "mine", rooted: "mine", far: "mine" });
         expect(asked).toEqual([]);
+      })
+  );
+});
+
+/**
+ * Stand-ins for the workers a page makes from a script in a Blob URL. Each
+ * runs its script, and `fire` fires the timer the script set.
+ */
+const makeWorkers = () => {
+  const scripts = new Map<string, string>();
+  const revoked: string[] = [];
+  vi.stubGlobal(
+    "Blob",
+    class {
+      constructor(readonly parts: string[]) {}
+    }
+  );
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    const url = `blob:page/${scripts.size}`;
+    scripts.set(url, (blob as unknown as { parts: string[] }).parts.join(""));
+    return url;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => {
+    revoked.push(url);
+  });
+  class Worker {
+    onmessage: (() => void) | null = null;
+    terminated = false;
+    /** The period of the script's timer, while one is set. */
+    every: number | undefined;
+    private timer: (() => void) | undefined;
+    private readonly receive: (event: { data: unknown }) => void;
+    constructor(readonly url: string) {
+      // The script, with the worker's own postMessage and timer.
+      // oxlint-disable-next-line no-implied-eval -- it runs the page's worker script, as a worker would.
+      this.receive = new Function(
+        "postMessage",
+        "setInterval",
+        "clearInterval",
+        `let onmessage;${scripts.get(url)};return onmessage;`
+      )(
+        () => this.onmessage?.(),
+        (tick: () => void, every: number) => {
+          this.timer = tick;
+          this.every = every;
+        },
+        () => {
+          this.timer = undefined;
+          this.every = undefined;
+        }
+      );
+      made.push(this);
+    }
+    postMessage(data: unknown): void {
+      if (!this.terminated) {
+        this.receive({ data });
+      }
+    }
+    terminate(): void {
+      this.terminated = true;
+      this.timer = undefined;
+    }
+    fire(): void {
+      this.timer?.();
+    }
+  }
+  const made: Worker[] = [];
+  vi.stubGlobal("Worker", Worker);
+  return { made, scripts, revoked };
+};
+
+/**
+ * Stand-ins for the page's message channels, whose messages wait until the
+ * test delivers them.
+ */
+const makeChannels = () => {
+  let posted: (() => void)[] = [];
+  vi.stubGlobal(
+    "MessageChannel",
+    class {
+      readonly port1 = {
+        onmessage: null as (() => void) | null,
+        closed: false,
+        close(): void {
+          this.closed = true;
+        },
+      };
+      readonly port2 = {
+        postMessage: (): void => {
+          posted.push(() => {
+            if (!this.port1.closed) {
+              this.port1.onmessage?.();
+            }
+          });
+        },
+      };
+    }
+  );
+  return {
+    /** Delivers every message posted, and those posted meanwhile. */
+    flush(): void {
+      while (posted.length > 0) {
+        const due = posted;
+        posted = [];
+        for (const deliver of due) {
+          deliver();
+        }
+      }
+    },
+  };
+};
+
+/** A WebSocket that a test opens and speaks through by hand. */
+class StubSocket implements Socket.WebSocketLike {
+  readyState = 0;
+  readonly sent: (string | Uint8Array)[] = [];
+  private readonly listeners = new Map<
+    string,
+    Set<(event: Socket.WebSocketEvent) => void>
+  >();
+  addEventListener(
+    type: string,
+    listener: (event: Socket.WebSocketEvent) => void
+  ): void {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+  removeEventListener(
+    type: string,
+    listener: (event: Socket.WebSocketEvent) => void
+  ): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+  private emit(type: string, event: Socket.WebSocketEvent): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+  open(): void {
+    this.readyState = 1;
+    this.emit("open", {});
+  }
+  say(data: Uint8Array): void {
+    this.emit("message", { data });
+  }
+  close(): void {
+    this.readyState = 3;
+  }
+  send(data: string | Uint8Array): void {
+    this.sent.push(data);
+  }
+}
+
+describe("a page that plays on while it is hidden", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const options = {
+    gamepads: () => [],
+    sounds: false,
+    whenHidden: "play",
+  } as const;
+
+  it.effect(
+    "draws on each repaint while shown, on a worker's timer while hidden, and never says it is hidden",
+    () =>
+      Effect.gen(function* () {
+        const page = makePage();
+        const workers = makeWorkers();
+        let now = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => now);
+        let made: App.Any | undefined;
+        let display: Driver.DisplayShape | undefined;
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                App.define({ plugins: [Flying] }),
+                { hz: 60 }
+              );
+              made = run.app;
+              display = yield* Driver.Display;
+              return yield* Effect.never;
+            })
+          ).pipe(Effect.provide(Browser.layer(options))),
+          { startImmediately: true }
+        );
+        const [worker] = workers.made;
+        // Shown: a frame is due on each repaint, and the timer is off.
+        page.repaint(0);
+        page.repaint(1000 / 60);
+        expect(made!.time.tick).toBe(1);
+        expect(worker!.every).toBeUndefined();
+        // Hidden: the page paints nothing, and the timer calls the frames,
+        // 60 a second.
+        page.hide();
+        expect(display!.hidden()).toBe(false);
+        expect(worker!.every).toBe(1000 / 60);
+        now = 2000 / 60;
+        worker!.fire();
+        now = 3000 / 60;
+        worker!.fire();
+        expect(made!.time.tick).toBe(3);
+        // Shown again: the repaints call the frames, and the timer stops.
+        page.show();
+        expect(worker!.every).toBeUndefined();
+        page.repaint(4000 / 60);
+        expect(made!.time.tick).toBe(4);
+        yield* Fiber.interrupt(fiber);
+        // The worker is stopped, its script let go, and nothing is asked of
+        // the page.
+        expect(workers.made).toHaveLength(1);
+        expect(worker!.terminated).toBe(true);
+        expect(workers.revoked).toEqual([worker!.url]);
+        expect(page.requested.size).toBe(0);
+        expect(page.visibility.size).toBe(0);
+      })
+  );
+
+  it.effect(
+    "tells the other peers each tick, and hears them, over a WebSocket while hidden",
+    () =>
+      Effect.gen(function* () {
+        const page = makePage();
+        page.hide();
+        const workers = makeWorkers();
+        const channels = makeChannels();
+        let now = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => now);
+        const sockets: StubSocket[] = [];
+        let online: { readonly confirmed: number } | undefined;
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                Effect.flatMap(
+                  Session.make(App.define({ plugins: [Flying] }), {
+                    seed: 1,
+                    me: "ada",
+                    others: ["grace"],
+                    hz: 60,
+                  }),
+                  Transport.connect
+                )
+              );
+              online = run.app;
+              return yield* Effect.never;
+            })
+          ).pipe(
+            Effect.provide(
+              Transport.layerWebSocket("wss://relay.test/rooms/blue/ada")
+            ),
+            Effect.provideService(Socket.WebSocketConstructor, () => {
+              const made = new StubSocket();
+              sockets.push(made);
+              return made;
+            }),
+            Effect.provide(Browser.layer(options))
+          ),
+          { startImmediately: true }
+        );
+        // Dialed in the page's next tasks, as everything below.
+        channels.flush();
+        expect(sockets).toHaveLength(1);
+        const [socket] = sockets;
+        socket!.open();
+        channels.flush();
+        const [worker] = workers.made;
+        // The first frame runs no tick.
+        worker!.fire();
+        channels.flush();
+        // The ticks of the messages sent, which go as bytes.
+        const told = () =>
+          socket!.sent
+            .filter((sent): sent is Uint8Array => typeof sent !== "string")
+            .map((bytes) => unwrap(Message.decode(bytes)).tick);
+        for (let tick = 0; tick < 3; tick++) {
+          socket!.say(
+            yield* Message.encode({ from: "grace", tick, actions: [] })
+          );
+          channels.flush();
+          now += 1000 / 60;
+          worker!.fire();
+          channels.flush();
+          // On the socket as soon as the page's tasks have run, with no
+          // timer of the page's, which a hidden page fires once a second.
+          expect(told()).toEqual(
+            Array.from({ length: tick + 1 }, (_, at) => at)
+          );
+          expect(online!.confirmed).toBe(tick + 1);
+        }
+        // Shown, the page's tasks are timers again, which the test waits for.
+        page.show();
+        yield* Fiber.interrupt(fiber);
+        expect(worker!.terminated).toBe(true);
       })
   );
 });

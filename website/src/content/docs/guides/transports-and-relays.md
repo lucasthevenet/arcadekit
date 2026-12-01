@@ -28,7 +28,7 @@ A transport's layer opens nothing. `Transport.connect` listens on the transport 
 
 Every peer that opens `Transport.layerBroadcastChannel(name, me)` with the same name hears every other: the tabs, windows and workers of one browser, or the threads of one process. It doesn't reach other machines. `me` is the peer's name, as its session has it.
 
-- The frame loop pauses while its tab is hidden, and the other peers wait for a paused peer. To run two peers in one browser, use two windows side by side, not two tabs.
+- The frame loop pauses while its tab is hidden, and the other peers wait for a paused peer. To run two peers in two tabs of one browser, run each page with `whenHidden: "play"`, as [keep playing in a background tab](sessions.md#keep-playing-in-a-background-tab) shows, or use two windows side by side.
 - Each peer tells the others it joined when its channel opens, and that it left when its channel closes, as a relay does. `Browser.runMain` closes the channel when the page is closed for good, and the `connected.away` of each other peer then lists it. A tab that is killed, or a worker that is terminated, says nothing.
 - Nothing authenticates the sender here. A peer can send a message in [another peer's name](../concepts/several-players.md#only-a-relay-vouches-for-who-issued-an-action).
 

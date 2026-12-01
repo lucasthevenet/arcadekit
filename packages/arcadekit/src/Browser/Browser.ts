@@ -70,7 +70,8 @@ export interface PointerTarget extends EventTarget {
 
 /**
  * Options for how `Browser.runMain` and `Browser.layer` connect a game to the
- * page: the pointer's target, gamepads, and sound.
+ * page: the pointer's target, gamepads, sound, and what the game does while
+ * the page is hidden.
  *
  * @category Options
  */
@@ -103,6 +104,27 @@ export interface Options {
   readonly window?: EventTarget;
   /** The gamepads, read once per sample. Defaults to `navigator.getGamepads`. */
   readonly gamepads?: () => ArrayLike<GamepadLike | null>;
+  /**
+   * What the game does while the page is hidden, as when its player shows
+   * another tab. `"pause"`, the default, stops the frame loop until the page
+   * is shown again. `"play"` keeps it running, for a session, whose other
+   * peers wait for this one on every tick.
+   *
+   * - While the page is shown, a frame is due on each repaint, as with
+   *   `"pause"`.
+   * - While it is hidden, a frame is due 60 times a second, on the timer of
+   *   a worker, since a hidden page slows its own timers to once a second.
+   *   Each frame runs the frame stage too, though nobody sees it.
+   *   `Driver.Display` never says the page is hidden.
+   * - While it is hidden, Effect's scheduler runs what it queues in tasks
+   *   that a `MessageChannel` posts, not in `setTimeout`'s, so a WebSocket's
+   *   messages go out and come in on every tick. A timer of the game's own,
+   *   such as `Effect.sleep`, still fires at most once a second.
+   * - The worker runs a script from a Blob URL. A page whose Content Security
+   *   Policy restricts workers must allow `worker-src blob:`.
+   * - The page's sound sleeps while the page is hidden, whichever is chosen.
+   */
+  readonly whenHidden?: "pause" | "play";
   /**
    * The cue sheets whose files the page plays for its whole lifetime, made
    * with `Sound.sheet`, as `Audio.layerSound` takes them. Their files are
@@ -140,7 +162,7 @@ export interface Options {
  * **Details**
  *
  * - The frame loop follows `requestAnimationFrame`, and pauses while the
- *   document is hidden.
+ *   document is hidden, unless `whenHidden` is `"play"`.
  * - A key's code is its `KeyboardEvent.code`. A held key counts as pressed
  *   once, and every key and pointer button is released when the page loses
  *   focus.

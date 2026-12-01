@@ -46,13 +46,14 @@ On each repaint, it runs the ticks that are due at `hz`, then the frame stage. I
 | `deadzone` | `0.1` | How far a stick must move to register |
 | `sounds` | None | The page's sounds by name, for the page's lifetime. `false` opens no sound at all. See [playing sound in a page](sound-in-a-page.md) |
 | `volume` | `1` | The master volume |
+| `whenHidden` | `"pause"` | What the game does while the page is hidden. `"play"` keeps a session playing in a background tab. See [keep playing in a background tab](sessions.md#keep-playing-in-a-background-tab) |
 
 When the page closes, `Browser.runMain` interrupts the game. The loop stops requesting frames, `Driver.run` closes the app, and the plugins release their resources.
 
 The loop keeps to these rules:
 
 - The first frame draws the game as it is and runs no tick. The loop counts time from it.
-- While the tab is hidden, the loop requests no frames, and the hidden time doesn't count. When the tab returns, the game resumes where it was.
+- While the tab is hidden, the loop requests no frames, and the hidden time doesn't count. When the tab returns, the game resumes where it was. With `whenHidden: "play"`, the loop goes on while the tab is hidden.
 - After a freeze while the tab stays visible, the loop runs at most `maxStepsPerCall` ticks and drops the rest.
 - If a tick or a frame fails, the loop stops and the program fails with what it failed with: what the game's systems fail with, which a program catches by its tag. A defect, such as a call made where it may not be, kills it.
 
