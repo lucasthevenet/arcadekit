@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Exit, Fiber, Random, Result, Schema } from "effect";
+import { Effect, Exit, Fiber, Random, Result, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Driver, Input, World } from "../src/index.ts";
@@ -443,6 +443,52 @@ describe("a lobby", () => {
               throw new Error("at once");
             })
           ).toThrow("at once");
+        })
+      )
+  );
+
+  it.effect(
+    "hands the room as a Stream: the room now, then a second peer's join, until the game begins, when it ends",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub();
+          const ada = yield* joined(hub, "ada", 2);
+          const reading = yield* Effect.forkChild(
+            Stream.runCollect(ada.changes),
+            { startImmediately: true }
+          );
+          const grace = yield* joined(hub, "grace", 2);
+          yield* wait(hub);
+          yield* grace.set({ map: "dunes" });
+          yield* wait(hub);
+          yield* Effect.all([ada.ready(), grace.ready()]);
+          yield* wait(hub);
+          yield* ada.start;
+          // The game has begun: the Stream has ended, with every room read.
+          const rooms = yield* Fiber.join(reading);
+          expect(rooms[0]).toEqual({
+            members: ["ada"],
+            settings: undefined,
+            picks: new Map([["ada", undefined]]),
+            waitingFor: ["ada"],
+          });
+          expect(rooms[1]).toEqual({
+            members: ["ada", "grace"],
+            settings: undefined,
+            picks: new Map([
+              ["ada", undefined],
+              ["grace", undefined],
+            ]),
+            waitingFor: ["ada", "grace"],
+          });
+          expect(rooms.at(-1)).toMatchObject({
+            members: ["ada", "grace"],
+            settings: { map: "dunes" },
+            waitingFor: [],
+          });
+          // Started after the game began, it hands the room and ends.
+          expect(yield* Stream.runCollect(ada.changes)).toHaveLength(1);
         })
       )
   );
