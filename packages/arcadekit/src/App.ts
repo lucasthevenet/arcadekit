@@ -893,7 +893,7 @@ export class FrameChangedWorld extends Data.TaggedError(
  *   and the game's `migrations` don't bring it up to this one. See
  *   `Migrate.migrate`. And it fails, as `"store changed"`, when the save holds
  *   settings the game's schema doesn't take, or none for a game with
- *   settings, or some for a game without.
+ *   settings, and as `"unknown store"` when it holds some for a game without.
  * - The app has a scope of its own, which `app.close` closes, so making it
  *   requires none. In that scope it builds its plugins' layers and listens to
  *   the devices of `Input.Source`. With `Sound.plugin`, it also opens

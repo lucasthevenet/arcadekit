@@ -26,9 +26,11 @@ interface Kept {
 }
 
 /**
- * The store of a run's settings. It holds nothing for a game without
- * settings, so such a game hashes and saves as it would without it. The
- * settings never change in a run, so a transaction has nothing to take back.
+ * The store of a run's settings. An app attaches it to its world only for a
+ * game with settings, so a game without hashes, saves and runs as it would
+ * without it, and holds one with no schema, which refuses settings, for
+ * `App.Settings` and a recording to find. The settings never change in a run,
+ * so a transaction has nothing to take back.
  *
  * @internal
  */

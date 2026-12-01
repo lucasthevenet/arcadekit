@@ -187,8 +187,10 @@ export const into = (
             ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`renameComponent\`, or removes it with \`removeComponent\`.`
             : (error.problem === "unknown store" ||
                   error.problem === "store changed") &&
-                // The run's settings, which no step changes.
-                error.component !== SETTINGS
+                // The run's settings, which no step changes: the settings'
+                // own refusal, or a world that keeps none.
+                error.component !== SETTINGS &&
+                !error.message.includes(`"${SETTINGS}"`)
               ? `${error.message} A step of \`Migrate.step\` renames them with \`renameEvent\` and \`renameAction\`, and changes their payloads with \`mapPayloads\`.`
               : error.message,
       })

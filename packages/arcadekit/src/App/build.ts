@@ -151,7 +151,9 @@ export const build = <
 /**
  * Attaches to a world the stores an app keeps in its world, before the world
  * loads a save, which may hold some of each. The app's log is attached later,
- * since it saves nothing.
+ * since it saves nothing. The settings are attached only for a game with
+ * settings: a store more slows every loop over a world's stores, an action
+ * applied and a tick by 7% on the app suite's `boardMoved`.
  */
 const storesOf = (
   world: EcsWorld,
@@ -161,7 +163,9 @@ const storesOf = (
   const intake = new Intake();
   const settings = new SettingsStore(schema);
   world._attach(intake);
-  world._attach(settings);
+  if (schema !== undefined) {
+    world._attach(settings);
+  }
   world._attach(
     new Visits(world, (reader) => !reader.startsWith(Stage.READER))
   );

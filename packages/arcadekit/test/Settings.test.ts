@@ -325,10 +325,11 @@ describe("a run's settings", () => {
             message,
             problem,
           }));
+        // A game without settings keeps no store of them.
         expect(yield* refusal(App.make(Plain, { save: ofGame }))).toEqual({
-          problem: "store changed",
+          problem: "unknown store",
           message:
-            "The run was played with settings, and the game is defined with none.",
+            'The snapshot holds what a store named "arcadekit/settings" kept, and this world has no such store: the program that made it kept more of a game in its world than this one does.',
         });
         expect(yield* refusal(App.make(Game, { save: ofPlain }))).toEqual({
           problem: "store changed",
