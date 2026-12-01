@@ -9,7 +9,7 @@ A single-player game's action log already records exactly that. Each peer plays 
 
 ## A game begins in a lobby
 
-Before a game of several peers begins, its peers agree on who plays, a seed and the game's settings, and every peer makes its session with them. They meet in a **lobby**, which a room of the relay holds: each peer says who it is and when it is ready, any of them may set the settings, and the game begins once the lobby holds as many peers as play and each is ready for the same settings. No one peer chooses the seed: each gives a part of it, and the seed is a hash of every part and the settings. [Lobbies](../guides/lobbies.md) shows how.
+Before a game of several peers begins, its peers agree on who plays, a seed and the game's settings, and every peer makes its session with them. They meet in a **lobby**, which a room of the relay holds: each peer says who it is and when it is ready, any of them may set the settings, and the game begins once each peer in the lobby is ready for the same settings, when that many may play, or once one of them begins it with whoever is there. No one peer chooses the seed: each gives a part of it, and the seed is a hash of every part and the settings. [Lobbies](../guides/lobbies.md) shows how.
 
 What a lobby agrees on, the sessions check as they check any game: peers that began otherwise stop before they play a tick they are sure of.
 
