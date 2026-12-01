@@ -21,7 +21,6 @@
  */
 import { Effect, Layer } from "effect";
 
-import type * as Action from "./Action.ts";
 import * as App from "./App.ts";
 import * as Assets from "./Assets.ts";
 import * as Input from "./Input.ts";
@@ -48,20 +47,6 @@ export interface Options<
   /** The seconds a tick of `step` and `rest` simulates. Defaults to 1 / 60. */
   readonly delta?: number;
 }
-
-type ActionOf<HU> = HU extends Action.AnyHandler ? HU["action"] : never;
-
-/**
- * The bridge a game's app hands its UI, for a game with `View.plugin`, and
- * `undefined` for one without.
- *
- * @category Type-level
- */
-export type UiOf<H extends App.Handlers, P extends App.Plugins> = [
-  View.Port,
-] extends [Plugin.ProvidedOf<P[number]>]
-  ? View.Bridge<ActionOf<App.AllHandlers<H, P>>>
-  : undefined;
 
 /**
  * A game under test, as `Test.make` makes it: the app, and the stand-ins it
@@ -134,7 +119,7 @@ export const make = <
   game: App.Game<S, H, P>,
   options?: Options<SV>
 ): Effect.Effect<
-  Test<App.TickError<S, P>, App.AllHandlers<H, P>, UiOf<H, P>>,
+  Test<App.TickError<S, P>, App.AllHandlers<H, P>, View.BridgeOf<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   Exclude<App.External<S, H, P>, Sound.Plays<string>>
 > =>
@@ -186,7 +171,7 @@ export const make = <
           input,
           sound,
           files: loader,
-          ui: handed[0] as UiOf<H, P>,
+          ui: handed[0] as View.BridgeOf<H, P>,
           step,
           rest,
         };
