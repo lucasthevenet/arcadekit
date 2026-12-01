@@ -5,7 +5,7 @@
  * world's: a game that is drawn smoothly is the same game. `Transform2d.smooth`
  * and `Transform3d.smooth` read it, and so does what `@arcadekit/three` draws,
  * so that a camera of the game's own and an instance agree on where an entity
- * is drawn.
+ * is drawn. `Smooth.of` reads a component of the game's own from it.
  *
  * Nothing records a value until a frame reads it, so a game that draws nothing
  * smoothly pays nothing. An entity read in one frame is read from where it was
@@ -468,16 +468,93 @@ export class Arc extends Blend {
   }
 }
 
+/**
+ * A component of the game's own: each of its fields is interpolated linearly,
+ * or the shorter way round when it is an angle.
+ *
+ * @internal
+ */
+export class Fields extends Blend {
+  private readonly out: Float32Array[];
+
+  constructor(clock: Clock, width: number) {
+    super(clock, width);
+    this.out = Array.from({ length: width }, () => new Float32Array(0));
+  }
+
+  protected widen(rows: number): void {
+    for (let f = 0; f < this.out.length; f++) {
+      this.out[f] = new Float32Array(rows);
+    }
+  }
+
+  /**
+   * Blends these rows into columns of its own, one per field, which it
+   * returns. A field whose `arcs` is true turns the shorter way round.
+   */
+  blend(
+    start: number,
+    end: number,
+    columns: readonly Numbers[],
+    arcs: readonly boolean[],
+    entities: EntityColumn
+  ): readonly Float32Array[] {
+    this.room(end);
+    const { out } = this;
+    const width = out.length;
+    let { cur, generations, prev, seen } = this;
+    const { alpha, shift, stamp } = this.clock;
+    for (let i = start; i < end; i++) {
+      const entity = entities[i]!;
+      const index = entityIndex(entity);
+      if (index >= generations.length) {
+        this.grow(index);
+        ({ cur, generations, prev, seen } = this);
+      }
+      const generation = entityGeneration(entity);
+      let what = FRESH;
+      if (generations[index] === generation) {
+        const last = seen[index]!;
+        // Read already in this frame, by a reader before this one.
+        if (last === stamp) {
+          what = KEEP;
+        } else if (last === stamp - 1) {
+          what = shift ? SHIFT : KEEP;
+        }
+      }
+      generations[index] = generation;
+      seen[index] = stamp;
+      for (let f = 0, at = index * width; f < width; f++, at++) {
+        if (what === SHIFT) {
+          prev[at] = cur[at]!;
+        }
+        const a = columns[f]![i]!;
+        cur[at] = a;
+        if (what === FRESH) {
+          prev[at] = a;
+        }
+        const before = prev[at]!;
+        let moved = a - before;
+        if (arcs[f]) {
+          moved -= TURN * Math.round(moved / TURN);
+        }
+        out[f]![i] = before + moved * alpha;
+      }
+    }
+    return out;
+  }
+}
+
 /** A blend of one kind for each component, made when a frame first asks. */
-class Blends<B> {
+class Blends<B, K extends object = object> {
   private readonly made = new Map<object, B>();
 
-  constructor(private readonly make: () => B) {}
+  constructor(private readonly make: (component: K) => B) {}
 
-  of(component: object): B {
+  of(component: K): B {
     let blend = this.made.get(component);
     if (blend === undefined) {
-      blend = this.make();
+      blend = this.make(component);
       this.made.set(component, blend);
     }
     return blend;
@@ -582,6 +659,9 @@ export class Smoothing {
   readonly lerp3 = new Blends(() => new Lerp3(this.clock));
   readonly nlerp4 = new Blends(() => new Nlerp4(this.clock));
   readonly arc = new Blends(() => new Arc(this.clock));
+  readonly fields = new Blends(
+    (component: ComponentDef) => new Fields(this.clock, component.fields.length)
+  );
   private readonly teleported = new Map<Counted, Teleported>();
 
   /**

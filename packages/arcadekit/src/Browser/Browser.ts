@@ -56,7 +56,7 @@ export interface GamepadLike {
 }
 
 /**
- * The parts of an element the pointer is measured against.
+ * The parts of an element the pointer is measured against, and locked to.
  *
  * @category Models
  */
@@ -65,6 +65,7 @@ export interface PointerTarget extends EventTarget {
     readonly left: number;
     readonly top: number;
   };
+  readonly requestPointerLock?: () => unknown;
 }
 
 /**
@@ -81,6 +82,13 @@ export interface Options {
    * window.
    */
   readonly target?: PointerTarget;
+  /**
+   * Whether a press on `target` locks the pointer to it, for a camera turned
+   * with the mouse. The pointer is hidden, and only `PointerDeltaX` and
+   * `PointerDeltaY` move. Escape lets go of it, and the next press locks it
+   * again. Defaults to false.
+   */
+  readonly pointerLock?: boolean;
   /**
    * The codes of the keys whose default action in the page is prevented, such
    * as the arrows and the space bar, which scroll it.
@@ -168,6 +176,18 @@ export interface Options {
  * - Mouse buttons held together are tracked individually, even though the page
  *   reports every press but the first, and every release but the last, as
  *   moves.
+ * - `PointerDeltaX` and `PointerDeltaY` are the sum of the pointer's
+ *   `movementX` and `movementY` since the last sample, and `PointerWheel` the
+ *   sum of the wheel's `deltaY` over `target`, a line counted as 40 CSS
+ *   pixels and a page as 800. Each sample starts them again from 0.
+ * - `PointerLocked` follows the document's `pointerLockElement`, whoever
+ *   locked the pointer. With `pointerLock`, a press on `target` asks to lock
+ *   it there, and the app lets go of that lock when it is closed.
+ * - Each finger that comes down on `target` takes the lowest slot of
+ *   `Input.touch` free, by its `pointerId`, and keeps it until it is lifted,
+ *   or taken by the browser, or the page loses focus. Its deltas are how far
+ *   its place moved since the last sample. Each finger is the pointer too, as
+ *   before.
  * - Gamepads are read when the input stage samples the devices, once before
  *   each tick. Unplugging one releases all its inputs.
  * - An asset's path is read against the document's base, its `<base href>`,
@@ -219,14 +239,31 @@ export const saves = (name: string): Save.StoreShape => storage.saves(name);
 /**
  * Where a page keeps a game's settings: its local storage, under the game's
  * name. Give it to `Setting.layer`. A setting is read from the storage the
- * first time it is asked for, and from memory after.
+ * first time it is asked for, and from memory after. `Setting.update` reads
+ * the storage each time.
  *
  *   Effect.provide(Setting.layer(Browser.settings("mygame")))
  *
+ * A setting of key `game/Volume` is kept under `mygame/setting/game/Volume`.
+ * A `prefix` keeps it under another: with `{ prefix: "mygame/" }`, a setting
+ * of key `save` is the text a game kept before under `mygame/save`.
+ *
+ * **Gotchas**
+ *
+ * - From memory, a read doesn't see what another tab of the site kept since
+ *   the first. With `cache: false`, every read is from the storage.
+ *
  * @category Services
  */
-export const settings = (name: string): Setting.StoreShape =>
-  storage.settings(name);
+export const settings = (
+  name: string,
+  options?: {
+    /** What each setting's key is prefixed with in the storage. Defaults to `<name>/setting/`. */
+    readonly prefix?: string;
+    /** Whether a setting is read from memory after the first read. Defaults to `true`. */
+    readonly cache?: boolean;
+  }
+): Setting.StoreShape => storage.settings(name, options);
 
 /**
  * Makes an image asset, an `ImageBitmap` decoded and ready to draw, which is

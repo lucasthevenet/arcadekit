@@ -78,6 +78,7 @@ When the socket drops, the game goes on:
 - The relay tells the room the peer joined again, and tells the peer who is there. Every session then sends again what some peer hasn't heard, and the game continues where it was.
 - While a peer is gone, the others wait for it. `connected.away` lists the peers the relay said left the room and that haven't joined it again. Show that list to the player.
 - They wait for as long as `Transport.connect(session, { awayFor })` says, in milliseconds, 60,000 by default. Then the tick fails with `Transport.Left`, naming the peers that stayed away, and the driver stops and fails with it, so a program catches it by its tag.
+- A peer that [left the game](sessions.md#leave-a-game) with `leave` isn't waited for. It is never in `away`, and its socket closing fails no tick.
 
 The game ends for that peer when the socket closes for good: when it never opened, when the relay refused it, or when it couldn't connect again within `reconnectFor`. From then on, `send` and `receive` fail with `Transport.Closed`, so the next tick fails, and the driver stops and fails with it, so a program catches it by its tag, `"TransportClosed"`. The error carries the close code and the relay's reason, such as `"name taken"` when the peer's name is already in the room. While the transport connects again, it tries a taken name again, since the relay may not have seen the old socket close yet.
 

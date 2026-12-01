@@ -438,9 +438,9 @@ describe("the frame stage", () => {
       yield* app.tick(0.5);
       yield* app.frame(0.25);
       expect(frames).toEqual([
-        { alpha: 0, delta: 0.016, count: 1 },
-        { alpha: 0.5, delta: 0.008, count: 2 },
-        { alpha: 0.25, delta: 0, count: 3 },
+        { alpha: 0, delta: 0.016, count: 1, time: 0.016 },
+        { alpha: 0.5, delta: 0.008, count: 2, time: 0.024 },
+        { alpha: 0.25, delta: 0, count: 3, time: 0.024 },
       ]);
       expect(drawn).toEqual([5, 7.5, 11.25]);
     })

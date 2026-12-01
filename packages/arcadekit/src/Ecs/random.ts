@@ -59,7 +59,8 @@ const below = (x: number): number => {
  * **When to use**
  *
  * Use `world.random` for every random number a simulation draws. In a game,
- * the `Random` service gives a system of the tick this generator.
+ * the `Random` service gives a system of the tick this generator, and
+ * `Random.make(seed)` makes one apart from it.
  *
  * **Gotchas**
  *

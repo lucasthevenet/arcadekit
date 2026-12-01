@@ -40,8 +40,9 @@ export class Drifted extends Data.TaggedError("DriftDrifted")<{
   /** The peer that found it, which is this one. */
   readonly peer: string;
   /**
-   * Every peer's world hash at that tick, by name. Look at the peer whose hash
-   * differs from the others.
+   * Every peer's world hash at that tick, by name, but a peer that left the
+   * game before it sent one. Look at the peer whose hash differs from the
+   * others.
    */
   readonly hashes: Readonly<Record<string, number>>;
   /** The last tick at which every peer's hash matched, if any. */
@@ -59,7 +60,13 @@ export class Drifted extends Data.TaggedError("DriftDrifted")<{
   }
 }
 
-const parts: readonly (keyof Made)[] = ["game", "hz", "peers", "start"];
+const parts: readonly (keyof Made)[] = [
+  "alike",
+  "game",
+  "hz",
+  "peers",
+  "start",
+];
 
 /** Returns the parts in which two peers were made differently. */
 const differences = (one: Made, other: Made): (keyof Made)[] =>
@@ -70,6 +77,9 @@ const differences = (one: Made, other: Made): (keyof Made)[] =>
       : one[part] !== other[part]
   );
 
+const alikeOf = ({ alike }: Made): string =>
+  alike === undefined ? "no alike" : `alike "${alike}"`;
+
 const list = (names: readonly string[]): string =>
   names.length === 1
     ? names[0]!
@@ -77,9 +87,9 @@ const list = (names: readonly string[]): string =>
 
 /**
  * The peers were not made alike. Another peer's first message says it was
- * made with another game, another `hz`, other names or another start than
- * this one. It is found before either peer runs a tick it is sure of, and
- * every later tick of the session fails with it.
+ * made with another game, another `alike`, another `hz`, other names or
+ * another start than this one. It is found before either peer runs a tick it
+ * is sure of, and every later tick of the session fails with it.
  *
  * @category Errors
  */
@@ -99,6 +109,9 @@ export class Unlike extends Data.TaggedError("DriftUnlike")<{
     const { mine, other, peer, theirs } = this;
     const said = this.differ.map((part) => {
       switch (part) {
+        case "alike": {
+          return `"${peer}" was made with ${alikeOf(mine)} and "${other}" with ${alikeOf(theirs)}, so they hold other data. Give every peer the same alike, from the same build of the game`;
+        }
         case "game": {
           return "they play another game: a system of the tick, a hook of a state or a handler that one has and the other hasn't, systems that run in another order, or another version. Give every peer the same App.define";
         }
@@ -163,6 +176,12 @@ export interface Comparison {
     hashChecks: readonly Action.HashCheck[]
   ) => void;
   /**
+   * Tells it a peer left the game, once every message it sent has been
+   * heard. A tick no longer waits for that peer's hash, which it would have
+   * sent by now.
+   */
+  readonly left: (from: string) => void;
+  /**
    * Makes this peer's hashes final up to the tick `final`, and compares
    * every hash check up to it that this peer and all the others have. `now`
    * is the tick the game is at, and a hash check no peer has answered in 600
@@ -214,6 +233,8 @@ export const make = (options: {
     early.set(name, new Map());
     next.set(name, start);
   }
+  // The other peers whose hash a tick waits for: those that haven't left.
+  const awaited = new Set(peers.filter((name) => name !== peer));
   let unsent: Action.HashCheck[] = [];
   let drifted: Drifted | Unlike | undefined;
   let agreedAt: number | undefined;
@@ -262,6 +283,9 @@ export const make = (options: {
       }
       next.set(from, expected);
     },
+    left(from) {
+      awaited.delete(from);
+    },
     compare(final, now) {
       if (drifted !== undefined) {
         return drifted;
@@ -296,10 +320,10 @@ export const make = (options: {
           theirs.delete(tick);
           continue;
         }
-        if (said.size < peers.length - 1) {
-          // Once every peer has said, so that the report is whole. No tick
-          // is lost by it: their words for this tick come with messages
-          // that this peer cannot run far past.
+        if (Array.from(awaited).some((name) => !said.has(name))) {
+          // Once every peer still playing has said, so that the report is
+          // whole. No tick is lost by it: their words for this tick come
+          // with messages that this peer cannot run far past.
           continue;
         }
         mine.delete(tick);
@@ -307,9 +331,12 @@ export const make = (options: {
         const hashes: Record<string, number> = {};
         let same = true;
         for (const name of peers) {
-          const other: number = name === peer ? hash : said.get(name)!;
-          hashes[name] = other;
-          same &&= other === hash;
+          const other: number | undefined =
+            name === peer ? hash : said.get(name);
+          if (other !== undefined) {
+            hashes[name] = other;
+            same &&= other === hash;
+          }
         }
         if (!same) {
           drifted = new Drifted({ tick, peer, hashes, agreedAt });

@@ -57,7 +57,44 @@ Browser.runMain(
 | `Setting.makeMemory(kept)` | In memory, for a test, holding `kept` by key to begin with |
 | One of your own | Wherever it keeps them: a `Setting.StoreShape`, given to `Setting.layer` |
 
-A store answers a read at once, since the frame stage reads a setting every frame. `Browser.settings` reads each setting from the page's storage once, and from memory after.
+A store answers a read at once, since the frame stage reads a setting every frame. `Browser.settings` reads each setting from the page's storage once, and from memory after. `Browser.settings(name, { cache: false })` reads the storage each time, so a read sees what another tab of the site kept since.
+
+## Merge a record into what is kept
+
+```ts
+import { Setting } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect, Schema } from "effect";
+
+const Run = Schema.Struct({
+  stage: Schema.Number,
+  time: Schema.Number,
+  kills: Schema.Number,
+});
+// Each hero's best run, which the game kept under `mygame/save` before.
+const Best = Setting.define("save", Schema.Record(Schema.String, Run), {});
+
+const keep = (hero: string, run: typeof Run.Type) =>
+  Setting.update(Best, (best) => {
+    const was = best[hero];
+    return was !== undefined && was.stage >= run.stage
+      ? best
+      : { ...best, [hero]: run };
+  });
+
+// When a run ends:
+const ended = keep("knight", { stage: 4, time: 312, kills: 58 }).pipe(
+  Effect.provide(
+    Setting.layer(Browser.settings("mygame", { prefix: "mygame/" }))
+  )
+);
+```
+
+`Setting.update(Best, f)` sets the setting to what `f` makes of its value, and keeps it. It reads the value from the store just before, past `Browser.settings`' memory, so a run kept by another tab of the site since is in what `f` is given, and stays.
+
+- `prefix` says what a setting's key is put after in the page's storage, `<name>/setting/` unless it is given. With `mygame/`, the setting `save` is the text under `mygame/save`, which a game may have kept there before it kept settings.
+- What is kept that isn't JSON, or that the schema doesn't take, fails `Setting.update` with `Setting.Invalid`, as it fails a read. `f` isn't called, and what is kept is left as it is. A game that would rather start over sets it aside with `Effect.catchTag("SettingInvalid", …)`, then sets the setting.
+- `Setting.update` fails as `Setting.set` does for the value `f` makes.
 
 ## Bring a setting into the game with an action
 
