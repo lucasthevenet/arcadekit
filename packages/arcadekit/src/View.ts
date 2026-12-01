@@ -51,8 +51,9 @@ import { Context, Effect, Equal, Exit, Layer, Queue, Stream } from "effect";
 import * as Action from "./Action.ts";
 import { jsonFormOf } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
-import type * as Event from "./Event.ts";
+import * as Event from "./Event.ts";
 import type { EventBus } from "./EventBus.ts";
+import type { Rows } from "./EventColumns.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Services from "./Services.ts";
 import type * as Singleton from "./Singleton.ts";
@@ -177,6 +178,9 @@ export interface Bridge<
    *
    * Under rollback, an event a tick run again emits again is handed once, and
    * one of a tick given up before a frame drew it is never handed.
+   *
+   * An event kept in columns, which `Event.columns` defines, is handed as an
+   * object of its fields, one for each event.
    */
   readonly events: <P>(event: Event.Event<P>) => Stream.Stream<P>;
   /**
@@ -261,9 +265,27 @@ interface Slot {
 
 /** An event the UI listens to: its listeners, and where they are in it. */
 interface Hearing {
-  readonly reader: Event.Reader<unknown>;
+  /** Returns the events told since it last read, each as the UI is handed it. */
+  readonly read: () => readonly unknown[];
   readonly listeners: Set<Listener>;
 }
+
+/**
+ * Reads an event from the frame before on: an event kept in columns as an
+ * object of its fields for each event, which a listener may keep.
+ */
+const readerOf = (
+  events: EventBus,
+  event: Event.Event<unknown>
+): (() => readonly unknown[]) => {
+  if (event instanceof Event.Columns) {
+    const reader = events.sinceFrame(
+      event as Event.Columns<Event.ColumnFields>
+    );
+    return () => (reader.read() as Rows).objects();
+  }
+  return events.sinceFrame(event).read;
+};
 
 /**
  * Hands each value to every listener that is still listening, even if one of
@@ -320,7 +342,7 @@ const open = (events: EventBus): Opened => {
   ): (() => void) => {
     const hearing = listening.get(event) ?? {
       // From the frame before: what the ticks since then emitted is heard.
-      reader: events.sinceFrame(event),
+      read: readerOf(events, event),
       listeners: new Set<Listener>(),
     };
     listening.set(event, hearing);
@@ -414,8 +436,8 @@ const open = (events: EventBus): Opened => {
         return;
       }
       let failure: { readonly error: unknown } | undefined;
-      for (const { listeners, reader } of listening.values()) {
-        const told = reader.read();
+      for (const { listeners, read } of listening.values()) {
+        const told = read();
         if (told.length > 0) {
           // Handed even after a failure, which `failure ??= hand(…)` skips.
           const thrown = hand(listeners, told);

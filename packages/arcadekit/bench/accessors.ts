@@ -349,10 +349,27 @@ const Hit = Event.define(
  * Median milliseconds of a hash check of a game that holds nothing but 256
  * of those events, waiting to be read.
  */
-const hashingWaiting = (): number =>
+const hashingWaiting = (columns: boolean): number =>
   Effect.runSync(
     Effect.gen(function* () {
+      // Made when asked for: a base that has no `Event.columns` runs the
+      // variant of objects from this file.
+      const HitRows = columns
+        ? Event.columns("bench/HitRows", {
+            x: Field.f64,
+            y: Field.f64,
+            dx: Field.f64,
+            dy: Field.f64,
+          })
+        : undefined;
       const Emit = System.tick("Emit", function* () {
+        if (HitRows !== undefined) {
+          const hits = yield* Event.Emitter(HitRows);
+          for (let i = 0; i < 256; i++) {
+            hits.push(i, i, 1, 2);
+          }
+          return;
+        }
         const hits = yield* Event.Emitter(Hit);
         for (let i = 0; i < 256; i++) {
           hits.emit({ x: i, y: i, dx: 1, dy: 2 });
@@ -362,7 +379,7 @@ const hashingWaiting = (): number =>
         hashEvery: 0,
       });
       yield* app.tick(DT);
-      const waiting = partsOf(app).events.pending(Hit);
+      const waiting = partsOf(app).events.pending(HitRows ?? Hit);
       if (waiting !== 256) {
         throw new Error(`${waiting} events wait to be read, not 256.`);
       }
@@ -754,7 +771,12 @@ const variants: Record<string, Variant> = {
   hashWaiting: {
     unit: "matches",
     label: "Replay.hashCheck: 256 waiting events of four fields",
-    run: hashingWaiting,
+    run: () => hashingWaiting(false),
+  },
+  hashWaitingColumns: {
+    unit: "matches",
+    label: "Replay.hashCheck: the same, kept in columns",
+    run: () => hashingWaiting(true),
   },
   hashCheck: {
     unit: "matches",

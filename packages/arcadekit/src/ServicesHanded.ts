@@ -10,7 +10,14 @@ import type { PatchOf, RelationDef } from "./Ecs/relation.ts";
 import { placed } from "./Ecs/Spawned.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { World as EcsWorld } from "./Ecs/World.ts";
-import type { Event, Reader, ReadingEvents } from "./Event.ts";
+import type {
+  ColumnFields,
+  Columns,
+  ColumnsReader,
+  Event,
+  Reader,
+  ReadingEvents,
+} from "./Event.ts";
 import type { EventBus } from "./EventBus.ts";
 import type { ReadingWorld, Spawning, WritingWorld } from "./Services.ts";
 import type * as Singleton from "./Singleton.ts";
@@ -178,7 +185,9 @@ class Heard implements ReadingEvents {
     this.#bus = bus;
   }
 
-  handle<P>(def: Event<P>): Reader<P> {
+  handle<F extends ColumnFields>(def: Columns<F>): ColumnsReader<F>;
+  handle<P>(def: Event<P>): Reader<P>;
+  handle(def: Event<unknown>): Reader<unknown> | ColumnsReader<ColumnFields> {
     const handle = this.#bus.handle(def);
     return { read: () => handle.read() };
   }

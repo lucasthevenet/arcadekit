@@ -69,6 +69,7 @@ import type { Scope } from "effect";
 import * as Assets from "./Assets.ts";
 import type { Rng } from "./Ecs/random.ts";
 import * as Event from "./Event.ts";
+import type { Rows } from "./EventColumns.ts";
 import * as Plugin from "./Plugin.ts";
 import { Frame, Random } from "./Services.ts";
 import type { Events } from "./Services.ts";
@@ -1228,6 +1229,10 @@ export interface Binding {
  * those, or nothing. Several entries can share an event, and each receives
  * it.
  *
+ * An event kept in columns, which `Event.columns` defines, hands the function
+ * each event as an object of its fields. It is one object, filled again for
+ * each event, so the function reads it and keeps none of it.
+ *
  * @category Constructors
  */
 export const on = <P>(event: Event.Event<P>, cue: CueOf<P>): Binding => ({
@@ -1360,25 +1365,42 @@ export function cues(
     for (const [event, picks] of lines!) {
       // Read once: a system is handed an event once, however many of its
       // lines are of it.
+      if (event instanceof Event.Columns) {
+        const rows = (yield* Event.Reader(
+          event as Event.Columns<Event.ColumnFields>
+        )).read() as Rows;
+        // One object for every row: a pick reads it in the call.
+        const row = {};
+        for (const pick of picks) {
+          for (let i = 0; i < rows.count; i++) {
+            play(player, pick(rows.row(i, row) as never));
+          }
+        }
+        continue;
+      }
       const heard = (yield* Event.Reader(event)).read();
       for (const pick of picks) {
         for (const payload of heard) {
           // Of the line's event, which is the one it was read from.
-          const picked = pick(payload as never);
-          if (picked === undefined) {
-            continue;
-          }
-          // The player makes one sound of all that ask for the same cue.
-          if (isCue(picked)) {
-            player.play(picked.cue, picked);
-          } else {
-            player.play(picked);
-          }
+          play(player, pick(payload as never));
         }
       }
     }
   });
 }
+
+/** Plays what a line picked, if anything. */
+const play = (player: PlayerShape, picked: Playable | Cue | undefined) => {
+  if (picked === undefined) {
+    return;
+  }
+  // The player makes one sound of all that ask for the same cue.
+  if (isCue(picked)) {
+    player.play(picked.cue, picked);
+  } else {
+    player.play(picked);
+  }
+};
 
 // --- music: what should be heard, for as long as the game is as it is ----------------
 

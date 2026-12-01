@@ -3,7 +3,8 @@
  * systems that do no work, with and without a condition, a frame of ten, and
  * the input stage, a view, cues, music and a game at rest, and the message a
  * peer writes for each tick. These are the fixed costs a game pays every tick
- * or frame, whatever its world holds.
+ * or frame, whatever its world holds. And what a horde's hits cost, as
+ * events of objects and as events kept in columns.
  *
  * `bench/accessors.ts` reports these with the rest of the package's, and
  * `bench/compare.ts --suite app` runs them for two builds, turn and turn
@@ -21,7 +22,7 @@
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
-import { Effect, Exit, Layer } from "effect";
+import { Effect, Exit, Layer, Schema } from "effect";
 
 import {
   Action,
@@ -470,6 +471,121 @@ const drawingIdle = (): number =>
     })
   );
 
+/** How many hits a tick of a full horde makes: a damage number and a sound for each. */
+const HITS = 300;
+// A damage number and a sound to play, as the events of objects a game's
+// rules emit: `Damaged` of five fields, and `Cued` of two.
+const Damaged = Event.define(
+  "bench/Damaged",
+  Schema.Struct({
+    x: Schema.Number,
+    y: Schema.Number,
+    z: Schema.Number,
+    amount: Schema.Number,
+    kind: Schema.Int,
+  })
+);
+const Cued = Event.define(
+  "bench/Cued",
+  Schema.Struct({
+    cue: Schema.Literals(["hits", "crits", "kills"]),
+    ref: Schema.Int,
+  })
+);
+
+/**
+ * Median milliseconds of a tick of a full horde's hits and the frame that
+ * draws them: 300 damage numbers and 300 sounds a tick, which a frame system
+ * reads, as events of objects or, with `columns`, as events kept in columns.
+ * With `hashed`, a hash check every tick, while they wait to be read.
+ */
+const hitting = (columns: boolean, hashed: boolean): number =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const systems = columns ? hitsInColumns() : hitsAsObjects();
+      // Each frame follows one tick, and reads every event of it.
+      const Draw = System.frame("bench/Draw", function* () {
+        const { count, dealt } = yield* systems.read;
+        if (count !== HITS * 2 || dealt !== HITS * 10) {
+          throw new Error(
+            `A frame after a tick of ${HITS * 2} events read ${count}, of ${dealt} damage.`
+          );
+        }
+      });
+      const app = yield* App.make(
+        App.define({ systems: [systems.Hit, Draw] }),
+        { hashEvery: hashed ? 1 : 0 }
+      );
+      return yield* measureEffect(
+        () => Effect.andThen(app.tick(DT), app.frame()),
+        5000,
+        1000
+      );
+    })
+  );
+
+/** What a frame system read of the hits: how many events, and the damage of them. */
+interface Heard {
+  readonly count: number;
+  readonly dealt: number;
+}
+
+const hitsAsObjects = () => ({
+  Hit: System.tick("bench/Hit", function* () {
+    const damaged = yield* Event.Emitter(Damaged);
+    const cued = yield* Event.Emitter(Cued);
+    for (let i = 0; i < HITS; i++) {
+      damaged.emit({ x: i, y: 1, z: 2, amount: 10, kind: 0 });
+      cued.emit({ cue: "hits", ref: 0 });
+    }
+  }),
+  read: Effect.gen(function* () {
+    const damage = (yield* Event.Reader(Damaged)).read();
+    const cues = (yield* Event.Reader(Cued)).read();
+    let dealt = 0;
+    for (const { amount } of damage) {
+      dealt += amount;
+    }
+    return { count: damage.length + cues.length, dealt } satisfies Heard;
+  }),
+});
+
+// Made when asked for: a base that has no `Event.columns` runs the variants
+// of objects from this file.
+const hitsInColumns = () => {
+  const DamagedRows = Event.columns("bench/DamagedRows", {
+    x: Field.f64,
+    y: Field.f64,
+    z: Field.f64,
+    amount: Field.f64,
+    kind: Field.u8,
+  });
+  const CuedRows = Event.columns("bench/CuedRows", {
+    cue: Field.u8,
+    ref: Field.u16,
+  });
+  return {
+    Hit: System.tick("bench/Hit", function* () {
+      const damaged = yield* Event.Emitter(DamagedRows);
+      const cued = yield* Event.Emitter(CuedRows);
+      for (let i = 0; i < HITS; i++) {
+        damaged.push(i, 1, 2, 10, 0);
+        cued.push(0, 0);
+      }
+    }),
+    read: Effect.gen(function* () {
+      const damage = (yield* Event.Reader(DamagedRows)).read();
+      const cues = (yield* Event.Reader(CuedRows)).read();
+      const { amount } = damage.columns;
+      let dealt = 0;
+      for (let i = 0; i < damage.count; i++) {
+        dealt += amount[i]!;
+      }
+      return { count: damage.count + cues.count, dealt } satisfies Heard;
+    }),
+  };
+};
+
 /** Median milliseconds of writing a peer's message for a tick as bytes, as a transport does to send it. */
 const encoding = (): number => {
   const message: Message.Message = {
@@ -639,6 +755,31 @@ export const variants: Record<string, Variant> = {
     unit: "matches",
     label: "app.frame: cues for two events, one cue played",
     run: () => sounding(true),
+  },
+
+  // A full horde's hits: 300 damage numbers and 300 sounds a tick, read by
+  // a frame system, as a game's rules emit them for its views. A tick and the
+  // frame after it, with no hash check and with one every tick.
+  hits: {
+    unit: "matches",
+    label: "app.tick and app.frame: 600 events of objects, read in the frame",
+    run: () => hitting(false, false),
+  },
+  hitsHashed: {
+    unit: "matches",
+    label: "app.tick and app.frame: the same, with a hash check every tick",
+    run: () => hitting(false, true),
+  },
+  hitsInColumns: {
+    unit: "matches",
+    label:
+      "app.tick and app.frame: 600 events kept in columns, read in the frame",
+    run: () => hitting(true, false),
+  },
+  hitsInColumnsHashed: {
+    unit: "matches",
+    label: "app.tick and app.frame: the same, with a hash check every tick",
+    run: () => hitting(true, true),
   },
 
   musicSame: {

@@ -5,14 +5,18 @@ import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { isPlain } from "./Ecs/Store.ts";
 import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
-import { STORE, decode, encode } from "./Event.ts";
+import { Columns, STORE, decode, encode } from "./Event.ts";
 import type {
+  ColumnFields,
+  ColumnsEmitter,
+  ColumnsReader,
   Emitter,
   Event,
   Invalid,
   Reader,
   ReadingEvents,
 } from "./Event.ts";
+import { Rows } from "./EventColumns.ts";
 import { Outbox } from "./EventOutbox.ts";
 import type { Stage, Told } from "./EventOutbox.ts";
 
@@ -44,24 +48,31 @@ const describeFailure = (cause: Cause.Cause<Invalid>): string => {
 const EMPTY: readonly never[] = Object.freeze([]);
 
 /**
- * One event as it was emitted, with which event it is.
+ * What one run of the game's code emitted of an event: one event of an event
+ * of objects, with its payload, or a copy of every row it pushed of an event
+ * kept in columns.
  *
  * @internal
  */
-export interface Emitted {
-  readonly def: Event<unknown>;
-  readonly payload: unknown;
-}
+export type Emitted =
+  | {
+      readonly def: Event<unknown>;
+      readonly payload: unknown;
+      readonly rows?: undefined;
+    }
+  | { readonly def: Columns<ColumnFields>; readonly rows: Rows };
 
 // ---------------------------------------------------------------------------
 // The tick's side: the events the simulation has yet to read
 // ---------------------------------------------------------------------------
 
-/** One event's values waiting in the world, and where each reader of the tick is. */
-class Channel<P> {
+/**
+ * One event's values waiting in the world, and where each reader of the
+ * tick is. `Listed` keeps those of an event of objects, and `Columned` those
+ * of an event kept in columns.
+ */
+abstract class Channel<P> {
   readonly def: Event<P>;
-  /** What the tick can still read, oldest first. */
-  values: P[] = [];
   /**
    * The number of the oldest value kept. A value's number is its place among
    * all that were emitted, so a reader's place outlives what is dropped.
@@ -82,16 +93,164 @@ class Channel<P> {
     this.def = def;
   }
 
+  /** How many values it keeps. */
+  abstract get length(): number;
+
   /** One past the number of the newest value. */
   get end(): number {
-    return this.base + this.values.length;
+    return this.base + this.length;
+  }
+
+  /** Drops the `count` oldest values. */
+  abstract drop(count: number): void;
+  /** Keeps no more than the `count` oldest values. */
+  abstract truncate(count: number): void;
+  /** Its values, as payloads: what a save holds and a tool looks at. */
+  abstract payloads(): readonly P[];
+  /** Keeps a payload a save held, after the values it keeps. */
+  abstract add(payload: P): void;
+  /**
+   * Keeps a payload the game's code emitted, and adds to `told` what the
+   * stages between ticks are told of it now.
+   */
+  abstract emit(payload: P, told: Emitted[]): void;
+  /** What the hash covers of its values. */
+  abstract hashed(): unknown;
+  /** Its values as plain data, to look at. */
+  abstract contents(): unknown;
+  /** Its values now, for `rewind` to put back. */
+  abstract capture(): unknown;
+  /** Puts back what `capture` returned. */
+  abstract rewind(kept: unknown): void;
+  /** Keeps no value. */
+  abstract clear(): void;
+}
+
+/** The values waiting of an event of objects: each payload, as it was emitted. */
+class Listed<P> extends Channel<P> {
+  /** What the tick can still read, oldest first. */
+  values: P[] = [];
+
+  get length(): number {
+    return this.values.length;
+  }
+
+  drop(count: number): void {
+    this.values.splice(0, count);
+  }
+
+  truncate(count: number): void {
+    this.values.length = Math.min(this.values.length, count);
+  }
+
+  payloads(): readonly P[] {
+    return this.values;
+  }
+
+  add(payload: P): void {
+    this.values.push(payload);
+  }
+
+  emit(payload: P, told: Emitted[]): void {
+    this.values.push(payload);
+    told.push({ def: this.def as Event<unknown>, payload });
+  }
+
+  hashed(): unknown {
+    const { def } = this;
+    return this.values.map((payload) => {
+      // A payload its schema refuses counts as null, on every machine
+      // alike: nothing checks what is emitted, and a hash doesn't fail.
+      const data = encode(def, payload);
+      return Exit.isFailure(data) ? null : data.value;
+    });
+  }
+
+  contents(): unknown {
+    return this.hashed();
+  }
+
+  capture(): readonly P[] {
+    return this.values.slice();
+  }
+
+  rewind(kept: readonly P[]): void {
+    this.values = kept.slice();
+  }
+
+  clear(): void {
+    this.values = [];
+  }
+}
+
+/** The rows waiting of an event kept in columns. */
+class Columned extends Channel<unknown> {
+  declare readonly def: Columns<ColumnFields>;
+  /** What the tick can still read, oldest first. */
+  readonly rows: Rows;
+  /** One past the number of the newest row told to the stages between ticks. */
+  toldEnd = 0;
+
+  constructor(def: Columns<ColumnFields>) {
+    super(def);
+    this.rows = new Rows(def);
+  }
+
+  get length(): number {
+    return this.rows.count;
+  }
+
+  drop(count: number): void {
+    this.rows.drop(count);
+  }
+
+  truncate(count: number): void {
+    this.rows.truncate(count);
+  }
+
+  payloads(): readonly unknown[] {
+    return this.rows.objects();
+  }
+
+  add(payload: unknown): void {
+    this.rows.add(payload as Record<string, number>);
+  }
+
+  // The stages are told of the rows with the rest of the run's, by `take`.
+  emit(payload: unknown): void {
+    this.rows.add(payload as Record<string, number>);
+  }
+
+  hashed(): unknown {
+    // The columns, as the world's own are hashed, folded to one number.
+    return [this.rows.count, this.rows.hash(0)];
+  }
+
+  contents(): unknown {
+    return this.rows.objects();
+  }
+
+  capture(): { readonly rows: Rows; readonly toldEnd: number } {
+    return { rows: this.rows.slice(0, this.rows.count), toldEnd: this.toldEnd };
+  }
+
+  rewind(kept: unknown): void {
+    const { rows, toldEnd } = kept as ReturnType<Columned["capture"]>;
+    this.rows.count = 0;
+    this.rows.append(rows, 0, rows.count);
+    this.toldEnd = toldEnd;
+  }
+
+  clear(): void {
+    this.rows.count = 0;
+    this.toldEnd = 0;
   }
 }
 
 /** What `Waiting` holds of one channel at a moment. */
 interface ChannelMoment {
   readonly channel: Channel<unknown>;
-  readonly values: readonly unknown[];
+  readonly kept: unknown;
   readonly base: number;
   readonly readers: ReadonlyMap<string, number>;
 }
@@ -131,6 +290,8 @@ class Waiting implements Store<WaitingMoment> {
   private readonly channels = new Map<object, Channel<unknown>>();
   private readonly names = new Map<string, Event<unknown>>();
   private readonly order: Channel<unknown>[] = [];
+  /** The channels of events kept in columns, whose rows `take` copies. */
+  private readonly columned: Columned[] = [];
   /**
    * Every event emitted since `take`, in order: what the stages between ticks
    * are told of once the code that emitted them has ended.
@@ -157,6 +318,8 @@ class Waiting implements Store<WaitingMoment> {
     this.world = world;
   }
 
+  channel(def: Columns<ColumnFields>): Columned;
+  channel<P>(def: Event<P>): Channel<P>;
   channel<P>(def: Event<P>): Channel<P> {
     const existing = this.channels.get(def);
     if (existing !== undefined) {
@@ -170,24 +333,60 @@ class Waiting implements Store<WaitingMoment> {
       );
     }
     this.names.set(def.name, def);
-    const channel = new Channel<P>(def);
-    this.channels.set(def, channel as Channel<unknown>);
-    this.order.push(channel as Channel<unknown>);
-    return channel;
+    let channel: Channel<unknown>;
+    if (def instanceof Columns) {
+      const columned = new Columned(def);
+      this.columned.push(columned);
+      channel = columned;
+    } else {
+      channel = new Listed<P>(def) as Channel<unknown>;
+    }
+    this.channels.set(def, channel);
+    this.order.push(channel);
+    return channel as Channel<P>;
   }
 
-  emit<P>(channel: Channel<P>, payload: P): void {
+  /** Refuses an event from the stages between ticks, which must not change the game. */
+  private between(def: Event<unknown>): void {
     if (this.world.frozen) {
       throw new Error(
-        `The event "${channel.def.name}" was emitted in the frame stage or the input stage. They run between ticks and must not change the game: an event from there would be one no replay could repeat. Emit from a system that runs in the tick, or issue an action with Actions.enqueue.`
+        `The event "${def.name}" was emitted in the frame stage or the input stage. They run between ticks and must not change the game: an event from there would be one no replay could repeat. Emit from a system that runs in the tick, or issue an action with Actions.enqueue.`
       );
     }
+  }
+
+  /** Notes that the run that is going on emits to `channel`. */
+  private emitting(channel: Channel<unknown>): void {
     if (channel.emittedIn !== this.run) {
       channel.emittedIn = this.run;
       channel.endBefore = channel.end;
     }
-    channel.values.push(payload);
-    this.emitted.push({ def: channel.def, payload });
+  }
+
+  emit<P>(channel: Channel<P>, payload: P): void {
+    this.between(channel.def as Event<unknown>);
+    this.emitting(channel as Channel<unknown>);
+    channel.emit(payload, this.emitted);
+  }
+
+  /**
+   * Adds a row to an event kept in columns, one number for each field. The
+   * stages are told of it with the rest of the run's rows, by `take`.
+   */
+  push(
+    channel: Columned,
+    a: number,
+    b: number,
+    c: number,
+    d: number,
+    e: number,
+    f: number,
+    g: number,
+    h: number
+  ): void {
+    this.between(channel.def);
+    this.emitting(channel);
+    channel.rows.push(a, b, c, d, e, f, g, h);
   }
 
   /** Starts a run of the game's code: a system's, a handler's or a setup's. */
@@ -196,27 +395,57 @@ class Waiting implements Store<WaitingMoment> {
   }
 
   /**
-   * What `reader` has yet to read, oldest first, which it has then read: what
-   * was emitted before its run began.
+   * One past the number of the last value of `channel` the running code
+   * reads: what was emitted before its run began.
    */
-  read<P>(channel: Channel<P>, reader: string): readonly P[] {
+  private readable(channel: Channel<unknown>): number {
+    return channel.emittedIn === this.run ? channel.endBefore : channel.end;
+  }
+
+  /**
+   * Moves `reader` to `end`, past what it has yet to read of `channel`, and
+   * returns the number of the first value of that: `end` when there is none.
+   */
+  private advance(
+    channel: Channel<unknown>,
+    reader: string,
+    end: number
+  ): number {
     const { base, readers } = channel;
-    const end =
-      channel.emittedIn === this.run ? channel.endBefore : channel.end;
     const at = readers.get(reader);
     if (at === end) {
-      return EMPTY;
+      return end;
     }
     // In an action's handler, a read is one a refusal takes back: the
     // events are unread again, as they are in a replay that never ran it.
     if (this.recording) {
-      this.moved.push({ channel: channel as Channel<unknown>, reader, at });
+      this.moved.push({ channel, reader, at });
     }
     readers.set(reader, end);
     // No further back than what is kept: what was dropped since it last read
     // is gone, and so is what a refused action emitted.
-    const from = at === undefined || at < base ? base : Math.min(at, end);
+    return at === undefined || at < base ? base : Math.min(at, end);
+  }
+
+  /**
+   * What `reader` has yet to read, oldest first, which it has then read: what
+   * was emitted before its run began.
+   */
+  read<P>(channel: Listed<P>, reader: string): readonly P[] {
+    const all = channel as Channel<unknown>;
+    const end = this.readable(all);
+    const from = this.advance(all, reader, end);
+    const { base } = channel;
     return from === end ? EMPTY : channel.values.slice(from - base, end - base);
+  }
+
+  /** `read` for an event kept in columns: fills `into` with the rows, and returns it. */
+  readRows(channel: Columned, reader: string, into: Rows): Rows {
+    const end = this.readable(channel);
+    const from = this.advance(channel, reader, end);
+    into.count = 0;
+    into.append(channel.rows, from - channel.base, end - channel.base);
+    return into;
   }
 
   /**
@@ -238,7 +467,7 @@ class Waiting implements Store<WaitingMoment> {
     for (const channel of this.order) {
       const count = channel.mark - channel.base;
       if (count > 0) {
-        channel.values.splice(0, count);
+        channel.drop(count);
         channel.base = channel.mark;
       }
     }
@@ -247,15 +476,28 @@ class Waiting implements Store<WaitingMoment> {
   /** Whether an event is kept that some system of the tick has not had its chance at. */
   waiting(): boolean {
     for (const channel of this.order) {
-      if (channel.values.length > 0) {
+      if (channel.length > 0) {
         return true;
       }
     }
     return false;
   }
 
-  /** The events emitted since it was last called, in order. */
+  /**
+   * The events emitted since it was last called, in order, with a copy of
+   * the rows pushed since of each event kept in columns after them.
+   */
   take(): readonly Emitted[] {
+    for (const channel of this.columned) {
+      const { base, end, toldEnd } = channel;
+      if (toldEnd < end) {
+        this.emitted.push({
+          def: channel.def,
+          rows: channel.rows.slice(toldEnd - base, end - base),
+        });
+        channel.toldEnd = end;
+      }
+    }
     const { emitted } = this;
     if (emitted.length === 0) {
       return EMPTY;
@@ -269,7 +511,7 @@ class Waiting implements Store<WaitingMoment> {
   /** The channels that hold anything, in order of name. */
   private held(): Channel<unknown>[] {
     return this.order
-      .filter((channel) => channel.values.length > 0)
+      .filter((channel) => channel.length > 0)
       .toSorted((a, b) =>
         a.def.name < b.def.name ? -1 : a.def.name > b.def.name ? 1 : 0
       );
@@ -277,7 +519,9 @@ class Waiting implements Store<WaitingMoment> {
 
   save(): unknown {
     const out: (typeof SavedWaiting.Type)[number][] = [];
-    for (const { base, def, readers, values } of this.held()) {
+    for (const channel of this.held()) {
+      const { base, def, readers } = channel;
+      const values = channel.payloads();
       const waiting = values.map((payload) => {
         const data = encode(def, payload);
         if (Exit.isFailure(data)) {
@@ -330,15 +574,19 @@ class Waiting implements Store<WaitingMoment> {
             `Can't load ${labelOf(name)}: one is in a form that is no longer taken: ${describeFailure(payload.cause)}`
           );
         }
-        channel.values.push(payload.value);
+        channel.add(payload.value);
       }
       // Whoever had read some of them goes on from where it was.
       for (const [reader, count] of Object.entries(read)) {
         channel.readers.set(
           reader,
-          channel.base + Math.min(count, channel.values.length)
+          channel.base + Math.min(count, channel.length)
         );
       }
+    }
+    // What a save held was told by the game that saved it, not this one.
+    for (const channel of this.columned) {
+      channel.toldEnd = channel.end;
     }
   }
 
@@ -347,22 +595,14 @@ class Waiting implements Store<WaitingMoment> {
     if (held.length === 0) {
       return undefined;
     }
-    return held.map(({ def, values }) => [
-      def.name,
-      values.map((payload) => {
-        // A payload its schema refuses counts as null, on every machine
-        // alike: nothing checks what is emitted, and a hash doesn't fail.
-        const data = encode(def, payload);
-        return Exit.isFailure(data) ? null : data.value;
-      }),
-    ]);
+    return held.map((channel) => [channel.def.name, channel.hashed()]);
   }
 
   capture(): WaitingMoment {
     return {
       channels: this.order.map((channel) => ({
         channel,
-        values: channel.values.slice(),
+        kept: channel.capture(),
         base: channel.base,
         readers: new Map(channel.readers),
       })),
@@ -371,8 +611,8 @@ class Waiting implements Store<WaitingMoment> {
   }
 
   rewind(moment: WaitingMoment): void {
-    for (const { base, channel, readers, values } of moment.channels) {
-      channel.values = values.slice();
+    for (const { base, channel, kept, readers } of moment.channels) {
+      channel.rewind(kept);
       channel.base = base;
       for (const [reader, at] of readers) {
         channel.readers.set(reader, at);
@@ -383,7 +623,7 @@ class Waiting implements Store<WaitingMoment> {
 
   clear(): void {
     for (const channel of this.order) {
-      channel.values = [];
+      channel.clear();
       channel.base = 0;
       channel.readers.clear();
     }
@@ -401,7 +641,7 @@ class Waiting implements Store<WaitingMoment> {
   rollback(): void {
     for (const channel of this.order) {
       // A channel first used in the transaction held nothing before it.
-      channel.values.length = Math.max(0, channel.txEnd - channel.base);
+      channel.truncate(Math.max(0, channel.txEnd - channel.base));
     }
     // Newest first, so that a reader that read twice ends where it began.
     const { moved } = this;
@@ -423,8 +663,12 @@ class Waiting implements Store<WaitingMoment> {
   }
 
   contents(): unknown {
-    const held = this.hashed() as [string, unknown[]][] | undefined;
-    return held === undefined ? undefined : Object.fromEntries(held);
+    const held = this.held();
+    return held.length === 0
+      ? undefined
+      : Object.fromEntries(
+          held.map((channel) => [channel.def.name, channel.contents()])
+        );
   }
 }
 
@@ -453,7 +697,10 @@ export class EventBus implements ReadingEvents {
   private readonly waiting: Waiting;
   private readonly outbox = new Outbox();
   /** The handles of the tick's systems and of handlers, by reader and event. */
-  private readonly handles = new Map<string, Map<object, Emitter<unknown>>>();
+  private readonly handles = new Map<
+    string,
+    Map<object, Emitter<unknown> | ColumnsEmitter<ColumnFields>>
+  >();
 
   /** Keeps the events the simulation has yet to read in `world`, as a store. */
   constructor(world: World) {
@@ -484,41 +731,86 @@ export class EventBus implements ReadingEvents {
    * can't emit. Any other caller gets a new handle, which reads each event
    * emitted from now on, once the code that emitted it has ended.
    */
-  handle<P>(def: Event<P>): Emitter<P> {
+  handle<F extends ColumnFields>(def: Columns<F>): ColumnsEmitter<F>;
+  handle<P>(def: Event<P>): Emitter<P>;
+  handle<P>(def: Event<P>): Emitter<P> | ColumnsEmitter<ColumnFields> {
     const channel = this.waiting.channel(def);
-    const { reader, stage, waiting } = this;
+    const { reader, stage } = this;
     if (reader === undefined) {
       const listener = this.outbox.outside(def);
       return {
-        emit: (payload) => {
+        emit: (payload: WithSpawned<P>) => {
           this.emit(def, placedLater(payload));
         },
+        push: () => {
+          throw outside(def);
+        },
         read: listener.read,
-      };
+      } as never;
     }
     if (stage !== undefined) {
-      return this.outbox.listener(reader, def, stage);
+      return this.outbox.listener(reader, def, stage) as never;
     }
     let mine = this.handles.get(reader);
     if (mine === undefined) {
       mine = new Map();
       this.handles.set(reader, mine);
     }
-    let handle = mine.get(def) as Emitter<P> | undefined;
+    let handle = mine.get(def);
     if (handle === undefined) {
-      handle = {
-        emit: (payload) => {
-          // A handle kept and used once its system has run is outside code.
-          if (this.reader === undefined) {
-            throw outside(def);
-          }
-          waiting.emit(channel, placedLater(payload));
-        },
-        read: () => waiting.read(channel, reader),
-      };
-      mine.set(def, handle as Emitter<unknown>);
+      handle =
+        channel instanceof Columned
+          ? this.pushing(channel, reader)
+          : this.emitting(channel as Listed<P>, reader);
+      mine.set(def, handle);
     }
-    return handle;
+    return handle as never;
+  }
+
+  /** The handle of a system of the tick or a handler to an event of objects. */
+  private emitting<P>(channel: Listed<P>, reader: string): Emitter<P> {
+    const { def } = channel;
+    const { waiting } = this;
+    return {
+      emit: (payload) => {
+        // A handle kept and used once its system has run is outside code.
+        if (this.reader === undefined) {
+          throw outside(def as Event<unknown>);
+        }
+        waiting.emit(channel, placedLater(payload));
+      },
+      read: () => waiting.read(channel, reader),
+    };
+  }
+
+  /** The handle of a system of the tick or a handler to an event kept in columns. */
+  private pushing(
+    channel: Columned,
+    reader: string
+  ): ColumnsEmitter<ColumnFields> {
+    const { def } = channel;
+    const { waiting } = this;
+    const batch = new Rows(def);
+    return {
+      // Named arguments, not an array of them: a push makes nothing.
+      push: ((
+        a: number,
+        b: number,
+        c: number,
+        d: number,
+        e: number,
+        f: number,
+        g: number,
+        h: number
+      ) => {
+        // A handle kept and used once its system has run is outside code.
+        if (this.reader === undefined) {
+          throw outside(def);
+        }
+        waiting.push(channel, a, b, c, d, e, f, g, h);
+      }) as never,
+      read: () => waiting.readRows(channel, reader, batch),
+    };
   }
 
   /**
@@ -527,9 +819,11 @@ export class EventBus implements ReadingEvents {
    * reads through it once each frame is drawn.
    * @internal
    */
-  sinceFrame<P>(def: Event<P>): Reader<P> {
+  sinceFrame<F extends ColumnFields>(def: Columns<F>): ColumnsReader<F>;
+  sinceFrame<P>(def: Event<P>): Reader<P>;
+  sinceFrame<P>(def: Event<P>): Reader<P> | ColumnsReader<ColumnFields> {
     this.waiting.channel(def);
-    return this.outbox.outside(def, "frame");
+    return this.outbox.outside(def, "frame") as never;
   }
 
   /**
@@ -561,7 +855,7 @@ export class EventBus implements ReadingEvents {
    * tools.
    */
   pending<P>(def: Event<P>): number {
-    return this.waiting.channel(def).values.length;
+    return this.waiting.channel(def).length;
   }
 
   /**
@@ -607,8 +901,10 @@ export class EventBus implements ReadingEvents {
    * @internal
    */
   close(tick: number): void {
-    this.waiting.close();
+    // Told first: the rows an action pushed as the tick began are among
+    // those dropped, and are copied for the stages before they go.
     this.told(tick);
+    this.waiting.close();
     this.outbox.ticked(tick);
   }
 

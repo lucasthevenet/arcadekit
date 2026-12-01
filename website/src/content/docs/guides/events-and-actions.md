@@ -46,6 +46,45 @@ An event is a fact, so name it in the past tense, prefixed with its feature, suc
 
 The payload's type comes from the schema. Emitting validates nothing, so it stays cheap inside a loop. A save uses the schema to store the events waiting to be read. `Event.encode` and `Event.decode` use it to convert a payload to JSON and back, and each returns an `Exit` that fails with `Event.Invalid`. An event with no payload takes only its name, `Event.define("Started")`.
 
+## Keep a frequent event in columns
+
+An event that happens hundreds of times a tick, such as a hit in a horde, is kept in columns. `Event.columns` defines one from number fields, as a component is defined. A system pushes an event with one number for each field and makes no object. A reader reads a batch: how many events there are, and a column for each field.
+
+```ts
+import { Component, Event, Field, Query, System } from "arcadekit";
+
+const Foe = Component.define("combat/Foe", { x: Field.f64, hp: Field.f64 });
+const Burning = Query.all(Foe).pipe(Query.writes(Foe));
+
+const Damaged = Event.columns("combat/Damaged", {
+  x: Field.f64,
+  amount: Field.f64,
+  kind: Field.u8,
+});
+
+const Burn = System.tick("combat/Burn", function* () {
+  const damaged = yield* Event.Emitter(Damaged);
+  (yield* Query.View(Burning)).each((foe) => {
+    foe.hp -= 1;
+    damaged.push(foe.x, 1, 0); // x, amount and kind, in the order of the fields
+  });
+});
+
+const Numbers = System.frame("fx/Numbers", function* () {
+  const { count, columns } = (yield* Event.Reader(Damaged)).read();
+  for (let i = 0; i < count; i++) {
+    // a damage number of columns.amount[i]! at columns.x[i]!
+  }
+});
+```
+
+- Its events are read as those of any event are: each system hears each one once, in the tick, in the frame and input stages, and across a rewind or a rollback.
+- A field is a number of the kinds `Field.f64`, `f32`, `i32`, `u32`, `u16` and `u8` give, and an event has at most eight. A field keeps what its kind holds, as a component's does: a `u8` keeps 300 as 44.
+- `push` takes the numbers in the order the fields are written in. The compiler counts them, and doesn't check which is which.
+- A batch is its reader's own, and the reader's next read fills it again. Read it where it was handed, and keep a number from it, not a column.
+- The world hashes the waiting events as columns, with no schema, at about a thirtieth of what events of objects cost ([performance](performance.md)). A save holds each as an object of its fields.
+- `Sound.on`, `ui.events`, `Event.encode` and `Event.decode` take it, and hand each event as an object of its fields.
+
 ## Define and issue an action
 
 An action is how anything outside the simulation changes the game, such as a player's move, a UI button or a message from another machine.

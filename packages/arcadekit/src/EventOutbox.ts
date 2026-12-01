@@ -10,8 +10,10 @@
  * are heard afresh. After a session takes a game back to run the same ticks
  * again, each event of those ticks is heard once.
  */
-import type { Emitter, Event } from "./Event.ts";
+import { Columns } from "./Event.ts";
+import type { ColumnFields, ColumnsEmitter, Emitter, Event } from "./Event.ts";
 import type { Emitted } from "./EventBus.ts";
+import { Rows } from "./EventColumns.ts";
 
 const EMPTY: readonly never[] = Object.freeze([]);
 
@@ -53,26 +55,26 @@ export type Stage = "frame" | "input";
 /**
  * A reader's place in what the outbox has told of one event. The reader is a
  * system of a stage between ticks, or outside code. It reads, and can't emit.
- *
- * @category Models
+ * `Listener` reads an event of objects, and `RowsListener` an event kept in
+ * columns.
  */
-export class Listener<P> implements Emitter<P> {
-  private readonly outbox: Outbox;
-  readonly def: Event<P>;
+abstract class Place {
+  protected readonly outbox: Outbox;
+  readonly def: Event<unknown>;
   /** The stage it is a system of, or undefined for outside code. */
   readonly stage: Stage | undefined;
   /** The last of what was told that it has read. */
   after: Told;
   /**
    * After a rewind to run the same ticks again, the events it had heard of
-   * them, by tick. When a tick emits one of them again, it is taken out of
-   * here and isn't heard twice.
+   * them, by tick: payloads, or the numbers of rows. When a tick emits one of
+   * them again, it is taken out of here and isn't heard twice.
    */
-  echo: Map<number, P[]> | undefined;
+  echo: Map<number, unknown[]> | undefined;
 
   constructor(
     outbox: Outbox,
-    def: Event<P>,
+    def: Event<unknown>,
     stage: Stage | undefined,
     after: Told
   ) {
@@ -88,7 +90,64 @@ export class Listener<P> implements Emitter<P> {
     );
   }
 
+  push(): void {
+    this.emit();
+  }
+
+  /** Returns what was told of its event since it last read. */
+  abstract readonly read: () => unknown;
+
+  /** Adds to `into` what it would hear of what a run emitted, to hear once. */
+  abstract remember(emitted: Emitted, into: unknown[]): void;
+}
+
+/**
+ * A reader's place in what the outbox has told of an event of objects.
+ *
+ * @category Models
+ */
+export class Listener<P> extends Place implements Emitter<P> {
   readonly read = (): readonly P[] => this.outbox.read(this);
+
+  remember(emitted: Emitted, into: unknown[]): void {
+    if (emitted.rows === undefined) {
+      into.push(emitted.payload);
+    }
+  }
+}
+
+/**
+ * A reader's place in what the outbox has told of an event kept in columns,
+ * and the batch it reads into.
+ *
+ * @category Models
+ */
+export class RowsListener
+  extends Place
+  implements ColumnsEmitter<ColumnFields>
+{
+  readonly rows: Rows;
+
+  constructor(
+    outbox: Outbox,
+    def: Columns<ColumnFields>,
+    stage: Stage | undefined,
+    after: Told
+  ) {
+    super(outbox, def, stage, after);
+    this.rows = new Rows(def);
+  }
+
+  readonly read = (): Rows => this.outbox.readRows(this);
+
+  remember(emitted: Emitted, into: unknown[]): void {
+    const { rows } = emitted;
+    if (rows !== undefined) {
+      for (let i = 0; i < rows.count; i++) {
+        into.push(rows.numbers(i));
+      }
+    }
+  }
 }
 
 /**
@@ -155,19 +214,16 @@ export class Outbox {
    */
   private readonly seen = new Map<Stage, { told: Told; tick: number }>();
   /** The systems of the stages that listen, by system and event. */
-  private readonly listeners = new Map<
-    string,
-    Map<object, Listener<unknown>>
-  >();
+  private readonly listeners = new Map<string, Map<object, Place>>();
   /** The listeners of outside code, held only while outside code holds them. */
-  private readonly outsiders = new Set<WeakRef<Listener<unknown>>>();
-  private readonly forgotten = new FinalizationRegistry<
-    WeakRef<Listener<unknown>>
-  >((outsider) => this.outsiders.delete(outsider));
+  private readonly outsiders = new Set<WeakRef<Place>>();
+  private readonly forgotten = new FinalizationRegistry<WeakRef<Place>>(
+    (outsider) => this.outsiders.delete(outsider)
+  );
   /** What was told since the last tick ended. */
   private since: Emitted[] = [];
   /** What was told from the end of the tick before the last to the end of the last. */
-  private last: Record<string, readonly unknown[]> = {};
+  private last: readonly Emitted[] = EMPTY;
 
   /**
    * Keeps events from now on for a stage that the app has systems in, so that
@@ -203,11 +259,7 @@ export class Outbox {
    * told before.
    */
   ticked(tick: number): void {
-    const last: Record<string, unknown[]> = {};
-    for (const { def, payload } of this.since) {
-      (last[def.name] ??= []).push(payload);
-    }
-    this.last = last;
+    this.last = this.since;
     this.since = [];
     // A stage that has not run for a long time is taken to be gone.
     for (const [stage, seen] of this.seen) {
@@ -231,7 +283,7 @@ export class Outbox {
     }
   }
 
-  private *each(): Generator<Listener<unknown>> {
+  private *each(): Generator<Place> {
     for (const mine of this.listeners.values()) {
       yield* mine.values();
     }
@@ -247,21 +299,20 @@ export class Outbox {
    * Returns the place of a system of a stage in one event, the same one each
    * time.
    */
-  listener<P>(system: string, def: Event<P>, stage: Stage): Listener<P> {
+  listener<P>(system: string, def: Event<P>, stage: Stage): Place {
     let mine = this.listeners.get(system);
     if (mine === undefined) {
       mine = new Map();
       this.listeners.set(system, mine);
     }
-    let listener = mine.get(def) as Listener<P> | undefined;
+    let listener = mine.get(def);
     if (listener === undefined) {
-      listener = new Listener(
-        this,
+      listener = this.place(
         def,
         stage,
         this.seen.get(stage)?.told ?? this.tail
       );
-      mine.set(def, listener as Listener<unknown>);
+      mine.set(def, listener);
     }
     return listener;
   }
@@ -270,46 +321,68 @@ export class Outbox {
    * Returns a place for outside code, which hears what is told from now on,
    * or, given a stage, from where that stage last ran.
    */
-  outside<P>(def: Event<P>, since?: Stage): Listener<P> {
+  outside<P>(def: Event<P>, since?: Stage): Place {
     const from =
       since === undefined
         ? this.tail
         : (this.seen.get(since)?.told ?? this.tail);
-    const listener = new Listener(this, def, undefined, from);
-    const outsider = new WeakRef<Listener<unknown>>(listener);
+    const listener = this.place(def, undefined, from);
+    const outsider = new WeakRef<Place>(listener);
     this.outsiders.add(outsider);
     this.forgotten.register(listener, outsider);
     return listener;
+  }
+
+  /** A place in what is told of `def`, of the kind its event is read with. */
+  private place<P>(
+    def: Event<P>,
+    stage: Stage | undefined,
+    after: Told
+  ): Place {
+    return def instanceof Columns
+      ? new RowsListener(this, def as Columns<ColumnFields>, stage, after)
+      : new Listener(this, def as Event<unknown>, stage, after);
+  }
+
+  /**
+   * Returns what a listener had heard of the tick of `told` before a rewind
+   * to run it again, if anything, and forgets what it had heard of the ticks
+   * before it.
+   */
+  private echoed(listener: Place, told: Told): unknown[] | undefined {
+    const { echo } = listener;
+    if (echo === undefined) {
+      return undefined;
+    }
+    // The ticks run again come in order: what it heard of an earlier one
+    // and was not emitted again will not be.
+    for (const tick of echo.keys()) {
+      if (tick < told.tick) {
+        echo.delete(tick);
+      }
+    }
+    if (echo.size === 0) {
+      listener.echo = undefined;
+      return undefined;
+    }
+    return echo.get(told.tick);
   }
 
   /** Returns what was told of a listener's event since it last read. */
   read<P>(listener: Listener<P>): readonly P[] {
     let told = listener.after;
     if (told.next === undefined) {
-      listener.after = told;
       return EMPTY;
     }
     const out: P[] = [];
     while (told.next !== undefined) {
       told = told.next;
-      const echo = listener.echo;
-      if (echo !== undefined) {
-        // The ticks run again come in order: what it heard of an earlier
-        // one and was not emitted again will not be.
-        for (const tick of echo.keys()) {
-          if (tick < told.tick) {
-            echo.delete(tick);
-          }
-        }
-        if (echo.size === 0) {
-          listener.echo = undefined;
-        }
-      }
-      for (const { def, payload } of told.events) {
-        if (def !== listener.def) {
+      const before = this.echoed(listener, told);
+      for (const emitted of told.events) {
+        if (emitted.def !== listener.def || emitted.rows !== undefined) {
           continue;
         }
-        const before = listener.echo?.get(told.tick);
+        const { payload } = emitted;
         const at =
           before === undefined
             ? -1
@@ -323,6 +396,41 @@ export class Outbox {
     }
     listener.after = told;
     return out.length === 0 ? EMPTY : out;
+  }
+
+  /**
+   * Returns what was told of a listener's event kept in columns since it
+   * last read, in the listener's batch.
+   */
+  readRows(listener: RowsListener): Rows {
+    const { rows: into } = listener;
+    into.count = 0;
+    let told = listener.after;
+    while (told.next !== undefined) {
+      told = told.next;
+      const before = this.echoed(listener, told);
+      for (const { def, rows } of told.events) {
+        if (def !== listener.def || rows === undefined) {
+          continue;
+        }
+        if (before === undefined) {
+          into.append(rows, 0, rows.count);
+          continue;
+        }
+        for (let i = 0; i < rows.count; i++) {
+          const at = before.findIndex((was) =>
+            rows.holds(i, was as readonly number[])
+          );
+          if (at === -1) {
+            into.append(rows, i, i + 1);
+          } else {
+            before.splice(at, 1);
+          }
+        }
+      }
+    }
+    listener.after = told;
+    return into;
   }
 
   /**
@@ -345,7 +453,7 @@ export class Outbox {
    */
   rewound(to: Told, again: boolean): void {
     this.since = [];
-    this.last = {};
+    this.last = EMPTY;
     const first = to.dead ? undefined : to.next;
     for (let told = first; told !== undefined; told = told.next) {
       told.dead = true;
@@ -363,15 +471,15 @@ export class Outbox {
           told !== undefined && told.seq <= listener.after.seq;
           told = told.next
         ) {
-          for (const { def, payload } of told.events) {
-            if (def === listener.def) {
+          for (const emitted of told.events) {
+            if (emitted.def === listener.def) {
               listener.echo ??= new Map();
-              const before = listener.echo.get(told.tick);
+              let before = listener.echo.get(told.tick);
               if (before === undefined) {
-                listener.echo.set(told.tick, [payload]);
-              } else {
-                before.push(payload);
+                before = [];
+                listener.echo.set(told.tick, before);
               }
+              listener.remember(emitted, before);
             }
           }
         }
@@ -395,7 +503,7 @@ export class Outbox {
    */
   restart(tick: number): void {
     this.since = [];
-    this.last = {};
+    this.last = EMPTY;
     for (const listener of this.each()) {
       listener.after = this.tail;
       listener.echo = undefined;
@@ -410,6 +518,15 @@ export class Outbox {
    * before, by event name, in the order they were emitted.
    */
   lastTick(): Record<string, readonly unknown[]> {
-    return this.last;
+    const last: Record<string, unknown[]> = {};
+    for (const emitted of this.last) {
+      const heard = (last[emitted.def.name] ??= []);
+      if (emitted.rows === undefined) {
+        heard.push(emitted.payload);
+      } else {
+        heard.push(...emitted.rows.objects());
+      }
+    }
+    return last;
   }
 }
