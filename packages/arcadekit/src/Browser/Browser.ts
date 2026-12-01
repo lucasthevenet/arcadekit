@@ -19,12 +19,12 @@
  * everything it holds is released.
  */
 import * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";
-import { Effect } from "effect";
+import { Effect, Queue, Stream } from "effect";
 import type { Layer, Runtime } from "effect";
 
 import type * as Assets from "../Assets.ts";
-import type * as Driver from "../Driver.ts";
-import type * as Input from "../Input.ts";
+import * as Driver from "../Driver.ts";
+import * as Input from "../Input.ts";
 import type * as Save from "../Save.ts";
 import type * as Setting from "../Setting.ts";
 import type * as Sound from "../Sound.ts";
@@ -255,6 +255,52 @@ export const settings = (
  */
 export const image = (url: string): Assets.Asset<ImageBitmap> =>
   decode.image(url);
+
+/**
+ * Each press of one of `buttons`, read from the page's devices once per
+ * repaint, with no app: for the menus that a pad or the keys navigate before
+ * any run is made, or between two.
+ *
+ *   const Down = Input.button("menu/Down", ["ArrowDown", Input.padButton(0, 13)])
+ *   const Pick = Input.button("menu/Pick", ["Enter", Input.padButton(0, 0)])
+ *   Browser.presses([Down, Pick])   // Stream<typeof Down | typeof Pick>
+ *
+ * - It listens to the devices through `Input.Source` for as long as the
+ *   Stream runs, as an app does, and reads them once per frame of
+ *   `Driver.Display`. `Browser.layer` and `Browser.runMain` provide both.
+ * - A button counts once in a frame, however many of its codes went down.
+ *   Buttons pressed in one frame come in the order they are given.
+ * - A button already held when the Stream starts counts once it is let go
+ *   and pressed again, so a press made for the screen before doesn't carry
+ *   into this one.
+ * - It reads each button's own bindings, not what a game rebound.
+ *
+ * @category Constructors
+ */
+export const presses = <B extends Input.Button>(
+  buttons: readonly B[]
+): Stream.Stream<B> =>
+  Stream.callback<B>((queue) =>
+    Effect.gen(function* () {
+      const display = yield* Driver.Display;
+      const devices = yield* (yield* Input.Source).listen;
+      // What is down now went down before the Stream started.
+      devices.sample();
+      const frame = (): void => {
+        const { pressed } = devices.sample();
+        if (pressed.length > 0) {
+          for (const button of buttons) {
+            if (button.bindings.some((code) => pressed.includes(code))) {
+              Queue.offerUnsafe(queue, button);
+            }
+          }
+        }
+        takeBack = display.request(frame);
+      };
+      let takeBack = display.request(frame);
+      yield* Effect.addFinalizer(() => Effect.sync(() => takeBack()));
+    })
+  );
 
 /**
  * Runs a game in a page, with the platform's `runMain`,

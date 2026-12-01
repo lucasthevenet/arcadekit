@@ -195,6 +195,30 @@ Browser.runMain(
 - The button runs its Effect with `runSync`, as the [settings](settings.md#define-a-setting-and-read-it-between-ticks) slider does. `Browser.settings` keeps the keys at once, so `runSync` throws what `Setting.set` fails with, such as a `Setting.StoreFailed`, to the click, which the page reports. With a store of your own that waits, run it with `Effect.runPromiseWith`, whose promise rejects with the failure. `Effect.runForkWith` would lose the failure in a fiber that nobody reads.
 - The bindings stay outside the world: rebinding changes no save, no hash and no log.
 
+## Navigate a menu with no run
+
+A title screen or a menu between two runs is navigated before any app is made, with the keys or a gamepad. `Browser.presses(buttons)` is a Stream of each press of one of the buttons, read from the page's devices once per repaint, with no app:
+
+```ts
+import { Input } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect, Stream } from "effect";
+
+const Down = Input.button("menu/Down", ["ArrowDown", Input.padButton(0, 13)]);
+const Up = Input.button("menu/Up", ["ArrowUp", Input.padButton(0, 12)]);
+const Pick = Input.button("menu/Pick", ["Enter", Input.padButton(0, 0)]);
+
+export const navigate = Stream.runForEach(
+  Browser.presses([Up, Down, Pick]),
+  (button) => Effect.log(`${button.name} was pressed`)
+);
+```
+
+- It listens to the devices for as long as the Stream runs, and reads them once per frame of the display. `Browser.runMain` and `Browser.layer` provide both.
+- A button counts once in a frame, however many of its codes went down.
+- A button already held when the Stream starts counts once it is let go and pressed again, so the press that opened a menu doesn't pick in it.
+- It reads the buttons' own bindings. A pad's stick doesn't press a button: bind its d-pad.
+
 ## Name keys, buttons, and axes
 
 A key's code is the browser's `KeyboardEvent.code`, such as `"KeyA"`, `"Space"`, or `"ArrowLeft"`: where the key is, whatever its layout prints on it. `Input.KeyCode` lists them, so a code spelt wrong doesn't compile, in a control's bindings, in `Input.Keyboard`, or in `preventDefault`. `Input.isKeyCode` checks a string that comes from elsewhere. Other codes come from `Input.pointerButton(n)`, `Input.touch(slot)` for [a finger](devices.md#read-two-fingers-at-once), `Input.padButton(pad, n)`, `Input.padAxis(pad, n)`, and `Input.padStick(pad, "left")`. The pointer's position is the axes `Input.pointerX` and `Input.pointerY`, in CSS pixels from the top left of the `target` passed to `Browser.runMain`. How far it moved and the wheel turned since the previous sample, and whether it is locked, are `Input.pointerDeltaX`, `Input.pointerDeltaY`, `Input.pointerWheel`, and `Input.pointerLocked`, which [mouse look](devices.md#turn-the-camera-with-the-mouse) reads.

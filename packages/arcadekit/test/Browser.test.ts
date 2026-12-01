@@ -17,6 +17,7 @@ import {
   Option,
   Schema,
   Scope,
+  Stream,
 } from "effect";
 import type { Scope as ScopeType } from "effect";
 
@@ -1220,6 +1221,59 @@ describe("a page's devices", () => {
         ]);
         // Each slot is read through one view, made once.
         expect(views.size).toBe(1);
+      })
+  );
+});
+
+describe("Browser.presses", () => {
+  it.effect(
+    "hands each press of a button once in a frame, with no app, and none of one held before it started",
+    () =>
+      Effect.gen(function* () {
+        const source = Input.makeManualSource();
+        const display = Driver.makeManualDisplay();
+        const Down = Input.button("menu/Down", [
+          "ArrowDown",
+          Input.padButton(0, 13),
+        ]);
+        const Pick = Input.button("menu/Pick", ["Enter"]);
+        // Held from the screen before.
+        source.press("Enter");
+        const heard: string[] = [];
+        const reading = yield* Effect.forkChild(
+          Stream.runForEach(Browser.presses([Down, Pick]), (button) =>
+            Effect.sync(() => {
+              heard.push(button.name);
+            })
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(Input.layer(source), Driver.layer(display))
+            )
+          ),
+          { startImmediately: true }
+        );
+        const frame = Effect.fnUntraced(function* (now: number) {
+          display.frame(now);
+          yield* Effect.yieldNow;
+        });
+        expect(display.pending).toBe(1);
+        yield* frame(0);
+        expect(heard).toEqual([]);
+        // Both of Down's codes in one frame, and a key no button has.
+        source.press("ArrowDown");
+        source.press(Input.padButton(0, 13));
+        source.tap("KeyQ");
+        yield* frame(16);
+        expect(heard).toEqual(["menu/Down"]);
+        // Enter counts once it is let go and pressed again.
+        source.release("Enter");
+        yield* frame(32);
+        source.press("Enter");
+        yield* frame(48);
+        expect(heard).toEqual(["menu/Down", "menu/Pick"]);
+        // Ended, it asks for no frame.
+        yield* Fiber.interrupt(reading);
+        expect(display.pending).toBe(0);
       })
   );
 });
