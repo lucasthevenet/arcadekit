@@ -35,6 +35,8 @@ import {
 import type { FrameState, TimeState } from "../Services.ts";
 import { TIME, handed, hearing, reading } from "../ServicesHanded.ts";
 import * as System from "../System.ts";
+import { Held } from "./settings.ts";
+import type { SettingsStore } from "./settings.ts";
 
 /**
  * The prefix of a reader's name in the world's change logs when it is a
@@ -96,8 +98,10 @@ export const tick = (parts: {
   readonly commands: CommandBuffer<Spawned>;
   readonly events: EventBus;
   readonly actions: Actions;
+  /** The run's settings, which every stage reads with `App.Settings`. */
+  readonly settings: SettingsStore;
 }) => {
-  const { actions, commands, events, time, world } = parts;
+  const { actions, commands, events, settings, time, world } = parts;
   return Context.empty().pipe(
     Context.add(World, handed(world)),
     Context.add(Time, time),
@@ -105,7 +109,8 @@ export const tick = (parts: {
     Context.add(Events, events),
     Context.add(Action.Actions, actions),
     Context.add(Random, world.random),
-    Context.add(EffectRandom.Random, effectRandom(world.random))
+    Context.add(EffectRandom.Random, effectRandom(world.random)),
+    Context.add(Held, settings)
   );
 };
 

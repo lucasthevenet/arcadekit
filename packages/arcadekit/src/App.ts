@@ -47,10 +47,11 @@
  * and draws its ids from `Math.random`, so tracing doesn't change the game.
  */
 import { Data, Effect } from "effect";
-import type { Scope } from "effect";
+import type { Schema, Scope } from "effect";
 
 import * as Action from "./Action.ts";
 import { build } from "./App/build.ts";
+import { Held } from "./App/settings.ts";
 import type { Entity } from "./Ecs/component.ts";
 import type { Placed } from "./Ecs/Spawned.ts";
 import type * as Migrate from "./Migrate.ts";
@@ -59,6 +60,7 @@ import * as Save from "./Save.ts";
 import { versionOf } from "./SaveWorld.ts";
 import type { BuiltIn, Time, TimeState, World } from "./Services.ts";
 import * as System from "./System.ts";
+import { lookup, service } from "./Util/lookup.ts";
 
 /**
  * The systems of a game, of any type.
@@ -104,12 +106,15 @@ export type AllHandlers<H extends Handlers, P extends Plugins> =
   | H[number]
   | Plugin.HandlerOf<P[number]>;
 type Provided<P extends Plugins> = Plugin.ProvidedOf<P[number]>;
+/** The settings an app of a game with settings `T` provides: none without. */
+type Given<T> = [T] extends [never] ? never : Settings<T>;
 
 /**
  * What must come from outside: whatever systems, handlers and setups need that
  * neither a plugin nor the app provides, plus whatever plugin layers need that
  * their declared dependencies don't provide. A scope is never among them,
- * because the app has its own.
+ * because the app has its own. Nor are the settings of a game with settings
+ * `T`, read as a `T` or as a part of one.
  *
  * @category Type-level
  */
@@ -117,14 +122,62 @@ export type External<
   S extends Systems,
   H extends Handlers,
   P extends Plugins,
+  T = never,
 > =
   | Exclude<
       | SystemNeeds<S[number]>
       | HandlerNeeds<H[number]>
       | Plugin.NeedsOf<P[number]>,
-      Provided<P> | BuiltIn | Scope.Scope
+      Provided<P> | BuiltIn | Scope.Scope | Given<T>
     >
   | Exclude<Plugin.LayerNeedsOf<P[number]>, BuiltIn>;
+
+/**
+ * In what an effect requires, the settings of a run, read as a `T` with
+ * `App.Settings`. The app of a game defined with settings provides settings
+ * of their type, and of every part of it. A read of another type, or in a
+ * game defined without settings, is left in what `App.make` requires, which
+ * nothing provides, so the program doesn't compile.
+ *
+ * @category Type-level
+ */
+export interface Settings<in T> {
+  readonly "~arcadekit/App.Settings": (settings: T) => void;
+}
+
+/**
+ * Reads the settings of the run: what differs from one run of the game to the
+ * next besides its seed, such as the heroes picked or the players by seat, as
+ * `App.make` was given them. `schema` says their type: the one the game was
+ * defined with, or the schema of a part of them.
+ *
+ *   const Run = Schema.Struct({ heroes: Schema.Array(Schema.String), tutorial: Schema.Boolean })
+ *
+ *   const begin = Effect.gen(function* () {
+ *     const { heroes } = yield* App.Settings(Run)
+ *   })
+ *   const Game = App.define({ plugins: [Plugin.make("game/Rules", { setup: begin })], settings: Run })
+ *   const app = yield* App.make(Game, { seed: 1, settings: { heroes: ["knight"], tutorial: false } })
+ *
+ * **Details**
+ *
+ * - The settings are fixed for the run, and every peer of a session plays with
+ *   the same, so a plugin's setup, a system of any stage, an action's handler
+ *   and a state's hook read them alike. `app.read` doesn't: code outside the
+ *   game gave them.
+ * - The world holds them, so a save holds them, a replay and a rewind find
+ *   them as they were, and the world's hash covers them. An app made from a
+ *   save, or that loads one, plays with the settings the save holds.
+ * - The value is frozen, as a resource's is, since every read in the run
+ *   shares it.
+ *
+ * @category Capabilities
+ */
+export const Settings = <T>(
+  schema: Schema.Codec<T, unknown>
+): Effect.Effect<T, never, Settings<T>> =>
+  // Only the schema's type is read: the game's own schema decoded them.
+  lookup((given) => service(given, Held).value as T, schema);
 
 /** The names of the actions an app has handlers for. `HU` is a union of handlers. */
 type ActionNames<HU> = HU extends Plugin.AnyHandler
@@ -427,9 +480,10 @@ export interface Inspection {
   /**
    * What the game holds beside its entities and singletons, as plain data,
    * by the name of the store that holds it: under `Action.INTAKE`, the actions
-   * queued for the next tick, as `{ queued }`, and under
-   * `Event.STORE`, the events waiting to be read, by event name. A store that
-   * holds nothing isn't listed.
+   * queued for the next tick, as `{ queued }`, under
+   * `Event.STORE`, the events waiting to be read, by event name, and under
+   * `"arcadekit/settings"`, the run's settings in their JSON form. A store
+   * that holds nothing isn't listed.
    */
   readonly stores: Readonly<Record<string, unknown>>;
   /**
@@ -570,8 +624,8 @@ export type Steered<E = never, HU = never> = Omit<
 
 /**
  * What a game is, as `App.define` takes it: its plugins, its own systems and
- * handlers, its version and the migrations of its saves. Nothing here
- * differs from one run of the game to the next.
+ * handlers, the schema of its settings, its version and the migrations of its
+ * saves. Nothing here differs from one run of the game to the next.
  *
  * @category Options
  */
@@ -579,8 +633,18 @@ export interface Options<
   S extends Systems = readonly [],
   H extends Handlers = readonly [],
   P extends Plugins = readonly [],
+  T = never,
 > {
   readonly plugins?: readonly [...P] & Plugin.Typed<P>;
+  /**
+   * The schema of the game's settings: what differs from one run to the next
+   * besides the seed, such as the heroes picked, the players by seat or
+   * whether it is the tutorial. Each fresh run is made with its own,
+   * `App.make(game, { seed, settings })`, and the game reads them with
+   * `App.Settings`. They are kept in their JSON form, as an action's payload
+   * is. Without it, the game has no settings.
+   */
+  readonly settings?: Schema.Codec<T, unknown>;
   /**
    * The game's version, an integer you increment when the game changes its
    * components or what its saves contain. Defaults to 0. A save records it.
@@ -613,28 +677,35 @@ export interface Options<
  * an app from it. It holds no world and no services, and making one runs
  * nothing.
  *
+ * @typeParam T the type of its settings, `never` for a game without
+ *
  * @category Models
  */
 export interface Game<
   S extends Systems = readonly [],
   H extends Handlers = readonly [],
   P extends Plugins = readonly [],
+  T = never,
 > {
   readonly plugins: readonly [...P];
   readonly systems: readonly [...S];
   readonly handlers: readonly [...H];
+  /** The schema of its settings, undefined for a game without. */
+  readonly settings: Schema.Codec<T, unknown> | undefined;
   /** The game's version, 0 when it was given none. */
   readonly version: number;
   readonly migrations: readonly Migrate.Migration[];
 }
 
 /**
- * Defines a game: its plugins, its own systems and handlers, its version and
- * the migrations of its saves.
+ * Defines a game: its plugins, its own systems and handlers, the schema of its
+ * settings, its version and the migrations of its saves.
  *
  *   const Duel = App.define({ plugins: [Game], version: 3 })
+ *   const Arena = App.define({ plugins: [Game], settings: Schema.Struct({ map: Schema.String }) })
  *
  *   const app = yield* App.make(Duel, { seed: 1 })
+ *   const run = yield* App.make(Arena, { seed: 1, settings: { map: "dunes" } })
  *
  * **Details**
  *
@@ -653,29 +724,37 @@ export const define = <
   S extends Systems = readonly [],
   H extends Handlers = readonly [],
   P extends Plugins = readonly [],
+  T = never,
 >(
-  options: Options<S, H, P> & Plugin.Checked<P, S, H>
-): Game<S, H, P> => ({
+  options: Options<S, H, P, T> & Plugin.Checked<P, S, H>
+): Game<S, H, P, T> => ({
   plugins: options.plugins ?? ([] as unknown as readonly [...P]),
   systems: options.systems ?? ([] as unknown as readonly [...S]),
   handlers: options.handlers ?? ([] as unknown as readonly [...H]),
+  settings: options.settings,
   version: versionOf(options.version),
   migrations: options.migrations ?? [],
 });
 
 /**
- * One run of a game, as `App.make` takes it: where it starts, and how much
- * it checks of itself as it goes.
+ * One run of a game, as `App.make` takes it: where it starts, with what
+ * settings, and how much it checks of itself as it goes.
  *
  * **Details**
  *
- * A recording says where its game started with the same `seed` or `save`.
- * `Replay.verify` makes its app from that, and takes the rest of these
- * options as its `Replay.Options`.
+ * A recording says where its game started with the same `seed` and
+ * `settings`, or `save`. `Replay.verify` makes its app from that, and takes
+ * the rest of these options as its `Replay.Options`.
+ *
+ * @typeParam SV the save it continues from, `undefined` for a fresh start
+ * @typeParam T the type of the game's settings, `never` for a game without
  *
  * @category Options
  */
-export interface StartOptions<SV extends Save.Save | undefined = undefined> {
+export interface StartOptions<
+  SV extends Save.Save | undefined = undefined,
+  T = never,
+> {
   /**
    * Where the app's random sequence starts: an integer from 0 to
    * `Number.MAX_SAFE_INTEGER`. Defaults to 0. Two apps with the same seed draw
@@ -686,10 +765,22 @@ export interface StartOptions<SV extends Save.Save | undefined = undefined> {
   readonly seed?: SV extends Save.Save ? never : number;
   /**
    * A save to continue from, in place of a fresh start: its world, its time,
-   * the actions queued for the next tick and the events waiting to be read.
-   * No plugin's `setup` runs, since the save holds what setup spawned.
+   * the actions queued for the next tick, the events waiting to be read and
+   * the run's settings. No plugin's `setup` runs, since the save holds what
+   * setup spawned.
    */
   readonly save?: SV;
+  /**
+   * The run's settings, for a game defined with settings, which a fresh run
+   * of it is given and its code reads with `App.Settings`. A game without
+   * settings takes none, and a start from a save takes none either, since the
+   * save holds its run's.
+   */
+  readonly settings?: SV extends Save.Save
+    ? undefined
+    : [T] extends [never]
+      ? undefined
+      : T;
   /**
    * How often the world's hash is recorded in the action log: at the end of
    * every tick whose number is a multiple of this, and once before the first
@@ -716,6 +807,32 @@ export interface StartOptions<SV extends Save.Save | undefined = undefined> {
    */
   readonly verifyFrames?: boolean;
 }
+
+/**
+ * What a fresh start of a game with settings `T` holds beside its
+ * `StartOptions`: the settings, which it can't do without. It adds nothing
+ * for a game without settings, nor for a start from a save, which holds its
+ * run's.
+ *
+ * @category Type-level
+ */
+export type WithSettings<SV extends Save.Save | undefined, T> = [SV] extends [
+  undefined,
+]
+  ? [T] extends [never]
+    ? unknown
+    : { readonly settings: T }
+  : unknown;
+
+/**
+ * How `App.make` takes a run's start: as `StartOptions`, which a game without
+ * settings may leave out, and a game with settings gives with them.
+ *
+ * @category Type-level
+ */
+export type Start<SV extends Save.Save | undefined, T> = [T] extends [never]
+  ? [start?: StartOptions<SV, T>]
+  : [start: StartOptions<SV, T> & WithSettings<SV, T>];
 
 /**
  * A frame-stage or input-stage system changed the world, which it must not do.
@@ -750,11 +867,18 @@ export class FrameChangedWorld extends Data.TaggedError(
  *   const app = yield* App.make(Duel, { seed: 1 })
  *   const again = yield* App.make(Duel, { save })
  *   const either = yield* App.make(Duel, save === undefined ? { seed: 1 } : { save })
+ *   const run = yield* App.make(Arena, { seed: 1, settings: { map: "dunes" } })
  *
  * Made from a seed, it fails only as its plugins do. Given a save, or a start
  * that may be one, it may fail as a load does too, with `Save.LoadRefused`.
  *
  * **Details**
+ *
+ * - A game defined with settings is given them with a fresh start, and its
+ *   code reads them with `App.Settings`. A start from a save takes none,
+ *   since the save holds its run's, and the app plays with those. It throws
+ *   for settings the game's schema doesn't take, as for a save given with a
+ *   seed.
  *
  * - To load a save into an app that is running, with its layers, its stages
  *   and its driver as they are, use `Save.load(app, save)`.
@@ -767,7 +891,9 @@ export class FrameChangedWorld extends Data.TaggedError(
  *   define or one whose fields have changed, or because its bytes are
  *   damaged. It also fails when the save is from another version of the game
  *   and the game's `migrations` don't bring it up to this one. See
- *   `Migrate.migrate`.
+ *   `Migrate.migrate`. And it fails, as `"store changed"`, when the save holds
+ *   settings the game's schema doesn't take, or none for a game with
+ *   settings, or some for a game without.
  * - The app has a scope of its own, which `app.close` closes, so making it
  *   requires none. In that scope it builds its plugins' layers and listens to
  *   the devices of `Input.Source`. With `Sound.plugin`, it also opens
@@ -794,14 +920,15 @@ export function make<
   S extends Systems = readonly [],
   H extends Handlers = readonly [],
   P extends Plugins = readonly [],
+  T = never,
   SV extends Save.Save | undefined = undefined,
 >(
-  game: Game<S, H, P>,
-  start?: StartOptions<SV>
+  game: Game<S, H, P, T>,
+  ...start: Start<SV, NoInfer<T>>
 ): Effect.Effect<
   App<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
-  External<S, H, P>
+  External<S, H, P, T>
 >;
 // A start that is a seed or a save, as a host that loads a save if it has
 // one gives it: it may load, and so may fail as a load does.
@@ -809,27 +936,32 @@ export function make<
   S extends Systems = readonly [],
   H extends Handlers = readonly [],
   P extends Plugins = readonly [],
+  T = never,
 >(
-  game: Game<S, H, P>,
-  start: StartOptions | StartOptions<Save.Save>
+  game: Game<S, H, P, T>,
+  start:
+    | (StartOptions<undefined, NoInfer<T>> &
+        WithSettings<undefined, NoInfer<T>>)
+    | StartOptions<Save.Save>
 ): Effect.Effect<
   App<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | Save.LoadRefused,
-  External<S, H, P>
+  External<S, H, P, T>
 >;
 export function make<
   S extends Systems,
   H extends Handlers,
   P extends Plugins,
+  T,
   SV extends Save.Save | undefined,
 >(
-  game: Game<S, H, P>,
-  start?: StartOptions<SV>
+  game: Game<S, H, P, T>,
+  start?: StartOptions<SV, T>
 ): Effect.Effect<
   App<TickError<S, P>, AllHandlers<H, P>>,
   unknown,
-  External<S, H, P>
+  External<S, H, P, T>
 > {
-  const given: StartOptions<SV> = start ?? {};
+  const given: StartOptions<SV, T> = start ?? {};
   return Effect.map(build(game, given), (built) => built.app);
 }

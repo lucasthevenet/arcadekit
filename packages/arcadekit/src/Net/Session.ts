@@ -97,13 +97,15 @@ import { build as buildPeer } from "./peer.ts";
  * @typeParam Me This peer's name, as the compiler knows it, so that
  *   `Session.make` can refuse a name given twice.
  * @typeParam Others The other peers' names, as the compiler knows them.
+ * @typeParam T The type of the game's settings, `never` for a game without.
  * @category Options
  */
 export interface Options<
   SV extends Save.Save | undefined = undefined,
   Me extends string = string,
   Others extends readonly string[] = readonly string[],
-> extends App.StartOptions<SV> {
+  T = never,
+> extends App.StartOptions<SV, T> {
   /**
    * This peer's name. Its frame and input systems read it with `yield* Me`,
    * to draw the game from this player's point of view.
@@ -369,7 +371,7 @@ const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * actions it handles and its version.
  */
 const simulates = (
-  game: App.Game<App.Systems, App.Handlers, App.Plugins>,
+  game: App.Game<App.Systems, App.Handlers, App.Plugins, unknown>,
   systemOrder: readonly string[]
 ): number => {
   const plugins = flatten(game.plugins);
@@ -402,8 +404,8 @@ const simulates = (
 
 /**
  * Makes a session and the app it steps. Every peer of the game makes its
- * session alike: with the same game, the same seed or save, the same
- * `alike`, the same `hz` and the same names.
+ * session alike: with the same game, the same seed and settings or the same
+ * save, the same `alike`, the same `hz` and the same names.
  *
  * The session begins at whatever tick its app does, so a game can continue
  * from a save every peer loaded. It fails with what `App.make` fails with.
@@ -418,13 +420,14 @@ const simulates = (
  *   whole number of ticks, or an `hz` that isn't a finite number above 0.
  * - A payload its schema rejects has no JSON form to send. Only the issuing
  *   peer refuses it, and the others never see it.
- * - Each peer is given its own game, seed, `alike`, `hz` and names. Its
- *   first message says what it was made with: what the game simulates, its
- *   `alike`, the `hz`, the names, and the tick the game begins at. A peer
- *   made otherwise stops every peer that hears it with `Drift.Unlike`, before
- *   any of them runs a tick it is sure of. What the game simulates is compared
- *   by name: the systems of the tick in the order they run, the hooks of its
- *   states, the actions it handles, and its version.
+ * - Each peer is given its own game, seed, settings, `alike`, `hz` and
+ *   names. Its first message says what it was made with: what the game
+ *   simulates, its `alike`, the `hz`, the names, the tick the game begins
+ *   at, and the run's settings in their JSON form. A peer made otherwise
+ *   stops every peer that hears it with `Drift.Unlike`, before any of them
+ *   runs a tick it is sure of. What the game simulates is compared by name:
+ *   the systems of the tick in the order they run, the hooks of its states,
+ *   the actions it handles, and its version.
  * - Another seed, another save of the same tick, or two systems of one name
  *   that do different things are found by the worlds' hashes instead, as
  *   `Drift.Drifted`: a seed or a save at the hash check every peer takes as
@@ -436,18 +439,21 @@ export const make = <
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
+  T = never,
   SV extends Save.Save | undefined = undefined,
   Me extends string = string,
   const Others extends readonly string[] = readonly string[],
 >(
-  game: App.Game<S, H, P>,
-  options: Options<SV, Me, Others> & Distinct<Me, Others>
+  game: App.Game<S, H, P, T>,
+  options: Options<SV, Me, Others, NoInfer<T>> &
+    App.WithSettings<SV, NoInfer<T>> &
+    Distinct<Me, Others>
 ): Effect.Effect<
   Session<App.TickError<S, P>, App.AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
-  App.External<S, H, P>
+  App.External<S, H, P, T>
 > =>
-  Effect.flatMap(build(game, options, options.me), ({ app, take }) =>
+  Effect.flatMap(build(game, options, options.me), ({ app, settings, take }) =>
     // Options that describe no game throw, and the app made for them goes.
     Effect.onError(
       Effect.sync((): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
@@ -455,6 +461,7 @@ export const make = <
         return buildPeer(app, take, {
           game: simulates(game, app.systemOrder),
           alike: options.alike,
+          settings,
           me: options.me,
           others: options.others,
           hz: options.hz,
@@ -607,16 +614,17 @@ export const syncTest = <
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
+  T = never,
   SV extends Save.Save | undefined = undefined,
 >(
-  game: App.Game<S, H, P>,
-  start?: App.StartOptions<SV>
+  game: App.Game<S, H, P, T>,
+  ...[start]: App.Start<SV, NoInfer<T>>
 ): Effect.Effect<
   SyncTest<App.TickError<S, P>, App.AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
-  App.External<S, H, P>
+  App.External<S, H, P, T>
 > => {
-  const given: App.StartOptions<SV> = start ?? {};
+  const given: App.StartOptions<SV, T> = start ?? {};
   return Effect.map(build(game, given), ({ app, take }) => {
     // What is enqueued from outside is queued for the next tick, as it was.
     const reins: Reins<App.TickError<S, P>> = take((name, payload) => {

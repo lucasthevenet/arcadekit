@@ -7,9 +7,9 @@ A session reports **drift** when its peers hold different games: `Drift.Unlike` 
 
 ## Read why peers were not made alike
 
-A peer's first message says what the peer was made with: a hash of what its game simulates, its `alike`, its `hz`, the names of every peer, and the tick its game begins at. A peer that hears of another made otherwise stops with `Drift.Unlike` before it runs a tick it is sure of, and so does every peer that hears from it. `session.tick()` fails with the report, on that tick and every later one. `session.drifted` keeps it.
+A peer's first message says what the peer was made with: a hash of what its game simulates, its `alike`, its `hz`, the names of every peer, the tick its game begins at, and its run's [settings](running-a-game.md#give-a-run-its-settings). A peer that hears of another made otherwise stops with `Drift.Unlike` before it runs a tick it is sure of, and so does every peer that hears from it. `session.tick()` fails with the report, on that tick and every later one. `session.drifted` keeps it.
 
-- The report names both peers, what each was made with, and `differ`, the parts that differ: `"alike"`, `"game"`, `"hz"`, `"peers"` or `"start"`. Its message says what to give every peer.
+- The report names both peers, what each was made with, and `differ`, the parts that differ: `"alike"`, `"game"`, `"hz"`, `"peers"`, `"start"` or `"settings"`. Its message says what to give every peer.
 - What is compared of a game is what it simulates: the systems of the tick in the order they run, the hooks of its states, the actions it handles, and its version, all by name. Frame and input systems are left out, so a peer that draws the game plays with one that doesn't.
 - Data the world doesn't hold, such as a [resource](plugins.md#configure-a-plugin-with-a-resource) or a level loaded from a file, is compared only as `alike`. Give `Session.make` a hash of that data, or the id of your game's build, as `alike`, and peers on two builds stop before they play. Peers that give none are alike in it.
 - A peer that the others leave out of their names is found too, since its own list of names differs from theirs.

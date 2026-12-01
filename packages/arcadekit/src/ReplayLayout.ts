@@ -29,6 +29,7 @@ const HashCheck = Schema.Tuple([Tick, Hash]).pipe(
  */
 export const Layout = Schema.Struct({
   seed: Schema.optionalKey(Tick),
+  settings: Schema.optionalKey(Schema.Unknown),
   save: Schema.optionalKey(Schema.Uint8Array),
   start: Tick,
   end: Tick,

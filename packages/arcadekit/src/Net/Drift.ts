@@ -66,6 +66,7 @@ const parts: readonly (keyof Made)[] = [
   "hz",
   "peers",
   "start",
+  "settings",
 ];
 
 /** Returns the parts in which two peers were made differently. */
@@ -80,6 +81,9 @@ const differences = (one: Made, other: Made): (keyof Made)[] =>
 const alikeOf = ({ alike }: Made): string =>
   alike === undefined ? "no alike" : `alike "${alike}"`;
 
+const settingsOf = ({ settings }: Made): string =>
+  settings === undefined ? "no settings" : `the settings ${settings}`;
+
 const list = (names: readonly string[]): string =>
   names.length === 1
     ? names[0]!
@@ -87,9 +91,9 @@ const list = (names: readonly string[]): string =>
 
 /**
  * The peers were not made alike. Another peer's first message says it was
- * made with another game, another `alike`, another `hz`, other names or
- * another start than this one. It is found before either peer runs a tick it
- * is sure of, and every later tick of the session fails with it.
+ * made with another game, another `alike`, another `hz`, other names, another
+ * start or other settings than this one. It is found before either peer runs
+ * a tick it is sure of, and every later tick of the session fails with it.
  *
  * @category Errors
  */
@@ -123,6 +127,9 @@ export class Unlike extends Data.TaggedError("DriftUnlike")<{
         }
         case "start": {
           return `"${peer}" begins at tick ${mine.start} and "${other}" at tick ${theirs.start}. Give every peer the same seed or save`;
+        }
+        case "settings": {
+          return `"${peer}" was made with ${settingsOf(mine)} and "${other}" with ${settingsOf(theirs)}. Give every peer the same settings, or the same save`;
         }
       }
     });

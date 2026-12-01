@@ -55,11 +55,12 @@ const program = Effect.gen(function* () {
 
 Each action holds its payload in JSON form and the tick it arrived at. Actions the simulation issues itself, such as a bot's move, aren't in the log, since the replay's own systems issue them again.
 
-`Replay.record(app)` gives a recording: how the game began, that log, the ticks it begins and ends at, the `delta` of every tick in between, kept as runs of ticks that took the same delta, and `endHash`, the world's hash where it ends. How the game began is its `seed`, or the `save` it was recorded since, in the words `App.make` takes. A recording comes only from `Replay.record(app)` or `Replay.decode`: an object written by hand isn't one, and doesn't compile as one. To replay an edited recording, edit its bytes and decode them.
+`Replay.record(app)` gives a recording: how the game began, that log, the ticks it begins and ends at, the `delta` of every tick in between, kept as runs of ticks that took the same delta, and `endHash`, the world's hash where it ends. How the game began is its `seed`, with the run's `settings` in their JSON form for a game that has [settings](running-a-game.md#give-a-run-its-settings), or the `save` it was recorded since, which holds its run's settings. A recording comes only from `Replay.record(app)` or `Replay.decode`: an object written by hand isn't one, and doesn't compile as one. To replay an edited recording, edit its bytes and decode them.
 
 `Replay.verify(recording, game)` makes an app of the game from how the recorded game began, plays the recording in it, and returns the app where the recording ends.
 
-- It takes no seed and no save, so a replay begins as the recorded game did. It also starts from the same state, since a game starts with what its plugins' `setup` spawns, and code outside the game can't spawn anything.
+- It takes no seed, no settings and no save, so a replay begins as the recorded game did, from the recording alone. It also starts from the same state, since a game starts with what its plugins' `setup` spawns, and code outside the game can't spawn anything.
+- It fails with `Save.LoadRefused`, `"store changed"`, when the game can't take the recording's settings: ones its schema doesn't take, some for a game without settings, or none for a game with them.
 - Each tick takes the delta it took when recorded, up to the recording's last tick, so a replay can't be given the wrong tick length or stop short.
 - A third argument gives the replay's app the rest of what `App.make` takes, such as `{ hashEvery: 1 }`.
 - The app it returns belongs to the caller, as one that `App.make` makes does. Close it when you are done with it.

@@ -1477,6 +1477,61 @@ describe("peers that were not made alike", () => {
   );
 
   it.effect(
+    "stop before either runs a tick when they were given other settings, and play when given the same",
+    () =>
+      Effect.gen(function* () {
+        const Mapped = App.define({
+          systems: CoinGame.systems,
+          handlers: CoinGame.handlers,
+          settings: Schema.Struct({ map: Schema.String }),
+        });
+        const seat = (me: string, other: string, map: string) =>
+          Session.make(Mapped, {
+            ...alike,
+            me,
+            others: [other],
+            settings: { map },
+          });
+        const { stopped, ticks, confirmed } = yield* madeApart([
+          ["ada", seat("ada", "grace", "dunes")],
+          ["grace", seat("grace", "ada", "lakes")],
+        ]);
+        expect(stopped.size).toBe(2);
+        const found = unlike(stopped.get("ada"));
+        expect([
+          found.differ,
+          found.mine.settings,
+          found.theirs.settings,
+        ]).toEqual([["settings"], '{"map":"dunes"}', '{"map":"lakes"}']);
+        expect(found.message).toBe(
+          'The peers "ada" and "grace" were not made alike: "ada" was made with the settings {"map":"dunes"} and "grace" with the settings {"map":"lakes"}. Give every peer the same settings, or the same save.'
+        );
+        expect(unlike(stopped.get("grace")).differ).toEqual(["settings"]);
+        expect([ticks, confirmed]).toEqual([
+          [0, 0],
+          [0, 0],
+        ]);
+        // A peer of a game without settings is made with none.
+        const plain = yield* madeApart([
+          ["ada", seat("ada", "grace", "dunes")],
+          [
+            "grace",
+            Session.make(CoinGame, { ...alike, me: "grace", others: ["ada"] }),
+          ],
+        ]);
+        expect(unlike(plain.stopped.get("ada")).message).toContain(
+          '"ada" was made with the settings {"map":"dunes"} and "grace" with no settings.'
+        );
+        const same = yield* madeApart([
+          ["ada", seat("ada", "grace", "dunes")],
+          ["grace", seat("grace", "ada", "dunes")],
+        ]);
+        expect(same.stopped.size).toBe(0);
+        expect(same.ticks[0]).toBeGreaterThan(20);
+      })
+  );
+
+  it.effect(
     "stop, every one of them, when one was given names that leave a peer out",
     () =>
       Effect.gen(function* () {
@@ -1749,6 +1804,7 @@ describe("a message between peers", () => {
               hz: Schema.Finite,
               peers: Schema.Array(Schema.String),
               start: Schema.Int,
+              settings: Schema.optionalKey(Schema.String),
             })
           ),
           last: Schema.optionalKey(Schema.Literal(true)),

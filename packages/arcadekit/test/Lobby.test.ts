@@ -1,8 +1,8 @@
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber, Random, Result, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
-import { Driver, Input, World } from "../src/index.ts";
+import { App, Driver, Input, World } from "../src/index.ts";
 import type { Action } from "../src/index.ts";
 import { Drift, Lobby, Session, Transport } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
@@ -10,6 +10,13 @@ import { CoinGame, DELTA, HZ, moves, players } from "./peers.ts";
 
 const Settings = Schema.Struct({ map: Schema.String });
 const Hero = Schema.Struct({ hero: Schema.String });
+
+/** The coin game, played with the settings its lobby agreed on. */
+const MapGame = App.define({
+  systems: CoinGame.systems,
+  handlers: CoinGame.handlers,
+  settings: Settings,
+});
 
 /** A peer of the room, in the lobby of the hub's network. */
 const joined = (
@@ -37,7 +44,7 @@ const play = Effect.fnUntraced(function* (
 ) {
   const seats = [];
   for (const [at, lobby] of lobbies.entries()) {
-    const session = yield* Session.make(CoinGame, {
+    const session = yield* Session.make(MapGame, {
       ...starts[at]!,
       hashEvery: 1,
       hz: HZ,
@@ -520,7 +527,7 @@ describe("a lobby", () => {
           const refused = yield* Effect.forkChild(Effect.flip(late.start));
           const sessions = [];
           for (const [at, lobby] of [ada, grace].entries()) {
-            const session = yield* Session.make(CoinGame, {
+            const session = yield* Session.make(MapGame, {
               ...starts[at]!,
               hz: HZ,
             });
@@ -587,7 +594,7 @@ describe("a lobby", () => {
   );
 
   it.effect(
-    "makes the seed of the settings too, so peers that began with other settings stop as drifted",
+    "makes the seed of the settings too, and peers that began with other settings stop as unlike",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -619,7 +626,7 @@ describe("a lobby", () => {
           const hub = Transport.makeHub();
           const sessions = [];
           for (const start of [dunes[0]!, lakes[1]!]) {
-            const session = yield* Session.make(CoinGame, {
+            const session = yield* Session.make(MapGame, {
               ...start,
               hashEvery: 1,
               hz: HZ,
@@ -640,9 +647,14 @@ describe("a lobby", () => {
               }
             }
           }
-          expect(stopped[0]).toBeInstanceOf(Drift.Drifted);
-          // On the state they began from, before any tick.
-          expect((stopped[0] as Drift.Drifted).tick).toBe(0);
+          // The lobby's settings are the game's, which each peer says it was
+          // made with before a tick.
+          const unlike = stopped[0];
+          assert(unlike instanceof Drift.Unlike, String(unlike));
+          expect(unlike.differ).toEqual(["settings"]);
+          expect(
+            new Set([unlike.mine.settings, unlike.theirs.settings])
+          ).toEqual(new Set(['{"map":"dunes"}', '{"map":"lakes"}']));
         })
       )
   );
@@ -668,7 +680,7 @@ describe("a lobby", () => {
           hub.disconnect("ada");
           const connected = yield* Effect.acquireRelease(
             ada.connect(
-              yield* Session.make(CoinGame, {
+              yield* Session.make(MapGame, {
                 ...begun,
                 hashEvery: 1,
                 hz: HZ,
@@ -697,7 +709,7 @@ describe("a lobby", () => {
           });
           // And she plays the game ada plays, from what ada sent meanwhile.
           const theirs = yield* grace.connect(
-            yield* Session.make(CoinGame, {
+            yield* Session.make(MapGame, {
               ...started,
               hashEvery: 1,
               hz: HZ,

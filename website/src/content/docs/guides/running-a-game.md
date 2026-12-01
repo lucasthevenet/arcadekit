@@ -24,14 +24,15 @@ Browser.runMain(
 `Driver.run` makes the app from two things:
 
 - The game, which `App.define` makes from its plugins, systems, and handlers. It is the same every time it is played.
-- How this run of it starts: a `seed` for a new game, or a `save` to continue one, among its options as `App.make` takes them.
+- How this run of it starts: a `seed` for a new game, with its `settings` for a game that has some, or a `save` to continue one, among its options as `App.make` takes them.
 
 On each repaint, it runs the ticks that are due at `hz`, then the frame stage. It never completes on its own. When it is interrupted, or a tick or a frame fails, it closes the app. Its options:
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `seed` | `0` | Where the game's random sequence starts, for a new game |
-| `save` | None | A save to continue from, in place of a `seed` |
+| `settings` | None | The run's settings, for a new game of a game defined with settings, which requires them. See [give a run its settings](#give-a-run-its-settings) |
+| `save` | None | A save to continue from, in place of a `seed` and `settings` |
 | `hz` | Required | The ticks per second, whatever the frame rate |
 | `ticks` | `"always"` | `"whenNeeded"` ticks only while the game changes. See [tick only when needed](#tick-only-when-needed) |
 | `maxStepsPerCall` | `5` | The most ticks that one frame runs after a freeze. The loop drops the ticks still owed |
@@ -60,6 +61,50 @@ The loop keeps to these rules:
 Given a `save`, the app resumes from it instead of starting fresh. Making it can fail with `Save.LoadRefused`, and `Driver.run` fails with whatever making the app fails with. See [saving and loading](saving-and-loading.md).
 
 Provide the services your game needs to `Driver.run`, as in `Driver.run(...).pipe(Effect.provide(Screen.layer))`. A missing service is a compile error. Provide them to `Driver.run` as a whole, not to a part of it. A layer releases what it acquires when the effect it was provided to ends, so a layer provided to the whole program lasts as long as the game. `Browser.layer` acquires nothing itself. The app opens the page's devices in a scope of its own, and `Sound.plugin` opens the page's sound there too. The app lets go of both when it is closed.
+
+## Give a run its settings
+
+What differs from one run of a game to the next besides its seed, such as the heroes picked, the players by seat, or whether it is the tutorial, is the run's **settings**. `App.define` takes their schema as `settings`, each new run is given its own, and the game reads them with `App.Settings`:
+
+```ts
+import { App, Commands, Component, Driver, Field, Plugin } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect, Schema } from "effect";
+
+const Hero = Component.define("game/Hero", { seat: Field.u8 });
+
+const Run = Schema.Struct({
+  heroes: Schema.Array(Schema.Literals(["knight", "mage"])),
+  tutorial: Schema.Boolean,
+});
+
+const Heroes = Plugin.make("game/Heroes", {
+  setup: Effect.gen(function* () {
+    const { heroes } = yield* App.Settings(Run);
+    const commands = yield* Commands.spawns(Hero);
+    for (const seat of heroes.keys()) {
+      commands.spawn(Hero.of({ seat }));
+    }
+  }),
+});
+
+const Game = App.define({ plugins: [Heroes], settings: Run });
+
+Browser.runMain(
+  Driver.run(Game, {
+    seed: Date.now(),
+    settings: { heroes: ["knight", "mage"], tutorial: false },
+    hz: 60,
+  }),
+  { target: document.querySelector("canvas")! }
+);
+```
+
+- `App.Settings(schema)` reads them in a plugin's setup, a system of any stage, an action's handler and a state's hook. Its schema says their type: the game's own, or the schema of a part of them, as a plugin of its own reads them. The value is frozen.
+- A new run of a game with settings is given them, and one without them doesn't compile. A run from a `save` takes none: the save holds its run's settings, and the app plays with those. A game without settings takes none, and code that reads them doesn't compile, since `App.make` is left requiring `App.Settings`.
+- The world holds them, in the JSON form their schema writes, so the world's hash covers them, a save holds them, a rewind finds them as they were, and a recording made from a seed holds them beside it and replays from itself alone. See [replays](replays.md).
+- Every peer of a [session](sessions.md) plays with the same settings. A peer made with others stops with `Drift.Unlike` before a tick.
+- They are fixed for the run. What changes in it belongs in the world, and changes by an action.
 
 ## Use the app while it runs
 

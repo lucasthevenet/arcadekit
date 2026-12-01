@@ -5,6 +5,7 @@
  * `App.make` makes its app here.
  */
 import { Context, Effect, Exit, Layer, Metric, Option, Scope } from "effect";
+import type { Schema } from "effect";
 import * as Scheduler from "effect/Scheduler";
 
 import * as Action from "../Action.ts";
@@ -21,6 +22,7 @@ import type {
   TickError,
 } from "../App.ts";
 import { CommandBuffer } from "../Ecs/commands.ts";
+import { SnapshotError } from "../Ecs/snapshot.ts";
 import type { Spawned } from "../Ecs/Spawned.ts";
 import { World as EcsWorld } from "../Ecs/World.ts";
 import { EventBus } from "../EventBus.ts";
@@ -43,6 +45,7 @@ import { hold, moved } from "./Parts.ts";
 import type { Parts } from "./Parts.ts";
 import * as Runner from "./Runner.ts";
 import * as Schedule from "./Schedule.ts";
+import { SettingsStore } from "./settings.ts";
 import * as Stage from "./stage.ts";
 import { TickDispatcher, TickScheduler } from "./TickScheduler.ts";
 
@@ -97,18 +100,28 @@ export interface Built<E = never, HU = never> {
    * Taking an app over a second time throws.
    */
   readonly take: (issued: (name: string, payload: unknown) => void) => Reins<E>;
+  /**
+   * The text of the run's settings in their JSON form, which the peers of a
+   * session compare, or undefined for a game without settings.
+   */
+  readonly settings: string | undefined;
 }
 
 /**
  * Makes the app of a game, from a seed or from a save, with the way to take it
  * over. The app has a scope of its own, which its `close` closes. When the
  * making fails, that scope is closed at once. It fails with what a plugin's
- * setup fails with, and with `Save.LoadRefused` only when it is given a save.
- * It throws when it is given both a save and a seed.
+ * setup fails with, and with `Save.LoadRefused` only when it is given a save
+ * or `played`. It throws when it is given both a save and a seed, or settings
+ * the game can't take.
  *
  * `me` is who plays at this machine, by the name its actions are handled
  * with, as the frame and input stages read it with `Me`: a session's `me`,
  * and undefined for an app of its own.
+ *
+ * `played` is what a recording made from a seed holds of how its run began
+ * beside the seed: its settings in their JSON form, which the app takes in
+ * place of `start`'s, and refuses as a load would.
  *
  * @category Constructors
  */
@@ -116,19 +129,21 @@ export const build = <
   S extends Systems,
   H extends Handlers,
   P extends Plugins,
+  T,
   SV extends Save.Save | undefined = undefined,
 >(
-  game: Game<S, H, P>,
-  start: StartOptions<SV>,
-  me?: string
+  game: Game<S, H, P, T>,
+  start: StartOptions<SV, T>,
+  me?: string,
+  played?: { readonly settings: unknown }
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
-  External<S, H, P>
+  External<S, H, P, T>
 > =>
   Effect.suspend(() => {
     const scope = Scope.makeUnsafe();
-    return Effect.onError(assemble(game, start, me, scope), (cause) =>
+    return Effect.onError(assemble(game, start, me, played, scope), (cause) =>
       Scope.close(scope, Exit.failCause(cause))
     );
   });
@@ -138,14 +153,55 @@ export const build = <
  * loads a save, which may hold some of each. The app's log is attached later,
  * since it saves nothing.
  */
-const storesOf = (world: EcsWorld) => {
+const storesOf = (
+  world: EcsWorld,
+  schema: Schema.Codec<unknown, unknown> | undefined
+) => {
   const events = new EventBus(world);
   const intake = new Intake();
+  const settings = new SettingsStore(schema);
   world._attach(intake);
+  world._attach(settings);
   world._attach(
     new Visits(world, (reader) => !reader.startsWith(Stage.READER))
   );
-  return { events, intake };
+  return { events, intake, settings };
+};
+
+/** A run whose settings this game can't play, as a load refuses it. */
+const unsettled = (message: string): Exit.Exit<never, Save.LoadRefused> =>
+  Exit.fail(new Save.LoadRefused({ problem: "store changed", message }));
+
+/**
+ * Gives a run that doesn't continue from a save its settings: a recording's,
+ * which come from outside and are refused as a save's are, or the ones
+ * `App.make` was given, which throw as a seed with a save does.
+ */
+const settle = (
+  settings: SettingsStore,
+  given: unknown,
+  played: { readonly settings: unknown } | undefined,
+  schema: Schema.Codec<unknown, unknown> | undefined
+): Exit.Exit<void, Save.LoadRefused> => {
+  if (played !== undefined) {
+    if (played.settings !== undefined) {
+      try {
+        settings.load(played.settings);
+      } catch (error) {
+        if (!(error instanceof SnapshotError)) {
+          throw error;
+        }
+        return unsettled(error.message);
+      }
+    }
+  } else if (given !== undefined) {
+    settings.give(given);
+  } else if (schema !== undefined) {
+    throw new Error(
+      "App.make was given no settings, and the game is defined with settings. Give a fresh run its settings: App.make(game, { seed, settings })."
+    );
+  }
+  return Exit.void;
 };
 
 /**
@@ -157,13 +213,18 @@ const storesOf = (world: EcsWorld) => {
 const tried = (
   save: Save.Save,
   version: number,
-  migrations: readonly Migration[]
+  migrations: readonly Migration[],
+  schema: Schema.Codec<unknown, unknown> | undefined
 ): Exit.Exit<Save.Save, Save.LoadRefused> => {
   const world = new EcsWorld();
-  storesOf(world);
+  const { settings } = storesOf(world, schema);
   const loaded = into(world, save, version, migrations);
   if (Exit.isFailure(loaded)) {
     return loaded;
+  }
+  const missing = settings.missing();
+  if (missing !== undefined) {
+    return unsettled(missing);
   }
   return Exit.map(refuseRemovedScopes(world), () => loaded.value);
 };
@@ -173,16 +234,18 @@ const assemble = <
   S extends Systems,
   H extends Handlers,
   P extends Plugins,
+  T,
   SV extends Save.Save | undefined = undefined,
 >(
-  game: Game<S, H, P>,
-  start: StartOptions<SV>,
+  game: Game<S, H, P, T>,
+  start: StartOptions<SV, T>,
   me: string | undefined,
+  played: { readonly settings: unknown } | undefined,
   scope: Scope.Closeable
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
-  External<S, H, P>
+  External<S, H, P, T>
 > =>
   Effect.gen(function* () {
     const { save: given, seed } = start;
@@ -191,10 +254,16 @@ const assemble = <
         `App.make was given a save and the seed ${seed}. A save holds where its game's random sequence had got to: give one of the two.`
       );
     }
+    if (given !== undefined && start.settings !== undefined) {
+      throw new Error(
+        "App.make was given a save and settings. A save holds the settings of its run: give one of the two."
+      );
+    }
     const world = new EcsWorld(seed === undefined ? undefined : { seed });
     world._checkReads = start.verifyFrames === true;
     const commands = new CommandBuffer<Spawned>(world);
-    const { events, intake } = storesOf(world);
+    const schema = game.settings as Schema.Codec<unknown, unknown> | undefined;
+    const { events, intake, settings } = storesOf(world, schema);
     const dispatcher = new TickDispatcher();
     const scheduler = new TickScheduler(dispatcher);
 
@@ -213,6 +282,15 @@ const assemble = <
         return yield* scoped;
       }
       save = loaded.value;
+    } else {
+      const settled = settle(settings, start.settings, played, schema);
+      if (Exit.isFailure(settled)) {
+        return yield* settled;
+      }
+    }
+    const missing = settings.missing();
+    if (missing !== undefined) {
+      return yield* unsettled(missing);
     }
     // Loaded with the world, or written by the first tick.
     const time: TimeState = world.singleton(Stage.GameTime);
@@ -230,7 +308,11 @@ const assemble = <
       world,
       time,
       start.hashEvery ?? 60,
-      save === undefined ? { seed: seed ?? 0 } : { save },
+      save !== undefined
+        ? { save }
+        : settings.json === undefined
+          ? { seed: seed ?? 0 }
+          : { seed: seed ?? 0, settings: settings.json },
       given
     );
     world._attach(log);
@@ -248,6 +330,7 @@ const assemble = <
       commands,
       events,
       actions,
+      settings,
     });
     // Plugin layers are chained in dependency order, so each one can use the
     // built-in services and whatever the plugins before it provide. Effect
@@ -265,7 +348,7 @@ const assemble = <
     // Everything the caller provided (their services, resource overrides) is
     // captured once here and handed to every system and handler, with the
     // app's own scope in place of any the caller had.
-    const provided = (yield* Effect.context<External<S, H, P>>()).pipe(
+    const provided = (yield* Effect.context<External<S, H, P, T>>()).pipe(
       Context.add(Scope.Scope, scope)
     );
     const runner = new Runner.Runner(
@@ -394,7 +477,7 @@ const assemble = <
               "Save.load() was called on an app that a session has taken over. It would put this machine's game where the other peers' are not. A session's peers start from one save together: make each peer's app from it with App.make(game, { save })."
             );
           }
-          const loaded = tried(loading, version, game.migrations);
+          const loaded = tried(loading, version, game.migrations, schema);
           if (Exit.isFailure(loaded)) {
             return loaded;
           }
@@ -553,10 +636,10 @@ const assemble = <
     commands.apply();
     // What the setups emitted is of the tick to come.
     events.told(time.tick + 1);
-    return { app, take };
+    return { app, take, settings: settings.text };
   }) as Effect.Effect<
     Built<TickError<S, P>, AllHandlers<H, P>>,
     | Plugin.ErrorOf<P[number]>
     | (SV extends Save.Save ? Save.LoadRefused : never),
-    External<S, H, P>
+    External<S, H, P, T>
   >;

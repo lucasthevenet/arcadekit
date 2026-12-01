@@ -78,6 +78,11 @@ export const Message = Schema.Struct({
       peers: Schema.Array(Schema.String),
       /** The tick the peer's game begins at. */
       start: Count,
+      /**
+       * The run's settings, as the text of their JSON form. Omitted for a game
+       * without settings.
+       */
+      settings: Schema.optionalKey(Schema.String),
     })
   ),
   /**

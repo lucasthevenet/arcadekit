@@ -796,6 +796,7 @@ describe("saving and replaying", () => {
             hz: 60,
             peers: ["ada", "bob"],
             start: 0,
+            settings: '{"map":"dunes"}',
           },
           last: true as const,
           heard: 10,
@@ -803,7 +804,7 @@ describe("saving and replaying", () => {
           lead: -3,
         };
         const messageBytes =
-          "4921d1e95f1c73fa29cc3f07181801036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f7665130109020361646103626f62c60102763101780014";
+          "5921d592c92e7d9007623f07181801036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f7665230309020361646103626f62c6010276310178000f7b226d6170223a2264756e6573227d14";
         expect(hex(yield* Message.encode(message))).toBe(messageBytes);
         expect(Message.decode(bytesOf(messageBytes))).toEqual(
           Exit.succeed(message)

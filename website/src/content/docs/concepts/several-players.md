@@ -49,7 +49,7 @@ A handler receives the peer that issued an action, `{ from }`, beside the payloa
 
 ## Peers that drift apart stop
 
-Each peer's first message says what the peer was made with: what its game simulates, its `alike`, its `hz`, the names of every peer, and the tick it begins at. The seed is not among them. Peers made otherwise stop with `Drift.Unlike` before any of them runs a tick it is sure of.
+Each peer's first message says what the peer was made with: what its game simulates, its `alike`, its `hz`, the names of every peer, the tick it begins at, and its run's settings. The seed is not among them. Peers made otherwise stop with `Drift.Unlike` before any of them runs a tick it is sure of.
 
 After that, peers exchange the world's hash at their hash checks. When every peer has reported its hash for a tick and the hashes differ, every session stops with `Drift.Drifted`. The report gives the tick, each peer's hash, and the last tick they agreed on. A different seed is found this way, and so is a system that reads the clock, `Math.random` or the order of a `Set`, at the first hash check after it changes the world. [Determinism](determinism.md) lists what a game must do to stay in sync.
 

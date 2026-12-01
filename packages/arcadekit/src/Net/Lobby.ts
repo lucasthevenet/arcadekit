@@ -19,8 +19,10 @@
  * as a `Message.Aside`, which a relay passes on as it passes on a message.
  * Each peer gives a part of the seed, and the seed is a hash of every
  * player's part and pick and the settings, so no one peer chooses it, and
- * peers that start with other settings or picks are found as `Drift.Drifted`
- * on the first tick they compare.
+ * peers that start with other picks are found as `Drift.Drifted` on the
+ * first tick they compare. A game defined with the lobby's schema as its
+ * settings, `App.define({ settings })`, is given the settings agreed on as
+ * its run's, and peers that start with others stop with `Drift.Unlike`.
  *
  * A peer may set the settings at any time before the game begins. The
  * settings set last win, the same on every peer, and a change of them takes

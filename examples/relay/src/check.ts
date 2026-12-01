@@ -188,11 +188,14 @@ const check = Effect.gen(function* () {
   }
   const played = [];
   for (const [at, lobby] of met.entries()) {
-    const session = yield* Session.make(App.define({ handlers: [tip] }), {
-      ...starts[at]!,
-      hashEvery: 1,
-      hz: 30,
-    });
+    const session = yield* Session.make(
+      App.define({ handlers: [tip], settings: Settings }),
+      {
+        ...starts[at]!,
+        hashEvery: 1,
+        hz: 30,
+      }
+    );
     played.push({
       session,
       connected: yield* Effect.acquireRelease(

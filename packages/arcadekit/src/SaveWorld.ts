@@ -1,5 +1,6 @@
 import { Cause, Exit, Schema } from "effect";
 
+import { SETTINGS } from "./App/settings.ts";
 import type { CommandBuffer } from "./Ecs/commands.ts";
 import type { Entity } from "./Ecs/component.ts";
 import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
@@ -184,8 +185,10 @@ export const into = (
         message:
           error.problem === "unknown component"
             ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`renameComponent\`, or removes it with \`removeComponent\`.`
-            : error.problem === "unknown store" ||
-                error.problem === "store changed"
+            : (error.problem === "unknown store" ||
+                  error.problem === "store changed") &&
+                // The run's settings, which no step changes.
+                error.component !== SETTINGS
               ? `${error.message} A step of \`Migrate.step\` renames them with \`renameEvent\` and \`renameAction\`, and changes their payloads with \`mapPayloads\`.`
               : error.message,
       })

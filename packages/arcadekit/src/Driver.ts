@@ -29,7 +29,8 @@ import {
 import type { Scope } from "effect";
 
 import type * as Action from "./Action.ts";
-import * as App from "./App.ts";
+import type * as App from "./App.ts";
+import { build } from "./App/build.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
 import type * as View from "./View.ts";
@@ -673,16 +674,19 @@ export function run<
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
+  T = never,
   SV extends Save.Save | undefined = undefined,
 >(
-  game: App.Game<S, H, P>,
-  options: StepOptions & App.StartOptions<SV>
+  game: App.Game<S, H, P, T>,
+  options: StepOptions &
+    App.StartOptions<SV, NoInfer<T>> &
+    App.WithSettings<SV, NoInfer<T>>
 ): Effect.Effect<
   never,
   | Plugin.ErrorOf<P[number]>
   | (SV extends Save.Save ? Save.LoadRefused : never)
   | App.TickError<S, P>,
-  Exclude<App.External<S, H, P>, Scope.Scope>
+  Exclude<App.External<S, H, P, T>, Scope.Scope>
 >;
 export function run<A extends Paced<unknown> & Closes, E, R>(
   session: Effect.Effect<A, E, R>,
@@ -696,9 +700,9 @@ export function run<
   R,
   E3,
 >(
-  target: App.Game<S, H, P> | Effect.Effect<Paced<E3> & Closes, E, R>,
+  target: App.Game<S, H, P, unknown> | Effect.Effect<Paced<E3> & Closes, E, R>,
   options?: (StepOptions | PacedOptions) &
-    App.StartOptions<Save.Save | undefined>
+    App.StartOptions<Save.Save | undefined, unknown>
 ) {
   return Effect.isEffect(target)
     ? runMade<E3, Paced<E3> & Closes, E, R>(target, options)
@@ -706,8 +710,11 @@ export function run<
         App.TickError<S, P>,
         App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
         Plugin.ErrorOf<P[number]> | Save.LoadRefused,
-        App.External<S, H, P>
-      >(App.make(target, options), options);
+        App.External<S, H, P, unknown>
+      >(
+        Effect.map(build(target, options ?? {}), (built) => built.app),
+        options
+      );
 }
 
 /**
@@ -873,10 +880,13 @@ export function start<
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
+  T = never,
   SV extends Save.Save | undefined = undefined,
 >(
-  game: App.Game<S, H, P>,
-  options: StepOptions & App.StartOptions<SV>
+  game: App.Game<S, H, P, T>,
+  options: StepOptions &
+    App.StartOptions<SV, NoInfer<T>> &
+    App.WithSettings<SV, NoInfer<T>>
 ): Effect.Effect<
   Running<
     App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
@@ -884,7 +894,7 @@ export function start<
     View.BridgeOf<H, P>
   >,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
-  App.External<S, H, P> | Scope.Scope
+  App.External<S, H, P, T> | Scope.Scope
 >;
 export function start<A extends Paced<unknown> & Closes, E, R>(
   session: Effect.Effect<A, E, R>,
@@ -902,9 +912,9 @@ export function start<
   R,
   E3,
 >(
-  target: App.Game<S, H, P> | Effect.Effect<Paced<E3> & Closes, E, R>,
+  target: App.Game<S, H, P, unknown> | Effect.Effect<Paced<E3> & Closes, E, R>,
   options?: (StepOptions | PacedOptions) &
-    App.StartOptions<Save.Save | undefined>
+    App.StartOptions<Save.Save | undefined, unknown>
 ) {
   return Effect.isEffect(target)
     ? startMade<E3, Paced<E3> & Closes, E, R, unknown>(target, options)
@@ -912,7 +922,10 @@ export function start<
         App.TickError<S, P>,
         App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
         Plugin.ErrorOf<P[number]> | Save.LoadRefused,
-        App.External<S, H, P>,
+        App.External<S, H, P, unknown>,
         View.BridgeOf<H, P>
-      >(App.make(target, options), options);
+      >(
+        Effect.map(build(target, options ?? {}), (built) => built.app),
+        options
+      );
 }

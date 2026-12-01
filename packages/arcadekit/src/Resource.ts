@@ -23,8 +23,12 @@ import type { Frozen as Deep } from "./Ecs/Frozen.ts";
  */
 export type Frozen<A> = Deep<A>;
 
-/** Freezes plain objects and arrays, and what they hold, in place. */
-const freeze = <A>(value: A): Frozen<A> => {
+/**
+ * Freezes plain objects and arrays, and what they hold, in place.
+ *
+ * @internal
+ */
+export const freeze = <A>(value: A): Frozen<A> => {
   if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
     const proto: unknown = Object.getPrototypeOf(value);
     if (Array.isArray(value) || proto === Object.prototype || proto === null) {

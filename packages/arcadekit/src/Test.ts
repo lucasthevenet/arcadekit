@@ -21,7 +21,8 @@
  */
 import { Effect, Layer } from "effect";
 
-import * as App from "./App.ts";
+import type * as App from "./App.ts";
+import { build } from "./App/build.ts";
 import * as Assets from "./Assets.ts";
 import * as Input from "./Input.ts";
 import type * as Plugin from "./Plugin.ts";
@@ -34,11 +35,14 @@ import { Ui } from "./ViewServices.ts";
  * Options for a game under test: how its app starts, as `App.make` takes them,
  * the files it loads, and how long a step's tick is.
  *
+ * @typeParam T the type of the game's settings, `never` for a game without
+ *
  * @category Options
  */
 export interface Options<
   SV extends Save.Save | undefined = undefined,
-> extends App.StartOptions<SV> {
+  T = never,
+> extends App.StartOptions<SV, T> {
   /**
    * The files the game loads, by URL, as `Assets.makeMemory` serves them. A
    * URL not among them fails to load. Defaults to none.
@@ -47,6 +51,11 @@ export interface Options<
   /** The seconds a tick of `step` and `rest` simulates. Defaults to 1 / 60. */
   readonly delta?: number;
 }
+
+/** The options `Test.make` takes, which a game with settings can't leave out. */
+type Given<SV extends Save.Save | undefined, T> = [T] extends [never]
+  ? [options?: Options<SV, T>]
+  : [options: Options<SV, T> & App.WithSettings<SV, T>];
 
 /**
  * A game under test, as `Test.make` makes it: the app, and the stand-ins it
@@ -114,18 +123,23 @@ export const make = <
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
+  T = never,
   SV extends Save.Save | undefined = undefined,
 >(
-  game: App.Game<S, H, P>,
-  options?: Options<SV>
+  game: App.Game<S, H, P, T>,
+  ...[options]: Given<SV, NoInfer<T>>
 ): Effect.Effect<
   Test<App.TickError<S, P>, App.AllHandlers<H, P>, View.BridgeOf<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
-  Exclude<App.External<S, H, P>, Sound.Plays<string>>
+  Exclude<App.External<S, H, P, T>, Sound.Plays<string>>
 > =>
   // Each run makes stand-ins of its own, so two apps never share a device.
   Effect.suspend(() => {
-    const { delta = 1 / 60, files = {}, ...start } = options ?? {};
+    const {
+      delta = 1 / 60,
+      files = {},
+      ...start
+    }: Options<SV, T> = options ?? {};
     const input = Input.makeManualSource();
     const sound = Sound.makeRecorder();
     const loader = Assets.makeMemory(files);
@@ -139,8 +153,8 @@ export const make = <
       })
     );
     return Effect.map(
-      App.make(game, start).pipe(Effect.provide(standIns)),
-      (app) => {
+      build(game, start).pipe(Effect.provide(standIns)),
+      ({ app }) => {
         const step = Effect.fnUntraced(function* (seconds: number = delta) {
           yield* app.input();
           yield* app.tick(seconds);

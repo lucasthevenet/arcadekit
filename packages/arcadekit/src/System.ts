@@ -24,6 +24,7 @@ import { dual } from "effect/Function";
 import type { Pipeable } from "effect/Pipeable";
 
 import type { Actions } from "./Action.ts";
+import type { Settings } from "./App.ts";
 import type {
   Declared,
   Devices,
@@ -202,8 +203,9 @@ type Refused<R, Ban> =
  * What the tick may require: the built-in services of the simulation, and
  * what yielding a query, a singleton, a state or an event puts there, the
  * state of the devices and of the controls that `Input.plugin` keeps in
- * the world. A resource requires nothing. A service of the game's own would
- * keep what no save, rewind or refused action sees.
+ * the world, and the run's settings, which the world holds. A resource
+ * requires nothing. A service of the game's own would keep what no save,
+ * rewind or refused action sees.
  */
 type TickBan = Only<
   | World
@@ -213,6 +215,7 @@ type TickBan = Only<
   | Actions
   | Random
   | Access
+  | Settings<never>
   | Sim
   | Keyboard
   | Pointer
@@ -332,9 +335,10 @@ export type LayerGated<L extends Layer.Layer<never, unknown, unknown>> =
  *
  * The body can require what a tick provides: `World`, `Time`, `Commands`,
  * `Events`, `Actions` and `Random`, the queries, singletons, states, events
- * and resources it yields, the controls that `Input.controls` declares, and
- * `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads`, which `Input.plugin`
- * provides. Anything else does not compile. `Frame`, `Sound`, `View`,
+ * and resources it yields, the run's `App.Settings`, the controls that
+ * `Input.controls` declares, and `Input.Keyboard`, `Input.Pointer` and
+ * `Input.Gamepads`, which `Input.plugin` provides. Anything else does not
+ * compile. `Frame`, `Sound`, `View`,
  * `Assets`, `Input.Devices` and `Input.rebind` are real time, and belong to
  * `System.frame` or `System.input`. So does `Me`, which differs from peer to
  * peer while every peer runs the same tick. A service of the game's own would

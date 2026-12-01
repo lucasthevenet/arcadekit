@@ -13,8 +13,12 @@ import { Browser } from "arcadekit/Browser";
 import { Lobby, Relay, Session, Transport } from "arcadekit/Net";
 import { Effect, Schema } from "effect";
 
-const Duel = App.define({ plugins: [Plugin.make("game/Game", {})] });
 const Settings = Schema.Struct({ map: Schema.String });
+// The lobby's settings are the game's: each run is given them.
+const Duel = App.define({
+  plugins: [Plugin.make("game/Game", {})],
+  settings: Settings,
+});
 
 // Only the room is the page's: the peer names itself, and gives no seed.
 const room = new URLSearchParams(location.search).get("room") ?? "lobby";
@@ -40,7 +44,7 @@ const program = Driver.run(
 Browser.runMain(program, { target: document.querySelector("canvas")! });
 ```
 
-`Lobby.join` listens on the program's transport, and the lobby says what it has to say to the others as a `Message.Aside`, which a relay passes on as it passes on a message. `lobby.start` waits until each peer in the lobby is ready for the settings set last, when `players` lets that many play, and succeeds with what they agreed, in the words `Session.make` takes.
+`Lobby.join` listens on the program's transport, and the lobby says what it has to say to the others as a `Message.Aside`, which a relay passes on as it passes on a message. `lobby.start` waits until each peer in the lobby is ready for the settings set last, when `players` lets that many play, and succeeds with what they agreed, in the words `Session.make` takes. A game defined with the lobby's schema as its [settings](running-a-game.md#give-a-run-its-settings) is given the settings agreed on as its run's.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -132,11 +136,11 @@ export const meet = Effect.gen(function* () {
 
 ## What every peer agrees on
 
-The game begins on every peer with the same names, seed, settings and picks, before its first tick, and the sessions check it as they check any game: peers with other names stop with `Drift.Unlike`, and peers with another seed, other settings or other picks with `Drift.Drifted` on the state they begin from. See [detecting drift](detecting-drift.md).
+The game begins on every peer with the same names, seed, settings and picks, before its first tick, and the sessions check it as they check any game: peers with other names or other settings stop with `Drift.Unlike`, and peers with another seed or other picks with `Drift.Drifted` on the state they begin from. See [detecting drift](detecting-drift.md).
 
 - A peer that joins or leaves in the moment the last player says it is ready can see the lobby otherwise than the others. A player says what it began with as it begins, and a peer that hears it begins with the same, or fails with `Lobby.Full` when it isn't among the players.
 - A player says it again whenever a peer speaks in the lobby or joins the room, for as long as its connection is open. A peer that lost the first saying, because its socket or the player's dropped, begins once the two hear each other again, and doesn't wait in the lobby for a game that began.
-- The lobby is outside the game. Nothing of it is in the world, a save or a replay: a game that uses its settings or picks builds them into the world as it begins, from `start.settings` and `start.picks`.
+- The lobby is outside the game. What the game keeps of it is its run's settings, which the world, a save and a recording hold: the lobby's settings, or settings the game makes of them and of `start.picks`, as `{ ...start, settings: { ...start.settings, heroes } }`.
 
 ## Read more
 

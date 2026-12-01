@@ -24,6 +24,7 @@ import { SchemaBinary } from "effect/encoding";
 import * as Action from "./Action.ts";
 import { said } from "./ActionIntake.ts";
 import * as App from "./App.ts";
+import { build } from "./App/build.ts";
 import { partsOf } from "./App/Parts.ts";
 import type * as Driver from "./Driver.ts";
 import type * as Plugin from "./Plugin.ts";
@@ -33,16 +34,29 @@ import * as Save from "./Save.ts";
 import * as Timeline from "./Timeline.ts";
 
 /**
- * How a recorded game began: its `seed`, when it was recorded from its start,
- * or the `save` it was recorded since. A save holds where the game's random
- * sequence had got to, so a recording holds one of the two, never both. It
- * has the form `App.make` takes, and `Replay.verify` makes its app from it.
+ * How a recorded game began: its `seed` and its `settings`, when it was
+ * recorded from its start, or the `save` it was recorded since. A save holds
+ * where the game's random sequence had got to and the run's settings, so a
+ * recording holds one of the two, never both. `Replay.verify` makes its app
+ * from it, as `App.make` makes one.
  *
  * @category Models
  */
 export type Origin =
-  | { readonly seed: number; readonly save?: undefined }
-  | { readonly save: Save.Save; readonly seed?: never };
+  | {
+      readonly seed: number;
+      /**
+       * The run's settings in their JSON form, as the game's schema writes
+       * them. Omitted for a game without settings.
+       */
+      readonly settings?: unknown;
+      readonly save?: undefined;
+    }
+  | {
+      readonly save: Save.Save;
+      readonly seed?: never;
+      readonly settings?: never;
+    };
 
 /**
  * What a recording holds of a game beside how it began.
@@ -84,11 +98,15 @@ export type Recording = Played & Origin & Brand.Brand<"arcadekit/Recording">;
 const originHolds = (recording: {
   readonly start: number;
   readonly seed?: number;
+  readonly settings?: unknown;
   readonly save?: Uint8Array;
 }): true | string => {
   const { save, seed, start } = recording;
   if ((seed === undefined) === (save === undefined)) {
     return "it holds how its game began as a seed or as a save, one of the two";
+  }
+  if (save !== undefined && "settings" in recording) {
+    return "it holds settings beside a save, which holds its run's own";
   }
   if (save === undefined) {
     return (
@@ -241,9 +259,15 @@ export const decode = (bytes: Uint8Array): Effect.Effect<Recording, Invalid> =>
             })
       )
     ),
-    Effect.flatMap(({ save, seed, ...played }) =>
+    Effect.flatMap(({ save, seed, settings, ...played }) =>
       save === undefined
-        ? Effect.succeed(recorded({ ...played, seed: seed ?? 0 }))
+        ? Effect.succeed(
+            recorded({
+              ...played,
+              seed: seed ?? 0,
+              ...(settings === undefined ? {} : { settings }),
+            })
+          )
         : // The schema read the save once already, to check it.
           Effect.map(Effect.orDie(Save.decode(save)), (loaded) =>
             recorded({ ...played, save: loaded })
@@ -495,16 +519,21 @@ const stepperOf = <E, HU>(
 
 /**
  * The options of `App.make` that `Replay.verify` and `Replay.play` give
- * their app: all of them except `seed` and `save`, since the recording holds
- * how its game began.
+ * their app: all of them except `seed`, `settings` and `save`, since the
+ * recording holds how its game began.
  *
  * @category Options
  */
-export interface Options extends Omit<App.StartOptions, "seed" | "save"> {
+export interface Options extends Omit<
+  App.StartOptions,
+  "seed" | "save" | "settings"
+> {
   /** Not an option of a replay. The recording holds its seed or its save. */
   readonly seed?: never;
   /** Not an option of a replay. The recording holds its seed or its save. */
   readonly save?: never;
+  /** Not an option of a replay. The recording holds its settings. */
+  readonly settings?: never;
 }
 
 /** Makes the app of a recording's game, from how the recorded game began. */
@@ -512,27 +541,36 @@ const appOf = <
   S extends App.Systems,
   H extends App.Handlers,
   P extends App.Plugins,
+  T,
 >(
   recording: Recording,
-  game: App.Game<S, H, P>,
+  game: App.Game<S, H, P, T>,
   options: Options | undefined
 ) =>
-  App.make(game, {
-    ...options,
-    ...(recording.save === undefined
-      ? { seed: recording.seed }
-      : { save: recording.save }),
-  } as App.StartOptions<Save.Save | undefined>) as Effect.Effect<
+  Effect.map(
+    recording.save === undefined
+      ? build<S, H, P, T, undefined>(
+          game,
+          { ...options, seed: recording.seed },
+          undefined,
+          { settings: recording.settings }
+        )
+      : build<S, H, P, T, Save.Save>(game, {
+          ...options,
+          save: recording.save,
+        }),
+    (built) => built.app
+  ) as Effect.Effect<
     App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
     Plugin.ErrorOf<P[number]> | Save.LoadRefused,
-    App.External<S, H, P>
+    App.External<S, H, P, T>
   >;
 
 /**
  * Plays a recording from `Replay.record` again, all of it at once, and
  * returns the app it played it in, where the recording ends. It makes that
- * app of `game` from how the recorded game began: its seed, or the save it
- * was recorded since.
+ * app of `game` from how the recorded game began: its seed and its settings,
+ * or the save it was recorded since, so the recording alone is enough.
  *
  *   const again = yield* Replay.verify(recording, Duel)
  *   const checked = yield* Replay.verify(recording, Duel, {
@@ -577,7 +615,9 @@ const appOf = <
  *
  * It also fails as `App.make` does: with the error of a plugin's layer or
  * setup, or with `Save.LoadRefused` when a recording made since a save holds
- * a save this game can't load. And it fails with what a tick fails with,
+ * a save this game can't load, or the recording holds settings that this
+ * game's schema doesn't take, or none for a game with settings, which it
+ * refuses as `"store changed"`. And it fails with what a tick fails with,
  * which the game's systems say.
  *
  * **Gotchas**
@@ -594,9 +634,10 @@ export const verify = <
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
+  T = never,
 >(
   recording: Recording,
-  game: App.Game<S, H, P>,
+  game: App.Game<S, H, P, T>,
   options?: Options
 ): Effect.Effect<
   App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
@@ -604,7 +645,7 @@ export const verify = <
   | Save.LoadRefused
   | Diverged<App.App<App.TickError<S, P>, App.AllHandlers<H, P>>>
   | App.TickError<S, P>,
-  App.External<S, H, P>
+  App.External<S, H, P, T>
 > =>
   Effect.flatMap(appOf(recording, game, options), (made) =>
     Effect.onError(
@@ -755,9 +796,10 @@ export const play = <
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
+  T = never,
 >(
   recording: Recording,
-  game: App.Game<S, H, P>,
+  game: App.Game<S, H, P, T>,
   options?: Options
 ): Effect.Effect<
   Player<
@@ -765,7 +807,7 @@ export const play = <
     App.TickError<S, P>
   >,
   Plugin.ErrorOf<P[number]> | Save.LoadRefused,
-  App.External<S, H, P>
+  App.External<S, H, P, T>
 > =>
   Effect.flatMap(appOf(recording, game, options), (app) =>
     Effect.suspend(() => {
