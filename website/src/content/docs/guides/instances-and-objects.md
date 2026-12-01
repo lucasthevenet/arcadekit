@@ -5,7 +5,7 @@ description: "@arcadekit/three draws each kind of entity with one of two systems
 
 [`@arcadekit/three`](drawing-with-three.md) draws each kind of entity with one of two frame-stage systems. **`Three.instances`** draws every entity of a kind as an instance of one mesh, for crowds. **`Three.objects`** keeps one `Object3D` per entity, for the few entities that are more than a copy of one mesh.
 
-Both decide what to draw from the components an entity has, and where to draw it from the [`Transform3d` or `Transform2d`](drawing-with-three.md#place-rotate-and-scale-an-entity) that the kind names. The rules say what an entity is, never how it looks.
+Both decide what to draw from the components an entity has, and where to draw it from the [`Transform3d` or `Transform2d`](drawing-with-three.md#place-rotate-and-scale-an-entity) that the kind names. The rules say what an entity is, never how it looks. What else a game draws, its own frame systems draw into a batch or a pool, as [below](#draw-what-the-presets-dont).
 
 ## Draw a crowd as instances
 
@@ -105,7 +105,317 @@ The system disposes of the geometries and materials of what `make` creates when 
 
 Instances and objects built from a level's assets, such as a model, are made with `Three.instancesFrom` and `Three.objectsFrom`, which name the bundle they come `from`. See [textures and models](textures-and-models.md).
 
+## Draw what the presets don't
+
+`Three.instances` and `Three.objects` draw an entity where its transform puts it, and nothing more. What else a game draws, its own frame systems draw into a handle:
+
+- **`Three.batch`** is one instanced mesh with a look, which frame systems fill each frame.
+- **`Three.pool`** keeps one `Object3D` per entity while a frame system claims it each frame.
+
+A system yields the handle, and is then an ordinary frame system: it reads the whole frame, `Frame`, any query, [`Transform3d.smooth`](between-two-ticks.md) and `Smooth.of`, and writes what it likes into the batch or the objects.
+
+### Fill a batch
+
+Each enemy faces the hero, bobs as it walks, and flashes white when it is hit. An elite wears a crown, a second batch filled from the same loop:
+
+```ts title="enemies.ts"
+import { Three } from "@arcadekit/three";
+import { Component, Field, Frame, Query, System, Transform3d } from "arcadekit";
+import { entityIndex } from "arcadekit/Ecs";
+import {
+  BoxGeometry,
+  ConeGeometry,
+  Matrix4,
+  MeshStandardMaterial,
+  Quaternion,
+  Vector3,
+} from "three";
+
+export const Enemy = Component.tag("game/Enemy", {
+  requires: [Transform3d.Position],
+});
+export const Elite = Component.tag("game/Elite");
+/** Seconds left of the white flash after a hit. */
+export const Hit = Component.define("game/Hit", { left: Field.f32 });
+export const Hero = Component.tag("game/Hero", {
+  requires: [Transform3d.Position],
+});
+
+/** A material that each instance's `flash`, from 0 to 1, turns white. */
+const flashing = (color: string) => {
+  const material = new MeshStandardMaterial({ color });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nattribute float flash;\nvarying float vFlash;"
+      )
+      .replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvFlash = flash;"
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vFlash;")
+      .replace(
+        "#include <dithering_fragment>",
+        "#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), vFlash);"
+      );
+  };
+  return material;
+};
+
+const Enemies = Three.batch("game/Enemies", {
+  geometry: new BoxGeometry(1, 2, 1),
+  material: flashing("#c0392b"),
+  attributes: { flash: 1 },
+});
+const Crowns = Three.batch("game/Crowns", {
+  geometry: new ConeGeometry(0.4, 0.5, 5),
+  material: new MeshStandardMaterial({ color: "#ffd27a" }),
+});
+
+/** What the system works out each matrix with: each app's own. */
+const Scratch = System.local(() => ({
+  matrix: new Matrix4(),
+  at: new Vector3(),
+  turn: new Quaternion(),
+  size: new Vector3(1, 1, 1),
+  up: new Vector3(0, 1, 0),
+}));
+const HeroAt = Query.all(Transform3d.Position).pipe(Query.with(Hero));
+const Horde = Query.all(
+  Transform3d.Position,
+  Query.maybe(Hit),
+  Query.maybe(Elite)
+).pipe(Query.with(Enemy));
+
+export const DrawEnemies = System.frame("game/DrawEnemies", function* () {
+  const enemies = yield* Enemies;
+  const crowns = yield* Crowns;
+  const { time } = yield* Frame;
+  const smooth = yield* Transform3d.smooth;
+  const { at, matrix, size, turn, up } = yield* System.Kept(Scratch);
+  // Where the hero is drawn this frame, which every enemy faces.
+  const hero = { x: 0, z: 0 };
+  (yield* Query.View(HeroAt)).each((position, entity) => {
+    const drawn = smooth.position(entity, position);
+    hero.x = drawn.x;
+    hero.z = drawn.z;
+  });
+  (yield* Query.View(Horde)).eachChunk(
+    (start, end, position, hit, elite, entities) => {
+      const { x, y, z } = smooth.positions(start, end, position, entities);
+      const offset = enemies.add(start, end);
+      // A run of elites has as many crowns.
+      const crowned = elite === undefined ? 0 : crowns.add(start, end);
+      for (let i = start; i < end; i++) {
+        // Each bobs as it walks, out of step with the others.
+        const bob =
+          0.1 * Math.abs(Math.sin(time * 6 + entityIndex(entities[i]!)));
+        at.set(x[i]!, y[i]! + bob, z[i]!);
+        turn.setFromAxisAngle(up, Math.atan2(hero.x - x[i]!, hero.z - z[i]!));
+        matrix
+          .compose(at, turn, size)
+          .toArray(enemies.matrices, (offset + i) * 16);
+        // White for an eighth of a second after a hit, then fading.
+        enemies.attributes.flash[offset + i] =
+          hit === undefined ? 0 : Math.min(1, hit.left[i]! * 8);
+        if (elite !== undefined) {
+          at.y += 1.3;
+          turn.setFromAxisAngle(up, time * 1.4);
+          matrix
+            .compose(at, turn, size)
+            .toArray(crowns.matrices, (crowned + i) * 16);
+        }
+      }
+    }
+  );
+});
+```
+
+- `add(start, end)` makes room for a run of rows and returns the offset: row `i` is instance `offset + i`. Read `matrices`, `colors` and `attributes` after it, since a batch that runs out of room doubles it into new arrays. It allocates nothing until then.
+- The first `add` of a frame starts the batch over, and each one after adds to it, so several systems can fill one batch, in one draw call. A batch that nothing adds to in a frame draws nothing, such as one whose system `System.runIf` turns off.
+- `attributes: { flash: 1 }` gives each instance a number of its own, which the material's shader reads as `attribute float flash`. Each attribute has from 1 to 4 numbers per instance. The batch draws with a geometry of its own that holds the look's parts, so they cost nothing more on the GPU and the look's geometry stays as it was.
+- `color: true` gives each instance a colour, three numbers in `colors`, which multiply the material's colour. They are the renderer's linear numbers, as a Three.js `Color` holds them.
+- The objects a system works its numbers out with are kept in a `System.local`, so each app has its own and none is made per entity.
+
+### Draw what is no entity
+
+Sparks fly for a moment and are gone. They are the app's, kept in a frame system's own arrays, so the game neither hashes nor saves them:
+
+```ts title="sparks.ts"
+import { Three } from "@arcadekit/three";
+import { Frame, Query, System, Transform3d } from "arcadekit";
+import {
+  AdditiveBlending,
+  Color,
+  Matrix4,
+  MeshBasicMaterial,
+  OctahedronGeometry,
+} from "three";
+
+import { Hit } from "./enemies.ts";
+
+const MAX = 512;
+/** How long a spark flies, in seconds. */
+const LIFE = 0.4;
+
+const Sparks = Three.batch("game/Sparks", {
+  geometry: new OctahedronGeometry(0.08),
+  // Added to what is behind it, so a spark that fades to black is gone.
+  material: new MeshBasicMaterial({
+    blending: AdditiveBlending,
+    depthWrite: false,
+  }),
+  color: true,
+  capacity: MAX,
+});
+
+/** The sparks in flight, the first `count` of each array. */
+const Flying = System.local(() => {
+  const fields = Array.from({ length: 7 }, () => new Float32Array(MAX));
+  const [x, y, z, vx, vy, vz, age] = fields as [
+    Float32Array,
+    Float32Array,
+    Float32Array,
+    Float32Array,
+    Float32Array,
+    Float32Array,
+    Float32Array,
+  ];
+  return {
+    count: 0,
+    fields,
+    x,
+    y,
+    z,
+    vx,
+    vy,
+    vz,
+    age,
+    matrix: new Matrix4(),
+    hot: new Color("#ffd27a"),
+    tint: new Color(),
+  };
+});
+const Struck = Query.all(Transform3d.Position, Hit);
+
+export const DrawSparks = System.frame("game/DrawSparks", function* () {
+  const out = yield* Sparks;
+  const flying = yield* System.Kept(Flying);
+  const { x, y, z, vx, vy, vz, age } = flying;
+  const { delta } = yield* Frame;
+  // An enemy that was just hit throws a spark now and then.
+  (yield* Query.View(Struck)).eachChunk((start, end, position, hit) => {
+    for (let i = start; i < end; i++) {
+      if (
+        hit.left[i]! > 0 &&
+        flying.count < MAX &&
+        Math.random() < delta * 30
+      ) {
+        const k = flying.count++;
+        x[k] = position.x[i]!;
+        y[k] = position.y[i]! + 1;
+        z[k] = position.z[i]!;
+        vx[k] = Math.random() * 4 - 2;
+        vy[k] = 3;
+        vz[k] = Math.random() * 4 - 2;
+        age[k] = 0;
+      }
+    }
+  });
+  // Each flies and falls. A spent one takes the last one's place.
+  for (let k = flying.count - 1; k >= 0; k--) {
+    age[k] = age[k]! + delta;
+    if (age[k]! >= LIFE) {
+      const last = --flying.count;
+      for (const field of flying.fields) {
+        field[k] = field[last]!;
+      }
+      continue;
+    }
+    vy[k] = vy[k]! - 9.8 * delta;
+    x[k] = x[k]! + vx[k]! * delta;
+    y[k] = y[k]! + vy[k]! * delta;
+    z[k] = z[k]! + vz[k]! * delta;
+  }
+  const offset = out.add(0, flying.count);
+  for (let k = 0; k < flying.count; k++) {
+    flying.matrix
+      .makeTranslation(x[k]!, y[k]!, z[k]!)
+      .toArray(out.matrices, (offset + k) * 16);
+    // From gold to black as it ages.
+    flying.tint
+      .copy(flying.hot)
+      .multiplyScalar(1 - age[k]! / LIFE)
+      .toArray(out.colors, (offset + k) * 3);
+  }
+});
+```
+
+Rows of the game's own arrays are `add(0, count)`. The game could keep the sparks as entities instead, and draw them as the enemies are drawn.
+
+### Claim objects from a pool
+
+A pool makes an entity's object the first frame a system claims it, and keeps it while one claims it each frame. This system places each hero's rig and leans it by a component of the game's own, blended between two ticks as the rig is placed:
+
+```ts title="heroes.ts"
+import { Three } from "@arcadekit/three";
+import {
+  Component,
+  Field,
+  Query,
+  Smooth,
+  System,
+  Transform3d,
+} from "arcadekit";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from "three";
+
+const Hero = Component.tag("game/Hero", { requires: [Transform3d.Position] });
+const Lean = Component.define("game/Lean", { angle: Field.f32 });
+
+/** A body on a spine, which leans. */
+class Rig extends Group {
+  readonly spine = new Group();
+  constructor() {
+    super();
+    this.spine.add(
+      new Mesh(new BoxGeometry(0.6, 1.6, 0.4), new MeshStandardMaterial())
+    );
+    this.add(this.spine);
+  }
+}
+
+const Rigs = Three.pool("game/Rigs", { make: () => new Rig() });
+const SmoothLean = Smooth.of(Lean, { angle: "arc" });
+const Leaning = Query.all(Transform3d.Position, Lean).pipe(Query.with(Hero));
+
+export const DrawHeroes = System.frame("game/DrawHeroes", function* () {
+  const rigs = yield* Rigs;
+  const smooth = yield* Transform3d.smooth;
+  const lean = yield* SmoothLean;
+  (yield* Query.View(Leaning)).eachChunk(
+    (start, end, position, leaning, entities) => {
+      const objects = rigs.claim(start, end, entities);
+      const { x, y, z } = smooth.positions(start, end, position, entities);
+      const { angle } = lean.values(start, end, leaning, entities);
+      for (let i = start; i < end; i++) {
+        objects[i]!.position.set(x[i]!, y[i]!, z[i]!);
+        objects[i]!.spine.rotation.z = angle[i]!;
+      }
+    }
+  );
+});
+```
+
+- `claim(start, end, entities)` returns the objects of a run of rows, as `objects[i]` for row `i`. The array is reused by the next `claim`, so keep an object, not the array.
+- An object no system claimed in a frame is removed from the scene and passed to the pool's `free`, as when its entity is despawned or no longer matches the system's query.
+- `of(entity)` finds an entity's object, for a system listed after the one that claims it.
+- `Smooth.of(...).values` blends a run of a component's rows, and allocates nothing per entity.
+
+`Three.batch` and `Three.pool` take `from` a bundle, as `Three.instancesFrom` and `Three.objectsFrom` do. A system that yields one then gets `undefined` while the bundle isn't loaded. Each app has its own mesh and objects, released when it closes. See [`Three.batch`](/reference/three/Batch#batch) and [`Three.pool`](/reference/three/Pool#pool) in the API reference.
+
 ## Read more
 
-- [`Three.instances`](/reference/three/Three#instances) and [`Three.objects`](/reference/three/Three#objects) in the API reference.
+- [`Three.instances`](/reference/three/Three#instances), [`Three.objects`](/reference/three/Three#objects), [`Three.batch`](/reference/three/Batch#batch) and [`Three.pool`](/reference/three/Pool#pool) in the API reference.
 - [`examples/three`](../../../../../examples/three): ten thousand moving objects.

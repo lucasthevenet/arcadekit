@@ -148,10 +148,12 @@ describe("the entries of @arcadekit/three", () => {
     expect(subpaths).toEqual([
       ".",
       "./Assets",
+      "./Batch",
       "./Camera",
       "./Gltf",
       "./Instances",
       "./Objects",
+      "./Pool",
       "./Renderer",
       "./Scene",
       "./Sprite",

@@ -52,13 +52,17 @@
  * frame-stage system has run, `Three.Render` renders the scene through
  * `Three.Renderer`.
  *
+ * What those two systems don't draw, the game's own frame systems draw into
+ * a handle: `Three.batch` is one instanced mesh that they fill each frame,
+ * and `Three.pool` one `Object3D` per entity that they claim each frame.
+ *
  * A flat game views its plane through `Three.camera2d`, whose unit is the
  * game's, and turns the pointer into a place of the plane with
  * `Three.toPlane`.
  *
  * Each part is also a module of its own, which gives the same exports:
  * `@arcadekit/three/Scene`, `Renderer`, `Assets`, `Instances`, `Objects`,
- * `Camera` and `Sprite`.
+ * `Batch`, `Pool`, `Camera` and `Sprite`.
  */
 import type * as Assets from "arcadekit/Assets";
 import type { ComponentDef, RequiredOf } from "arcadekit/Ecs";
@@ -88,6 +92,16 @@ export type {
 } from "./Renderer.ts";
 export { manager, texture } from "./Assets.ts";
 export type { TextureOptions } from "./Assets.ts";
+export { batch } from "./Batch.ts";
+export type {
+  Attributes,
+  Batch,
+  BatchFrame,
+  BatchOptions,
+  BundledBatch,
+} from "./Batch.ts";
+export { pool } from "./Pool.ts";
+export type { BundledPool, Pool, PoolFrame } from "./Pool.ts";
 export { instances, instancesFrom } from "./Instances.ts";
 export type {
   InstancesFromOptions,

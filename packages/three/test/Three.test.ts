@@ -24,6 +24,7 @@ import {
   Plugin,
   Query,
   Save,
+  Smooth,
   System,
   Time,
   Transform2d,
@@ -38,6 +39,7 @@ import { Cause, Context, Effect, Exit, Layer, Schema, Scope } from "effect";
 import {
   BoxGeometry,
   Group,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -50,7 +52,7 @@ import {
   Color as ThreeColor,
   Vector3,
 } from "three";
-import type { Camera, Scene } from "three";
+import type { BufferGeometry, Camera, Scene } from "three";
 
 import { Three } from "../src/index.ts";
 import { thrown } from "./checks.ts";
@@ -72,6 +74,10 @@ const Velocity = Component.define("th/Velocity", {
   y: Field.f32,
   z: Field.f32,
 });
+/** How large the game draws an entity, which only a system of its own reads. */
+const Size = Component.define("th/Size", { by: Field.f32 });
+/** How far a ship leans, which only its object shows. */
+const Lean = Component.define("th/Lean", { angle: Field.f32 });
 
 // --- the hand of these tests, which changes a game from outside it ----------------
 /** Every component a test puts on an entity, by its name. */
@@ -92,6 +98,8 @@ const components: readonly ComponentDef[] = [
   Heavy,
   Color.Rgb,
   Velocity,
+  Size,
+  Lean,
 ];
 const named = new Map(components.map((def) => [def.name, def]));
 const defOf = (name: string): ComponentDef => {
@@ -439,6 +447,10 @@ const makeRandom = (seed: number) => {
       ).normalize(),
   };
 };
+
+/** What a system requires, as the compiler reads it. */
+type Requires<S> =
+  S extends System.System<infer _E, infer R, infer _N, infer _S> ? R : never;
 
 describe("arcadekit's Transform3d, as Three.js reads it", () => {
   it("axisAngle gives the quaternion Three.js gives for the same turn", () => {
@@ -4471,4 +4483,656 @@ describe("the geometries and materials a system draws with", () => {
         expect(seen.toSorted((a, b) => a - b)).toEqual([0, 1, 2]);
       })
   );
+});
+
+describe("Three.batch", () => {
+  /** Where every rock of these tests faces. */
+  const hero = new Vector3(2, 0, -3);
+  const up = new Vector3(0, 1, 0);
+  const at = new Vector3();
+  const sized = new Vector3();
+  const matrix = new Matrix4();
+  /** The rocks of a game's own system, in a batch with room for two, so that it doubles. */
+  const Faced = Three.batch("th/Faced", { geometry, material, capacity: 2 });
+  const Facing = Query.all(Position, Query.maybe(Size)).pipe(Query.with(Rock));
+  /**
+   * Each rock faces the hero, its z axis toward it, and is as large as its
+   * `Size` says, or 1 without one.
+   */
+  const Face = System.frame("th/Face", function* () {
+    const out = yield* Faced;
+    (yield* Query.View(Facing)).eachChunk((start, end, position, size) => {
+      const offset = out.add(start, end);
+      for (let i = start; i < end; i++) {
+        at.set(position.x[i]!, position.y[i]!, position.z[i]!);
+        const by = size === undefined ? 1 : size.by[i]!;
+        matrix.lookAt(hero, at, up);
+        matrix.scale(sized.setScalar(by)).setPosition(at);
+        matrix.toArray(out.matrices, (offset + i) * 16);
+      }
+    });
+  });
+
+  /**
+   * Checks that a mesh draws exactly these rocks as `Face` places them: each
+   * where it is, its z axis toward the hero as long as its size, and its
+   * other two axes as long. Found by where each is drawn.
+   */
+  const expectFaced = (
+    mesh: InstancedMesh,
+    world: ReadingWorld,
+    rocks: readonly Entity[]
+  ): void => {
+    expect(mesh.count).toBe(rocks.length);
+    const rows = rowsOf(mesh);
+    for (const rock of rocks) {
+      const { x, y, z } = world.get(rock, Position)!;
+      const by = world.get(rock, Size)?.by ?? 1;
+      const row = rows.find(
+        (one) =>
+          Math.abs(one[12]! - x) < 1e-5 &&
+          Math.abs(one[13]! - y) < 1e-5 &&
+          Math.abs(one[14]! - z) < 1e-5
+      );
+      expect(row, `the rock at ${x}, ${y}, ${z}`).toBeDefined();
+      const toward = hero
+        .clone()
+        .sub(new Vector3(x, y, z))
+        .normalize();
+      expect(row!.slice(8, 11)).toEqual(
+        [toward.x * by, toward.y * by, toward.z * by].map((one) =>
+          expect.closeTo(one, 5)
+        )
+      );
+      expect(new Vector3().fromArray(row!, 0).length()).toBeCloseTo(by, 5);
+      expect(new Vector3().fromArray(row!, 4).length()).toBeCloseTo(by, 5);
+      expect([row![3], row![7], row![11], row![15]]).toEqual([0, 0, 0, 1]);
+    }
+  };
+
+  it.effect(
+    "draws each instance as the game's system placed it, from components of the game's own, across tables and as its room doubles, until its entity is despawned",
+    () =>
+      Effect.gen(function* () {
+        const renderer = makeRenderer();
+        const { app, hand, world } = yield* start(
+          App.make(
+            App.define({ plugins: [Three.plugin, Hand], systems: [Face] })
+          ),
+          renderer
+        );
+        const rocks = [
+          yield* hand.spawn(Rock, Position.of({ x: 2, y: 0, z: 0 })),
+          yield* hand.spawn(
+            Rock,
+            Position.of({ x: -4, y: 1, z: 5 }),
+            Size.of({ by: 3 })
+          ),
+          yield* hand.spawn(
+            Rock,
+            Position.of({ x: 7, y: -2, z: 1 }),
+            Size.of({ by: 0.5 }),
+            Heavy
+          ),
+          // Its turn is the game's to read, and the game's system reads none.
+          yield* hand.spawn(
+            Rock,
+            Position.of({ x: 0, y: 6, z: 0 }),
+            Rotation.of(Transform3d.axisAngle(1, 0, 0, 2)),
+            Scale.of({ x: 9, y: 9, z: 9 })
+          ),
+        ];
+        // Not rocks.
+        yield* hand.spawn(Ship, Position.of({ x: 5, y: 5, z: 5 }), Size);
+        yield* app.frame();
+        const mesh = meshOf(renderer.scene, "th/Faced");
+        expectFaced(mesh, world, rocks);
+        // Room for two was asked for, and four were drawn.
+        expect(mesh.instanceMatrix.array.length).toBe(4 * 16);
+        expect(mesh.geometry).toBe(geometry);
+        // One by hand: the rock straight in front of the hero faces it along
+        // -z, at the size of 1 it has without a Size.
+        expect(rowsOf(mesh)).toContainEqual([
+          -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 2, 0, 0, 1,
+        ]);
+
+        yield* hand.despawn(rocks[1]!);
+        yield* app.frame();
+        expectFaced(mesh, world, [rocks[0]!, rocks[2]!, rocks[3]!]);
+
+        // A Size given later is read on the next frame.
+        yield* hand.add(rocks[0]!, Size.of({ by: 2 }));
+        yield* app.frame();
+        expectFaced(mesh, world, [rocks[0]!, rocks[2]!, rocks[3]!]);
+      })
+  );
+
+  it.effect(
+    "gives each instance the colour the game's system gives it, in the renderer's numbers, and reads no Color.Rgb of its own",
+    () =>
+      Effect.gen(function* () {
+        const red = new ThreeColor(1, 0, 0);
+        const white = new ThreeColor(1, 1, 1);
+        const Flashing = Three.batch("th/Flashing", {
+          geometry,
+          material,
+          color: true,
+        });
+        // White while Heavy, as if just struck, and red otherwise.
+        const Flash = System.frame("th/Flash", function* () {
+          const out = yield* Flashing;
+          (yield* Query.View(
+            Query.all(Position, Query.maybe(Heavy)).pipe(Query.with(Rock))
+          )).eachChunk((start, end, position, struck) => {
+            const offset = out.add(start, end);
+            for (let i = start; i < end; i++) {
+              matrix
+                .makeTranslation(position.x[i]!, position.y[i]!, position.z[i]!)
+                .toArray(out.matrices, (offset + i) * 16);
+              (struck === undefined ? red : white).toArray(
+                out.colors,
+                (offset + i) * 3
+              );
+            }
+          });
+        });
+        const renderer = makeRenderer();
+        const { app, hand } = yield* start(
+          App.make(
+            App.define({ plugins: [Three.plugin, Hand], systems: [Flash] })
+          ),
+          renderer
+        );
+        yield* hand.spawn(Rock, Position.of({ x: 1, y: 0, z: 0 }));
+        yield* hand.spawn(Rock, Position.of({ x: 2, y: 0, z: 0 }), Heavy);
+        yield* hand.spawn(
+          Rock,
+          Position.of({ x: 3, y: 0, z: 0 }),
+          Color.Rgb.of({ r: 0, g: 0, b: 1, space: Color.Linear })
+        );
+        yield* app.frame();
+        const drawn = meshOf(renderer.scene, "th/Flashing");
+        expect(drawn.count).toBe(3);
+        const colorOf = (x: number): number[] => {
+          const instance = rowsOf(drawn).findIndex((row) => row[12] === x);
+          return Array.from(
+            drawn.instanceColor!.array.subarray(instance * 3, instance * 3 + 3)
+          );
+        };
+        expect(colorOf(1)).toEqual([1, 0, 0]);
+        expect(colorOf(2)).toEqual([1, 1, 1]);
+        expect(colorOf(3)).toEqual([1, 0, 0]);
+        expect(drawn.instanceColor!.updateRanges).toEqual([
+          { start: 0, count: 9 },
+        ]);
+      })
+  );
+
+  it.effect(
+    "draws in a frame what every system added to it in that frame, in one mesh, and nothing when none added",
+    () =>
+      Effect.gen(function* () {
+        const Both = Three.batch("th/Both", { geometry, material });
+        const on = { rocks: true, ships: true };
+        const filling = (name: string, of: ComponentDef) =>
+          System.frame(name, function* () {
+            const out = yield* Both;
+            (yield* Query.View(
+              Query.all(Position).pipe(Query.with(of))
+            )).eachChunk((start, end, position) => {
+              const offset = out.add(start, end);
+              for (let i = start; i < end; i++) {
+                matrix
+                  .makeTranslation(position.x[i]!, 0, 0)
+                  .toArray(out.matrices, (offset + i) * 16);
+              }
+            });
+          });
+        const renderer = makeRenderer();
+        const { app, hand } = yield* start(
+          App.make(
+            App.define({
+              plugins: [Three.plugin, Hand],
+              systems: [
+                filling("th/FillRocks", Rock).pipe(
+                  System.runIf(Effect.sync(() => on.rocks))
+                ),
+                filling("th/FillShips", Ship).pipe(
+                  System.runIf(Effect.sync(() => on.ships))
+                ),
+              ],
+            })
+          ),
+          renderer
+        );
+        for (const x of [1, 2]) {
+          yield* hand.spawn(Rock, Position.of({ x, y: 0, z: 0 }));
+        }
+        yield* hand.spawn(Ship, Position.of({ x: 3, y: 0, z: 0 }));
+        const xsOf = (mesh: InstancedMesh) =>
+          rowsOf(mesh)
+            .map((row) => row[12]!)
+            .toSorted((a, b) => a - b);
+        yield* app.frame();
+        const mesh = meshOf(renderer.scene, "th/Both");
+        expect(xsOf(mesh)).toEqual([1, 2, 3]);
+        expect(renderer.counts).toEqual([3]);
+        on.rocks = false;
+        yield* app.frame();
+        expect(xsOf(mesh)).toEqual([3]);
+        on.ships = false;
+        yield* app.frame();
+        // Still in the scene, drawing nothing.
+        expect(renderer.counts).toEqual([0]);
+        on.rocks = true;
+        yield* app.frame();
+        expect(xsOf(mesh)).toEqual([1, 2]);
+      })
+  );
+
+  it.effect(
+    "draws what is no entity, with attributes of each instance's own on a geometry of its own that holds the look's, and lets go of only its own",
+    () =>
+      Effect.gen(function* () {
+        const look = new BoxGeometry(1, 1, 1);
+        const Sparks = Three.batch("th/Sparks", {
+          geometry: look,
+          material,
+          capacity: 2,
+          attributes: { fade: 1, tint: 3 },
+        });
+        // The sparks in flight are the test's, and no entity.
+        let flying = 3;
+        const DrawSparks = System.frame("th/DrawSparks", function* () {
+          const out = yield* Sparks;
+          expectTypeOf(out.attributes.fade).toEqualTypeOf<Float32Array>();
+          const offset = out.add(0, flying);
+          for (let k = 0; k < flying; k++) {
+            matrix
+              .makeTranslation(k, 0, 0)
+              .toArray(out.matrices, (offset + k) * 16);
+            out.attributes.fade[offset + k] = (k + 1) / 10;
+            out.attributes.tint.set([k, k, k], (offset + k) * 3);
+          }
+        });
+        const renderer = makeRenderer();
+        const { app, close } = yield* start(
+          App.make(
+            App.define({ plugins: [Three.plugin], systems: [DrawSparks] })
+          ),
+          renderer
+        );
+        /** What each geometry disposed of still held then: the buffers the renderer deletes. */
+        const deleted: string[][] = [];
+        const watch = (one: BufferGeometry) =>
+          one.addEventListener("dispose", () => {
+            deleted.push([
+              ...(one.index === null ? [] : ["index"]),
+              ...Object.keys(one.attributes),
+            ]);
+          });
+        yield* app.frame();
+        const mesh = meshOf(renderer.scene, "th/Sparks");
+        const own = mesh.geometry;
+        watch(own);
+        watch(look);
+        expect(own).not.toBe(look);
+        // The look's parts, the very objects, so the GPU holds them once.
+        expect(own.index).toBe(look.index);
+        for (const part of Object.keys(look.attributes)) {
+          expect(own.getAttribute(part)).toBe(look.getAttribute(part));
+        }
+        expect(Object.keys(look.attributes)).not.toContain("fade");
+        const fade = own.getAttribute("fade") as InstancedBufferAttribute;
+        expect(fade).toBeInstanceOf(InstancedBufferAttribute);
+        expect(fade.itemSize).toBe(1);
+        expect(Array.from(fade.array.subarray(0, 3))).toEqual(
+          [0.1, 0.2, 0.3].map((one) => expect.closeTo(one, 6))
+        );
+        expect(
+          Array.from(own.getAttribute("tint").array.subarray(0, 9))
+        ).toEqual([0, 0, 0, 1, 1, 1, 2, 2, 2]);
+        expect(fade.updateRanges).toEqual([{ start: 0, count: 3 }]);
+        // The room doubled once, to four, on the first frame, before the
+        // test watched: a fifth doubles it again, to eight, onto a new
+        // geometry of its own, and the old one goes with its own buffers only.
+        flying = 5;
+        yield* app.frame();
+        expect(mesh.geometry).not.toBe(own);
+        expect(deleted).toEqual([["fade", "tint"]]);
+        expect(mesh.geometry.getAttribute("fade").array.length).toBe(8);
+        expect(mesh.geometry.getAttribute("position")).toBe(
+          look.getAttribute("position")
+        );
+        expect(mesh.count).toBe(5);
+        watch(mesh.geometry);
+        deleted.length = 0;
+        yield* close;
+        // Its own geometry with its own buffers, then the look, which only
+        // it drew with.
+        expect(deleted).toEqual([
+          ["fade", "tint"],
+          ["index", ...Object.keys(look.attributes)],
+        ]);
+      })
+  );
+
+  it.effect(
+    "refuses an attribute of each instance's own that is named as one of its geometry's",
+    () =>
+      Effect.gen(function* () {
+        const Shadowed = Three.batch("th/Shadowed", {
+          geometry,
+          material,
+          attributes: { normal: 3 },
+        });
+        const Use = System.frame("th/Use", function* () {
+          yield* Shadowed;
+        });
+        const { app } = yield* start(
+          App.make(App.define({ plugins: [Three.plugin], systems: [Use] })),
+          makeRenderer()
+        );
+        const exit = yield* Effect.exit(app.frame());
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(
+          Cause.pretty((exit as Exit.Failure<unknown, unknown>).cause)
+        ).toMatch(/The batch "th\/Shadowed" has an attribute "normal"/u);
+      })
+  );
+
+  it.effect("is each app's own: two apps of one game fill two meshes", () =>
+    Effect.gen(function* () {
+      const game = App.define({
+        plugins: [Three.plugin, Hand],
+        systems: [Face],
+      });
+      const first = makeRenderer();
+      const second = makeRenderer();
+      const one = yield* start(App.make(game), first);
+      const two = yield* start(App.make(game), second);
+      yield* one.hand.spawn(Rock, Position.of({ x: 1, y: 0, z: 0 }));
+      for (const x of [1, 2, 3]) {
+        yield* two.hand.spawn(Rock, Position.of({ x, y: 0, z: 0 }));
+      }
+      yield* one.app.frame();
+      yield* two.app.frame();
+      const ones = meshOf(first.scene, "th/Faced");
+      const twos = meshOf(second.scene, "th/Faced");
+      expect(ones).not.toBe(twos);
+      expect([ones.count, twos.count]).toEqual([1, 3]);
+    })
+  );
+
+  it("is yielded as the batch this frame sees, with an array of each attribute it names, by a system that requires the scene", () => {
+    const kinds = (): void => {
+      const Typed = Three.batch("th/Typed", {
+        geometry,
+        material,
+        attributes: { fade: 1, tint: 3 },
+      });
+      const Use = System.frame("th/Use", function* () {
+        const out = yield* Typed;
+        expectTypeOf(out).toEqualTypeOf<
+          Three.BatchFrame<{ readonly fade: 1; readonly tint: 3 }>
+        >();
+        expectTypeOf(out.attributes.tint).toEqualTypeOf<Float32Array>();
+        // @ts-expect-error it has no attribute of that name
+        void out.attributes.flash;
+        expectTypeOf(out.add(0, 1)).toBeNumber();
+      });
+      expectTypeOf<Requires<typeof Use>>().toEqualTypeOf<Three.Scene>();
+      expectTypeOf(
+        Three.batch("th/Plain", { geometry, material })
+      ).toEqualTypeOf<Three.Batch<{}>>();
+    };
+    void kinds;
+  });
+});
+
+describe("Three.pool", () => {
+  /** Leans every ship a quarter further each tick, and slides it ten along x. */
+  const Tilt = System.tick("th/Tilt", function* () {
+    (yield* Query.View(Query.all(Lean).pipe(Query.writes(Lean)))).each(
+      (lean) => {
+        lean.angle += 0.25;
+      }
+    );
+    (yield* Query.View(
+      Query.all(Position).pipe(Query.with(Ship), Query.writes(Position))
+    )).each((position) => {
+      position.x += 10;
+    });
+  });
+  /** A pool of ships, and what it was asked to make and to free. */
+  const ships = () => {
+    const objects = new Map<Entity, Object3D>();
+    const freed: Entity[] = [];
+    const Ships = Three.pool("th/Ships", {
+      make: (entity) => {
+        const object = new Group();
+        objects.set(entity, object);
+        return object;
+      },
+      free: (_object, entity) => {
+        freed.push(entity);
+      },
+    });
+    return { objects, freed, Ships };
+  };
+  const Drawn = Query.all(Position, Query.maybe(Lean)).pipe(
+    Query.with(Ship),
+    Query.without(Hidden)
+  );
+
+  it.effect(
+    "keeps an object per entity that a system of the game's own claims and sets from the entity's components each frame, and lets it go when no system claims it",
+    () =>
+      Effect.gen(function* () {
+        const { freed, objects, Ships } = ships();
+        /** Each call of the game's code that leans a ship: whose object, and where it was. */
+        const leaned: { readonly entity: Entity; readonly x: number }[] = [];
+        const LeanShips = System.frame("th/LeanShips", function* () {
+          const pool = yield* Ships;
+          (yield* Query.View(Drawn)).eachChunk(
+            (start, end, position, lean, entities) => {
+              const claimed = pool.claim(start, end, entities);
+              for (let i = start; i < end; i++) {
+                claimed[i]!.position.set(
+                  position.x[i]!,
+                  position.y[i]!,
+                  position.z[i]!
+                );
+                if (lean !== undefined) {
+                  claimed[i]!.rotation.z = lean.angle[i]!;
+                  leaned.push({
+                    entity: entities[i]!,
+                    x: claimed[i]!.position.x,
+                  });
+                }
+              }
+            }
+          );
+        });
+        const renderer = makeRenderer();
+        const { app, hand } = yield* start(
+          App.make(
+            App.define({
+              plugins: [Three.plugin, Hand],
+              systems: [Tilt, LeanShips],
+            })
+          ),
+          renderer
+        );
+        const tilted = yield* hand.spawn(
+          Ship,
+          Position.of({ x: 1, y: 0, z: 0 }),
+          Lean.of({ angle: 0.5 })
+        );
+        // Drawn, and not leaning: it has no Lean.
+        const upright = yield* hand.spawn(
+          Ship,
+          Position.of({ x: 2, y: 0, z: 0 })
+        );
+        const hidden = yield* hand.spawn(
+          Ship,
+          Hidden,
+          Position.of({ x: 3, y: 0, z: 0 }),
+          Lean.of({ angle: 1 })
+        );
+        yield* app.frame();
+        expect(leaned).toEqual([{ entity: tilted, x: 1 }]);
+        expect(objects.get(tilted)!.rotation.z).toBe(0.5);
+        expect(objects.get(upright)!.rotation.z).toBe(0);
+        expect(objects.has(hidden)).toBe(false);
+        expect(renderer.scene?.children).toHaveLength(2);
+        // A tick changes the lean, which the next frame shows, where the
+        // object has moved to.
+        leaned.length = 0;
+        yield* app.tick(1 / 60);
+        expect(objects.get(tilted)!.rotation.z).toBe(0.5);
+        yield* app.frame();
+        expect(leaned).toEqual([{ entity: tilted, x: 11 }]);
+        expect(objects.get(tilted)!.rotation.z).toBe(0.75);
+        // Despawned, its object is let go: no system claimed it.
+        leaned.length = 0;
+        yield* hand.despawn(tilted);
+        yield* app.frame();
+        expect(leaned).toEqual([]);
+        expect(freed).toEqual([tilted]);
+        expect(renderer.scene?.children).toEqual([objects.get(upright)]);
+      })
+  );
+
+  it.effect(
+    "places an object where its entity is drawn between two ticks, and blends a component of the game's own with Smooth.of",
+    () =>
+      Effect.gen(function* () {
+        const { objects, Ships } = ships();
+        const SmoothLean = Smooth.of(Lean);
+        const LeanShips = System.frame("th/LeanShips", function* () {
+          const pool = yield* Ships;
+          const smooth = yield* Transform3d.smooth;
+          const leaning = yield* SmoothLean;
+          (yield* Query.View(
+            Query.all(Position, Lean).pipe(Query.with(Ship))
+          )).eachChunk((start, end, position, lean, entities) => {
+            const claimed = pool.claim(start, end, entities);
+            const { x, y, z } = smooth.positions(
+              start,
+              end,
+              position,
+              entities
+            );
+            const { angle } = leaning.values(start, end, lean, entities);
+            for (let i = start; i < end; i++) {
+              claimed[i]!.position.set(x[i]!, y[i]!, z[i]!);
+              claimed[i]!.rotation.z = angle[i]!;
+            }
+          });
+        });
+        const { app, hand } = yield* start(
+          App.make(
+            App.define({
+              plugins: [Three.plugin, Hand],
+              systems: [Tilt, LeanShips],
+            })
+          ),
+          makeRenderer()
+        );
+        const ship = yield* hand.spawn(
+          Ship,
+          Position.of({ x: 0, y: 0, z: 0 }),
+          Lean.of({ angle: 0 })
+        );
+        yield* app.frame();
+        yield* app.tick(1);
+        yield* app.frame(0.5);
+        // Halfway along, and leaning halfway.
+        expect(objects.get(ship)!.position.x).toBe(5);
+        expect(objects.get(ship)!.rotation.z).toBe(0.125);
+      })
+  );
+
+  it.effect(
+    "finds an entity's object with of, for a system listed after the one that claims, and gives an entity in a reused slot an object of its own",
+    () =>
+      Effect.gen(function* () {
+        const { freed, objects, Ships } = ships();
+        const Place = System.frame("th/Place", function* () {
+          const pool = yield* Ships;
+          (yield* Query.View(Drawn)).eachChunk(
+            (start, end, position, _lean, entities) => {
+              const claimed = pool.claim(start, end, entities);
+              for (let i = start; i < end; i++) {
+                claimed[i]!.position.x = position.x[i]!;
+              }
+            }
+          );
+        });
+        const found: (Object3D | undefined)[] = [];
+        const Heavies = Query.all().pipe(Query.with(Ship, Heavy));
+        const Sink = System.frame("th/Sink", function* () {
+          const pool = yield* Ships;
+          (yield* Query.View(Heavies)).each((entity) => {
+            const object = pool.of(entity);
+            found.push(object);
+            if (object !== undefined) {
+              object.position.y = -1;
+            }
+          });
+        });
+        const { app, hand } = yield* start(
+          App.make(
+            App.define({
+              plugins: [Three.plugin, Hand],
+              systems: [Place, Sink],
+            })
+          ),
+          makeRenderer()
+        );
+        const first = yield* hand.spawn(
+          Ship,
+          Heavy,
+          Position.of({ x: 1, y: 0, z: 0 })
+        );
+        yield* app.frame();
+        expect(found).toEqual([objects.get(first)]);
+        expect(objects.get(first)!.position.toArray()).toEqual([1, -1, 0]);
+        // A hidden ship is claimed by no system, so its object goes, and of
+        // finds none.
+        yield* hand.add(first, Hidden);
+        yield* app.frame();
+        yield* app.frame();
+        expect(freed).toEqual([first]);
+        expect(found.at(-1)).toBeUndefined();
+        yield* hand.despawn(first);
+        const second = yield* hand.spawn(
+          Ship,
+          Position.of({ x: 2, y: 0, z: 0 })
+        );
+        expect(entityIndex(second)).toBe(entityIndex(first));
+        yield* app.frame();
+        expect(objects.get(second)).not.toBe(objects.get(first));
+        expect(objects.get(second)!.position.x).toBe(2);
+      })
+  );
+
+  it("is yielded as the pool this frame sees, by a system that requires the scene", () => {
+    const kinds = (): void => {
+      const Typed = Three.pool("th/Typed", { make: () => new Group() });
+      const Use = System.frame("th/Use", function* () {
+        const pool = yield* Typed;
+        expectTypeOf(pool).toEqualTypeOf<Three.PoolFrame<Group>>();
+        expectTypeOf<ReturnType<typeof pool.claim>>().toEqualTypeOf<
+          ReadonlyArray<Group>
+        >();
+        expectTypeOf<ReturnType<typeof pool.of>>().toEqualTypeOf<
+          Group | undefined
+        >();
+      });
+      expectTypeOf<Requires<typeof Use>>().toEqualTypeOf<Three.Scene>();
+    };
+    void kinds;
+  });
 });
