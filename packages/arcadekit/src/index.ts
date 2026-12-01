@@ -18,8 +18,10 @@ export * as Color from "./Color.ts";
 export * as Component from "./Component.ts";
 export * as Driver from "./Driver.ts";
 export type {
+  ArrayFieldDef,
   Entity,
   FieldDef,
+  NumberColumn,
   OnTargetDespawn,
   RefCodec,
   RequiredOf,

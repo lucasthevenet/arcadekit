@@ -28,6 +28,7 @@ export {
 } from "./component.ts";
 export type { PatchOf, RelationDef, TargetField } from "./relation.ts";
 export type {
+  ArrayFieldDef,
   ComponentDef,
   ComponentInput,
   ComponentValue,
@@ -35,7 +36,9 @@ export type {
   FieldDef,
   FieldKind,
   InputOf,
+  NumberColumn,
   OnTargetDespawn,
+  ReadOnlyValue,
   ReadonlyColumn,
   WritableColumn,
   RefCodec,

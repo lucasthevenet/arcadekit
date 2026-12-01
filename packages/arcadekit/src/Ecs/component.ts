@@ -3,6 +3,7 @@
  *
  * No Effect dependency.
  */
+import { makeColumn } from "./Column.ts";
 import type { Column } from "./Column.ts";
 import type { Frozen, JsonValue } from "./Frozen.ts";
 import type { RelationSchema, RowOf, TargetField } from "./relation.ts";
@@ -199,11 +200,49 @@ export interface FieldDef<T, C> {
    * any other number, and written as 0 or 1. Undefined on any other.
    */
   readonly bool?: true;
+  /**
+   * How many numbers each value of a `Field.array` holds. Undefined on any
+   * other field, which holds one value.
+   */
+  readonly length?: number;
   /** Holds no value. It carries `C` in the type. */
   readonly [ColumnType]?: C;
 }
 
+/**
+ * The typed arrays a number field is kept in, which `Field.array` takes.
+ *
+ * @category Models
+ */
+export type NumberColumn =
+  | Float32Array
+  | Float64Array
+  | Int32Array
+  | Uint32Array
+  | Uint16Array
+  | Uint8Array;
+
+/**
+ * A field that `Field.array` makes: a fixed number of numbers per value,
+ * kept in a typed array of type `C`.
+ *
+ * @category Models
+ */
+export interface ArrayFieldDef<C extends NumberColumn> extends FieldDef<C, C> {
+  readonly length: number;
+}
+
 const field = <T, C>(kind: FieldKind): FieldDef<T, C> => ({ kind });
+
+/** @internal The kinds of the number fields, which `Field.array` takes. */
+export const NUMBER_KINDS: readonly (FieldKind | undefined)[] = [
+  "f32",
+  "f64",
+  "i32",
+  "u32",
+  "u16",
+  "u8",
+];
 
 const bool: FieldDef<boolean, Uint8Array> = { kind: "u8", bool: true };
 
@@ -235,6 +274,26 @@ export const Field = {
   u16: field<number, Uint16Array>("u16"),
   /** An unsigned 8-bit integer, in a `Uint8Array`. */
   u8: field<number, Uint8Array>("u8"),
+  /**
+   * A fixed number of numbers of one of the six number field types, such as
+   * `Field.array(Field.f64, 101 * 101)`. `Field.array` of `arcadekit` says how.
+   */
+  array: <C extends NumberColumn>(
+    of: FieldDef<number, C>,
+    length: number
+  ): ArrayFieldDef<C> => {
+    if (!NUMBER_KINDS.includes(of.kind) || of.bool === true) {
+      throw new Error(
+        `Field.array takes one of the number field types, Field.f32, f64, i32, u32, u16 or u8, and was given a field of kind "${of.bool === true ? "bool" : of.kind}".`
+      );
+    }
+    if (!Number.isSafeInteger(length) || length < 1) {
+      throw new Error(
+        `Field.array takes how many numbers each value holds, a whole number of at least 1, and was given ${length}.`
+      );
+    }
+    return { kind: of.kind, length };
+  },
   /**
    * `true` or `false`, as 1 or 0 in a `Uint8Array`. It is a `u8` field to a
    * snapshot and the hash, and reads as a boolean everywhere else.
@@ -324,13 +383,36 @@ export type ColumnsOf<S extends Schema> = {
 
 /**
  * The columns of a component a query only reads: indexable, but not
- * assignable. A `Field.bool` is its numbers, 0 and 1.
+ * assignable. A `Field.bool` is its numbers, 0 and 1, and a `Field.array`
+ * its numbers, row after row.
  */
 export type ReadonlyColumnsOf<S extends Schema> = {
-  readonly [K in keyof S]: S[K] extends FieldDef<infer T, unknown>
-    ? ReadonlyColumn<[T] extends [boolean] ? number : T>
-    : never;
+  readonly [K in keyof S]: S[K] extends ArrayFieldDef<NumberColumn>
+    ? ReadonlyColumn<number>
+    : S[K] extends FieldDef<infer T, unknown>
+      ? ReadonlyColumn<[T] extends [boolean] ? number : T>
+      : never;
 };
+
+/** The names of a component's `Field.array` fields. */
+type ArrayFields<S extends Schema> = {
+  [K in keyof S]: S[K] extends ArrayFieldDef<NumberColumn> ? K : never;
+}[keyof S];
+
+/**
+ * A value of a component as a read hands it out: read-only, with the numbers
+ * of each `Field.array` read-only too. A component with no array field reads
+ * as `Readonly<V>`.
+ *
+ * @category Type-level
+ */
+export type ReadOnlyValue<V, S extends Schema> = [ArrayFields<S>] extends [
+  never,
+]
+  ? Readonly<V>
+  : {
+      readonly [K in keyof V]: K extends ArrayFields<S> ? Readonly<V[K]> : V[K];
+    };
 
 declare const ReadBrand: unique symbol;
 declare const MaybeBrand: unique symbol;
@@ -360,7 +442,8 @@ export type Absent<T> = T extends MaybeTerm ? undefined : never;
 /** What `each` hands out for each term: read-only for a term the query only reads, and a relation's `target` in any. */
 export type AccessorsOf<D extends readonly ComponentDef[]> = {
   [K in keyof D]: D[K] extends ComponentDef<infer S extends Schema, Storage>
-    ? (D[K] extends ReadOnlyTerm ? Readonly<RowOf<S>> : RowOf<S>) | Absent<D[K]>
+    ? | (D[K] extends ReadOnlyTerm ? ReadOnlyValue<RowOf<S>, S> : RowOf<S>)
+      | Absent<D[K]>
     : never;
 };
 
@@ -521,6 +604,11 @@ export interface ComponentDef<
   readonly fields: readonly string[];
   /** How each field is stored, in the order of `fields`. */
   readonly kinds: readonly FieldKind[];
+  /**
+   * For each field, the length of a `Field.array`, the numbers each value
+   * holds, or undefined for any other, which holds one value.
+   */
+  readonly lengths: readonly (number | undefined)[];
   /** For each field, the codec of a `ref` field, or undefined for any other. */
   readonly codecs: readonly (RefCodec<unknown> | undefined)[];
   /**
@@ -999,6 +1087,68 @@ const defineBool: DefineField = (target, name, row, noting, refusal) => {
   };
 };
 
+/**
+ * Defines a `Field.array` of `length` numbers a row, named `path` in what it
+ * throws: a read hands out a view of the row's numbers, which writes them in
+ * place, and an assignment copies an array of as many numbers in. Where the
+ * accessor notes its writes, a read notes the row too, since what is written
+ * through the view is not seen.
+ */
+const defineArray =
+  (length: number, path: string): DefineField =>
+  (target, name, row, noting, refusal) => {
+    let column = undefined as unknown as NumberColumn;
+    const note =
+      noting === undefined
+        ? undefined
+        : () => {
+            const index = noting.entities[row.i]! & INDEX_MASK;
+            if (noting.log.noted[index] !== 1) {
+              noting.log.note(index);
+            }
+          };
+    Object.defineProperty(target, name, {
+      get: () => {
+        note?.();
+        const at = row.i * length;
+        return column.subarray(at, at + length);
+      },
+      set:
+        refusal !== undefined
+          ? refuse(refusal)
+          : (value: ArrayLike<number>) => {
+              writeNumbers(column, row.i, length, value, path);
+              note?.();
+            },
+    });
+    return (to) => {
+      column = to as NumberColumn;
+    };
+  };
+
+/**
+ * Copies an array of `length` numbers into row `row` of a `Field.array`'s
+ * column, or throws, naming the field, when it is given another number of
+ * them.
+ *
+ * @internal
+ */
+export const writeNumbers = (
+  column: NumberColumn,
+  row: number,
+  length: number,
+  value: ArrayLike<number>,
+  field: string
+): void => {
+  const given = (value as ArrayLike<number> | undefined)?.length;
+  if (given !== length) {
+    throw new Error(
+      `"${field}" is a Field.array of ${length} numbers, and was given ${given === undefined ? "no array of numbers" : `${given} of them`}.`
+    );
+  }
+  column.set(value, row * length);
+};
+
 const DEFINE_FIELD: Readonly<Record<FieldKind, DefineField>> = {
   f32: defineF32,
   f64: defineF64,
@@ -1023,7 +1173,7 @@ export const makeAccessor = (
   mode: AccessorMode,
   row: Row
 ): Accessor => {
-  const { bools, fields, kinds, name } = def;
+  const { bools, fields, kinds, lengths, name } = def;
   const noting: Noting | undefined =
     mode === "notes"
       ? {
@@ -1033,7 +1183,11 @@ export const makeAccessor = (
       : undefined;
   const target = {};
   const binders = fields.map((field, f) =>
-    (bools.includes(field) ? defineBool : DEFINE_FIELD[kinds[f]!])(
+    (bools.includes(field)
+      ? defineBool
+      : lengths[f] !== undefined
+        ? defineArray(lengths[f], `${name}.${field}`)
+        : DEFINE_FIELD[kinds[f]!])(
       target,
       field,
       row,
@@ -1086,7 +1240,9 @@ const bareOf = <S extends Schema>(schema: S): ValueOf<S> | undefined => {
         ? false
         : fieldDef.kind === "entity"
           ? entityOf(NO_ENTITY)
-          : 0;
+          : fieldDef.length !== undefined
+            ? makeColumn(fieldDef.kind, fieldDef.length)
+            : 0;
   }
   return value as ValueOf<S>;
 };
@@ -1113,6 +1269,7 @@ const define = <
     schema,
     fields,
     kinds: Object.values(schema).map((fieldDef) => fieldDef.kind),
+    lengths: Object.values(schema).map((fieldDef) => fieldDef.length),
     codecs: Object.values(schema).map((fieldDef) => fieldDef.codec),
     bools: fields.filter((field) => schema[field]!.bool === true),
     storage: (options?.storage ?? "table") as St,
