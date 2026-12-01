@@ -10,11 +10,16 @@ import {
   readSnapshot,
   writeSnapshot,
 } from "../src/Ecs/index.ts";
-import type { ComponentDef, ReadonlyColumn } from "../src/Ecs/index.ts";
+import type {
+  ComponentDef,
+  ComponentInput,
+  ReadonlyColumn,
+} from "../src/Ecs/index.ts";
 import {
   App,
   Commands,
   Component,
+  Entity,
   Field,
   Migrate,
   Plugin,
@@ -25,7 +30,7 @@ import {
   Timeline,
   World,
 } from "../src/index.ts";
-import type { Entity, JsonValue, RefCodec } from "../src/index.ts";
+import type { JsonValue, RefCodec } from "../src/index.ts";
 
 const dates: RefCodec<Date> = {
   encode: (value) => {
@@ -874,6 +879,29 @@ describe("an entity field", () => {
       bare.map((entity) => live(world, entity)),
       "restored"
     ).toStrictEqual(none);
+  });
+
+  it("takes Entity.none in a value, the id a bare component holds", () => {
+    const Aiming = Singleton.define(
+      "fld/Aiming",
+      { target: Field.entity },
+      { target: Entity.none }
+    );
+    const make = (...aim: ComponentInput[]): EcsWorld => {
+      const world = new EcsWorld();
+      world.spawn(Mark);
+      world.spawn(...aim);
+      return world;
+    };
+    const named = make(Aim.of({ target: Entity.none, n: 0 }));
+    const bare = make(Aim);
+    const aimer = named.view(Query.all(Aim)).entities()[0]!;
+
+    expect(named.live(named.get(aimer, Aim)!.target)).toBeUndefined();
+    expect(named.isAlive(Entity.none)).toBe(false);
+    expect(named.live(named.singleton(Aiming).target)).toBeUndefined();
+    expect(named.get(aimer, Aim)).toStrictEqual(bare.get(aimer, Aim));
+    expect(named.hash()).toBe(bare.hash());
   });
 });
 
