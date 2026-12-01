@@ -64,7 +64,7 @@ describe("a game under test", () => {
       Effect.gen(function* () {
         const game = yield* Test.make(Game, { seed: 7 });
         const seen: { readonly points: number }[] = [];
-        game.ui.subscribe(Hud, (hud) => seen.push(hud));
+        View.listen(game.ui, Hud, (hud) => seen.push(hud));
         game.input.press("KeyW");
         yield* game.step();
         expect((yield* game.app.read(Singleton.Read(Score))).points).toBe(1);

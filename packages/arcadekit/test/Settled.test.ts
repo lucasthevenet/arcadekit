@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Effect, Exit, Layer, Scheduler, Schema } from "effect";
+import { Effect, Exit, Scheduler, Schema } from "effect";
 
 import {
   Action,
@@ -301,23 +301,12 @@ describe("a game that ticks when its player moves", () => {
   const Played = App.define({ plugins: [Game] });
   const play = Effect.fnUntraced(function* () {
     frames = 0;
-    const handed: View.Bridge<typeof Begin | typeof Move>[] = [];
-    const source = Input.makeManualSource();
-    const app = yield* App.make(Played, {
-      hashEvery: 1,
-      seed: 5,
-    }).pipe(
-      Effect.provide(
-        Layer.merge(
-          View.mount(Played, (ui) => {
-            handed.push(ui);
-            ui.subscribe(Shown, () => {});
-          }),
-          Input.layer(source)
-        )
-      )
-    );
-    const ui = handed[0]!;
+    const {
+      app,
+      input: source,
+      ui,
+    } = yield* Test.make(Played, { hashEvery: 1, seed: 5 });
+    View.listen(ui, Shown, () => {});
     const advance = Driver.fixedStep(app, { hz: 60, ticks: "whenNeeded" });
     /** Frames at the screen's rate, sixty a second. */
     const frame = Effect.fnUntraced(function* (count = 1) {

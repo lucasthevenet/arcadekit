@@ -725,12 +725,8 @@ export interface Player<A extends App.Any, E>
  * to any tick. It checks the recording against its log as it plays, as
  * `Replay.verify` does, and ends on the recording's hash.
  *
- *   Browser.runMain(
- *     Driver.run(Replay.play(recording, Duel), {
- *       ready: (player) => Effect.sync(() => { ... })   // buttons: pause, play, seek
- *     }),
- *     { target: canvas }
- *   )
+ *   const run = yield* Driver.start(Replay.play(recording, Duel))
+ *   yield* run.app.play(2)   // and pause, seek
  *
  * **When to use**
  *

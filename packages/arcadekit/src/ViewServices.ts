@@ -28,7 +28,7 @@ export class Outlet extends Context.Service<
 /** @internal What the UI of an app is handed its bridge by, if it has a UI. */
 export type Mount = (ui: Bridge<Action.Any>) => void | (() => void);
 
-/** @internal The UI an app hands its bridge to: `View.mount` and `Test.make` provide it. */
+/** @internal The UI an app hands its bridge to: `Driver.start` and `Test.make` provide it. */
 export const Ui = Context.Reference<Mount | undefined>("arcadekit/View.Ui", {
   defaultValue: () => undefined,
 });

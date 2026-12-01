@@ -21,7 +21,16 @@ import {
   View,
   World,
 } from "../src/index.ts";
+import type { Mount } from "../src/ViewServices.ts";
+import { Ui } from "../src/ViewServices.ts";
 import { thrown } from "./checks.ts";
+
+/**
+ * Hands each app made under it a UI, as `Driver.start` and `Test.make` do:
+ * `mount` is called with its bridge when it is made, and what it returns when
+ * it is closed.
+ */
+const withUi = (mount: Mount) => Layer.succeed(Ui, mount);
 
 // --- a game with a heads-up display and a menu -------------------------------------
 const Coin = Component.define("vw/Coin", { value: Field.i32 });
@@ -135,7 +144,7 @@ const play = Effect.fnUntraced(function* (
   const made = App.make(game, { seed, hashEvery: 1 });
   return yield* mount === undefined
     ? made
-    : made.pipe(Effect.provide(View.mount(game, mount)));
+    : made.pipe(Effect.provide(withUi(mount)));
 });
 
 /** Plays the game above with a UI, and returns the app and the bridge it handed the UI. */
@@ -169,7 +178,7 @@ const hashOf = Effect.fnUntraced(function* (app: App.Any) {
  */
 const listen = <A>(ui: View.Bridge, view: View.View<A>) => {
   const heard: A[] = [];
-  const stop = ui.subscribe(view, (value) => {
+  const stop = View.listen(ui, view, (value) => {
     heard.push(value);
   });
   const now = heard.splice(0);
@@ -272,7 +281,7 @@ describe("a view", () => {
         const Boards = App.define({ plugins: [View.plugin], systems: [Show] });
         const kept = keeper();
         const app = yield* App.make(Boards).pipe(
-          Effect.provide(View.mount(Boards, kept.mount))
+          Effect.provide(withUi(kept.mount))
         );
         const ui = kept.ui();
         const { heard } = listen(ui, Board);
@@ -310,7 +319,7 @@ describe("a view", () => {
         const Lucky = App.define({ plugins: [Game, Chance] });
         const kept = keeper();
         const app = yield* App.make(Lucky).pipe(
-          Effect.provide(View.mount(Lucky, kept.mount))
+          Effect.provide(withUi(kept.mount))
         );
         const ui = kept.ui();
         const a = listen(ui, Hud);
@@ -334,14 +343,14 @@ describe("a view", () => {
         // Each is handed the value at once, and acts only on what is published.
         let published = false;
         let stopLater = (): void => {};
-        const stopOnce = ui.subscribe(Hud, () => {
+        const stopOnce = View.listen(ui, Hud, () => {
           if (published) {
             order.push("once");
             stopOnce();
             stopLater();
           }
         });
-        stopLater = ui.subscribe(Hud, () => {
+        stopLater = View.listen(ui, Hud, () => {
           if (published) {
             order.push("later");
           }
@@ -375,20 +384,20 @@ describe("a view", () => {
         const { app, ui } = yield* playWithUi({ coins: [1] });
         // One that throws at once throws to the UI, and isn't subscribed.
         expect(() =>
-          ui.subscribe(Hud, () => {
+          View.listen(ui, Hud, () => {
             throw new Error("no label yet");
           })
         ).toThrow("no label yet");
         // These throw on the value the frame publishes, and not on the one
         // they are handed at once.
-        ui.subscribe(Hud, ({ coins }) => {
+        View.listen(ui, Hud, ({ coins }) => {
           if (coins > 0) {
             throw new Error("the label is gone");
           }
         });
         const after = listen(ui, Hud);
         // A second one that throws: it is the first that the frame fails with.
-        ui.subscribe(Hud, ({ coins }) => {
+        View.listen(ui, Hud, ({ coins }) => {
           if (coins > 0) {
             throw new Error("and so is the button");
           }
@@ -487,7 +496,7 @@ describe("a view", () => {
         const Gated = App.define({ plugins: [Rules] });
         const kept = keeper<typeof Start | typeof Quit>();
         const app = yield* App.make(Gated).pipe(
-          Effect.provide(View.mount(Gated, kept.mount))
+          Effect.provide(withUi(kept.mount))
         );
         const { heard } = listen(kept.ui(), Menu);
         for (let i = 0; i < 5; i++) {
@@ -731,7 +740,7 @@ describe("a view", () => {
         const Reset = App.define({ plugins: [Rules, begun({ gold: 9 })] });
         const kept = keeper<typeof Start | typeof Quit>();
         const app = yield* App.make(Reset).pipe(
-          Effect.provide(View.mount(Reset, kept.mount))
+          Effect.provide(withUi(kept.mount))
         );
         const { heard } = listen(kept.ui(), Hud);
         for (const action of [Start, Quit, Start]) {
@@ -763,7 +772,7 @@ describe("a view", () => {
         const Gated = App.define({ plugins: [Rules, begun({ gold: 9 })] });
         const kept = keeper();
         const app = yield* App.make(Gated).pipe(
-          Effect.provide(View.mount(Gated, kept.mount))
+          Effect.provide(withUi(kept.mount))
         );
         const { heard } = listen(kept.ui(), Hud);
         const ui = kept.ui();
@@ -806,9 +815,7 @@ describe("a view", () => {
         const Reset = App.define({ plugins: [Rules, begun({ gold: 9 })] });
         const kept = keeper();
         const made = App.make(Reset);
-        const app = yield* made.pipe(
-          Effect.provide(View.mount(Reset, kept.mount))
-        );
+        const app = yield* made.pipe(Effect.provide(withUi(kept.mount)));
         const ui = kept.ui();
         const { heard } = listen(ui, Hud);
         const step = Effect.fnUntraced(function* (
@@ -862,7 +869,7 @@ describe("a view", () => {
         const Owned = App.define({ plugins: [View.plugin], systems: [Own] });
         const kept = keeper();
         const app = yield* App.make(Owned).pipe(
-          Effect.provide(View.mount(Owned, kept.mount))
+          Effect.provide(withUi(kept.mount))
         );
         const { heard } = listen(kept.ui(), Hud);
         yield* app.frame();
@@ -893,7 +900,7 @@ describe("a view", () => {
         expect(() => ui.get(twin)).toThrow(
           'Two different views are both named "vw/Hud"'
         );
-        expect(() => ui.subscribe(twin, () => {})).toThrow("vw/Hud");
+        expect(() => View.listen(ui, twin, () => {})).toThrow("vw/Hud");
         // On another bridge it is the first of its name.
         expect((yield* playWithUi()).ui.get(twin)).toBe(twin.initial);
       })
@@ -951,7 +958,7 @@ describe("what the UI sends", () => {
         const app = yield* App.make(Funded, {
           seed: 1,
           hashEvery: 1,
-        }).pipe(Effect.provide(View.mount(Funded, kept.mount)));
+        }).pipe(Effect.provide(withUi(kept.mount)));
         const ui = kept.ui();
         yield* ui.send(Buy, { price: 3 });
         yield* ui.send(Start, {});
@@ -970,9 +977,9 @@ describe("what the UI sends", () => {
         ).toEqual(["vw/Buy", "vw/Start"]);
         // A replay with a UI of its own that is sending things is told what
         // the log says and nothing else.
-        // oxlint-disable-next-line arcadekit/no-run-in-tests -- View.mount hands the UI its bridge outside any Effect.
+        // oxlint-disable-next-line arcadekit/no-run-in-tests -- An app hands the UI its bridge outside any Effect.
         const runSync = Effect.runSyncWith(yield* Effect.context());
-        const sending = View.mount(Funded, (other) => {
+        const sending = withUi((other) => {
           runSync(other.send(Buy, { price: 1 }));
           runSync(other.send(Buy, { price: 1 }));
         });
@@ -1080,7 +1087,7 @@ describe("what the UI sends", () => {
     "can be sent as the UI is mounted, and is heard before the first tick",
     () =>
       Effect.gen(function* () {
-        // oxlint-disable-next-line arcadekit/no-run-in-tests -- View.mount hands the UI its bridge outside any Effect.
+        // oxlint-disable-next-line arcadekit/no-run-in-tests -- An app hands the UI its bridge outside any Effect.
         const runSync = Effect.runSyncWith(yield* Effect.context());
         const app = yield* play((ui) => {
           runSync(ui.send(Start, {}));
@@ -1120,7 +1127,7 @@ describe("what the UI sends", () => {
         const start = { seed: 11, hashEvery: 1 } as const;
         const kept = keeper<Sends>();
         const app = yield* App.make(Kept, start).pipe(
-          Effect.provide(View.mount(Kept, kept.mount))
+          Effect.provide(withUi(kept.mount))
         );
         const ui = kept.ui();
         const hashes: number[] = [];
@@ -1179,37 +1186,13 @@ describe("what the UI sends", () => {
           plugins: [View.plugin],
           handlers: [Action.handler(Buy, function* () {})],
         });
-        View.mount(Shop, (shop) => {
-          void shop.send(
-            // @ts-expect-error the game has no handler for vw/Ping
-            Ping
-          );
-        });
-        // @ts-expect-error a bridge is handed out by the app of a game
-        View.mount(Game, () => {});
-      })
-  );
-
-  it.effect(
-    "from a bridge made for another game, is refused in the input stage of a game with no handler for it",
-    () =>
-      Effect.gen(function* () {
-        const Larger = App.define({
-          plugins: [Game],
-          handlers: [Action.handler(Unknown, function* () {})],
-        });
-        // oxlint-disable-next-line arcadekit/no-run-in-tests -- View.mount hands the UI its bridge outside any Effect.
-        const runSync = Effect.runSyncWith(yield* Effect.context());
-        const app = yield* App.make(Played).pipe(
-          Effect.provide(
-            View.mount(Larger, (ui) => {
-              runSync(ui.send(Unknown));
-            })
-          )
-        );
-        expect(yield* thrown(app.input())).toThrow(
-          'No handler for action "vw/Unknown"'
-        );
+        const shop = {} as View.BridgeOf<
+          typeof Shop.handlers,
+          typeof Shop.plugins
+        >;
+        expectTypeOf(shop.send).toBeCallableWith(Buy, { price: 1 });
+        // @ts-expect-error the game has no handler for vw/Ping
+        expectTypeOf(shop.send).toBeCallableWith(Ping);
       })
   );
 
@@ -1270,7 +1253,7 @@ const Granting = App.define({
 const granting = Effect.fnUntraced(function* () {
   const kept = keeper<typeof Grant>();
   const app = yield* App.make(Granting).pipe(
-    Effect.provide(View.mount(Granting, kept.mount))
+    Effect.provide(withUi(kept.mount))
   );
   return { app, ui: kept.ui() };
 });
@@ -1429,7 +1412,7 @@ describe("an event the UI hears", () => {
       });
       const kept = keeper<typeof Grant>();
       const app = yield* App.make(Shown).pipe(
-        Effect.provide(View.mount(Shown, kept.mount))
+        Effect.provide(withUi(kept.mount))
       );
       const ui = kept.ui();
       // What the clock showed when each relic was handed.
@@ -1476,7 +1459,7 @@ describe("the bridge", () => {
           seed: 4,
           hashEvery: 1,
           verifyFrames: true,
-        }).pipe(Effect.provide(View.mount(Watched, kept.mount)));
+        }).pipe(Effect.provide(withUi(kept.mount)));
         const watched = yield* seen;
         const ui = kept.ui();
         listen(ui, Hud);
@@ -1507,7 +1490,7 @@ describe("the bridge", () => {
     () =>
       Effect.gen(function* () {
         // The UI names what it sends; the game may handle more.
-        // oxlint-disable-next-line arcadekit/no-run-in-tests -- View.mount hands the UI its bridge outside any Effect.
+        // oxlint-disable-next-line arcadekit/no-run-in-tests -- An app hands the UI its bridge outside any Effect.
         const runSync = Effect.runSyncWith(yield* Effect.context());
         const mountMenu = (
           menu: View.Bridge<typeof Start | typeof Ping>
@@ -1516,16 +1499,18 @@ describe("the bridge", () => {
         };
         pings = 0;
         const app = yield* App.make(Played).pipe(
-          Effect.provide(View.mount(Played, mountMenu))
+          Effect.provide(withUi(mountMenu))
         );
         yield* app.input();
         yield* app.tick(1);
         expect(pings).toBe(1);
-        const mountShop = (shop: View.Bridge<typeof Buy | typeof Unknown>) => {
-          shop.get(Menu);
-        };
+        const played = {} as View.BridgeOf<
+          typeof Played.handlers,
+          typeof Played.plugins
+        >;
         // @ts-expect-error the game has no handler for vw/Unknown
-        View.mount(Played, mountShop);
+        const shop: View.Bridge<typeof Buy | typeof Unknown> = played;
+        void shop;
         // A bridge with no actions reads the views, and sends nothing.
         const reads: View.Bridge = (yield* playWithUi()).ui;
         expect(reads.get(Menu)).toEqual({ phase: "title" });
@@ -1541,7 +1526,7 @@ describe("the bridge", () => {
         const said: string[] = [];
         const made = App.make(Played).pipe(
           Effect.provide(
-            View.mount(Played, (ui) => {
+            withUi((ui) => {
               said.push(`mounted at ${JSON.stringify(ui.get(Menu))}`);
               return () => {
                 said.push("unmounted");
@@ -1565,14 +1550,17 @@ describe("the bridge", () => {
       })
   );
 
-  it("is handed out only by a game with View.plugin: a game without it does not compile", () => {
+  it("is handed out only by a game with View.plugin: a game without it has none, which its type says", () => {
     const Alone = App.define({
       handlers: [Action.handler(Start, function* () {})],
     });
-    // @ts-expect-error View.plugin is not among the game's plugins
-    View.mount(Alone, () => {});
+    expectTypeOf<
+      View.BridgeOf<typeof Alone.handlers, typeof Alone.plugins>
+    >().toEqualTypeOf<undefined>();
     // Listed through one of the game's plugins, as Played lists it.
-    expectTypeOf(View.mount(Played, () => {})).toExtend<Layer.Layer<never>>();
+    expectTypeOf<
+      View.BridgeOf<typeof Played.handlers, typeof Played.plugins>
+    >().not.toEqualTypeOf<undefined>();
   });
 
   it("is what a plugin's systems need: a game that publishes and leaves out View.plugin does not compile", () => {
