@@ -164,6 +164,6 @@ export const KeepApart = System.tick("game/KeepApart", function* () {
 - The index is a cache of the world. Rebuild it in each tick before the tick asks it, and keep it in a `Field.transient` field of a singleton. No save holds it and the hash leaves it out. After a load the field is `undefined`, and `??=` makes the index again.
 - The rows come in an order that depends only on where the entities are and on their ids, so every peer and every replay finds them in the same order. The order goes cell by cell, and is not nearest first. An entity finds itself.
 - Give `Spatial.within` the same array each time, and a query allocates nothing.
-- A row of the index is not a row of a table. To write what a query found, such as the health of each enemy a shot reaches, find each entity's row in the view's [rows](queries.md#reach-a-few-entities-by-their-ids) with `rowOf`.
+- The index hands out ids. To write what it found, such as the health of each enemy a shot reaches, ask a view for each id with [`at`](queries.md#reach-a-few-entities-by-their-ids).
 - Make a cell as wide as the circle most queries ask about, twice its radius. Such a circle covers four cells at most. A query looks in every cell of the square around its circle, so a far wider circle looks in many more.
 - Among 2,000 entities on 100 by 100, in cells of 4, a rebuild takes about 130 µs, and 2,000 queries of a radius of 2 take about 340 µs. Testing every entity for each query takes 5.3 ms.

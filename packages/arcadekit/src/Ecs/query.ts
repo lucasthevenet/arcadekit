@@ -9,7 +9,6 @@ import type { ChangeCursor, ChangeKind, SavedChanges } from "./changes.ts";
 import type { Column } from "./Column.ts";
 import {
   INDEX_MASK,
-  entitiesOf,
   entityIndex,
   entityOf,
   idOf,
@@ -31,8 +30,7 @@ import type {
   Schema,
 } from "./component.ts";
 import type { RelationDef } from "./relation.ts";
-import { SparseSet, Table, makeColumns } from "./Table.ts";
-import type { Columns } from "./Table.ts";
+import { SparseSet, Table } from "./Table.ts";
 import type { World } from "./World.ts";
 
 /**
@@ -239,6 +237,15 @@ export interface Loop {
   handedOut: boolean;
 }
 
+/** What `at` hands out: accessors of its own, and the tuple it returns. */
+interface Pointed<D extends Terms> {
+  readonly loop: Loop;
+  /** What `at` returns, once it has filled in the blanks. */
+  readonly args: [...AccessorsOf<D>, entity: Entity];
+  /** The same array, to fill in: a tuple's types are what it ends as. */
+  readonly blanks: unknown[];
+}
+
 /**
  * Retracts a loop's accessors, and has its next visit bind them again.
  * @internal
@@ -278,8 +285,8 @@ type OnRun = (table: Table, start: number, end: number) => void;
 /**
  * A query resolved against one world, as `World.view` returns it and a system
  * gets it from `yield* Query.View(SomeQuery)`. `each` and `eachChunk` visit the entities
- * that match, `single` hands out the one it matches, and `count` and
- * `entities` read them.
+ * that match, `single` hands out the one it matches, `at` the one of an id,
+ * and `count` and `entities` read them.
  *
  * Every visit goes in the same order: tables in the order they were created,
  * and the rows of each table in order.
@@ -350,8 +357,12 @@ export class QueryView<D extends Terms = Terms> {
   private readonly watching: boolean;
   /** Scratch space for `count`, which peeks without visiting. */
   private peek: Frame | undefined;
-  /** What `rows` hands out, made the first time. */
-  private handedRows: ViewRows<D> | undefined;
+  /** What `at` hands out, made the first time it is called. */
+  private pointed: Pointed<D> | undefined;
+  /** The same for a frozen world, whose accessors only read. */
+  private frozenPointed: Pointed<D> | undefined;
+  /** The version `at` last noted its writes at, for the table it is pointed at. */
+  private notedAt = -1;
 
   /** For each term, the log its writes are recorded in, when some query watches it. */
   private termLog: (ChangeLog | undefined)[] = [];
@@ -507,10 +518,23 @@ export class QueryView<D extends Terms = Terms> {
    */
   private enter(): Frame {
     this.refresh();
+    this.syncNotes();
+    const { world } = this;
+    world._iterating++;
+    const depth = this.depth++;
+    return world._frozen
+      ? (this.frozenFrames[depth] ??= this.makeFrame(true))
+      : (this.frames[depth] ??= this.makeFrame(false));
+  }
+
+  /**
+   * Points each written term at the log that watches it, when a component of
+   * this query has come to be watched, or this is the first hand-out. The
+   * accessors made for the modes of then are made again.
+   */
+  private syncNotes(): void {
     const { world } = this;
     if (this.notesAt !== world._watched && this.depth === 0) {
-      // A component of this query has come to be watched, or this is the
-      // first iteration: its terms get accessors that note their writes.
       this.notesAt = world._watched;
       // A term the query only reads is not written, so nothing is noted.
       this.termLog = this.spec.terms.map((def, k) =>
@@ -518,12 +542,9 @@ export class QueryView<D extends Terms = Terms> {
       );
       this.notes = this.termLog.some((log) => log !== undefined);
       this.frames.length = 0;
+      this.pointed = undefined;
+      this.frozenPointed = undefined;
     }
-    world._iterating++;
-    const depth = this.depth++;
-    return world._frozen
-      ? (this.frozenFrames[depth] ??= this.makeFrame(true))
-      : (this.frames[depth] ??= this.makeFrame(false));
   }
 
   private makeFrame(frozen: boolean): Frame {
@@ -1420,81 +1441,146 @@ export class QueryView<D extends Terms = Terms> {
   }
 
   /**
-   * Returns the view's entities by row, for a system that reaches a few of
-   * them by id, such as the enemies a shot hits:
+   * Returns the view's entity of an id, as `each` hands one out: an accessor
+   * for each term, then its id. Use it for the few entities of many that a
+   * system reaches by id, such as the enemies a shot hits:
    *
-   *   const horde = (yield* Query.View(Enemies)).rows()
-   *   const row = horde.rowOf(enemy) // -1 when it isn't one of them
-   *   if (row !== -1) horde.columns(Health).hp[row]! -= 3
+   *   const Enemies = Query.all(Health).pipe(Query.writes(Health))
+   *   const hit = (yield* Query.View(Enemies)).at(enemy)
+   *   if (hit !== undefined) {
+   *     const [health] = hit
+   *     health.hp -= 3
+   *   }
    *
-   * The rows are those of the one table that holds the view's entities, and
-   * a lookup and a write make no object. `rows` hands out what the query
-   * writes as `eachChunk` does: every row counts as written for a change
-   * query that watches a term the query writes, and in an action's handler
+   * It returns `undefined` for an entity the view doesn't match: one that is
+   * despawned, or that lacks a component the query asks for. It finds the
+   * entity whatever table holds it, and makes no object. A term of
+   * `maybeDefs` is `undefined` for an entity whose table doesn't have it, as
+   * in `each`. A change query has no entity to point at, and throws.
+   *
+   * A write through an accessor is that entity's: a change query that
+   * watches the term visits the entities written and no others, where
+   * `eachChunk` hands out rows it can't tell apart. In an action's handler
    * the columns are saved, so that a refusal puts them back.
    *
    * **Gotchas**
    *
-   * The rows are the view's own, and hold until the world's entities change,
-   * when the system's commands are applied. After that, reading them throws.
-   * Ask again, as a system does every tick. A column kept past the change
-   * reads what the table held then, with no error.
+   * The accessors are the view's own, as in `each`: the next `at` points the
+   * same ones at another entity, so read and write what one call hands out
+   * before asking for another. They are not the accessors of `each`, so `at`
+   * inside a loop of the same view leaves the loop where it was.
    *
-   * It throws when the entities are in more than one table, as when some of
-   * them have a component the others don't: a row is a row of one table. A
-   * table that holds none of them doesn't count. It throws for a change
-   * query, and for a query that names a sparse component, whose matches are
-   * only some of a table's rows.
+   * They read and write the entity until the world's entities change, when
+   * the system's commands are applied. After that, reading or writing one
+   * throws. Ask again then, as a system does every tick.
    */
-  rows(): ViewRows<D> {
+  at(entity: Entity.Ref): [...AccessorsOf<D>, entity: Entity] | undefined {
     this.refresh();
     if (this.watching) {
       throw new Error(
-        `rows() was called on a change query, ${shown(this.spec)}, which visits only what changed since its last visit. Ask for the rows of a query without Query.changed or Query.added.`
+        `at() was called on a change query, ${shown(this.spec)}, which visits only what changed since its last visit. Reach an entity by id through a query without Query.changed or Query.added.`
       );
-    }
-    if (this.filtered) {
-      throw new Error(
-        `rows() was called on ${shown(this.spec)}, which names a sparse component, so its matches are only some of a table's rows. Store the component in tables, or visit the matches with each or eachChunk.`
-      );
-    }
-    let table: Table | undefined;
-    for (const each of this.tables) {
-      if (each.count === 0) {
-        continue;
-      }
-      if (table !== undefined) {
-        const filled = this.tables.filter((one) => one.count > 0);
-        throw new Error(
-          `rows() found the entities of ${shown(this.spec)} in ${filled.length} tables, and a row is a row of one. Their components: ${filled
-            .map((one) => one.defsByName.map((def) => def.name).join(", "))
-            .join(
-              "; "
-            )}. Give them the same components, narrow the query with Query.without, or visit them with each or eachChunk.`
-        );
-      }
-      table = each;
     }
     const { world } = this;
-    const rows = (this.handedRows ??= new ViewRows(world, this.spec));
-    rows._handOut(table);
-    if (table !== undefined) {
-      if (world._recording) {
-        this.saveTableTerms(table);
-      }
-      if (!world._frozen) {
-        this.wroteTableTerms(table, world._now);
-        // Raw columns cannot say which rows were written, so every row
-        // counts as written, as in `eachChunk`.
-        for (let k = 0; k < this.n; k++) {
-          const id = this.termTableId[k]!;
-          if (!this.termRead[k] && table.columns[id] !== undefined) {
-            world._changed[id]?.noteRows(table.entities, 0, table.count);
+    const id = idOf(entity);
+    const index = id & INDEX_MASK;
+    // A despawned entity is in no table, which the records say with a
+    // negative, and an id of no slot at all is beyond them, which reads as
+    // undefined: neither is at or above zero.
+    const held = world._recTable[index]!;
+    if (!(held >= 0)) {
+      return undefined;
+    }
+    // -1 for a table the query doesn't match, and undefined for none.
+    const slot = this.slotOf[held]!;
+    if (!(slot >= 0)) {
+      return undefined;
+    }
+    const table = this.tables[slot]!;
+    const row = world._recRow[index]!;
+    // Another generation of the slot is another entity.
+    if (table.entities[row] !== id) {
+      return undefined;
+    }
+    // What the tables can't tell: a sparse component the query requires or
+    // excludes.
+    if (this.filtered && !this.pass(id)) {
+      return undefined;
+    }
+    this.syncNotes();
+    const hand = world._frozen
+      ? (this.frozenPointed ??= this.makePointed(true))
+      : (this.pointed ??= this.makePointed(false));
+    const { blanks, loop } = hand;
+    if (!loop.handedOut) {
+      world._handOut(loop);
+    }
+    // Unless they are pointed at this table already, from the last time.
+    if (loop.table !== table.entities) {
+      const { accessors } = loop;
+      const { termLog } = this;
+      for (let k = 0; k < this.n; k++) {
+        const tableId = this.termTableId[k]!;
+        if (tableId !== -1) {
+          const columns = table.columns[tableId];
+          if (columns === undefined) {
+            blanks[k] = undefined;
+          } else {
+            accessors[k]!.bind(columns, table.entities, termLog[k]);
+            blanks[k] = accessors[k]!.fields;
           }
         }
       }
+      loop.table = table.entities;
+      this.notedAt = -1;
     }
-    return rows;
+    loop.row.i = row;
+    if (this.hasSparseTerms) {
+      const { accessors } = loop;
+      const { termLog } = this;
+      for (let s = 0; s < this.sparseTerms.length; s++) {
+        const k = this.sparseTerms[s]!;
+        const set = this.termSet[k]!;
+        // Sparse columns are replaced when a set grows, and its members'
+        // array with them: an accessor is pointed at them again only then.
+        if (loop.sets[k] !== set.dense) {
+          accessors[k]!.bind(set.columns, set.dense, termLog[k]);
+          blanks[k] = accessors[k]!.fields;
+          loop.sets[k] = set.dense;
+        }
+        loop.rows[k]!.i = set.sparse[index]!;
+      }
+    }
+    if (world._recording) {
+      this.saveTableTerms(table);
+      this.saveSparseTerms();
+    }
+    if (!world._frozen) {
+      // Once per table and version, as `each` notes it once per table.
+      const now = world._now;
+      if (this.notedAt !== now) {
+        this.notedAt = now;
+        this.wroteTableTerms(table, now);
+        this.wroteSparseTerms(now);
+      }
+    }
+    // The id as a column holds it, which the check above found there.
+    blanks[this.n] = id;
+    return hand.args;
+  }
+
+  /** The accessors `at` points at one entity, and the tuple it hands out. */
+  private makePointed(frozen: boolean): Pointed<D> {
+    const loop = this.makeLoop(frozen);
+    // A rest parameter is the tuple `each` hands its callback, which is what
+    // `at` returns. It is filled in before it is handed out.
+    const hand = (...args: [...AccessorsOf<D>, entity: Entity]): Pointed<D> => {
+      const blanks: unknown[] = args;
+      return { args, blanks, loop };
+    };
+    return hand(
+      ...(Array.from({ length: this.n + 1 }) as Parameters<typeof hand>)
+    );
   }
 
   /**
@@ -1611,155 +1697,5 @@ export class PointingView<D extends Terms = Terms> {
     ) => void
   ): void {
     this.view._eachChunk(fn, this);
-  }
-}
-
-/** The names of a query's terms. */
-type TermNamesOf<D extends Terms> = D[number]["name"];
-
-/** A table term's columns, as `eachChunk` hands them out. */
-type TermColumnsOf<T, S extends Schema> =
-  | (T extends ReadOnlyTerm ? ReadonlyColumnsOf<S> : ColumnsOf<S>)
-  | Absent<T>;
-
-/**
- * The columns `ViewRows.columns` returns for the term named `N`. `D` is only
- * ever the type checked, so that a view of more terms is a view of fewer.
- */
-type RowColumnsOf<D extends Terms, N extends string> = {
-  [K in keyof D]: D[K] extends ComponentDef<infer S extends Schema> & {
-    readonly name: N;
-  }
-    ? TermColumnsOf<D[K], S>
-    : never;
-}[number];
-
-/** The ids of no rows. */
-const noEntities = entitiesOf(new Float64Array(0));
-
-/**
- * The entities of a view by row, as `QueryView.rows` returns them: the rows
- * of the one table that holds them. `count` is how many there are,
- * `entities[row]` is a row's id, `rowOf(entity)` is an entity's row, and
- * `columns(component)` is a term's columns, indexed by row.
- *
- *   const horde = (yield* Query.View(Enemies)).rows()
- *   const hp = horde.columns(Health).hp
- *   for (let i = 0; i < hits; i++) {
- *     const row = horde.rowOf(near.entities[found[i]!]!)
- *     if (row !== -1) hp[row]! -= dealt
- *   }
- *
- * **Gotchas**
- *
- * They hold until the world's entities change: a spawn, a despawn, an add or
- * a remove, which commands make when they are applied, and a restore or a
- * rewind. After that, reading them throws, since a row may be another
- * entity's. Ask for them again with `rows()`.
- *
- * @category Models
- */
-export class ViewRows<D extends Terms = Terms> {
-  /** The table that holds the view's entities, if any does. */
-  private table: Table | undefined = undefined;
-  /**
-   * What the world retracts at its next change of entities, as it does the
-   * loops of `each`: a loop with no accessors. Its `handedOut` says whether
-   * the rows hold.
-   */
-  private readonly loop: Loop = {
-    accessors: [],
-    fields: [],
-    row: { i: 0 },
-    rows: [],
-    table: undefined,
-    sets: [],
-    handedOut: false,
-  };
-  /** By component id: true for each of the query's terms. */
-  private readonly terms: (true | undefined)[] = [];
-  /** By component id: columns of no rows, for a view whose entities are in no table. */
-  private readonly none: (Columns | undefined)[] = [];
-
-  /** @internal */
-  constructor(
-    private readonly world: World,
-    spec: QuerySpec<D>
-  ) {
-    for (const def of spec.terms) {
-      this.terms[def.id] = true;
-    }
-  }
-
-  /** @internal Hands out the rows of `table`, until the world's entities change. */
-  _handOut(table: Table | undefined): void {
-    this.table = table;
-    if (!this.loop.handedOut) {
-      this.world._handOut(this.loop);
-    }
-  }
-
-  /** The table, once it is known that the rows still hold. */
-  private held(): Table | undefined {
-    if (!this.loop.handedOut) {
-      throw new Error(
-        "A view's rows were read after the world's entities changed: a spawn, a despawn, an add or a remove, which commands make when they are applied, or a restore or a rewind. A row may be another entity's now. Ask for them again with rows(), as a system does every tick."
-      );
-    }
-    return this.table;
-  }
-
-  /** How many rows there are. */
-  get count(): number {
-    const table = this.held();
-    return table === undefined ? 0 : table.count;
-  }
-
-  /** The id of the entity in each row. */
-  get entities(): EntityColumn {
-    const table = this.held();
-    return table === undefined ? noEntities : entitiesOf(table.entities);
-  }
-
-  /**
-   * Returns an entity's row, or -1 when it isn't one of these: despawned, or
-   * in another table.
-   */
-  rowOf(entity: Entity.Ref): number {
-    const table = this.held();
-    if (table === undefined) {
-      return -1;
-    }
-    const index = entityIndex(entity);
-    const { world } = this;
-    if (world._recTable[index] !== table.index) {
-      return -1;
-    }
-    const row = world._recRow[index]!;
-    // Another generation of the slot is another entity.
-    return table.entities[row] === idOf(entity) ? row : -1;
-  }
-
-  /**
-   * Returns a term's columns, one per field, indexed by row. Those of a term
-   * the query only reads are read-only, and those of a term an entity may
-   * lack are `undefined` when the table doesn't have it.
-   */
-  columns<C extends ComponentDef>(
-    // The terms' names constrain the parameter and not `C`, so that a view
-    // is still a view of fewer terms, as `Spatial.rebuild` takes it.
-    component: C & { readonly name: TermNamesOf<D> }
-  ): RowColumnsOf<D, C["name"]> {
-    const table = this.held();
-    if (this.terms[component.id] !== true) {
-      throw new Error(
-        `rows().columns() was given "${component.name}", which is not one of the query's terms. Name it in Query.all, and in Query.writes to write it.`
-      );
-    }
-    const columns =
-      table === undefined
-        ? (this.none[component.id] ??= makeColumns(component, 0))
-        : table.columns[component.id];
-    return columns as RowColumnsOf<D, C["name"]>;
   }
 }
