@@ -55,9 +55,7 @@ import { Rock, Rules } from "./rules.ts";
 
 const canvas = document.querySelector("canvas")!;
 
-const Rocks = Three.instances("game/Rocks", {
-  of: Rock,
-  transform: Transform3d,
+const Rocks = Three.batch("game/Rocks", {
   geometry: new IcosahedronGeometry(1),
   material: new MeshStandardMaterial({ color: "#8a8f98" }),
 });
@@ -72,7 +70,7 @@ const Look = Plugin.make("game/Look", {
       camera.lookAt(0, 0, 0);
     })
   ),
-  systems: [Rocks],
+  systems: [Three.instances(Rocks, { of: Rock, transform: Transform3d })],
 });
 
 Browser.runMain(
@@ -83,19 +81,19 @@ Browser.runMain(
 );
 ```
 
-A frame-stage system of one of two types draws each kind of entity:
+A kind of entity is drawn with a handle, which holds what it is drawn with, and a preset, a frame-stage system that fills it:
 
-- `Three.instances` draws every entity of a kind as an instance of one mesh. Use it for crowds.
-- `Three.objects` keeps one `Object3D` per entity, for the few entities that are more than a copy of one mesh.
+- `Three.batch` is one mesh, and `Three.instances` draws every entity of a kind as an instance of it. Use them for crowds.
+- `Three.pool` keeps one `Object3D` per entity, and `Three.objects` places each at its entity's transform, for the few entities that are more than a copy of one mesh.
 
-[Instances and objects](instances-and-objects.md) covers both, and how a frame system of your own draws what they don't, into a `Three.batch` or a `Three.pool`. [Textures and models](textures-and-models.md) covers looks built from a level's files, and [interpolation](between-two-ticks.md) covers smooth motion at any refresh rate.
+[Instances and objects](instances-and-objects.md) covers both, and how a frame system of your own draws what the presets don't, into a batch or a pool. [Textures and models](textures-and-models.md) covers looks built from a level's files, and [interpolation](between-two-ticks.md) covers smooth motion at any refresh rate.
 
 ## Choose an entry point
 
 | Entry | Contents | Imports |
 | --- | --- | --- |
 | `@arcadekit/three` | Both modules below, as `import { Gltf, Three } from "@arcadekit/three"` | `arcadekit`, `effect`, `three` |
-| `@arcadekit/three/Three` | The plugin, the scene, the renderer, `instances` and `objects`, `instancesFrom` and `objectsFrom` for a look built from a bundle, `batch` and `pool` for what a frame system of the game's own draws, `texture`, `sprite`, `camera2d`, and `toPlane` | `arcadekit`, `effect`, `three` |
+| `@arcadekit/three/Three` | The plugin, the scene, the renderer, `batch` and `pool`, which hold what a kind is drawn with, `instances` and `objects`, which fill them, `texture`, `sprite`, `camera2d`, and `toPlane` | `arcadekit`, `effect`, `three` |
 | `@arcadekit/three/Gltf` | `model`, the glTF asset, and `mesh` | `arcadekit`, `effect`, `three`, and Three.js's glTF loader from `three/addons` |
 
 Models have their own module because they bring Three.js's glTF loader, which a game without models doesn't need to ship. Nothing in `Three` imports the loader, so a game whose bundles hold textures alone draws them with `Three` and never loads it.
@@ -230,7 +228,7 @@ Frame-stage systems draw a game, in a plugin that only the page installs. A plug
 
 - The services are named `"@arcadekit/three/Scene.Scene"` and `"@arcadekit/three/Renderer.Renderer"`.
 - The plugin is `"arcadekit/three"`, and the system that draws the scene is `"arcadekit/three/Render"`.
-- A system made by `Three.instances` or `Three.objects` has the name you give it, which is also its mesh's name. The name must be unique among the app's systems.
+- A system made by `Three.instances` or `Three.objects` has its handle's name, or the `name` you give it. A batch's mesh has the batch's name. A system's name must be unique among the app's systems.
 
 ## Read more
 

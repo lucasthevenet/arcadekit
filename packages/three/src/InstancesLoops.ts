@@ -3,9 +3,8 @@ import { entityGeneration, entityIndex } from "arcadekit/Ecs";
 import type { Entity, EntityColumn } from "arcadekit/Ecs";
 
 import type { BatchMesh } from "./BatchMesh.ts";
-import type { InstancesShared } from "./Instances.ts";
 import * as matrices from "./InstancesMatrices.ts";
-import type { Kept } from "./SceneHoldings.ts";
+import type { KindOptions } from "./Three.ts";
 import { isFlat } from "./ThreeKind.ts";
 import type { Placing } from "./ThreeKind.ts";
 import { smoothOf } from "./ThreeSmooth.ts";
@@ -40,11 +39,14 @@ const onTable = (step: number): number =>
 
 /**
  * The loops that fill a batch from a kind's columns, one matrix per entity,
- * and its colour for a kind that has one.
+ * and its colour for a kind that has one. Each app has its own, handed the
+ * batch each frame.
  *
  * @internal
  */
-export class Instances implements Kept {
+export class Instances {
+  /** The batch of this frame. */
+  private batch!: BatchMesh;
   /** What interpolates the entities between two ticks, when the system was asked to. */
   private readonly smooth: Smooth | undefined;
   /** Whether the kind has a colour. */
@@ -59,9 +61,10 @@ export class Instances implements Kept {
   private readonly wholeLoop: Columns;
 
   constructor(
-    readonly batch: BatchMesh,
     private readonly name: string,
-    options: InstancesShared & Placing
+    options: KindOptions & {
+      readonly color?: typeof Color.Rgb | undefined;
+    } & Placing
   ) {
     this.smooth = smoothOf(options);
     this.colored = options.color !== undefined;
@@ -192,6 +195,17 @@ export class Instances implements Kept {
     throw new Error(
       `Three.instances("${this.name}") was given the colour (${r}, ${g}, ${b}) by the entity of slot ${entityIndex(entity)}, generation ${entityGeneration(entity)}, which is no colour: ${why}`
     );
+  }
+
+  /** Takes the batch it fills in this frame. */
+  fill(batch: BatchMesh): this {
+    if (this.colored && !batch.colored) {
+      throw new Error(
+        `Three.instances("${this.name}") gives each instance its entity's Color.Rgb, and its batch has no colour of each instance. Make the batch with color: true.`
+      );
+    }
+    this.batch = batch;
+    return this;
   }
 
   /** Starts a frame, with the app's store when the kind is drawn smoothly. */
@@ -351,12 +365,4 @@ export class Instances implements Kept {
       scale
     );
   };
-
-  readonly finish = (): void => {
-    this.batch.finish();
-  };
-
-  dispose(): void {
-    this.batch.dispose();
-  }
 }

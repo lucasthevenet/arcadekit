@@ -9,20 +9,22 @@
  *   })
  *
  *   // One object per entity, made from the model while the bundle is loaded.
- *   const Ships = Three.objectsFrom("game/Ships", {
- *     of: Ship,
- *     transform: Transform3d,
- *     from: Fleet,
- *     make: (entity, { ship }) => ship.scene.clone(),
- *   })
+ *   const Ships = Three.objects(
+ *     Three.pool("game/Ships", {
+ *       from: Fleet,
+ *       make: (entity, { ship }) => ship.scene.clone(),
+ *     }),
+ *     { of: Ship, transform: Transform3d }
+ *   )
  *
  *   // Or a crowd, each entity an instance of one of a model's meshes.
- *   const Rocks = Three.instancesFrom("game/Rocks", {
- *     of: Rock,
- *     transform: Transform3d,
- *     from: Fleet,
- *     look: ({ rock }) => Gltf.mesh(rock, "Boulder"),
- *   })
+ *   const Rocks = Three.instances(
+ *     Three.batch("game/Rocks", {
+ *       from: Fleet,
+ *       look: ({ rock }) => Gltf.mesh(rock, "Boulder"),
+ *     }),
+ *     { of: Rock, transform: Transform3d }
+ *   )
  *
  * A model loads like any asset, with its bundle and through `Assets.Loader`.
  * When the scope it was loaded in closes, its geometries, materials and
@@ -33,7 +35,7 @@
  *
  * It is a separate entry point because it imports Three.js's glTF loader,
  * which a game without models doesn't need to ship. What draws a model is in
- * `Three`, `Three.instancesFrom` and `Three.objectsFrom`, which draw a look
+ * `Three`, `Three.batch` and `Three.pool`, which draw with a look
  * built from any bundle, of textures alone too.
  */
 import * as Assets from "arcadekit/Assets";
@@ -482,7 +484,7 @@ export const model = (
 
 /**
  * Returns a model's mesh by name, or its first mesh when given no name. A mesh
- * has a geometry and a material, so it is a look that `Three.instancesFrom`
+ * has a geometry and a material, so it is a look that `Three.batch`
  * accepts.
  *
  *   look: ({ rock }) => Gltf.mesh(rock, "Boulder")

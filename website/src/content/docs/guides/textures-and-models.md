@@ -3,7 +3,7 @@ title: "Textures and models"
 description: "Build a level's look from its files: Three.texture and Gltf.model are bundle assets, and instances and objects built from them are drawn while the bundle is loaded."
 ---
 
-A level's **textures** and **models** are [assets](assets.md) of its bundle. They load when the game enters the level and are released when it leaves. A kind whose look is built from them is made with `Three.instancesFrom` or `Three.objectsFrom`, and names the bundle it comes `from`. A geometry and a material passed to [`Three.instances`](instances-and-objects.md) directly exist from when the system is made, and need no bundle.
+A level's **textures** and **models** are [assets](assets.md) of its bundle. They load when the game enters the level and are released when it leaves. A [batch or a pool](instances-and-objects.md) whose look is built from them names the bundle it comes `from`. A geometry and a material passed to `Three.batch` directly exist from when it is made, and need no bundle.
 
 ## Build a look from a bundle
 
@@ -26,9 +26,7 @@ const Forest = Assets.bundle("game/Forest", {
   bark: Three.texture("/bark.png"),
 });
 
-const Trees = Three.instancesFrom("game/Trees", {
-  of: Tree,
-  transform: Transform3d,
+const Trees = Three.batch("game/Trees", {
   from: Forest,
   look: ({ bark }) => ({
     geometry: new CylinderGeometry(1, 1, 8),
@@ -40,16 +38,16 @@ const Look = Plugin.make("game/Look", {
   plugins: [Three.plugin, Assets.plugin],
   systems: [
     Assets.during(Forest).pipe(System.runIf(State.is(Level, "forest"))),
-    Trees,
+    Three.instances(Trees, { of: Tree, transform: Transform3d }),
   ],
 });
 ```
 
 - The entities are drawn while the app has the bundle loaded, and at no other time. Before the bundle loads, while it is loading, and after it fails, none of their meshes are in the scene. Another system keeps the bundle loaded, usually `Assets.during`.
-- The system calls `look` once each time the bundle loads, with the bundle's assets under their names and with their types. `look` returns the geometry and the material. Everything else works as for any instances: `color`, `smooth`, `capacity`, and `prepare`, which receives each mesh created.
-- When the bundle is released, the system removes the mesh from the scene and disposes of it. It disposes of the geometry and the material too, once no other system draws with them. Then `free`, if given, receives everything `look` returned, so you can dispose of anything else you created. The bundle releases the assets themselves. The same happens when the app is closed.
-- When the game enters the level again, the bundle loads again and the system rebuilds the look from the new assets. The new mesh starts with the capacity that the previous one had grown to.
-- The system requires `Assets.plugin`, as its type shows. Without the plugin, the app requires the asset store from outside, and a program that doesn't provide one doesn't compile. A kind whose look exists from the start has no such requirement.
+- The batch calls `look` once each time the bundle loads, with the bundle's assets under their names and with their types. `look` returns the geometry and the material. Everything else works as for any batch and any instances: `capacity`, `color`, `prepare`, which receives each mesh created, and the preset's `smooth`.
+- When the bundle is released, the batch removes the mesh from the scene and disposes of it. It disposes of the geometry and the material too, once no other system draws with them. Then `free`, if given, receives everything `look` returned, so you can dispose of anything else you created. The bundle releases the assets themselves. The same happens when the app is closed.
+- When the game enters the level again, the bundle loads again and the batch rebuilds the look from the new assets. The new mesh starts with the capacity that the previous one had grown to.
+- The preset's system, and any system that yields the batch, requires `Assets.plugin`, as its type shows. Without the plugin, the app requires the asset store from outside, and a program that doesn't provide one doesn't compile. A batch whose look exists from the start has no such requirement.
 
 Nothing is ever drawn with released assets. `Assets.during` runs in `"preFrame"`, before the frame's own stage. Instances appear in the frame the bundle loads and disappear in the frame it is released, wherever the two systems are listed. A system of your own may release a bundle later in the frame. For that case, `Three.Render` checks just before drawing that each such kind's assets are still loaded, and removes the kinds whose assets aren't.
 
@@ -101,20 +99,22 @@ const Fleet = Assets.bundle("game/Fleet", {
 });
 
 // One object each: a copy of the model's scene.
-const Ships = Three.objectsFrom("game/Ships", {
-  of: Ship,
-  transform: Transform3d,
-  from: Fleet,
-  make: (entity, { ship }) => ship.scene.clone(),
-});
+const Ships = Three.objects(
+  Three.pool("game/Ships", {
+    from: Fleet,
+    make: (entity, { ship }) => ship.scene.clone(),
+  }),
+  { of: Ship, transform: Transform3d }
+);
 
 // Or a crowd, each an instance of one of its meshes.
-const Rocks = Three.instancesFrom("game/Rocks", {
-  of: Rock,
-  transform: Transform3d,
-  from: Fleet,
-  look: ({ rock }) => Gltf.mesh(rock, "Boulder"),
-});
+const Rocks = Three.instances(
+  Three.batch("game/Rocks", {
+    from: Fleet,
+    look: ({ rock }) => Gltf.mesh(rock, "Boulder"),
+  }),
+  { of: Rock, transform: Transform3d }
+);
 ```
 
 `Gltf.model(url)` is an asset that produces a glTF model, from a `.glb` or `.gltf` file. It goes in a bundle and loads with it. It produces what Three.js's glTF loader returns, with its `scene`, `scenes`, and `animations`.
@@ -123,7 +123,7 @@ const Rocks = Three.instancesFrom("game/Rocks", {
 - When the scope it was loaded in closes, every geometry, material, and texture of the model is disposed of, and its images are closed.
 - A model is shared across the whole bundle. An object made with `scene.clone()` shares the model's geometries and materials. A clone is cheap and leaves nothing to `free`, but changing one copy's material changes them all.
 - `Gltf.mesh(model, name)` returns one of the model's meshes. It finds the mesh by the name of its node, as an editor shows it, or by the mesh's own name when its node has none. Without a name, it returns the first mesh. A mesh with several materials is several meshes under that name, and `Gltf.mesh` returns the first.
-- A mesh has a geometry and a material, which is exactly what `Three.instancesFrom` accepts from `look`. When no mesh has the name, `Gltf.mesh` throws an error that lists the meshes the model has.
+- A mesh has a geometry and a material, which is exactly what `Three.batch` accepts from `look`. When no mesh has the name, `Gltf.mesh` throws an error that lists the meshes the model has.
 - `Gltf.model(url, { files, prepare })` passes the loader to `prepare` before the model is parsed, for what compressed models need: `loader.setDRACOLoader(...)`, `setKTX2Loader`, or `setMeshoptDecoder`. A DRACO or KTX2 loader fetches files of its own, so make it in `prepare` with the manager `prepare` receives, and list its files in `files`. `Assets.Loader` fetches them, and the decoder is disposed of once the model is parsed. A decoder made without that manager fails the bundle, and a file missing from `files` fails it with that file's URL.
 
 - A model's animations are loaded but not played. `scene.clone()` doesn't copy a skinned model correctly, so clone one with Three.js's `SkeletonUtils.clone`.
@@ -146,7 +146,7 @@ export const ship = Gltf.model("/ship.glb", {
 
 ## Build objects from a bundle
 
-`Three.objectsFrom` names the bundle its objects come `from`, as `Three.instancesFrom` does. `make` receives the bundle's assets as well as the entity, as in `Ships` above.
+A `Three.pool` names the bundle its objects come `from`, as a batch does. `make` receives the bundle's assets as well as the entity, as in `Ships` above.
 
 - Objects exist while the app has the bundle loaded. On the frame the bundle loads, every entity of the kind gets an object built from the loaded assets. When the bundle is released, every object is removed from the scene and passed to `free` before the scene is next drawn. When the bundle loads again, each object is rebuilt.
 - Everything else works as for [objects](instances-and-objects.md#keep-one-object-per-entity) and for instances built from assets. The system requires `Assets.plugin`, and nothing is drawn with released assets.

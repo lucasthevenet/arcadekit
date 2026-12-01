@@ -15,6 +15,7 @@ import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import {
   Action,
   App,
+  Assets,
   Color,
   Commands,
   Component,
@@ -263,23 +264,19 @@ const start = Effect.fnUntraced(function* <E, HU, E2>(
 /** Which module places the entities of a kind. */
 type Transform = typeof Transform3d | typeof Transform2d;
 
-const Rocks = Three.instances("th/Rocks", {
+const Rocks = Three.instances(Three.batch("th/Rocks", { geometry, material }), {
   of: Rock,
   transform: Transform3d,
-  geometry,
-  material,
 });
 const Look = Plugin.make("th/Look", {
   plugins: [Three.plugin, Hand],
   systems: [Rocks],
 });
 /** A flat game's rocks, placed as it places them. */
-const FlatRocks = Three.instances("th/FlatRocks", {
-  of: FlatRock,
-  transform: Transform2d,
-  geometry,
-  material,
-});
+const FlatRocks = Three.instances(
+  Three.batch("th/FlatRocks", { geometry, material }),
+  { of: FlatRock, transform: Transform2d }
+);
 const FlatLook = Plugin.make("th/FlatLook", {
   plugins: [Three.plugin, Hand],
   systems: [FlatRocks],
@@ -562,99 +559,88 @@ describe("Three.instances", () => {
     const mixed = { ...Transform2d, Rotation: Transform3d.Rotation };
     const kinds = (): void => {
       // @ts-expect-error which transform is not said
-      Three.instances("th/Unsaid", { of: Rock, geometry, material });
+      Three.instances(Three.batch("th/Unsaid", { geometry, material }), {
+        of: Rock,
+      });
       // @ts-expect-error nor for objects
-      Three.objects("th/UnsaidObjects", { of: Ship, make });
-      Three.instances("th/Mixed", {
+      Three.objects(Three.pool("th/UnsaidObjects", { make }), { of: Ship });
+      Three.instances(Three.batch("th/Mixed", { geometry, material }), {
         of: [Rock, FlatRock],
         // @ts-expect-error a mix of the two is neither
         transform: mixed,
-        geometry,
-        material,
       });
       const transforms: readonly Transform[] = [Transform3d, Transform2d];
       const either = transforms[0]!;
-      Three.instances("th/Either", {
+      Three.instances(Three.batch("th/Either", { geometry, material }), {
         of: Rock,
         // @ts-expect-error a transform that may be either needs both positions
         transform: either,
-        geometry,
-        material,
       });
-      // @ts-expect-error a component of one is not the module
-      Three.objects("th/Part", { of: Ship, transform: Position, make });
-      Three.instances("th/Nowhere", {
+      Three.objects(Three.pool("th/Part", { make }), {
+        of: Ship,
+        // @ts-expect-error a component of one is not the module
+        transform: Position,
+      });
+      Three.instances(Three.batch("th/Nowhere", { geometry, material }), {
         of: Heavy,
         // @ts-expect-error a component that requires no Position
         transform: Transform3d,
-        geometry,
-        material,
       });
-      Three.objects("th/NowhereObjects", {
+      Three.objects(Three.pool("th/NowhereObjects", { make }), {
         of: Heavy,
         // @ts-expect-error nor for objects
         transform: Transform2d,
-        make,
       });
-      Three.instances("th/Lifted", {
+      Three.instances(Three.batch("th/Lifted", { geometry, material }), {
         of: Rock,
         // @ts-expect-error a rock requires the Position of Transform3d
         transform: Transform2d,
-        geometry,
-        material,
       });
-      Three.objects("th/LiftedObjects", {
+      Three.objects(Three.pool("th/LiftedObjects", { make }), {
         of: [Ship, Heavy],
         // @ts-expect-error nor for objects, of several components
         transform: Transform2d,
-        make,
       });
       // A kind of the Position itself, or of a list with it, has that Position.
-      Three.instances("th/Positions", {
+      Three.instances(Three.batch("th/Positions", { geometry, material }), {
         of: Position,
         transform: Transform3d,
-        geometry,
-        material,
       });
-      Three.objects("th/HeavyPositions", {
+      Three.objects(Three.pool("th/HeavyPositions", { make }), {
         of: [Heavy, Transform2d.Position],
         transform: Transform2d,
-        make,
       });
-      Three.instances("th/OtherPosition", {
+      Three.instances(Three.batch("th/OtherPosition", { geometry, material }), {
         of: [Heavy, Transform2d.Position],
         // @ts-expect-error the Position of the other module
         transform: Transform3d,
-        geometry,
-        material,
       });
       const bare: ComponentDef = Heavy;
-      Three.instances("th/Bare", {
+      Three.instances(Three.batch("th/Bare", { geometry, material }), {
         of: bare,
         // @ts-expect-error a component whose names the compiler doesn't read
         transform: Transform3d,
-        geometry,
-        material,
       });
       const bares: readonly ComponentDef[] = [Heavy];
-      Three.objects("th/Bares", {
+      Three.objects(Three.pool("th/Bares", { make }), {
         of: bares,
         // @ts-expect-error nor for objects, of several components
         transform: Transform2d,
-        make,
       });
       const loose = (of: typeof Rock | typeof FlatRock, transform: Transform) =>
-        Three.instances("th/Loose", {
+        Three.instances(Three.batch("th/Loose", { geometry, material }), {
           of,
           // @ts-expect-error a helper that may pair a rock with Transform2d
           transform,
-          geometry,
-          material,
         });
       const tied = <const O extends Three.KindOptions["of"]>(
         of: O,
         transform: Three.TransformOf<O>
-      ) => Three.instances("th/Tied", { of, transform, geometry, material });
+      ) =>
+        Three.instances(Three.batch("th/Tied", { geometry, material }), {
+          of,
+          transform,
+        });
       tied(Rock, Transform3d);
       tied(Transform3d.Position, Transform3d);
       tied([Rock, bare], Transform3d);
@@ -672,13 +658,14 @@ describe("Three.instances", () => {
     void kinds;
     expect(
       [
-        Three.instances("th/Flat", {
+        Three.instances(Three.batch("th/Flat", { geometry, material }), {
           of: FlatRock,
           transform: Transform2d,
-          geometry,
-          material,
         }),
-        Three.objects("th/Solid", { of: Ship, transform: Transform3d, make }),
+        Three.objects(Three.pool("th/Solid", { make }), {
+          of: Ship,
+          transform: Transform3d,
+        }),
       ].map((system) => system.name)
     ).toEqual(["th/Flat", "th/Solid"]);
   });
@@ -713,20 +700,20 @@ const material = new MeshBasicMaterial();
 const make = () => new Object3D();
 const Heavy = Component.tag("game/Heavy");
 
-Three.instances("game/Rocks", { of: Heavy, transform: Transform3d, geometry, material });
-Three.instances("game/Cards", { of: Heavy, transform: Transform2d, geometry, material });
-Three.objects("game/Ships", { of: Heavy, transform: Transform3d, make });
-Three.objects("game/Pieces", { of: Heavy, transform: Transform2d, make });
+Three.instances(Three.batch("game/Rocks", { geometry, material }), { of: Heavy, transform: Transform3d });
+Three.instances(Three.batch("game/Cards", { geometry, material }), { of: Heavy, transform: Transform2d });
+Three.objects(Three.pool("game/Ships", { make }), { of: Heavy, transform: Transform3d });
+Three.objects(Three.pool("game/Pieces", { make }), { of: Heavy, transform: Transform2d });
 
 const Forest = Assets.bundle("game/Forest", { notes: Assets.text("/notes.txt") });
-Three.instancesFrom("game/Trees", { of: Heavy, transform: Transform3d, from: Forest, look: () => ({ geometry, material }) });
-Three.objectsFrom("game/Deer", { of: Heavy, transform: Transform2d, from: Forest, make });
+Three.instances(Three.batch("game/Trees", { from: Forest, look: () => ({ geometry, material }) }), { of: Heavy, transform: Transform3d });
+Three.objects(Three.pool("game/Deer", { from: Forest, make }), { of: Heavy, transform: Transform2d });
 
 const Rock = Component.tag("game/Rock", { requires: [Transform3d.Position] });
 const bare: ComponentDef = Rock;
 const bares: readonly ComponentDef[] = [Rock];
-Three.instances("game/Bare", { of: bare, transform: Transform3d, geometry, material });
-Three.objectsFrom("game/Bares", { of: bares, transform: Transform3d, from: Forest, make });
+Three.instances(Three.batch("game/Bare", { geometry, material }), { of: bare, transform: Transform3d });
+Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, transform: Transform3d });
 `
       );
       writeFileSync(
@@ -749,14 +736,14 @@ Three.objectsFrom("game/Bares", { of: bares, transform: Transform3d, from: Fores
   The types of 'Position.name' are incompatible between these types.
     Type '"arcadekit/Transform${dimensions}d.Position"' is not assignable to type '${reason}'.`;
       expect(stdout.trimEnd().split(/\n(?=game\.ts)/)).toEqual([
-        refused(12, 44, 3),
-        refused(13, 44, 2),
-        refused(14, 42, 3),
-        refused(15, 43, 2),
-        refused(18, 48, 3),
-        refused(19, 45, 2),
-        refused(24, 42, 3),
-        refused(25, 46, 3),
+        refused(12, 81, 3),
+        refused(13, 81, 2),
+        refused(14, 64, 3),
+        refused(15, 65, 2),
+        refused(18, 113, 3),
+        refused(19, 77, 2),
+        refused(24, 79, 3),
+        refused(25, 78, 3),
       ]);
     }
   );
@@ -929,13 +916,10 @@ Three.objectsFrom("game/Bares", { of: bares, transform: Transform3d, from: Fores
     "draws only the entities that have every component it was given and none of those it was told to leave out",
     () =>
       Effect.gen(function* () {
-        const Heavies = Three.instances("th/Heavies", {
-          of: [Rock, Heavy],
-          transform: Transform3d,
-          without: [Hidden],
-          geometry,
-          material,
-        });
+        const Heavies = Three.instances(
+          Three.batch("th/Heavies", { geometry, material }),
+          { of: [Rock, Heavy], transform: Transform3d, without: [Hidden] }
+        );
         const renderer = makeRenderer();
         const { app, hand, world } = yield* start(
           App.make(
@@ -988,17 +972,18 @@ Three.objectsFrom("game/Bares", { of: bares, transform: Transform3d, from: Fores
     () =>
       Effect.gen(function* () {
         const prepared: InstancedMesh[] = [];
-        const Shadows = Three.instances("th/Shadows", {
-          of: Rock,
-          transform: Transform3d,
-          geometry,
-          material,
-          prepare: (mesh) => {
-            prepared.push(mesh);
-            mesh.castShadow = true;
-            mesh.frustumCulled = true;
-          },
-        });
+        const Shadows = Three.instances(
+          Three.batch("th/Shadows", {
+            geometry,
+            material,
+            prepare: (mesh) => {
+              prepared.push(mesh);
+              mesh.castShadow = true;
+              mesh.frustumCulled = true;
+            },
+          }),
+          { of: Rock, transform: Transform3d }
+        );
         const renderer = makeRenderer();
         const { app, hand } = yield* start(
           App.make(
@@ -1024,13 +1009,10 @@ Three.objectsFrom("game/Bares", { of: bares, transform: Transform3d, from: Fores
     "doubles its room when it runs out, lets the renderer drop the old buffer, and keeps what it drew",
     () =>
       Effect.gen(function* () {
-        const Few = Three.instances("th/Few", {
-          of: Rock,
-          transform: Transform3d,
-          geometry,
-          material,
-          capacity: 4,
-        });
+        const Few = Three.instances(
+          Three.batch("th/Few", { geometry, material, capacity: 4 }),
+          { of: Rock, transform: Transform3d }
+        );
         const renderer = makeRenderer();
         const { app, hand, world } = yield* start(
           App.make(
@@ -1175,15 +1157,20 @@ Three.objectsFrom("game/Bares", { of: bares, transform: Transform3d, from: Fores
           of: O,
           transform: Three.TransformOf<O>
         ) =>
-          Three.instances(name, {
-            of,
-            transform,
-            geometry,
-            material,
-            capacity: count,
-            smooth,
-            ...(colored ? { color: Color.Rgb } : {}),
-          });
+          Three.instances(
+            Three.batch(name, {
+              geometry,
+              material,
+              capacity: count,
+              color: colored,
+            }),
+            {
+              of,
+              transform,
+              smooth,
+              ...(colored ? { color: Color.Rgb } : {}),
+            }
+          );
         const renderer = makeRenderer();
         const { app, hand, world } = yield* start(
           App.make(
@@ -1567,13 +1554,10 @@ describe("a flat game's Transform2d", () => {
     "is drawn only for the entities that have every component it was given and none of those it was told to leave out",
     () =>
       Effect.gen(function* () {
-        const Heavies = Three.instances("th/FlatHeavies", {
-          of: [FlatRock, Heavy],
-          transform: Transform2d,
-          without: [Hidden],
-          geometry,
-          material,
-        });
+        const Heavies = Three.instances(
+          Three.batch("th/FlatHeavies", { geometry, material }),
+          { of: [FlatRock, Heavy], transform: Transform2d, without: [Hidden] }
+        );
         const renderer = makeRenderer();
         const { app, hand, world } = yield* start(
           App.make(
@@ -1623,23 +1607,23 @@ describe("a flat game's Transform2d", () => {
         const made: { readonly object: Object3D; readonly entity: Entity }[] =
           [];
         const freed: Entity[] = [];
-        const Cards = Three.objects("th/Cards", {
-          of: FlatShip,
-          transform: Transform2d,
-          without: [Hidden],
-          make: (entity) => {
-            const object = new Group();
-            // In front of the plane, tipped about x, and deep: the game's own.
-            object.position.z = 5;
-            object.rotation.x = 0.25;
-            object.scale.z = 4;
-            made.push({ object, entity });
-            return object;
-          },
-          free: (_, entity) => {
-            freed.push(entity);
-          },
-        });
+        const Cards = Three.objects(
+          Three.pool("th/Cards", {
+            make: (entity) => {
+              const object = new Group();
+              // In front of the plane, tipped about x, and deep: the game's own.
+              object.position.z = 5;
+              object.rotation.x = 0.25;
+              object.scale.z = 4;
+              made.push({ object, entity });
+              return object;
+            },
+            free: (_, entity) => {
+              freed.push(entity);
+            },
+          }),
+          { of: FlatShip, transform: Transform2d, without: [Hidden] }
+        );
         const renderer = makeRenderer();
         const { app, hand } = yield* start(
           App.make(
@@ -1734,16 +1718,17 @@ describe("a flat game's Transform2d", () => {
     () =>
       Effect.gen(function* () {
         const made = new Map<Entity, Object3D>();
-        const Cards = Three.objects("th/ManyCards", {
-          of: FlatShip,
-          transform: Transform2d,
-          make: (entity) => {
-            const object = new Group();
-            object.rotation.x = 0.25;
-            made.set(entity, object);
-            return object;
-          },
-        });
+        const Cards = Three.objects(
+          Three.pool("th/ManyCards", {
+            make: (entity) => {
+              const object = new Group();
+              object.rotation.x = 0.25;
+              made.set(entity, object);
+              return object;
+            },
+          }),
+          { of: FlatShip, transform: Transform2d }
+        );
         const { app, hand } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Cards] })
@@ -1830,12 +1815,10 @@ describe("an entity drawn between two ticks", () => {
     of: O,
     transform: Three.TransformOf<O>
   ) =>
-    Three.instances(name, {
+    Three.instances(Three.batch(name, { geometry, material }), {
       of,
       transform,
       without: [Hidden],
-      geometry,
-      material,
       smooth: true,
     });
   const Smoothed = smoothed("th/Smoothed", Rock, Transform3d);
@@ -2059,11 +2042,9 @@ describe("an entity drawn between two ticks", () => {
           of: O,
           transform: Three.TransformOf<O>
         ) =>
-          Three.instances(name, {
+          Three.instances(Three.batch(name, { geometry, material }), {
             of,
             transform,
-            geometry,
-            material,
             smooth: true,
             snap: 50,
           });
@@ -2530,18 +2511,17 @@ describe("an entity drawn between two ticks", () => {
         of: O,
         transform: Three.TransformOf<O>
       ) =>
-        Three.objects(name, {
-          of,
-          transform,
-          make: (entity) => {
-            const object = new Group();
-            object.position.z = 9;
-            made.set(entity, object);
-            return object;
-          },
-          smooth: true,
-          snap: 200,
-        });
+        Three.objects(
+          Three.pool(name, {
+            make: (entity) => {
+              const object = new Group();
+              object.position.z = 9;
+              made.set(entity, object);
+              return object;
+            },
+          }),
+          { of, transform, smooth: true, snap: 200 }
+        );
       const { app, hand } = yield* play(
         App.define({
           plugins,
@@ -2671,12 +2651,10 @@ describe("an entity drawn between two ticks", () => {
     "is not done unless it is asked for: an entity is drawn where the last tick left it",
     () =>
       Effect.gen(function* () {
-        const Plain = Three.instances("th/Smoothed", {
-          of: Rock,
-          transform: Transform3d,
-          geometry,
-          material,
-        });
+        const Plain = Three.instances(
+          Three.batch("th/Smoothed", { geometry, material }),
+          { of: Rock, transform: Transform3d }
+        );
         const { app, hand, mesh } = yield* play(
           App.define({ plugins, systems: [Slide, Plain] })
         );
@@ -2698,12 +2676,10 @@ describe("an entity drawn between two ticks", () => {
           plugins: [Hand],
           systems: [Slide],
         });
-        const Ships = Three.objects("th/SmoothShips", {
-          of: Ship,
-          transform: Transform3d,
-          make: () => new Object3D(),
-          smooth: true,
-        });
+        const Ships = Three.objects(
+          Three.pool("th/SmoothShips", { make: () => new Object3D() }),
+          { of: Ship, transform: Transform3d, smooth: true }
+        );
         const Drawn = Plugin.make("th/SmoothDrawn", {
           plugins: [Three.plugin, Rules],
           systems: [Smoothed, SmoothedFlat, Ships],
@@ -2789,17 +2765,17 @@ describe("a colour per instance", () => {
     of: O,
     transform: Three.TransformOf<O>
   ) =>
-    Three.instances(name, {
-      of,
-      transform,
-      without: [Hidden],
-      geometry,
-      material,
-      // The renderer's own numbers, handed over as they are: what these
-      // tests follow is which instance has which.
-      color: Color.Rgb,
-      capacity: 4,
-    });
+    Three.instances(
+      Three.batch(name, { geometry, material, capacity: 4, color: true }),
+      {
+        of,
+        transform,
+        without: [Hidden],
+        // The renderer's own numbers, handed over as they are: what these
+        // tests follow is which instance has which.
+        color: Color.Rgb,
+      }
+    );
   const Painted = painted("th/Painted", Rock, Transform3d);
   /** The same of a flat game's rocks. */
   const PaintedFlat = painted("th/PaintedFlat", FlatRock, Transform2d);
@@ -2807,7 +2783,7 @@ describe("a colour per instance", () => {
   /** A game whose rocks are painted, and the systems that draw them. */
   const play = Effect.fnUntraced(function* (
     game: App.Game<
-      readonly ReturnType<typeof Three.instances>[],
+      readonly System.System<never, Three.Needs, string, "frame">[],
       readonly [],
       typeof plugins
     > = App.define({ plugins, systems: [Painted] })
@@ -3052,16 +3028,17 @@ describe("a colour per instance", () => {
     "changes evenly between two ticks when the kind is drawn so, however far it changes",
     () =>
       Effect.gen(function* () {
-        const Fading = Three.instances("th/Painted", {
-          of: Rock,
-          transform: Transform3d,
-          geometry,
-          material,
-          color: Color.Rgb,
-          smooth: true,
-          // How far an entity may go: a colour is not a place, and is never too far.
-          snap: 0.1,
-        });
+        const Fading = Three.instances(
+          Three.batch("th/Painted", { geometry, material, color: true }),
+          {
+            of: Rock,
+            transform: Transform3d,
+            color: Color.Rgb,
+            smooth: true,
+            // How far an entity may go: a colour is not a place, and is never too far.
+            snap: 0.1,
+          }
+        );
         const { app, hand, mesh } = yield* play(
           App.define({ plugins, systems: [Fading] })
         );
@@ -3087,13 +3064,10 @@ describe("a colour per instance", () => {
     "is a hex code's numbers in Color.Srgb, converted for the renderer as Three.js converts them",
     () =>
       Effect.gen(function* () {
-        const Coded = Three.instances("th/Painted", {
-          of: Rock,
-          transform: Transform3d,
-          geometry,
-          material,
-          color: Color.Rgb,
-        });
+        const Coded = Three.instances(
+          Three.batch("th/Painted", { geometry, material, color: true }),
+          { of: Rock, transform: Transform3d, color: Color.Rgb }
+        );
         const { app, hand, mesh } = yield* play(
           App.define({ plugins, systems: [Coded] })
         );
@@ -3150,13 +3124,10 @@ describe("a colour per instance", () => {
     "takes every colour there is: any three numbers from 0 to 1, together",
     () =>
       Effect.gen(function* () {
-        const Coded = Three.instances("th/Painted", {
-          of: Rock,
-          transform: Transform3d,
-          geometry,
-          material,
-          color: Color.Rgb,
-        });
+        const Coded = Three.instances(
+          Three.batch("th/Painted", { geometry, material, color: true }),
+          { of: Rock, transform: Transform3d, color: Color.Rgb }
+        );
         const { app, hand, mesh } = yield* play(
           App.define({ plugins, systems: [Coded] })
         );
@@ -3260,13 +3231,14 @@ describe("a colour per instance", () => {
               plugins: [Three.plugin, Hand],
               systems: [
                 Spoil,
-                Three.instances("th/Painted", {
-                  of: Rock,
-                  transform: Transform3d,
-                  geometry,
-                  material,
-                  color: Color.Rgb,
-                }),
+                Three.instances(
+                  Three.batch("th/Painted", {
+                    geometry,
+                    material,
+                    color: true,
+                  }),
+                  { of: Rock, transform: Transform3d, color: Color.Rgb }
+                ),
               ],
             })
           ),
@@ -3309,14 +3281,10 @@ describe("a colour per instance", () => {
     "changes evenly between two ticks in the numbers the game has, and is converted then",
     () =>
       Effect.gen(function* () {
-        const Fading = Three.instances("th/Painted", {
-          of: Rock,
-          transform: Transform3d,
-          geometry,
-          material,
-          color: Color.Rgb,
-          smooth: true,
-        });
+        const Fading = Three.instances(
+          Three.batch("th/Painted", { geometry, material, color: true }),
+          { of: Rock, transform: Transform3d, color: Color.Rgb, smooth: true }
+        );
         const { app, hand, mesh } = yield* play(
           App.define({ plugins, systems: [Fading] })
         );
@@ -3344,12 +3312,10 @@ describe("a colour per instance", () => {
     "is not there unless it is asked for: the mesh has no colours, and an entity needs none to be drawn",
     () =>
       Effect.gen(function* () {
-        const Plain = Three.instances("th/Painted", {
-          of: Rock,
-          transform: Transform3d,
-          geometry,
-          material,
-        });
+        const Plain = Three.instances(
+          Three.batch("th/Painted", { geometry, material }),
+          { of: Rock, transform: Transform3d }
+        );
         const { app, hand, mesh } = yield* play(
           App.define({ plugins, systems: [Plain] })
         );
@@ -3369,7 +3335,12 @@ describe("a colour per instance", () => {
     "is arcadekit's one colour, drawn by each entity's own space: a component of the game's own does not compile as one",
     () =>
       Effect.gen(function* () {
-        const base = { of: Rock, transform: Transform3d, geometry, material };
+        const base = { of: Rock, transform: Transform3d };
+        const Colours = Three.batch("th/Colours", {
+          geometry,
+          material,
+          color: true,
+        });
         const Paint = Component.define("th/Paint", {
           r: Field.f32,
           g: Field.f32,
@@ -3381,24 +3352,28 @@ describe("a colour per instance", () => {
           b: Field.u8,
         });
         const Hue = Component.define("th/Hue", { degrees: Field.f32 });
-        Three.instances("th/Own", {
+        Three.instances(Colours, {
           ...base,
+          name: "th/Own",
           // @ts-expect-error the game's own colour, of the same fields as Color.Rgb's
           color: Paint,
         });
-        Three.instances("th/Bytes", {
+        Three.instances(Colours, {
           ...base,
+          name: "th/Bytes",
           // @ts-expect-error bytes are no colour of arcadekit's
           color: Bytes,
         });
-        Three.instances("th/Hue", {
+        Three.instances(Colours, {
           ...base,
+          name: "th/Hue",
           // @ts-expect-error a hue is one number, not three
           color: Hue,
         });
         // Nor does `colorSpace`: the space is each entity's colour's.
-        Three.instances("th/Space", {
+        Three.instances(Colours, {
           ...base,
+          name: "th/Space",
           color: Color.Rgb,
           // @ts-expect-error the space is the colour's
           colorSpace: "srgb-linear",
@@ -3465,23 +3440,23 @@ describe("Three.objects", () => {
   const freed: { readonly object: Object3D; readonly entity: Entity }[] = [];
   /** Whether `make` gives the objects a turn and a size of its own. */
   let tilted = false;
-  const Ships = Three.objects("th/Ships", {
-    of: Ship,
-    transform: Transform3d,
-    without: [Hidden],
-    make: (entity) => {
-      const object = new Group();
-      if (tilted) {
-        object.quaternion.set(0, 1, 0, 0);
-        object.scale.set(2, 2, 2);
-      }
-      made.push({ object, entity });
-      return object;
-    },
-    free: (object, entity) => {
-      freed.push({ object, entity });
-    },
-  });
+  const Ships = Three.objects(
+    Three.pool("th/Ships", {
+      make: (entity) => {
+        const object = new Group();
+        if (tilted) {
+          object.quaternion.set(0, 1, 0, 0);
+          object.scale.set(2, 2, 2);
+        }
+        made.push({ object, entity });
+        return object;
+      },
+      free: (object, entity) => {
+        freed.push({ object, entity });
+      },
+    }),
+    { of: Ship, transform: Transform3d, without: [Hidden] }
+  );
   const Fleet = Plugin.make("th/Fleet", {
     plugins: [Three.plugin, Hand],
     systems: [Ships],
@@ -3920,14 +3895,15 @@ describe("Three.plugin", () => {
           three.camera = camera;
           // Nothing said of when: what draws the scene is of a later stage.
         });
-        const Ships = Three.objects("th/Flagships", {
-          of: Ship,
-          transform: Transform3d,
-          make: () => {
-            order.push("make");
-            return new Object3D();
-          },
-        });
+        const Ships = Three.objects(
+          Three.pool("th/Flagships", {
+            make: () => {
+              order.push("make");
+              return new Object3D();
+            },
+          }),
+          { of: Ship, transform: Transform3d }
+        );
         const renderer = makeRenderer();
         const layer = Three.layer({
           render(scene, seen) {
@@ -4023,11 +3999,10 @@ describe("Three.plugin", () => {
         const Rules = Plugin.make("th/SpinRules", {
           systems: [Spin],
         });
-        const Flagships = Three.objects("th/Flagships", {
-          of: Ship,
-          transform: Transform3d,
-          make: () => new Object3D(),
-        });
+        const Flagships = Three.objects(
+          Three.pool("th/Flagships", { make: () => new Object3D() }),
+          { of: Ship, transform: Transform3d }
+        );
         const Drawn = Plugin.make("th/Drawn", {
           plugins: [Three.plugin, Rules],
           systems: [Rocks, Flagships],
@@ -4407,18 +4382,14 @@ describe("the geometries and materials a system draws with", () => {
         const Rocks = Plugin.make("th/Rocks", {
           plugins: [Three.plugin, Hand],
           systems: [
-            Three.instances("th/Boulders", {
-              of: Rock,
-              transform: Transform3d,
-              geometry: shared,
-              material: own,
-            }),
-            Three.instances("th/Pebbles", {
-              of: Rock,
-              transform: Transform3d,
-              geometry: shared,
-              material: other,
-            }),
+            Three.instances(
+              Three.batch("th/Boulders", { geometry: shared, material: own }),
+              { of: Rock, transform: Transform3d }
+            ),
+            Three.instances(
+              Three.batch("th/Pebbles", { geometry: shared, material: other }),
+              { of: Rock, transform: Transform3d }
+            ),
           ],
         });
         const renderer = makeRenderer();
@@ -4443,25 +4414,26 @@ describe("the geometries and materials a system draws with", () => {
         const Ships = Plugin.make("th/Fleet", {
           plugins: [Three.plugin, Hand],
           systems: [
-            Three.objects("th/Fleet", {
-              of: Ship,
-              transform: Transform3d,
-              make: () => {
-                const paint = new MeshBasicMaterial();
-                paints.push(paint);
-                const group = new Group();
-                group.add(new Mesh(hull, paint));
-                return group;
-              },
-              // Each ship's own paint goes with it; the hull is shared.
-              free: (group) => {
-                for (const part of group.children) {
-                  if (part instanceof Mesh) {
-                    (part.material as MeshBasicMaterial).dispose();
+            Three.objects(
+              Three.pool("th/Fleet", {
+                make: () => {
+                  const paint = new MeshBasicMaterial();
+                  paints.push(paint);
+                  const group = new Group();
+                  group.add(new Mesh(hull, paint));
+                  return group;
+                },
+                // Each ship's own paint goes with it; the hull is shared.
+                free: (group) => {
+                  for (const part of group.children) {
+                    if (part instanceof Mesh) {
+                      (part.material as MeshBasicMaterial).dispose();
+                    }
                   }
-                }
-              },
-            }),
+                },
+              }),
+              { of: Ship, transform: Transform3d }
+            ),
           ],
         });
         const renderer = makeRenderer();
@@ -5132,6 +5104,111 @@ describe("Three.pool", () => {
         >();
       });
       expectTypeOf<Requires<typeof Use>>().toEqualTypeOf<Three.Scene>();
+    };
+    void kinds;
+  });
+});
+
+describe("a preset that takes a handle", () => {
+  it.effect(
+    "is named after its handle, or as it is told, so that two presets fill one batch, in one mesh",
+    () =>
+      Effect.gen(function* () {
+        const Both = Three.batch("th/Both", { geometry, material });
+        const Rocky = Three.instances(Both, {
+          of: Rock,
+          transform: Transform3d,
+        });
+        const Shippy = Three.instances(Both, {
+          of: Ship,
+          transform: Transform3d,
+          name: "th/BothShips",
+        });
+        expect([Rocky.name, Shippy.name]).toEqual(["th/Both", "th/BothShips"]);
+        const renderer = makeRenderer();
+        const { app, hand, world } = yield* start(
+          App.make(
+            App.define({
+              plugins: [Three.plugin, Hand],
+              systems: [Rocky, Shippy],
+            })
+          ),
+          renderer
+        );
+        const drawn = [
+          yield* hand.spawn(Rock, Position.of({ x: 1, y: 0, z: 0 })),
+          yield* hand.spawn(Ship, Position.of({ x: 2, y: 0, z: 0 })),
+          yield* hand.spawn(
+            Ship,
+            Position.of({ x: 3, y: 0, z: 0 }),
+            Scale.of({ x: 2, y: 2, z: 2 })
+          ),
+        ];
+        yield* app.frame();
+        expect(renderer.counts).toEqual([3]);
+        expectDrawn(
+          meshOf(renderer.scene, "th/Both"),
+          world,
+          drawn,
+          Transform3d
+        );
+      })
+  );
+
+  it.effect(
+    "fails its first frame with what to do, when it colours each instance and its batch has no colour",
+    () =>
+      Effect.gen(function* () {
+        const Plain = Three.batch("th/Uncoloured", { geometry, material });
+        const Painting = Three.instances(Plain, {
+          of: Rock,
+          transform: Transform3d,
+          color: Color.Rgb,
+        });
+        const { app } = yield* start(
+          App.make(
+            App.define({ plugins: [Three.plugin, Hand], systems: [Painting] })
+          ),
+          makeRenderer()
+        );
+        const exit = yield* Effect.exit(app.frame());
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(
+          Cause.pretty((exit as Exit.Failure<unknown, unknown>).cause)
+        ).toMatch(/Make the batch with color: true/u);
+      })
+  );
+
+  it("requires what its handle requires: the app's assets for one built from a bundle", () => {
+    const kinds = (): void => {
+      const Forest = Assets.bundle("th/Forest", {
+        notes: Assets.text("/notes.txt"),
+      });
+      const Plain = Three.instances(
+        Three.batch("th/Plain", { geometry, material }),
+        {
+          of: Rock,
+          transform: Transform3d,
+        }
+      );
+      const Bundled = Three.instances(
+        Three.batch("th/Bundled", {
+          from: Forest,
+          look: () => ({ geometry, material }),
+        }),
+        { of: Rock, transform: Transform3d }
+      );
+      const Pooled = Three.objects(
+        Three.pool("th/Pooled", { from: Forest, make: () => new Group() }),
+        { of: Ship, transform: Transform3d }
+      );
+      expectTypeOf<Requires<typeof Plain>>().toEqualTypeOf<Three.Needs>();
+      expectTypeOf<Requires<typeof Bundled>>().toEqualTypeOf<
+        Three.Needs | Assets.Store
+      >();
+      expectTypeOf<Requires<typeof Pooled>>().toEqualTypeOf<
+        Three.Needs | Assets.Store
+      >();
     };
     void kinds;
   });

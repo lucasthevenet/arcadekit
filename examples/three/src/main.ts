@@ -223,19 +223,24 @@ const Rules = Plugin.make("page/Rules", {
 });
 
 // --- how it looks: only the page has this --------------------------------------------
-const Motes = Three.instances("page/Motes", {
-  of: Mote,
-  transform: Transform3d,
-  geometry: new BoxGeometry(1, 1, 1),
-  // White, which each mote's own colour multiplies.
-  material: new MeshStandardMaterial({ color: "#ffffff" }),
-  color: Color.Rgb,
-  capacity: COUNT,
-  // Sixty ticks a second and as many frames as the screen shows: each mote
-  // is drawn between its last two places, so that it moves evenly, and
-  // between its last two colours.
-  smooth: true,
-});
+const Motes = Three.instances(
+  Three.batch("page/Motes", {
+    geometry: new BoxGeometry(1, 1, 1),
+    // White, which each mote's own colour multiplies.
+    material: new MeshStandardMaterial({ color: "#ffffff" }),
+    capacity: COUNT,
+    color: true,
+  }),
+  {
+    of: Mote,
+    transform: Transform3d,
+    color: Color.Rgb,
+    // Sixty ticks a second and as many frames as the screen shows: each mote
+    // is drawn between its last two places, so that it moves evenly, and
+    // between its last two colours.
+    smooth: true,
+  }
+);
 
 // A card's face is a file. The cards are drawn while it is loaded, which
 // is while the deck is out: that is the page's to say, and no part of the
@@ -256,20 +261,20 @@ const KeepDeck = Assets.during(Deck).pipe(
   System.runIf(Effect.map(System.Kept(DeckOut), ({ out }) => out))
 );
 
-const Cards = Three.instancesFrom("page/Cards", {
-  of: Card,
-  transform: Transform2d,
-  from: Deck,
-  look: ({ face }) => ({
-    geometry: new PlaneGeometry(4, 4),
-    material: new MeshStandardMaterial({ map: face, side: DoubleSide }),
+const Cards = Three.instances(
+  Three.batch("page/Cards", {
+    from: Deck,
+    look: ({ face }) => ({
+      geometry: new PlaneGeometry(4, 4),
+      material: new MeshStandardMaterial({ map: face, side: DoubleSide }),
+    }),
+    free: ({ geometry, material }) => {
+      geometry.dispose();
+      material.dispose();
+    },
   }),
-  free: ({ geometry, material }) => {
-    geometry.dispose();
-    material.dispose();
-  },
-  smooth: true,
-});
+  { of: Card, transform: Transform2d, smooth: true }
+);
 
 // The ship is a model: a .gltf with its buffer and its picture beside it,
 // which are fetched with it, through the game's loader of assets. It is
@@ -279,13 +284,13 @@ const Fleet = Assets.bundle("page/Fleet", {
   ship: Gltf.model("/ship.gltf"),
 });
 const KeepFleet = Assets.during(Fleet);
-const Ships = Three.objectsFrom("page/Ships", {
-  of: Ship,
-  transform: Transform3d,
-  from: Fleet,
-  make: (_entity, { ship }) => ship.scene.clone(),
-  smooth: true,
-});
+const Ships = Three.objects(
+  Three.pool("page/Ships", {
+    from: Fleet,
+    make: (_entity, { ship }) => ship.scene.clone(),
+  }),
+  { of: Ship, transform: Transform3d, smooth: true }
+);
 
 // The camera goes round the box, in real time: it is no part of the game.
 const Going = System.local(() => ({ angle: 0 }));

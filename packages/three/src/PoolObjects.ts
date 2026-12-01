@@ -143,6 +143,8 @@ export class PoolObjects<O extends Object3D> implements Kept {
  */
 export class PoolHandle<O extends Object3D> {
   private readonly use: Effect.Effect<PoolObjects<O>, never, Scene>;
+  /** The objects of the app whose scene this is, made the first time they are asked for. */
+  readonly objectsIn: (shown: SceneShape) => PoolObjects<O>;
 
   constructor(
     readonly name: string,
@@ -151,7 +153,7 @@ export class PoolHandle<O extends Object3D> {
       readonly free?: ((object: O, entity: Entity) => void) | undefined;
     }
   ) {
-    this.use = Effect.map(Scene, (shown) => {
+    this.objectsIn = (shown) => {
       const { kept, owned } = heldIn(shown);
       let made = kept.get(this) as PoolObjects<O> | undefined;
       if (made === undefined) {
@@ -164,7 +166,8 @@ export class PoolHandle<O extends Object3D> {
         kept.set(this, made);
       }
       return made;
-    });
+    };
+    this.use = Effect.map(Scene, this.objectsIn);
   }
 
   [Symbol.iterator]() {
@@ -184,6 +187,14 @@ export class BundledPoolHandle<O extends Object3D> {
     never,
     Scene | Assets.Store
   >;
+  /**
+   * The objects of the app whose scene this is, made from what its store
+   * holds loaded, or none while it holds none.
+   */
+  readonly objectsIn: (
+    shown: SceneShape,
+    store: Assets.StoreShape
+  ) => PoolObjects<O> | undefined;
 
   constructor(
     readonly name: string,
@@ -193,7 +204,7 @@ export class BundledPoolHandle<O extends Object3D> {
       readonly free?: ((object: O, entity: Entity) => void) | undefined;
     }
   ) {
-    const made = (shown: SceneShape, store: Assets.StoreShape) => {
+    this.objectsIn = (shown, store) => {
       const { kept, owned } = heldIn(shown);
       let sourced = kept.get(this) as FromAssets<PoolObjects<O>> | undefined;
       if (sourced === undefined) {
@@ -212,7 +223,7 @@ export class BundledPoolHandle<O extends Object3D> {
       }
       return sourced.now();
     };
-    this.use = Effect.zipWith(Scene, Assets.Store, made);
+    this.use = Effect.zipWith(Scene, Assets.Store, this.objectsIn);
   }
 
   [Symbol.iterator]() {

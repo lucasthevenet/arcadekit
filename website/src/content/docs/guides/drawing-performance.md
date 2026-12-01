@@ -26,7 +26,7 @@ The benchmark measures the work that `@arcadekit/three` does before Three.js dra
 | `Three.instances`, a colour each: a position | 19.2 | 5,900 |
 | `Three.instances`, a colour each, as the renderer has it: a position | 14.0 | 5,900 |
 | `Three.instances`, a colour each, smooth: a position | 58.7 | 7,100 |
-| `Three.instancesFrom`: a position | 8.7 | 6,600 |
+| `Three.instances`, of a batch from a bundle: a position | 8.7 | 6,600 |
 | `Three.objects`: an Object3D each, all three copied | 127.3 | 5,600 |
 | `Three.objects`, flat: an Object3D each, all three copied | 131.5 | 5,500 |
 | By hand: `world.get` and `setMatrixAt`, per entity | 439.3 | 2,480,000 |

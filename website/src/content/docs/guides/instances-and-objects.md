@@ -1,11 +1,11 @@
 ---
 title: "Instances and objects"
-description: "@arcadekit/three draws each kind of entity with one of two systems: Three.instances draws a crowd as one mesh, and Three.objects keeps one Object3D per entity."
+description: "@arcadekit/three draws a kind of entity with a handle and a preset: Three.instances fills a batch, one mesh, with a crowd, and Three.objects places one Object3D per entity, claimed from a pool."
 ---
 
-[`@arcadekit/three`](drawing-with-three.md) draws each kind of entity with one of two frame-stage systems. **`Three.instances`** draws every entity of a kind as an instance of one mesh, for crowds. **`Three.objects`** keeps one `Object3D` per entity, for the few entities that are more than a copy of one mesh.
+[`@arcadekit/three`](drawing-with-three.md) draws each kind of entity with a handle, which holds what it is drawn with, and a preset, a frame-stage system that fills the handle. **`Three.instances`** draws every entity of a kind as an instance of a **`Three.batch`**, one mesh, for crowds. **`Three.objects`** places one `Object3D` per entity, claimed from a **`Three.pool`**, for the few entities that are more than a copy of one mesh.
 
-Both decide what to draw from the components an entity has, and where to draw it from the [`Transform3d` or `Transform2d`](drawing-with-three.md#place-rotate-and-scale-an-entity) that the kind names. The rules say what an entity is, never how it looks. What else a game draws, its own frame systems draw into a batch or a pool, as [below](#draw-what-the-presets-dont).
+Both presets decide what to draw from the components an entity has, and where to draw it from the [`Transform3d` or `Transform2d`](drawing-with-three.md#place-rotate-and-scale-an-entity) that the kind names. The rules say what an entity is, never how it looks. What else a game draws, its own frame systems draw into a batch or a pool, as [below](#draw-what-the-presets-dont).
 
 ## Draw a crowd as instances
 
@@ -20,10 +20,7 @@ const Hidden = Component.tag("game/Hidden");
 
 const geometry = new IcosahedronGeometry(1);
 
-const Rocks = Three.instances("game/Rocks", {
-  of: [Rock, Lit], // or a single component: Rock
-  transform: Transform3d, // or Transform2d, for a flat game
-  without: [Hidden],
+const Rocks = Three.batch("game/Rocks", {
   geometry,
   material: new MeshStandardMaterial({ color: "#8a8f98" }),
   capacity: 4096,
@@ -31,16 +28,22 @@ const Rocks = Three.instances("game/Rocks", {
     mesh.castShadow = true;
   },
 });
+
+const DrawRocks = Three.instances(Rocks, {
+  of: [Rock, Lit], // or a single component: Rock
+  transform: Transform3d, // or Transform2d, for a flat game
+  without: [Hidden],
+});
 ```
 
-`Three.instances` draws every entity of a kind as an instance of one `InstancedMesh`. An entity belongs to the kind while it has every component in `of`, none in `without`, and the `Position` of the kind's `transform`.
+`Three.batch` holds the look, a geometry and a material, in one `InstancedMesh`. `Three.instances` draws every entity of a kind as an instance of it, and its system is named after the batch, unless its `name` says otherwise. An entity belongs to the kind while it has every component in `of`, none in `without`, and the `Position` of the kind's `transform`.
 
 - A component in `of` is that `Position` or [requires](components.md#require-other-components) it, so that every entity spawned with it has one. Otherwise the kind doesn't compile, and the error says why. Neither does one whose `of` is typed as a plain `Component.Component`, whose requirements the compiler can't read.
 - `transform` names the module whose components place the kind's entities: `Transform3d`, or `Transform2d` for entities drawn in the x-y plane. It has no default, so a kind that leaves it out doesn't compile. A kind reads nothing of the other module. An entity with both positions is drawn by a kind of each, from that kind's own position.
 - A function that makes kinds takes `of` as a type parameter and `transform` as [`Three.TransformOf`](/reference/three/Three#transformof) of it, `<const O extends Three.KindOptions["of"]>(of: O, transform: Three.TransformOf<O>)`, so a kind it makes is checked like one written out. With `of` and `transform` typed as two unions, it doesn't compile. Neither does one that sets `transform` itself, such as `transform: Transform3d`, so it has to take `transform` as `Three.TransformOf<O>` too.
 - Each frame, the system reads the columns raw and writes one matrix per entity into the mesh's instance buffer. It creates no object, matrix, or vector per entity, and allocates nothing per entity per frame. Ten thousand moving objects cost 0.1 to 0.4 ms of a frame, not counting Three.js's own drawing. See [drawing performance](drawing-performance.md).
-- The buffer has room for `capacity` instances, 256 by default, and doubles when it fills up. The system allocates only then.
-- The system creates the mesh on the first frame, names it after itself, and adds it to the scene. The mesh isn't frustum-culled, because its instances can be anywhere. `prepare` receives the mesh once, to change that setting or any other. Instances are drawn in no particular order.
+- The batch's buffer has room for `capacity` instances, 256 by default, and doubles when it fills up. The system allocates only then.
+- The batch creates the mesh on the first frame, names it after itself, and adds it to the scene. The mesh isn't frustum-culled, because its instances can be anywhere. `prepare` receives the mesh once, to change that setting or any other. Instances are drawn in no particular order.
 - Entities are drawn where the last tick left them or, with `smooth: true`, [interpolated between their last two positions](between-two-ticks.md).
 - A geometry and a material passed this way exist when the system is made. A level's geometry and material are [built from its assets](textures-and-models.md) while its bundle is loaded.
 
@@ -50,16 +53,20 @@ When the app is closed, the mesh is removed from the scene and disposed of. So a
 
 ```ts title="look.ts"
 // Every rock is drawn in the colour its entity has.
-const Painted = Three.instances("game/Painted", {
-  of: Rock,
-  transform: Transform3d,
+const Painted = Three.batch("game/Painted", {
   geometry,
   material: new MeshStandardMaterial({ color: "#ffffff" }),
+  color: true,
+});
+
+const DrawPainted = Three.instances(Painted, {
+  of: Rock,
+  transform: Transform3d,
   color: Color.Rgb,
 });
 ```
 
-`color` gives each instance the colour its entity has, from arcadekit's colour component, [`Color.Rgb`](/reference/arcadekit/Color#rgb). Like `Transform3d`, it belongs to arcadekit and not to this package, because an entity's colour, such as its team's or how damaged it is, is part of your game. The rules write it as they write a position: `commands.spawn(Rock, Transform3d.Position, Color.Rgb.of({ r: 1, g: 0.5, b: 0, space: Color.Srgb }))`. A component of your game's own doesn't compile as `color`, whatever its fields.
+`color: Color.Rgb` gives each instance the colour its entity has, from arcadekit's colour component, [`Color.Rgb`](/reference/arcadekit/Color#rgb). Like `Transform3d`, it belongs to arcadekit and not to this package, because an entity's colour, such as its team's or how damaged it is, is part of your game. The rules write it as they write a position: `commands.spawn(Rock, Transform3d.Position, Color.Rgb.of({ r: 1, g: 0.5, b: 0, space: Color.Srgb }))`. A component of your game's own doesn't compile as `color`, whatever its fields. The batch has a colour for each instance with `color: true`, or the preset's first frame fails with an error that says so.
 
 A colour's `space` says how its numbers are drawn, [`Color.Srgb`](/reference/arcadekit/Color#srgb) or [`Color.Linear`](/reference/arcadekit/Color#linear). Each entity's colour is drawn in its own space, so entities of one kind can have either.
 
@@ -82,17 +89,17 @@ const Ship = Component.tag("game/Ship", { requires: [Transform3d.Position] });
 const hull = new BoxGeometry(1, 1, 3);
 const paint = new MeshStandardMaterial({ color: "#d0d4dc" });
 
-const Ships = Three.objects("game/Ships", {
-  of: Ship,
-  transform: Transform3d,
+const Ships = Three.pool("game/Ships", {
   make: (entity) => new Mesh(hull, paint),
   free: (ship) => ship.clear(),
 });
+
+const PlaceShips = Three.objects(Ships, { of: Ship, transform: Transform3d });
 ```
 
-`Three.objects` keeps one `Object3D` per entity of a kind, such as a model with parts, a light, or something that carries the camera. Like `Three.instances`, it accepts `of`, `transform`, `without`, `smooth`, and `snap`.
+`Three.pool` keeps one `Object3D` per entity, such as a model with parts, a light, or something that carries the camera, while a system claims it each frame. `Three.objects` claims one for every entity of a kind, and places it. Like `Three.instances`, it accepts `of`, `transform`, `without`, `smooth`, `snap` and `name`.
 
-- The system calls `make` on the first frame an entity belongs to the kind, and adds its object to the scene. On the frame the entity no longer belongs or is despawned, the system removes the object and passes it to `free`. Anything left when the app is closed is freed then.
+- The pool calls `make` on the first frame an entity belongs to the kind, and adds its object to the scene. On the frame the entity no longer belongs or is despawned, no system claims the object, and the pool removes it and passes it to `free`. Anything left when the app is closed is freed then.
 - Each frame, every object receives its entity's `Position`, and its `Rotation` and `Scale` if the entity has them. A rotation of any length is applied as a unit quaternion. An entity that loses one is drawn as if it never had it.
 - Set everything else about an object, its colour included, in `make` or in a frame system of your own. An object's colour is its material's.
 - For a kind of `Transform2d`, an object gets x and y, its rotation about the z axis, and its scale along x and y. Its z position, its tilt, and its scale along z stay as `make` left them.
@@ -101,18 +108,13 @@ const Ships = Three.objects("game/Ships", {
 - None of this is stored in the world. A game loaded from a save, or an app that starts with entities, creates its objects on the first frame.
 - The system finds new and removed entities by visiting every entity of the kind each frame, as it does anyway to place them. It watches no component for changes, so it adds nothing to the cost of a tick.
 
-The system disposes of the geometries and materials of what `make` creates when the app is closed or the bundle they were made from is released, once no other system draws with them. Use `free` to dispose of what one entity's object alone uses as soon as the entity goes, such as a material made for it. Use it also for anything else that `make` created, such as a texture.
+The pool disposes of the geometries and materials of what `make` creates when the app is closed or the bundle they were made from is released, once no other system draws with them. Use `free` to dispose of what one entity's object alone uses as soon as the entity goes, such as a material made for it. Use it also for anything else that `make` created, such as a texture.
 
-Instances and objects built from a level's assets, such as a model, are made with `Three.instancesFrom` and `Three.objectsFrom`, which name the bundle they come `from`. See [textures and models](textures-and-models.md).
+A batch or a pool built from a level's assets, such as a model, names the bundle it comes `from`. See [textures and models](textures-and-models.md).
 
 ## Draw what the presets don't
 
-`Three.instances` and `Three.objects` draw an entity where its transform puts it, and nothing more. What else a game draws, its own frame systems draw into a handle:
-
-- **`Three.batch`** is one instanced mesh with a look, which frame systems fill each frame.
-- **`Three.pool`** keeps one `Object3D` per entity while a frame system claims it each frame.
-
-A system yields the handle, and is then an ordinary frame system: it reads the whole frame, `Frame`, any query, [`Transform3d.smooth`](between-two-ticks.md) and `Smooth.of`, and writes what it likes into the batch or the objects.
+`Three.instances` and `Three.objects` draw an entity where its transform puts it, and nothing more. What else a game draws, its own frame systems draw into a batch or a pool, beside a preset or with none. A system yields the handle, and is then an ordinary frame system: it reads the whole frame, `Frame`, any query, [`Transform3d.smooth`](between-two-ticks.md) and `Smooth.of`, and writes what it likes into the batch or the objects.
 
 ### Fill a batch
 
@@ -413,7 +415,7 @@ export const DrawHeroes = System.frame("game/DrawHeroes", function* () {
 - `of(entity)` finds an entity's object, for a system listed after the one that claims it.
 - `Smooth.of(...).values` blends a run of a component's rows, and allocates nothing per entity.
 
-`Three.batch` and `Three.pool` take `from` a bundle, as `Three.instancesFrom` and `Three.objectsFrom` do. A system that yields one then gets `undefined` while the bundle isn't loaded. Each app has its own mesh and objects, released when it closes. See [`Three.batch`](/reference/three/Batch#batch) and [`Three.pool`](/reference/three/Pool#pool) in the API reference.
+A system that yields a batch or a pool built `from` a bundle gets `undefined` while the bundle isn't loaded. Each app has its own mesh and objects, released when it closes. See [`Three.batch`](/reference/three/Batch#batch) and [`Three.pool`](/reference/three/Pool#pool) in the API reference.
 
 ## Read more
 

@@ -1,34 +1,29 @@
 import * as Assets from "arcadekit/Assets";
 import { entityIndex } from "arcadekit/Ecs";
-import type { Entity, EntityColumn } from "arcadekit/Ecs";
+import type { EntityColumn } from "arcadekit/Ecs";
 import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
 import type { Object3D } from "three";
 
-import { FromAssets } from "./AssetsBuilt.ts";
-import type { ObjectsOptions, ObjectsShared } from "./Objects.ts";
-import { PoolObjects } from "./PoolObjects.ts";
+import type { BundledPool, Pool } from "./Pool.ts";
+import { BundledPoolHandle } from "./PoolObjects.ts";
+import type { PoolHandle, PoolObjects } from "./PoolObjects.ts";
 import { Scene } from "./Scene.ts";
-import { Holdings, heldIn } from "./SceneHoldings.ts";
-import type { Kept } from "./SceneHoldings.ts";
-import type { Entries, Needs } from "./Three.ts";
+import type { SceneShape } from "./Scene.ts";
+import type { KindOptions, Needs } from "./Three.ts";
 import { isFlat, placedBy, required } from "./ThreeKind.ts";
 import type { Placeable, Placing } from "./ThreeKind.ts";
 import { smoothOf, storesOf } from "./ThreeSmooth.ts";
 import type { Smooth, Stores } from "./ThreeSmooth.ts";
 import type { Angle, Columns, Xy, Xyz, Xyzw } from "./Util/Columns.ts";
 
-/** The options of `Three.objectsFrom`, as its system reads them. */
-interface Bundled<
-  B extends Entries,
-  O extends Object3D,
-> extends ObjectsShared<O> {
-  readonly from: Assets.Bundle<B>;
-  readonly make: (entity: Entity, assets: Assets.Loaded<B>) => O;
-}
-
-/** The loops that place a kind's objects, claimed from its pool, at their entities' transforms. */
-class Objects<O extends Object3D> implements Kept {
+/**
+ * The loops that place a kind's objects, claimed from its pool, at their
+ * entities' transforms. Each app has its own, handed the pool each frame.
+ */
+class Objects<O extends Object3D> {
+  /** The pool of this frame. */
+  private pool!: PoolObjects<O>;
   /** What interpolates the objects between two ticks, when the system was asked to. */
   private readonly smooth: Smooth | undefined;
   /** Whether the kind is placed by a flat game's transform. */
@@ -47,10 +42,7 @@ class Objects<O extends Object3D> implements Kept {
   private readonly turnedLoop: Columns;
   private readonly sizedLoop: Columns;
 
-  constructor(
-    readonly pool: PoolObjects<O>,
-    options: ObjectsShared<O> & Placing
-  ) {
+  constructor(options: KindOptions & Placing) {
     this.smooth = smoothOf(options);
     this.flat = isFlat(options);
     this.placedLoop = this.flat ? this.placedFlat : this.placed;
@@ -96,6 +88,19 @@ class Objects<O extends Object3D> implements Kept {
       bigger.set(this[name]);
       this[name] = bigger;
     }
+  }
+
+  /**
+   * Takes the pool it claims from in this frame. A pool made anew, from a
+   * bundle loaded again, has objects that this kind never turned nor sized.
+   */
+  claimFrom(pool: PoolObjects<O>): this {
+    if (pool !== this.pool) {
+      this.pool = pool;
+      this.turnedBy.fill(0);
+      this.sizedBy.fill(0);
+    }
+    return this;
   }
 
   /** Starts a frame, with the app's store when the kind is drawn smoothly. */
@@ -302,17 +307,9 @@ class Objects<O extends Object3D> implements Kept {
       }
     }
   }
-
-  readonly finish = (): void => {
-    this.pool.finish();
-  };
-
-  dispose(): void {
-    this.pool.dispose();
-  }
 }
 /** Reads a kind's query each frame and places its objects. */
-const placer = <O extends Object3D>(options: ObjectsShared<O> & Placing) => {
+const placer = (options: KindOptions & Placing) => {
   const smooth = options.smooth === true;
   const flat = isFlat(options);
   const { Position, Rotation, Scale } = options.transform;
@@ -326,85 +323,63 @@ const placer = <O extends Object3D>(options: ObjectsShared<O> & Placing) => {
     Query.with(...required(options)),
     Query.without(...(options.without ?? []))
   );
-  return function* (held: Objects<O>) {
+  return function* (held: Objects<Object3D>) {
     const placed = yield* Query.View(Placed);
-    // Every entity that is one of these is found here, and its object made
-    // if it is missing; whatever was not found is let go at the end.
+    // Every entity that is one of these is claimed here, and its object
+    // made if it is missing; the pool lets go of the rest before the scene
+    // is drawn.
     held.begin(smooth ? yield* storesOf(flat, false) : undefined);
     placed.eachChunk(held.draw);
   };
 };
 
 /**
- * The system of `Three.objects`.
+ * The system of `Three.objects`. Each app has its loops, by its scene, kept
+ * apart from what `Three.Render` visits each frame, which they need nothing
+ * of: the pool is its handle's. What a frame does is in plain
+ * functions, out of the system's generator: one that holds fewer values
+ * allocates less each time it runs.
  *
  * @internal
  */
-export const objects = <O extends Object3D>(
-  name: string,
-  of: Placeable<ObjectsOptions<O>>
-): System.System<never, Needs, string, "frame"> => {
-  const options = { ...of, transform: placedBy(of.transform) };
-  const place = placer(options);
-  return System.frame(name, function* () {
-    const kept = yield* Scene;
-    let held = heldIn(kept).kept.get(name) as Objects<O> | undefined;
-    if (held === undefined) {
-      held = new Objects(
-        new PoolObjects(
-          kept.scene,
-          options.make,
-          options.free,
-          new Holdings(heldIn(kept).owned)
-        ),
-        options
-      );
-      heldIn(kept).kept.set(name, held);
-    }
-    yield* place(held);
-  });
-};
-
-/**
- * The system of `Three.objectsFrom`.
- *
- * @internal
- */
-export const bundledObjects = <B extends Entries, O extends Object3D>(
-  name: string,
-  of: Placeable<Bundled<B, O>>
+export const objects = (
+  pool: Pool<Object3D> | BundledPool<Object3D>,
+  of: Placeable<KindOptions>
 ): System.System<never, Needs | Assets.Store, string, "frame"> => {
   const options = { ...of, transform: placedBy(of.transform) };
+  const name = options.name ?? pool.name;
   const place = placer(options);
-  return System.frame(name, function* () {
-    const kept = yield* Scene;
-    let sourced = heldIn(kept).kept.get(name) as
-      | FromAssets<Objects<O>>
-      | undefined;
-    if (sourced === undefined) {
-      const { scene } = kept;
-      const { owned } = heldIn(kept);
-      sourced = new FromAssets(
-        yield* Assets.Store,
-        options.from,
-        (assets: Assets.Loaded<B>) =>
-          new Objects(
-            new PoolObjects(
-              scene,
-              (entity) => options.make(entity, assets),
-              options.free,
-              new Holdings(owned)
-            ),
-            options
-          )
-      );
-      heldIn(kept).kept.set(name, sourced);
-    }
-    const held = sourced.now();
-    // Its assets are not there: there is nothing to make an object of.
+  const loops = new WeakMap<SceneShape, Objects<Object3D>>();
+  const loopsIn = (shown: SceneShape): Objects<Object3D> => {
+    let held = loops.get(shown);
     if (held === undefined) {
-      return;
+      held = new Objects(options);
+      loops.set(shown, held);
     }
-    yield* place(held);
+    return held;
+  };
+  // Made by `Three.pool`, whose handles are these classes.
+  const handle = pool as unknown as
+    | PoolHandle<Object3D>
+    | BundledPoolHandle<Object3D>;
+  if (handle instanceof BundledPoolHandle) {
+    // None while the bundle isn't loaded.
+    const ready = (shown: SceneShape, store: Assets.StoreShape) => {
+      const objects = handle.objectsIn(shown, store);
+      return objects === undefined
+        ? undefined
+        : loopsIn(shown).claimFrom(objects);
+    };
+    return System.frame(name, function* () {
+      const held = ready(yield* Scene, yield* Assets.Store);
+      if (held !== undefined) {
+        yield* place(held);
+      }
+    });
+  }
+  const ready = (shown: SceneShape) =>
+    loopsIn(shown).claimFrom(handle.objectsIn(shown));
+  return System.frame(name, function* () {
+    yield* place(ready(yield* Scene));
   });
 };
