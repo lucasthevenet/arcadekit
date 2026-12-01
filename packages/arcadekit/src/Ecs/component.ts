@@ -72,6 +72,24 @@ export const GENERATIONS = (Number.MAX_SAFE_INTEGER + 1) / INDEX_RANGE;
  */
 export const NO_ENTITY = -1;
 
+/**
+ * The id that names no entity, `Entity.none`.
+ *
+ * @category Models
+ */
+export const Entity = {
+  /**
+   * No entity: what a `Field.entity` holds where none was given. `of` and a
+   * singleton's initial value take every field, so a value that points at
+   * nothing yet says so with `none`. `world.live` returns undefined for it,
+   * and `world.isAlive` is false.
+   *
+   *   const Hunter = Component.define("game/Hunter", { target: Field.entity })
+   *   world.spawn(Hunter.of({ target: Entity.none }))
+   */
+  none: NO_ENTITY as unknown as Entity.Ref,
+} as const;
+
 // The one place an id and its number are converted, either way. The storage
 // core keeps ids as numbers in `Float64Array`s.
 /** @internal The number an id is at run time. */

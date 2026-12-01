@@ -8,8 +8,8 @@
  * their members instead: `EntityId` from `Schemas`, and the services from
  * `Services`, with the world's two types, `ReadingWorld` and `WritingWorld`.
  * Of the storage core, `arcadekit/Ecs`, it gives the types a game's code
- * names, and none of its classes: a program of the storage core alone
- * imports `arcadekit/Ecs`.
+ * names, `Entity` with its value `Entity.none`, and none of its classes: a
+ * program of the storage core alone imports `arcadekit/Ecs`.
  */
 export * as Action from "./Action.ts";
 export * as App from "./App.ts";
@@ -17,8 +17,8 @@ export * as Assets from "./Assets.ts";
 export * as Color from "./Color.ts";
 export * as Component from "./Component.ts";
 export * as Driver from "./Driver.ts";
+export { Entity } from "./Ecs/component.ts";
 export type {
-  Entity,
   FieldDef,
   OnTargetDespawn,
   RefCodec,

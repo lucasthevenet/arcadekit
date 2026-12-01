@@ -22,6 +22,7 @@
  */
 export {
   Component,
+  Entity,
   entityGeneration,
   entityIndex,
   Field,
@@ -31,7 +32,6 @@ export type {
   ComponentDef,
   ComponentInput,
   ComponentValue,
-  Entity,
   FieldDef,
   FieldKind,
   InputOf,

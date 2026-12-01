@@ -85,8 +85,12 @@ export const bool = Field.bool;
  * in a `Float64Array`, eight bytes per row, and is saved and hashed as a
  * number. `eachChunk` hands out the column as a `WritableColumn` of
  * `Entity.Ref`, so that no number is written as an id. In a component spawned
- * or added bare it points at no entity: it holds -1, which is no entity's id,
- * and `world.live` returns undefined for it.
+ * or added bare it points at no entity: it holds `Entity.none`, which is no
+ * entity's id, and `world.live` returns undefined for it. A value given to
+ * `of` or a singleton's initial value names it the same way.
+ *
+ *   const Hunter = Component.define("game/Hunter", { target: Field.entity })
+ *   world.spawn(Hunter.of({ target: Entity.none }))
  *
  * **When to use**
  *
