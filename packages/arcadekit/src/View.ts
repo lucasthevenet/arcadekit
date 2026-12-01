@@ -34,6 +34,12 @@
  * the value the UI already has. An unchanged value costs the UI nothing, and a
  * view the UI doesn't watch costs the game nothing.
  *
+ * A fact of the run that the UI reacts to once, such as an offer opened or the
+ * run ended, is an event of the game. The UI reads it as a Stream, which hands
+ * it each one once, in the frame after the tick that emitted it:
+ *
+ *   ui.events(RunEnded)   // Stream<{ score: number }>
+ *
  * The UI acts by sending actions, like any other input source. The app makes
  * the bridge when it is made, and it sends only the actions the game has a
  * handler for. Any other action doesn't compile. What the bridge sends is
@@ -50,11 +56,14 @@ import { Context, Effect, Equal, Exit, Layer, Queue, Stream } from "effect";
 
 import * as Action from "./Action.ts";
 import { jsonFormOf } from "./ActionIntake.ts";
+import type * as Event from "./Event.ts";
+import type { EventBus } from "./EventBus.ts";
 import * as Plugin from "./Plugin.ts";
+import * as Services from "./Services.ts";
 import type * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
 import { make as makeSystem } from "./SystemBuild.ts";
-import { Intake, Ui } from "./ViewServices.ts";
+import { Intake, Outlet, Ui } from "./ViewServices.ts";
 
 // --- a view ----------------------------------------------------------------------
 
@@ -173,6 +182,21 @@ export interface Bridge<
    */
   readonly changes: <A>(view: View<A>) => Stream.Stream<A>;
   /**
+   * Each event of this kind that the game's ticks emit, once each, oldest
+   * first, for as long as the Stream runs: a fact of the run that the UI
+   * reacts to once, such as an offer opened or the run ended.
+   *
+   * The app hands them over once each frame is drawn, after the frame's views
+   * are published: those of every tick since the frame before. The first it
+   * hands are those of the ticks since the frame before the Stream started,
+   * and an event of an earlier frame never reaches it. While no Stream reads
+   * an event, the bridge reads none of it.
+   *
+   * Under rollback, an event a tick run again emits again is handed once, and
+   * one of a tick given up before a frame drew it is never handed.
+   */
+  readonly events: <P>(event: Event.Event<P>) => Stream.Stream<P>;
+  /**
    * Requests one of the bridge's actions from the game, with its payload. Run,
    * it is issued before the game's next tick, logged, and applied or refused
    * by its handler, just as one an input system issues for a key would be. An
@@ -192,22 +216,58 @@ export interface Bridge<
 
 const NOTHING: readonly Sent[] = Object.freeze([]);
 
+/** A listener of a view or of an event: handed a value, and nothing else. */
+type Listener = (value: never) => void;
+
 interface Slot {
   readonly view: View<unknown>;
   value: unknown;
   /** Read with `get` since it was last published. */
   asked: boolean;
-  /** Each of the slot's view: handed its value, and nothing else. */
-  readonly listeners: Set<(value: never) => void>;
+  readonly listeners: Set<Listener>;
 }
+
+/** An event the UI listens to: its listeners, and where they are in it. */
+interface Hearing {
+  readonly reader: Event.Reader<unknown>;
+  readonly listeners: Set<Listener>;
+}
+
+/**
+ * Hands each value to every listener that is still listening, even if one of
+ * them throws, and returns what the first to throw threw: the frame then
+ * fails, as for a bug there.
+ */
+const hand = (
+  listeners: ReadonlySet<Listener>,
+  values: readonly unknown[]
+): { readonly error: unknown } | undefined => {
+  let failure: { readonly error: unknown } | undefined;
+  // Copied first: a listener may stop itself, or start another.
+  const now = Array.from(listeners);
+  for (const value of values) {
+    for (const listener of now) {
+      if (listeners.has(listener)) {
+        try {
+          listener(value as never);
+        } catch (error) {
+          failure ??= { error };
+        }
+      }
+    }
+  }
+  return failure;
+};
 
 /** A UI's bridge, and the app's end of it. */
 interface Opened extends PortValue {
   readonly ui: Bridge<Action.Any>;
 }
 
-const open = (): Opened => {
+const open = (events: EventBus): Opened => {
   const slots = new Map<string, Slot>();
+  /** Each event the UI listens to, and no other. */
+  const listening = new Map<Event.Event<unknown>, Hearing>();
   let sent: Sent[] = [];
   const slotOf = (view: View<unknown>): Slot => {
     let slot = slots.get(view.name);
@@ -220,6 +280,26 @@ const open = (): Opened => {
       );
     }
     return slot;
+  };
+  /** Hands `listener` each event of the kind, once each frame is drawn. */
+  const hear = (
+    event: Event.Event<unknown>,
+    listener: Listener
+  ): (() => void) => {
+    const hearing = listening.get(event) ?? {
+      // From the frame before: what the ticks since then emitted is heard.
+      reader: events.sinceFrame(event),
+      listeners: new Set<Listener>(),
+    };
+    listening.set(event, hearing);
+    hearing.listeners.add(listener);
+    return () => {
+      hearing.listeners.delete(listener);
+      // An event nobody listens to any more is read no more.
+      if (hearing.listeners.size === 0 && listening.get(event) === hearing) {
+        listening.delete(event);
+      }
+    };
   };
   const ui: Bridge<Action.Any> = {
     get(view) {
@@ -251,6 +331,18 @@ const open = (): Opened => {
         // Only the latest value is kept for a reader that is behind.
         { bufferSize: 1, strategy: "sliding" }
       ),
+    events: (event) =>
+      // Every event is kept until it is read: each is handed once.
+      Stream.callback((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() =>
+            hear(event, (payload) => {
+              Queue.offerUnsafe(queue, payload);
+            })
+          ),
+          (stop) => Effect.sync(stop)
+        )
+      ),
     send: (action, ...payload) =>
       Effect.suspend(() => {
         const json = jsonFormOf(action, payload[0]);
@@ -277,24 +369,30 @@ const open = (): Opened => {
       }
       slot.value = value;
       if (slot.listeners.size > 0) {
-        // Every listener hears of it, even if one of them throws; the
-        // first to throw then fails the frame, as a bug there does.
-        let failure: { readonly error: unknown } | undefined;
-        // Copied first: a listener may stop itself, or start another.
-        for (const listener of Array.from(slot.listeners)) {
-          if (slot.listeners.has(listener)) {
-            try {
-              listener(value as never);
-            } catch (error) {
-              failure ??= { error };
-            }
-          }
-        }
+        const failure = hand(slot.listeners, [value]);
         if (failure !== undefined) {
           throw failure.error;
         }
       }
       return true;
+    },
+    tell() {
+      // Nobody listens: nothing is read, and nothing is made.
+      if (listening.size === 0) {
+        return;
+      }
+      let failure: { readonly error: unknown } | undefined;
+      for (const { listeners, reader } of listening.values()) {
+        const told = reader.read();
+        if (told.length > 0) {
+          // Handed even after a failure, which `failure ??= hand(…)` skips.
+          const thrown = hand(listeners, told);
+          failure ??= thrown;
+        }
+      }
+      if (failure !== undefined) {
+        throw failure.error;
+      }
     },
     take() {
       if (sent.length === 0) {
@@ -337,6 +435,8 @@ export interface PortShape {
 
 interface PortValue extends PortShape {
   readonly take: () => readonly Sent[];
+  /** Hands the UI the events it listens to: undefined with no UI there. */
+  readonly tell: (() => void) | undefined;
 }
 
 /**
@@ -355,6 +455,7 @@ const alone: PortValue = {
   watched: () => false,
   publish: () => false,
   take: () => NOTHING,
+  tell: undefined,
 };
 
 const portLayer = Layer.unwrap(
@@ -362,7 +463,8 @@ const portLayer = Layer.unwrap(
     const mount = yield* Ui;
     let port = alone;
     if (mount !== undefined) {
-      const { ui, ...opened } = open();
+      // A plugin's layer is built on the tick's own services: the app's bus.
+      const { ui, ...opened } = open((yield* Services.Events) as EventBus);
       const unmount = mount(ui);
       if (typeof unmount === "function") {
         yield* Effect.addFinalizer(() => Effect.sync(unmount));
@@ -371,7 +473,8 @@ const portLayer = Layer.unwrap(
     }
     return Layer.mergeAll(
       Layer.succeed(Port, port),
-      Layer.succeed(Intake, { take: port.take })
+      Layer.succeed(Intake, { take: port.take }),
+      Layer.succeed(Outlet, { tell: port.tell })
     );
   })
 );
@@ -391,11 +494,15 @@ const Send = System.input("arcadekit/View.Send", function* () {
 /**
  * Connects an app to its UI: with `View.mount`, it makes the bridge and hands
  * it to the UI when the app is made. A plugin whose systems are made with
- * `View.publish`, or whose UI sends actions, lists it in `plugins`.
+ * `View.publish`, whose UI sends actions, or whose UI hears events lists it
+ * in `plugins`.
  *
  * - The UI's requests are issued in the input stage, just before a tick, in the
  *   order they were sent, with `Actions.enqueue`: logged, and applied at the
  *   start of the tick.
+ * - The events the UI reads with `ui.events` are handed to it once the frame
+ *   stage has run, after the views are published. While it reads none, the
+ *   frame reads none.
  * - Without `View.mount`, the plugin does nothing.
  *
  * @category Plugins

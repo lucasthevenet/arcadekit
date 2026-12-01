@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
+import { Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
 
 import {
   Action,
@@ -7,6 +7,7 @@ import {
   Commands,
   Component,
   Driver,
+  Event,
   Field,
   Plugin,
   Query,
@@ -16,6 +17,7 @@ import {
   State,
   System,
   Time,
+  Timeline,
   View,
   World,
 } from "../src/index.ts";
@@ -1245,6 +1247,222 @@ describe("what the UI sends", () => {
         expect(said).toEqual([true, false, true, false, true, false]);
       })
   );
+});
+
+// --- a run whose facts the UI hears ------------------------------------------------
+const Granted = Event.define(
+  "vw/Granted",
+  Schema.Struct({ relic: Schema.String })
+);
+const Grant = Action.define("vw/Grant", {
+  payload: Schema.Struct({ relic: Schema.String }),
+});
+const Granting = App.define({
+  plugins: [View.plugin],
+  handlers: [
+    Action.handler(Grant, function* ({ relic }) {
+      (yield* Event.Emitter(Granted)).emit({ relic });
+    }),
+  ],
+});
+
+/** Plays the game above with a UI, and returns the app and the bridge it handed the UI. */
+const granting = Effect.fnUntraced(function* () {
+  const kept = keeper<typeof Grant>();
+  const app = yield* App.make(Granting).pipe(
+    Effect.provide(View.mount(Granting, kept.mount))
+  );
+  return { app, ui: kept.ui() };
+});
+
+/**
+ * A UI that only notes the events its Stream hands it, read in a fiber of
+ * its own until `stop`.
+ */
+const hear = Effect.fnUntraced(function* <P>(
+  ui: View.Bridge,
+  event: Event.Event<P>
+) {
+  const heard: P[] = [];
+  const reading = yield* Effect.forkChild(
+    Stream.runForEach(ui.events(event), (payload) =>
+      Effect.sync(() => {
+        heard.push(payload);
+      })
+    ),
+    { startImmediately: true }
+  );
+  return { heard, stop: Fiber.interrupt(reading) };
+});
+
+/** Draws a frame, and lets each reader take what the frame handed it. */
+const drawn = <E>(app: { readonly frame: () => Effect.Effect<void, E> }) =>
+  Effect.andThen(app.frame(), Effect.yieldNow);
+
+describe("an event the UI hears", () => {
+  it.effect(
+    "is handed to the UI once, in the frame after its tick, however many ticks ran",
+    () =>
+      Effect.gen(function* () {
+        const { app, ui } = yield* granting();
+        const { heard } = yield* hear(ui, Granted);
+        // An event has no value to start from: nothing is handed at once.
+        yield* Effect.yieldNow;
+        expect(heard).toEqual([]);
+        yield* app.enqueue(Grant, { relic: "axe" });
+        yield* app.enqueue(Grant, { relic: "bow" });
+        yield* app.tick(1);
+        yield* app.enqueue(Grant, { relic: "cap" });
+        yield* app.tick(1);
+        // A tick hands nothing: a frame does.
+        yield* Effect.yieldNow;
+        expect(heard).toEqual([]);
+        yield* drawn(app);
+        expect(heard).toEqual([
+          { relic: "axe" },
+          { relic: "bow" },
+          { relic: "cap" },
+        ]);
+        // A frame with none hands none, and what was handed isn't again.
+        yield* drawn(app);
+        yield* app.tick(1);
+        yield* drawn(app);
+        expect(heard.length).toBe(3);
+      })
+  );
+
+  it.effect(
+    "is handed to a Stream only from the frame before it started, and until it ended",
+    () =>
+      Effect.gen(function* () {
+        const { app, ui } = yield* granting();
+        // Nobody reads it: the axe is heard by no one, then or later.
+        yield* app.enqueue(Grant, { relic: "axe" });
+        yield* app.tick(1);
+        yield* drawn(app);
+        const first = yield* hear(ui, Granted);
+        yield* drawn(app);
+        expect(first.heard).toEqual([]);
+        yield* app.enqueue(Grant, { relic: "bow" });
+        yield* app.tick(1);
+        yield* drawn(app);
+        expect(first.heard).toEqual([{ relic: "bow" }]);
+        // A second Stream of the same event, started later.
+        const second = yield* hear(ui, Granted);
+        yield* drawn(app);
+        expect(second.heard).toEqual([]);
+        yield* first.stop;
+        yield* app.enqueue(Grant, { relic: "cap" });
+        yield* app.tick(1);
+        yield* drawn(app);
+        expect(first.heard).toEqual([{ relic: "bow" }]);
+        expect(second.heard).toEqual([{ relic: "cap" }]);
+        // Nobody reads it again: nothing waits for the next one.
+        yield* second.stop;
+        yield* app.enqueue(Grant, { relic: "dart" });
+        yield* app.tick(1);
+        yield* drawn(app);
+        const third = yield* hear(ui, Granted);
+        yield* drawn(app);
+        expect(third.heard).toEqual([]);
+      })
+  );
+
+  it.effect(
+    "is handed the ticks since the frame before to a Stream started between frames",
+    () =>
+      Effect.gen(function* () {
+        const { app, ui } = yield* granting();
+        yield* app.enqueue(Grant, { relic: "axe" });
+        yield* app.tick(1);
+        yield* drawn(app);
+        // A tick after the frame, then a UI that starts reading, as a panel
+        // opened between two frames.
+        yield* app.enqueue(Grant, { relic: "bow" });
+        yield* app.tick(1);
+        const { heard } = yield* hear(ui, Granted);
+        yield* drawn(app);
+        expect(heard).toEqual([{ relic: "bow" }]);
+      })
+  );
+
+  it.effect(
+    "is heard once when a rollback runs its tick again, and never from a tick given up before a frame drew it",
+    () =>
+      Effect.gen(function* () {
+        const { app, ui } = yield* granting();
+        const { heard } = yield* hear(ui, Granted);
+        const first = yield* Timeline.capture(app);
+        yield* app.enqueue(Grant, { relic: "axe" });
+        yield* app.tick(1);
+        yield* drawn(app);
+        expect(heard).toEqual([{ relic: "axe" }]);
+        // The prediction was right: the tick run again grants the axe again.
+        yield* Timeline.rewind(app, first, { again: true });
+        yield* app.enqueue(Grant, { relic: "axe" });
+        yield* app.tick(1);
+        yield* drawn(app);
+        expect(heard).toEqual([{ relic: "axe" }]);
+        // It was wrong, and no frame drew it: the bow is heard by no one.
+        const second = yield* Timeline.capture(app);
+        yield* app.enqueue(Grant, { relic: "bow" });
+        yield* app.tick(1);
+        yield* Timeline.rewind(app, second, { again: true });
+        yield* app.enqueue(Grant, { relic: "cap" });
+        yield* app.tick(1);
+        yield* drawn(app);
+        expect(heard).toEqual([{ relic: "axe" }, { relic: "cap" }]);
+      })
+  );
+
+  it.effect("is handed to the UI after the frame's views are published", () =>
+    Effect.gen(function* () {
+      const Clock = View.define("vw/Clock", 0);
+      const Shown = App.define({
+        plugins: [View.plugin],
+        systems: [
+          View.publish(Clock, function* () {
+            return (yield* Time).tick;
+          }),
+        ],
+        handlers: Granting.handlers,
+      });
+      const kept = keeper<typeof Grant>();
+      const app = yield* App.make(Shown).pipe(
+        Effect.provide(View.mount(Shown, kept.mount))
+      );
+      const ui = kept.ui();
+      // What the clock showed when each relic was handed.
+      const shown: string[] = [];
+      yield* Effect.forkChild(
+        Stream.runForEach(ui.events(Granted), ({ relic }) =>
+          Effect.sync(() => {
+            shown.push(`${relic} at ${ui.get(Clock)}`);
+          })
+        ),
+        { startImmediately: true }
+      );
+      yield* Effect.forkChild(Stream.runDrain(ui.changes(Clock)), {
+        startImmediately: true,
+      });
+      yield* app.enqueue(Grant, { relic: "axe" });
+      yield* app.tick(1);
+      yield* drawn(app);
+      expect(shown).toEqual(["axe at 1"]);
+    })
+  );
+
+  it("is typed by its event", () => {
+    const check = (ui: View.Bridge) => {
+      expectTypeOf(ui.events(Granted)).toEqualTypeOf<
+        Stream.Stream<{ readonly relic: string }>
+      >();
+      expectTypeOf(ui.events(Event.define("vw/Ended"))).toEqualTypeOf<
+        Stream.Stream<void>
+      >();
+    };
+    expectTypeOf(check).toBeFunction();
+  });
 });
 
 describe("the bridge", () => {

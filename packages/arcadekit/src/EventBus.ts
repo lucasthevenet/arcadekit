@@ -6,7 +6,13 @@ import { isPlain } from "./Ecs/Store.ts";
 import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { STORE, decode, encode } from "./Event.ts";
-import type { Emitter, Event, Invalid, ReadingEvents } from "./Event.ts";
+import type {
+  Emitter,
+  Event,
+  Invalid,
+  Reader,
+  ReadingEvents,
+} from "./Event.ts";
 import { Outbox } from "./EventOutbox.ts";
 import type { Stage, Told } from "./EventOutbox.ts";
 
@@ -513,6 +519,17 @@ export class EventBus implements ReadingEvents {
       mine.set(def, handle as Emitter<unknown>);
     }
     return handle;
+  }
+
+  /**
+   * Returns a handle for outside code, whatever is running, which reads each
+   * event the ticks emitted since the frame stage last ran: a UI's bridge
+   * reads through it once each frame is drawn.
+   * @internal
+   */
+  sinceFrame<P>(def: Event<P>): Reader<P> {
+    this.waiting.channel(def);
+    return this.outbox.outside(def, "frame");
   }
 
   /**

@@ -108,6 +108,38 @@ Once `send` has taken an action, the UI isn't told its outcome. A refusal by the
 
 A bridge refuses two different views with the same name.
 
+## Hear the game's events
+
+A view shows how the game is. A fact of the run that the UI reacts to once, such as an offer opened, a relic granted or the run ended, is an [event](events-and-actions.md#emit-and-read-an-event) of the game. The UI reads it with `ui.events(event)`, a Stream:
+
+```ts
+import { Event } from "arcadekit";
+import type { View } from "arcadekit";
+import { Effect, Schema, Stream } from "effect";
+
+// In the protocol, beside the views and the actions.
+export const RunEnded = Event.define(
+  "game/RunEnded",
+  Schema.Struct({ score: Schema.Int })
+);
+
+// In the UI.
+export const showEnd = (root: Element, ui: View.Bridge) =>
+  Stream.runForEach(ui.events(RunEnded), ({ score }) =>
+    Effect.sync(() => {
+      root.textContent = `Final score: ${score}`;
+    })
+  );
+```
+
+The game emits the event as any other, from a system of the tick or a handler, and lists nothing for the UI. `View.plugin` hands each Stream the events it reads.
+
+- The Stream hands each event once, in the frame after the tick that emitted it, however many ticks ran since the frame before, oldest first. It hands nothing when it starts, since an event has no value to start from.
+- A Stream started between two frames hears what the ticks since the frame before emitted. An event of an earlier frame never reaches it.
+- While no Stream reads an event, the bridge reads none of it, and keeps none for a Stream to come.
+- The events are handed at the end of the frame stage, once the frame's views are published, so a view the UI reads already shows the frame an event is of.
+- Every event is kept until the Stream's reader takes it, so a reader that is behind loses none.
+
 ## Connect the UI and the game at the entry point
 
 ```ts title="main.ts"
@@ -190,6 +222,8 @@ export const ShowHudWhilePlaying = ShowHud.pipe(
 ## Show views under rollback
 
 In a multiplayer game played with [rollback](sessions.md), a tick can run again. The frame stage hears its events once, but it has already shown what it showed of the prediction. The UI can show a score that is later rolled back. A view that must show only final results checks `session.confirmed`.
+
+A Stream of `ui.events` hands each event once too. An event that a tick run again emits again isn't heard twice, and one of a tick given up before a frame drew it is never heard. One that a frame drew was heard, and stays heard after the rollback.
 
 ## Read more
 

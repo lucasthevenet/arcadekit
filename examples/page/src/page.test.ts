@@ -96,6 +96,7 @@ const play = Effect.fnUntraced(function* (
       get: bridge.get,
       send: bridge.send,
       changes: bridge.changes,
+      events: bridge.events,
       subscribe: (view, listener) => {
         // What the game tells it: not the value a subscriber is handed at once.
         let subscribed = false;
