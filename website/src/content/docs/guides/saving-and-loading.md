@@ -61,38 +61,35 @@ import { Browser } from "arcadekit/Browser";
 import { Effect, Option } from "effect";
 
 const Game = App.define({ plugins: [Plugin.make("game/Game", {})] });
-const button = (id: string) => document.querySelector<HTMLElement>(id)!;
+
+/** Keeps the game in slot 2. */
+const keep = (app: App.Any) =>
+  Effect.flatMap(Save.make(app), (save) => Save.write("slot2", save));
+
+/** Loads slot 2 into the game, if it holds a save. */
+const restore = (app: App.Any) =>
+  Effect.flatMap(Save.read("slot2"), (saved) =>
+    Option.isSome(saved) ? Save.load(app, saved.value) : Effect.void
+  );
 
 Browser.runMain(
-  Driver.run(Game, {
-    hz: 60,
-    ready: (app) =>
-      Effect.gen(function* () {
-        // A button runs an Effect of its own, with what the game was given.
-        const runSync = Effect.runSyncWith(yield* Effect.context<Save.Store>());
-        button("#save").onclick = () =>
-          runSync(
-            Effect.flatMap(Save.make(app), (save) => Save.write("slot2", save))
-          );
-        button("#load").onclick = () =>
-          runSync(
-            Effect.flatMap(Save.read("slot2"), (saved) =>
-              Option.isSome(saved) ? Save.load(app, saved.value) : Effect.void
-            )
-          );
-      }),
-  }).pipe(Effect.provide(Save.layer(Browser.saves("mygame")))),
+  Effect.scoped(
+    Effect.gen(function* () {
+      const run = yield* Driver.start(Game, { hz: 60 });
+      // The game goes on from slot 2, and is kept there a minute in.
+      yield* restore(run.app);
+      yield* Effect.sleep("1 minute");
+      yield* keep(run.app);
+      return yield* run.join;
+    })
+  ).pipe(Effect.provide(Save.layer(Browser.saves("mygame")))),
   { target: document.querySelector("canvas")! }
 );
 ```
 
-A **slot** is a name a save is kept under in `Save.Store`. `Save.write(slot, save)` keeps it, in place of what the slot held, and `Save.read(slot)` reads it back, or none for an empty slot. A click runs between two frames, so between two ticks, where `Save.make(app)` and `Save.load` work. The game goes on drawing and playing through a load.
+A **slot** is a name a save is kept under in `Save.Store`. `Save.write(slot, save)` keeps it, in place of what the slot held, and `Save.read(slot)` reads it back, or none for an empty slot. An Effect that a program yields runs between two frames, so between two ticks, where `Save.make(app)` and `Save.load` work. The game goes on drawing and playing through a load.
 
-A button runs its Effect with `runSync`, which `ready` makes from the program's context, as in [running a game](running-a-game.md#call-the-app-from-outside-an-effect):
-
-- `Browser.saves` keeps and reads a slot at once, so the Effect finishes in the click. `runSync` throws what it fails with to the click, which the page reports, such as the `Save.StoreFailed` of a page whose storage is full.
-- A store of your own that waits, such as one on a server, makes `runSync` throw that the Effect can't finish at once. Run it with `Effect.runPromiseWith` in its place. Its promise rejects with what the Effect fails with, which the page reports as a rejection nothing handles, and which a `.catch` can show the player.
-- `Effect.runForkWith` would lose the failure in a fiber that nobody reads.
+A menu's Save and Load buttons run `keep` and `restore` in a `Command.Service` of the game's own, which reaches the run with [`Screen.run`](ui.md#read-views-hear-events-and-send-actions). Its failure, such as the `Save.StoreFailed` of a page whose storage is full, comes back to the menu as the Command's result.
 
 | Store | Keeps the saves |
 | --- | --- |
@@ -138,9 +135,13 @@ const Autosave = System.tick("game/Autosave", function* () {
 const Game = App.define({ systems: [LevelEnd, Autosave] });
 
 Browser.runMain(
-  Driver.run(Game, { hz: 60, ready: (app) => Save.autosave(app) }).pipe(
-    Effect.provide(Save.layer(Browser.saves("mygame")))
-  ),
+  Effect.scoped(
+    Effect.gen(function* () {
+      const run = yield* Driver.start(Game, { hz: 60 });
+      yield* Save.autosave(run.app);
+      return yield* run.join;
+    })
+  ).pipe(Effect.provide(Save.layer(Browser.saves("mygame")))),
   { target: document.querySelector("canvas")! }
 );
 ```
@@ -152,7 +153,7 @@ The rules ask for a save with the event `Save.Asked`, which names a slot. `Save.
 - A save that can't be taken, or a slot the store can't keep, is logged as an error, and the game goes on. The next ask tries again, and [the slot's status](#tell-the-player-whether-the-game-is-saved) says so meanwhile.
 - A store of the game's own fails with `Save.StoreFailed` when it can't keep a slot. One that throws in its place has a bug, which isn't caught: the tick that asked dies with it, and so does `Driver.run`.
 - A game that nothing autosaves, as a replay or a server, asks and nothing happens.
-- It keeps saves for as long as the scope it runs in lasts: with `ready`, for as long as the game runs.
+- It keeps saves for as long as the scope it runs in lasts: in the program's scope, for as long as the game runs.
 
 ## Tell the player whether the game is saved
 

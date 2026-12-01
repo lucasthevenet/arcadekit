@@ -39,6 +39,18 @@ export interface SceneShape {
    * stays as a test sets it when its renderer has no `size`.
    */
   size: { readonly width: number; readonly height: number };
+  /**
+   * Whether the canvas keeps the last frame drawn, as it does while a lesson
+   * is open over the game. A frame system sets it from the game's state.
+   * While it is set, `Three.Render` renders nothing, unless the canvas's size
+   * changed since the last frame. The frame's systems still run. Defaults to
+   * false.
+   *
+   *   const Hold = System.frame("game/Hold", function* () {
+   *     (yield* Three.Scene).hold = (yield* Singleton.Read(Lesson)).open
+   *   })
+   */
+  hold: boolean;
 }
 
 /**

@@ -47,12 +47,12 @@ Everything a multiplayer game needs is in `arcadekit/Net`, not in `arcadekit`, s
 Pass each message from another peer to `session.receive(message)`. Usually a [transport](transports-and-relays.md) carries messages both ways and a driver steps the session, so your game never calls these itself. To carry messages some other way, turn them into bytes with `yield* Message.encode(message)` and back with `Message.decode(bytes)`, which returns an `Exit`. Each fails with `Message.Invalid` for what isn't a message.
 
 - A game begins with its peers agreeing on who plays, a seed and its settings, in a [lobby](lobbies.md): `Session.make(Duel, { ...start, hz: 60 })` with what `lobby.start` succeeds with.
-- Make every peer alike: the same game, the same seed or save, the same `hz` and the same peer names. A peer made with another game, `hz`, names or starting tick stops every peer with `Drift.Unlike`. A different seed shows as `Drift.Drifted`. See [detecting drift](detecting-drift.md).
+- Make every peer alike: the same game, the same seed or save, the same `alike`, the same `hz` and the same peer names. A peer made with another game, `alike`, `hz`, names or starting tick stops every peer with `Drift.Unlike`. A different seed shows as `Drift.Drifted`. See [detecting drift](detecting-drift.md).
 - A session begins at whatever tick its app does, so a game can start from a save that every peer loaded.
 - Give each peer its own name as `me`, and every other peer's name in `others`, in any order. A name given twice, as `me` and in `others` or twice in `others`, doesn't compile when the compiler knows the names. When it knows them only as strings, `Session.make` throws.
 - Every peer sends one message per tick, usually empty, which tells the others it has nothing more for that tick.
 - Messages can arrive in any order and more than once. A duplicate, or a message from a name that isn't one of the other peers, is dropped. A message with actions for a tick that ran without them makes the session rewind and run that tick again, as [run ahead of the network](#run-ahead-of-the-network) shows.
-- `session.waitingFor` names the peers the next tick is waiting for. The peers are fixed, and every message must arrive. [A session needs every peer on every tick](../concepts/several-players.md#a-session-needs-every-peer-on-every-tick) explains why.
+- `session.waitingFor` names the peers the next tick is waiting for. The peers are fixed, though one can [leave](#leave-a-game), and every message must arrive. [A session needs every peer on every tick](../concepts/several-players.md#a-session-needs-every-peer-on-every-tick) explains why.
 - A session's tick runs the input stage first, as a driver does before an app's tick. A key pressed while the peer waits for another goes into its next message.
 
 ## Run ahead of the network
@@ -103,33 +103,35 @@ const say = (text: string) =>
     status.textContent = text;
   });
 
-const program = Driver.run(
+const program = Effect.scoped(
   Effect.gen(function* () {
-    const session = yield* Session.make(Duel, {
-      seed: 1,
-      me: "ada",
-      others: ["grace"],
-      hz: 60,
-    });
-    return yield* Transport.connect(session);
-  }),
-  {
-    // Handed the connection before the first frame. What it forks lasts
-    // as long as the run.
-    ready: (online) =>
-      Effect.forkScoped(
-        Effect.repeat(
-          Effect.suspend(() =>
-            say(
-              online.waitingFor.length === 0
-                ? ""
-                : `Waiting for ${online.waitingFor.join(", ")}`
-            )
-          ),
-          Schedule.spaced("250 millis")
-        )
-      ),
-  }
+    const run = yield* Driver.start(
+      Effect.gen(function* () {
+        const session = yield* Session.make(Duel, {
+          seed: 1,
+          me: "ada",
+          others: ["grace"],
+          hz: 60,
+        });
+        return yield* Transport.connect(session);
+      })
+    );
+    const online = run.app;
+    // What the page says while it waits, for as long as the run.
+    yield* Effect.forkScoped(
+      Effect.repeat(
+        Effect.suspend(() =>
+          say(
+            online.waitingFor.length === 0
+              ? ""
+              : `Waiting for ${online.waitingFor.join(", ")}`
+          )
+        ),
+        Schedule.spaced("250 millis")
+      )
+    );
+    return yield* run.join;
+  })
 ).pipe(
   Effect.catchTags({
     DriftDrifted: (drifted) =>
@@ -151,9 +153,9 @@ Browser.runMain(program, { target: document.querySelector("canvas")! });
 
 `Transport.connect` connects the session to a transport and returns the session connected, which a driver steps in the session's place. The driver ticks it `hz` times a second, the rate every peer is made with, and draws the game through it. A driver of a session takes neither `hz` nor `ticks`, and giving it either doesn't compile.
 
-- The connection is the session and more: its `app`, `waitingFor`, `confirmed`, `drifted` and `stats` are the session's, and `away` lists the peers the transport said left. `Driver.run` hands it to `ready`, where a page reads what to show the player.
-- What ends the game is a failure of `Driver.run`, caught by its tag: `"DriftDrifted"` and `"DriftUnlike"` for peers that are [no longer playing one game](detecting-drift.md), `"TransportLeft"` for a peer that stayed away, `"TransportClosed"` for a socket closed for good, and `"SaveRefused"` for a game that can't be captured.
-- Its `close` stops listening on the transport and closes the session. `Driver.run` closes it when it ends, as it closes an app.
+- The connection is the session and more: its `app`, `waitingFor`, `confirmed`, `drifted` and `stats` are the session's, and `away` lists the peers the transport said left. `Driver.start` hands it back as `run.app`, where a page reads what to show the player.
+- What ends the game is a failure of the run's `join`, caught by its tag: `"DriftDrifted"` and `"DriftUnlike"` for peers that are [no longer playing one game](detecting-drift.md), `"TransportLeft"` for a peer that stayed away, `"TransportClosed"` for a socket closed for good, and `"SaveRefused"` for a game that can't be captured.
+- Its `close` stops listening on the transport and closes the session. The run closes it when it ends, as it closes an app.
 - Key presses, the UI and `session.app.enqueue` all feed this peer's next message, as in a single-player game.
 - `session.tick()` takes no delta. Each tick simulates `1 / hz` seconds.
 
@@ -163,9 +165,135 @@ Two machines' clocks never run at quite the same rate. A peer whose clock runs f
 
 A driver runs a session's ticks at half their rate while its `lead` is 2 or more, so the others catch up. A program that steps a session by hand reads `session.lead` and waits a tick itself.
 
+## Keep playing in a background tab
+
+```ts sketch
+Browser.runMain(program, {
+  target: document.querySelector("canvas")!,
+  whenHidden: "play",
+});
+```
+
+A page pauses its frame loop while it is hidden, as when its player shows another tab, and the other peers wait for a peer that is paused. With `whenHidden: "play"`, a co-op game goes on while one player looks at another tab, and that player's peer keeps sending and receiving on every tick.
+
+- While the page is shown, the loop follows its repaints, as without the option.
+- While it is hidden, a worker's timer calls the loop 60 times a second, since a hidden page slows its own timers to once a second. `Driver.Display` never says the page is hidden.
+- While it is hidden, Effect's scheduler runs what it queues in tasks that a `MessageChannel` posts, which a hidden page doesn't slow down. A WebSocket's messages go out and come in on every tick.
+- The frame stage runs in each frame, though nobody sees it. The page's sound sleeps until the page is shown again.
+- A timer of the game's own, such as `Effect.sleep`, still fires at most once a second while the page is hidden.
+- The worker runs a script from a Blob URL. A page whose Content Security Policy restricts workers must allow `worker-src blob:`.
+
+A single-player game leaves the option out, and pauses while nobody sees it.
+
+## Draw from this player's point of view
+
+A frame system reads who plays at this machine with `yield* Me`, to draw the game as that player sees it. Here the camera follows the player's own hero:
+
+```ts
+import {
+  Action,
+  Commands,
+  Component,
+  Field,
+  Me,
+  Query,
+  System,
+} from "arcadekit";
+
+const Hero = Component.define("game/Hero", {
+  owner: Field.json<string | undefined>(undefined), // who plays it
+  x: Field.f32,
+  y: Field.f32,
+});
+const Heroes = Query.all(Hero);
+
+const Join = Action.define("game/Join");
+const join = Action.handler(Join, function* (_, { from }) {
+  // The hero is the player's who issued the action.
+  (yield* Commands.spawns(Hero)).spawn(Hero.of({ owner: from, x: 0, y: 0 }));
+});
+
+const Camera = System.local(() => ({ x: 0, y: 0 }));
+
+const Follow = System.frame("game/Follow", function* () {
+  const me = yield* Me; // "ada" on ada's machine, "grace" on grace's
+  const camera = yield* System.Kept(Camera);
+  (yield* Query.View(Heroes)).each((hero) => {
+    if (hero.owner === me) {
+      camera.x = hero.x;
+      camera.y = hero.y;
+    }
+  });
+});
+```
+
+- In a session, `Me` is the session's `me`. An input system reads it too.
+- In an app that no session steps, `Me` is `undefined`, the same as the `from` of an action that the app issued itself. A game that marks each player's things with `from`, as `join` does, finds the player's own by `Me` alone and in a session.
+- A system of the tick, an action's handler, a state's hook or a plugin's setup that requires `Me` doesn't compile. Each peer has its own `Me`, and every peer runs the same tick. A handler reads its action's `from`.
+
+## Leave a game
+
+```ts
+import { Action, App, Driver, Plugin } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Relay, Session, Transport } from "arcadekit/Net";
+import { Effect } from "effect";
+
+// What leaving does is the game's own: every peer applies it.
+const Leave = Action.define("game/Leave");
+const leave = Action.handler(Leave, function* (_, { from }) {
+  // `from` is the peer that left: take its hero out of the game
+});
+const Game = Plugin.make("game/Game", { handlers: [leave] });
+const Raid = App.define({ plugins: [Game] });
+const program = Effect.scoped(
+  Effect.gen(function* () {
+    const run = yield* Driver.start(
+      Effect.gen(function* () {
+        const session = yield* Session.make(Raid, {
+          seed: 1,
+          me: "ada",
+          others: ["edsger", "grace"],
+          hz: 60,
+        });
+        return yield* Transport.connect(session);
+      })
+    );
+    // Ten minutes in, this peer leaves.
+    yield* Effect.sleep("10 minutes");
+    yield* run.app.app.enqueue(Leave);
+    // Until every other peer has heard it.
+    yield* run.app.leave;
+    yield* run.stop;
+  })
+).pipe(
+  Effect.provide(
+    Transport.layerWebSocket(
+      Relay.address("wss://relay.example.com/rooms", {
+        room: "blue",
+        peer: "ada",
+      })
+    )
+  )
+);
+
+Browser.runMain(program, { target: document.querySelector("canvas")! });
+```
+
+A peer leaves with `online.leave`, and the others play on without it. What leaving does is up to the game, with an action of its own that the peer enqueues first.
+
+- `leave` makes this peer's messages up to its last tick, the one its next message would be for, and flags the last one as its last. What the player issued since its previous message, `Leave` here, applies on that tick on every peer, with this peer as `from`. Take its hero out there, as any action would.
+- Once a peer has every message of the one that left, no later tick waits for it, and no hash check waits for its hash. Each peer's `left` lists it, and its `waitingFor` and `away` never do. Its socket closing fails no tick with `Transport.Left`.
+- `online.leave` sends the last messages, then waits until every other peer has heard them. It sends them again to a peer that joins again after its socket dropped. It waits for as long as `awayFor`, and succeeds with whether every other peer heard them. A menu's Leave button runs it in a `Command.Service` of the game's own, since it waits for the network.
+- The peer that left runs ticks up to its last, and no more. Its page ends the run once `leave` is done, here by stopping it.
+- A session stepped by hand leaves with `session.leave`. It puts the last messages in `outgoing`, and keeps them for `resend` until every other peer has heard them.
+
+A peer that crashes, or whose tab closes, says nothing, so the others wait for it. After `awayFor`, the game ends for every peer with `Transport.Left`. Dropping such a peer needs every peer left to agree on its last tick, which a session doesn't do.
+
 ## Prepare a game for online play
 
 - **Check `from`, not the payload.** A handler receives the peer that issued an action. Check permissions against `from`, never against a name in the payload. See [check who issued an action](events-and-actions.md#check-who-issued-an-action).
+- **Read each player's controls by name.** Each peer reports its own controls, and the world keeps each player's apart. A tick reads one player's with `Input.Read(control, player)`, for each of `Input.Players`, so each hero follows its own player's stick on every peer. Without a player, a tick reads none of the session's. See [read each player's controls](input.md#read-each-players-controls).
 - **Keep everything the simulation reads in the world.** A rewind restores the world and the app's pending work, and nothing else.
   - A variable of a module that a system reads isn't restored, and nothing tells it the game rewound. A counter kept there goes on from the future that the rewind gave up. A tick system can't require a service of your own, which could keep such state. `Session.syncTest` runs each tick twice from the same moment, and names the first system that ran differently. See [testing several peers](testing-peers.md#check-that-a-rewind-runs-the-same).
   - A `Field.transient` field is `undefined` afterwards where something changed its table since the moment, and keeps its value elsewhere. See [capturing and rewinding](capturing-and-rewinding.md).

@@ -92,22 +92,24 @@ const View = Three.camera2d("game/View", {
   within: level,
 });
 
-const Crates = Three.instancesFrom("game/Crates", {
-  of: Crate,
-  transform: Transform2d,
-  from: Deck,
-  look: ({ crate }) => Three.sprite(crate),
-});
-const Heroes = Three.instancesFrom("game/Heroes", {
-  of: Player,
-  transform: Transform2d,
-  from: Deck,
-  look: ({ hero }) => Three.sprite(hero, { height: 2 }),
-  // In front of the crates.
-  prepare: (mesh) => {
-    mesh.position.z = 1;
-  },
-});
+const Crates = Three.instances(
+  Three.batch("game/Crates", {
+    from: Deck,
+    look: ({ crate }) => Three.sprite(crate),
+  }),
+  { of: Crate, transform: Transform2d }
+);
+const Heroes = Three.instances(
+  Three.batch("game/Heroes", {
+    from: Deck,
+    look: ({ hero }) => Three.sprite(hero, { height: 2 }),
+    // In front of the crates.
+    prepare: (mesh) => {
+      mesh.position.z = 1;
+    },
+  }),
+  { of: Player, transform: Transform2d }
+);
 
 const Click = Input.button("game/Click", [Input.pointerButton()]);
 
@@ -158,7 +160,7 @@ The player starts in the level's bottom left corner, and the view stops at the l
 
 ## Sprites
 
-`Three.sprite(texture, { width, height })` makes a look: a quad of the texture, centred on its entity, in a `MeshBasicMaterial` that needs no light and keeps the picture's transparency. Given one side, the other follows the picture's shape, and given none, it is 1 high. `Three.instancesFrom` draws a kind as instances of it, built once each time the bundle loads, so the picture's size is known. An instance's `Color.Rgb` tints it.
+`Three.sprite(texture, { width, height })` makes a look: a quad of the texture, centred on its entity, in a `MeshBasicMaterial` that needs no light and keeps the picture's transparency. Given one side, the other follows the picture's shape, and given none, it is 1 high. A `Three.batch` built `from` a bundle has it as its look, built once each time the bundle loads, so the picture's size is known, and `Three.instances` draws a kind as instances of it. An instance's `Color.Rgb` tints it.
 
 A texture that is still loading has no size, and a sprite of it given one side or none throws. Build it in `look`, or give both sides.
 

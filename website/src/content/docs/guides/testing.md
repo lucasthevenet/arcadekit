@@ -141,9 +141,9 @@ To check that a level's assets are released when the level ends, give the level 
 
 ## Act as the UI
 
-`game.ui` is the bridge the app hands its UI, for a game with `View.plugin`, and `undefined` for one without, which then doesn't compile where it is read. The test acts as the UI: it subscribes to the views it reads, since a view that nothing listens to is computed only in the frame after `get` reads it. It reads them with `get` or its listeners, acts with `send`, and steps the game.
+`game.ui` is the bridge the app hands its UI, for a game with `View.plugin`, and `undefined` for one without, which then doesn't compile where it is read. The test acts as the UI: it reads views with `get`, a frame after it asks, or as a Stream with `changes`, hears events with `events`, sends actions with `yield* game.ui.send(Start)`, and steps the game.
 
-To test a UI, mount it with `View.mount` in a document, with `// @vitest-environment happy-dom` at the top of the file. Count what the UI was told, and count what changed in the document with a `MutationObserver`. See [a UI](ui.md).
+A UI built with Effect UI is tested with Effect UI's own tests. A Scene renders a component without running its mounts and Commands, and checks what it asked for: `expectMount(Screen.mount({ run, paused: true }))` after a click on Pause, and `resolve(Screen.send(Start), Component.noop)` for a send. A view or an event reaches it as `subscription(key, message)`. See [a UI](ui.md).
 
 ## Check a game against its replay
 
@@ -153,4 +153,4 @@ Play a game in a test, replay its recording with `Replay.verify(recording, game)
 
 - [Testing by hand](testing-by-hand.md): the frame stage run by hand, a stand-in of your own, and what a game drew.
 - [Testing several peers](testing-peers.md): a network in memory, and a check that a rewind runs a tick the same.
-- arcadekit's own tests, in [`packages/arcadekit/test`](../../../../../packages/arcadekit/test), play games through every part of the package. [`examples/page/src/page.test.ts`](../../../../../examples/page/src/page.test.ts) mounts the example page's two UIs in a document and plays the game through them.
+- arcadekit's own tests, in [`packages/arcadekit/test`](../../../../../packages/arcadekit/test), play games through every part of the package. [`examples/page/src/page.test.ts`](../../../../../examples/page/src/page.test.ts) checks the example page in a Scene, and its `check.ts` plays the built page in a browser.

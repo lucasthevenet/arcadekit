@@ -45,6 +45,14 @@ ECMAScript fixes the result of `+`, `-`, `*`, `/` and `%`, and of `Math.sqrt`, `
 
 Two engines can give different bits for the same call to one of these. A tick that calls one can then end on a different world in each, so peers in different engines come apart, and a replay recorded in one engine diverges in another.
 
+A tick calls [`arcadekit/Exact`](/reference/arcadekit/Exact) instead, which gives the same bits in every engine:
+
+| Instead of | Use |
+| --- | --- |
+| `Math.sin` and `Math.cos` | `Exact.sin` and `Exact.cos` |
+| `Math.hypot(x, y)` | `Exact.hypot(x, y)` |
+| `base ** n` and `Math.pow(base, n)`, for a whole `n` | `Exact.powInt(base, n)` |
+
 Take a rotation from an angle with `Transform3d.axisAngle`, which is the same in every engine. To turn something by about `2 * t` radians each tick, for a small `t`, keep its direction as a vector and turn it by the cosine `(1 - t * t) / (1 + t * t)` and the sine `2 * t / (1 + t * t)`, as the cards of [`examples/three`](../../../../../examples/three/src/main.ts) turn.
 
 ## Real-time work runs outside the app's scheduler
@@ -100,4 +108,4 @@ In a multiplayer game, a broken rule is caught at the first hash check after it 
 ## Read more
 
 - [Saving and loading](../guides/saving-and-loading.md) and [replays](../guides/replays.md).
-- [`Random`](/reference/arcadekit/Services#random) and the world's [`hash`](/reference/arcadekit/Ecs#world) in the API reference.
+- [`Random`](/reference/arcadekit/Services#random), the world's [`hash`](/reference/arcadekit/Ecs#world) and [`Exact`](/reference/arcadekit/Exact) in the API reference.

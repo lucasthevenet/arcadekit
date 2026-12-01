@@ -74,7 +74,7 @@ A service is how your game's code reaches the outside world, such as sound, stor
 Only the systems of the [frame and input stages](../concepts/ticks-and-frames.md) can require a service of yours. The code of the tick is a system of the tick, a handler or a plugin's `setup`. It requires only the built-in services, queries, singletons, states, events and resources. Code of the tick that requires a service of yours doesn't compile, because what a service keeps is no part of the world, and no save, rewind or refused action would see it. Do one of these instead:
 
 - Keep the game's state in the world, as a component or a singleton.
-- Keep a cache that is rebuilt from the world, such as a spatial index, in a `Field.transient` field of a singleton. A save doesn't hold it and a rewind leaves it undefined, so the system that reads it rebuilds it when it finds it undefined. A refused action puts back the one it replaced.
+- Keep a cache that is rebuilt from the world, such as a [spatial index](overlaps.md#find-who-is-near-a-place), in a `Field.transient` field of a singleton. A save doesn't hold it and a rewind leaves it undefined, so the system that reads it rebuilds it when it finds it undefined. A refused action puts back the one it replaced.
 - Make configuration a [`Resource`](#configure-a-plugin-with-a-resource), which the tick may read.
 - Play, draw, log and call the network from `System.frame`, which hears what the tick's events said.
 

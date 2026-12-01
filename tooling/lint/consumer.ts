@@ -19,7 +19,7 @@ const load = (specifier: string): Promise<Record<string, unknown>> =>
 
 const problems: string[] = [];
 const checks: string[] = [];
-for (const name of ["arcadekit", "@arcadekit/three"]) {
+for (const name of ["arcadekit", "@arcadekit/three", "@arcadekit/effect-ui"]) {
   const pkg: unknown = JSON.parse(
     readFileSync(path.join(dir, "node_modules", name, "package.json"), "utf-8")
   );
@@ -59,8 +59,8 @@ const material = new MeshBasicMaterial();
 const Rock = Component.tag("game/Rock", { requires: [Transform3d.Position] });
 const Card = Component.tag("game/Card", { requires: [Transform2d.Position] });
 
-export const rocks = Three.instances("game/Rocks", { of: Rock, transform: Transform3d, geometry, material });
-export const cards = Three.instances("game/Cards", { of: Card, transform: Transform2d, geometry, material });
+export const rocks = Three.instances(Three.batch("game/Rocks", { geometry, material }), { of: Rock, transform: Transform3d });
+export const cards = Three.instances(Three.batch("game/Cards", { geometry, material }), { of: Card, transform: Transform2d });
 `
 );
 writeFileSync(

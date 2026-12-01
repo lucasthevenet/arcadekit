@@ -8,9 +8,11 @@ A **setting** is a choice that outlives a game: a volume, the keys a player boun
 ## Define a setting and read it between ticks
 
 ```ts
+import { Command, Component, UiSchema } from "@effect/ui";
+import { BrowserHost, Html } from "@effect/ui/html";
 import { App, Driver, Plugin, Setting, System } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 
 const Volume = Setting.define(
   "game/Volume",
@@ -25,20 +27,58 @@ const Mixer = System.frame("game/Mixer", function* () {
 const Game = App.define({
   plugins: [Plugin.make("game/Game", { systems: [Mixer] })],
 });
-const slider = document.querySelector<HTMLInputElement>("#volume")!;
+// Sets the volume, as the slider asks.
+class SetVolume extends Command.Service<SetVolume>()("game/SetVolume", {
+  args: { volume: Schema.Number },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* Setting.Store;
+      return ({ volume }: { readonly volume: number }) =>
+        Setting.set(Volume, volume).pipe(
+          Effect.provideService(Setting.Store, store),
+          Effect.orDie
+        );
+    })
+  );
+}
+
+const SliderMessage = UiSchema.TaggedEnum({
+  MovedVolume: { volume: Schema.Number },
+});
+
+const SliderView = Html.component({
+  name: "Slider",
+  model: Schema.Struct({}),
+  message: SliderMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    MovedVolume: ($, { volume }) => $.run(SetVolume.make({ volume })),
+  },
+  view: (h) =>
+    h.input
+      .attr("type", "range")
+      .attr("max", "1")
+      .attr("step", "0.1")
+      .on("input", ({ value }) =>
+        SliderMessage.MovedVolume({ volume: Number(value) })
+      ),
+});
+const Slider = Component.provide(SliderView, SetVolume.layer);
 
 Browser.runMain(
-  Driver.run(Game, {
-    hz: 60,
-    ready: () =>
-      Effect.gen(function* () {
-        const runSync = Effect.runSyncWith(
-          yield* Effect.context<Setting.Store>()
-        );
-        slider.oninput = () =>
-          runSync(Setting.set(Volume, Number(slider.value)));
-      }),
-  }).pipe(Effect.provide(Setting.layer(Browser.settings("mygame")))),
+  Effect.scoped(
+    Effect.gen(function* () {
+      const run = yield* Driver.start(Game, { hz: 60 });
+      yield* Effect.forkScoped(
+        Layer.launch(
+          BrowserHost.mount(Slider, {}, document.querySelector("#settings")!)
+        )
+      );
+      return yield* run.join;
+    })
+  ).pipe(Effect.provide(Setting.layer(Browser.settings("mygame")))),
   { target: document.querySelector("canvas")! }
 );
 ```
@@ -48,7 +88,7 @@ Browser.runMain(
 - A system of the frame or input stage reads a setting, and so does a plugin's layer and code outside the game. A system of the tick, an action's handler and a plugin's setup that read one don't compile: a replay, a save and the other peers of a session have none of it.
 - The key is what identifies the setting where it is kept. Prefix it with its feature, as a component's name is.
 - `Setting.set` fails with `Setting.Invalid` for a value the schema doesn't take, and with `Setting.StoreFailed` when the store can't keep it. Either way, the setting keeps the value it had.
-- The slider runs `Setting.set` with `runSync`, which `ready` makes from the program's context, as in [running a game](running-a-game.md#call-the-app-from-outside-an-effect). `Browser.settings` keeps a setting at once, so `runSync` throws what `Setting.set` fails with to the slider's handler, which the page reports. A store of your own that waits makes `runSync` throw that the Effect can't finish at once: run its `Setting.set` with `Effect.runPromiseWith`, whose promise rejects with what it fails with. `Effect.runForkWith` would lose the failure in a fiber that nobody reads.
+- The slider runs `Setting.set` in a Command of its own, which reaches the store the page provides around the UI. What `Setting.set` fails with comes back to the slider's component as the Command's result.
 - A kept value the schema no longer takes, after the schema changed, or text that isn't JSON, fails the read with `Setting.Invalid`, which names the key, until it is set again. A frame that fails ends `Driver.run` with the failure, so a game that would rather start from `initial` reads it with `yield* Effect.orElseSucceed(Volume, () => Volume.initial)`.
 
 | Store | Keeps the settings |
@@ -57,7 +97,44 @@ Browser.runMain(
 | `Setting.makeMemory(kept)` | In memory, for a test, holding `kept` by key to begin with |
 | One of your own | Wherever it keeps them: a `Setting.StoreShape`, given to `Setting.layer` |
 
-A store answers a read at once, since the frame stage reads a setting every frame. `Browser.settings` reads each setting from the page's storage once, and from memory after.
+A store answers a read at once, since the frame stage reads a setting every frame. `Browser.settings` reads each setting from the page's storage once, and from memory after. `Browser.settings(name, { cache: false })` reads the storage each time, so a read sees what another tab of the site kept since.
+
+## Merge a record into what is kept
+
+```ts
+import { Setting } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect, Schema } from "effect";
+
+const Run = Schema.Struct({
+  stage: Schema.Number,
+  time: Schema.Number,
+  kills: Schema.Number,
+});
+// Each hero's best run, which the game kept under `mygame/save` before.
+const Best = Setting.define("save", Schema.Record(Schema.String, Run), {});
+
+const keep = (hero: string, run: typeof Run.Type) =>
+  Setting.update(Best, (best) => {
+    const was = best[hero];
+    return was !== undefined && was.stage >= run.stage
+      ? best
+      : { ...best, [hero]: run };
+  });
+
+// When a run ends:
+const ended = keep("knight", { stage: 4, time: 312, kills: 58 }).pipe(
+  Effect.provide(
+    Setting.layer(Browser.settings("mygame", { prefix: "mygame/" }))
+  )
+);
+```
+
+`Setting.update(Best, f)` sets the setting to what `f` makes of its value, and keeps it. It reads the value from the store just before, past `Browser.settings`' memory, so a run kept by another tab of the site since is in what `f` is given, and stays.
+
+- `prefix` says what a setting's key is put after in the page's storage, `<name>/setting/` unless it is given. With `mygame/`, the setting `save` is the text under `mygame/save`, which a game may have kept there before it kept settings.
+- What is kept that isn't JSON, or that the schema doesn't take, fails `Setting.update` with `Setting.Invalid`, as it fails a read. `f` isn't called, and what is kept is left as it is. A game that would rather start over sets it aside with `Effect.catchTag("SettingInvalid", …)`, then sets the setting.
+- `Setting.update` fails as `Setting.set` does for the value `f` makes.
 
 ## Bring a setting into the game with an action
 

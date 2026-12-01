@@ -2102,15 +2102,9 @@ describe("a recording a person watches", () => {
 
         const display = Driver.makeManualDisplay();
         let player: Replay.Player<App.Any, never> | undefined;
-        yield* Effect.forkScoped(
-          Driver.run(Replay.play(recording, Race), {
-            ready: (made) =>
-              Effect.sync(() => {
-                player = made;
-              }),
-          }).pipe(Effect.provide(Driver.layer(display))),
-          { startImmediately: true }
-        );
+        player = (yield* Driver.start(Replay.play(recording, Race)).pipe(
+          Effect.provide(Driver.layer(display))
+        )).app;
         let now = 0;
         const frames = (count: number) => {
           for (let i = 0; i < count; i++) {

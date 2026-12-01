@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber, Random, Result, Schema } from "effect";
+import { Effect, Fiber, Random, Result, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Driver, Input, World } from "../src/index.ts";
@@ -9,10 +9,15 @@ import { thrown } from "./checks.ts";
 import { CoinGame, DELTA, HZ, moves, players } from "./peers.ts";
 
 const Settings = Schema.Struct({ map: Schema.String });
+const Hero = Schema.Struct({ hero: Schema.String });
 
 /** A peer of the room, in the lobby of the hub's network. */
-const joined = (hub: Transport.Hub, me: string, count: number) =>
-  Lobby.join({ me, players: count, settings: Settings }).pipe(
+const joined = (
+  hub: Transport.Hub,
+  me: string,
+  players: number | Lobby.Players
+) =>
+  Lobby.join({ me, players, settings: Settings }).pipe(
     Effect.provide(Transport.layer(hub.port(me)))
   );
 
@@ -143,6 +148,11 @@ describe("a lobby", () => {
             others: ["grace"],
             seed: two.seed,
             settings: { map: "dunes" },
+            // A game that takes no pick has none.
+            picks: new Map([
+              ["ada", undefined],
+              ["grace", undefined],
+            ]),
           });
           expect(two).toEqual({ ...one, me: "grace", others: ["ada"] });
           // Run again, it is the same start.
@@ -206,6 +216,281 @@ describe("a lobby", () => {
             expect(start.settings).toEqual({ map: "caves" });
           }
           expectOneGame(yield* play(hub, [ada, grace, edsger], starts));
+        })
+      )
+  );
+
+  it.effect(
+    "begins with the three peers in a lobby of 2 to 4 when one of them begins, and each starts with the same players, seed and settings",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub({ delay: { min: 0, max: 2 }, seed: 5 });
+          const lobbies = yield* Effect.forEach(
+            ["ada", "edsger", "grace"],
+            (name) => joined(hub, name, { min: 2, max: 4 })
+          );
+          const [ada] = lobbies as [Lobby.Lobby<typeof Settings.Type>];
+          expect(ada.players).toEqual({ min: 2, max: 4 });
+          const starting = yield* Effect.forEach(lobbies, (lobby) =>
+            Effect.forkChild(lobby.start)
+          );
+          yield* ada.set({ map: "caves" });
+          yield* wait(hub);
+          // Nobody said it is ready: the one who begins begins with whoever
+          // is here.
+          expect(ada.waitingFor).toEqual(["ada", "edsger", "grace"]);
+          yield* ada.begin();
+          yield* wait(hub);
+          const starts = yield* Effect.forEach(starting, (fiber) =>
+            Fiber.join(fiber)
+          );
+          const names = ["ada", "edsger", "grace"];
+          for (const [at, start] of starts.entries()) {
+            expect(start).toMatchObject({
+              me: names[at],
+              others: names.filter((name) => name !== names[at]),
+              seed: starts[0]!.seed,
+              settings: { map: "caves" },
+            });
+          }
+          // Begun, a begin does nothing.
+          yield* ada.begin();
+          expectOneGame(yield* play(hub, lobbies, starts));
+        })
+      )
+  );
+
+  it.effect(
+    "has each peer's pick seen by every peer, and begins with what each player picked last",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub({ delay: { min: 0, max: 2 }, seed: 6 });
+          const lobbies = yield* Effect.forEach(
+            ["ada", "edsger", "grace"],
+            (me) =>
+              Lobby.join({ me, players: { min: 2, max: 4 }, pick: Hero }).pipe(
+                Effect.provide(Transport.layer(hub.port(me)))
+              )
+          );
+          const [ada, edsger, grace] = lobbies as [
+            Lobby.Lobby<undefined, typeof Hero.Type>,
+            Lobby.Lobby<undefined, typeof Hero.Type>,
+            Lobby.Lobby<undefined, typeof Hero.Type>,
+          ];
+          const starting = yield* Effect.forEach(lobbies, (lobby) =>
+            Effect.forkChild(lobby.start)
+          );
+          yield* ada.pick({ hero: "knight" });
+          yield* grace.pick({ hero: "mage" });
+          yield* wait(hub);
+          expect(edsger.picks).toEqual(
+            new Map([
+              ["ada", { hero: "knight" }],
+              ["edsger", undefined],
+              ["grace", { hero: "mage" }],
+            ])
+          );
+          // One of them hasn't picked: the game can't begin.
+          const refused = yield* Effect.flip(ada.begin());
+          expect(refused.reason).toBe("no pick");
+          yield* edsger.pick({ hero: "rogue" });
+          // A later pick stands for an earlier.
+          yield* grace.pick({ hero: "archer" });
+          yield* wait(hub);
+          const picks = new Map([
+            ["ada", { hero: "knight" }],
+            ["edsger", { hero: "rogue" }],
+            ["grace", { hero: "archer" }],
+          ]);
+          for (const lobby of lobbies) {
+            expect(lobby.picks).toEqual(picks);
+          }
+          yield* ada.begin();
+          yield* wait(hub);
+          const starts = yield* Effect.forEach(starting, (fiber) =>
+            Fiber.join(fiber)
+          );
+          for (const start of starts) {
+            expect(start.picks).toEqual(picks);
+            expect(start.seed).toBe(starts[0]!.seed);
+          }
+        })
+      )
+  );
+
+  it.effect(
+    "begins on every peer's word that it is ready only once each has picked, with the same picks",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub({ delay: { min: 0, max: 2 }, seed: 7 });
+          const names = ["ada", "edsger", "grace"];
+          const lobbies = yield* Effect.forEach(names, (me) =>
+            Lobby.join({ me, players: { min: 2, max: 4 }, pick: Hero }).pipe(
+              Effect.provide(Transport.layer(hub.port(me)))
+            )
+          );
+          const [ada, edsger, grace] = lobbies as [
+            Lobby.Lobby<undefined, typeof Hero.Type>,
+            Lobby.Lobby<undefined, typeof Hero.Type>,
+            Lobby.Lobby<undefined, typeof Hero.Type>,
+          ];
+          const starting = yield* Effect.forEach(lobbies, (lobby) =>
+            Effect.forkChild(lobby.start)
+          );
+          yield* ada.pick({ hero: "knight" });
+          yield* edsger.pick({ hero: "rogue" });
+          yield* wait(hub);
+          yield* Effect.forEach(lobbies, (lobby) => lobby.ready());
+          yield* wait(hub);
+          // Each is ready, and grace hasn't picked: nobody begins.
+          expect(ada.waitingFor).toEqual([]);
+          expect(starting.map((fiber) => fiber.pollUnsafe())).toEqual([
+            undefined,
+            undefined,
+            undefined,
+          ]);
+          // Her pick takes back no word: once each has heard it, all begin.
+          yield* grace.pick({ hero: "mage" });
+          yield* wait(hub);
+          const starts = yield* Effect.forEach(starting, (fiber) =>
+            Fiber.join(fiber)
+          );
+          const picks = new Map([
+            ["ada", { hero: "knight" }],
+            ["edsger", { hero: "rogue" }],
+            ["grace", { hero: "mage" }],
+          ]);
+          for (const [at, start] of starts.entries()) {
+            expect(start).toEqual({
+              ...starts[0],
+              me: names[at],
+              others: names.filter((name) => name !== names[at]),
+            });
+          }
+          expect(starts[0]!.picks).toEqual(picks);
+        })
+      )
+  );
+
+  it.effect(
+    "refuses a begin with fewer players than the min, more than the max, or no settings",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub();
+          const two = { min: 2, max: 2 };
+          const ada = yield* joined(hub, "ada", two);
+          const tooFew = yield* Effect.flip(ada.begin());
+          expect(tooFew).toBeInstanceOf(Lobby.Refused);
+          expect(tooFew.reason).toBe("too few");
+          yield* joined(hub, "grace", two);
+          yield* wait(hub);
+          expect((yield* Effect.flip(ada.begin())).reason).toBe("no settings");
+          yield* joined(hub, "linus", two);
+          yield* ada.set({ map: "dunes" });
+          yield* wait(hub);
+          expect((yield* Effect.flip(ada.begin())).reason).toBe("too many");
+          expect(
+            yield* thrown(
+              Lobby.join({ me: "ada", players: { min: 3, max: 2 } }).pipe(
+                Effect.provide(Transport.layer(hub.port("edsger")))
+              )
+            )
+          ).toThrow(/the min no more than the max, and this one is \{ min: 3/u);
+        })
+      )
+  );
+
+  it.effect(
+    "hands a reader of its changes each change to the room, with nobody waiting for the start",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub();
+          const ada = yield* joined(hub, "ada", 2);
+          const heard: unknown[] = [];
+          const reading = yield* Effect.forkChild(
+            Stream.runForEach(
+              ada.changes,
+              ({ members, settings, waitingFor }) =>
+                Effect.sync(() => {
+                  heard.push([members, settings, waitingFor]);
+                })
+            ),
+            { startImmediately: true }
+          );
+          // At once, as the lobby has it now.
+          yield* Effect.yieldNow;
+          expect(heard).toEqual([[["ada"], undefined, ["ada"]]]);
+          const grace = yield* joined(hub, "grace", 2);
+          yield* wait(hub);
+          yield* grace.set({ map: "dunes" });
+          yield* wait(hub);
+          yield* grace.ready();
+          yield* wait(hub);
+          hub.disconnect("grace");
+          yield* wait(hub);
+          expect(heard).toEqual([
+            [["ada"], undefined, ["ada"]],
+            [["ada", "grace"], undefined, ["ada", "grace"]],
+            [["ada", "grace"], { map: "dunes" }, ["ada", "grace"]],
+            [["ada", "grace"], { map: "dunes" }, ["ada"]],
+            [["ada"], { map: "dunes" }, ["ada"]],
+          ]);
+          // Once it ends, it hears no more.
+          yield* Fiber.interrupt(reading);
+          yield* ada.ready();
+          expect(ada.waitingFor).toEqual([]);
+          expect(heard).toHaveLength(5);
+        })
+      )
+  );
+
+  it.effect(
+    "hands the room as a Stream: the room now, then a second peer's join, until the game begins, when it ends",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hub = Transport.makeHub();
+          const ada = yield* joined(hub, "ada", 2);
+          const reading = yield* Effect.forkChild(
+            Stream.runCollect(ada.changes),
+            { startImmediately: true }
+          );
+          const grace = yield* joined(hub, "grace", 2);
+          yield* wait(hub);
+          yield* grace.set({ map: "dunes" });
+          yield* wait(hub);
+          yield* Effect.all([ada.ready(), grace.ready()]);
+          yield* wait(hub);
+          yield* ada.start;
+          // The game has begun: the Stream has ended, with every room read.
+          const rooms = yield* Fiber.join(reading);
+          expect(rooms[0]).toEqual({
+            members: ["ada"],
+            settings: undefined,
+            picks: new Map([["ada", undefined]]),
+            waitingFor: ["ada"],
+          });
+          expect(rooms[1]).toEqual({
+            members: ["ada", "grace"],
+            settings: undefined,
+            picks: new Map([
+              ["ada", undefined],
+              ["grace", undefined],
+            ]),
+            waitingFor: ["ada", "grace"],
+          });
+          expect(rooms.at(-1)).toMatchObject({
+            members: ["ada", "grace"],
+            settings: { map: "dunes" },
+            waitingFor: [],
+          });
+          // Started after the game began, it hands the room and ends.
+          expect(yield* Stream.runCollect(ada.changes)).toHaveLength(1);
         })
       )
   );

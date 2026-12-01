@@ -43,6 +43,7 @@ import {
   View,
 } from "../src/index.ts";
 import { Message } from "../src/Net/index.ts";
+import { Ui } from "../src/ViewServices.ts";
 import { Position, Velocity, sizes } from "./core.ts";
 import type { Variant } from "./core.ts";
 
@@ -309,8 +310,8 @@ const showing = (mode: "same" | "new" | "nobody"): number =>
       });
       const WithHud = App.define({ plugins: [View.plugin], systems: [Show] });
       // A UI that listens, so that a value published is told to someone.
-      const ui = View.mount(WithHud, (bridge) => {
-        bridge.subscribe(Hud, () => {});
+      const ui = Layer.succeed(Ui, (bridge) => {
+        View.listen(bridge, Hud, () => {});
       });
       const made = App.make(WithHud, { hashEvery: 0 });
       const app = yield* mode === "nobody"
@@ -410,8 +411,8 @@ const atRest = (): number =>
         Effect.provide(
           Layer.merge(
             Input.layer(source),
-            View.mount(Resting, (ui) => {
-              ui.subscribe(Shown, () => {});
+            Layer.succeed(Ui, (ui) => {
+              View.listen(ui, Shown, () => {});
             })
           )
         )

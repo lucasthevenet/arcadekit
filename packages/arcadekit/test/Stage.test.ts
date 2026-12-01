@@ -12,6 +12,7 @@ import {
   Field,
   Frame,
   Input,
+  Me,
   Plugin,
   Query,
   Singleton,
@@ -28,6 +29,7 @@ const Placed = Query.all(Position);
 const Moved = Event.define("stg/Moved", Schema.Struct({ x: Schema.Number }));
 const Phase = State.define("stg/Phase", ["menu", "playing"]);
 const Turn = Singleton.define("stg/Turn", { player: Field.u8 }, { player: 1 });
+const Claim = Action.define("stg/Claim");
 
 const Move = System.tick("stg/Move", function* () {
   const moved = yield* Event.Emitter(Moved);
@@ -82,6 +84,20 @@ describe("a system's stage", () => {
       // @ts-expect-error Frame is the frame's
       function* () {
         yield* Frame;
+      }
+    );
+    System.tick(
+      "stg/BadMe",
+      // @ts-expect-error each peer has its own Me, and a tick runs the same on every peer
+      function* () {
+        yield* Me;
+      }
+    );
+    Action.handler(
+      Claim,
+      // @ts-expect-error a handler reads its action's from
+      function* () {
+        yield* Me;
       }
     );
     System.tick(

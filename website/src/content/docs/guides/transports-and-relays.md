@@ -28,7 +28,7 @@ A transport's layer opens nothing. `Transport.connect` listens on the transport 
 
 Every peer that opens `Transport.layerBroadcastChannel(name, me)` with the same name hears every other: the tabs, windows and workers of one browser, or the threads of one process. It doesn't reach other machines. `me` is the peer's name, as its session has it.
 
-- The frame loop pauses while its tab is hidden, and the other peers wait for a paused peer. To run two peers in one browser, use two windows side by side, not two tabs.
+- The frame loop pauses while its tab is hidden, and the other peers wait for a paused peer. To run two peers in two tabs of one browser, run each page with `whenHidden: "play"`, as [keep playing in a background tab](sessions.md#keep-playing-in-a-background-tab) shows, or use two windows side by side.
 - Each peer tells the others it joined when its channel opens, and that it left when its channel closes, as a relay does. `Browser.runMain` closes the channel when the page is closed for good, and the `connected.away` of each other peer then lists it. A tab that is killed, or a worker that is terminated, says nothing.
 - Nothing authenticates the sender here. A peer can send a message in [another peer's name](../concepts/several-players.md#only-a-relay-vouches-for-who-issued-an-action).
 
@@ -78,6 +78,7 @@ When the socket drops, the game goes on:
 - The relay tells the room the peer joined again, and tells the peer who is there. Every session then sends again what some peer hasn't heard, and the game continues where it was.
 - While a peer is gone, the others wait for it. `connected.away` lists the peers the relay said left the room and that haven't joined it again. Show that list to the player.
 - They wait for as long as `Transport.connect(session, { awayFor })` says, in milliseconds, 60,000 by default. Then the tick fails with `Transport.Left`, naming the peers that stayed away, and the driver stops and fails with it, so a program catches it by its tag.
+- A peer that [left the game](sessions.md#leave-a-game) with `leave` isn't waited for. It is never in `away`, and its socket closing fails no tick.
 
 The game ends for that peer when the socket closes for good: when it never opened, when the relay refused it, or when it couldn't connect again within `reconnectFor`. From then on, `send` and `receive` fail with `Transport.Closed`, so the next tick fails, and the driver stops and fails with it, so a program catches it by its tag, `"TransportClosed"`. The error carries the close code and the relay's reason, such as `"name taken"` when the peer's name is already in the room. While the transport connects again, it tries a taken name again, since the relay may not have seen the old socket close yet.
 

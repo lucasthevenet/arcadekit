@@ -55,9 +55,7 @@ import { Rock, Rules } from "./rules.ts";
 
 const canvas = document.querySelector("canvas")!;
 
-const Rocks = Three.instances("game/Rocks", {
-  of: Rock,
-  transform: Transform3d,
+const Rocks = Three.batch("game/Rocks", {
   geometry: new IcosahedronGeometry(1),
   material: new MeshStandardMaterial({ color: "#8a8f98" }),
 });
@@ -72,7 +70,7 @@ const Look = Plugin.make("game/Look", {
       camera.lookAt(0, 0, 0);
     })
   ),
-  systems: [Rocks],
+  systems: [Three.instances(Rocks, { of: Rock, transform: Transform3d })],
 });
 
 Browser.runMain(
@@ -83,19 +81,19 @@ Browser.runMain(
 );
 ```
 
-A frame-stage system of one of two types draws each kind of entity:
+A kind of entity is drawn with a handle, which holds what it is drawn with, and a preset, a frame-stage system that fills it:
 
-- `Three.instances` draws every entity of a kind as an instance of one mesh. Use it for crowds.
-- `Three.objects` keeps one `Object3D` per entity, for the few entities that are more than a copy of one mesh.
+- `Three.batch` is one mesh, and `Three.instances` draws every entity of a kind as an instance of it. Use them for crowds.
+- `Three.pool` keeps one `Object3D` per entity, and `Three.objects` places each at its entity's transform, for the few entities that are more than a copy of one mesh.
 
-[Instances and objects](instances-and-objects.md) covers both. [Textures and models](textures-and-models.md) covers looks built from a level's files, and [interpolation](between-two-ticks.md) covers smooth motion at any refresh rate.
+[Instances and objects](instances-and-objects.md) covers both, and how a frame system of your own draws what the presets don't, into a batch or a pool. [Textures and models](textures-and-models.md) covers looks built from a level's files, and [interpolation](between-two-ticks.md) covers smooth motion at any refresh rate.
 
 ## Choose an entry point
 
 | Entry | Contents | Imports |
 | --- | --- | --- |
 | `@arcadekit/three` | Both modules below, as `import { Gltf, Three } from "@arcadekit/three"` | `arcadekit`, `effect`, `three` |
-| `@arcadekit/three/Three` | The plugin, the scene, the renderer, `instances` and `objects`, `instancesFrom` and `objectsFrom` for a look built from a bundle, `texture`, `sprite`, `camera2d`, and `toPlane` | `arcadekit`, `effect`, `three` |
+| `@arcadekit/three/Three` | The plugin, the scene, the renderer, `batch` and `pool`, which hold what a kind is drawn with, `instances` and `objects`, which fill them, `texture`, `sprite`, `camera2d`, and `toPlane` | `arcadekit`, `effect`, `three` |
 | `@arcadekit/three/Gltf` | `model`, the glTF asset, and `mesh` | `arcadekit`, `effect`, `three`, and Three.js's glTF loader from `three/addons` |
 
 Models have their own module because they bring Three.js's glTF loader, which a game without models doesn't need to ship. Nothing in `Three` imports the loader, so a game whose bundles hold textures alone draws them with `Three` and never loads it.
@@ -129,11 +127,11 @@ const Follow = System.frame("game/Follow", function* () {
 });
 ```
 
-- `Three.Scene` is the service. It holds `scene`, a Three.js `Scene`, `camera`, a perspective camera at (0, 0, 10) until you move or replace it, and `size`, the canvas's size in CSS pixels when the scene was last rendered. You can assign `camera`, for example to an `OrthographicCamera`. The service belongs to drawing, not to the game. No tick reads it, and none of it is saved.
+- `Three.Scene` is the service. It holds `scene`, a Three.js `Scene`, `camera`, a perspective camera at (0, 0, 10) until you move or replace it, `size`, the canvas's size in CSS pixels when the scene was last rendered, and `hold`, which keeps the last frame on the canvas ([below](#post-process-or-hold-a-frame-still)). You can assign `camera`, for example to an `OrthographicCamera`. The service belongs to drawing, not to the game. No tick reads it, and none of it is saved.
 - `Three.Render` is the system that draws the scene. It runs in `"postFrame"`, so every frame-stage system has run before it, wherever each is listed and with no order declared. Those systems include `Three.instances`, `Three.objects`, and your own frame systems that move the camera or anything else.
 - `Three.Renderer` draws the scene, and comes from outside the app, because it needs a canvas. A game that installs `Three.plugin` without providing a renderer doesn't compile.
 - `Three.layerWebGL({ canvas, antialias: true })` provides a `WebGLRenderer` for a page, with the parameters Three.js accepts. `Three.layerRenderer(() => new WebGPURenderer({ canvas }))` provides a renderer that you create yourself, ready to draw. Initialise a `WebGPURenderer` before you provide it.
-- Each layer disposes of its renderer when the scope it is provided to closes. Provide it to the whole program, as the example above does with `Driver.run`.
+- Each layer disposes of its renderer when the scope it is provided to closes, and gives its WebGL context back to the page with `forceContextLoss`, when the renderer has it. A page has only a few contexts, so it can start run after run. Provide the layer to the whole program, as the example above does with `Driver.run`.
 
 Both layers take these options:
 
@@ -143,6 +141,75 @@ Both layers take these options:
 | `pixelRatio` | The page's `devicePixelRatio`, capped at 2 | How many pixels are drawn per CSS pixel |
 
 A layer fits only a perspective camera. The camera of `Three.camera2d` fits itself. Fit any other kind of camera yourself when the canvas's size changes, from `Three.Scene`'s `size`.
+
+## Post-process, or hold a frame still
+
+`Three.Render` draws each frame with the renderer's `render(scene, camera)`. To draw it through passes of your own, give the layer `draw`, which makes what draws each frame from the renderer, once:
+
+```ts
+import { Three } from "@arcadekit/three";
+import { PerspectiveCamera, Scene } from "three";
+import type { WebGLRenderer } from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RenderPixelatedPass } from "three/addons/postprocessing/RenderPixelatedPass.js";
+
+const canvas = document.querySelector("canvas")!;
+
+/** Draws each frame as pixel art, four pixels of the screen to one. */
+const pixelated = (renderer: WebGLRenderer): Three.Draw => {
+  const composer = new EffectComposer(renderer);
+  // Given the frame's scene and camera in `render`.
+  const pixels = new RenderPixelatedPass(
+    4,
+    new Scene(),
+    new PerspectiveCamera()
+  );
+  composer.addPass(pixels);
+  composer.addPass(new OutputPass());
+  return {
+    render(scene, camera) {
+      pixels.scene = scene;
+      pixels.camera = camera;
+      composer.render();
+    },
+    setSize(width, height, ratio) {
+      composer.setPixelRatio(ratio);
+      composer.setSize(width, height);
+    },
+    dispose: () => composer.dispose(),
+  };
+};
+
+export const renderer = Three.layerWebGL({ canvas, draw: pixelated });
+```
+
+- Provide `renderer` as you would any of the layers, to the whole program.
+- The layer keeps the renderer. It fits the renderer to the canvas, then calls `setSize` with the canvas's size in CSS pixels and the pixel ratio, so that the passes follow the canvas too.
+- When the scope closes, the layer calls `dispose`, then disposes of the renderer and gives its WebGL context back.
+- `Three.layerRenderer(make, { draw })` takes `draw` too, given the renderer that `make` returned.
+
+To keep the last frame on the canvas while a lesson or a menu is open over the game, set `Three.Scene`'s `hold` in a frame system, from the game's own state:
+
+```ts
+import { Three } from "@arcadekit/three";
+import { Field, Singleton, System } from "arcadekit";
+
+/** Whether a lesson is open over the game, which pauses it. */
+const Lesson = Singleton.define(
+  "game/Lesson",
+  { open: Field.bool },
+  { open: false }
+);
+
+const Hold = System.frame("game/Hold", function* () {
+  (yield* Three.Scene).hold = (yield* Singleton.Read(Lesson)).open;
+});
+```
+
+- While `hold` is set, `Three.Render` draws nothing, and the canvas keeps the last frame it drew. The frame's systems still run.
+- When the canvas's size changes, the frame is drawn once more, at the canvas's new size.
+- It holds whatever draws the frame, a `draw` of yours or the renderer's own `render`.
 
 ## Test without a canvas
 
@@ -161,7 +228,7 @@ Frame-stage systems draw a game, in a plugin that only the page installs. A plug
 
 - The services are named `"@arcadekit/three/Scene.Scene"` and `"@arcadekit/three/Renderer.Renderer"`.
 - The plugin is `"arcadekit/three"`, and the system that draws the scene is `"arcadekit/three/Render"`.
-- A system made by `Three.instances` or `Three.objects` has the name you give it, which is also its mesh's name. The name must be unique among the app's systems.
+- A system made by `Three.instances` or `Three.objects` has its handle's name, or the `name` you give it. A batch's mesh has the batch's name. A system's name must be unique among the app's systems.
 
 ## Read more
 

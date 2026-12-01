@@ -37,6 +37,13 @@ export interface StoreShape {
    * answers at once, since the frame stage reads a setting every frame.
    */
   readonly get: (key: string) => string | undefined;
+  /**
+   * Returns the text kept under a key as the store holds it now, for a store
+   * whose `get` answers from its memory of an earlier read. `Setting.update`
+   * reads with it, so that it merges over what another program kept since.
+   * A store without it is read with `get`.
+   */
+  readonly fresh?: (key: string) => string | undefined;
   /** Keeps a text under a key, in place of the one it held. */
   readonly set: (key: string, text: string) => Effect.Effect<void, StoreFailed>;
 }
@@ -162,21 +169,28 @@ const decoderOf = (setting: Setting<never>): Decode => {
  * @category Combinators
  */
 export const get = <A>(setting: Setting<A>): Effect.Effect<A, Invalid, Store> =>
-  Effect.flatMap(Effect.service(Store), (store) => {
-    const text = store.get(setting.key);
-    if (text === undefined) {
-      return Effect.succeed(setting.initial);
-    }
-    const decoded = decoderOf(setting as Setting<never>)(text);
-    return Exit.isSuccess(decoded)
-      ? Effect.succeed(decoded.value as A)
-      : Effect.fail(
-          new Invalid({
-            key: setting.key,
-            message: `The setting "${setting.key}" keeps a value its schema doesn't take: ${said(Cause.squash(decoded.cause))}. Set it again, or read its initial value in its place with Effect.orElseSucceed.`,
-          })
-        );
-  });
+  Effect.flatMap(Effect.service(Store), (store) =>
+    valueOf(setting, store.get(setting.key))
+  );
+
+/** A setting's value from the text its store kept, or its initial value when there is none. */
+const valueOf = <A>(
+  setting: Setting<A>,
+  text: string | undefined
+): Effect.Effect<A, Invalid> => {
+  if (text === undefined) {
+    return Effect.succeed(setting.initial);
+  }
+  const decoded = decoderOf(setting as Setting<never>)(text);
+  return Exit.isSuccess(decoded)
+    ? Effect.succeed(decoded.value as A)
+    : Effect.fail(
+        new Invalid({
+          key: setting.key,
+          message: `The setting "${setting.key}" keeps a value its schema doesn't take: ${said(Cause.squash(decoded.cause))}. Set it again, or read its initial value in its place with Effect.orElseSucceed.`,
+        })
+      );
+};
 
 /**
  * Defines a setting from its key, the schema of its value, and the value it
@@ -242,5 +256,43 @@ export const set: {
       });
     }
     yield* store.set(setting.key, JSON.stringify(json.value));
+  })
+);
+
+/**
+ * Sets a setting to what `f` makes of its value, read from `Setting.Store`
+ * just before, and keeps it: a record merged with what is kept, such as the
+ * best run of each hero.
+ *
+ *   yield* Setting.update(Best, (best) => ({ ...best, [hero]: run }))
+ *
+ * It reads the store as it is now, past any memory of an earlier read, so
+ * that it merges over what another tab of the page kept since. It fails
+ * with `Setting.Invalid` when what the store kept isn't JSON or the schema
+ * doesn't take it, as `Setting.get` does, without calling `f` and leaving
+ * what is kept as it is. It fails as `Setting.set` does for the value `f`
+ * makes.
+ *
+ * @category Combinators
+ */
+export const update: {
+  <A>(
+    f: (value: A) => A
+  ): (setting: Setting<A>) => Effect.Effect<void, Invalid | StoreFailed, Store>;
+  <A>(
+    setting: Setting<A>,
+    f: (value: A) => A
+  ): Effect.Effect<void, Invalid | StoreFailed, Store>;
+} = dual(
+  2,
+  Effect.fnUntraced(function* <A>(setting: Setting<A>, f: (value: A) => A) {
+    const store = yield* Store;
+    const value = yield* valueOf(
+      setting,
+      store.fresh === undefined
+        ? store.get(setting.key)
+        : store.fresh(setting.key)
+    );
+    yield* set(setting, f(value));
   })
 );

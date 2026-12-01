@@ -14,13 +14,13 @@ import { IcosahedronGeometry, MeshStandardMaterial } from "three";
 
 const Rock = Component.tag("game/Rock", { requires: [Transform3d.Position] });
 
-const Rocks = Three.instances("game/Rocks", {
-  of: Rock,
-  transform: Transform3d,
-  geometry: new IcosahedronGeometry(1),
-  material: new MeshStandardMaterial({ color: "#8a8f98" }),
-  smooth: true,
-});
+const Rocks = Three.instances(
+  Three.batch("game/Rocks", {
+    geometry: new IcosahedronGeometry(1),
+    material: new MeshStandardMaterial({ color: "#8a8f98" }),
+  }),
+  { of: Rock, transform: Transform3d, smooth: true }
+);
 ```
 
 ## Decide whether to interpolate
@@ -78,6 +78,50 @@ const Draw = System.frame("game/Draw", function* () {
 - It requires `Frame`, so a system of the tick or the input stage that asks for it doesn't compile.
 
 The game keeps no previous position of its own for this, and nothing of it is in the world.
+
+## Interpolate a component of your own
+
+A value of the game's own, such as a facing, a lean or a charge, is drawn between two ticks with `Smooth.of`. It takes a component whose every field is a number, and returns what a frame system yields to read it, as it yields `Transform2d.smooth`:
+
+```ts
+import {
+  Component,
+  Field,
+  Query,
+  Smooth,
+  System,
+  Transform2d,
+} from "arcadekit";
+
+const Aim = Component.define("game/Aim", {
+  angle: Field.f32,
+  charge: Field.f32,
+});
+const SmoothAim = Smooth.of(Aim, { angle: "arc" });
+const Aims = Query.all(Transform2d.Position, Aim);
+
+const context = document.querySelector("canvas")!.getContext("2d")!;
+
+const Draw = System.frame("game/Draw", function* () {
+  const smooth = yield* Transform2d.smooth;
+  const aim = yield* SmoothAim;
+  (yield* Query.View(Aims)).each((position, value, entity) => {
+    const at = smooth.position(entity, position);
+    const { angle, charge } = aim.value(entity, value);
+    context.save();
+    context.translate(at.x, at.y);
+    context.rotate(angle);
+    context.fillRect(0, -2, charge, 4);
+    context.restore();
+  });
+});
+```
+
+- Each field is interpolated linearly. A field given `"arc"` is an angle in radians, and turns the shorter way round.
+- `value` takes an entity and its component as the query hands it, and returns a new object. `values` blends a run of rows that `eachChunk` hands out, as `smooth.positions` does.
+- The rules above hold for it, but a teleport and `snap` are a transform's alone. A value that jumps, such as a charge spent at once, is drawn passing through the values between for one tick.
+- The compiler refuses a component with a `Field.bool`, a `Field.entity`, or a field of any other type than a number.
+- Each call of `Smooth.of` for the same component reads the same two values, so it can be called in the system itself.
 
 ## Read more
 

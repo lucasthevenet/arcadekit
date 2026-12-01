@@ -13,7 +13,7 @@
  * written in. The game's systems write it, and a save, the world's hash and a
  * replay hold it. Nothing here draws. `@arcadekit/three` draws an instance in
  * its entity's colour when its kind asks for one:
- * `Three.instances(name, { ..., color: Color.Rgb })`.
+ * `Three.instances(batch, { ..., color: Color.Rgb })`.
  *
  * A colour's numbers are written in one of two spaces, and its `space` says
  * which:

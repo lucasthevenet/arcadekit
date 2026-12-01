@@ -8,15 +8,13 @@
  *   commands.spawn(Rock, Transform3d.Position.of({ x: 0, y: 4, z: 0 }))
  *
  *   // The page: every rock is one instance of one mesh, where its Transform3d puts it.
- *   const Rocks = Three.instances("game/Rocks", {
- *     of: Rock,
- *     transform: Transform3d,
+ *   const Rocks = Three.batch("game/Rocks", {
  *     geometry: new IcosahedronGeometry(1),
  *     material: new MeshStandardMaterial({ color: "#8a8f98" }),
  *   })
  *   const Look = Plugin.make("game/Look", {
  *     plugins: [Three.plugin],
- *     systems: [Rocks],
+ *     systems: [Three.instances(Rocks, { of: Rock, transform: Transform3d })],
  *   })
  *
  *   Browser.runMain(
@@ -34,23 +32,24 @@
  * drawn the same way in the x-y plane. An entity is drawn at that module's
  * `Position`, turned and sized by its `Rotation` and `Scale` when it has them.
  *
- * Each kind of entity is drawn by one of two systems:
+ * What a kind is drawn with is a handle, and who is drawn and where is a
+ * preset, a frame system that fills the handle:
  *
- * - `Three.instances` draws every entity of a kind as an instance of one mesh,
- *   for crowds. It reads the columns directly and writes one matrix per entity
- *   into the mesh's buffer. It creates no object per entity, and allocates
- *   nothing per entity per frame.
- * - `Three.objects` keeps one `Object3D` per entity, for the few entities that
- *   are more than a copy of one mesh. The object exists from the frame the
- *   entity first matches to the frame it stops matching, and receives the
- *   entity's transform each frame.
+ * - `Three.batch` is one instanced mesh, with a look, that frame systems fill
+ *   each frame. `Three.instances` fills one with every entity of a kind, for
+ *   crowds. It reads the columns directly and writes one matrix per entity. It
+ *   creates no object per entity, and allocates nothing per entity per frame.
+ * - `Three.pool` keeps one `Object3D` per entity while a frame system claims
+ *   it each frame, for the few entities that are more than a copy of one
+ *   mesh. `Three.objects` claims one for every entity of a kind, and gives it
+ *   the entity's transform each frame.
  *
- * Either system takes a look that exists from the start. `Three.instancesFrom`
- * and `Three.objectsFrom` build one `from` a bundle's assets instead, while the
- * bundle is loaded. `Three.texture` makes a texture asset for such a bundle,
- * and `Three.sprite` a flat game's look from a texture. After every
- * frame-stage system has run, `Three.Render` renders the scene through
- * `Three.Renderer`.
+ * What a preset doesn't draw, a frame system of the game's own draws into a
+ * handle. A handle's look exists from the start, or is built `from` a
+ * bundle's assets while the bundle is loaded. `Three.texture` makes a texture
+ * asset for such a bundle, and `Three.sprite` a flat game's look from a
+ * texture. After every frame-stage system has run, `Three.Render` renders the
+ * scene through `Three.Renderer`.
  *
  * A flat game views its plane through `Three.camera2d`, whose unit is the
  * game's, and turns the pointer into a place of the plane with
@@ -58,13 +57,14 @@
  *
  * Each part is also a module of its own, which gives the same exports:
  * `@arcadekit/three/Scene`, `Renderer`, `Assets`, `Instances`, `Objects`,
- * `Camera` and `Sprite`.
+ * `Batch`, `Pool`, `Camera` and `Sprite`.
  */
 import type * as Assets from "arcadekit/Assets";
 import type { ComponentDef, RequiredOf } from "arcadekit/Ecs";
 import type { Frame, Time, World } from "arcadekit/Services";
 import type * as Transform2d from "arcadekit/Transform2d";
 import type * as Transform3d from "arcadekit/Transform3d";
+import type { Effect } from "effect";
 
 import type { Scene } from "./Scene.ts";
 
@@ -80,6 +80,7 @@ export {
   Renderer,
 } from "./Renderer.ts";
 export type {
+  Draw,
   FitOptions,
   Recorder,
   RendererLike,
@@ -87,28 +88,28 @@ export type {
 } from "./Renderer.ts";
 export { manager, texture } from "./Assets.ts";
 export type { TextureOptions } from "./Assets.ts";
-export { instances, instancesFrom } from "./Instances.ts";
+export { batch } from "./Batch.ts";
 export type {
-  InstancesFromOptions,
-  InstancesOptions,
-  InstancesShared,
+  Attributes,
+  Batch,
+  BatchFrame,
+  BatchOptions,
+  BundledBatch,
   Look,
-} from "./Instances.ts";
-export { objects, objectsFrom } from "./Objects.ts";
-export type {
-  ObjectsFromOptions,
-  ObjectsOptions,
-  ObjectsShared,
-} from "./Objects.ts";
+} from "./Batch.ts";
+export { pool } from "./Pool.ts";
+export type { BundledPool, Pool, PoolFrame } from "./Pool.ts";
+export { instances } from "./Instances.ts";
+export { objects } from "./Objects.ts";
 export { camera2d, toPlane } from "./Camera.ts";
 export type { Bounds, Camera2dOptions } from "./Camera.ts";
 export { sprite } from "./Sprite.ts";
 export type { Sprite, SpriteOptions } from "./Sprite.ts";
 
 /**
- * Which entities a drawing system draws. `Three.instances`, `Three.objects`
- * and their forms built from assets take these options, and a `transform`
- * typed by `Three.TransformOf`.
+ * Which entities a preset draws, and its name. `Three.instances` and
+ * `Three.objects` take these options, and a `transform` typed by
+ * `Three.TransformOf`.
  *
  * @category Options
  */
@@ -142,6 +143,12 @@ export interface KindOptions {
    * no `snap`, when it counts the teleport in its transform's `Teleports`.
    */
   readonly snap?: number;
+  /**
+   * The preset's system's name. Defaults to its handle's name. Give one when
+   * two presets fill one handle, since the app's systems each have a name of
+   * their own.
+   */
+  readonly name?: string;
 }
 
 type PositionName =
@@ -162,8 +169,7 @@ type Missing<O> = O extends unknown
   : never;
 
 /**
- * The type of `transform` in `Three.instances`, `Three.objects` and their forms
- * built from assets: the module whose components place the entities of a kind
+ * The type of `transform` in `Three.instances` and `Three.objects`: the module whose components place the entities of a kind
  * of `of`. It is `Transform3d`, or `Transform2d` for a flat game, whose
  * entities are drawn in the x-y plane at z = 0, and it is the module whose
  * `Position` `of` is or requires, whichever of the components of its type it
@@ -172,7 +178,10 @@ type Missing<O> = O extends unknown
  * module, so a kind of `Transform2d` draws an entity that has both positions
  * from its `Transform2d` components alone.
  *
- *   Three.instances("game/Cards", { of: Card, transform: Transform2d, geometry, material })
+ *   Three.instances(Three.batch("game/Cards", { geometry, material }), {
+ *     of: Card,
+ *     transform: Transform2d,
+ *   })
  *
  * A helper that makes kinds types its own `transform` with it, so that it
  * can't pair a component with the other module:
@@ -180,11 +189,15 @@ type Missing<O> = O extends unknown
  *   const crowd = <const O extends Three.KindOptions["of"]>(
  *     name: string,
  *     of: O,
- *     transform: Three.TransformOf<O>,
- *   ) => Three.instances(name, { of, transform, geometry, material })
+ *     transform: Three.TransformOf<O>
+ *   ) =>
+ *     Three.instances(Three.batch(name, { geometry, material }), {
+ *       of,
+ *       transform,
+ *     })
  *
  *   crowd("game/Rocks", Rock, Transform3d)
- *   crowd("game/Lifted", Rock, Transform2d)   // doesn't compile
+ *   crowd("game/Lifted", Rock, Transform2d) // doesn't compile
  *
  * A helper that takes `of` and `transform` as two unions doesn't compile:
  * the compiler can't tell that a call pairs a 3D marker with `Transform2d`,
@@ -209,7 +222,7 @@ export type TransformOf<O> = [Exclude<PositionName, Missing<O>>] extends [never]
 
 /**
  * The assets of a bundle, whatever their types: what a look built `from` a
- * bundle is given, in `Three.instancesFrom` and `Three.objectsFrom`.
+ * bundle is given, in `Three.batch` and `Three.pool`.
  *
  * @category Type-level
  */
@@ -217,9 +230,24 @@ export type Entries = Readonly<Record<string, Assets.Asset<unknown>>>;
 
 /**
  * What a system of `Three.instances`, `Three.objects` or `Three.camera2d`
- * requires from an app. One of `Three.instancesFrom` or `Three.objectsFrom`
+ * requires from an app. One whose handle is built `from` a bundle
  * requires `Assets.Store` too.
  *
  * @category Type-level
  */
 export type Needs = Frame | Scene | Time | World;
+
+/**
+ * What a system that yields a handle requires for it: `Three.Scene`, and
+ * `Assets.Store` too for one built `from` a bundle. A preset's system
+ * requires it beside `Three.Needs`.
+ *
+ * @category Type-level
+ */
+export type HandleNeeds<H> = H extends {
+  [Symbol.iterator](): Effect.EffectIterator<
+    Effect.Effect<unknown, never, infer R>
+  >;
+}
+  ? R
+  : never;

@@ -16,6 +16,12 @@ export interface Kept {
    * scene now, so nothing is drawn with assets released since its system ran.
    */
   readonly settle?: () => void;
+  /**
+   * Called just before the scene is drawn, after `settle`: what the frame's
+   * systems drew into a mesh or an object is made ready to draw, and what
+   * no system drew into in the frame is let go.
+   */
+  readonly finish?: () => void;
 }
 
 /**
@@ -27,14 +33,20 @@ export type Owned = BufferGeometry | Material;
 
 /**
  * What the systems of this package keep in a scene: the meshes and objects,
- * by the name of the system that keeps them, and how many systems draw with
- * each geometry and material.
+ * by the name of the system that keeps them, or by the batch or the pool
+ * that holds them, and how many systems draw with each geometry and
+ * material.
  *
  * @internal
  */
 export interface Held {
-  readonly kept: Map<string, Kept>;
+  readonly kept: Map<unknown, Kept>;
   readonly owned: Map<Owned, number>;
+  /**
+   * The size of the canvas, in CSS pixels, when the scene was last rendered:
+   * -1 by -1 before it is.
+   */
+  readonly drawn: { width: number; height: number };
 }
 
 const helds = new WeakMap<SceneShape, Held>();
@@ -48,7 +60,11 @@ const helds = new WeakMap<SceneShape, Held>();
 export const heldIn = (scene: SceneShape): Held => {
   let held = helds.get(scene);
   if (held === undefined) {
-    held = { kept: new Map(), owned: new Map() };
+    held = {
+      kept: new Map(),
+      owned: new Map(),
+      drawn: { width: -1, height: -1 },
+    };
     helds.set(scene, held);
   }
   return held;

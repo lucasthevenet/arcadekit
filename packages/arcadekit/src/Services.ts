@@ -20,7 +20,7 @@ import type {
   Storage,
   ValueOf,
 } from "./Ecs/component.ts";
-import type { Rng } from "./Ecs/random.ts";
+import { Rng } from "./Ecs/random.ts";
 import type { PatchOf, Targeted } from "./Ecs/relation.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { World as EcsWorld } from "./Ecs/World.ts";
@@ -239,6 +239,11 @@ export interface FrameState {
   delta: number;
   /** The number of frames run so far, including this one. */
   count: number;
+  /**
+   * The real seconds since the first frame: the sum of every frame's `delta`,
+   * including this one's. An animation that runs on its own clock reads it.
+   */
+  time: number;
 }
 
 /**
@@ -250,6 +255,28 @@ export interface FrameState {
  */
 export class Frame extends Context.Service<Frame, Readonly<FrameState>>()(
   "arcadekit/Services.Frame"
+) {}
+
+/**
+ * Who plays at this machine, by the name its actions are handled with as
+ * their `from`. A frame or an input system reads it to draw the game from
+ * that player's point of view.
+ *
+ *   const me = yield* Me
+ *
+ * - In a session, it is the session's `me`.
+ * - In an app that no session steps, it is undefined, as the `from` of an
+ *   action the app issued itself is. A game that marks what each player owns
+ *   with the `from` of the action that made it finds this player's own by
+ *   `Me`, alone and in a session.
+ * - Each peer has its own, and a tick runs the same on every peer, so a
+ *   system of the tick, an action's handler, a state's hook and a plugin's
+ *   setup cannot require it. A handler reads its action's `from`.
+ *
+ * @category Services
+ */
+export class Me extends Context.Service<Me, string | undefined>()(
+  "arcadekit/Services.Me"
 ) {}
 
 /**
@@ -394,13 +421,28 @@ export class Events extends Context.Service<Events, ReadingEvents>()(
  *   replays too. It costs an Effect per draw, so don't use it in loops.
  * - In the frame and input stages it is the app's own generator, separate from
  *   the world, so drawing can be random without changing the game.
+ * - `Random.make(seed)` makes a generator of the game's own, apart from the
+ *   world's, for something made again from a seed the world stores.
  * - It isn't suitable for secrets, since a few outputs reveal the rest.
  *
  * @category Services
  */
 export class Random extends Context.Service<Random, Rng>()(
   "arcadekit/Services.Random"
-) {}
+) {
+  /**
+   * Makes a generator of the game's own that starts from `seed`, an integer
+   * from 0 to `Number.MAX_SAFE_INTEGER`. Any other seed throws. One seed gives
+   * one sequence, so terrain made from a seed the world stores comes out the
+   * same each time, and drawing from it leaves the world's generator where it
+   * was. Its state is not part of the world: a save keeps the seed, or a copy
+   * of its `state`.
+   *
+   *   const ground = Random.make(level.seed)
+   *   const height = ground.range(0, 8)
+   */
+  static readonly make = (seed: number): Rng => new Rng(seed);
+}
 
 /**
  * The services the app provides itself, and what a query's `yield*` says of
@@ -412,6 +454,7 @@ export type BuiltIn =
   | World
   | Time
   | Frame
+  | Me
   | Commands
   | Events
   | Actions

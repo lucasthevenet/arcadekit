@@ -46,7 +46,7 @@ import {
   Timeline,
 } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 const Cell = Singleton.define("game/Cell", { x: Field.i32 }, { x: 0 });
 const Step = Action.define("game/Step", {
@@ -79,11 +79,13 @@ const Puzzle = App.define({
 });
 
 Browser.runMain(
-  Driver.run(Puzzle, {
-    hz: 60,
-    ticks: "whenNeeded",
-    ready: (app) => Timeline.keep(app, { last: 50 }),
-  }),
+  Effect.scoped(
+    Effect.gen(function* () {
+      const run = yield* Driver.start(Puzzle, { hz: 60, ticks: "whenNeeded" });
+      yield* Timeline.keep(run.app, { last: 50 });
+      return yield* run.join;
+    })
+  ),
   { target: document.querySelector("canvas")! }
 );
 ```

@@ -7,6 +7,7 @@ import {
   vi,
 } from "@effect/vitest";
 import { Context, Effect, Fiber, Layer, Result } from "effect";
+import { TestClock } from "effect/testing";
 
 import {
   App,
@@ -640,24 +641,25 @@ describe("a session joined to a transport", () => {
               )) as [Seat];
               let online: Seat["connected"] | undefined;
               const fiber = yield* Effect.forkChild(
-                Driver.run(
-                  Effect.flatMap(
-                    Session.make(CoinGame, {
-                      seed: 5,
-                      hashEvery: 1,
-                      me: "ada",
-                      others: ["grace"],
-                      hz: HZ,
-                      ahead: 0,
-                    }),
-                    (session) => Transport.connect(session, { awayFor: 1000 })
-                  ),
-                  {
-                    ready: (connected) =>
-                      Effect.sync(() => {
-                        online = connected;
-                      }),
-                  }
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    const run = yield* Driver.start(
+                      Effect.flatMap(
+                        Session.make(CoinGame, {
+                          seed: 5,
+                          hashEvery: 1,
+                          me: "ada",
+                          others: ["grace"],
+                          hz: HZ,
+                          ahead: 0,
+                        }),
+                        (session) =>
+                          Transport.connect(session, { awayFor: 1000 })
+                      )
+                    );
+                    online = run.app;
+                    return yield* run.join;
+                  })
                 ).pipe(
                   Effect.catchTags({
                     TransportLeft: (left) =>
@@ -708,6 +710,222 @@ describe("a session joined to a transport", () => {
           );
         expect(yield* play("left")).toBe("grace left");
         expect(yield* play("drifted")).toMatch(/^drifted at tick \d+$/u);
+      })
+  );
+
+  it.effect(
+    "lets a peer leave: its last message is sent again to a peer whose socket dropped, and the others play on past awayFor",
+    () =>
+      Effect.gen(function* () {
+        for (const ahead of [undefined, 8]) {
+          const hub = Transport.makeHub({ delay: { min: 0, max: 3 }, seed: 5 });
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const seats = yield* seated(
+                ["ada", "edsger", "grace"],
+                (name) => Transport.layer(hub.port(name)),
+                ahead,
+                { awayFor: 1000 }
+              );
+              const [ada, edsger, grace] = seats as [Seat, Seat, Seat];
+              const act = players(19);
+              // A frame of each driver, and of the clock that grace's leave
+              // waits on.
+              const frame = Effect.fnUntraced(function* (
+                stepped: readonly Seat[],
+                acting: boolean
+              ) {
+                hub.step();
+                for (const seat of stepped) {
+                  if (acting && seat !== grace) {
+                    yield* act(seat);
+                  }
+                  yield* seat.connected.tick();
+                }
+                yield* TestClock.adjust(1000 / HZ);
+              });
+              for (let i = 0; i < 40; i++) {
+                yield* frame(seats, true);
+              }
+
+              // Edsger's socket drops as grace leaves: her last message is
+              // lost on its way to him.
+              hub.disconnect("edsger");
+              yield* grace.app.enqueue(Drop, { by: "grace", value: 77 });
+              const leaving = yield* Effect.forkChild(grace.connected.leave, {
+                startImmediately: true,
+              });
+              // Her driver is stopped: what she hears, she hears as she
+              // leaves.
+              for (let i = 0; i < 10; i++) {
+                yield* frame([ada], true);
+              }
+              // Ada has every message of hers, and edsger none of the last.
+              expect(ada.connected.left).toEqual(["grace"]);
+              expect(edsger.connected.left).toEqual([]);
+              expect(grace.connected.stats.unheard).toBeGreaterThan(0);
+              hub.reconnect("edsger");
+              // Done once he has heard them, well within awayFor.
+              let waited = 10;
+              while (leaving.pollUnsafe() === undefined && waited < 30) {
+                yield* frame([ada, edsger], true);
+                waited++;
+              }
+              expect(waited).toBeLessThan(20);
+              expect(yield* Fiber.join(leaving)).toBe(true);
+              expect(edsger.connected.left).toEqual(["grace"]);
+              // Her connection closes, and the relay says she left.
+              yield* grace.connected.close;
+              hub.disconnect("grace");
+              // Four times as long as a peer may be away.
+              for (let i = 0; i < 120; i++) {
+                yield* frame([ada, edsger], true);
+              }
+              for (const seat of [ada, edsger]) {
+                expect(seat.connected.away).toEqual([]);
+                expect(seat.connected.left).toEqual(["grace"]);
+              }
+
+              // To rest, and then to the same tick.
+              for (let i = 0; i < 30; i++) {
+                yield* frame([ada, edsger], false);
+              }
+              for (
+                let i = 0;
+                i < 50 && ada.app.time.tick !== edsger.app.time.tick;
+                i++
+              ) {
+                hub.step();
+                yield* (
+                  ada.app.time.tick < edsger.app.time.tick ? ada : edsger
+                ).connected.tick();
+              }
+              expect(edsger.app.time.tick).toBe(ada.app.time.tick);
+              expect(edsger.world.hash()).toBe(ada.world.hash());
+              expect(edsger.app.actionLog).toEqual(ada.app.actionLog);
+              expect(ada.session.drifted).toBeUndefined();
+              const parting = moves(ada.app.actionLog).filter(
+                (entry) => entry.from === "grace"
+              );
+              expect(parting.at(-1)).toMatchObject({
+                name: "ls/Drop",
+                payload: { by: "grace", value: 77 },
+              });
+              expect(ada.app.time.tick).toBeGreaterThan(
+                parting.at(-1)!.tick + 100
+              );
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "lets a peer leave a game of two, and the other plays on alone",
+    () =>
+      Effect.gen(function* () {
+        const hub = Transport.makeHub({ delay: 1 });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const [ada, grace] = (yield* seated(
+              ["ada", "grace"],
+              (name) => Transport.layer(hub.port(name)),
+              undefined,
+              { awayFor: 1000 }
+            )) as [Seat, Seat];
+            const frame = Effect.fnUntraced(function* (
+              stepped: readonly Seat[]
+            ) {
+              hub.step();
+              for (const seat of stepped) {
+                yield* seat.connected.tick();
+              }
+              yield* TestClock.adjust(1000 / HZ);
+            });
+            for (let i = 0; i < 10; i++) {
+              yield* frame([ada, grace]);
+            }
+            const leaving = yield* Effect.forkChild(grace.connected.leave, {
+              startImmediately: true,
+            });
+            // Ada, alone, still says how far she has heard.
+            let waited = 0;
+            while (leaving.pollUnsafe() === undefined && waited < 30) {
+              yield* frame([ada]);
+              waited++;
+            }
+            expect(yield* Fiber.join(leaving)).toBe(true);
+            expect(waited).toBeLessThan(10);
+            yield* grace.connected.close;
+            hub.disconnect("grace");
+            const at = ada.app.time.tick;
+            for (let i = 0; i < 60; i++) {
+              yield* frame([ada]);
+            }
+            expect(ada.app.time.tick).toBe(at + 60);
+            expect(ada.connected.left).toEqual(["grace"]);
+            expect(ada.connected.waitingFor).toEqual([]);
+            expect(ada.connected.away).toEqual([]);
+          })
+        );
+      })
+  );
+
+  it.effect(
+    "stops waiting for a peer that does not come back within awayFor, which then waits for the one that left",
+    () =>
+      Effect.gen(function* () {
+        const hub = Transport.makeHub();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const [ada, grace] = (yield* seated(
+              ["ada", "grace"],
+              (name) => Transport.layer(hub.port(name)),
+              undefined,
+              { awayFor: 1000 }
+            )) as [Seat, Seat];
+            const frame = Effect.fnUntraced(function* (
+              stepped: readonly Seat[]
+            ) {
+              hub.step();
+              for (const seat of stepped) {
+                yield* seat.connected.tick();
+              }
+              yield* TestClock.adjust(1000 / HZ);
+            });
+            for (let i = 0; i < 10; i++) {
+              yield* frame([ada, grace]);
+            }
+            hub.disconnect("ada");
+            const leaving = yield* Effect.forkChild(grace.connected.leave, {
+              startImmediately: true,
+            });
+            // Ada is away longer than awayFor, and grace's ticks don't fail
+            // for it: she has left.
+            for (let i = 0; i < 40; i++) {
+              yield* frame([grace]);
+            }
+            expect(yield* Fiber.join(leaving)).toBe(false);
+            expect(grace.connected.away).toEqual(["ada"]);
+            // Ada is back once grace is gone, and never heard her last
+            // message: she waits for her, as for a peer that went away.
+            yield* grace.connected.close;
+            hub.reconnect("ada");
+            hub.disconnect("grace");
+            const ended = new Map<number, unknown>();
+            for (let i = 0; i < 40 && ended.size === 0; i++) {
+              hub.step();
+              const ticked = yield* Effect.result(ada.connected.tick());
+              if (Result.isFailure(ticked)) {
+                ended.set(i, ticked.failure);
+              }
+            }
+            expect(ada.connected.left).toEqual([]);
+            expect([...ended.values()]).toEqual([
+              new Transport.Left({ peers: ["grace"], awayFor: 1000 }),
+            ]);
+          })
+        );
       })
   );
 
@@ -894,6 +1112,28 @@ describe("a session connected to a transport", () => {
 
 describe("the transport between tabs, a BroadcastChannel", () => {
   const nextRoom = (): string => `arcadekit-test/${crypto.randomUUID()}`;
+
+  it.effect("stops waiting to be heard once its connection is closed", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.make(CoinGame, {
+        seed: 5,
+        me: "grace",
+        others: ["ada"],
+        hz: HZ,
+      });
+      const connected = yield* Transport.connect(session).pipe(
+        Effect.provide(Transport.layerBroadcastChannel(nextRoom(), "grace"))
+      );
+      // Nobody hears her, and her connection closes while she waits.
+      const leaving = yield* Effect.forkChild(connected.leave, {
+        startImmediately: true,
+      });
+      yield* TestClock.adjust(1000 / HZ);
+      yield* connected.close;
+      yield* TestClock.adjust(1000 / HZ);
+      expect(yield* Fiber.join(leaving)).toBe(false);
+    })
+  );
 
   it.effect(
     "carries messages to whoever opened the same name, and closes with its scope",

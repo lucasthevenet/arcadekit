@@ -45,18 +45,23 @@ describe("the site's pages", () => {
     expect(pages.reference.link).toBe("/reference");
     expect(pages.packages.map((page) => [page.file, page.link])).toStrictEqual([
       ["packages/arcadekit/package.json", "/reference/arcadekit"],
+      ["packages/effect-ui/package.json", "/reference/effect-ui"],
       ["packages/three/package.json", "/reference/three"],
     ]);
     expect(pages.packages.map((page) => page.title)).toStrictEqual([
       "arcadekit",
+      "@arcadekit/effect-ui",
       "@arcadekit/three",
     ]);
-    expect(pages.packages[1]?.modules).toStrictEqual([
+    expect(pages.packages[1]?.modules).toStrictEqual(["Arcade"]);
+    expect(pages.packages[2]?.modules).toStrictEqual([
       "Assets",
+      "Batch",
       "Camera",
       "Gltf",
       "Instances",
       "Objects",
+      "Pool",
       "Renderer",
       "Scene",
       "Sprite",
@@ -135,6 +140,7 @@ describe("the sidebar", () => {
     expect(groups.map((group) => group.label)).toStrictEqual([
       "arcadekit",
       "@arcadekit/three",
+      "@arcadekit/effect-ui",
     ]);
     expect(groups[0]?.items.slice(0, 3)).toStrictEqual([
       { label: "Overview", link: "/reference/arcadekit" },
@@ -160,9 +166,11 @@ describe("the sidebar", () => {
       {
         label: "Drawing",
         items: [
+          "reference/three/Batch",
           "reference/three/Camera",
           "reference/three/Instances",
           "reference/three/Objects",
+          "reference/three/Pool",
           "reference/three/Sprite",
         ],
       },
