@@ -68,7 +68,7 @@ import type { Effect } from "effect";
 
 import type { Scene } from "./Scene.ts";
 
-export { Scene } from "./Scene.ts";
+export { dispose, Scene } from "./Scene.ts";
 export type { SceneShape } from "./Scene.ts";
 export {
   layer,

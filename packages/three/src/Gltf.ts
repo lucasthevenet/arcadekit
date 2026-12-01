@@ -40,17 +40,11 @@
  */
 import * as Assets from "arcadekit/Assets";
 import { Effect, Schema } from "effect";
-import type {
-  BufferGeometry,
-  LoadingManager,
-  Material,
-  Mesh,
-  Object3D,
-  Texture,
-} from "three";
+import type { LoadingManager, Mesh, Object3D } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 
+import { disposeTrees } from "./SceneHoldings.ts";
 import * as Three from "./Three.ts";
 
 /**
@@ -361,42 +355,9 @@ const pack = (
 
 // --- letting a model go --------------------------------------------------------------
 
-const isTexture = (value: unknown): value is Texture =>
-  typeof value === "object" &&
-  value !== null &&
-  (value as { isTexture?: boolean }).isTexture === true;
-
 /** Disposes of every geometry, material and texture a model's scenes hold, each once. */
 const dispose = (model: Model): void => {
-  const geometries = new Set<BufferGeometry>();
-  const materials = new Set<Material>();
-  const textures = new Set<Texture>();
-  for (const scene of model.scenes) {
-    scene.traverse((object: Object3D) => {
-      const { geometry, material } = object as Partial<Mesh>;
-      if (geometry !== undefined) {
-        geometries.add(geometry);
-      }
-      for (const one of Array.isArray(material) ? material : [material]) {
-        if (one !== undefined) {
-          materials.add(one);
-        }
-      }
-    });
-  }
-  for (const material of materials) {
-    for (const value of Object.values(material)) {
-      if (isTexture(value)) {
-        textures.add(value);
-      }
-    }
-    material.dispose();
-  }
-  for (const geometry of geometries) {
-    geometry.dispose();
-  }
-  for (const texture of textures) {
-    texture.dispose();
+  for (const texture of disposeTrees(model.scenes)) {
     // The picture it was made of, where that is one to close.
     (texture.image as { close?: () => void } | null)?.close?.();
   }

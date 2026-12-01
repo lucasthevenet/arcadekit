@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, expectTypeOf, it } from "@effect/vitest";
+import { describe, expect, expectTypeOf, it, vi } from "@effect/vitest";
 import {
   Action,
   App,
@@ -39,17 +39,20 @@ import type { BuiltIn, ReadingWorld } from "arcadekit/Services";
 import { Cause, Context, Effect, Exit, Layer, Schema, Scope } from "effect";
 import {
   BoxGeometry,
+  DataTexture,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
   Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   Quaternion,
   SRGBColorSpace,
+  ShaderMaterial,
   Color as ThreeColor,
   Vector3,
 } from "three";
@@ -5211,5 +5214,55 @@ describe("a preset that takes a handle", () => {
       >();
     };
     void kinds;
+  });
+});
+
+describe("Three.dispose", () => {
+  it("takes a tree a game made out of its parent, and disposes of what it is drawn with, each once", () => {
+    const scene = new Group();
+    const hull = new BoxGeometry(1, 1, 1);
+    const fin = new BoxGeometry(1, 1, 1);
+    const paint = new MeshStandardMaterial({ map: new DataTexture() });
+    const stripes = new MeshBasicMaterial();
+    const glow = new ShaderMaterial({
+      uniforms: { picture: { value: new DataTexture() } },
+    });
+    const ship = new Group();
+    const wing = new Group();
+    // Two parts share the hull, the paint and the paint's picture.
+    ship.add(new Mesh(hull, paint), wing);
+    wing.add(new Mesh(hull, [paint, stripes]), new Mesh(fin, glow));
+    paint.normalMap = paint.map;
+    scene.add(ship);
+    const spies = [
+      hull,
+      fin,
+      paint,
+      stripes,
+      glow,
+      paint.map!,
+      glow.uniforms.picture!.value as DataTexture,
+    ].map((one) => vi.spyOn(one, "dispose"));
+
+    Three.dispose(ship);
+
+    expect(scene.children).toEqual([]);
+    expect(ship.parent).toBeNull();
+    expect(spies.map((spy) => spy.mock.calls.length)).toEqual([
+      1, 1, 1, 1, 1, 1, 1,
+    ]);
+  });
+
+  it("disposes of an object in no scene, and of nothing beside it", () => {
+    const geometry = new BoxGeometry(1, 1, 1);
+    const material = new MeshBasicMaterial();
+    const other = new MeshBasicMaterial();
+    const spies = [geometry, material, other].map((one) =>
+      vi.spyOn(one, "dispose")
+    );
+
+    Three.dispose(new Mesh(geometry, material));
+
+    expect(spies.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 0]);
   });
 });

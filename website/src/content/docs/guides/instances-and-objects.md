@@ -417,6 +417,38 @@ export const DrawHeroes = System.frame("game/DrawHeroes", function* () {
 
 A system that yields a batch or a pool built `from` a bundle gets `undefined` while the bundle isn't loaded. Each app has its own mesh and objects, released when it closes. See [`Three.batch`](/reference/three/Batch#batch) and [`Three.pool`](/reference/three/Pool#pool) in the API reference.
 
+## Dispose of what your game made
+
+```ts title="sky.ts"
+import { Three } from "@arcadekit/three";
+import { Plugin } from "arcadekit";
+import { Effect, Layer } from "effect";
+import { DataTexture, Mesh, MeshBasicMaterial, SphereGeometry } from "three";
+
+const Sky = Plugin.make("game/Sky", {
+  plugins: [Three.plugin],
+  layer: Layer.effectDiscard(
+    Effect.acquireRelease(
+      Effect.map(Three.Scene, ({ scene }) => {
+        const stars = new DataTexture();
+        const sky = new Mesh(
+          new SphereGeometry(500),
+          new MeshBasicMaterial({ map: stars })
+        );
+        scene.add(sky);
+        return sky;
+      }),
+      // When the app is closed: the sky, its geometry, its material and the stars.
+      (sky) => Effect.sync(() => Three.dispose(sky))
+    )
+  ),
+});
+```
+
+The systems dispose of what they make. An object your game adds to the scene itself is yours to dispose of. `Three.dispose` removes it from its parent and disposes of every geometry and material that it and everything under it are drawn with, and every texture those materials hold. It disposes of each once, however many parts share it.
+
+It disposes of what the object shares with other objects too, such as a texture a bundle loaded. Three.js uploads a disposed geometry, material or texture again when something still draws with it. In `free`, dispose of only what the entity's object alone uses, as the example above does.
+
 ## Read more
 
 - [`Three.instances`](/reference/three/Three#instances), [`Three.objects`](/reference/three/Three#objects), [`Three.batch`](/reference/three/Batch#batch) and [`Three.pool`](/reference/three/Pool#pool) in the API reference.
