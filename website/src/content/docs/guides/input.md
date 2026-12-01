@@ -145,9 +145,10 @@ const Settings = System.input("game/Settings", function* () {
 A settings menu runs in the page's UI, outside every system. It rebinds through `Input.settingsOf`, and keeps the keys in a [setting](settings.md), which the next visit to the page reads when the game starts:
 
 ```ts
-import { App, Driver, Input, Setting } from "arcadekit";
-import { Browser } from "arcadekit/Browser";
-import { Effect } from "effect";
+import { Arcade } from "@arcadekit/effect-ui";
+import { Command } from "@effect/ui";
+import { App, Input, Setting } from "arcadekit";
+import { Effect, Schema } from "effect";
 
 const Jump = Input.button("game/Jump", ["Space", Input.padButton(0, 0)]);
 const Controls = Input.controls("game/Controls", [Jump]);
@@ -155,44 +156,50 @@ const Game = App.define({ plugins: [Controls] });
 
 // The keys the player chose, in the bindings' JSON form.
 const JumpKeys = Setting.define("game/JumpKeys", Jump.schema, Jump.bindings);
-const choose = document.querySelector<HTMLButtonElement>("#jump-on-k")!;
 
-Browser.runMain(
-  Driver.run(Game, {
-    hz: 60,
-    ready: (app) =>
-      Effect.gen(function* () {
-        const settings = Input.settingsOf(app, Controls);
-        // The game starts with the keys kept last time, or with those it
-        // declares when what was kept no longer reads.
-        yield* settings.rebind(
-          Jump,
-          yield* Effect.orElseSucceed(
-            Setting.get(JumpKeys),
-            () => Jump.bindings
-          )
-        );
-        const runSync = Effect.runSyncWith(
-          yield* Effect.context<Setting.Store>()
-        );
-        // The menu makes K the jump, now and after a reload.
-        choose.onclick = () =>
-          runSync(
-            Effect.andThen(
-              settings.rebind(Jump, ["KeyK"]),
-              Setting.set(JumpKeys, ["KeyK"])
-            )
-          );
-      }),
-  }).pipe(Effect.provide(Setting.layer(Browser.settings("mygame")))),
-  { target: document.querySelector("canvas")! }
-);
+export class Screen extends Arcade.Canvas<Screen>()("game/Screen", {
+  game: Game,
+  args: Schema.Struct({ seed: Schema.Number }),
+  options: ({ seed }) => ({ hz: 60, seed }),
+}) {}
+
+/**
+ * Rebinds the jump on the run that plays now, and keeps the keys. Given no
+ * keys, it binds those kept last time, or those the control declares when
+ * what was kept no longer reads.
+ */
+export class BindJump extends Command.Service<BindJump>()("game/BindJump", {
+  args: { keys: Schema.NullOr(Jump.schema) },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const screen = yield* Screen;
+      const store = yield* Setting.Store;
+      return ({ keys }: { readonly keys: Input.ButtonBindings | null }) =>
+        Effect.gen(function* () {
+          const run = yield* Effect.provideService(Screen.run, Screen, screen);
+          const settings = Input.settingsOf(run.app, Controls);
+          if (keys === null) {
+            const kept = yield* Effect.orElseSucceed(
+              Setting.get(JumpKeys),
+              () => Jump.bindings
+            );
+            return yield* settings.rebind(Jump, kept);
+          }
+          yield* settings.rebind(Jump, keys);
+          yield* Setting.set(JumpKeys, keys);
+        }).pipe(Effect.provideService(Setting.Store, store), Effect.orDie);
+    })
+  );
+}
 ```
 
+The component that owns the canvas issues `BindJump.make({ keys: null })` as it starts a run, and the menu's button `BindJump.make({ keys: ["KeyK"] })`, which makes K the jump, now and after a reload. The page provides `Setting.layer(Browser.settings("mygame"))` around the UI.
+
 - `Input.settingsOf(app, Controls)` gives `rebind` and `bindingsOf` to code outside the game's systems. It takes only the controls the plugin declares, and throws for an app made without the plugin. They are the bindings `Input.rebind` changes from a system: what one changes, the other reads.
-- `rebind` between ticks has the app read the devices first, as its input stage does, and the game's input systems run then. What the player did until then counts with the bindings it was done under. A menu that binds K on its keydown doesn't jump when the player lets go of K before the next sample, and a tap of Space just before the menu binds K is a jump. The page hears a key on the window, so a menu listens for the key to bind on the window once the game has started, as `ready` does, and hears it after the page. A menu that listens on an element or the document hears it before the page does, and the next sample says the key was tapped once it is bound.
+- `rebind` between ticks has the app read the devices first, as its input stage does, and the game's input systems run then. What the player did until then counts with the bindings it was done under. A menu that binds K on its keydown doesn't jump when the player lets go of K before the next sample, and a tap of Space just before the menu binds K is a jump. The page hears a key on the window. A menu of Effect UI listens on the document, before the page does, so the next sample says the key was tapped once it is bound.
 - `Jump.schema` is the schema of the control's bindings. A setting of it keeps them as JSON. A kept text that names no key fails the read with `Setting.Invalid`, and `Effect.orElseSucceed` puts the bindings the control was declared with in its place.
-- The button runs its Effect with `runSync`, as the [settings](settings.md#define-a-setting-and-read-it-between-ticks) slider does. `Browser.settings` keeps the keys at once, so `runSync` throws what `Setting.set` fails with, such as a `Setting.StoreFailed`, to the click, which the page reports. With a store of your own that waits, run it with `Effect.runPromiseWith`, whose promise rejects with the failure. `Effect.runForkWith` would lose the failure in a fiber that nobody reads.
+- The button runs its Effect in a Command, as the [settings](settings.md#define-a-setting-and-read-it-between-ticks) slider does. `Screen.run` waits for the run on the canvas.
 - The bindings stay outside the world: rebinding changes no save, no hash and no log.
 
 ## Navigate a menu with no run

@@ -76,22 +76,19 @@ import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
 const Game = App.define({ plugins: [Plugin.make("game/Game", {})] });
-const button = (id: string) => document.querySelector<HTMLElement>(id)!;
-const slider = document.querySelector<HTMLInputElement>("#at")!;
 
 const watch = (bytes: Uint8Array) =>
-  Effect.flatMap(Replay.decode(bytes), (recording) =>
-    Driver.run(Replay.play(recording, Game), {
-      ready: (player) =>
-        Effect.gen(function* () {
-          // Each control runs an Effect of its own, between two frames.
-          const runSync = Effect.runSyncWith(yield* Effect.context());
-          button("#pause").onclick = () => runSync(player.pause);
-          button("#play").onclick = () => runSync(player.play());
-          button("#fast").onclick = () => runSync(player.play(4));
-          slider.max = String(recording.end);
-          slider.oninput = () => runSync(player.seek(Number(slider.value)));
-        }),
+  Effect.scoped(
+    Effect.gen(function* () {
+      const recording = yield* Replay.decode(bytes);
+      const run = yield* Driver.start(Replay.play(recording, Game));
+      const player = run.app;
+      // Four times as fast for a while, then back to the start, held there.
+      yield* player.play(4);
+      yield* Effect.sleep("5 seconds");
+      yield* player.seek(0);
+      yield* player.pause;
+      return yield* run.join;
     })
   );
 
@@ -100,11 +97,11 @@ Browser.runMain(watch(new Uint8Array()), {
 });
 ```
 
-`Replay.play(recording, game)` makes a **player**: the app of the game made from how the recorded game began, which a driver steps a recorded tick at a time, at the recording's own pace, and whose frame stage draws it. `Driver.run` runs it as it runs a session, and closes it when it ends. A kill-cam, a spectator's view, a replay a player watches and a tool that scrubs through a bug are each a player.
+`Replay.play(recording, game)` makes a **player**: the app of the game made from how the recorded game began, which a driver steps a recorded tick at a time, at the recording's own pace, and whose frame stage draws it. `Driver.start` runs it as it runs a session, and closes it when the run ends. A kill-cam, a spectator's view, a replay a player watches and a tool that scrubs through a bug are each a player.
 
 - `player.pause` stops it where it is, and the driver goes on drawing it there. `player.play(rate)` plays on, at `rate` of the recording's ticks for each of the driver's: 1 by default, 2 twice as fast, 0.5 half as fast.
 - `player.seek(tick)` goes to a tick, forward or back. The frame stage draws the game there, and hears nothing of the ticks it went past, so no sound of them plays. The player keeps the game every 60 ticks, and a seek back goes to the nearest of those before the tick and plays on from there.
-- Each control runs its Effect with `runSync`, which `ready` makes from the program's context, as in [running a game](running-a-game.md#call-the-app-from-outside-an-effect). A tick finishes at once, since systems don't wait, so a seek finishes in the slider's handler, and `runSync` throws what it fails with, such as `Replay.Diverged`, to it, which the page reports. `Effect.runFork` would lose the failure in a fiber that nobody reads.
+- Each control is an Effect, which a viewer's buttons run in Commands of its own. A tick finishes at once, since systems don't wait, so a seek finishes between two frames, and fails with what a tick fails with, such as `Replay.Diverged`.
 - `player.app` is the app it plays in, to read, and `player.app.time.tick` where it is. At the end it stands still, and `player.ended` is true once it has ended on the recording's hash.
 - It checks itself as `Replay.verify` does. A tick that doesn't replay as it was recorded fails with `Replay.Diverged`, which stops the driver.
 - It runs no input stage: the log holds what the devices said.
