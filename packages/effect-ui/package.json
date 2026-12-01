@@ -1,0 +1,61 @@
+{
+  "name": "@arcadekit/effect-ui",
+  "version": "0.0.0",
+  "description": "Plays arcadekit games in an Effect UI app",
+  "keywords": [
+    "arcadekit",
+    "browser-games",
+    "effect",
+    "effect-ui",
+    "game",
+    "gamedev"
+  ],
+  "homepage": "https://arcadekit.dev",
+  "bugs": "https://github.com/lucasthevenet/arcadekit/issues",
+  "license": "MIT",
+  "author": "Lucas Thevenet",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/effect-ui"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./Arcade": {
+      "source": "./src/Arcade.ts",
+      "types": "./dist/Arcade.d.ts",
+      "default": "./dist/Arcade.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@effect/platform-browser": "~4.1.4",
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
+    "arcadekit": "workspace:^",
+    "effect": "~4.1.4"
+  },
+  "peerDependencies": {
+    "@effect/ui": "*",
+    "arcadekit": "workspace:^",
+    "effect": "~4.1.4"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

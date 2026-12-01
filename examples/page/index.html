@@ -21,7 +21,11 @@
         background: #181d29;
         border-radius: 6px;
       }
-      #ui {
+      main {
+        display: grid;
+        gap: 8px;
+      }
+      .bar {
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -44,18 +48,15 @@
         padding: 2px 10px;
         cursor: pointer;
       }
-      a {
-        color: #78dce8;
+      pre {
+        max-width: 480px;
+        white-space: pre-wrap;
+        color: #e06c75;
       }
     </style>
   </head>
   <body>
-    <canvas id="game" width="480" height="320"></canvas>
-    <div id="ui"></div>
-    <p>
-      The menu is built twice:
-      <a href="?ui=dom">with the DOM</a>, <a href="?ui=react">with React</a>.
-    </p>
+    <div id="app"></div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

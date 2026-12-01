@@ -19,6 +19,7 @@ export interface ReferencePackage {
 export const PACKAGE_CATEGORIES: Readonly<Record<string, string>> = {
   arcadekit: "Core",
   three: "Rendering",
+  "effect-ui": "UI",
 };
 
 const OTHER = "Other";

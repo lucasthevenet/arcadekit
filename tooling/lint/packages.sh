@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs publint and @arethetypeswrong/cli on each published package, then
-# tooling/lint/consumer.ts on a program that installs both.
+# tooling/lint/consumer.ts on a program that installs them all.
 # Packs each package with pnpm first, so the checks see exactly what npm would get
 # (only `files` included). Build first:
 #   pnpm build:packages && pnpm lint:packages
@@ -15,7 +15,7 @@ mkdir -p "$consumer"
 echo '{ "type": "module" }' >"$consumer/package.json"
 
 failed=()
-for name in arcadekit three; do
+for name in arcadekit three effect-ui; do
   dir="$root/packages/$name"
   tarball="$(cd "$dir" && pnpm pack --pack-destination "$out" | tail -n 1)"
   installed="$consumer/node_modules/$(node -p "require('$dir/package.json').name")"
@@ -34,6 +34,8 @@ for peer in effect @effect/platform-browser three @types/three; do
   mkdir -p "$(dirname "$consumer/node_modules/$peer")"
   ln -s "$(readlink -f "$root/packages/three/node_modules/$peer")" "$consumer/node_modules/$peer"
 done
+mkdir -p "$consumer/node_modules/@effect"
+ln -s "$(readlink -f "$root/packages/effect-ui/node_modules/@effect/ui")" "$consumer/node_modules/@effect/ui"
 if ! node "$root/tooling/lint/consumer.ts" "$consumer"; then
   failed+=("consumer(run time)")
 fi
@@ -45,4 +47,4 @@ if ((${#failed[@]} > 0)); then
   echo "Failed: ${failed[*]}" >&2
   exit 1
 fi
-echo "arcadekit and @arcadekit/three pass publint, attw and the consumer check."
+echo "arcadekit, @arcadekit/three and @arcadekit/effect-ui pass publint, attw and the consumer check."
