@@ -13,7 +13,8 @@ declare const SpawnedBrand: unique symbol;
 
 /**
  * The id that `Commands.spawn` returns. The entity is placed, with its
- * components, when the system or handler that spawned it finishes. Until then
+ * components, when the system or handler that spawned it finishes, or when
+ * the system flushes its commands with `Commands.flush`. Until then
  * the world holds no such entity, so the world's reads don't take a `Spawned`
  * id.
  *
@@ -62,7 +63,7 @@ type Unplaced<P> = P extends Entity
  * Returns the entity of an id that `Commands.spawn` returned, once its spawn
  * is applied. Returns undefined before then, once the entity is despawned, and
  * for a spawn that was never applied. The commands of a system are applied
- * when the system finishes.
+ * when the system finishes, or when it flushes them.
  *
  * **When to use**
  *

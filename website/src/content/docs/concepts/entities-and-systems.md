@@ -113,6 +113,43 @@ const Expiry = System.tick("game/Expiry", function* () {
 
 A loop can always write a field in place. Only a spawn, a despawn, and an added or removed component wait for the system to finish.
 
+A system that reads back what it spawned flushes its commands between two loops. `yield* Commands.flush` applies what the system has queued so far, and its next loop visits what they made. A boss calls its summons, and the horde's count includes them in the same tick:
+
+```ts
+import {
+  Commands,
+  Component,
+  Field,
+  Query,
+  Singleton,
+  System,
+} from "arcadekit";
+
+const Position = Component.define("game/Position", {
+  x: Field.f32,
+  y: Field.f32,
+});
+const Enemy = Component.tag("game/Enemy");
+const Boss = Component.tag("game/Boss");
+const Horde = Singleton.define("game/Horde", { size: Field.u32 }, { size: 0 });
+
+const Bosses = Query.all(Position).pipe(Query.with(Boss));
+const Enemies = Query.all(Position).pipe(Query.with(Enemy));
+
+const Summon = System.tick("game/Summon", function* () {
+  const commands = yield* Commands.spawns(Enemy, Position);
+  (yield* Query.View(Bosses)).each((at) => {
+    commands.spawn(Enemy, Position.of({ x: at.x + 1, y: at.y }));
+  });
+  yield* Commands.flush;
+  (yield* Singleton.Write(Horde)).size = (yield* Query.View(Enemies)).count();
+});
+```
+
+- A flush applies the commands as the end of the system does, and what the system queues after it waits for the end, or for the next flush. A plugin's setup and a state's hook flush the same way.
+- A [change query](../guides/queries.md#visit-only-what-changed) sees each change once, whether the system flushed or not.
+- A loop never uses `yield*`, so it never flushes. An action's handler can't flush either: a refused action's commands are discarded, and applied ones could not be.
+
 ## A game is a plugin made of plugins
 
 Each feature is a **plugin**: its systems, the actions it handles, the services it provides, and its startup logic. A plugin lists the plugins it depends on, and a game is a plugin made of plugins. See [plugins](../guides/plugins.md).

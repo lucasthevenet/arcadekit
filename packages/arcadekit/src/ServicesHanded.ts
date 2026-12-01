@@ -119,19 +119,44 @@ export const writing = <N extends string>(world: object): WritingWorld<N> => {
   return world;
 };
 
-/**
- * The same commands, to spawn and add the components named `N`, as
- * `Commands.spawns` gives them.
- *
- * @internal
- */
-export const spawning = <N extends string>(commands: object): Spawning<N> => {
+/** The app's buffer behind the `Commands` service. */
+const buffer = (commands: object): CommandBuffer<Spawned> => {
   if (!(commands instanceof CommandBuffer)) {
     throw new Error(
       "The Commands service was provided something that is not an app's commands. An app provides its own to the code of the tick: ask for them there, with yield* Commands.spawns(...)."
     );
   }
   return commands;
+};
+
+/**
+ * The same commands, to spawn and add the components named `N`, as
+ * `Commands.spawns` gives them.
+ *
+ * @internal
+ */
+export const spawning = <N extends string>(commands: object): Spawning<N> =>
+  buffer(commands);
+
+/**
+ * Applies the commands queued so far, as `Commands.flush` does.
+ *
+ * @internal
+ */
+export const flush = (commands: object): void => {
+  const queued = buffer(commands);
+  const { world } = queued;
+  if (world._recording) {
+    throw new Error(
+      "Commands.flush ran in an action's handler. A refused action leaves the game as it was, which commands applied before the refusal would not. A handler's commands are applied when it finishes: read back what it spawns in a system."
+    );
+  }
+  if (world._iterating > 0) {
+    throw new Error(
+      "Commands.flush ran inside a loop over a view, in the function each or eachChunk calls, where the entities can't change. Flush after the loop."
+    );
+  }
+  queued.apply();
 };
 
 /**

@@ -27,7 +27,7 @@ import type { World as EcsWorld } from "./Ecs/World.ts";
 import type { ReadingEvents } from "./Event.ts";
 import type { Devices } from "./Input.ts";
 import type { Access, AddsOf, NameOf, WritesOf } from "./Query.ts";
-import { spawning, writing } from "./ServicesHanded.ts";
+import { flush, spawning, writing } from "./ServicesHanded.ts";
 import type * as Singleton from "./Singleton.ts";
 import type { Locals } from "./System.ts";
 
@@ -308,7 +308,8 @@ type Filled<D> = D extends unknown
 
 /**
  * The commands of a system or a handler, which change the set of entities.
- * They are queued, and applied when the system or handler finishes. They
+ * They are queued, and applied when the system or handler finishes, or when
+ * a system flushes them with `Commands.flush`. They
  * despawn and remove, and they spawn and add the components named `N`, those
  * that `Commands.spawns` was given. Commands that spawn more are commands
  * that spawn less, so a plain function typed `Spawning<"game/Spark">` takes
@@ -320,8 +321,8 @@ export interface Spawning<in N extends string> {
   /**
    * Queues a new entity with these components, and returns its id at once.
    * The id is a `Spawned` id, since the entity is placed when the system
-   * finishes. The commands and a component's value take it, and the world's
-   * reads don't.
+   * finishes or flushes. The commands and a component's value take it, and
+   * the world's reads don't.
    */
   spawn<const I extends readonly ComponentInput[]>(
     ...inputs: {
@@ -349,7 +350,7 @@ export interface Spawning<in N extends string> {
 
 /**
  * Deferred changes to the set of entities, applied when the current system
- * finishes.
+ * finishes, or sooner with `yield* Commands.flush`.
  *
  *   const commands = yield* Commands
  *   commands.despawn(entity)
@@ -385,6 +386,45 @@ export class Commands extends Context.Service<Commands, Spawning<never>>()(
     Effect.map(Effect.service(Commands), (commands) =>
       spawning<NameOf<D[number]>>(commands)
     );
+
+  /**
+   * Applies the commands queued so far, at once, as the end of the system
+   * would. What the system does after the flush sees what they made: its
+   * queries visit the entities spawned, `World.placed` returns them, and
+   * those despawned are gone. What it queues after the flush is applied when
+   * it finishes, or at its next flush.
+   *
+   *   const commands = yield* Commands.spawns(Enemy, Position)
+   *   commands.spawn(Enemy, Position.of({ x: 4, y: 0 }))   // a boss's summons
+   *   yield* Commands.flush
+   *   (yield* Query.View(Enemies)).each(...)              // the summons among them
+   *
+   * **Details**
+   *
+   * - A flush applies the commands as the end of a system does: what a
+   *   component requires is added, a despawn takes what it takes through a
+   *   relation, and each change is logged for the change queries. A system
+   *   that watches with `Query.changed` or `Query.added` sees each change
+   *   once: in the same run when its view visits after the flush, and in its
+   *   next run otherwise.
+   * - An accessor that `each` or `single` handed out before the flush throws
+   *   once the flush has changed which entities exist, as it does once the
+   *   commands are applied. Ask for it again after the flush.
+   * - A replay and a session flush where the system does, so a game that
+   *   flushes replays as any other. When the system does the same with the
+   *   flush and without it, the world hashes the same. A despawn that a flush
+   *   applies frees the entity's slot, so a spawn after it can take the slot,
+   *   with an id of its own.
+   * - It runs in a system of the tick, a state's hook and a plugin's setup.
+   *   It dies inside a loop over a view, in the function `each` or
+   *   `eachChunk` calls, and in an action's handler, whose commands a refusal
+   *   discards: those already applied could not be.
+   * - With the storage core alone, `CommandBuffer.apply` does the same.
+   */
+  static readonly flush: Effect.Effect<void, never, Commands> = Effect.map(
+    Effect.service(Commands),
+    flush
+  );
 }
 
 /**
