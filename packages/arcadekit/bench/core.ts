@@ -231,12 +231,11 @@ const HIT_PASSES = 50;
 /**
  * Median milliseconds of a hit: a lookup of an enemy by id and a write of
  * its hp, as a shot does with the enemies a spatial index found. A pass is
- * `HITS` hits on a horde of `HORDE`, in one table, and asks for the columns
- * once, as a system does. `held` is the rows a game keeps itself, with the
- * columns kept past `eachChunk`: it looks nothing up. Throws unless every
- * hit landed.
+ * `HITS` hits on a horde of `HORDE`, in one table. `held` is the rows a game
+ * keeps itself, with the columns kept past `eachChunk`: it looks nothing up.
+ * Throws unless every hit landed.
  */
-const hitting = (how: "rows" | "set" | "held"): number => {
+const hitting = (how: "at" | "set" | "held"): number => {
   const world = new World();
   const horde: Entity[] = [];
   for (let i = 0; i < HORDE; i++) {
@@ -250,17 +249,17 @@ const hitting = (how: "rows" | "set" | "held"): number => {
   const runs = 1000;
   const warmup = 300;
   const ms = measure(
-    how === "rows"
+    how === "at"
       ? () => {
           for (let p = 0; p < HIT_PASSES; p++) {
-            const rows = view.rows();
-            const { hp } = rows.columns(Hp);
             for (let i = 0; i < HITS; i++) {
-              const row = rows.rowOf(targets[i]!);
-              if (row === -1) {
-                throw new Error("An enemy of the horde has no row.");
+              const hit = view.at(targets[i]!);
+              if (hit === undefined) {
+                throw new Error("An enemy of the horde is not in the view.");
               }
-              hp[row]! -= 1;
+              // By index, not destructured: a game's own loop is free to
+              // destructure, which allocates nothing of the kit's.
+              hit[1].hp -= 1;
             }
           }
         }
@@ -1573,10 +1572,10 @@ export const variants: Record<string, Variant> = {
 
   // A few of a horde by id, as a shot hits the enemies a spatial index
   // found: 200 hits a pass on 500 enemies. A visit is one hit.
-  rowsById: {
+  atById: {
     unit: "visit",
-    label: "rows: 200 hits on 500 by id, rowOf and a column",
-    run: () => hitting("rows"),
+    label: "at: 200 hits on 500 by id, an accessor each",
+    run: () => hitting("at"),
   },
   getSetById: {
     unit: "visit",
