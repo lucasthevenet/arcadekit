@@ -38,7 +38,7 @@ const Dust = System.tick("fx/Dust", function* () {
 - Every system sees every event exactly once, whatever order systems run in. A system that a condition [switched off](systems.md#run-a-system-only-when-a-condition-holds) hears no event from the ticks it skipped.
 - A system reads only what was emitted before it began to run. A system that runs before the emitter therefore sees the event on the next tick, and so does the emitter itself, so the entities its own events name are spawned by the time it reads them.
 - An event is dropped once every system has had a chance to read it.
-- The frame and input stages also see every event once, however many ticks ran between two frames. Sound and a UI follow the game by reading events there. A UI hears an event through its bridge with [`View.events`](ui.md#hear-the-games-events), once each, in the frame after its tick.
+- The frame and input stages also see every event once, however many ticks ran between two frames. Sound and a UI follow the game by reading events there. A UI hears an event through its bridge with [`ui.events`](ui.md#hear-the-games-events), a Stream, once each, in the frame after its tick.
 - A system never waits for an event. It reads what is there and finishes within its tick.
 - Only the simulation emits: a system of the tick, an action handler or a plugin's `setup`. An event is in no log, so emitting from anywhere else throws. Code outside the simulation issues an [action](#define-and-issue-an-action) whose handler emits the event.
 

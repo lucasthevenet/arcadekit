@@ -35,12 +35,10 @@
  * view the UI doesn't watch costs the game nothing.
  *
  * A fact of the run that the UI reacts to once, such as an offer opened or the
- * run ended, is an event of the game. `View.events` declares that the UI may
- * hear it, and the UI's listener is handed each one once, in the frame after
- * the tick that emitted it:
+ * run ended, is an event of the game. The UI reads it as a Stream, which hands
+ * it each one once, in the frame after the tick that emitted it:
  *
- *   const Ended = View.events(RunEnded)
- *   ui.subscribe(Ended, ({ score }) => showScore(score))
+ *   ui.events(RunEnded)   // Stream<{ score: number }>
  *
  * The UI acts by sending actions, like any other input source. The app makes
  * the bridge when it is made, and it sends only the actions the game has a
@@ -102,34 +100,6 @@ export const define = <A>(name: string, initial: A): View<A> => ({
 });
 
 /**
- * An event of the game that the UI may hear, as `View.events` declares it.
- *
- * @category Models
- */
-export interface Events<P> {
-  readonly event: Event.Event<P>;
-}
-
-/**
- * Declares that the UI may hear an event of the game: a fact of the run that
- * it reacts to once, such as an offer opened, a relic granted or the run
- * ended.
- *
- *   const Granted = View.events(RelicGranted)
- *   ui.subscribe(Granted, ({ relic }) => showRelic(relic))
- *
- * `ui.subscribe` hands its listener each event of the kind once, in the frame
- * after the tick that emitted it, however many ticks ran since the frame
- * before. `View.plugin` hands them over, and the game lists no system for it.
- *
- * Like a view, it is only a key, with no part of the game in it. The event is
- * its identity on a bridge: two keys of one event are one.
- *
- * @category Constructors
- */
-export const events = <P>(event: Event.Event<P>): Events<P> => ({ event });
-
-/**
  * The singleton reads in `A`, in its arrays and objects up to 32 levels deep.
  * A recursive type has no last level, so the search stops there.
  */
@@ -152,13 +122,6 @@ type Fresh<A> = [Held<A>] extends [never]
 // --- the bridge ------------------------------------------------------------------
 
 type PayloadOf<D> = D extends Action.Action<string, infer P> ? P : never;
-/**
- * What a listener of `K` is handed: an event's payload, or a view's value.
- * One generic signature, and not one for each, so that a wrapper of a bridge
- * can pass its own `subscribe` on.
- */
-type Heard<K> =
-  K extends Events<infer P> ? P : K extends View<infer A> ? A : never;
 /** The actions of a union of handlers. Distributive: none for no handler. */
 type ActionOf<HU> = HU extends Action.AnyHandler ? HU["action"] : never;
 
@@ -204,15 +167,10 @@ export interface Bridge<
    * fails the frame, like any bug in the frame stage, after every other
    * listener has been called. One that throws at once throws to the caller,
    * and isn't subscribed.
-   *
-   * Given an event that `View.events` declares, it calls `listener` with none
-   * at once. Each frame from then on, it calls it with each event of that
-   * kind that the ticks since the frame before emitted, once each, oldest
-   * first.
    */
-  readonly subscribe: <K extends View<unknown> | Events<unknown>>(
-    view: K,
-    listener: (value: Heard<K>) => void
+  readonly subscribe: <A>(
+    view: View<A>,
+    listener: (value: A) => void
   ) => () => void;
   /**
    * The view's value now, as `get` reads it, then each new value it is
@@ -223,6 +181,21 @@ export interface Bridge<
    * it missed: a view is a value, not a log of them.
    */
   readonly changes: <A>(view: View<A>) => Stream.Stream<A>;
+  /**
+   * Each event of this kind that the game's ticks emit, once each, oldest
+   * first, for as long as the Stream runs: a fact of the run that the UI
+   * reacts to once, such as an offer opened or the run ended.
+   *
+   * The app hands them over once each frame is drawn, after the frame's views
+   * are published: those of every tick since the frame before. The first it
+   * hands are those of the ticks since the frame before the Stream started,
+   * and an event of an earlier frame never reaches it. While no Stream reads
+   * an event, the bridge reads none of it.
+   *
+   * Under rollback, an event a tick run again emits again is handed once, and
+   * one of a tick given up before a frame drew it is never handed.
+   */
+  readonly events: <P>(event: Event.Event<P>) => Stream.Stream<P>;
   /**
    * Requests one of the bridge's actions from the game, with its payload. Run,
    * it is issued before the game's next tick, logged, and applied or refused
@@ -308,36 +281,33 @@ const open = (events: EventBus): Opened => {
     }
     return slot;
   };
+  /** Hands `listener` each event of the kind, once each frame is drawn. */
+  const hear = (
+    event: Event.Event<unknown>,
+    listener: Listener
+  ): (() => void) => {
+    const hearing = listening.get(event) ?? {
+      // From the frame before: what the ticks since then emitted is heard.
+      reader: events.sinceFrame(event),
+      listeners: new Set<Listener>(),
+    };
+    listening.set(event, hearing);
+    hearing.listeners.add(listener);
+    return () => {
+      hearing.listeners.delete(listener);
+      // An event nobody listens to any more is read no more.
+      if (hearing.listeners.size === 0 && listening.get(event) === hearing) {
+        listening.delete(event);
+      }
+    };
+  };
   const ui: Bridge<Action.Any> = {
     get(view) {
       const slot = slotOf(view);
       slot.asked = true;
       return slot.value as never;
     },
-    subscribe(
-      view: View<unknown> | Events<unknown>,
-      listener: Listener
-    ): () => void {
-      if ("event" in view) {
-        const { event } = view;
-        const hearing = listening.get(event) ?? {
-          // From the frame before: what the ticks since then emitted is heard.
-          reader: events.sinceFrame(event),
-          listeners: new Set<Listener>(),
-        };
-        listening.set(event, hearing);
-        hearing.listeners.add(listener);
-        return () => {
-          hearing.listeners.delete(listener);
-          // An event nobody listens to any more is read no more.
-          if (
-            hearing.listeners.size === 0 &&
-            listening.get(event) === hearing
-          ) {
-            listening.delete(event);
-          }
-        };
-      }
+    subscribe(view, listener) {
       const slot = slotOf(view);
       // As the UI has it now, before the listener is kept: one that throws
       // here is not subscribed.
@@ -360,6 +330,18 @@ const open = (events: EventBus): Opened => {
           ),
         // Only the latest value is kept for a reader that is behind.
         { bufferSize: 1, strategy: "sliding" }
+      ),
+    events: (event) =>
+      // Every event is kept until it is read: each is handed once.
+      Stream.callback((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() =>
+            hear(event, (payload) => {
+              Queue.offerUnsafe(queue, payload);
+            })
+          ),
+          (stop) => Effect.sync(stop)
+        )
       ),
     send: (action, ...payload) =>
       Effect.suspend(() => {
@@ -518,9 +500,9 @@ const Send = System.input("arcadekit/View.Send", function* () {
  * - The UI's requests are issued in the input stage, just before a tick, in the
  *   order they were sent, with `Actions.enqueue`: logged, and applied at the
  *   start of the tick.
- * - The events the UI listens to, as `View.events` declares them, are handed
- *   to it once the frame stage has run, after the views are published. While
- *   it listens to none, the frame reads none.
+ * - The events the UI reads with `ui.events` are handed to it once the frame
+ *   stage has run, after the views are published. While it reads none, the
+ *   frame reads none.
  * - Without `View.mount`, the plugin does nothing.
  *
  * @category Plugins
