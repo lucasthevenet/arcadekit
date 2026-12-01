@@ -121,6 +121,8 @@ export interface InstancesOptions extends InstancesShared, Look {}
  *   to the scene. When the app is closed, the mesh is removed and disposed
  *   of. So are the geometry and the material, once no other system draws with
  *   them, so share them between systems freely.
+ * - In a frame the system doesn't run, such as one that `System.runIf` turns
+ *   off, the mesh draws no instance.
  * - It requires `Three.plugin`, and its name must be unique among the app's
  *   systems.
  *

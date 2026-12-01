@@ -24,6 +24,7 @@ import type {
 
 import { fitted } from "./RendererFit.ts";
 import { Scene } from "./Scene.ts";
+import type { SceneShape } from "./Scene.ts";
 import { heldIn } from "./SceneHoldings.ts";
 import { sceneLayer } from "./SceneLayer.ts";
 
@@ -310,6 +311,8 @@ export const layerWebGL = (
  * bundle are still loaded, and removes from the scene what was built from
  * released ones. Nothing is drawn with released assets, whichever runs first
  * of the system that releases a bundle and the system that draws with it.
+ * Then it sets each instanced mesh's count to what its system drew in the
+ * frame, and removes each object that no system placed in the frame.
  *
  * While `Three.Scene`'s `hold` is set, it renders nothing, and the canvas
  * keeps the last frame. It renders once more when the canvas's size has
@@ -318,11 +321,19 @@ export const layerWebGL = (
  * @category Systems
  */
 export const Render = System.frame("arcadekit/three/Render", function* () {
-  const shown = yield* Scene;
-  const renderer = yield* Renderer;
+  render(yield* Scene, yield* Renderer);
+}).pipe(System.inStage("postFrame"));
+
+/**
+ * Finishes what the frame's systems drew, then renders the scene unless it
+ * is held. Out of `Render`'s body, which a frame runs as a generator: one
+ * that holds fewer values allocates less each time it runs.
+ */
+const render = (shown: SceneShape, renderer: RendererShape): void => {
   const held = heldIn(shown);
   for (const one of held.kept.values()) {
     one.settle?.();
+    one.finish?.();
   }
   const { size } = shown;
   const { drawn } = held;
@@ -337,7 +348,7 @@ export const Render = System.frame("arcadekit/three/Render", function* () {
   drawn.width = size.width;
   drawn.height = size.height;
   renderer.render(shown.scene, shown.camera);
-}).pipe(System.inStage("postFrame"));
+};
 
 /**
  * Keeps the canvas's size of this frame, from `Three.Renderer`'s `size`, as
