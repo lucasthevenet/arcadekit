@@ -106,7 +106,8 @@ export interface Built<E = never, HU = never> {
  * It throws when it is given both a save and a seed.
  *
  * `me` is who plays at this machine, by the name its actions are handled
- * with: a session's `me`, and undefined for an app of its own.
+ * with, as the frame and input stages read it with `Me`: a session's `me`,
+ * and undefined for an app of its own.
  *
  * @category Constructors
  */
@@ -338,6 +339,7 @@ const assemble = <
       actions,
       seed: seed ?? 0,
       locals,
+      me,
       undrawn,
       verifyFrames: start.verifyFrames === true,
     });

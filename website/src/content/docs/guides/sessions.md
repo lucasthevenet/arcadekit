@@ -163,6 +163,52 @@ Two machines' clocks never run at quite the same rate. A peer whose clock runs f
 
 A driver runs a session's ticks at half their rate while its `lead` is 2 or more, so the others catch up. A program that steps a session by hand reads `session.lead` and waits a tick itself.
 
+## Draw from this player's point of view
+
+A frame system reads who plays at this machine with `yield* Me`, to draw the game as that player sees it. Here the camera follows the player's own hero:
+
+```ts
+import {
+  Action,
+  Commands,
+  Component,
+  Field,
+  Me,
+  Query,
+  System,
+} from "arcadekit";
+
+const Hero = Component.define("game/Hero", {
+  owner: Field.json<string | undefined>(undefined), // who plays it
+  x: Field.f32,
+  y: Field.f32,
+});
+const Heroes = Query.all(Hero);
+
+const Join = Action.define("game/Join");
+const join = Action.handler(Join, function* (_, { from }) {
+  // The hero is the player's who issued the action.
+  (yield* Commands.spawns(Hero)).spawn(Hero.of({ owner: from, x: 0, y: 0 }));
+});
+
+const Camera = System.local(() => ({ x: 0, y: 0 }));
+
+const Follow = System.frame("game/Follow", function* () {
+  const me = yield* Me; // "ada" on ada's machine, "grace" on grace's
+  const camera = yield* System.Kept(Camera);
+  (yield* Query.View(Heroes)).each((hero) => {
+    if (hero.owner === me) {
+      camera.x = hero.x;
+      camera.y = hero.y;
+    }
+  });
+});
+```
+
+- In a session, `Me` is the session's `me`. An input system reads it too.
+- In an app that no session steps, `Me` is `undefined`, the same as the `from` of an action that the app issued itself. A game that marks each player's things with `from`, as `join` does, finds the player's own by `Me` alone and in a session.
+- A system of the tick, an action's handler, a state's hook or a plugin's setup that requires `Me` doesn't compile. Each peer has its own `Me`, and every peer runs the same tick. A handler reads its action's `from`.
+
 ## Leave a game
 
 ```ts

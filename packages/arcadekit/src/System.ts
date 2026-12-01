@@ -336,9 +336,10 @@ export type LayerGated<L extends Layer.Layer<never, unknown, unknown>> =
  * `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads`, which `Input.plugin`
  * provides. Anything else does not compile. `Frame`, `Sound`, `View`,
  * `Assets`, `Input.Devices` and `Input.rebind` are real time, and belong to
- * `System.frame` or `System.input`. A service of the game's own would hold
- * what no save, rewind or refused action sees. Keep the game's state in the
- * world, and a cache rebuilt from it in a `Field.transient` field of a
+ * `System.frame` or `System.input`. So does `Me`, which differs from peer to
+ * peer while every peer runs the same tick. A service of the game's own would
+ * hold what no save, rewind or refused action sees. Keep the game's state in
+ * the world, and a cache rebuilt from it in a `Field.transient` field of a
  * singleton.
  *
  * The body is wrapped with `Effect.gen` once, and the same Effect runs on

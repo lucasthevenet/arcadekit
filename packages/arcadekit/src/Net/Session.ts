@@ -104,7 +104,10 @@ export interface Options<
   Me extends string = string,
   Others extends readonly string[] = readonly string[],
 > extends App.StartOptions<SV> {
-  /** This peer's name. */
+  /**
+   * This peer's name. Its frame and input systems read it with `yield* Me`,
+   * to draw the game from this player's point of view.
+   */
   readonly me: Me;
   /**
    * The names of the other peers of the game, in any order. Each peer is
