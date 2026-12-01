@@ -16,6 +16,12 @@ export interface Kept {
    * scene now, so nothing is drawn with assets released since its system ran.
    */
   readonly settle?: () => void;
+  /**
+   * Called just before the scene is drawn, after `settle`: what the frame's
+   * systems drew into a mesh or an object is made ready to draw, and what
+   * no system drew into in the frame is let go.
+   */
+  readonly finish?: () => void;
 }
 
 /**

@@ -519,6 +519,31 @@ describe("Three.instances", () => {
       })
   );
 
+  it.effect("draws no instance in a frame its system doesn't run", () =>
+    Effect.gen(function* () {
+      const phase = { on: true };
+      const renderer = makeRenderer();
+      const { app, hand } = yield* start(
+        App.make(
+          App.define({
+            plugins: [Three.plugin, Hand],
+            systems: [Rocks.pipe(System.runIf(Effect.sync(() => phase.on)))],
+          })
+        ),
+        renderer
+      );
+      yield* hand.spawn(Rock, Position.of({ x: 1, y: 2, z: 3 }));
+      yield* app.frame();
+      expect(renderer.counts).toEqual([1]);
+      phase.on = false;
+      yield* app.frame();
+      expect(renderer.counts).toEqual([0]);
+      phase.on = true;
+      yield* app.frame();
+      expect(renderer.counts).toEqual([1]);
+    })
+  );
+
   it("does not compile unless it is told which transform places its entities, one of the two modules, whose Position its components require", () => {
     const make = () => new Object3D();
     // A position of a flat game's and a turn in three dimensions.
@@ -3461,6 +3486,40 @@ describe("Three.objects", () => {
   });
   const objectOf = (entity: Entity): Object3D | undefined =>
     made.findLast((one) => one.entity === entity)?.object;
+
+  it.effect(
+    "lets go of every object in a frame its system doesn't run, and makes them again when it runs",
+    () =>
+      Effect.gen(function* () {
+        made.length = 0;
+        freed.length = 0;
+        tilted = false;
+        const phase = { on: true };
+        const renderer = makeRenderer();
+        const { app, hand } = yield* start(
+          App.make(
+            App.define({
+              plugins: [Three.plugin, Hand],
+              systems: [Ships.pipe(System.runIf(Effect.sync(() => phase.on)))],
+            })
+          ),
+          renderer
+        );
+        const ship = yield* hand.spawn(Ship, Position.of({ x: 1, y: 0, z: 0 }));
+        yield* app.frame();
+        expect(made.map(({ entity }) => entity)).toEqual([ship]);
+        expect(renderer.scene?.children).toEqual([made[0]!.object]);
+        phase.on = false;
+        yield* app.frame();
+        expect(freed).toEqual([made[0]]);
+        expect(renderer.scene?.children).toEqual([]);
+        phase.on = true;
+        yield* app.frame();
+        expect(made.map(({ entity }) => entity)).toEqual([ship, ship]);
+        expect(renderer.scene?.children).toEqual([made[1]!.object]);
+        expect(made[1]!.object.position.x).toBe(1);
+      })
+  );
 
   it.effect(
     "turns an object by the turn a rotation of any length stands for, with a quaternion of length 1",

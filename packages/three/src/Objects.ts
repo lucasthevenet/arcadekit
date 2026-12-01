@@ -78,7 +78,9 @@ export interface ObjectsOptions<
  * - `make` is called on the first frame an entity has what `of` specifies,
  *   none of `without`, and the `Position` of the kind's `transform`. Its object
  *   is added to the scene. On the frame the entity stops matching, or is
- *   despawned, the object is removed and passed to `free`.
+ *   despawned, the object is removed and passed to `free`. So is every
+ *   object in a frame the system doesn't run, such as one that
+ *   `System.runIf` turns off.
  * - Each frame, every object receives its entity's `Position`, and its
  *   `Rotation` and `Scale` when the entity has them, all from the kind's
  *   `transform`. A rotation of any length is applied as a unit quaternion. An

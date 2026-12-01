@@ -3,9 +3,11 @@ import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
 
 import { FromAssets } from "./AssetsBuilt.ts";
+import { BatchMesh } from "./BatchMesh.ts";
 import type { InstancesOptions, InstancesShared, Look } from "./Instances.ts";
-import { Instances } from "./InstancesMesh.ts";
+import { Instances } from "./InstancesLoops.ts";
 import { Scene } from "./Scene.ts";
+import type { SceneShape } from "./Scene.ts";
 import { Holdings, heldIn } from "./SceneHoldings.ts";
 import type { Kept } from "./SceneHoldings.ts";
 import type { Entries, Needs } from "./Three.ts";
@@ -63,7 +65,6 @@ const drawer = (options: InstancesShared & Placing) => {
     } else {
       (yield* Query.View(Painted)).eachChunk(drawn.draw);
     }
-    drawn.finish();
   };
 };
 
@@ -78,18 +79,29 @@ export const instances = (
 ): System.System<never, Needs, string, "frame"> => {
   const options = { ...of, transform: placedBy(of.transform) };
   const draw = drawer(options);
-  return System.frame(name, function* () {
-    const kept = yield* Scene;
-    let drawn = heldIn(kept).kept.get(name) as Instances | undefined;
+  // Out of the system's body, which a frame runs as a generator: one that
+  // holds fewer values allocates less each time it runs.
+  const made = (kept: SceneShape): Instances => {
+    const { kept: held, owned } = heldIn(kept);
+    let drawn = held.get(name) as Instances | undefined;
     if (drawn === undefined) {
       drawn = new Instances(
-        kept.scene,
+        new BatchMesh(
+          kept.scene,
+          name,
+          options,
+          { ...options, color: options.color !== undefined },
+          new Holdings(owned)
+        ),
         name,
-        options,
-        new Holdings(heldIn(kept).owned)
+        options
       );
-      heldIn(kept).kept.set(name, drawn);
+      held.set(name, drawn);
     }
+    return drawn;
+  };
+  return System.frame(name, function* () {
+    const drawn = made(yield* Scene);
     yield* draw(drawn);
   });
 };
@@ -121,22 +133,23 @@ export const bundledInstances = <B extends Entries, L extends Look>(
         options.from,
         (assets: Assets.Loaded<B>): Sourced => {
           const look = options.look(assets);
-          const made = new Instances(
+          const batch = new BatchMesh(
             scene,
             name,
+            look,
             {
               ...options,
-              geometry: look.geometry,
-              material: look.material,
+              color: options.color !== undefined,
               capacity: room,
             },
             new Holdings(owned)
           );
           return {
-            instances: made,
+            instances: new Instances(batch, name, options),
+            finish: batch.finish,
             dispose: () => {
-              ({ room } = made);
-              made.dispose();
+              ({ room } = batch);
+              batch.dispose();
               options.free?.(look);
             },
           };

@@ -52,6 +52,10 @@ export class FromAssets<T extends Kept> implements Kept {
     }
   };
 
+  readonly finish = (): void => {
+    this.made?.finish?.();
+  };
+
   dispose(): void {
     const { made } = this;
     this.made = undefined;
