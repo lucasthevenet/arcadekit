@@ -217,7 +217,7 @@ const putBack = (app: Game, moment: Moment, again: boolean): void => {
  * runs, and the app then goes back to where the game was before its last
  * turn. A game lists `Timeline.plugin` to handle it.
  *
- *   ui.send(Timeline.Undo)
+ *   yield* ui.send(Timeline.Undo)
  *
  * @category Actions
  */

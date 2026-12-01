@@ -20,7 +20,7 @@
  *   // The app hands the UI its bridge, and nothing else.
  *   const mount = (ui: View.Bridge<typeof NewGame>) => {
  *     ui.subscribe(Hud, ({ score }) => { label.textContent = `${score}` })
- *     button.onclick = () => ui.send(NewGame, {})
+ *     button.onclick = () => Effect.runSync(ui.send(NewGame))
  *   }
  *
  *   Browser.runMain(
@@ -54,7 +54,7 @@
  * actions, a game with a UI and the same game without one have the same hash,
  * log and save.
  */
-import { Context, Effect, Equal, Exit, Layer } from "effect";
+import { Context, Effect, Equal, Exit, Layer, Queue, Stream } from "effect";
 
 import * as Action from "./Action.ts";
 import { jsonFormOf } from "./ActionIntake.ts";
@@ -215,21 +215,30 @@ export interface Bridge<
     listener: (value: Heard<K>) => void
   ) => () => void;
   /**
-   * Requests one of the bridge's actions from the game, with its payload. It is
-   * issued before the game's next tick, logged, and applied or refused by its
-   * handler, just as one an input system issues for a key would be. An action
-   * with no payload is sent with none: `ui.send(Start)`.
+   * The view's value now, as `get` reads it, then each new value it is
+   * published with, for as long as the Stream runs. The view is watched while
+   * the Stream runs, and only then.
    *
-   * It returns a failure, `Action.InvalidPayload`, for a payload the action's
-   * schema does not take, as `app.enqueue` does, and nothing is issued or
-   * logged. A refusal by the handler comes later, as an event.
+   * A reader slower than the frames gets the latest value, and none of those
+   * it missed: a view is a value, not a log of them.
+   */
+  readonly changes: <A>(view: View<A>) => Stream.Stream<A>;
+  /**
+   * Requests one of the bridge's actions from the game, with its payload. Run,
+   * it is issued before the game's next tick, logged, and applied or refused
+   * by its handler, just as one an input system issues for a key would be. An
+   * action with no payload is sent with none: `yield* ui.send(Start)`.
+   *
+   * It fails with `Action.InvalidPayload` for a payload the action's schema
+   * does not take, as `app.enqueue` does, and nothing is issued or logged. A
+   * refusal by the handler comes later, as an event.
    */
   readonly send: <D extends Action.Any>(
     // Not `D extends Sends`, under which an action of no handler that takes
     // no payload is reported as a payload missing.
     action: D & Sends,
     ...payload: Action.PayloadArgument<PayloadOf<D>>
-  ) => Exit.Exit<void, Action.InvalidPayload>;
+  ) => Effect.Effect<void, Action.InvalidPayload>;
 }
 
 const NOTHING: readonly Sent[] = Object.freeze([]);
@@ -338,14 +347,29 @@ const open = (events: EventBus): Opened => {
         slot.listeners.delete(listener);
       };
     },
-    send(action, ...payload) {
-      const json = jsonFormOf(action, payload[0]);
-      if (Exit.isFailure(json)) {
-        return json;
-      }
-      sent.push({ action, payload: payload[0] });
-      return Exit.void;
-    },
+    changes: (view) =>
+      Stream.callback(
+        (queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() =>
+              ui.subscribe(view, (value) => {
+                Queue.offerUnsafe(queue, value);
+              })
+            ),
+            (stop) => Effect.sync(stop)
+          ),
+        // Only the latest value is kept for a reader that is behind.
+        { bufferSize: 1, strategy: "sliding" }
+      ),
+    send: (action, ...payload) =>
+      Effect.suspend(() => {
+        const json = jsonFormOf(action, payload[0]);
+        if (Exit.isFailure(json)) {
+          return json;
+        }
+        sent.push({ action, payload: payload[0] });
+        return Effect.void;
+      }),
   };
   return {
     ui,

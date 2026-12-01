@@ -75,7 +75,7 @@ describe("a game under test", () => {
         // As it was when the UI subscribed, then what the step published.
         expect(seen).toEqual([{ points: 0 }, { points: 1 }]);
         // The bridge sends what the game handles, as a UI's button does.
-        game.ui.send(Add, { points: 2 });
+        yield* game.ui.send(Add, { points: 2 });
         yield* game.step();
         expect(game.ui.get(Hud)).toEqual({ points: 3 });
         expect(game.app.time.tick).toBe(2);
