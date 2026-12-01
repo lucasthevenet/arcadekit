@@ -19,7 +19,7 @@ const load = (specifier: string): Promise<Record<string, unknown>> =>
 
 const problems: string[] = [];
 const checks: string[] = [];
-for (const name of ["arcadekit", "@arcadekit/three"]) {
+for (const name of ["arcadekit", "@arcadekit/three", "@arcadekit/effect-ui"]) {
   const pkg: unknown = JSON.parse(
     readFileSync(path.join(dir, "node_modules", name, "package.json"), "utf-8")
   );

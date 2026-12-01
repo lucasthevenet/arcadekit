@@ -15,6 +15,7 @@
 //   every other entry of it               imports Effect and nothing else
 //
 //   every entry of @arcadekit/three imports arcadekit, Effect and Three.js, and nothing else
+//   every entry of @arcadekit/effect-ui imports arcadekit, Effect and Effect UI, and nothing else
 //
 // The Oxlint rule `arcadekit/entry-imports` (plugin.ts) holds it in the sources, file by file:
 // each file keeps to the rule of the entry it is behind, and imports only files whose rule is no
@@ -91,6 +92,8 @@ const isArcadekit = (name: string): boolean =>
   name === "arcadekit" || name.startsWith("arcadekit/");
 const isThree = (name: string): boolean =>
   name === "three" || name.startsWith("three/");
+const isEffectUi = (name: string): boolean =>
+  name === "@effect/ui" || name.startsWith("@effect/ui/");
 const isPlatformBrowser = (name: string): boolean =>
   name === "@effect/platform-browser" ||
   name.startsWith("@effect/platform-browser/");
@@ -127,12 +130,20 @@ const three: EntryRule = {
   says: "@arcadekit/three imports arcadekit, Effect and Three.js, its peers, and nothing else",
 };
 
+const effectUi: EntryRule = {
+  may: (name) => isArcadekit(name) || isEffect(name) || isEffectUi(name),
+  // A UI runs in a page.
+  page: true,
+  says: "@arcadekit/effect-ui imports arcadekit, Effect and Effect UI, its peers, and nothing else",
+};
+
 /** The rules whose files a file of each rule may import: those no looser than its own. */
 const within = new Map<EntryRule, readonly EntryRule[]>([
   [ecs, [ecs]],
   [rest, [rest, ecs]],
   [browser, [browser, rest, ecs]],
   [three, [three]],
+  [effectUi, [effectUi]],
 ]);
 
 /** Whether a file kept to `from` may import one kept to `to`. */
@@ -157,4 +168,5 @@ export const packages: readonly PackageRules[] = [
     },
   },
   { dir: "three", ofFile: () => three },
+  { dir: "effect-ui", ofFile: () => effectUi },
 ];
