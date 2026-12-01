@@ -204,10 +204,18 @@ type Refused<R, Ban> =
  * what yielding a query, a singleton, a state or an event puts there, the
  * state of the devices and of the controls that `Input.plugin` keeps in
  * the world, and the run's settings, which the world holds. A resource
- * requires nothing. A service of the game's own would keep what no save,
- * rewind or refused action sees.
+ * requires nothing. A service of the game's own would
+ * keep what no save, rewind or refused action sees. A helper that takes an
+ * Effect to run as the tick does bounds its requirements with it, and hands
+ * it on as a plugin's `setup`:
+ *
+ *   const staged = <R extends System.TickServices>(
+ *     stage: Effect.Effect<void, never, R>
+ *   ) => Plugin.make("test/Staged", { setup: stage })
+ *
+ * @category Type-level
  */
-type TickBan = Only<
+export type TickServices =
   | World
   | Time
   | Commands
@@ -220,8 +228,9 @@ type TickBan = Only<
   | Keyboard
   | Pointer
   | Gamepads
-  | Declared<string>
->;
+  | Declared<string>;
+
+type TickBan = Only<TickServices>;
 type FrameBan =
   | Sim
   | Commands

@@ -11,6 +11,7 @@ import {
   INDEX_MASK,
   entityIndex,
   entityOf,
+  idOf,
   makeAccessor,
   retarget,
 } from "./component.ts";
@@ -236,6 +237,15 @@ export interface Loop {
   handedOut: boolean;
 }
 
+/** What `at` hands out: accessors of its own, and the tuple it returns. */
+interface Pointed<D extends Terms> {
+  readonly loop: Loop;
+  /** What `at` returns, once it has filled in the blanks. */
+  readonly args: [...AccessorsOf<D>, entity: Entity];
+  /** The same array, to fill in: a tuple's types are what it ends as. */
+  readonly blanks: unknown[];
+}
+
 /**
  * Retracts a loop's accessors, and has its next visit bind them again.
  * @internal
@@ -275,8 +285,8 @@ type OnRun = (table: Table, start: number, end: number) => void;
 /**
  * A query resolved against one world, as `World.view` returns it and a system
  * gets it from `yield* Query.View(SomeQuery)`. `each` and `eachChunk` visit the entities
- * that match, `single` hands out the one it matches, and `count` and
- * `entities` read them.
+ * that match, `single` hands out the one it matches, `at` the one of an id,
+ * and `count` and `entities` read them.
  *
  * Every visit goes in the same order: tables in the order they were created,
  * and the rows of each table in order.
@@ -347,6 +357,12 @@ export class QueryView<D extends Terms = Terms> {
   private readonly watching: boolean;
   /** Scratch space for `count`, which peeks without visiting. */
   private peek: Frame | undefined;
+  /** What `at` hands out, made the first time it is called. */
+  private pointed: Pointed<D> | undefined;
+  /** The same for a frozen world, whose accessors only read. */
+  private frozenPointed: Pointed<D> | undefined;
+  /** The version `at` last noted its writes at, for the table it is pointed at. */
+  private notedAt = -1;
 
   /** For each term, the log its writes are recorded in, when some query watches it. */
   private termLog: (ChangeLog | undefined)[] = [];
@@ -502,10 +518,23 @@ export class QueryView<D extends Terms = Terms> {
    */
   private enter(): Frame {
     this.refresh();
+    this.syncNotes();
+    const { world } = this;
+    world._iterating++;
+    const depth = this.depth++;
+    return world._frozen
+      ? (this.frozenFrames[depth] ??= this.makeFrame(true))
+      : (this.frames[depth] ??= this.makeFrame(false));
+  }
+
+  /**
+   * Points each written term at the log that watches it, when a component of
+   * this query has come to be watched, or this is the first hand-out. The
+   * accessors made for the modes of then are made again.
+   */
+  private syncNotes(): void {
     const { world } = this;
     if (this.notesAt !== world._watched && this.depth === 0) {
-      // A component of this query has come to be watched, or this is the
-      // first iteration: its terms get accessors that note their writes.
       this.notesAt = world._watched;
       // A term the query only reads is not written, so nothing is noted.
       this.termLog = this.spec.terms.map((def, k) =>
@@ -513,12 +542,9 @@ export class QueryView<D extends Terms = Terms> {
       );
       this.notes = this.termLog.some((log) => log !== undefined);
       this.frames.length = 0;
+      this.pointed = undefined;
+      this.frozenPointed = undefined;
     }
-    world._iterating++;
-    const depth = this.depth++;
-    return world._frozen
-      ? (this.frozenFrames[depth] ??= this.makeFrame(true))
-      : (this.frames[depth] ??= this.makeFrame(false));
   }
 
   private makeFrame(frozen: boolean): Frame {
@@ -1290,10 +1316,12 @@ export class QueryView<D extends Terms = Terms> {
                 : [{ columns, count: table.count }];
             })
           : [set];
+      const def = this.spec.terms[k]!;
       for (const { columns, count } of held) {
         for (const field of this.readOnlyFields[k]!) {
           const column = columns[field]!;
-          kept.push({ term: k, field, column, copy: column.slice(0, count) });
+          const values = count * (def.lengths[def.fields.indexOf(field)] ?? 1);
+          kept.push({ term: k, field, column, copy: column.slice(0, values) });
         }
       }
     }
@@ -1410,6 +1438,149 @@ export class QueryView<D extends Terms = Terms> {
       );
     }
     return found;
+  }
+
+  /**
+   * Returns the view's entity of an id, as `each` hands one out: an accessor
+   * for each term, then its id. Use it for the few entities of many that a
+   * system reaches by id, such as the enemies a shot hits:
+   *
+   *   const Enemies = Query.all(Health).pipe(Query.writes(Health))
+   *   const hit = (yield* Query.View(Enemies)).at(enemy)
+   *   if (hit !== undefined) {
+   *     const [health] = hit
+   *     health.hp -= 3
+   *   }
+   *
+   * It returns `undefined` for an entity the view doesn't match: one that is
+   * despawned, or that lacks a component the query asks for. It finds the
+   * entity whatever table holds it, and makes no object. A term of
+   * `maybeDefs` is `undefined` for an entity whose table doesn't have it, as
+   * in `each`. A change query has no entity to point at, and throws.
+   *
+   * A write through an accessor is that entity's: a change query that
+   * watches the term visits the entities written and no others, where
+   * `eachChunk` hands out rows it can't tell apart. In an action's handler
+   * the columns are saved, so that a refusal puts them back.
+   *
+   * **Gotchas**
+   *
+   * The accessors are the view's own, as in `each`: the next `at` points the
+   * same ones at another entity, so read and write what one call hands out
+   * before asking for another. They are not the accessors of `each`, so `at`
+   * inside a loop of the same view leaves the loop where it was.
+   *
+   * They read and write the entity until the world's entities change, when
+   * the system's commands are applied. After that, reading or writing one
+   * throws. Ask again then, as a system does every tick.
+   */
+  at(entity: Entity.Ref): [...AccessorsOf<D>, entity: Entity] | undefined {
+    this.refresh();
+    if (this.watching) {
+      throw new Error(
+        `at() was called on a change query, ${shown(this.spec)}, which visits only what changed since its last visit. Reach an entity by id through a query without Query.changed or Query.added.`
+      );
+    }
+    const { world } = this;
+    const id = idOf(entity);
+    const index = id & INDEX_MASK;
+    // A despawned entity is in no table, which the records say with a
+    // negative, and an id of no slot at all is beyond them, which reads as
+    // undefined: neither is at or above zero.
+    const held = world._recTable[index]!;
+    if (!(held >= 0)) {
+      return undefined;
+    }
+    // -1 for a table the query doesn't match, and undefined for none.
+    const slot = this.slotOf[held]!;
+    if (!(slot >= 0)) {
+      return undefined;
+    }
+    const table = this.tables[slot]!;
+    const row = world._recRow[index]!;
+    // Another generation of the slot is another entity.
+    if (table.entities[row] !== id) {
+      return undefined;
+    }
+    // What the tables can't tell: a sparse component the query requires or
+    // excludes.
+    if (this.filtered && !this.pass(id)) {
+      return undefined;
+    }
+    this.syncNotes();
+    const hand = world._frozen
+      ? (this.frozenPointed ??= this.makePointed(true))
+      : (this.pointed ??= this.makePointed(false));
+    const { blanks, loop } = hand;
+    if (!loop.handedOut) {
+      world._handOut(loop);
+    }
+    // Unless they are pointed at this table already, from the last time.
+    if (loop.table !== table.entities) {
+      const { accessors } = loop;
+      const { termLog } = this;
+      for (let k = 0; k < this.n; k++) {
+        const tableId = this.termTableId[k]!;
+        if (tableId !== -1) {
+          const columns = table.columns[tableId];
+          if (columns === undefined) {
+            blanks[k] = undefined;
+          } else {
+            accessors[k]!.bind(columns, table.entities, termLog[k]);
+            blanks[k] = accessors[k]!.fields;
+          }
+        }
+      }
+      loop.table = table.entities;
+      this.notedAt = -1;
+    }
+    loop.row.i = row;
+    if (this.hasSparseTerms) {
+      const { accessors } = loop;
+      const { termLog } = this;
+      for (let s = 0; s < this.sparseTerms.length; s++) {
+        const k = this.sparseTerms[s]!;
+        const set = this.termSet[k]!;
+        // Sparse columns are replaced when a set grows, and its members'
+        // array with them: an accessor is pointed at them again only then.
+        if (loop.sets[k] !== set.dense) {
+          accessors[k]!.bind(set.columns, set.dense, termLog[k]);
+          blanks[k] = accessors[k]!.fields;
+          loop.sets[k] = set.dense;
+        }
+        loop.rows[k]!.i = set.sparse[index]!;
+      }
+    }
+    if (world._recording) {
+      this.saveTableTerms(table);
+      this.saveSparseTerms();
+    }
+    if (!world._frozen) {
+      // Once per table and version, as `each` notes it once per table.
+      const now = world._now;
+      if (this.notedAt !== now) {
+        this.notedAt = now;
+        this.wroteTableTerms(table, now);
+        this.wroteSparseTerms(now);
+      }
+    }
+    // The id as a column holds it, which the check above found there.
+    blanks[this.n] = id;
+    return hand.args;
+  }
+
+  /** The accessors `at` points at one entity, and the tuple it hands out. */
+  private makePointed(frozen: boolean): Pointed<D> {
+    const loop = this.makeLoop(frozen);
+    // A rest parameter is the tuple `each` hands its callback, which is what
+    // `at` returns. It is filled in before it is handed out.
+    const hand = (...args: [...AccessorsOf<D>, entity: Entity]): Pointed<D> => {
+      const blanks: unknown[] = args;
+      return { args, blanks, loop };
+    };
+    return hand(
+      ...(Array.from({ length: this.n + 1 }) as Parameters<typeof hand>)
+    );
   }
 
   /**

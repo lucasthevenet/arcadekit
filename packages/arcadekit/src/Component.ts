@@ -13,7 +13,12 @@
  * makes.
  */
 import { Component } from "./Ecs/component.ts";
-import type { ComponentDef, Schema, Storage } from "./Ecs/component.ts";
+import type {
+  ComponentDef,
+  Schema,
+  ColumnsOf as SchemaColumns,
+  Storage,
+} from "./Ecs/component.ts";
 import type { RelationDef } from "./Ecs/relation.ts";
 
 /**
@@ -43,6 +48,20 @@ export type Component<
  * @category Models
  */
 export type Relation = RelationDef;
+
+/**
+ * The columns of a component, one typed array per field, as `eachChunk` hands
+ * them out for a component the query writes:
+ *
+ *   const Body = Component.define("game/Body", { x: Field.f64, hp: Field.i32 })
+ *   const hit = (body: Component.ColumnsOf<typeof Body>, row: number) => {
+ *     body.hp[row] -= 1
+ *   }
+ *
+ * @category Type-level
+ */
+export type ColumnsOf<C> =
+  C extends ComponentDef<infer S, Storage> ? SchemaColumns<S> : never;
 
 /**
  * Defines a component with data. Each numeric field is a column of a typed

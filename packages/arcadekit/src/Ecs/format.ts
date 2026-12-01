@@ -14,14 +14,17 @@
  * No Effect dependency.
  */
 import type { Column } from "./Column.ts";
+import { NUMBER_KINDS } from "./component.ts";
 import type { FieldKind, RefCodec } from "./component.ts";
 import {
+  ARRAY,
   END,
   FORMAT,
   KIND_CODES,
   MAGIC,
   Reader,
   SnapshotError,
+  WIDTH,
   Writer,
   corrupt,
   readColumn,
@@ -34,10 +37,11 @@ type Columns = Record<string, Column>;
 
 /**
  * A component as the format needs it: its name and its fields, each with its
- * kind and, where the program defines the component, the codec of a `ref`
- * field and the names of its `Field.bool` fields. A `ComponentDef` is one.
- * Without a codec, a `ref` field is read and written in its encoded form.
- * Without `bools`, a `Field.bool` is a `u8` that may hold any number.
+ * kind and, for a `Field.array`, its length, and, where the program defines
+ * the component, the codec of a `ref` field and the names of its `Field.bool`
+ * fields. A `ComponentDef` is one. Without a codec, a `ref` field is read and
+ * written in its encoded form. Without `bools`, a `Field.bool` is a `u8` that
+ * may hold any number.
  *
  * @internal
  */
@@ -45,6 +49,7 @@ export interface Shape {
   readonly name: string;
   readonly fields: readonly string[];
   readonly kinds: readonly FieldKind[];
+  readonly lengths: readonly (number | undefined)[];
   readonly codecs?: readonly (RefCodec<unknown> | undefined)[];
   readonly bools?: readonly string[];
 }
@@ -131,14 +136,16 @@ export interface Target<C extends Shape> {
   freed(indexes: readonly number[]): void;
   /**
    * A component the snapshot lists, as it describes it: how it is stored, as
-   * the byte written for it, and its fields. The kind of a field is undefined
-   * when its byte is of no kind this version knows.
+   * the byte written for it, and its fields, each with its kind and, for a
+   * `Field.array`, its length. The kind of a field is undefined when its byte
+   * is of no kind this version knows.
    */
   component(
     name: string,
     storage: number,
     fields: readonly string[],
-    kinds: readonly (FieldKind | undefined)[]
+    kinds: readonly (FieldKind | undefined)[],
+    lengths: readonly (number | undefined)[]
   ): C;
   /** Where a singleton's one row goes. */
   singleton(component: C): Columns;
@@ -163,7 +170,7 @@ const readFields = (
   count: number,
   narrow: boolean
 ): void => {
-  const { codecs, fields, kinds } = shape;
+  const { codecs, fields, kinds, lengths } = shape;
   for (let f = 0; f < fields.length; f++) {
     const kind = kinds[f]!;
     if (kind === "transient") {
@@ -177,7 +184,7 @@ const readFields = (
         // Without its codec, a ref field stays in its encoded form.
         kind === "ref" && codec === undefined ? "json" : kind,
         columns[field]!,
-        count,
+        count * (lengths[f] ?? 1),
         codec,
         narrow
       );
@@ -200,6 +207,24 @@ const readFields = (
       shape.name
     );
   }
+};
+
+/**
+ * The bytes the `Field.array`s of a row of these components take: a count
+ * of rows is checked against what is left before their columns are made,
+ * as the count is against its ids.
+ */
+const arrayBytes = (shapes: readonly Shape[]): number => {
+  let bytes = 0;
+  for (const { kinds, lengths } of shapes) {
+    for (let f = 0; f < kinds.length; f++) {
+      const length = lengths[f];
+      if (length !== undefined) {
+        bytes += WIDTH[kinds[f] as "f32"] * length;
+      }
+    }
+  }
+  return bytes;
 };
 
 /**
@@ -259,11 +284,24 @@ export const read = <C extends Shape>(
     const storage = reader.u8();
     const fields: string[] = [];
     const kinds: (FieldKind | undefined)[] = [];
+    const lengths: (number | undefined)[] = [];
     for (let f = reader.count(5); f > 0; f--) {
       fields.push(reader.text());
-      kinds.push(KIND_CODES[reader.u8()]);
+      const code = reader.u8();
+      // Format 5 sets a bit in a `Field.array`'s byte and writes its length.
+      const array = format >= 5 && (code & ARRAY) !== 0;
+      const kind = KIND_CODES[array ? code & ~ARRAY : code];
+      const length = array ? reader.u32() : undefined;
+      if (
+        length !== undefined &&
+        (length < 1 || !NUMBER_KINDS.includes(kind))
+      ) {
+        throw corrupt("it holds an array field that no world could have");
+      }
+      kinds.push(kind);
+      lengths.push(length);
     }
-    named.push(target.component(name, storage, fields, kinds));
+    named.push(target.component(name, storage, fields, kinds, lengths));
   }
   const componentAt = (): C => {
     const component = named[reader.u32()];
@@ -277,6 +315,7 @@ export const read = <C extends Shape>(
     // Format 1 had no singletons.
     for (let s = format >= 2 ? reader.count(4) : 0; s > 0; s--) {
       const component = componentAt();
+      reader.need(arrayBytes([component]));
       readFields(reader, component, target.singleton(component), 1, narrow);
     }
   };
@@ -300,6 +339,7 @@ export const read = <C extends Shape>(
       of.push(componentAt());
     }
     const count = reader.count(narrow ? 4 : 8);
+    reader.need(count * arrayBytes(of));
     const table = target.table(of, count);
     if (narrow) {
       const ids = new Uint32Array(count);
@@ -319,6 +359,7 @@ export const read = <C extends Shape>(
   for (let s = reader.count(8); s > 0; s--) {
     const component = componentAt();
     const count = reader.count(4);
+    reader.need(count * arrayBytes([component]));
     const set = target.sparse(component, count);
     reader.numbers(set.members, count, 4);
     set.placed();
@@ -406,7 +447,7 @@ const writeFields = (
   columns: Columns,
   count: number
 ): void => {
-  const { codecs, fields, kinds } = shape;
+  const { codecs, fields, kinds, lengths } = shape;
   for (let f = 0; f < fields.length; f++) {
     const kind = kinds[f]!;
     const field = fields[f]!;
@@ -422,7 +463,7 @@ const writeFields = (
         // Without its codec, a ref field is in its encoded form already.
         kind === "ref" && codec === undefined ? "json" : kind,
         column,
-        count,
+        count * (lengths[f] ?? 1),
         codec
       );
     } catch (error) {
@@ -511,7 +552,14 @@ export const write = <C extends Shape, T extends TableSource<C>>(
     writer.u32(component.fields.length);
     for (let f = 0; f < component.fields.length; f++) {
       writer.text(component.fields[f]!);
-      writer.u8(KIND_CODES.indexOf(component.kinds[f]!));
+      const code = KIND_CODES.indexOf(component.kinds[f]!);
+      const length = component.lengths[f];
+      if (length === undefined) {
+        writer.u8(code);
+      } else {
+        writer.u8(code | ARRAY);
+        writer.u32(length);
+      }
     }
   }
 

@@ -33,6 +33,11 @@ export interface Single {
   version: number;
   hash: number;
   hashedAt: number;
+  /** Whether it has a `Field.array`, which is written in place. */
+  readonly arrays: boolean;
+  /** The row the last moment kept of it, and the version it was kept at. */
+  kept: Readonly<Record<string, unknown>> | undefined;
+  keptAt: number;
 }
 
 /** What a transaction saved before a write: one row, or whole columns. @internal */

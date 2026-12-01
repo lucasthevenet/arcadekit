@@ -67,7 +67,7 @@ const query = <const D extends Terms>(
 
 /** What reading or writing a field throws through an accessor kept after the world's entities changed. */
 const retracted = (name: string, field: string): string =>
-  `"${name}.${field}" was used through an accessor that each() or single() handed out before the world's entities last changed. A spawn, a despawn, an add or a remove, and a restore or a rewind, can move an entity to another row, and the accessor would read and write another entity's. Read the entity again with world.get(entity, ${name.split("/").pop()}), or ask the query again. To change the world's entities while you hold an accessor, queue the change on Commands.`;
+  `"${name}.${field}" was used through an accessor that each(), single() or at() handed out before the world's entities last changed. A spawn, a despawn, an add or a remove, and a restore or a rewind, can move an entity to another row, and the accessor would read and write another entity's. Read the entity again with world.get(entity, ${name.split("/").pop()}), or ask the query again. To change the world's entities while you hold an accessor, queue the change on Commands.`;
 
 /** The message of what a call throws, or what says it threw nothing. */
 const refusal = (call: () => unknown): string => {
@@ -450,6 +450,7 @@ describe("required components", () => {
       | "schema"
       | "fields"
       | "kinds"
+      | "lengths"
       | "codecs"
       | "bools"
       | "storage"
@@ -461,7 +462,7 @@ describe("required components", () => {
       | "of"
     >();
     expectTypeOf<Exclude<keyof typeof Field.f32, symbol>>().toEqualTypeOf<
-      "kind" | "codec" | "initial" | "bool"
+      "kind" | "codec" | "initial" | "bool" | "length"
     >();
     expectTypeOf<ValueOf<typeof Rock.schema>>().toEqualTypeOf<{
       hp: number;

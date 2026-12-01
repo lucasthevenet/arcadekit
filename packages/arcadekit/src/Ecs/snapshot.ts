@@ -77,9 +77,13 @@ export const MAGIC = 0x53574b41;
  * in a table's entity list and in an `entity` field. An older id is the same
  * number stored in fewer bytes. Format 4 added what a world's stores hold, and puts
  * the singletons and the stores before the tables, so that a reader looking
- * for a singleton stops short of the entities. Formats 1 to 3 are still read.
+ * for a singleton stops short of the entities. Format 5 added `Field.array`:
+ * its kind's byte has `ARRAY` set, and its length follows. Formats 1 to 4 are
+ * still read.
  */
-export const FORMAT = 4;
+export const FORMAT = 5;
+/** Set in the byte of a field's kind for a `Field.array`, whose length follows. */
+export const ARRAY = 0x80;
 /** The last four bytes, so a snapshot truncated at a boundary is still detected. */
 export const END = 0x21444e45;
 

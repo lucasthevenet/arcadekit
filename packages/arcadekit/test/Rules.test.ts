@@ -838,3 +838,70 @@ describe("replay", () => {
     })
   );
 });
+
+describe("a rule function's types", () => {
+  const Wounded = Query.all(Health).pipe(Query.writes(Health));
+
+  // A rule written as plain functions, typed by what the system hands them.
+  const wound = (
+    health: Component.ColumnsOf<typeof Health>,
+    row: number,
+    amount: number
+  ): Event.PayloadOf<typeof Ping> => {
+    health.hp[row] = health.hp[row]! - amount;
+    return health.hp[row]!;
+  };
+  const woundAll = (wounded: Query.ViewOf<typeof Wounded>): number[] => {
+    const left: number[] = [];
+    wounded.eachChunk((start, end, health) => {
+      for (let row = start; row < end; row++) {
+        left.push(wound(health, row, 3));
+      }
+    });
+    return left;
+  };
+  // A harness's plugin, which runs a setup the test writes as its own.
+  const staged = <R extends System.TickServices = never>(
+    stage?: Effect.Effect<void, never, R>
+  ) => Plugin.make("ru/Staged", { setup: stage ?? Effect.void });
+
+  it("names a component's columns and an event's payload", () => {
+    expectTypeOf<Component.ColumnsOf<typeof Health>>().toEqualTypeOf<{
+      readonly hp: Int32Array;
+    }>();
+    expectTypeOf<Event.PayloadOf<typeof Damaged>>().toEqualTypeOf<{
+      readonly target: Entity;
+      readonly amount: number;
+    }>();
+    expectTypeOf<Event.PayloadOf<typeof Ping>>().toEqualTypeOf<number>();
+  });
+
+  it.effect(
+    "runs rule functions typed by the view, and a setup a helper takes bounded by System.TickServices",
+    () =>
+      Effect.gen(function* () {
+        const left: number[][] = [];
+        const Strike = System.tick("ru/Strike", function* () {
+          const wounded = yield* Query.View(Wounded);
+          expectTypeOf(wounded).toEqualTypeOf<Query.ViewOf<typeof Wounded>>();
+          left.push(woundAll(wounded));
+        });
+        const stage = Effect.gen(function* () {
+          (yield* Commands.spawns(Health)).spawn(Health.of({ hp: 10 }));
+        });
+        const app = yield* App.make(
+          App.define({ plugins: [staged(stage)], systems: [Strike] })
+        );
+        yield* app.tick(1);
+        yield* app.tick(1);
+        expect(left).toEqual([[7], [4]]);
+
+        // @ts-expect-error A setup requires only what the tick provides.
+        staged(Effect.asVoid(Effect.service(Foreign)));
+      })
+  );
+});
+
+class Foreign extends Context.Service<Foreign, { readonly n: number }>()(
+  "ru/Foreign"
+) {}
