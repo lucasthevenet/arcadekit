@@ -74,39 +74,54 @@ export const saves = (name: string): Save.StoreShape => {
 
 /**
  * A game's settings in the page's local storage, `Browser.settings`: each as
- * its text, under `<name>/setting/<key>`. A setting is read from the storage
- * the first time it is asked for, and kept in memory from then on, since the
- * frame stage asks every frame.
+ * its text, under `<name>/setting/<key>`, or under `<prefix><key>` when a
+ * prefix is given. A setting is read from the storage the first time it is
+ * asked for, and kept in memory from then on, since the frame stage asks
+ * every frame, unless `cache` is `false`.
  *
  * @internal
  */
-export const settings = (name: string): Setting.StoreShape => {
-  const prefix = `${name}/setting/`;
+export const settings = (
+  name: string,
+  options: { readonly prefix?: string; readonly cache?: boolean } = {}
+): Setting.StoreShape => {
+  const prefix = options.prefix ?? `${name}/setting/`;
+  const load = (key: string): string | undefined => {
+    try {
+      return localStorage.getItem(`${prefix}${key}`) ?? undefined;
+    } catch {
+      // A page whose storage is turned off has no setting kept.
+      return undefined;
+    }
+  };
+  const keep = (key: string, text: string) =>
+    Effect.try({
+      try: () => localStorage.setItem(`${prefix}${key}`, text),
+      catch: (error) =>
+        new Setting.StoreFailed({
+          key,
+          message: `The page's storage could not keep the setting "${key}": ${said(error)}`,
+        }),
+    });
+  if (options.cache === false) {
+    return { get: load, set: keep };
+  }
   const read = new Map<string, string | undefined>();
   return {
     get: (key) => {
       if (!read.has(key)) {
-        let text: string | undefined;
-        try {
-          text = localStorage.getItem(`${prefix}${key}`) ?? undefined;
-        } catch {
-          // A page whose storage is turned off has no setting kept.
-        }
-        read.set(key, text);
+        read.set(key, load(key));
       }
       return read.get(key);
     },
+    fresh: (key) => {
+      const text = load(key);
+      read.set(key, text);
+      return text;
+    },
     set: (key, text) =>
-      Effect.try({
-        try: () => {
-          localStorage.setItem(`${prefix}${key}`, text);
-          read.set(key, text);
-        },
-        catch: (error) =>
-          new Setting.StoreFailed({
-            key,
-            message: `The page's storage could not keep the setting "${key}": ${said(error)}`,
-          }),
+      Effect.map(keep(key, text), () => {
+        read.set(key, text);
       }),
   };
 };

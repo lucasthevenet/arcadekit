@@ -6,7 +6,8 @@
  * last message. Its first message also says what it was made with, `Made`,
  * which the others compare with their own before anything else. Every message
  * says how far the peer has heard the others, `heard`, so each peer keeps
- * what it sent until every other peer has it.
+ * what it sent until every other peer has it. A peer that leaves the game
+ * says so in its last message, `last`, and sends none after it.
  *
  * A transport carries messages as the bytes `Message.encode` writes, and a
  * relay passes them on unchanged. Neither needs a session, a peer or an app.
@@ -60,6 +61,11 @@ export const Message = Schema.Struct({
   made: Schema.optionalKey(
     Schema.Struct({
       /**
+       * What the game's data is, as the game names it with `Session.make`'s
+       * `alike`. Omitted when it gave none.
+       */
+      alike: Schema.optionalKey(Schema.String),
+      /**
        * A hash of what the game simulates: the systems of the tick in the order
        * they run, the hooks of its states, the actions it handles, and its
        * version. What only draws, plays sound or reads the devices is left out, so
@@ -74,6 +80,12 @@ export const Message = Schema.Struct({
       start: Count,
     })
   ),
+  /**
+   * Whether this is the peer's last message: it leaves the game after this
+   * tick, and sends no message for a later one. Only the message for its
+   * last tick has it.
+   */
+  last: Schema.optionalKey(Schema.Literal(true)),
   /**
    * The first tick for which the peer is missing another peer's message. It
    * has every peer's message for each tick before it. A peer keeps what it

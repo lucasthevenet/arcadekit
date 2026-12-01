@@ -9,7 +9,7 @@ A single-player game's action log already records exactly that. Each peer plays 
 
 ## A game begins in a lobby
 
-Before a game of several peers begins, its peers agree on who plays, a seed and the game's settings, and every peer makes its session with them. They meet in a **lobby**, which a room of the relay holds: each peer says who it is and when it is ready, any of them may set the settings, and the game begins once the lobby holds as many peers as play and each is ready for the same settings. No one peer chooses the seed: each gives a part of it, and the seed is a hash of every part and the settings. [Lobbies](../guides/lobbies.md) shows how.
+Before a game of several peers begins, its peers agree on who plays, a seed and the game's settings, and every peer makes its session with them. They meet in a **lobby**, which a room of the relay holds: each peer says who it is and when it is ready, any of them may set the settings, and the game begins once each peer in the lobby is ready for the same settings, when that many may play, or once one of them begins it with whoever is there. No one peer chooses the seed: each gives a part of it, and the seed is a hash of every part and the settings. [Lobbies](../guides/lobbies.md) shows how.
 
 What a lobby agrees on, the sessions check as they check any game: peers that began otherwise stop before they play a tick they are sure of.
 
@@ -49,17 +49,21 @@ A handler receives the peer that issued an action, `{ from }`, beside the payloa
 
 ## Peers that drift apart stop
 
-Each peer's first message says what the peer was made with: what its game simulates, its `hz`, the names of every peer, and the tick it begins at. The seed is not among them. Peers made otherwise stop with `Drift.Unlike` before any of them runs a tick it is sure of.
+Each peer's first message says what the peer was made with: what its game simulates, its `alike`, its `hz`, the names of every peer, and the tick it begins at. The seed is not among them. Peers made otherwise stop with `Drift.Unlike` before any of them runs a tick it is sure of.
 
 After that, peers exchange the world's hash at their hash checks. When every peer has reported its hash for a tick and the hashes differ, every session stops with `Drift.Drifted`. The report gives the tick, each peer's hash, and the last tick they agreed on. A different seed is found this way, and so is a system that reads the clock, `Math.random` or the order of a `Set`, at the first hash check after it changes the world. [Determinism](determinism.md) lists what a game must do to stay in sync.
 
 Only the world's hash is compared. It covers the actions queued and the events waiting. A difference it doesn't cover is found only once it reaches the world, and the report names that tick, not the tick the difference started on. Such differences are how far a system has read, a system's own variables, and state held in a service.
 
+## A peer can leave
+
+A peer **leaves** with `leave`. Its last message says that it is its last, and carries what its player issued since the one before. So the game's own action for leaving applies on that tick on every peer, with the peer that left as `from`. Once a peer has every message of the one that left, no later tick waits for it, and the others play on without it. [Sessions](../guides/sessions.md#leave-a-game) shows how.
+
 ## A session needs every peer on every tick
 
 Each tick needs a message from every peer, so a session depends on every peer for the whole game:
 
-- The peers are fixed when the session is made. No peer joins later, and a peer that stops, or leaves for good, is waited for.
+- The peers are fixed when the session is made. No peer joins later. A peer can [leave](#a-peer-can-leave), but one that stops without leaving, such as one whose tab closed, is waited for, and after `awayFor` the game ends for every peer.
 - Every message must arrive. A lost message leaves a tick that no peer can confirm, and the game stops for everyone. [Transports and relays](../guides/transports-and-relays.md) shows how a session sends again what a dropped socket lost.
 - A session can't rest. The other peers wait for its message on every tick, so it ticks at its `hz` even when nothing moves. `ticks: "whenNeeded"` is for single-player games.
 - Peers that were not made alike, or that drift apart, stop, since they no longer play one game.

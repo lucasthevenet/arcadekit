@@ -25,7 +25,7 @@ import type { Spawned } from "../Ecs/Spawned.ts";
 import { World as EcsWorld } from "../Ecs/World.ts";
 import { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
-import { Undrawn } from "../InputControls.ts";
+import { Local, Undrawn } from "../InputControls.ts";
 import type { Migration } from "../Migrate.ts";
 import * as Plugin from "../Plugin.ts";
 import { flatten } from "../PluginOrder.ts";
@@ -106,6 +106,10 @@ export interface Built<E = never, HU = never> {
  * setup fails with, and with `Save.LoadRefused` only when it is given a save.
  * It throws when it is given both a save and a seed.
  *
+ * `me` is who plays at this machine, by the name its actions are handled
+ * with, as the frame and input stages read it with `Me`: a session's `me`,
+ * and undefined for an app of its own.
+ *
  * @category Constructors
  */
 export const build = <
@@ -115,7 +119,8 @@ export const build = <
   SV extends Save.Save | undefined = undefined,
 >(
   game: Game<S, H, P>,
-  start: StartOptions<SV>
+  start: StartOptions<SV>,
+  me?: string
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
@@ -123,7 +128,7 @@ export const build = <
 > =>
   Effect.suspend(() => {
     const scope = Scope.makeUnsafe();
-    return Effect.onError(assemble(game, start, scope), (cause) =>
+    return Effect.onError(assemble(game, start, me, scope), (cause) =>
       Scope.close(scope, Exit.failCause(cause))
     );
   });
@@ -172,6 +177,7 @@ const assemble = <
 >(
   game: Game<S, H, P>,
   start: StartOptions<SV>,
+  me: string | undefined,
   scope: Scope.Closeable
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
@@ -253,7 +259,9 @@ const assemble = <
         layer = Layer.provideMerge(plugin.layer, layer);
       }
     }
-    const built = yield* Layer.buildWithScope(layer, scope);
+    const built = yield* Layer.buildWithScope(layer, scope).pipe(
+      Effect.provideService(Local, me)
+    );
     // Everything the caller provided (their services, resource overrides) is
     // captured once here and handed to every system and handler, with the
     // app's own scope in place of any the caller had.
@@ -337,6 +345,7 @@ const assemble = <
       actions,
       seed: seed ?? 0,
       locals,
+      me,
       undrawn,
       told,
       verifyFrames: start.verifyFrames === true,
