@@ -500,7 +500,7 @@ describe("Driver.run", () => {
           ),
           { startImmediately: true }
         );
-        expect(page.listening).toBe(7);
+        expect(page.listening).toBe(8);
         turn(display, 2);
         page.dispatchEvent(
           Object.assign(new Event("keydown"), { code: "KeyA", repeat: false })

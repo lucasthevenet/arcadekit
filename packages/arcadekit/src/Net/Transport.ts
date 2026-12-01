@@ -131,14 +131,15 @@ export const layer = (transport: Listener): Layer.Layer<Transport> =>
  */
 export interface Connected<E = never, HU = never> extends Omit<
   Session<E, HU>,
-  "tick"
+  "tick" | "leave"
 > {
   /**
    * Hands the session what arrived, runs the session's tick, and sends what
    * it produced. It succeeds with whether the session's tick ran. It fails
    * with what the session's tick fails with, with `Transport.Left` when a
    * peer stayed away for longer than `awayFor`, and with `Transport.Closed`
-   * once the transport's socket has closed for good.
+   * once the transport's socket has closed for good. Once this peer has
+   * left, it no longer fails with `Transport.Left`.
    */
   readonly tick: () => Effect.Effect<
     boolean,
@@ -147,10 +148,26 @@ export interface Connected<E = never, HU = never> extends Omit<
   /**
    * The peers the transport has said left and that haven't joined again, in
    * order of name. The session waits for them, for as long as `awayFor`
-   * says, so tell the player. A transport that reports no peer leaving keeps
-   * it empty.
+   * says, so tell the player. A peer that left the game with `leave` isn't
+   * waited for, and isn't among them. A transport that reports no peer
+   * leaving keeps it empty.
    */
   readonly away: readonly string[];
+  /**
+   * Leaves the game, as the session's `leave` does, and sends this peer's
+   * last messages. Then it listens until every other peer has heard them, at
+   * the session's `hz`, and sends them again to a peer that joins again
+   * after its socket dropped. It succeeds with whether every other peer
+   * heard them.
+   *
+   * It waits for as long as a peer may be away, `awayFor`. A peer that
+   * hasn't heard them by then waits for this one, and its game ends with
+   * `Transport.Left`. It stops waiting when the transport closes.
+   *
+   *   yield* connected.app.enqueue(Leave)  // the game's own action for it
+   *   yield* connected.leave               // then close it, or end the run
+   */
+  readonly leave: Effect.Effect<boolean>;
   /**
    * Stops listening on the transport, then closes the session it connected.
    * A transport of the package dies when used after, and says that its
@@ -178,7 +195,8 @@ export interface ConnectOptions {
 /**
  * Peers left the room and did not join it again within `awayFor`. The tick
  * that finds it fails with this error and its driver stops, instead of the
- * game waiting for ever for peers that are gone.
+ * game waiting for ever for peers that are gone. A peer that left the game
+ * with `leave` is not waited for, and isn't named here.
  *
  * @category Errors
  */
@@ -205,7 +223,8 @@ export class Left extends Data.TaggedError("TransportLeft")<{
  * the session sends again what some peer hasn't heard. A peer the relay says
  * left is in `away` until it joins again. A tick that finds a peer away for
  * as long as `options.awayFor` fails with `Transport.Left`, naming every
- * such peer, so the driver stops.
+ * such peer, so the driver stops. A peer that left the game with `leave` is
+ * never away.
  *
  *   yield* Driver.frames(yield* Transport.connect(session))
  *
@@ -250,6 +269,8 @@ const joined = <E, HU>(
   let ticks = 0;
   const names = (peers: Iterable<string>): string[] =>
     Array.from(peers).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // Whether the connection is open: `leave` stops waiting once it isn't.
+  let open = true;
   const sendAll = Effect.fnUntraced(function* (
     messages: readonly Message.Message[]
   ) {
@@ -257,7 +278,11 @@ const joined = <E, HU>(
       yield* transport.send(message);
     }
   });
-  const ticking = Effect.gen(function* () {
+  /**
+   * Hands the session what arrived, and returns whether a peer joined again,
+   * for what some peer hasn't heard to be sent again.
+   */
+  const hear = Effect.gen(function* () {
     let again = false;
     for (const arrived of yield* transport.receive()) {
       if ("topic" in arrived) {
@@ -275,11 +300,21 @@ const joined = <E, HU>(
         away.set(arrived.left, ticks);
       }
     }
-    const gone = names(
-      Array.from(away)
-        .filter(([, since]) => ticks - since >= allowed)
-        .map(([peer]) => peer)
-    );
+    // A peer that left the game is not waited for.
+    for (const peer of session.left) {
+      away.delete(peer);
+    }
+    return again;
+  });
+  const ticking = Effect.gen(function* () {
+    const again = yield* hear;
+    const gone = session.left.includes(session.me)
+      ? []
+      : names(
+          Array.from(away)
+            .filter(([, since]) => ticks - since >= allowed)
+            .map(([peer]) => peer)
+        );
     if (gone.length > 0) {
       return yield* new Left({ peers: gone, awayFor });
     }
@@ -308,6 +343,26 @@ const joined = <E, HU>(
     outgoing: session.outgoing,
     resend: session.resend,
     tick: () => ticking,
+    leave: Effect.gen(function* () {
+      yield* session.leave;
+      // A transport that closed for good carries nothing more.
+      yield* Effect.ignore(
+        Effect.gen(function* () {
+          yield* sendAll(session.outgoing());
+          for (
+            let waited = 0;
+            open && session.stats.unheard > 0 && waited < allowed;
+            waited++
+          ) {
+            yield* Effect.sleep(1000 / session.hz);
+            if (open && (yield* hear)) {
+              yield* sendAll(session.resend());
+            }
+          }
+        })
+      );
+      return session.stats.unheard === 0;
+    }),
     frame: session.frame,
     get drifted() {
       return session.drifted;
@@ -325,7 +380,13 @@ const joined = <E, HU>(
     get away() {
       return names(away.keys());
     },
-    close: Effect.andThen(stop, session.close),
+    get left() {
+      return session.left;
+    },
+    close: Effect.suspend(() => {
+      open = false;
+      return Effect.andThen(stop, session.close);
+    }),
   };
 };
 

@@ -42,6 +42,7 @@ On each repaint, it runs the ticks that are due at `hz`, then the frame stage. I
 | Option | Default | Description |
 | --- | --- | --- |
 | `target` | The window | The element the pointer is pressed on and measured from |
+| `pointerLock` | `false` | Whether a press on `target` locks the pointer there, for a camera turned with the mouse. See [mouse look](devices.md#turn-the-camera-with-the-mouse) |
 | `preventDefault` | None | The codes of the keys whose default action is prevented, such as the arrows and the space bar, which scroll the page |
 | `deadzone` | `0.1` | How far a stick must move to register |
 | `sounds` | None | The page's sounds by name, for the page's lifetime. `false` opens no sound at all. See [playing sound in a page](sound-in-a-page.md) |

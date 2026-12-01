@@ -44,6 +44,7 @@ export type {
   SparseColumns,
 } from "./Ecs/query.ts";
 export * as Event from "./Event.ts";
+export * as Exact from "./Exact.ts";
 export * as Field from "./Field.ts";
 export * as Grid from "./Grid.ts";
 export * as Input from "./Input.ts";
@@ -56,7 +57,9 @@ export * as Resource from "./Resource.ts";
 export * as Save from "./Save.ts";
 export * as Setting from "./Setting.ts";
 export * as Singleton from "./Singleton.ts";
+export * as Smooth from "./Smooth.ts";
 export * as Sound from "./Sound.ts";
+export * as Spatial from "./Spatial.ts";
 export * as State from "./State.ts";
 export { EntityId } from "./Schemas.ts";
 export * from "./Services.ts";
