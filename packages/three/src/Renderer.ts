@@ -127,28 +127,6 @@ export const makeRecorder = (
  * The parts of a Three.js renderer that `Three.layerRenderer` uses.
  * `WebGLRenderer` and `WebGPURenderer` both have them.
  *
- * **Details**
- *
- * A game that post-processes, or holds a frame still while a menu is open,
- * gives the layer a `RendererLike` of its own that wraps its renderer.
- * `Three.Render` calls its `render` once a frame, which runs the game's
- * passes, or does nothing and leaves the last frame on the canvas.
- *
- *   Three.layerRenderer(() => {
- *     const renderer = new WebGLRenderer({ canvas })
- *     return {
- *       domElement: renderer.domElement,
- *       setPixelRatio: (ratio) => renderer.setPixelRatio(ratio),
- *       setSize: (width, height, style) => renderer.setSize(width, height, style),
- *       render(scene, camera) {
- *         // While the menu is open, the canvas keeps the last frame.
- *         if (!menu.open) renderer.render(scene, camera)
- *       },
- *       dispose: () => renderer.dispose(),
- *       forceContextLoss: () => renderer.forceContextLoss(),
- *     }
- *   })
- *
  * @category Models
  */
 export interface RendererLike {
@@ -167,6 +145,48 @@ export interface RendererLike {
    * and a run makes one. `WebGLRenderer` has it, and `WebGPURenderer` doesn't.
    */
   forceContextLoss?(): void;
+}
+
+/**
+ * What draws each frame in place of the renderer's own `render`, such as
+ * post-processing passes. The `draw` option of `Three.layerWebGL` and
+ * `Three.layerRenderer` makes it from the renderer, once. The layer keeps the
+ * renderer, its size, its pixel ratio and its context.
+ *
+ *   const pixelated = (renderer: WebGLRenderer): Three.Draw => {
+ *     const composer = new EffectComposer(renderer)
+ *     const pixels = new RenderPixelatedPass(4, new Scene(), new PerspectiveCamera())
+ *     composer.addPass(pixels)
+ *     composer.addPass(new OutputPass())
+ *     return {
+ *       render(scene, camera) {
+ *         pixels.scene = scene
+ *         pixels.camera = camera
+ *         composer.render()
+ *       },
+ *       setSize(width, height, ratio) {
+ *         composer.setPixelRatio(ratio)
+ *         composer.setSize(width, height)
+ *       },
+ *       dispose: () => composer.dispose(),
+ *     }
+ *   }
+ *
+ *   Three.layerWebGL({ canvas, draw: pixelated })
+ *
+ * @category Models
+ */
+export interface Draw {
+  /** Draws a frame. `Three.Render` calls it once a frame, in place of the renderer's `render`. */
+  readonly render: (scene: ThreeScene, camera: Camera) => void;
+  /**
+   * Called each time the layer has resized the renderer to its canvas, before
+   * the frame is drawn: the canvas's size in CSS pixels, and the pixel ratio.
+   * It isn't called with `fit: false`.
+   */
+  readonly setSize?: (width: number, height: number, ratio: number) => void;
+  /** Called when the layer's scope closes, before the renderer is disposed of. */
+  readonly dispose?: () => void;
 }
 
 /**
@@ -201,10 +221,15 @@ export interface FitOptions {
  *
  * **When to use**
  *
- * Use for a renderer other than a `WebGLRenderer`, such as a `WebGPURenderer`,
- * or for one of your own that wraps a renderer to post-process or to hold a
- * frame still, as `Three.RendererLike` shows. For a plain `WebGLRenderer`, use
- * `Three.layerWebGL`.
+ * Use for a renderer other than a `WebGLRenderer`, such as a `WebGPURenderer`.
+ * For a `WebGLRenderer`, use `Three.layerWebGL`.
+ *
+ * **Details**
+ *
+ * `draw` makes what draws each frame in place of the renderer's `render`,
+ * such as post-processing passes, from the renderer, once. `Three.Draw` shows
+ * one. When the scope closes, the layer calls its `dispose`, then the
+ * renderer's `dispose`, then the renderer's `forceContextLoss`.
  *
  * **Gotchas**
  *
@@ -213,22 +238,29 @@ export interface FitOptions {
  *
  * @category Layers
  */
-export const layerRenderer = (
-  make: () => RendererLike,
-  options: FitOptions = {}
+export const layerRenderer = <R extends RendererLike>(
+  make: () => R,
+  options: FitOptions & {
+    /** Makes what draws each frame in place of the renderer's `render`, from the renderer. */
+    readonly draw?: (renderer: R) => Draw;
+  } = {}
 ): Layer.Layer<Renderer> =>
   Layer.effect(
     Renderer,
     Effect.map(
       Effect.acquireRelease(
-        Effect.sync(() => make()),
-        (renderer) =>
+        Effect.sync(() => {
+          const renderer = make();
+          return { renderer, draw: options.draw?.(renderer) };
+        }),
+        ({ draw, renderer }) =>
           Effect.sync(() => {
+            draw?.dispose?.();
             renderer.dispose();
             renderer.forceContextLoss?.();
           })
       ),
-      (renderer) => fitted(renderer, options)
+      ({ draw, renderer }) => fitted(renderer, options, draw)
     )
   );
 
@@ -241,15 +273,25 @@ export const layerRenderer = (
  *     Effect.provide(Three.layerWebGL({ canvas, antialias: true }))
  *   )
  *
+ * **Details**
+ *
+ * `draw` makes what draws each frame in place of the renderer's `render`,
+ * such as post-processing passes, as `Three.layerRenderer`'s does.
+ *
  * **Gotchas**
  *
  * - Provide it to the whole program, as above. The renderer is disposed of
- *   when that scope closes, as with `Three.layerRenderer`.
+ *   when that scope closes, and its WebGL context given back, as with
+ *   `Three.layerRenderer`.
  *
  * @category Layers
  */
 export const layerWebGL = (
-  parameters: WebGLRendererParameters & FitOptions = {}
+  parameters: WebGLRendererParameters &
+    FitOptions & {
+      /** Makes what draws each frame in place of the renderer's `render`, from the renderer. */
+      readonly draw?: (renderer: WebGLRenderer) => Draw;
+    } = {}
 ): Layer.Layer<Renderer> =>
   layerRenderer(() => new WebGLRenderer(parameters), parameters);
 
@@ -269,14 +311,31 @@ export const layerWebGL = (
  * released ones. Nothing is drawn with released assets, whichever runs first
  * of the system that releases a bundle and the system that draws with it.
  *
+ * While `Three.Scene`'s `hold` is set, it renders nothing, and the canvas
+ * keeps the last frame. It renders once more when the canvas's size has
+ * changed since that frame, or when no frame was rendered yet.
+ *
  * @category Systems
  */
 export const Render = System.frame("arcadekit/three/Render", function* () {
   const shown = yield* Scene;
   const renderer = yield* Renderer;
-  for (const one of heldIn(shown).kept.values()) {
+  const held = heldIn(shown);
+  for (const one of held.kept.values()) {
     one.settle?.();
   }
+  const { size } = shown;
+  const { drawn } = held;
+  if (
+    shown.hold &&
+    drawn.width === size.width &&
+    drawn.height === size.height
+  ) {
+    return;
+  }
+  // The numbers, not the object: a renderer gives the same one each frame.
+  drawn.width = size.width;
+  drawn.height = size.height;
   renderer.render(shown.scene, shown.camera);
 }).pipe(System.inStage("postFrame"));
 

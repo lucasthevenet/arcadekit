@@ -3989,6 +3989,58 @@ describe("Three.plugin", () => {
       })
   );
 
+  it.effect(
+    "keeps the last frame on the canvas while a frame system holds it, and renders once more when the canvas's size changes",
+    () =>
+      Effect.gen(function* () {
+        let holding = false;
+        let ran = 0;
+        const Hold = System.frame("th/Hold", function* () {
+          ran++;
+          (yield* Three.Scene).hold = holding;
+        });
+        const renderer = Three.makeRecorder({ width: 800, height: 400 });
+        const app = yield* App.make(
+          App.define({ plugins: [Three.plugin], systems: [Hold] })
+        ).pipe(Effect.provide(Three.layer(renderer)));
+        const frames = Effect.fnUntraced(function* (count: number) {
+          for (let i = 0; i < count; i++) {
+            yield* app.frame();
+          }
+          return renderer.rendered.length;
+        });
+        expect(yield* frames(1)).toBe(1);
+        holding = true;
+        expect(yield* frames(3)).toBe(1);
+        // The frame's own systems still run.
+        expect(ran).toBe(4);
+        // A canvas of another size is drawn again, once.
+        renderer.canvas.width = 600;
+        expect(yield* frames(3)).toBe(2);
+        renderer.canvas.height = 300;
+        expect(yield* frames(1)).toBe(3);
+        holding = false;
+        expect(yield* frames(2)).toBe(5);
+      })
+  );
+
+  it.effect(
+    "renders the first frame of an app held from the start, and holds it",
+    () =>
+      Effect.gen(function* () {
+        const Hold = System.frame("th/Hold", function* () {
+          (yield* Three.Scene).hold = true;
+        });
+        const renderer = Three.makeRecorder();
+        const app = yield* App.make(
+          App.define({ plugins: [Three.plugin], systems: [Hold] })
+        ).pipe(Effect.provide(Three.layer(renderer)));
+        yield* app.frame();
+        yield* app.frame();
+        expect(renderer.rendered.length).toBe(1);
+      })
+  );
+
   it("does not compile without a renderer", () => {
     const made = App.make(App.define({ plugins: [Look] }));
     // Three.Renderer is still needed, and nothing else.
@@ -4025,7 +4077,9 @@ describe("Three.layerRenderer", () => {
   };
   const use = Effect.fnUntraced(function* (
     standIn: ReturnType<typeof makeStandIn>,
-    options?: Three.FitOptions
+    options?: Three.FitOptions & {
+      readonly draw?: (renderer: ReturnType<typeof makeStandIn>) => Three.Draw;
+    }
   ) {
     const scope = Scope.makeUnsafe();
     let makes = 0;
@@ -4175,6 +4229,83 @@ describe("Three.layerRenderer", () => {
         expect(standIn.asked).not.toContain("forceContextLoss");
         yield* close;
         expect(standIn.asked.slice(-2)).toEqual([
+          "dispose",
+          "forceContextLoss",
+        ]);
+      })
+  );
+
+  it.effect(
+    "draws each frame through what draw made of the renderer, once, and tells it each size the renderer is fitted to",
+    () =>
+      Effect.gen(function* () {
+        const size = { clientWidth: 800, clientHeight: 400 };
+        const standIn = makeStandIn(size);
+        const given: unknown[] = [];
+        const { renderer } = yield* use(standIn, {
+          pixelRatio: 2,
+          draw: (made) => {
+            given.push(made);
+            return {
+              render(_scene, camera) {
+                standIn.asked.push(
+                  `draw ${(camera as PerspectiveCamera).aspect}`
+                );
+              },
+              setSize(width, height, ratio) {
+                standIn.asked.push(`draw size ${width}x${height} ${ratio}`);
+              },
+            };
+          },
+        });
+        expect(given).toEqual([standIn]);
+        const camera = new PerspectiveCamera();
+        renderer.render(scene, camera);
+        renderer.render(scene, camera);
+        size.clientWidth = 400;
+        renderer.render(scene, camera);
+        // The renderer's own render is never asked for.
+        expect(standIn.asked).toEqual([
+          "ratio 2",
+          "size 800x400 false",
+          "draw size 800x400 2",
+          "draw 2",
+          "draw 2",
+          "ratio 2",
+          "size 400x400 false",
+          "draw size 400x400 2",
+          "draw 1",
+        ]);
+        expect(given.length).toBe(1);
+      })
+  );
+
+  it.effect(
+    "lets go of what draw made, then of the renderer, then of its WebGL context, when the scope closes",
+    () =>
+      Effect.gen(function* () {
+        const standIn = {
+          ...makeStandIn({}),
+          forceContextLoss() {
+            standIn.asked.push("forceContextLoss");
+          },
+        };
+        const { close, renderer } = yield* use(standIn, {
+          draw: () => ({
+            render() {
+              standIn.asked.push("draw");
+            },
+            dispose() {
+              standIn.asked.push("draw dispose");
+            },
+          }),
+        });
+        renderer.render(scene, new PerspectiveCamera());
+        expect(standIn.asked).toEqual(["draw"]);
+        yield* close;
+        expect(standIn.asked).toEqual([
+          "draw",
+          "draw dispose",
           "dispose",
           "forceContextLoss",
         ]);

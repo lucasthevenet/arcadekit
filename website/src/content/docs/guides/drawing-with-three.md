@@ -129,7 +129,7 @@ const Follow = System.frame("game/Follow", function* () {
 });
 ```
 
-- `Three.Scene` is the service. It holds `scene`, a Three.js `Scene`, `camera`, a perspective camera at (0, 0, 10) until you move or replace it, and `size`, the canvas's size in CSS pixels when the scene was last rendered. You can assign `camera`, for example to an `OrthographicCamera`. The service belongs to drawing, not to the game. No tick reads it, and none of it is saved.
+- `Three.Scene` is the service. It holds `scene`, a Three.js `Scene`, `camera`, a perspective camera at (0, 0, 10) until you move or replace it, `size`, the canvas's size in CSS pixels when the scene was last rendered, and `hold`, which keeps the last frame on the canvas ([below](#post-process-or-hold-a-frame-still)). You can assign `camera`, for example to an `OrthographicCamera`. The service belongs to drawing, not to the game. No tick reads it, and none of it is saved.
 - `Three.Render` is the system that draws the scene. It runs in `"postFrame"`, so every frame-stage system has run before it, wherever each is listed and with no order declared. Those systems include `Three.instances`, `Three.objects`, and your own frame systems that move the camera or anything else.
 - `Three.Renderer` draws the scene, and comes from outside the app, because it needs a canvas. A game that installs `Three.plugin` without providing a renderer doesn't compile.
 - `Three.layerWebGL({ canvas, antialias: true })` provides a `WebGLRenderer` for a page, with the parameters Three.js accepts. `Three.layerRenderer(() => new WebGPURenderer({ canvas }))` provides a renderer that you create yourself, ready to draw. Initialise a `WebGPURenderer` before you provide it.
@@ -146,21 +146,21 @@ A layer fits only a perspective camera. The camera of `Three.camera2d` fits itse
 
 ## Post-process, or hold a frame still
 
-`Three.Render` calls the renderer's `render(scene, camera)` once a frame. To draw the frame through passes of your own, or to keep the last frame on the canvas while a menu is open, give `Three.layerRenderer` a renderer of your own that wraps Three.js's:
+`Three.Render` draws each frame with the renderer's `render(scene, camera)`. To draw it through passes of your own, give the layer `draw`, which makes what draws each frame from the renderer, once:
 
 ```ts
 import { Three } from "@arcadekit/three";
-import { PerspectiveCamera, Scene, WebGLRenderer } from "three";
+import { PerspectiveCamera, Scene } from "three";
+import type { WebGLRenderer } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPixelatedPass } from "three/addons/postprocessing/RenderPixelatedPass.js";
 
 const canvas = document.querySelector("canvas")!;
-const menu = document.querySelector("dialog")!;
 
-const renderer = Three.layerRenderer(() => {
-  const webgl = new WebGLRenderer({ canvas });
-  const composer = new EffectComposer(webgl);
+/** Draws each frame as pixel art, four pixels of the screen to one. */
+const pixelated = (renderer: WebGLRenderer): Three.Draw => {
+  const composer = new EffectComposer(renderer);
   // Given the frame's scene and camera in `render`.
   const pixels = new RenderPixelatedPass(
     4,
@@ -170,35 +170,48 @@ const renderer = Three.layerRenderer(() => {
   composer.addPass(pixels);
   composer.addPass(new OutputPass());
   return {
-    domElement: webgl.domElement,
-    setPixelRatio(ratio) {
-      webgl.setPixelRatio(ratio);
-      composer.setPixelRatio(ratio);
-    },
-    setSize(width, height, style) {
-      webgl.setSize(width, height, style);
-      composer.setSize(width, height);
-    },
     render(scene, camera) {
-      // While the menu is open, the canvas keeps the last frame.
-      if (menu.open) return;
       pixels.scene = scene;
       pixels.camera = camera;
       composer.render();
     },
-    dispose() {
-      composer.dispose();
-      webgl.dispose();
+    setSize(width, height, ratio) {
+      composer.setPixelRatio(ratio);
+      composer.setSize(width, height);
     },
-    forceContextLoss: () => webgl.forceContextLoss(),
+    dispose: () => composer.dispose(),
   };
+};
+
+export const renderer = Three.layerWebGL({ canvas, draw: pixelated });
+```
+
+- Provide `renderer` as you would any of the layers, to the whole program.
+- The layer keeps the renderer. It fits the renderer to the canvas, then calls `setSize` with the canvas's size in CSS pixels and the pixel ratio, so that the passes follow the canvas too.
+- When the scope closes, the layer calls `dispose`, then disposes of the renderer and gives its WebGL context back.
+- `Three.layerRenderer(make, { draw })` takes `draw` too, given the renderer that `make` returned.
+
+To keep the last frame on the canvas while a lesson or a menu is open over the game, set `Three.Scene`'s `hold` in a frame system, from the game's own state:
+
+```ts
+import { Three } from "@arcadekit/three";
+import { Field, Singleton, System } from "arcadekit";
+
+/** Whether a lesson is open over the game, which pauses it. */
+const Lesson = Singleton.define(
+  "game/Lesson",
+  { open: Field.bool },
+  { open: false }
+);
+
+const Hold = System.frame("game/Hold", function* () {
+  (yield* Three.Scene).hold = (yield* Singleton.Read(Lesson)).open;
 });
 ```
 
-- Provide `renderer` as you would `Three.layerWebGL`, to the whole program.
-- The layer fits the wrapper to the canvas as it fits a renderer, through its `setPixelRatio` and `setSize`, so the wrapper passes them on to every part that has a size.
-- The frame's systems still run while the menu is open. Only the drawing is skipped.
-- Pass `forceContextLoss` on, so the page gets the context back when the run ends.
+- While `hold` is set, `Three.Render` draws nothing, and the canvas keeps the last frame it drew. The frame's systems still run.
+- When the canvas's size changes, the frame is drawn once more, at the canvas's new size.
+- It holds whatever draws the frame, a `draw` of yours or the renderer's own `render`.
 
 ## Test without a canvas
 
