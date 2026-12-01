@@ -306,6 +306,17 @@ export const columns = <const F extends ColumnFields>(
   fields: F
 ): Columns<F> => new Columns(name, fields);
 
+/**
+ * The payload of an event of type `E`, what its `Reader` reads and its
+ * `Emitter` takes:
+ *
+ *   const Hit = Event.define("game/Hit", Schema.Struct({ amount: Schema.Number }))
+ *   const shown = (hit: Event.PayloadOf<typeof Hit>) => hit.amount
+ *
+ * @category Type-level
+ */
+export type PayloadOf<E> = E extends Event<infer P> ? P : never;
+
 const readerOf = <P>(given: Given, event: Event<P>): Reader<P> => {
   const handle = service(given, Events).handle(event);
   return { read: () => handle.read() };

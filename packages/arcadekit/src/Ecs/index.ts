@@ -17,36 +17,39 @@
  * root entry, `arcadekit`, exports the same objects. A component defined here
  * is the same component there, and the root entry's `EcsWorld`, beside the
  * `World` service, is this `World` class. The root entry's `Field` module has
- * one more field type, `Field.schema`. `entityIndex`, `entityGeneration` and
- * `placed` are exported only here.
+ * one more field type, `Field.schema`. `entityIndex` and `entityGeneration`
+ * are exported only here.
  */
 export {
   Component,
+  Entity,
   entityGeneration,
   entityIndex,
   Field,
 } from "./component.ts";
 export type { PatchOf, RelationDef, TargetField } from "./relation.ts";
 export type {
+  ArrayFieldDef,
   ComponentDef,
   ComponentInput,
   ComponentValue,
-  Entity,
   FieldDef,
   FieldKind,
   InputOf,
+  NumberColumn,
   OnTargetDespawn,
+  ReadOnlyValue,
   ReadonlyColumn,
   WritableColumn,
   RefCodec,
   RequiredOf,
   SingletonSpec,
+  SingletonValue,
   Storage,
   ValueOf,
 } from "./component.ts";
 export { Rng } from "./random.ts";
 export type { Frozen, JsonValue } from "./Frozen.ts";
-export { placed } from "./Spawned.ts";
 export type { Placed, Spawned, WithSpawned } from "./Spawned.ts";
 export { readSnapshot, writeSnapshot } from "./contents.ts";
 export type {
