@@ -136,6 +136,7 @@ Browser.runMain(
 | Member | What it does |
 | --- | --- |
 | `app` | The app the run made, the one `ready` would be given |
+| `ui` | The bridge the app hands its UI, for a game with `View.plugin`: its views as `changes`, its events as `events`, and `send`. `undefined` for a game without it |
 | `pause` | Pauses the run. No tick runs, and neither does the input stage. The frame stage runs each frame |
 | `resume` | Resumes the run. The time it was paused doesn't count |
 | `paused` | Whether the run is paused |

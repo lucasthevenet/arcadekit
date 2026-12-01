@@ -28,9 +28,12 @@ import {
 } from "effect";
 import type { Scope } from "effect";
 
+import type * as Action from "./Action.ts";
 import * as App from "./App.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
+import type * as View from "./View.ts";
+import { Ui } from "./ViewServices.ts";
 
 /**
  * Anything with a `tick` that takes the length of the tick in seconds. A
@@ -781,12 +784,21 @@ export function run<
  *
  * @typeParam A the app, or the session connected to its transport
  * @typeParam E what a tick or a frame fails with
+ * @typeParam U its bridge, or `undefined` for a game without `View.plugin`
  *
  * @category Models
  */
-export interface Running<A, E = never> {
+export interface Running<A, E = never, U = undefined> {
   /** The app the run made. The run closes it when it stops. */
   readonly app: A;
+  /**
+   * The bridge the run's app hands its UI, for a game with `View.plugin`: its
+   * views to read with `changes`, its events to hear with `events`, and its
+   * actions to `send`. It is `undefined` for a game without `View.plugin`,
+   * whose type says so. A session's is `undefined` when its game lists no
+   * `View.plugin`.
+   */
+  readonly ui: U;
   /**
    * Pauses the run. A paused run runs no tick and no input stage, and the
    * game stands still. Its frame stage runs each frame as before:
@@ -817,24 +829,40 @@ export interface Running<A, E = never> {
 }
 
 /**
- * Runs what `made` makes as `runMade` does, in a fiber of the scope, and
- * hands back the run once its app is made.
+ * The bridge of a session's app: `undefined` when its game lists no
+ * `View.plugin`, which a session's type doesn't say.
  */
-const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
+type SessionBridge<A> = A extends {
+  readonly app: App.Steered<infer _E, infer HU>;
+}
+  ? View.Bridge<HU extends Action.AnyHandler ? HU["action"] : never> | undefined
+  : undefined;
+
+/**
+ * Runs what `made` makes as `runMade` does, in a fiber of the scope, and
+ * hands back the run once its app is made, with the bridge its app handed
+ * its UI.
+ */
+const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
   made: Effect.Effect<A, E, R>,
   options: StepOptions | PacedOptions | undefined
-): Effect.Effect<Running<A, E3>, E, R | Scope.Scope> =>
+): Effect.Effect<Running<A, E3, U>, E, R | Scope.Scope> =>
   // A start interrupted while it makes the app stops its run, with nothing
   // between the fork and the wait that an interruption could slip into.
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       let paused = false;
+      // What the app hands its UI as it is made, with `View.plugin`.
+      let ui: unknown;
       // The app, or why it wasn't made, which the start succeeds or fails
       // with. The run itself fails only as a tick or a frame does.
       const making = yield* Deferred.make<A, E>();
       const fiber = yield* Effect.forkScoped(
         runMade<E3, A, never, R, never, never>(
           made.pipe(
+            Effect.provideService(Ui, (bridge) => {
+              ui = bridge;
+            }),
             Effect.onExit((exit) => Deferred.done(making, exit)),
             Effect.catchCause(() => Effect.interrupt)
           ),
@@ -851,6 +879,7 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
       );
       return {
         app,
+        ui: ui as U,
         pause: Effect.sync(() => {
           paused = true;
         }),
@@ -879,6 +908,11 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
  *
  * It takes the options of `Driver.run` but `ready`, since what it hands back
  * holds the app.
+ *
+ * For a game with `View.plugin`, the run hands back the bridge its app made,
+ * as `ui`: a UI reads the game's views with `run.ui.changes(Hud)`, hears its
+ * events with `run.ui.events(Ended)`, and sends actions with
+ * `run.ui.send(Start)`. For a game without it, `ui` is `undefined`.
  *
  * The run belongs to the scope it is started in. Closing the scope stops it
  * as `stop` does: the loop stops, no frame is left requested, and the app is
@@ -915,7 +949,8 @@ export function start<
 ): Effect.Effect<
   Running<
     App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
-    App.TickError<S, P>
+    App.TickError<S, P>,
+    View.BridgeOf<H, P>
   >,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P> | Scope.Scope
@@ -923,7 +958,11 @@ export function start<
 export function start<A extends Paced<unknown> & Closes, E, R>(
   session: Effect.Effect<A, E, R>,
   options?: PacedOptions
-): Effect.Effect<Running<A, FailureOf<A>>, E, R | Scope.Scope>;
+): Effect.Effect<
+  Running<A, FailureOf<A>, SessionBridge<A>>,
+  E,
+  R | Scope.Scope
+>;
 export function start<
   S extends App.Systems,
   H extends App.Handlers,
@@ -937,11 +976,12 @@ export function start<
     App.StartOptions<Save.Save | undefined>
 ) {
   return Effect.isEffect(target)
-    ? startMade<E3, Paced<E3> & Closes, E, R>(target, options)
+    ? startMade<E3, Paced<E3> & Closes, E, R, unknown>(target, options)
     : startMade<
         App.TickError<S, P>,
         App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
         Plugin.ErrorOf<P[number]> | Save.LoadRefused,
-        App.External<S, H, P>
+        App.External<S, H, P>,
+        View.BridgeOf<H, P>
       >(App.make(target, options), options);
 }

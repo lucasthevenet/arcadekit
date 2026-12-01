@@ -56,6 +56,7 @@ import { Context, Effect, Equal, Exit, Layer, Queue, Stream } from "effect";
 
 import * as Action from "./Action.ts";
 import { jsonFormOf } from "./ActionIntake.ts";
+import type * as App from "./App.ts";
 import type * as Event from "./Event.ts";
 import type { EventBus } from "./EventBus.ts";
 import * as Plugin from "./Plugin.ts";
@@ -213,6 +214,22 @@ export interface Bridge<
     ...payload: Action.PayloadArgument<PayloadOf<D>>
   ) => Effect.Effect<void, Action.InvalidPayload>;
 }
+
+/**
+ * The bridge the app of a game hands its UI, for a game with `View.plugin`,
+ * and `undefined` for one without: it sends every action the game has a
+ * handler for. `Driver.start` and `Test.make` hand one out.
+ *
+ *   const run = yield* Driver.start(Arcade, { hz: 60 })
+ *   run.ui   // View.BridgeOf<the game's handlers, its plugins>
+ *
+ * @category Type-level
+ */
+export type BridgeOf<H extends App.Handlers, P extends App.Plugins> = [
+  Port,
+] extends [Plugin.ProvidedOf<P[number]>]
+  ? Bridge<ActionOf<App.AllHandlers<H, P>>>
+  : undefined;
 
 const NOTHING: readonly Sent[] = Object.freeze([]);
 

@@ -9,6 +9,7 @@ import {
   Layer,
   Schema,
   Scope,
+  Stream,
 } from "effect";
 
 import * as Browser from "../src/Browser/Browser.ts";
@@ -28,6 +29,7 @@ import {
   Sound,
   System,
   Time,
+  View,
 } from "../src/index.ts";
 
 const Ball = Component.define("run/Ball", { x: Field.f32, vx: Field.f32 });
@@ -648,6 +650,51 @@ describe("Driver.start", () => {
         expect(display.pending).toBe(0);
         expect(display.watching).toBe(0);
       })
+  );
+
+  it.effect(
+    "hands back the bridge of a game with View.plugin, whose views follow the frames the display draws, and none for a game without",
+    () =>
+      Effect.gen(function* () {
+        const Points = View.define("run/Points", 0);
+        const Shown = App.define({
+          plugins: [View.plugin],
+          handlers: [add],
+          systems: [
+            View.publish(Points, function* () {
+              return (yield* Singleton.Read(Score)).points;
+            }),
+          ],
+        });
+        const display = Driver.makeManualDisplay();
+        const run = yield* Driver.start(Shown, { hz: 60 }).pipe(
+          Effect.provideService(Driver.Display, display)
+        );
+        expectTypeOf(run.ui).not.toEqualTypeOf<undefined>();
+        expectTypeOf(run.ui.send).toBeCallableWith(Add, { by: 1 });
+        const points = yield* Stream.toPull(run.ui.changes(Points));
+        expect(yield* points).toEqual([0]);
+        // Sent between two frames: the next frame's tick applies it, and
+        // its frame stage publishes what the UI reads.
+        yield* run.ui.send(Add, { by: 2 });
+        turn(display, 2);
+        expect(run.app.time.tick).toBe(1);
+        expect(yield* points).toEqual([2]);
+        // Paused, the frame stage still publishes, and nothing changes.
+        yield* run.pause;
+        yield* run.ui.send(Add, { by: 3 });
+        turn(display, 3, 2000 / 60);
+        expect(run.app.time.tick).toBe(1);
+        yield* run.resume;
+        turn(display, 1, 5000 / 60);
+        expect(yield* points).toEqual([5]);
+
+        const plain = yield* Driver.start(App.define({ handlers: [add] }), {
+          hz: 60,
+        }).pipe(Effect.provideService(Driver.Display, display));
+        expectTypeOf(plain.ui).toEqualTypeOf<undefined>();
+        expect(plain.ui).toBeUndefined();
+      }).pipe(Effect.scoped)
   );
 
   it.effect("stops when told: the app is closed, and join is interrupted", () =>
