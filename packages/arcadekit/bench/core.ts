@@ -220,6 +220,82 @@ const expectEach = (
   }
 };
 
+/** A horde's health, in the table of its enemies. */
+const Hp = Component.define("bench/Hp", { hp: Field.f64 });
+const Horde = query([Position, Hp], { readDefs: [Position] });
+const HORDE = 500;
+const HITS = 200;
+/** Passes of `HITS` hits a sample: one pass is too short to time. */
+const HIT_PASSES = 50;
+
+/**
+ * Median milliseconds of a hit: a lookup of an enemy by id and a write of
+ * its hp, as a shot does with the enemies a spatial index found. A pass is
+ * `HITS` hits on a horde of `HORDE`, in one table. `held` is the rows a game
+ * keeps itself, with the columns kept past `eachChunk`: it looks nothing up.
+ * Throws unless every hit landed.
+ */
+const hitting = (how: "at" | "set" | "held"): number => {
+  const world = new World();
+  const horde: Entity[] = [];
+  for (let i = 0; i < HORDE; i++) {
+    horde.push(world.spawn(Position.of({ x: i, y: i }), Hp.of({ hp: 1e9 })));
+  }
+  // The same enemies every pass, in an order the table doesn't have. The
+  // horde was spawned in order, so an enemy's row is its place in it.
+  const rowOfTarget = Array.from({ length: HITS }, (_, i) => (i * 211) % HORDE);
+  const targets = rowOfTarget.map((row) => horde[row]!);
+  const view = world.view(Horde);
+  const runs = 1000;
+  const warmup = 300;
+  const ms = measure(
+    how === "at"
+      ? () => {
+          for (let p = 0; p < HIT_PASSES; p++) {
+            for (let i = 0; i < HITS; i++) {
+              const hit = view.at(targets[i]!);
+              if (hit === undefined) {
+                throw new Error("An enemy of the horde is not in the view.");
+              }
+              // By index, not destructured: a game's own loop is free to
+              // destructure, which allocates nothing of the kit's.
+              hit[1].hp -= 1;
+            }
+          }
+        }
+      : how === "set"
+        ? () => {
+            for (let p = 0; p < HIT_PASSES; p++) {
+              for (let i = 0; i < HITS; i++) {
+                const target = targets[i]!;
+                world.set(target, Hp, { hp: world.get(target, Hp)!.hp - 1 });
+              }
+            }
+          }
+        : () => {
+            for (let p = 0; p < HIT_PASSES; p++) {
+              let hp: Float64Array | undefined;
+              view.eachChunk((_start, _end, _position, health) => {
+                hp = health.hp;
+              });
+              for (let i = 0; i < HITS; i++) {
+                hp![rowOfTarget[i]!]! -= 1;
+              }
+            }
+          },
+    runs,
+    warmup
+  );
+  let lost = 0;
+  for (const enemy of horde) {
+    lost += 1e9 - world.get(enemy, Hp)!.hp;
+  }
+  if (lost !== (runs + warmup) * HIT_PASSES * HITS) {
+    throw new Error(`The horde lost ${lost} hp, not one for each hit.`);
+  }
+  return ms / (HIT_PASSES * HITS);
+};
+
 /** pos += vel * dt over what a query matches, written as a system would. */
 const step = (world: World, spec: typeof Moving): void => {
   world.view(spec).eachChunk((start, end, pos, vel) => {
@@ -1492,6 +1568,24 @@ export const variants: Record<string, Variant> = {
         }
       );
     },
+  },
+
+  // A few of a horde by id, as a shot hits the enemies a spatial index
+  // found: 200 hits a pass on 500 enemies. A visit is one hit.
+  atById: {
+    unit: "visit",
+    label: "at: 200 hits on 500 by id, an accessor each",
+    run: () => hitting("at"),
+  },
+  getSetById: {
+    unit: "visit",
+    label: "the same with world.get and world.set",
+    run: () => hitting("set"),
+  },
+  heldColumns: {
+    unit: "visit",
+    label: "the same by row, eachChunk's columns kept past it",
+    run: () => hitting("held"),
   },
 };
 
