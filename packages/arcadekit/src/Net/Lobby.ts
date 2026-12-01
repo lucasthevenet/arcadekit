@@ -31,15 +31,25 @@
  * lobby.
  *
  * The lobby reads what arrives every 20 milliseconds from the moment it is
- * joined until the game begins, and `lobby.subscribe` tells a listener each
- * time what it says of the room changes.
+ * joined until the game begins. `lobby.changes` hands a UI the room as a
+ * Stream, each time what it says of the room changes.
  *
  * The session is connected over the lobby's own channel with `lobby.connect`,
  * which hands it what the other players' sessions sent while this one was
  * still in the lobby. A second connection to the transport would open a
  * second socket under the same name, which a relay refuses.
  */
-import { Cause, Data, Deferred, Effect, Exit, Random, Schema } from "effect";
+import {
+  Cause,
+  Data,
+  Deferred,
+  Effect,
+  Exit,
+  Queue,
+  Random,
+  Schema,
+  Stream,
+} from "effect";
 import type { Scope } from "effect";
 
 import { add, addString, finish } from "../Ecs/hash.ts";
@@ -194,6 +204,25 @@ export class Refused extends Data.TaggedError("LobbyRefused")<{
 }> {}
 
 /**
+ * What a lobby says of its room at one moment, as plain data, for a UI to
+ * show: what `lobby.members`, `settings`, `picks` and `waitingFor` read.
+ *
+ * @typeParam A The settings.
+ * @typeParam P A player's pick.
+ * @category Models
+ */
+export interface Room<A, P = undefined> {
+  /** The peers in the lobby, this one too, in order of name. */
+  readonly members: readonly string[];
+  /** The settings set last, or `undefined` while nobody has set them. */
+  readonly settings: A | undefined;
+  /** What each peer in the lobby picked, by name in order of name. */
+  readonly picks: ReadonlyMap<string, P | undefined>;
+  /** The peers in the lobby that aren't ready for the settings set last. */
+  readonly waitingFor: readonly string[];
+}
+
+/**
  * A lobby this peer is in, from `Lobby.join`. What it says of the room is
  * what it read last, at most 20 milliseconds ago, until the game begins.
  *
@@ -255,6 +284,14 @@ export interface Lobby<A, P = undefined> {
    * caller, and isn't subscribed.
    */
   readonly subscribe: (listener: () => void) => () => void;
+  /**
+   * The room now, then the room each time what it says changes, until the
+   * game begins, or can't, when the Stream ends. A reader that is behind
+   * gets the room as it is last.
+   *
+   *   Stream.runForEach(lobby.changes, (room) => show(room.members))
+   */
+  readonly changes: Stream.Stream<Room<A, P>>;
   /**
    * Connects a session made from the start over the lobby's channel, as
    * `Transport.connect` connects one over a transport. It dies before the
@@ -681,6 +718,13 @@ export const join = <
       Effect.forkScoped
     );
 
+    const room = (): Room<S["Type"], P["Type"]> => ({
+      members: members(),
+      settings: current.version === 0 ? undefined : decoded(current),
+      picks: new Map(members().map((name) => [name, picked(pickOf(name))])),
+      waitingFor: waitingFor(),
+    });
+
     return {
       me,
       players,
@@ -754,6 +798,36 @@ export const join = <
           listeners.delete(listener);
         };
       },
+      changes: Stream.callback(
+        (queue) => {
+          // What the room looked like when it was last handed.
+          let told: string | undefined;
+          const tell = (): void => {
+            const now = looks();
+            if (now !== told) {
+              told = now;
+              Queue.offerUnsafe(queue, room());
+            }
+          };
+          return Effect.acquireRelease(
+            Effect.sync(() => {
+              tell();
+              listeners.add(tell);
+            }),
+            () =>
+              Effect.sync(() => {
+                listeners.delete(tell);
+              })
+          ).pipe(
+            // The room changes no more once the game has begun, or can't:
+            // the room it began with is the last.
+            Effect.andThen(Effect.exit(Deferred.await(decided))),
+            Effect.andThen(Effect.sync(tell)),
+            Effect.andThen(Queue.end(queue))
+          );
+        },
+        { bufferSize: 1, strategy: "sliding" }
+      ),
       connect: (session, connectOptions) =>
         Effect.suspend(() => {
           if (started === undefined) {

@@ -95,34 +95,36 @@ A value that is each player's, such as a hero or the name a player shows, is a p
 
 ## Show the lobby
 
-The lobby reads what arrives every 20 milliseconds, from the moment the peer joins until the game begins, whether or not anything waits on `lobby.start`. `lobby.members`, `lobby.settings`, `lobby.picks` and `lobby.waitingFor` say what it read last. `lobby.subscribe(listener)` calls the listener at once, then each time what one of them says changes, and returns a function that unsubscribes:
+The lobby reads what arrives every 20 milliseconds, from the moment the peer joins until the game begins, whether or not anything waits on `lobby.start`. `lobby.members`, `lobby.settings`, `lobby.picks` and `lobby.waitingFor` say what it read last. `lobby.changes` is a Stream of the room, `Lobby.Room`, which holds the four of them: the room now, then the room each time what one of them says changes:
 
 ```ts
 import { Lobby } from "arcadekit/Net";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 
 const list = document.querySelector("ul")!;
 
 export const meet = Effect.gen(function* () {
   const lobby = yield* Lobby.join({ me: "ada", players: 2 });
-  const stop = lobby.subscribe(() => {
-    list.replaceChildren(
-      ...lobby.members.map((name) => {
-        const item = document.createElement("li");
-        const ready = !lobby.waitingFor.includes(name);
-        item.textContent = ready ? `${name}, ready` : name;
-        return item;
+  yield* Effect.forkScoped(
+    Stream.runForEach(lobby.changes, ({ members, waitingFor }) =>
+      Effect.sync(() => {
+        list.replaceChildren(
+          ...members.map((name) => {
+            const item = document.createElement("li");
+            const ready = !waitingFor.includes(name);
+            item.textContent = ready ? `${name}, ready` : name;
+            return item;
+          })
+        );
       })
-    );
-  });
-  const start = yield* lobby.start;
-  stop();
-  return start;
+    )
+  );
+  return yield* lobby.start;
 });
 ```
 
-- The listener is called no more once the game has begun.
-- A listener that throws when the lobby changes makes `lobby.start` die with what it threw, after every other listener has been called. One that throws at once throws to the caller, and isn't subscribed.
+- The Stream ends once the game has begun, or can't.
+- A reader that falls behind gets the room as it is last, and none of the rooms between.
 
 ## Connect the session through the lobby
 
