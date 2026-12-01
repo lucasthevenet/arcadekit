@@ -5266,3 +5266,294 @@ describe("Three.dispose", () => {
     expect(spies.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 0]);
   });
 });
+
+describe("a kind of a transform the game defines", () => {
+  /** Where an enemy is, in the 64-bit floats its rules were tuned at. */
+  const Place = Transform3d.define("th/Place", { precision: "f64" });
+  /** Where a flat game's piece is, so too. */
+  const FlatPlace = Transform2d.define("th/FlatPlace", { precision: "f64" });
+  const Enemy = Component.tag("th/Enemy", { requires: [Place.Position] });
+  const Piece = Component.tag("th/Piece", { requires: [FlatPlace.Position] });
+  const Enemies = Query.all(Place.Position).pipe(Query.with(Enemy));
+
+  /** A plugin whose setup spawns these entities, each of these components. */
+  const spawning = (...entities: readonly (readonly ComponentInput[])[]) =>
+    Plugin.make("th/Spawned", {
+      setup: Effect.gen(function* () {
+        const defs = new Set(
+          entities.flat().map((part) => ("def" in part ? part.def : part))
+        );
+        const commands = yield* Commands.spawns(...defs);
+        for (const parts of entities) {
+          commands.spawn(...parts);
+        }
+      }),
+    });
+
+  /** The matrix Three.js composes for a place of 64-bit floats, as a mesh of 32-bit floats holds it. */
+  const composed = (
+    position: { x: number; y: number; z: number },
+    rotation: { x: number; y: number; z: number; w: number },
+    scale: { x: number; y: number; z: number }
+  ): number[] =>
+    Array.from(
+      new Float32Array(
+        new Matrix4().compose(
+          new Vector3(position.x, position.y, position.z),
+          turnOf(rotation),
+          new Vector3(scale.x, scale.y, scale.z)
+        ).elements
+      )
+    );
+
+  it("takes a transform the game defines, whose Position its kind requires, and no other", () => {
+    const make = () => new Object3D();
+    const kinds = (): void => {
+      Three.instances(Three.batch("th/Enemies", { geometry, material }), {
+        of: Enemy,
+        transform: Place,
+      });
+      Three.objects(Three.pool("th/EnemyObjects", { make }), {
+        of: Enemy,
+        transform: Place,
+      });
+      Three.instances(Three.batch("th/Pieces", { geometry, material }), {
+        of: Piece,
+        transform: FlatPlace,
+      });
+      Three.instances(Three.batch("th/ModuleEnemies", { geometry, material }), {
+        of: Enemy,
+        // @ts-expect-error an enemy requires the Position of Place, not the module's
+        transform: Transform3d,
+      });
+      Three.objects(Three.pool("th/PlacedRocks", { make }), {
+        of: Rock,
+        // @ts-expect-error a rock requires the module's Position, not Place's
+        transform: Place,
+      });
+      Three.instances(Three.batch("th/SolidPieces", { geometry, material }), {
+        of: Piece,
+        // @ts-expect-error a piece requires the Position of FlatPlace
+        transform: Place,
+      });
+      Three.instances(Three.batch("th/Spliced", { geometry, material }), {
+        of: Enemy,
+        // @ts-expect-error a transform's parts are its own: no other's Rotation
+        transform: { ...Place, Rotation: Transform3d.Rotation },
+      });
+      const tied = <const O extends Three.KindOptions["of"]>(
+        of: O,
+        transform: Three.TransformOf<O>
+      ) =>
+        Three.instances(Three.batch("th/Tied", { geometry, material }), {
+          of,
+          transform,
+        });
+      tied(Enemy, Place);
+      tied([Enemy, Rock], Place);
+      tied([Enemy, Rock], Transform3d);
+      // @ts-expect-error nor in a helper
+      tied(Enemy, Transform3d);
+    };
+    void kinds;
+    expect(
+      Three.instances(Three.batch("th/Named", { geometry, material }), {
+        of: Enemy,
+        transform: Place,
+      }).name
+    ).toBe("th/Named");
+  });
+
+  it.effect(
+    "draws an instance at its transform's place, whatever its precision, as Three.js composes it",
+    () =>
+      Effect.gen(function* () {
+        // Each number one that 32 bits round.
+        const at = { x: 0.1, y: 1000.00001, z: -0.7 };
+        const turn = Transform3d.axisAngle(0.3, 1, 0.1, 0.7);
+        const size = { x: 1.1, y: 0.3, z: 2.2 };
+        const renderer = makeRenderer();
+        const { app } = yield* start(
+          App.make(
+            App.define({
+              plugins: [
+                Three.plugin,
+                spawning(
+                  [Enemy, Place.Position.of(at)],
+                  [
+                    Enemy,
+                    Place.Position.of({ ...at, z: 3 }),
+                    Place.Rotation.of(turn),
+                    Place.Scale.of(size),
+                  ]
+                ),
+              ],
+              systems: [
+                Three.instances(
+                  Three.batch("th/Enemies", { geometry, material }),
+                  { of: Enemy, transform: Place }
+                ),
+              ],
+            })
+          ),
+          renderer
+        );
+        yield* app.frame();
+        const rows = byPlace(rowsOf(meshOf(renderer.scene, "th/Enemies")));
+        // A place alone, each number rounded once, as a mesh holds it.
+        expect(rows[0]).toEqual([
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          Math.fround(at.x),
+          Math.fround(at.y),
+          Math.fround(at.z),
+          1,
+        ]);
+        expect(rows[1]).toEqual(
+          composed({ ...at, z: 3 }, turn, size).map((element) =>
+            expect.closeTo(element, 5)
+          )
+        );
+      })
+  );
+
+  it.effect(
+    "places an object at every bit of its transform's place, and draws a flat one in the plane",
+    () =>
+      Effect.gen(function* () {
+        const at = { x: 0.1 + 0.2, y: 1000.00001, z: -0.7 };
+        const turn = Transform3d.axisAngle(0, 0, 1, 0.5);
+        const made: Object3D[] = [];
+        const renderer = makeRenderer();
+        const { app } = yield* start(
+          App.make(
+            App.define({
+              plugins: [
+                Three.plugin,
+                spawning(
+                  [
+                    Enemy,
+                    Place.Position.of(at),
+                    Place.Rotation.of(turn),
+                    Place.Scale.of({ x: 1.1, y: 1.3, z: 0.7 }),
+                  ],
+                  [
+                    Piece,
+                    FlatPlace.Position.of({ x: 0.1, y: 0.7 }),
+                    FlatPlace.Rotation.of({ angle: 0.5 }),
+                  ]
+                ),
+              ],
+              systems: [
+                Three.objects(
+                  Three.pool("th/EnemyObjects", {
+                    make: () => {
+                      const object = new Object3D();
+                      made.push(object);
+                      return object;
+                    },
+                  }),
+                  { of: Enemy, transform: Place }
+                ),
+                Three.instances(
+                  Three.batch("th/Pieces", { geometry, material }),
+                  { of: Piece, transform: FlatPlace }
+                ),
+              ],
+            })
+          ),
+          renderer
+        );
+        yield* app.frame();
+        // Three.js keeps an object's place in 64-bit floats: every bit of it.
+        expect(made).toHaveLength(1);
+        const [enemy] = made;
+        expect(enemy!.position.toArray()).toEqual([at.x, at.y, at.z]);
+        expect(enemy!.scale.toArray()).toEqual([1.1, 1.3, 0.7]);
+        expectTurned(enemy!, turn);
+        // A flat transform's piece is drawn in the x-y plane, turned about z.
+        expect(rowsOf(meshOf(renderer.scene, "th/Pieces"))).toEqual([
+          composed(
+            { x: 0.1, y: 0.7, z: 0 },
+            Transform3d.axisAngle(0, 0, 1, 0.5),
+            { x: 1, y: 1, z: 1 }
+          ).map((element) => expect.closeTo(element, 6)),
+        ]);
+      })
+  );
+
+  it.effect(
+    "draws it between two ticks from its transform's smooth, where a camera of the game's own sees it, and where it landed when it teleports",
+    () =>
+      Effect.gen(function* () {
+        // Each tick, every enemy runs on, but one at 20, which teleports to
+        // 500.
+        const Run = System.tick("th/Run", function* () {
+          (yield* Query.View(
+            Query.all(Place.Position, Place.Teleports).pipe(
+              Query.with(Enemy),
+              Query.writes(Place.Position, Place.Teleports)
+            )
+          )).each((position, teleports) => {
+            if (position.x === 20) {
+              position.x = 500;
+              teleports.count += 1;
+            } else {
+              position.x += 10;
+            }
+          });
+        });
+        const camera: number[] = [];
+        const Camera = System.frame("th/Camera", function* () {
+          const smooth = yield* Place.smooth;
+          (yield* Query.View(Enemies)).each((position, entity) => {
+            camera.push(smooth.position(entity, position).x);
+          });
+        });
+        const renderer = makeRenderer();
+        const { app } = yield* start(
+          App.make(
+            App.define({
+              plugins: [
+                Three.plugin,
+                spawning([
+                  Enemy,
+                  Place.Position.of({ x: 0, y: 1, z: 0 }),
+                  Place.Teleports,
+                ]),
+              ],
+              systems: [
+                Run,
+                Three.instances(
+                  Three.batch("th/Enemies", { geometry, material }),
+                  { of: Enemy, transform: Place, smooth: true }
+                ),
+                Camera,
+              ],
+            })
+          ),
+          renderer
+        );
+        const drawn: number[] = [];
+        for (let i = 0; i < 4; i++) {
+          yield* app.tick(1);
+          yield* app.frame(0.5);
+          drawn.push(rowsOf(meshOf(renderer.scene, "th/Enemies"))[0]![12]!);
+        }
+        // Where it is the first frame it is seen, then halfway from where it
+        // was a tick ago, but where it landed after the teleport.
+        expect(drawn).toEqual([10, 15, 500, 505]);
+        expect(camera).toEqual(drawn);
+      })
+  );
+});

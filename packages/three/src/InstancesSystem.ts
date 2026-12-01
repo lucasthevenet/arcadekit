@@ -10,7 +10,7 @@ import { Instances } from "./InstancesLoops.ts";
 import { Scene } from "./Scene.ts";
 import type { SceneShape } from "./Scene.ts";
 import type { KindOptions, Needs } from "./Three.ts";
-import { isFlat, placedBy, required } from "./ThreeKind.ts";
+import { placedBy, required } from "./ThreeKind.ts";
 import type { Placeable, Placing } from "./ThreeKind.ts";
 import { storesOf } from "./ThreeSmooth.ts";
 
@@ -25,11 +25,10 @@ type Kind = KindOptions & { readonly color?: typeof Color.Rgb | undefined };
  */
 const drawer = (options: Kind & Placing) => {
   const smooth = options.smooth === true;
-  const flat = isFlat(options);
   const marked = required(options);
   const excluded = options.without ?? [];
-  const { color } = options;
-  const { Position, Rotation, Scale } = options.transform;
+  const { color, transform } = options;
+  const { Position, Rotation, Scale } = transform;
   const Plain = Query.all(
     Position,
     Query.maybe(Rotation),
@@ -48,7 +47,7 @@ const drawer = (options: Kind & Placing) => {
     // What the app keeps of a tick ago: asked only by a system that draws
     // between the two.
     drawn.begin(
-      smooth ? yield* storesOf(flat, color !== undefined) : undefined
+      smooth ? yield* storesOf(transform, color !== undefined) : undefined
     );
     if (Painted === undefined) {
       (yield* Query.View(Plain)).eachChunk(drawn.drawPlain);

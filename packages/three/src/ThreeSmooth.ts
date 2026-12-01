@@ -1,15 +1,16 @@
 import * as Color from "arcadekit/Color";
 import type { EntityColumn } from "arcadekit/Ecs";
-import * as Transform2d from "arcadekit/Transform2d";
-import * as Transform3d from "arcadekit/Transform3d";
+import type * as Transform2d from "arcadekit/Transform2d";
+import type * as Transform3d from "arcadekit/Transform3d";
 
 import type { KindOptions } from "./Three.ts";
+import { isFlat } from "./ThreeKind.ts";
+import type { Placing } from "./ThreeKind.ts";
 import type { Angle, Numbers, Xy, Xyz, Xyzw } from "./Util/Columns.ts";
 
 /**
- * What the app keeps of its entities a tick ago, as `Transform3d.smooth`,
- * `Transform2d.smooth` and `Color.smooth` hand it out for the frame: those
- * a kind reads.
+ * What the app keeps of its entities a tick ago, as a transform's `smooth`
+ * and `Color.smooth` hand it out for the frame: those a kind reads.
  *
  * @internal
  */
@@ -26,10 +27,10 @@ export interface Stores {
  *
  * @internal
  */
-export function* storesOf(flat: boolean, colored: boolean) {
+export function* storesOf(transform: Placing["transform"], colored: boolean) {
   return {
-    solid: flat ? undefined : yield* Transform3d.smooth,
-    flat: flat ? yield* Transform2d.smooth : undefined,
+    solid: isFlat(transform) ? undefined : yield* transform.smooth,
+    flat: isFlat(transform) ? yield* transform.smooth : undefined,
     color: colored ? yield* Color.smooth : undefined,
   } satisfies Stores;
 }

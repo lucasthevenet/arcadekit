@@ -635,3 +635,93 @@ describe("Transform2d.smooth", () => {
     expect(drawn.stage).toBe("frame");
   });
 });
+
+describe("Transform2d.define", () => {
+  const Place = Transform2d.define("t2/Place", { precision: "f64" });
+  const Piece = Component.tag("t2/Piece", { requires: [Place.Position] });
+  const Pieces = Query.all(Place.Position, Place.Rotation).pipe(
+    Query.with(Piece)
+  );
+
+  it.effect(
+    "makes a flat transform of the precision picked, saved exactly, and drawn between two ticks by its own smooth",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          [Place.Position, Place.Rotation, Place.Scale, Place.Teleports].map(
+            (part) => [part.name, new Set(part.kinds)]
+          )
+        ).toEqual([
+          ["t2/Place.Position", new Set(["f64"])],
+          ["t2/Place.Rotation", new Set(["f64"])],
+          ["t2/Place.Scale", new Set(["f64"])],
+          ["t2/Place.Teleports", new Set(["u32"])],
+        ]);
+        // Each tick, every piece moves ten along x.
+        const Slide = System.tick("t2/Slide", function* () {
+          (yield* Query.View(Pieces.pipe(Query.writes(Place.Position)))).each(
+            (position) => {
+              position.x += 10;
+            }
+          );
+        });
+        const drawn: number[] = [];
+        const Draw = System.frame("t2/DrawPieces", function* () {
+          const smooth = yield* Place.smooth;
+          (yield* Query.View(Pieces)).each((position, _rotation, entity) => {
+            drawn.push(smooth.position(entity, position).x);
+          });
+        });
+        const Start = Plugin.make("t2/Pieces", {
+          setup: Effect.gen(function* () {
+            (yield* Commands.spawns(
+              Piece,
+              Place.Position,
+              Place.Rotation
+            )).spawn(
+              Piece,
+              Place.Position.of({ x: 0.1, y: 0.7 }),
+              Place.Rotation.of({ angle: 0.1 })
+            );
+          }),
+        });
+        const Game = App.define({ plugins: [Start], systems: [Slide, Draw] });
+        const app = yield* App.make(Game);
+        yield* app.tick(1);
+        yield* app.frame(0.5);
+        yield* app.tick(1);
+        yield* app.frame(0.5);
+        // Where it is when first seen, then halfway from where it was a tick
+        // ago, as 32-bit floats blend them.
+        expect(drawn).toEqual([
+          expect.closeTo(10.1, 5),
+          expect.closeTo(15.1, 5),
+        ]);
+        // Every bit of each number, after a save written out and read back.
+        const placed = Effect.gen(function* () {
+          const world = yield* World;
+          return (yield* Query.View(Pieces)).entities().map((piece) => ({
+            position: world.get(piece, Place.Position),
+            rotation: world.get(piece, Place.Rotation),
+          }));
+        });
+        const now = yield* app.read(placed);
+        expect(now).toEqual([
+          { position: { x: 0.1 + 10 + 10, y: 0.7 }, rotation: { angle: 0.1 } },
+        ]);
+        const save = yield* Effect.exit(Save.make(app));
+        if (Exit.isFailure(save)) {
+          throw new Error("The game could not be saved");
+        }
+        const read = Save.decode(Save.encode(save.value));
+        if (Exit.isFailure(read)) {
+          throw new Error("The save could not be read back");
+        }
+        const again = yield* App.make(Game, { save: read.value });
+        expect(yield* again.read(placed)).toEqual(now);
+        expect((yield* again.read(World)).hash()).toBe(
+          (yield* app.read(World)).hash()
+        );
+      })
+  );
+});

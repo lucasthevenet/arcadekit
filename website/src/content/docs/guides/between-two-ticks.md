@@ -49,7 +49,7 @@ Interpolation costs about 17 ns more per entity per frame for a position, and 54
 
 ## Interpolate in your own frame system
 
-A frame system of your own, such as one that draws on a canvas or moves a camera, interpolates with `Transform2d.smooth` or `Transform3d.smooth`:
+A frame system of your own, such as one that draws on a canvas or moves a camera, interpolates with `Transform2d.smooth` or `Transform3d.smooth`, or the `smooth` of a transform it [defines](transforms.md#pick-a-transforms-precision):
 
 ```ts
 import { Component, Query, System, Transform2d } from "arcadekit";

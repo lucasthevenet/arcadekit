@@ -45,15 +45,17 @@ import type { HandleNeeds, KindOptions, Needs, TransformOf } from "./Three.ts";
  *   `transform`. A rotation of any length is applied as a unit quaternion. An
  *   entity that loses its `Rotation` or `Scale` is drawn as if it never had
  *   it. Your game sets anything else about an object, in the pool's `make` or
- *   in a frame system of its own.
- * - For a kind of `Transform2d`, the system sets the object's x and y, its
+ *   in a frame system of its own. An object holds 64-bit floats, so it is
+ *   placed at every bit of a 64-bit transform's position.
+ * - For a kind of a flat transform, `Transform2d` or one of
+ *   `Transform2d.define`, the system sets the object's x and y, its
  *   rotation about the z axis, and its scale along x and y. Its z position,
  *   tilt and depth scale stay as `make` set them. Set the z position in `make`
  *   to layer one kind in front of another.
  * - Nothing is kept in the world. A game loaded from a save, or an app that
  *   starts with entities, has its objects made on the first frame.
  * - With `smooth: true`, an object is interpolated between its entity's last
- *   two transforms, as `Three.instances` draws an instance.
+ *   two transforms, as `Three.instances` draws an instance, in 32-bit floats.
  * - The system is named after the pool, unless `name` gives it another. Its
  *   name must be unique among the app's systems.
  * - A pool built `from` a bundle has objects while the bundle is loaded, and

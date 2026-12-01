@@ -44,7 +44,7 @@ class Objects<O extends Object3D> {
 
   constructor(options: KindOptions & Placing) {
     this.smooth = smoothOf(options);
-    this.flat = isFlat(options);
+    this.flat = isFlat(options.transform);
     this.placedLoop = this.flat ? this.placedFlat : this.placed;
     this.turnedLoop = this.flat ? this.turnedFlat : this.turned;
     this.sizedLoop = this.flat ? this.sizedFlat : this.sized;
@@ -311,8 +311,8 @@ class Objects<O extends Object3D> {
 /** Reads a kind's query each frame and places its objects. */
 const placer = (options: KindOptions & Placing) => {
   const smooth = options.smooth === true;
-  const flat = isFlat(options);
-  const { Position, Rotation, Scale } = options.transform;
+  const { transform } = options;
+  const { Position, Rotation, Scale } = transform;
   // One query for every entity of the kind, handed a rotation and a scale
   // for the tables that have them.
   const Placed = Query.all(
@@ -328,7 +328,7 @@ const placer = (options: KindOptions & Placing) => {
     // Every entity that is one of these is claimed here, and its object
     // made if it is missing; the pool lets go of the rest before the scene
     // is drawn.
-    held.begin(smooth ? yield* storesOf(flat, false) : undefined);
+    held.begin(smooth ? yield* storesOf(transform, false) : undefined);
     placed.eachChunk(held.draw);
   };
 };

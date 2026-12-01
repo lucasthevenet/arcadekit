@@ -29,8 +29,10 @@
  *
  * An entity's components decide what is drawn. The transform its kind names
  * decides where: arcadekit's own `Transform3d`, or a flat game's `Transform2d`,
- * drawn the same way in the x-y plane. An entity is drawn at that module's
- * `Position`, turned and sized by its `Rotation` and `Scale` when it has them.
+ * drawn the same way in the x-y plane, or one the game defines with
+ * `Transform3d.define` or `Transform2d.define`, of the precision it picks. An
+ * entity is drawn at that transform's `Position`, turned and sized by its
+ * `Rotation` and `Scale` when it has them.
  *
  * What a kind is drawn with is a handle, and who is drawn and where is a
  * preset, a frame system that fills the handle:
@@ -151,10 +153,6 @@ export interface KindOptions {
   readonly name?: string;
 }
 
-type PositionName =
-  | (typeof Transform3d)["Position"]["name"]
-  | (typeof Transform2d)["Position"]["name"];
-
 /** A name the compiler reads, and `never` for one it only knows as `string`. */
 type Known<N> = string extends N ? never : N;
 
@@ -163,28 +161,52 @@ type Gives<D> = D extends { readonly name: infer N extends string }
   ? Known<N> | Known<RequiredOf<D>>
   : never;
 
-/** The positions that one of the components `of` may be neither is nor requires. */
-type Missing<O> = O extends unknown
-  ? Exclude<PositionName, Gives<O extends readonly (infer D)[] ? D : O>>
+/**
+ * The transforms' positions that the components of `of` are or require. A
+ * transform's `Position` is named after it, as `"arcadekit/Transform3d.Position"`.
+ */
+type Positions<O> = Extract<
+  Gives<O extends readonly (infer D)[] ? D : O>,
+  `${string}.Position`
+>;
+
+/** The positions of `all` that one of the types `of` may be neither is nor requires. */
+type Missing<O, All> = O extends unknown ? Exclude<All, Positions<O>> : never;
+
+/** The positions that every type `of` may be is or requires. */
+type Placed<O> = Exclude<Positions<O>, Missing<O, Positions<O>>>;
+
+/** The transforms whose `Position` is one of these, each of its parts named after it. */
+type Owning<P> = P extends `${infer N}.Position`
+  ? Transform3d.Transform<N> | Transform2d.Transform<N>
   : never;
 
 /**
- * The type of `transform` in `Three.instances` and `Three.objects`: the module whose components place the entities of a kind
+ * The type of `transform` in `Three.instances` and `Three.objects`: the transform whose components place the entities of a kind
  * of `of`. It is `Transform3d`, or `Transform2d` for a flat game, whose
- * entities are drawn in the x-y plane at z = 0, and it is the module whose
+ * entities are drawn in the x-y plane at z = 0, or one the game defines with
+ * `Transform3d.define` or `Transform2d.define`. It is the transform whose
  * `Position` `of` is or requires, whichever of the components of its type it
- * is. An entity is drawn at that module's `Position`, turned and sized by its
- * `Rotation` and `Scale` when it has them. A kind reads nothing of the other
- * module, so a kind of `Transform2d` draws an entity that has both positions
- * from its `Transform2d` components alone.
+ * is. An entity is drawn at that transform's `Position`, turned and sized by
+ * its `Rotation` and `Scale` when it has them. A kind reads nothing of any
+ * other transform, so a kind of `Transform2d` draws an entity that has both
+ * positions from its `Transform2d` components alone. Each of its parts is
+ * named after it, so one put together from two transforms doesn't compile.
  *
  *   Three.instances(Three.batch("game/Cards", { geometry, material }), {
  *     of: Card,
  *     transform: Transform2d,
  *   })
  *
+ *   const Place = Transform3d.define("game/Place", { precision: "f64" })
+ *   const Enemy = Component.tag("game/Enemy", { requires: [Place.Position] })
+ *   Three.instances(Three.batch("game/Enemies", { geometry, material }), {
+ *     of: Enemy,
+ *     transform: Place,
+ *   })
+ *
  * A helper that makes kinds types its own `transform` with it, so that it
- * can't pair a component with the other module:
+ * can't pair a component with another transform:
  *
  *   const crowd = <const O extends Three.KindOptions["of"]>(
  *     name: string,
@@ -204,21 +226,19 @@ type Missing<O> = O extends unknown
  * whose entities, spawned with the marker alone, are never drawn. Nor does
  * an `of` typed as a plain `ComponentDef`: the compiler knows its name and
  * its requirements only as `string`, and can't tell that it requires a
- * `Position`. For an `of` that requires neither `Position`, it is a type
- * whose `Position`'s name is the reason, which the compiler reports as the
- * error of the call.
+ * `Position`. For an `of` that requires no transform's `Position`, it is a
+ * type whose `Position`'s name is the reason, which the compiler reports as
+ * the error of the call.
  *
  * @category Type-level
  */
-export type TransformOf<O> = [Exclude<PositionName, Missing<O>>] extends [never]
+export type TransformOf<O> = [Placed<O>] extends [never]
   ? {
       readonly Position: {
         readonly name: `The kind's "of" doesn't require one transform's Position, whichever of its components it is, so an entity spawned with it alone may never be drawn. Add the kind's transform's Position to its component's requires, and type it as that component itself.`;
       };
     }
-  : (typeof Transform3d | typeof Transform2d) & {
-      readonly Position: { readonly name: Exclude<PositionName, Missing<O>> };
-    };
+  : Owning<Placed<O>>;
 
 /**
  * The assets of a bundle, whatever their types: what a look built `from` a

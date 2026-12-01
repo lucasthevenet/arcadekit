@@ -25,11 +25,22 @@
  * that the game teleports has `Transform3d.Teleports`, whose count the tick
  * adds one to, and every reader draws it where it landed.
  */
+import type { Effect } from "effect";
+
 import { Component, Field } from "./Ecs/component.ts";
-import type { Entity } from "./Ecs/component.ts";
+import type {
+  ComponentDef,
+  Entity,
+  FieldDef,
+  LiteralName,
+} from "./Ecs/component.ts";
 import type { EntityColumn } from "./Ecs/query.ts";
 import * as Exact from "./Exact.ts";
+import type { Frame, Time, World } from "./Services.ts";
 import { Row, smoothingPlaces } from "./TransformSmooth.ts";
+
+/** The module's own transform, of 32-bit floats, whose parts it exports. */
+const own = made("arcadekit/Transform3d", Field.f32);
 
 /**
  * An entity's position, in the game's units. Added without a value, it is at
@@ -37,11 +48,7 @@ import { Row, smoothingPlaces } from "./TransformSmooth.ts";
  *
  * @category Components
  */
-export const Position = Component.define("arcadekit/Transform3d.Position", {
-  x: Field.f32,
-  y: Field.f32,
-  z: Field.f32,
-});
+export const Position = own.Position;
 
 /**
  * An entity's rotation, as a quaternion. `Transform3d.axisAngle` makes one.
@@ -54,12 +61,7 @@ export const Position = Component.define("arcadekit/Transform3d.Position", {
  *
  * @category Components
  */
-export const Rotation = Component.define("arcadekit/Transform3d.Rotation", {
-  x: Field.f32,
-  y: Field.f32,
-  z: Field.f32,
-  w: Field.f32,
-});
+export const Rotation = own.Rotation;
 
 /**
  * An entity's size along each axis, where 1 is its original size. Added
@@ -67,11 +69,7 @@ export const Rotation = Component.define("arcadekit/Transform3d.Rotation", {
  *
  * @category Components
  */
-export const Scale = Component.define(
-  "arcadekit/Transform3d.Scale",
-  { x: Field.f32, y: Field.f32, z: Field.f32 },
-  { initial: { x: 1, y: 1, z: 1 } }
-);
+export const Scale = own.Scale;
 
 /**
  * How many times an entity has teleported, which the tick that teleports it
@@ -105,9 +103,7 @@ export const Scale = Component.define(
  *
  * @category Components
  */
-export const Teleports = Component.define("arcadekit/Transform3d.Teleports", {
-  count: Field.u32,
-});
+export const Teleports = own.Teleports;
 
 /**
  * Returns the `Rotation` that turns by `angle` radians about an axis.
@@ -239,8 +235,6 @@ export interface Smooth {
 /** A numeric column, as `eachChunk` hands it. */
 type Column = { readonly [row: number]: number };
 
-const row = new Row();
-
 /**
  * Where a frame system draws its entities between their last two ticks, from
  * what the app keeps of their positions, rotations and scales outside the
@@ -281,57 +275,196 @@ const row = new Row();
  *
  * @category Services
  */
-export const smooth = smoothingPlaces(
-  (store): Smooth => ({
-    positions: (start, end, position, entities, snap) =>
-      store.lerp3
-        .of(Position)
-        .blend(start, end, position.x, position.y, position.z, entities, snap),
-    rotations: (start, end, rotation, entities) =>
-      store.nlerp4
-        .of(Rotation)
-        .blend(
-          start,
-          end,
-          rotation.x,
-          rotation.y,
-          rotation.z,
-          rotation.w,
-          entities
-        ),
-    scales: (start, end, scale, entities) =>
-      store.lerp3
-        .of(Scale)
-        .blend(start, end, scale.x, scale.y, scale.z, entities),
-    position: (entity, position, snap) => {
-      row.a[0] = position.x;
-      row.b[0] = position.y;
-      row.c[0] = position.z;
-      const out = store.lerp3
-        .of(Position)
-        .blend(0, 1, row.a, row.b, row.c, row.of(entity), snap);
-      return { x: out.x[0]!, y: out.y[0]!, z: out.z[0]! };
+export const smooth = own.smooth;
+
+/**
+ * A transform: the components that place an entity in three dimensions, and
+ * the reads of where a frame draws it between two ticks. The module is one,
+ * named `"arcadekit/Transform3d"`, of 32-bit floats. `Transform3d.define`
+ * makes one of the game's own, of the precision it picks.
+ *
+ * @typeParam N its name, which begins each of its components' names
+ * @typeParam C the column of each number of its position, rotation and scale
+ *
+ * @category Models
+ */
+export interface Transform<
+  N extends string = string,
+  C extends Float32Array | Float64Array = Float32Array | Float64Array,
+> {
+  /** An entity's position, as `Transform3d.Position` is. */
+  readonly Position: ComponentDef<
+    { x: FieldDef<number, C>; y: FieldDef<number, C>; z: FieldDef<number, C> },
+    "table",
+    `${N}.Position`,
+    never
+  >;
+  /** An entity's rotation, as `Transform3d.Rotation` is. */
+  readonly Rotation: ComponentDef<
+    {
+      x: FieldDef<number, C>;
+      y: FieldDef<number, C>;
+      z: FieldDef<number, C>;
+      w: FieldDef<number, C>;
     },
-    rotation: (entity, rotation) => {
-      row.a[0] = rotation.x;
-      row.b[0] = rotation.y;
-      row.c[0] = rotation.z;
-      row.d[0] = rotation.w;
-      const out = store.nlerp4
-        .of(Rotation)
-        .blend(0, 1, row.a, row.b, row.c, row.d, row.of(entity));
-      return { x: out.x[0]!, y: out.y[0]!, z: out.z[0]!, w: out.w[0]! };
-    },
-    scale: (entity, scale) => {
-      row.a[0] = scale.x;
-      row.b[0] = scale.y;
-      row.c[0] = scale.z;
-      const out = store.lerp3
-        .of(Scale)
-        .blend(0, 1, row.a, row.b, row.c, row.of(entity));
-      return { x: out.x[0]!, y: out.y[0]!, z: out.z[0]! };
-    },
-  }),
-  Teleports,
-  [Position, Rotation, Scale]
-);
+    "table",
+    `${N}.Rotation`,
+    never
+  >;
+  /** An entity's size, as `Transform3d.Scale` is. */
+  readonly Scale: ComponentDef<
+    { x: FieldDef<number, C>; y: FieldDef<number, C>; z: FieldDef<number, C> },
+    "table",
+    `${N}.Scale`,
+    never
+  >;
+  /** How many times an entity has teleported, as `Transform3d.Teleports` counts it. */
+  readonly Teleports: ComponentDef<
+    { count: FieldDef<number, Uint32Array> },
+    "table",
+    `${N}.Teleports`,
+    never
+  >;
+  /** Where a frame system draws its entities between two ticks, as `Transform3d.smooth` does. */
+  readonly smooth: Effect.Effect<Smooth, never, Frame | Time | World>;
+}
+
+/**
+ * Defines a transform of the game's own, whose position, rotation and scale
+ * are numbers of the precision it picks: 32-bit floats, as `Transform3d`'s
+ * are, or 64-bit.
+ *
+ *   export const Place = Transform3d.define("game/Place", { precision: "f64" })
+ *
+ *   const Enemy = Component.tag("game/Enemy", { requires: [Place.Position] })
+ *   commands.spawn(Enemy, Place.Position.of({ x: 0.1, y: 0.7, z: 0 }))
+ *
+ * **When to use**
+ *
+ * Use when the game's rules need more than the seven digits or so of a
+ * 32-bit float, such as movement tuned in 64-bit floats. In 32 bits, a foot
+ * set on the ground at a height of 0.7 is stored below it, and a step of a
+ * hundred-thousandth is lost on a coordinate of a thousand. `@arcadekit/three`
+ * draws a kind of the transform, as it draws one of `Transform3d`.
+ *
+ * **Details**
+ *
+ * - Its components are named after it, as `Transform3d`'s are after the
+ *   module: `"game/Place.Position"`, `"game/Place.Rotation"`,
+ *   `"game/Place.Scale"` and `"game/Place.Teleports"`. A save names them so.
+ * - They hold to what `Transform3d`'s hold to, at the precision picked:
+ *   they are saved, hashed, replayed and rewound as their columns hold them.
+ * - Its `smooth` reads them between two ticks as `Transform3d.smooth` reads
+ *   the module's, and blends them as 32-bit floats, the precision a frame is
+ *   drawn at.
+ * - It is a transform apart from `Transform3d`, as `Transform2d` is. A system
+ *   that queries `Transform3d.Position` doesn't find an entity that only has
+ *   the transform's `Position`.
+ * - Call it once for a name, at the top level of a module, as a component is
+ *   defined.
+ *
+ * @category Constructors
+ */
+export const define = <const N extends string, P extends "f32" | "f64">(
+  name: LiteralName<N>,
+  options: { readonly precision: P }
+): Transform<N, P extends "f64" ? Float64Array : Float32Array> =>
+  made<N, Float32Array | Float64Array>(
+    name,
+    options.precision === "f64" ? Field.f64 : Field.f32
+  ) as Transform<N, P extends "f64" ? Float64Array : Float32Array>;
+
+/** The components of a transform named `name`, each number a field of this type, and its reads between ticks. */
+function made<N extends string, C extends Float32Array | Float64Array>(
+  name: N,
+  field: FieldDef<number, C>
+): Transform<N, C> {
+  const Position = Component.define(
+    `${name}.Position` as LiteralName<`${N}.Position`>,
+    { x: field, y: field, z: field }
+  );
+  const Rotation = Component.define(
+    `${name}.Rotation` as LiteralName<`${N}.Rotation`>,
+    { x: field, y: field, z: field, w: field }
+  );
+  const Scale = Component.define(
+    `${name}.Scale` as LiteralName<`${N}.Scale`>,
+    { x: field, y: field, z: field },
+    { initial: { x: 1, y: 1, z: 1 } }
+  );
+  const Teleports = Component.define(
+    `${name}.Teleports` as LiteralName<`${N}.Teleports`>,
+    { count: Field.u32 }
+  );
+  return {
+    Position,
+    Rotation,
+    Scale,
+    Teleports,
+    smooth: smoothingPlaces(
+      (store): Smooth => ({
+        positions: (start, end, position, entities, snap) =>
+          store.lerp3
+            .of(Position)
+            .blend(
+              start,
+              end,
+              position.x,
+              position.y,
+              position.z,
+              entities,
+              snap
+            ),
+        rotations: (start, end, rotation, entities) =>
+          store.nlerp4
+            .of(Rotation)
+            .blend(
+              start,
+              end,
+              rotation.x,
+              rotation.y,
+              rotation.z,
+              rotation.w,
+              entities
+            ),
+        scales: (start, end, scale, entities) =>
+          store.lerp3
+            .of(Scale)
+            .blend(start, end, scale.x, scale.y, scale.z, entities),
+        position: (entity, position, snap) => {
+          row.a[0] = position.x;
+          row.b[0] = position.y;
+          row.c[0] = position.z;
+          const out = store.lerp3
+            .of(Position)
+            .blend(0, 1, row.a, row.b, row.c, row.of(entity), snap);
+          return { x: out.x[0]!, y: out.y[0]!, z: out.z[0]! };
+        },
+        rotation: (entity, rotation) => {
+          row.a[0] = rotation.x;
+          row.b[0] = rotation.y;
+          row.c[0] = rotation.z;
+          row.d[0] = rotation.w;
+          const out = store.nlerp4
+            .of(Rotation)
+            .blend(0, 1, row.a, row.b, row.c, row.d, row.of(entity));
+          return { x: out.x[0]!, y: out.y[0]!, z: out.z[0]!, w: out.w[0]! };
+        },
+        scale: (entity, scale) => {
+          row.a[0] = scale.x;
+          row.b[0] = scale.y;
+          row.c[0] = scale.z;
+          const out = store.lerp3
+            .of(Scale)
+            .blend(0, 1, row.a, row.b, row.c, row.of(entity));
+          return { x: out.x[0]!, y: out.y[0]!, z: out.z[0]! };
+        },
+      }),
+      Teleports,
+      [Position, Rotation, Scale]
+    ),
+  };
+}
+
+/** One entity's numbers, for a read of one entity by any transform. */
+const row = new Row();

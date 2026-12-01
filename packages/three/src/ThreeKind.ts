@@ -1,14 +1,14 @@
 import type { ComponentDef } from "arcadekit/Ecs";
-import * as Transform2d from "arcadekit/Transform2d";
-import * as Transform3d from "arcadekit/Transform3d";
+import type * as Transform2d from "arcadekit/Transform2d";
+import type * as Transform3d from "arcadekit/Transform3d";
 
 import type { KindOptions } from "./Three.ts";
 
-/** The module whose components place the entities of a kind. */
-type Transform = typeof Transform3d | typeof Transform2d;
+/** The transform whose components place the entities of a kind. */
+type Transform = Transform3d.Transform | Transform2d.Transform;
 
 /**
- * A kind's options, with the module that places its entities.
+ * A kind's options, with the transform that places its entities.
  *
  * @internal
  */
@@ -27,15 +27,15 @@ export type Placeable<T> = T & {
 };
 
 /**
- * The module whose `Position` a kind's `transform` has: what the compiler
- * reads of `Three.TransformOf` in a body that is generic in `of`.
+ * The transform a kind's `transform` is: what the compiler reads of
+ * `Three.TransformOf` in a body that is generic in `of`, whose public
+ * signature took only a transform.
  *
  * @internal
  */
 export const placedBy = (transform: {
   readonly Position: unknown;
-}): Transform =>
-  transform.Position === Transform2d.Position ? Transform2d : Transform3d;
+}): Transform => transform as Transform;
 
 /**
  * The components that mark an entity as one of the kind, as a list.
@@ -46,10 +46,11 @@ export const required = (which: KindOptions): readonly ComponentDef[] =>
   "id" in which.of ? [which.of] : which.of;
 
 /**
- * Whether a kind is drawn from a flat game's transform, with the loops of the
- * plane.
+ * Whether a kind is placed by a flat game's transform, whose position has
+ * two numbers, and is drawn with the loops of the plane.
  *
  * @internal
  */
-export const isFlat = (placed: Placing): boolean =>
-  placed.transform === Transform2d;
+export const isFlat = (
+  transform: Transform
+): transform is Transform2d.Transform => transform.Position.fields.length === 2;

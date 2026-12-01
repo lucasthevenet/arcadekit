@@ -40,8 +40,10 @@ import type { HandleNeeds, KindOptions, Needs, TransformOf } from "./Three.ts";
  *
  * An entity is drawn while it has what `of` specifies, none of `without`, and
  * the `Position` of the kind's `transform`. It is rotated and scaled by that
- * module's `Rotation` and `Scale` when it has them. A kind of `Transform2d`
- * draws in the x-y plane, at z = 0. A kind reads nothing of the other module.
+ * transform's `Rotation` and `Scale` when it has them. A kind of a flat
+ * transform, `Transform2d` or one of `Transform2d.define`, draws in the x-y
+ * plane, at z = 0. A kind reads nothing of any other transform. A matrix
+ * holds 32-bit floats, so a 64-bit transform is drawn rounded to them.
  *
  * - Each frame, it reads the columns directly with `eachChunk`, and adds one
  *   matrix per entity to the batch. It creates no object, matrix or vector
@@ -87,9 +89,9 @@ import type { HandleNeeds, KindOptions, Needs, TransformOf } from "./Three.ts";
  *   which no system drew it smoothly. So is an entity whose transform's
  *   `Teleports` count changed since the previous frame, and one that moved
  *   farther than `snap` in a tick.
- * - It reads the app's store, as `Transform3d.smooth` and `Transform2d.smooth`
- *   do, so a frame system of the game's own, such as a camera that follows an
- *   entity, draws it where its instance is.
+ * - It reads the app's store, as its transform's `smooth` does, such as
+ *   `Transform3d.smooth`, so a frame system of the game's own, such as a
+ *   camera that follows an entity, draws it where its instance is.
  * - When several ticks ran since the last frame, an entity moves from where it
  *   was last drawn. When none ran, it stays between the same two positions as
  *   in the previous frame. A position changed without a tick becomes the new

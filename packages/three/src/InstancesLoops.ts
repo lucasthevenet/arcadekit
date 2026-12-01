@@ -68,7 +68,7 @@ export class Instances {
   ) {
     this.smooth = smoothOf(options);
     this.colored = options.color !== undefined;
-    const flat = isFlat(options);
+    const flat = isFlat(options.transform);
     this.placedLoop = flat ? this.placedFlat : this.placed;
     this.sizedLoop = flat ? this.sizedFlat : this.sized;
     this.turnedLoop = flat ? this.turnedFlat : this.turned;

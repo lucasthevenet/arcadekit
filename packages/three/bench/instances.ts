@@ -178,6 +178,33 @@ const placeFlat = () =>
 const turnFlat = () => Transform2d.Rotation.of({ angle: Math.random() * 6 });
 const sizeFlat = () => Transform2d.Scale.of({ x: 2, y: 2 });
 
+// A transform of the game's own, of 64-bit floats, as a game whose rules
+// need them defines one. It is made when the variant runs, so that a
+// checkout without `Transform3d.define` runs the others.
+const wide =
+  (whole: boolean, more: { readonly smooth?: boolean } = {}) =>
+  (): Measured => {
+    const Wide = Transform3d.define("bench/Wide", { precision: "f64" });
+    const WideThing = Component.tag("bench/WideThing", {
+      requires: [Wide.Position],
+    });
+    const parts = (): ComponentInput[] => [
+      WideThing,
+      Wide.Position.of({
+        x: Math.random(),
+        y: Math.random(),
+        z: Math.random(),
+      }),
+      ...(whole
+        ? [
+            Wide.Rotation.of(Transform3d.axisAngle(0, 1, 0, Math.random())),
+            Wide.Scale.of({ x: 2, y: 2, z: 2 }),
+          ]
+        : []),
+    ];
+    return drawn(parts, instanced("w", WideThing, Wide, more))();
+  };
+
 // A colour of its own for each: three more numbers, beside the matrix.
 const paint = () =>
   Color.Rgb.of({
@@ -403,6 +430,18 @@ export const variants: Record<string, Variant> = {
       () => [FlatThing, placeFlat(), turnFlat(), sizeFlat()],
       instanced("n", FlatThing, Transform2d, { smooth: true })
     ),
+  },
+  wide: {
+    label: "instances, 64-bit: a position",
+    run: wide(false),
+  },
+  wideAll: {
+    label: "instances, 64-bit: all three",
+    run: wide(true),
+  },
+  wideSmooth: {
+    label: "instances, 64-bit, smooth: a position",
+    run: wide(false, { smooth: true }),
   },
   color: {
     label: "instances, a colour each: a position",

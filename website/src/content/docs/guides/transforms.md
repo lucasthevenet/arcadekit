@@ -57,7 +57,7 @@ const Rules = Plugin.make("game/Rules", {
 | `Transform3d.Rotation` | `x`, `y`, `z`, `w`: a quaternion | `"arcadekit/Transform3d.Rotation"` |
 | `Transform3d.Scale` | `x`, `y`, `z`: 1 is the size the entity is modelled at | `"arcadekit/Transform3d.Scale"` |
 
-- They are ordinary components, with 32-bit floats in columns. Your systems write them, and they are saved, hashed and replayed like any other component. arcadekit itself draws nothing.
+- They are ordinary components, with 32-bit floats in columns. Your systems write them, and they are saved, hashed and replayed like any other component. arcadekit itself draws nothing. For 64-bit floats, [pick a transform's precision](#pick-a-transforms-precision).
 - Give an entity only the ones it needs. An entity that has only a location has a `Position` alone. `Rotation` and `Scale` are for entities that turn or have a size of their own.
 - Move entities with a loop over the columns, as `Drift` does.
 - `Transform3d.axisAngle(x, y, z, angle)` returns the `Rotation` value for a rotation of `angle` radians about an axis, given as a direction of any length. It allocates an object, so use it for a spawn or `world.set`, not inside a loop over the columns.
@@ -97,6 +97,36 @@ const Rules = Plugin.make("game/Rules", {
 | `Transform2d.Scale` | `x`, `y` | `"arcadekit/Transform2d.Scale"` |
 
 A positive `angle` rotates from the x axis towards the y axis: counterclockwise when y points up, clockwise when it points down.
+
+## Pick a transform's precision
+
+`Transform3d` and `Transform2d` hold 32-bit floats, about seven digits. For rules that need more, such as movement tuned in 64-bit floats, define a transform of your own with `Transform3d.define` or `Transform2d.define`:
+
+```ts
+import { Commands, Component, Plugin, Transform3d } from "arcadekit";
+import { Effect } from "effect";
+
+export const Place = Transform3d.define("game/Place", { precision: "f64" });
+
+const Hero = Component.tag("game/Hero", { requires: [Place.Position] });
+
+const Rules = Plugin.make("game/Rules", {
+  setup: Effect.gen(function* () {
+    (yield* Commands.spawns(Hero, Place.Position, Place.Rotation)).spawn(
+      Hero,
+      Place.Position.of({ x: 0.1, y: 0.7, z: 0 }),
+      Place.Rotation.of(Transform3d.axisAngle(0, 1, 0, Math.PI))
+    );
+  }),
+});
+```
+
+- It has the parts of the module: `Position`, `Rotation`, `Scale`, `Teleports` and `smooth`. Its components are named after it, `"game/Place.Position"` and so on, and a save names them so.
+- In 32 bits, a foot set on the ground at a height of 0.7 is stored just below it, and a step of 0.00001 is lost on a coordinate of 1000. In 64 bits, both are kept.
+- Its numbers are saved, hashed, replayed and rewound at the precision you picked.
+- `Place.smooth` reads it between two ticks, as `Transform3d.smooth` reads the module's. It blends as 32-bit floats, the precision a frame is drawn at.
+- [`@arcadekit/three`](instances-and-objects.md) draws a kind of it, with `transform: Place`.
+- It is a transform of its own, apart from the module's, and `{ precision: "f32" }` gives one of the module's fields.
 
 ## Teleport an entity
 
@@ -155,7 +185,7 @@ const Rules = Plugin.make("game/Rules", {
 ## Choose an entity's transforms
 
 - **Use them for everything that is drawn**, rather than a position component of your own, so your rules and your renderer agree. [`@arcadekit/three`](drawing-with-three.md) draws from them and has no components of its own.
-- **Use one of the two per entity, never both.** They are separate components with separate names, and nothing keeps them in sync. A system that queries `Transform3d.Position` doesn't match an entity that has only a `Transform2d.Position`, and a plugin written for one doesn't read the other. Each kind of `@arcadekit/three` names the module it draws from and reads nothing of the other. An entity with both positions is therefore drawn by a kind of each, each from its own position.
+- **Use one transform per entity.** `Transform3d`, `Transform2d` and each one you define are separate components with separate names, and nothing keeps them in sync. A system that queries `Transform3d.Position` doesn't match an entity that has only a `Transform2d.Position`, and a plugin written for one doesn't read the other. Each kind of `@arcadekit/three` names the transform it draws from and reads nothing of any other. An entity with two positions is therefore drawn by a kind of each, each from its own position.
 - **Add them bare when the default fits.** Added without a value, a `Position` is at the origin, a `Rotation` turns nothing, and a `Scale` is 1 along each axis.
 - **An omitted number is 0**, never `NaN`. `of` requires every field, so the compiler asks for each, and a flat game using `Transform3d` sets every `z`. `world.set` writes only the fields you pass, and a field you name without a value keeps its current value.
 - **A `Transform2d` has no depth.** In a flat game, the renderer decides what is drawn in front, per kind of entity.

@@ -100,7 +100,7 @@ Models have their own module because they bring Three.js's glTF loader, which a 
 
 ## Place, rotate, and scale an entity
 
-Each kind names the module that places its entities, as `transform: Transform3d` does above, and reads no other. A kind of `Transform3d` draws an entity at its `Transform3d.Position`, in scene units.
+Each kind names the transform that places its entities, as `transform: Transform3d` does above, and reads no other. A kind of `Transform3d` draws an entity at its `Transform3d.Position`, in scene units. A transform the game defines with `Transform3d.define`, of 64-bit floats for rules that need them, is drawn the same way. See [transforms](transforms.md#pick-a-transforms-precision).
 
 - `Transform3d.Rotation` is a quaternion, and `Transform3d.Scale` is 1 at the geometry's own size. Give them to entities that rotate or have a size of their own. An entity without them is drawn upright at the geometry's size, and costs less to draw.
 - A `Rotation` is drawn as the rotation it represents, whatever its length. A rotation that your rules let drift from length 1, or never normalised, neither skews nor scales the entity. Normalising costs about 3 ns per instance, one division.
