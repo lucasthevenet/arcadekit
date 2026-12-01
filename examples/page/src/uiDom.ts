@@ -6,6 +6,7 @@
  * and acts by sending actions.
  */
 import type * as View from "arcadekit/View";
+import { Effect } from "effect";
 
 import { Hud, Menu, Quit, Start, TogglePause } from "./protocol.ts";
 import type { Requests } from "./protocol.ts";
@@ -18,17 +19,19 @@ export const mount = (
   const hud = document.createElement("p");
   hud.className = "hud";
   const menu = document.createElement("nav");
-  const button = (send: () => void): HTMLButtonElement => {
+  const button = (action: Requests): HTMLButtonElement => {
     const made = document.createElement("button");
     made.type = "button";
-    made.addEventListener("click", send);
+    // A click runs no Effect of its own: it runs the send, which fails
+    // only for a payload the action refuses, and these take none.
+    made.addEventListener("click", () => Effect.runSync(ui.send(action)));
     menu.append(made);
     return made;
   };
-  const start = button(() => ui.send(Start));
+  const start = button(Start);
   start.textContent = "Start";
-  const pause = button(() => ui.send(TogglePause));
-  const quit = button(() => ui.send(Quit));
+  const pause = button(TogglePause);
+  const quit = button(Quit);
   quit.textContent = "Quit";
 
   const showMenu = ({ phase }: typeof Menu.initial): void => {

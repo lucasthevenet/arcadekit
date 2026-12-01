@@ -356,7 +356,7 @@ describe("a game that ticks when its player moves", () => {
         const { app, frame, source, ui } = yield* play();
         yield* frame(10);
         // A button: the tick that applies it enters the state it asked for.
-        ui.send(Begin);
+        yield* ui.send(Begin);
         expect(ui.get(Shown).phase).toBe("title");
         expect(yield* frame()).toBe(1);
         expect(ui.get(Shown).phase).toBe("playing");
@@ -375,7 +375,7 @@ describe("a game that ticks when its player moves", () => {
         expect(yield* frame(100)).toBe(0);
         expect(app.time.tick).toBe(rested + 3);
         // Two moves in one frame, by both: one tick applies both.
-        ui.send(Move, { by: 10 });
+        yield* ui.send(Move, { by: 10 });
         source.tap("ArrowRight");
         expect(yield* frame()).toBe(1);
         expect(ui.get(Shown).x).toBe(12);
@@ -392,11 +392,11 @@ describe("a game that ticks when its player moves", () => {
       Effect.gen(function* () {
         const { app, frame, source, ui } = yield* play();
         yield* frame(30);
-        ui.send(Begin);
+        yield* ui.send(Begin);
         yield* frame(45);
         source.tap("ArrowRight");
         yield* frame(7);
-        ui.send(Move, { by: -4 });
+        yield* ui.send(Move, { by: -4 });
         yield* frame(200);
         expect(ui.get(Shown)).toEqual({ x: -3, moves: 2, phase: "playing" });
         // The same game with no UI, no devices and no rest: tick after tick.

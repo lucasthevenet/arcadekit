@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Effect, Exit, Layer, Schema } from "effect";
+import { Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
 
 import {
   Action,
@@ -898,6 +898,46 @@ describe("a view", () => {
   );
 });
 
+describe("a view's changes", () => {
+  it.effect(
+    "are its value now, then each new one: a reader that is behind gets the latest, and the view is worked out only while the Stream runs",
+    () =>
+      Effect.gen(function* () {
+        const { app, ui } = yield* playWithUi({ coins: [1] });
+        yield* app.dispatch(Start, {});
+        const frame = Effect.fnUntraced(function* () {
+          yield* app.tick(1);
+          yield* app.frame();
+        });
+        // Nobody reads it yet: it is not worked out.
+        yield* frame();
+        expect(worked.hud).toBe(0);
+
+        const scope = yield* Scope.make();
+        const pull = yield* Stream.toPull(ui.changes(Hud)).pipe(
+          Scope.provide(scope)
+        );
+        // The value now, before any frame publishes it.
+        expect(yield* pull).toEqual([Hud.initial]);
+        // Three frames, each with a new value, before the reader comes back:
+        // it gets the last, and none of the two before it.
+        for (let i = 0; i < 3; i++) {
+          yield* frame();
+        }
+        expect(worked.hud).toBe(3);
+        expect(yield* pull).toEqual([{ gold: 4, coins: 1 }]);
+        yield* frame();
+        expect(yield* pull).toEqual([{ gold: 5, coins: 1 }]);
+
+        // Ended, the Stream no longer watches the view.
+        yield* Scope.close(scope, Exit.void);
+        yield* frame();
+        yield* frame();
+        expect(worked.hud).toBe(4);
+      })
+  );
+});
+
 describe("what the UI sends", () => {
   it.effect(
     "is heard when the input stage runs, which a tick alone does not, and by a replay not at all",
@@ -911,8 +951,8 @@ describe("what the UI sends", () => {
           hashEvery: 1,
         }).pipe(Effect.provide(View.mount(Funded, kept.mount)));
         const ui = kept.ui();
-        ui.send(Buy, { price: 3 });
-        ui.send(Start, {});
+        yield* ui.send(Buy, { price: 3 });
+        yield* ui.send(Start, {});
         // A tick alone hears none of it.
         yield* app.tick(1);
         expect(yield* goldOf(app)).toBe(5);
@@ -928,9 +968,11 @@ describe("what the UI sends", () => {
         ).toEqual(["vw/Buy", "vw/Start"]);
         // A replay with a UI of its own that is sending things is told what
         // the log says and nothing else.
+        // oxlint-disable-next-line arcadekit/no-run-in-tests -- View.mount hands the UI its bridge outside any Effect.
+        const runSync = Effect.runSyncWith(yield* Effect.context());
         const sending = View.mount(Funded, (other) => {
-          other.send(Buy, { price: 1 });
-          other.send(Buy, { price: 1 });
+          runSync(other.send(Buy, { price: 1 }));
+          runSync(other.send(Buy, { price: 1 }));
         });
         const again = yield* Replay.verify(recording, Funded, {
           hashEvery: 1,
@@ -949,9 +991,9 @@ describe("what the UI sends", () => {
       Effect.gen(function* () {
         const { app, ui } = yield* playWithUi({ gold: 5 });
         listen(ui, Menu);
-        ui.send(Buy, { price: 3 });
-        ui.send(Start, {});
-        ui.send(Buy, { price: 4 });
+        yield* ui.send(Buy, { price: 3 });
+        yield* ui.send(Start, {});
+        yield* ui.send(Buy, { price: 4 });
         // Nothing happens until the game takes it.
         expect(
           app.actionLog.filter((entry) => !Action.isHashCheck(entry))
@@ -993,15 +1035,15 @@ describe("what the UI sends", () => {
     Effect.gen(function* () {
       const { app, ui } = yield* playWithUi();
       pings = 0;
-      ui.send(Ping);
-      ui.send(Ping, undefined);
+      yield* ui.send(Ping);
+      yield* ui.send(Ping, undefined);
       yield* app.input();
       yield* app.tick(1);
       expect(pings).toBe(2);
       // @ts-expect-error Buy needs its price
-      ui.send(Buy);
+      void ui.send(Buy);
       // @ts-expect-error and of the right type
-      ui.send(Buy, { price: "three" });
+      void ui.send(Buy, { price: "three" });
     })
   );
 
@@ -1011,8 +1053,8 @@ describe("what the UI sends", () => {
       Effect.gen(function* () {
         const { app, ui } = yield* playWithUi({ gold: 5 });
         // The compiler takes 1.5 for a number; the schema wants a whole one.
-        const refused = ui.send(Buy, { price: 1.5 });
-        const bought = ui.send(Buy, { price: 3 });
+        const refused = yield* Effect.exit(ui.send(Buy, { price: 1.5 }));
+        const bought = yield* Effect.exit(ui.send(Buy, { price: 3 }));
         yield* app.input();
         yield* app.tick(1);
         expect(refused).toEqual(
@@ -1036,8 +1078,10 @@ describe("what the UI sends", () => {
     "can be sent as the UI is mounted, and is heard before the first tick",
     () =>
       Effect.gen(function* () {
+        // oxlint-disable-next-line arcadekit/no-run-in-tests -- View.mount hands the UI its bridge outside any Effect.
+        const runSync = Effect.runSyncWith(yield* Effect.context());
         const app = yield* play((ui) => {
-          ui.send(Start, {});
+          runSync(ui.send(Start, {}));
         });
         yield* app.input();
         yield* app.tick(1);
@@ -1056,7 +1100,7 @@ describe("what the UI sends", () => {
         const menu = listen(ui, Menu);
         yield* advance(0.1);
         expect(menu.heard).toEqual([]);
-        ui.send(Start, {});
+        yield* ui.send(Start, {});
         // A frame in which no tick is due issues nothing, and loses nothing.
         yield* advance(0.01);
         expect(menu.heard).toEqual([]);
@@ -1085,11 +1129,11 @@ describe("what the UI sends", () => {
           hashes.push(yield* hashOf(app));
         });
         yield* step();
-        ui.send(Start, {});
+        yield* ui.send(Start, {});
         yield* step();
         yield* step();
-        ui.send(Buy, { price: 2 });
-        ui.send(Buy, { price: 50 });
+        yield* ui.send(Buy, { price: 2 });
+        yield* ui.send(Buy, { price: 50 });
         yield* step();
         yield* step();
         expect(yield* coinsOf(app)).toBe(2);
@@ -1118,7 +1162,7 @@ describe("what the UI sends", () => {
       Effect.gen(function* () {
         const { app, ui } = yield* playWithUi();
         listen(ui, Menu);
-        ui.send(Start, {});
+        yield* ui.send(Start, {});
         yield* app.input();
         yield* app.tick(1);
         expect(app.actionLog.filter(isAction).map((e) => e.name)).toEqual([
@@ -1127,14 +1171,14 @@ describe("what the UI sends", () => {
         yield* app.frame();
         expect(ui.get(Menu)).toEqual({ phase: "playing" });
         // @ts-expect-error the game has no handler for vw/Unknown
-        ui.send(Unknown);
+        void ui.send(Unknown);
         // Said of the action, and not of a payload it does not take.
         const Shop = App.define({
           plugins: [View.plugin],
           handlers: [Action.handler(Buy, function* () {})],
         });
         View.mount(Shop, (shop) => {
-          shop.send(
+          void shop.send(
             // @ts-expect-error the game has no handler for vw/Ping
             Ping
           );
@@ -1152,10 +1196,12 @@ describe("what the UI sends", () => {
           plugins: [Game],
           handlers: [Action.handler(Unknown, function* () {})],
         });
+        // oxlint-disable-next-line arcadekit/no-run-in-tests -- View.mount hands the UI its bridge outside any Effect.
+        const runSync = Effect.runSyncWith(yield* Effect.context());
         const app = yield* App.make(Played).pipe(
           Effect.provide(
             View.mount(Larger, (ui) => {
-              ui.send(Unknown);
+              runSync(ui.send(Unknown));
             })
           )
         );
@@ -1243,10 +1289,12 @@ describe("the bridge", () => {
     () =>
       Effect.gen(function* () {
         // The UI names what it sends; the game may handle more.
+        // oxlint-disable-next-line arcadekit/no-run-in-tests -- View.mount hands the UI its bridge outside any Effect.
+        const runSync = Effect.runSyncWith(yield* Effect.context());
         const mountMenu = (
           menu: View.Bridge<typeof Start | typeof Ping>
         ): void => {
-          menu.send(Ping);
+          runSync(menu.send(Ping));
         };
         pings = 0;
         const app = yield* App.make(Played).pipe(
@@ -1264,7 +1312,7 @@ describe("the bridge", () => {
         const reads: View.Bridge = (yield* playWithUi()).ui;
         expect(reads.get(Menu)).toEqual({ phase: "title" });
         // @ts-expect-error it sends nothing
-        reads.send(Start, {});
+        void reads.send(Start, {});
       })
   );
 

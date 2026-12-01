@@ -1,4 +1,5 @@
 import type * as View from "arcadekit/View";
+import { Effect } from "effect";
 /**
  * The page's menu and heads-up display again, built with a UI library:
  * React. It is the same UI as uiDom.ts, on the same bridge.
@@ -35,20 +36,28 @@ const MenuBar = ({ ui }: { readonly ui: View.Bridge<Requests> }): ReactNode => {
     "nav",
     null,
     phase === "title"
-      ? h("button", { type: "button", onClick: () => ui.send(Start) }, "Start")
+      ? h(
+          "button",
+          { type: "button", onClick: () => Effect.runSync(ui.send(Start)) },
+          "Start"
+        )
       : [
           h(
             "button",
             {
               key: "pause",
               type: "button",
-              onClick: () => ui.send(TogglePause),
+              onClick: () => Effect.runSync(ui.send(TogglePause)),
             },
             phase === "paused" ? "Resume" : "Pause"
           ),
           h(
             "button",
-            { key: "quit", type: "button", onClick: () => ui.send(Quit) },
+            {
+              key: "quit",
+              type: "button",
+              onClick: () => Effect.runSync(ui.send(Quit)),
+            },
             "Quit"
           ),
         ]
