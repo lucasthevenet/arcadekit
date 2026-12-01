@@ -60,10 +60,13 @@ import { Context, Effect, Layer } from "effect";
 import type { Scope } from "effect";
 
 import * as Assets from "./Assets.ts";
+import type { Rng } from "./Ecs/random.ts";
 import * as Event from "./Event.ts";
 import * as Plugin from "./Plugin.ts";
+import { Frame, Random } from "./Services.ts";
 import type { Events } from "./Services.ts";
 import { Entry, playing, soundsOf } from "./SoundSheet.ts";
+import type { Pace } from "./SoundSheet.ts";
 import * as System from "./System.ts";
 import { make as makeSystem } from "./SystemBuild.ts";
 import { lookup } from "./Util/lookup.ts";
@@ -220,12 +223,15 @@ export type PlaysOf<S> =
  *   recorder records any.
  * - A system of the tick that asks for its clips doesn't compile, since
  *   sound is the frame's.
+ * - A sound given as a `Sound.SheetEntry` is paced, as a horde's hits need:
+ *   `{ file: "/hit.wav", minGap: 0.05, maxVoices: 4, rateJitter: 0.08 }`.
+ *   It throws for a pace out of range.
  *
  * @category Constructors
  */
 export const sheet = <
   const N extends string,
-  const F extends Readonly<Record<string, string | Clip>>,
+  const F extends Readonly<Record<string, string | Clip | SheetEntry>>,
 >(
   name: N,
   files: F
@@ -233,17 +239,94 @@ export const sheet = <
   new Sheet(
     name,
     Object.fromEntries(
-      Object.entries(files).map(([key, file]) => [
+      Object.entries(files).map(([key, given]) => [
         key,
-        new Clip(
-          key,
-          typeof file === "string"
-            ? new Entry(name, file, undefined)
-            : new Entry(name, undefined, file.data)
-        ),
+        new Clip(key, entryOf(name, key, given)),
       ])
     ) as { readonly [P in Extract<keyof F, string>]: Clip }
   );
+
+/**
+ * A sound of a cue sheet with how it is paced: how often it starts, and how
+ * each start varies. A horde's hits, hundreds a second, are heard as hits and
+ * not as one roar:
+ *
+ *   const Sfx = Sound.sheet("game/Sfx", {
+ *     coin: "/coin.wav",
+ *     hit: { file: "/hit.wav", minGap: 0.05, maxVoices: 4, rateJitter: 0.08 },
+ *   })
+ *
+ * **Details**
+ *
+ * - A play that `minGap` or `maxVoices` refuses is dropped, as a play is
+ *   before the page is touched. A sound cut short to make room would be heard
+ *   as a click.
+ * - The time between two starts is the sum of the frames' `delta`.
+ * - The jitter is drawn from the frame's `Random`, the app's own generator,
+ *   so it changes nothing in the game, and a test with the same seed hears
+ *   the same.
+ * - It paces a cue. A channel's track is not paced.
+ *
+ * @category Models
+ */
+export interface SheetEntry {
+  /** The URL of its file, or a clip, as a sheet takes a sound. */
+  readonly file: string | Clip;
+  /** The least seconds from one start of it to the next. Defaults to 0. */
+  readonly minGap?: number;
+  /** How many of it sound at once, at most, a whole number from 1. Defaults to no limit. */
+  readonly maxVoices?: number;
+  /**
+   * How far each start's rate, and so its pitch, strays from the one asked
+   * for, as a fraction of it, below 1: at 0.1, each start's rate is drawn
+   * evenly from 0.9 to 1.1 times it. Defaults to 0.
+   */
+  readonly rateJitter?: number;
+  /**
+   * How far each start's volume strays from the one asked for, as a fraction
+   * of it, up to 1: at 0.2, each start's volume is drawn evenly from 0.8 to
+   * 1.2 times it. Defaults to 0.
+   */
+  readonly volumeJitter?: number;
+}
+
+const entryOf = (
+  sheet: string,
+  key: string,
+  given: string | Clip | SheetEntry
+): Entry => {
+  if (typeof given === "string") {
+    return new Entry(sheet, given, undefined, undefined);
+  }
+  if (given instanceof Clip) {
+    return new Entry(sheet, undefined, given.data, undefined);
+  }
+  const pace = {
+    minGap: given.minGap ?? 0,
+    maxVoices: given.maxVoices ?? Infinity,
+    rateJitter: given.rateJitter ?? 0,
+    volumeJitter: given.volumeJitter ?? 0,
+  };
+  if (
+    !(
+      pace.minGap >= 0 &&
+      pace.maxVoices >= 1 &&
+      (Number.isInteger(pace.maxVoices) || pace.maxVoices === Infinity) &&
+      pace.rateJitter >= 0 &&
+      pace.rateJitter < 1 &&
+      pace.volumeJitter >= 0 &&
+      pace.volumeJitter <= 1
+    )
+  ) {
+    throw new Error(
+      `The sound "${key}" of the sheet "${sheet}" is paced out of range. minGap is seconds from 0, maxVoices a whole number from 1, rateJitter from 0 up to, but not including, 1, and volumeJitter from 0 to 1.`
+    );
+  }
+  const { file } = given;
+  return typeof file === "string"
+    ? new Entry(sheet, file, undefined, pace)
+    : new Entry(sheet, undefined, file.data, pace);
+};
 
 const nameOf = (sound: Playable): string => sound.name;
 
@@ -263,11 +346,14 @@ export interface Speaker {
   /**
    * Starts a cue now, at `volume`, where 1 is the cue as recorded, and at
    * `rate` times its normal speed, which also sets its pitch. The player
-   * gives both, as `Sound.Player`'s `play` takes them by name.
+   * gives both, as `Sound.Player`'s `play` takes them by name. It calls
+   * `ended` once the cue has stopped, or at once for a cue it doesn't
+   * start, so that a sound with `maxVoices` starts again.
    */
   readonly play: (
     cue: Playable,
-    options: { readonly volume: number; readonly rate: number }
+    options: { readonly volume: number; readonly rate: number },
+    ended: () => void
   ) => void;
   /**
    * Sets what a channel plays from now on: `track` at `volume`, faded in over
@@ -301,7 +387,12 @@ export interface OutputShape {
   readonly open: Effect.Effect<Speaker, never, Scope.Scope>;
 }
 
-const silent: Speaker = { play() {}, music() {} };
+const silent: Speaker = {
+  play(_cue, _options, ended) {
+    ended();
+  },
+  music() {},
+};
 
 const nowhere: OutputShape = { open: Effect.succeed(silent) };
 
@@ -407,6 +498,12 @@ export interface Recorder extends Speaker {
   readonly scored: Told[];
   /** What each channel plays now, by channel name. A channel with no entry is silent. */
   readonly playing: Map<string, string>;
+  /**
+   * Ends every cue it is playing, as the end of its clip would. Its cues
+   * play until then, so a sound held at its `maxVoices` starts again only
+   * after it.
+   */
+  readonly end: () => void;
 }
 
 /**
@@ -427,16 +524,24 @@ export const makeRecorder = (): Recorder => {
   const played: Played[] = [];
   const scored: Told[] = [];
   const playing = new Map<string, string>();
+  // What each cue that sounds does when it ends.
+  const sounding: (() => void)[] = [];
   return {
     played,
     scored,
     playing,
-    play(cue, { rate, volume }) {
+    play(cue, { rate, volume }, ended) {
       played.push(
         isNamed(cue)
           ? { cue: cue.name, volume, rate }
           : { cue: cue.name, volume, rate, clip: cue }
       );
+      sounding.push(ended);
+    },
+    end() {
+      for (const ended of sounding.splice(0)) {
+        ended();
+      }
     },
     music(channel, track, { fade, once, volume }) {
       if (track === undefined) {
@@ -562,7 +667,8 @@ export interface PlayerShape {
    * Plays a cue, by name or as a clip, once every system of the frame has run.
    * A cue requested several times in one frame, by any system, plays once, at
    * the loudest requested volume. Cues play in the order they were first
-   * requested.
+   * requested. A sound of a sheet that its `Sound.SheetEntry` paces starts
+   * only as often as the entry lets it, and is dropped otherwise.
    */
   readonly play: (cue: Playable, options?: PlayOptions) => void;
   /**
@@ -634,12 +740,28 @@ export class Player extends Context.Service<Player, PlayerShape>()(
 /**
  * What `Sound.plugin`'s player does around a frame, by the player: forget what
  * the last frame asked for, which a failed frame never played, and play what
- * was asked for since the frame began.
+ * was asked for since the frame began. A game that paces no sound pays for no
+ * pace: the frame's `delta` is read only once a paced sound was asked for, and
+ * its `Random` only in a frame that asked for one with jitter.
  */
 const frames = new WeakMap<
   PlayerShape,
-  { readonly begin: () => void; readonly flush: () => void }
+  {
+    /** Whether a paced sound was ever asked for. Each frame's `delta` counts from then on. */
+    readonly paced: boolean;
+    /** Whether this frame asked for a paced sound with jitter. */
+    readonly jitters: boolean;
+    readonly begin: (delta: number) => void;
+    /** Given the frame's `Random` when this frame `jitters`. */
+    readonly flush: (random: Rng | undefined) => void;
+  }
 >();
+
+/** What a speaker is given to call when a cue that nothing counts ends. */
+const uncounted = (): void => {};
+
+const paceOf = (cue: Playable): Pace | undefined =>
+  cue.data instanceof Entry ? cue.data.pace : undefined;
 
 const playerLayer = Layer.effect(
   Player,
@@ -697,6 +819,13 @@ const playerLayer = Layer.effect(
       Playable,
       { volume: number; rate: number; bus: Bus }
     >();
+    // The seconds of the frames since a paced sound was first asked for,
+    // which space a paced sound's starts.
+    let now = 0;
+    let paced = false;
+    let jitters = false;
+    // Of each paced sound, when it last started, and how many of it sound.
+    const voices = new Map<Playable, { last: number; live: number }>();
     const player: PlayerShape = {
       audible: speaker !== silent,
       play(cue, options) {
@@ -708,6 +837,11 @@ const playerLayer = Layer.effect(
             rate: options?.rate ?? 1,
             bus: options?.bus ?? EffectsBus,
           });
+          const pace = paceOf(cue);
+          if (pace !== undefined) {
+            paced = true;
+            jitters ||= pace.rateJitter > 0 || pace.volumeJitter > 0;
+          }
         } else if (volume > already.volume) {
           already.volume = volume;
           already.rate = options?.rate ?? 1;
@@ -783,13 +917,21 @@ const playerLayer = Layer.effect(
       },
     };
     frames.set(player, {
-      begin() {
+      get paced() {
+        return paced;
+      },
+      get jitters() {
+        return jitters;
+      },
+      begin(delta) {
+        now += delta;
         for (const told of channels.values()) {
           told.said = false;
         }
         asked.clear();
+        jitters = false;
       },
-      flush() {
+      flush(random) {
         for (const [channel, told] of channels) {
           // Not said this frame, a channel keeps what it plays, at its bus's
           // volume of now.
@@ -823,9 +965,42 @@ const playerLayer = Layer.effect(
           speaker.music(channel, track, { volume, fade, once });
         }
         for (const [cue, how] of asked) {
-          speaker.play(cue, {
-            volume: how.volume * busVolume(how.bus),
-            rate: how.rate,
+          let volume = how.volume * busVolume(how.bus);
+          let { rate } = how;
+          const pace = paceOf(cue);
+          if (pace === undefined) {
+            speaker.play(cue, { volume, rate }, uncounted);
+            continue;
+          }
+          const voice = voices.get(cue) ?? { last: -Infinity, live: 0 };
+          // Frames that make a gap of `minGap` sum to a hair short of it.
+          if (
+            now - voice.last < pace.minGap - 1e-6 ||
+            voice.live >= pace.maxVoices
+          ) {
+            continue;
+          }
+          // Given when any sound asked for has jitter, so whenever this one has.
+          if (random !== undefined) {
+            if (pace.rateJitter > 0) {
+              rate *= random.range(1 - pace.rateJitter, 1 + pace.rateJitter);
+            }
+            if (pace.volumeJitter > 0) {
+              volume *= random.range(
+                1 - pace.volumeJitter,
+                1 + pace.volumeJitter
+              );
+            }
+          }
+          voice.last = now;
+          voice.live += 1;
+          voices.set(cue, voice);
+          let ended = false;
+          speaker.play(cue, { volume, rate }, () => {
+            if (!ended) {
+              ended = true;
+              voice.live -= 1;
+            }
           });
         }
       },
@@ -836,12 +1011,18 @@ const playerLayer = Layer.effect(
 
 /** Forgets what the last frame asked to hear, before any system asks. */
 const Begin = System.frame("arcadekit/Sound.Begin", function* () {
-  frames.get(yield* Player)?.begin();
+  const around = frames.get(yield* Player);
+  if (around !== undefined) {
+    around.begin(around.paced ? (yield* Frame).delta : 0);
+  }
 }).pipe(System.inStage("preFrame"));
 
 /** Plays what the frame's systems asked to hear, once they have all run. */
 const Flush = System.frame("arcadekit/Sound.Flush", function* () {
-  frames.get(yield* Player)?.flush();
+  const around = frames.get(yield* Player);
+  if (around !== undefined) {
+    around.flush(around.jitters ? yield* Random : undefined);
+  }
 }).pipe(System.inStage("postFrame"));
 
 /**
@@ -969,6 +1150,8 @@ const byEvent = (lines: readonly Binding[]): Heard => {
  * - A cue that several events in one frame request plays once, at the loudest
  *   requested volume. Forty coins caught in one tick make one sound, not forty.
  *   Two systems that play the same cue in one frame also make one sound.
+ * - A sound whose `Sound.SheetEntry` paces it starts only as often as the
+ *   entry lets it.
  * - Cues play in the order they were first requested.
  * - When sound goes nowhere, it reads nothing and plays nothing.
  * - It requires `Sound.plugin`, and accepts `System.runIf` like any system.
