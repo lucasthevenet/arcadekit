@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
-import { World as EcsWorld } from "../src/Ecs/index.ts";
+import { CommandBuffer, World as EcsWorld } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -19,7 +19,7 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import type { Entity, Spawning, WritingWorld } from "../src/index.ts";
+import type { Entity, Spawned, Spawning, WritingWorld } from "../src/index.ts";
 import * as Services from "../src/Services.ts";
 import { thrown } from "./checks.ts";
 
@@ -311,6 +311,25 @@ describe("a plain function that takes what a system was handed", () => {
         expect((yield* game.app.read(Singleton.Read(Score))).points).toBe(1);
       })
   );
+
+  it("runs on the storage core alone, given its world, its commands and its singleton", () => {
+    /** Spawns a target, and returns its id as a system's commands do. */
+    const target = (commands: Spawning<"rd/Health">): Spawned =>
+      commands.spawn(Health.of({ hp: 3 }));
+    const world = new EcsWorld();
+    const commands = new CommandBuffer(world);
+    const id = target(commands);
+    expect(world.placed(id)).toBeUndefined();
+    commands.apply();
+    const placed = world.placed(id);
+    expect(placed).toBeDefined();
+
+    strike(world, commands, world.singleton(Score), placed!);
+    commands.apply();
+    expect(world.get(placed!, Health)).toEqual({ hp: 2 });
+    expect(world.view(Query.all().pipe(Query.with(Spark))).count()).toBe(1);
+    expect(world.singleton(Score).points).toBe(1);
+  });
 
   it("doesn't take a world or commands that write or spawn less than it does", () => {
     System.tick("rd/Less", function* () {

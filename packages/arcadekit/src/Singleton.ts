@@ -21,29 +21,16 @@ import type {
   ComponentDef,
   FieldDef,
   Schema,
+  SingletonRead,
   SingletonSpec,
+  SingletonValue,
   ValueOf,
 } from "./Ecs/component.ts";
 import { World } from "./Services.ts";
 import type { Sim } from "./Services.ts";
+import { whole } from "./ServicesHanded.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
-
-declare const LiveBrand: unique symbol;
-
-// A getter of a class, which a spread drops: a copy is not the world's object.
-declare abstract class LiveObject {
-  get [LiveBrand](): true;
-}
-interface Live extends LiveObject {}
-
-declare const WritesBrand: unique symbol;
-
-// The same, for the value that `writes` gives: a read is not a write.
-declare abstract class WritesObject {
-  get [WritesBrand](): true;
-}
-interface Writes extends WritesObject {}
 
 /**
  * A singleton's value as `yield*` and `World.singleton` read it: the world's
@@ -51,10 +38,11 @@ interface Writes extends WritesObject {}
  * plain data, and so is a spread of it, `{ ...(yield* Singleton.Read(Score)) }`. Whole, it is
  * refused as a view's value, by `View.publish` and `View.Port.publish`, and as
  * what `when` returns, since it would never differ from one frame to the next.
+ * A `Field.array` reads as the world's own numbers, typed read-only.
  *
  * @category Models
  */
-export type Read<S extends Schema> = Readonly<ValueOf<S>> & Live;
+export type Read<S extends Schema> = SingletonRead<S>;
 
 /**
  * The value `yield* Singleton.Write(T)` gives for the singleton `T`: the world's own
@@ -71,7 +59,7 @@ export type Read<S extends Schema> = Readonly<ValueOf<S>> & Live;
  * @category Models
  */
 export type Write<T extends Singleton<Schema>> =
-  T extends Singleton<infer S> ? ValueOf<S> & Live & Writes : never;
+  T extends Singleton<infer S> ? SingletonValue<S> : never;
 
 /**
  * A singleton's definition, as `Singleton.define` makes it.
@@ -100,6 +88,14 @@ const valueOf = <S extends Schema>(
   singleton: Singleton<S>
 ): Read<S> => service(given, World).singleton(singleton);
 
+// A singleton with a `Field.array` counts as written when it is asked for:
+// what is written in place through its numbers is not seen.
+const writableOf = <S extends Schema>(
+  given: Given,
+  singleton: Singleton<S>
+): SingletonValue<S> =>
+  whole(service(given, World)).singleton(singleton, { writes: true });
+
 /**
  * Asks for a singleton's value in the world, read-only, as a
  * `Singleton.Read`. The code of any stage can ask.
@@ -120,18 +116,16 @@ export const Read = <S extends Schema>(
  *   const score = yield* Singleton.Write(Score)
  *   score.points += 10
  *
+ * A singleton with a `Field.array` counts as written once it is asked for,
+ * so that what is written in place through its numbers is hashed, saved and
+ * rewound. Ask for it with `Singleton.Read` where the code only reads it.
+ *
  * @category Capabilities
  */
 export const Write = <S extends Schema>(
   singleton: Singleton<S>
-): Effect.Effect<ValueOf<S> & Live & Writes, never, World | Sim> =>
-  lookup(
-    valueOf as (
-      given: Given,
-      singleton: Singleton<S>
-    ) => ValueOf<S> & Live & Writes,
-    singleton
-  );
+): Effect.Effect<SingletonValue<S>, never, World | Sim> =>
+  lookup(writableOf, singleton);
 
 /**
  * Defines a singleton from its name, its fields, and `initial`, its value in a

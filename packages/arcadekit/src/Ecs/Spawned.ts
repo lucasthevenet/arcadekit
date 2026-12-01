@@ -4,10 +4,7 @@
  *
  * No Effect dependency.
  */
-import { entityIndex, placedOf } from "./component.ts";
 import type { Entity } from "./component.ts";
-import { NOT_PLACED } from "./records.ts";
-import type { World } from "./World.ts";
 
 declare const SpawnedBrand: unique symbol;
 
@@ -19,7 +16,9 @@ declare const SpawnedBrand: unique symbol;
  *
  * `Commands` takes one, to add to the entity, remove from it or despawn it. A
  * component's value takes one too, to point an entity field or a relation at
- * the entity. An action's handler that returns one hands it to `app.dispatch`
+ * the entity. An `Entity` is a `Spawned` id too, so a function typed for
+ * `Commands` takes the storage core's `CommandBuffer`, whose `spawn` returns
+ * an `Entity`. An action's handler that returns one hands it to `app.dispatch`
  * as an `Entity`, since the handler has finished by then.
  *
  * @category Models
@@ -57,24 +56,3 @@ type Unplaced<P> = P extends Entity
     : P extends object
       ? { [K in keyof P]: Unplaced<P[K]> }
       : P;
-
-/**
- * Returns the entity of an id that `Commands.spawn` returned, once its spawn
- * is applied. Returns undefined before then, once the entity is despawned, and
- * for a spawn that was never applied. The commands of a system are applied
- * when the system finishes.
- *
- * **When to use**
- *
- * Use with the storage core alone. In a game, the `World` service's `placed`
- * does the same.
- *
- * @category Utilities
- */
-export const placed = (world: World, id: Spawned): Entity | undefined => {
-  const entity = placedOf(id);
-  return world.isAlive(entity) &&
-    world._recTable[entityIndex(entity)] !== NOT_PLACED
-    ? entity
-    : undefined;
-};
