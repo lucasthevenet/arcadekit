@@ -31,7 +31,12 @@ import * as Action from "./Action.ts";
 import { makeColumn } from "./Ecs/Column.ts";
 import type { Column } from "./Ecs/Column.ts";
 import { NO_ENTITY, idOf, isEntity } from "./Ecs/component.ts";
-import type { ComponentDef, FieldKind, ValueOf } from "./Ecs/component.ts";
+import type {
+  ComponentDef,
+  FieldKind,
+  NumberColumn,
+  ValueOf,
+} from "./Ecs/component.ts";
 import type {
   SnapshotComponent,
   SnapshotContents,
@@ -129,16 +134,19 @@ const shown = (value: unknown): string =>
 
 /**
  * A column of `count` rows of a field of `kind`, each the value `at` gives for
- * its row. A number field throws for a value it cannot hold, and says which.
+ * its row: `length` numbers for a `Field.array`. A number field throws for a
+ * value it cannot hold, and says which.
  */
 const columnOf = (
   component: string,
   field: string,
   kind: FieldKind,
   count: number,
-  at: (row: number) => unknown
+  at: (row: number) => unknown,
+  length?: number
 ): Column => {
-  const made = makeColumn(kind, count);
+  const width = length ?? 1;
+  const made = makeColumn(kind, count * width);
   if (!isNumeric(kind)) {
     const boxed = made as unknown[];
     for (let row = 0; row < count; row++) {
@@ -147,18 +155,28 @@ const columnOf = (
     return made;
   }
   const { whole, min, max } = holds[kind];
-  const numbers = made as Exclude<Column, unknown[]>;
+  const numbers = made as NumberColumn;
+  const refused = (value: unknown): Error =>
+    new Error(
+      `The ${kind}${length === undefined ? "" : `[${length}]`} field "${field}" of "${component}" cannot hold ${shown(value)}: it holds ${length === undefined ? "" : `${length} `}${whole ? `whole numbers from ${min} to ${max}` : "numbers"}.`
+    );
   for (let row = 0; row < count; row++) {
     const value = at(row);
-    if (
-      typeof value !== "number" ||
-      (whole && (!Number.isInteger(value) || value < min || value > max))
-    ) {
-      throw new Error(
-        `The ${kind} field "${field}" of "${component}" cannot hold ${shown(value)}: it holds ${whole ? `whole numbers from ${min} to ${max}` : "numbers"}.`
-      );
+    const values =
+      length === undefined ? [value] : (value as ArrayLike<unknown>);
+    if (values?.length !== width) {
+      throw refused(value);
     }
-    numbers[row] = value;
+    for (let i = 0; i < width; i++) {
+      const number = values[i];
+      if (
+        typeof number !== "number" ||
+        (whole && (!Number.isInteger(number) || number < min || number > max))
+      ) {
+        throw refused(value);
+      }
+      numbers[row * width + i] = number;
+    }
   }
   return made;
 };
@@ -360,7 +378,8 @@ export class Contents {
    * Adds a field of the component's definition, of the kind and at the place
    * the definition gives it, with the same value for every entity that has
    * the component. A field of a number type throws on a value it can't hold:
-   * a fraction, or a number out of its range, for a whole-number type.
+   * a fraction, or a number out of its range, for a whole-number type. A
+   * `Field.array` takes an array of as many numbers as its length.
    */
   addField<C extends Component, F extends keyof FieldsOf<C> & string>(
     component: C,
@@ -373,21 +392,32 @@ export class Contents {
       throw new Error(`"${def.name}" already has a field named "${field}".`);
     }
     const kind = def.kinds[def.fields.indexOf(field)]!;
+    const length = def.lengths[def.fields.indexOf(field)];
     // Before the first field the save holds that the definition puts after it.
     const order = def.fields.indexOf(field);
     const after = listing.fields.findIndex(
       (each) => def.fields.indexOf(each.name) > order
     );
-    listing.fields.splice(after === -1 ? listing.fields.length : after, 0, {
-      name: field,
-      kind,
-    });
+    listing.fields.splice(
+      after === -1 ? listing.fields.length : after,
+      0,
+      length === undefined
+        ? { name: field, kind }
+        : { name: field, kind, length }
+    );
     if (kind === "transient") {
       return;
     }
     const stored = storedOf(def, field, value);
     for (const { columns, count } of columnsOf(this.world, def.name)) {
-      columns[field] = columnOf(def.name, field, kind, count, () => stored);
+      columns[field] = columnOf(
+        def.name,
+        field,
+        kind,
+        count,
+        () => stored,
+        length
+      );
     }
   }
 
@@ -410,8 +440,10 @@ export class Contents {
    * The save doesn't record the old value's TypeScript type, so the parameter
    * of `map` declares it. A `ref` field gives `map` its encoded form, an
    * entity its id, or -1 where it points at no entity, a `Field.bool` its
-   * number, 0 or 1, and a `transient` field undefined. For a field of a number
-   * type, it throws on a value the type can't hold, as `addField` does.
+   * number, 0 or 1, a `Field.array` a copy of its numbers, and a `transient`
+   * field undefined. For a field of a number type, it throws on a value the
+   * type can't hold, as `addField` does, and for a `Field.array`, on an
+   * array of another length.
    */
   mapField<C extends Component, F extends keyof FieldsOf<C> & string, T>(
     component: C,
@@ -422,20 +454,42 @@ export class Contents {
     const listing = listed(this.world, def.name);
     const found = fieldOf(listing, field);
     const was = found.kind;
+    const wasLength = found.length;
     const kind = def.kinds[def.fields.indexOf(field)]!;
+    const length = def.lengths[def.fields.indexOf(field)];
     found.kind = kind;
+    if (length === undefined) {
+      delete found.length;
+    } else {
+      found.length = length;
+    }
     for (const { columns, count } of columnsOf(this.world, def.name)) {
       const old = columns[field];
       if (kind === "transient") {
         delete columns[field];
         continue;
       }
-      columns[field] = columnOf(def.name, field, kind, count, (row) =>
-        storedOf(
-          def,
-          field,
-          map((was === "transient" ? undefined : old?.[row]) as T)
-        )
+      columns[field] = columnOf(
+        def.name,
+        field,
+        kind,
+        count,
+        (row) =>
+          storedOf(
+            def,
+            field,
+            map(
+              (was === "transient"
+                ? undefined
+                : wasLength === undefined
+                  ? old?.[row]
+                  : (old as NumberColumn | undefined)?.slice(
+                      row * wasLength,
+                      row * wasLength + wasLength
+                    )) as T
+            )
+          ),
+        length
       );
     }
   }

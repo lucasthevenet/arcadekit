@@ -34,7 +34,7 @@ const Visited = Singleton.define("game/Visited", {
 });
 ```
 
-A number field, a `bool`, an `entity` and a `transient` field hold no initial of their own, and neither does a `json` field whose type takes `undefined`. A singleton with any of them gives its initial value, or it doesn't compile.
+A number field, an `array`, a `bool`, an `entity` and a `transient` field hold no initial of their own, and neither does a `json` field whose type takes `undefined`. A singleton with any of them gives its initial value, or it doesn't compile.
 
 A singleton lives in the world, so it is saved, hashed, and restored when an action is refused.
 
@@ -42,6 +42,31 @@ A singleton lives in the world, so it is saved, hashed, and restored when an act
 - Loading a save in which a singleton was never written gives it the initial value of the build that loads it.
 - Its name is one of the world's component names, and a save finds it by that name. To rename or change it, write a [migration](migrating-saves.md) with `Migrate`, as for a component.
 - No entity can have it, and no query visits it. Spawning or adding it throws.
+
+## Hold an array of numbers
+
+A singleton can hold a [`Field.array`](components.md#choose-a-field-type), such as a stage's ground of 101 by 101 heights that a test or a lesson stages for itself. Its value's field is the world's own typed array, which a system writes in place.
+
+```ts
+import { Field, Singleton, System } from "arcadekit";
+
+const Ground = Singleton.define(
+  "game/Ground",
+  { heights: Field.array(Field.f64, 101 * 101) },
+  { heights: new Float64Array(101 * 101) }
+);
+
+const Flood = System.tick("game/Flood", function* () {
+  const heights = (yield* Singleton.Write(Ground)).heights;
+  for (let i = 0; i < heights.length; i++) {
+    heights[i] = Math.max(heights[i]!, -1);
+  }
+});
+```
+
+- `Singleton.Write` counts a singleton with an array field as written when it is asked for, so that what is then written in place is saved, hashed and rewound. Ask for it in each tick that writes it, and with `Singleton.Read` where the code only reads it. `Singleton.Read` hands out the same numbers, typed so that an assignment to one doesn't compile. A write through them is missed by the hash, a rewind and a refused action's rollback.
+- Assigning the field an array copies its numbers in: `ground.heights = staged` stages a whole ground.
+- A hash and a captured moment take the whole singleton again each tick it is written, so keep numbers that change every tick out of a singleton that holds a large array.
 
 A [`Resource`](plugins.md#configure-a-plugin-with-a-resource) is the other kind of single value. It is configuration with a default that a layer can override, such as gravity. It isn't game state, and isn't saved.
 

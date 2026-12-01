@@ -410,10 +410,11 @@ describe("arcadekit/Ecs", () => {
     expect(Ecs.Field.f32).toBe(Main.Field.f32);
   });
 
-  it("gives arcadekit none of its own values, so a game imports none of its classes, and defines a singleton one way", () => {
+  it("gives arcadekit none of its own values but Entity, so a game imports none of its classes, and defines a singleton one way", () => {
     const core = new Set<unknown>(Object.values(Ecs));
     const given = Object.entries(Main).filter(([, value]) => core.has(value));
-    expect(given.map(([name]) => name)).toEqual([]);
+    // The type and its value share a name, which only one module can give.
+    expect(given.map(([name]) => name)).toEqual(["Entity"]);
     expect(Object.keys(Main.Component).toSorted()).toEqual([
       "define",
       "relation",

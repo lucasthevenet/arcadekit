@@ -220,6 +220,82 @@ const expectEach = (
   }
 };
 
+/** A horde's health, in the table of its enemies. */
+const Hp = Component.define("bench/Hp", { hp: Field.f64 });
+const Horde = query([Position, Hp], { readDefs: [Position] });
+const HORDE = 500;
+const HITS = 200;
+/** Passes of `HITS` hits a sample: one pass is too short to time. */
+const HIT_PASSES = 50;
+
+/**
+ * Median milliseconds of a hit: a lookup of an enemy by id and a write of
+ * its hp, as a shot does with the enemies a spatial index found. A pass is
+ * `HITS` hits on a horde of `HORDE`, in one table. `held` is the rows a game
+ * keeps itself, with the columns kept past `eachChunk`: it looks nothing up.
+ * Throws unless every hit landed.
+ */
+const hitting = (how: "at" | "set" | "held"): number => {
+  const world = new World();
+  const horde: Entity[] = [];
+  for (let i = 0; i < HORDE; i++) {
+    horde.push(world.spawn(Position.of({ x: i, y: i }), Hp.of({ hp: 1e9 })));
+  }
+  // The same enemies every pass, in an order the table doesn't have. The
+  // horde was spawned in order, so an enemy's row is its place in it.
+  const rowOfTarget = Array.from({ length: HITS }, (_, i) => (i * 211) % HORDE);
+  const targets = rowOfTarget.map((row) => horde[row]!);
+  const view = world.view(Horde);
+  const runs = 1000;
+  const warmup = 300;
+  const ms = measure(
+    how === "at"
+      ? () => {
+          for (let p = 0; p < HIT_PASSES; p++) {
+            for (let i = 0; i < HITS; i++) {
+              const hit = view.at(targets[i]!);
+              if (hit === undefined) {
+                throw new Error("An enemy of the horde is not in the view.");
+              }
+              // By index, not destructured: a game's own loop is free to
+              // destructure, which allocates nothing of the kit's.
+              hit[1].hp -= 1;
+            }
+          }
+        }
+      : how === "set"
+        ? () => {
+            for (let p = 0; p < HIT_PASSES; p++) {
+              for (let i = 0; i < HITS; i++) {
+                const target = targets[i]!;
+                world.set(target, Hp, { hp: world.get(target, Hp)!.hp - 1 });
+              }
+            }
+          }
+        : () => {
+            for (let p = 0; p < HIT_PASSES; p++) {
+              let hp: Float64Array | undefined;
+              view.eachChunk((_start, _end, _position, health) => {
+                hp = health.hp;
+              });
+              for (let i = 0; i < HITS; i++) {
+                hp![rowOfTarget[i]!]! -= 1;
+              }
+            }
+          },
+    runs,
+    warmup
+  );
+  let lost = 0;
+  for (const enemy of horde) {
+    lost += 1e9 - world.get(enemy, Hp)!.hp;
+  }
+  if (lost !== (runs + warmup) * HIT_PASSES * HITS) {
+    throw new Error(`The horde lost ${lost} hp, not one for each hit.`);
+  }
+  return ms / (HIT_PASSES * HITS);
+};
+
 /** pos += vel * dt over what a query matches, written as a system would. */
 const step = (world: World, spec: typeof Moving): void => {
   world.view(spec).eachChunk((start, end, pos, vel) => {
@@ -280,6 +356,76 @@ export const inUnit = (
         : variant.unit === "bytes"
           ? { value: ms / 1e6, unit: "MB held" }
           : { value: (ms * 1e6) / N, unit: "ns/entity" };
+
+/**
+ * What a hash check costs a world of 1,000 entities that holds a stage's
+ * ground, 101 by 101 heights in f64: as a `Field.array`, as a `Field.ref`
+ * whose codec writes base64 text, as grimbonk's port held them for want of
+ * an array field, or not at all. A hash check is a full hash, which a replay
+ * and a session take, and which hashes every column again.
+ */
+const groundHash = (held: "array" | "ref" | "none"): Variant => ({
+  unit: "matches",
+  label: `world._fullHash(): 1,000 entities, ${held === "none" ? "and no ground" : held === "array" ? "and 101 × 101 f64 heights in a Field.array" : "and the heights in a Field.ref of base64"}`,
+  run: () => {
+    const side = 101;
+    const heights = Float64Array.from(
+      { length: side * side },
+      (_, i) => Math.sin(i) * 7
+    );
+    const Body = Component.define("bench/Body", {
+      x: Field.f64,
+      y: Field.f64,
+      z: Field.f64,
+    });
+    const world = new World();
+    for (let i = 0; i < 1000; i++) {
+      world.spawn(Body.of({ x: i, y: 0, z: i }));
+    }
+    // Made here, so that no other variant's program has them.
+    if (held === "array") {
+      const Ground = Component.singleton(
+        "bench/Ground",
+        { heights: Field.array(Field.f64, side * side) },
+        { heights }
+      );
+      world.singleton(Ground).heights = heights;
+    } else if (held === "ref") {
+      const Ground = Component.singleton(
+        "bench/Ground",
+        {
+          heights: Field.ref<Float64Array>(
+            {
+              encode: (value) =>
+                Buffer.from(
+                  value.buffer,
+                  value.byteOffset,
+                  value.byteLength
+                ).toString("base64"),
+              decode: (data) =>
+                new Float64Array(
+                  Uint8Array.from(Buffer.from(data as string, "base64")).buffer
+                ),
+            },
+            new Float64Array(0)
+          ),
+        },
+        { heights: new Float64Array(0) }
+      );
+      world.singleton(Ground).heights = heights;
+    }
+    let sink = 0;
+    const ms = measure(
+      () => {
+        sink ^= world._fullHash();
+      },
+      300,
+      80
+    );
+    void sink;
+    return ms;
+  },
+});
 
 export const variants: Record<string, Variant> = {
   raw: {
@@ -862,6 +1008,10 @@ export const variants: Record<string, Variant> = {
     },
   },
 
+  hashGround: groundHash("array"),
+  hashGroundRef: groundHash("ref"),
+  hashGroundNone: groundHash("none"),
+
   // Change detection. A write is noticed per row, and only for a component
   // some query watches: here Position, watched by `Repositioned`. Before
   // each timed pass the watching query visits, untimed, so that the pass
@@ -1418,6 +1568,24 @@ export const variants: Record<string, Variant> = {
         }
       );
     },
+  },
+
+  // A few of a horde by id, as a shot hits the enemies a spatial index
+  // found: 200 hits a pass on 500 enemies. A visit is one hit.
+  atById: {
+    unit: "visit",
+    label: "at: 200 hits on 500 by id, an accessor each",
+    run: () => hitting("at"),
+  },
+  getSetById: {
+    unit: "visit",
+    label: "the same with world.get and world.set",
+    run: () => hitting("set"),
+  },
+  heldColumns: {
+    unit: "visit",
+    label: "the same by row, eachChunk's columns kept past it",
+    run: () => hitting("held"),
   },
 };
 

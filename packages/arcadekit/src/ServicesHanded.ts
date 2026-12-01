@@ -7,7 +7,6 @@ import type {
   ValueOf,
 } from "./Ecs/component.ts";
 import type { PatchOf, RelationDef } from "./Ecs/relation.ts";
-import { placed } from "./Ecs/Spawned.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { World as EcsWorld } from "./Ecs/World.ts";
 import type { Event, Reader, ReadingEvents } from "./Event.ts";
@@ -75,7 +74,7 @@ class Read implements ReadingWorld {
   }
 
   placed(id: Spawned): Entity | undefined {
-    return placed(this.#world, id);
+    return this.#world.placed(id);
   }
 
   singleton<S extends Schema>(spec: SingletonSpec<S>): Singleton.Read<S> {
