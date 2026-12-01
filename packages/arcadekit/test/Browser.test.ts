@@ -2483,7 +2483,7 @@ describe("a page's sound", () => {
 
   /** What the page's sound says when it is played after it was let go. */
   const LET_GO =
-    /The page's sound was played after it was let go: the app that opened it was closed\. Nothing would be heard/u;
+    /The page's sound was played after it was let go: what opened it, an app or Sound\.openPlayer, was closed\. Nothing would be heard/u;
 
   /** What is said, once, of a sound of a sheet the page was not given. */
   const NOT_GIVEN = (sound: string): string =>
@@ -3808,6 +3808,85 @@ describe("a page's sound", () => {
         yield* three.close;
         expect(audio.closed).toBe(2);
         expect(page.total).toBe(0);
+      })
+  );
+
+  it.effect(
+    "plays with no app through a player of the program's own, on the audio its apps play through, which it keeps open, with its music, from one app to the next",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        const audio = makeAudio();
+        let made = 0;
+        const Title = Sound.sheet("br/Title", { theme: "/thud.wav" });
+        const provided = yield* Effect.scoped(
+          Layer.build(
+            Audio.layerSound([Coins, Title], {
+              window: page,
+              audio: () => {
+                made++;
+                return audio;
+              },
+              decode: decodeInto([]),
+            })
+          )
+        ).pipe(
+          Effect.provideService(Driver.Display, Driver.makeManualDisplay()),
+          Effect.provide(Assets.layer(Assets.makeMemory(sounds)))
+        );
+        // The title screen, opened for as long as the program runs: no app
+        // is made.
+        const program = Scope.makeUnsafe();
+        const sound = yield* Sound.openPlayer.pipe(
+          Scope.provide(program),
+          Effect.provideContext(provided)
+        );
+        const { coin } = yield* Effect.provideContext(
+          Sound.Clips(Coins),
+          provided
+        );
+        const { theme } = yield* Effect.provideContext(
+          Sound.Clips(Title),
+          provided
+        );
+        yield* Effect.promise(() => settle());
+        sound.music("menu", theme);
+        page.send("pointerdown");
+        sound.play(coin);
+        expect(made).toBe(1);
+        expect(audio.started).toEqual([
+          {
+            buffer: { samples: 3 },
+            rate: 1,
+            volume: 1,
+            into: audio.destination,
+          },
+        ]);
+        const menu = audio.loops[0]!;
+        expect(menu.buffer).toEqual({ samples: 5 });
+
+        // A run, then another: each plays through the same audio, which
+        // stays open between them, and the theme plays on throughout.
+        for (const run of [1, 2]) {
+          const app = yield* App.make(Clinking).pipe(
+            Effect.provideContext(provided)
+          );
+          yield* app.frame();
+          expect(audio.started.length).toBe(1 + run);
+          expect(audio.started.at(-1)?.into).toBe(audio.destination);
+          yield* app.close;
+          expect(audio.closed).toBe(0);
+        }
+        expect(made).toBe(1);
+        expect(audio.loops).toEqual([menu]);
+        expect(menu.stopped).toBeUndefined();
+
+        // The program ends: the theme stops at once, and the audio is closed.
+        yield* Scope.close(program, Exit.void);
+        expect(menu.stopped).toBe(0);
+        expect(audio.closed).toBe(1);
+        expect(page.total).toBe(0);
+        expect(() => sound.play(coin)).toThrow(LET_GO);
       })
   );
 

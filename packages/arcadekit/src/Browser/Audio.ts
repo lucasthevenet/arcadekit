@@ -116,14 +116,17 @@ export const stream = (url: string): Sound.Clip => audio.stream(url);
  * **Details**
  *
  * - It opens nothing when it is built. `Sound.plugin` opens it when the app
- *   is made, wherever the layer is provided, and the page is heard until the
- *   app is closed. Playing it after that throws, with an error that says so.
- * - The page's audio belongs to the page, not to one app. The apps made under
- *   one `Effect.provide` of the layer share one audio context, since a
- *   browser lets a page have only a few, and each file is fetched once. The
- *   audio starts when the first of those apps opens it. When the last is
- *   closed, the audio context is closed, pending file requests are
- *   cancelled, and the page is no longer listened to.
+ *   is made, and `Sound.openPlayer` when it runs, wherever the layer is
+ *   provided, and the page is heard until that app, or that player's scope,
+ *   is closed. Playing it after that throws, with an error that says so.
+ * - The page's audio belongs to the page, not to one app. The apps made, and
+ *   the players opened, under one `Effect.provide` of the layer share one
+ *   audio context, since a browser lets a page have only a few, and each
+ *   file is fetched once. The audio starts when the first of them opens it.
+ *   When the last is closed, the audio context is closed, pending file
+ *   requests are cancelled, and the page is no longer listened to. So a
+ *   player of `Sound.openPlayer` opened for the program's lifetime keeps it
+ *   open from one app to the next.
  * - The files of its sheets are fetched through `Assets.Loader` when the
  *   audio starts, and decoded as they arrive.
  * - A page can't play sound before the user interacts with it. The audio

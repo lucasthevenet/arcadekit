@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Effect, Exit, Schema } from "effect";
+import { Effect, Exit, Schema, Scope } from "effect";
 
 import * as Build from "../src/App/build.ts";
 import {
@@ -994,5 +994,101 @@ describe("a bus", () => {
         );
       }
     })
+  );
+});
+
+describe("Sound.openPlayer", () => {
+  it.effect(
+    "plays at once with no app: a cue as often as it is asked, and a channel's change once, at the volumes of its own buses",
+    () =>
+      Effect.gen(function* () {
+        const sound = Sound.makeRecorder();
+        const scope = Scope.makeUnsafe();
+        const player = yield* Sound.openPlayer.pipe(
+          Scope.provide(scope),
+          Effect.provide(Sound.layer(sound))
+        );
+        const { a, b, click } = yield* Effect.provide(
+          Sound.Clips(Sfx),
+          Sound.layerNowhere
+        );
+        expect(player.audible).toBe(true);
+        // A button pressed twice: each press is heard, at once.
+        player.play(click);
+        player.play(click, { volume: 0.5, rate: 2 });
+        expect(sound.played).toEqual([
+          { cue: "click", volume: 1, rate: 1 },
+          { cue: "click", volume: 0.5, rate: 2 },
+        ]);
+        // A screen that sets its music each time it is drawn says it once.
+        player.music("menu", a);
+        player.music("menu", a);
+        // A later track takes over, fading as asked.
+        player.music("menu", b, { fade: 1 });
+        // The music at half: what plays on it is made softer at once.
+        player.volume(Sound.MusicBus, 0.5);
+        expect(sound.scored).toEqual([
+          { channel: "menu", track: "a", volume: 1, fade: 0.5 },
+          { channel: "menu", track: "b", volume: 1, fade: 1 },
+          { channel: "menu", track: "b", volume: 0.5, fade: 0 },
+        ]);
+        player.volume(Sound.EffectsBus, 0.25);
+        player.play(click, { volume: 0.8 });
+        expect(sound.played.at(-1)).toEqual({
+          cue: "click",
+          volume: 0.2,
+          rate: 1,
+        });
+        expect(() => player.volume(Sound.MusicBus, -1)).toThrow(
+          'The bus "music" was given the volume -1.'
+        );
+        // Its scope closed, its music stops at once.
+        yield* Scope.close(scope, Exit.void);
+        expect(sound.scored.at(-1)).toEqual({
+          channel: "menu",
+          track: undefined,
+          volume: 0,
+          fade: 0,
+        });
+        expect(sound.playing.size).toBe(0);
+        // Where nothing says where sound goes, it goes nowhere.
+        expect((yield* Effect.scoped(Sound.openPlayer)).audible).toBe(false);
+      })
+  );
+
+  it.effect(
+    "plays its music on while an app is made and closed, which silences only its own",
+    () =>
+      Effect.gen(function* () {
+        const sound = Sound.makeRecorder();
+        const scope = Scope.makeUnsafe();
+        const player = yield* Sound.openPlayer.pipe(
+          Scope.provide(scope),
+          Effect.provide(Sound.layer(sound))
+        );
+        const { a } = yield* Effect.provide(
+          Sound.Clips(Sfx),
+          Sound.layerNowhere
+        );
+        player.music("menu", a);
+        for (const _run of [1, 2]) {
+          const app = yield* App.make(Menu.Game).pipe(
+            Effect.provide(Sound.layer(sound))
+          );
+          yield* app.frame();
+          expect(Object.fromEntries(sound.playing)).toEqual({
+            menu: "a",
+            music: "theme",
+          });
+          yield* app.close;
+          expect(Object.fromEntries(sound.playing)).toEqual({ menu: "a" });
+        }
+        // Told once, and never again: it played on throughout.
+        player.music("menu", a);
+        expect(
+          sound.scored.filter(({ channel }) => channel === "menu")
+        ).toEqual([{ channel: "menu", track: "a", volume: 1, fade: 0.5 }]);
+        yield* Scope.close(scope, Exit.void);
+      })
   );
 });

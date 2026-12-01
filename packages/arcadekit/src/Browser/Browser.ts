@@ -199,7 +199,8 @@ export interface Options {
  * - Unless `sounds` is `false`, its sound is that of `Audio.layerSound`.
  *   `Sound.plugin` opens it when the app is made, wherever the layer is
  *   provided, and keeps it open until the app is closed. The apps made under
- *   the layer share it.
+ *   the layer share it, and so does a player of `Sound.openPlayer`, which
+ *   plays with no app.
  * - It provides the `Sound.Plays` of each sheet in `sounds`, and of every
  *   sheet when `sounds` is `false`, so a game that plays from a sheet the
  *   page isn't given doesn't compile under it.
