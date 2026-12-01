@@ -19,7 +19,9 @@ export * as Component from "./Component.ts";
 export * as Driver from "./Driver.ts";
 export { Entity } from "./Ecs/component.ts";
 export type {
+  ArrayFieldDef,
   FieldDef,
+  NumberColumn,
   OnTargetDespawn,
   RefCodec,
   RequiredOf,

@@ -3,18 +3,19 @@
  *
  *   const Hero = Component.define("game/Hero", {
  *     hp: Field.i32,                                   // a number, in a typed array
+ *     cooldowns: Field.array(Field.f32, 4),            // four numbers
  *     name: Field.json<string>(""),                    // plain data
  *     born: Field.schema(Schema.Date, new Date(0)),    // any value a schema describes
  *     sprite: Field.transient<Sprite>(),               // not saved
  *   })
  *
- * Numbers go in typed fields. Any other field type says what snapshots and the
- * hash do with its value. `json`, `ref` and `schema` fields are saved and
+ * Numbers go in typed fields, alone or a fixed number at a time. Any other
+ * field type says what snapshots and the hash do with its value. `json`, `ref` and `schema` fields are saved and
  * hashed, and `transient` fields are neither.
  *
  * A component spawned or added bare, with no value, holds 0 in a number field,
- * `false` in a `bool` one, no entity in an `entity` one and undefined in a
- * `transient` one. A `json`, `ref` or `schema` field has no such zero, so it
+ * zeros in an `array` one, `false` in a `bool` one, no entity in an `entity`
+ * one and undefined in a `transient` one. A `json`, `ref` or `schema` field has no such zero, so it
  * is made with the value it holds then, its initial value.
  */
 import { Schema } from "effect";
@@ -80,6 +81,47 @@ export const u8 = Field.u8;
  * @category Fields
  */
 export const bool = Field.bool;
+/**
+ * A fixed number of numbers of one of the six number field types, such as a
+ * stage's ground of 101 by 101 heights, or a cooldown per weapon slot. The
+ * world keeps them in a typed array of their type, `length` numbers an
+ * entity, and saves, hashes and rewinds them as the bytes they are, as it
+ * does a number field.
+ *
+ *   const Ground = Singleton.define(
+ *     "game/Ground",
+ *     { heights: Field.array(Field.f64, 101 * 101), version: Field.u32 },
+ *     { heights: new Float64Array(101 * 101), version: 0 }
+ *   )
+ *
+ *   const ground = yield* Singleton.Write(Ground)  // in the code of the tick
+ *   ground.heights[i] = h                          // written in place
+ *
+ * A read hands out the world's own numbers, a `Float64Array` here, to read
+ * and write in place: a singleton's are its value's field, an entity's in
+ * `each` a view of its row, and `eachChunk` hands out the whole column, the
+ * numbers of row r at `[r * length, r * length + length)`. An assignment of
+ * an array copies its numbers in. `world.get` returns a copy.
+ *
+ * **Gotchas**
+ *
+ * - A write in place is noted as a number field's is in a loop: a query that
+ *   names the component in `Query.writes` counts it written where it visits,
+ *   and in `each`, a read of the field counts as a write of the entity's for
+ *   a change query. `Singleton.Write` counts a singleton with an array field
+ *   written when it is asked for. A write through a value kept from an
+ *   earlier tick, or through what `Singleton.Read` hands out, is missed by
+ *   the hash, a rewind and a refused action's rollback. Ask for the value
+ *   again each tick that writes it.
+ * - The length is part of the component, as a field's type is. A save of
+ *   another length is refused with `"component changed"`, and a migration's
+ *   `mapField` turns the old numbers into the new.
+ * - An assignment, a spawn or a `set` given another number of numbers
+ *   throws, naming the field.
+ *
+ * @category Fields
+ */
+export const array = Field.array;
 /**
  * A reference to another entity, such as a target or a parent. The id is stored
  * in a `Float64Array`, eight bytes per row, and is saved and hashed as a

@@ -35,6 +35,33 @@ The first argument, `"game/Hero"`, is the component's name. It identifies the co
 
 The numeric field types are `f32`, `f64`, `i32`, `u32`, `u16`, `u8`, and `entity` for an [entity id](../concepts/entities-and-systems.md#an-id-is-an-index-and-a-generation), which takes eight bytes. Each numeric field is a column of a typed array, so a loop over many entities reads numbers in order.
 
+`Field.array(Field.f32, 4)` holds a fixed number of numbers of one of the first six types, such as a cooldown per weapon slot, or a stage's ground of heights in a [singleton](singletons.md#hold-an-array-of-numbers). The world keeps them in one typed array, four numbers an entity here, and saves, hashes and rewinds them as bytes, as it does a number field.
+
+```ts
+import { Component, Field, Query, System } from "arcadekit";
+
+const Weapons = Component.define("game/Weapons", {
+  cooldowns: Field.array(Field.f32, 4),
+});
+
+const Cool = System.tick("game/Cool", function* () {
+  const armed = yield* Query.View(
+    Query.all(Weapons).pipe(Query.writes(Weapons))
+  );
+  armed.each((weapons) => {
+    const cooldowns = weapons.cooldowns;
+    for (let slot = 0; slot < cooldowns.length; slot++) {
+      cooldowns[slot] = Math.max(0, cooldowns[slot]! - 1 / 60);
+    }
+  });
+});
+```
+
+- A read hands out the world's own numbers, a `Float32Array` here, which a loop writes in place. `each` hands out a view of the entity's numbers, and `eachChunk` the whole column, the numbers of row `i` at `[i * 4, i * 4 + 4)`. `world.get` returns a copy.
+- A query that names the component in `Query.writes` counts its numbers written, as it does any field it hands out, and in `each` a read of the field counts as a write for a [change query](queries.md). A query that only reads the component hands out its numbers typed read-only.
+- Assigning an array, or giving one to a spawn or to `set`, copies its numbers in. An array of another length throws, naming the field.
+- The length is part of the component, as a field's type is. A save of another length is refused as a changed component, and a [migration](migrating-saves.md)'s `mapField` turns the old numbers into the new.
+
 Other values use a field type that declares how snapshots and the hash treat them:
 
 | Field | Holds | Saved and hashed |
@@ -47,7 +74,7 @@ Other values use a field type that declares how snapshots and the hash treat the
 
 - The hash covers exactly what a snapshot saves, in its saved form, so a world loaded from a snapshot has the same hash.
 - A snapshot fails, naming the field, when it meets a value it can't encode: a non-plain value in a `json` field, one a codec or schema rejects, or a number other than 0 or 1 that a loop wrote to a `bool` field's column. Loading fails the same way when a codec rejects a value, or a `bool` field is given another number.
-- `initial` is what a `json`, `schema` or `ref` field holds in a component [added without a value](#create-and-change-entities), where a number field holds 0, a `bool` field `false` and an `entity` field no entity. A `transient` field holds `undefined` there, as its type says.
+- `initial` is what a `json`, `schema` or `ref` field holds in a component [added without a value](#create-and-change-entities), where a number field holds 0, an `array` field zeros, a `bool` field `false` and an `entity` field no entity. A `transient` field holds `undefined` there, as its type says.
 - A `json` field takes only a type that JSON holds. `Field.json<Date>(new Date())`, or an object with a `Map` in it, doesn't compile. Give such values a schema instead.
 - The value of a `json`, `ref`, `schema` or `transient` field is read-only all the way down. Replace it with `world.set` or by assigning the field in `each`. A change in place doesn't compile, because no change query would see it and no refused action would undo it.
 - An `entity` field takes an entity and reads as an `Entity.Ref`, an id whose entity may be gone. The world's calls take an `Entity`, so pass the field through `world.live(hero.target)` first: it returns the entity while it is alive, and `undefined` once it is despawned. A component added without a value holds `Entity.none` there, which is no entity's id, so `world.live` returns `undefined` for it too. A value that points at nothing yet says so with `Entity.none`, as in `Hunter.of({ target: Entity.none })`.
