@@ -95,6 +95,7 @@ const play = Effect.fnUntraced(function* (
     return mount(root, {
       get: bridge.get,
       send: bridge.send,
+      changes: bridge.changes,
       subscribe: (view, listener) => {
         // What the game tells it: not the value a subscriber is handed at once.
         let subscribed = false;
@@ -321,11 +322,13 @@ describe("the page's UI", () => {
       "./protocol.ts",
       "./protocol.ts",
       "arcadekit/View",
+      "effect",
     ]);
     expect(imported("uiReact.ts")).toEqual([
       "./protocol.ts",
       "./protocol.ts",
       "arcadekit/View",
+      "effect",
       "react",
       "react",
       "react-dom/client",

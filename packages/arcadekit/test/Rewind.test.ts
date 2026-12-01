@@ -1317,7 +1317,7 @@ describe("the turns of a game kept by Timeline.keep", () => {
         press("KeyZ");
         expect(world.hash()).toBe(hashes[3]);
         press("KeyZ");
-        ui!.send(Timeline.Undo);
+        yield* ui!.send(Timeline.Undo);
         rest();
         expect(world.hash()).toBe(hashes[1]);
         expect(ui!.get(Where)).toEqual({ x: 1, y: 0 });
