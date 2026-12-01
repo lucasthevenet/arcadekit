@@ -68,6 +68,7 @@ The world is read-only during the frame stage. A frame system reads queries, sin
 | `alpha` | How far the frame is between the last tick and the next, from 0 to 1, for drawing a moving entity between its last position and its next |
 | `delta` | Real seconds since the previous frame |
 | `count` | How many frames have run, including this one |
+| `time` | Real seconds since the first frame, the sum of every frame's `delta`, for an animation that runs on its own clock |
 
 `Frame` holds real-time values, so a system of the tick or the input stage cannot require it. A system of the tick reads `Time`.
 

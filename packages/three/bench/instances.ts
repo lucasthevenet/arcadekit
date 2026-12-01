@@ -30,6 +30,7 @@ import {
   Color,
   Commands,
   Component,
+  Field,
   Plugin,
   Query,
   Transform2d,
@@ -161,14 +162,15 @@ const instanced =
     more: { readonly smooth?: boolean; readonly color?: typeof Color.Rgb } = {}
   ) =>
   () =>
-    Three.instances(name, {
-      of,
-      transform,
-      geometry,
-      material,
-      capacity: N,
-      ...more,
-    });
+    Three.instances(
+      Three.batch(name, {
+        geometry,
+        material,
+        capacity: N,
+        color: more.color !== undefined,
+      }),
+      { of, transform, ...more }
+    );
 
 // A flat game's entities: fewer columns, and a sine and a cosine for a turn.
 const placeFlat = () =>
@@ -191,6 +193,65 @@ const glow = () =>
     b: Math.random(),
     space: Color.Linear,
   });
+
+// The game's own loop into a batch, writing what the loop of a position
+// writes: what it costs a game to fill a batch, beside `Three.instances`.
+const Placed = Query.all(Position).pipe(Query.with(Thing));
+const filled = () => {
+  const Things = Three.batch("s", { geometry, material, capacity: N });
+  return System.frame("bench/Fill", function* () {
+    const out = yield* Things;
+    (yield* Query.View(Placed)).eachChunk((start, end, position) => {
+      const offset = out.add(start, end);
+      const { matrices } = out;
+      const { x, y, z } = position;
+      let at = (offset + start) * 16;
+      for (let i = start; i < end; i++) {
+        matrices[at] = 1;
+        matrices[at + 1] = 0;
+        matrices[at + 2] = 0;
+        matrices[at + 3] = 0;
+        matrices[at + 4] = 0;
+        matrices[at + 5] = 1;
+        matrices[at + 6] = 0;
+        matrices[at + 7] = 0;
+        matrices[at + 8] = 0;
+        matrices[at + 9] = 0;
+        matrices[at + 10] = 1;
+        matrices[at + 11] = 0;
+        matrices[at + 12] = x[i]!;
+        matrices[at + 13] = y[i]!;
+        matrices[at + 14] = z[i]!;
+        matrices[at + 15] = 1;
+        at += 16;
+      }
+    });
+  });
+};
+
+// The game's own loop over a pool's objects, claimed per run: a position,
+// and a turn from a component of the game's own, which Three.js turns
+// into a quaternion.
+const Lean = Component.define("bench/Lean", { angle: Field.f32 });
+const Leaning = Query.all(Position, Lean).pipe(Query.with(Thing));
+const claimed = () => {
+  const Things = Three.pool("t", { make: () => new Object3D() });
+  return System.frame("bench/Claim", function* () {
+    const pool = yield* Things;
+    (yield* Query.View(Leaning)).eachChunk(
+      (start, end, position, lean, entities) => {
+        const objects = pool.claim(start, end, entities);
+        const { x, y, z } = position;
+        const { angle } = lean;
+        for (let i = start; i < end; i++) {
+          const object = objects[i]!;
+          object.position.set(x[i]!, y[i]!, z[i]!);
+          object.rotation.z = angle[i]!;
+        }
+      }
+    );
+  });
+};
 
 // A look that is made of a bundle's assets, and asked each frame whether
 // they are still there: once by the system, and once before the scene is
@@ -295,10 +356,9 @@ export const variants: Record<string, Variant> = {
     run: drawn(
       () => [Thing, place(), turn(), size()],
       () =>
-        Three.objects("e", {
+        Three.objects(Three.pool("e", { make: () => new Object3D() }), {
           of: Thing,
           transform: Transform3d,
-          make: () => new Object3D(),
         })
     ),
   },
@@ -307,10 +367,9 @@ export const variants: Record<string, Variant> = {
     run: drawn(
       () => [FlatThing, placeFlat(), turnFlat(), sizeFlat()],
       () =>
-        Three.objects("j", {
+        Three.objects(Three.pool("j", { make: () => new Object3D() }), {
           of: FlatThing,
           transform: Transform2d,
-          make: () => new Object3D(),
         })
     ),
   },
@@ -366,18 +425,30 @@ export const variants: Record<string, Variant> = {
       instanced("p", Thing, Transform3d, { color: Color.Rgb, smooth: true })
     ),
   },
+  batch: {
+    label: "batch, filled by the game's loop: a position",
+    run: drawn(() => [Thing, place()], filled),
+  },
+  pool: {
+    label: "pool, claimed by the game's loop: a position and a lean",
+    run: drawn(
+      () => [Thing, place(), Lean.of({ angle: Math.random() })],
+      claimed
+    ),
+  },
   instancesFrom: {
-    label: "Three.instancesFrom: a position",
+    label: "instances of a batch from a bundle: a position",
     run: drawn(
       () => [Thing, place()],
       () =>
-        Three.instancesFrom("q", {
-          of: Thing,
-          transform: Transform3d,
-          from: Level,
-          look: ({ bark }) => ({ geometry, material: bark }),
-          capacity: N,
-        }),
+        Three.instances(
+          Three.batch("q", {
+            from: Level,
+            look: ({ bark }) => ({ geometry, material: bark }),
+            capacity: N,
+          }),
+          { of: Thing, transform: Transform3d }
+        ),
       () => Assets.during(Level)
     ),
   },

@@ -79,6 +79,9 @@ export const idOf = (id: Entity.Ref | Spawned): number =>
   id as unknown as number;
 /** @internal The entity whose id is this number, as a column of ids holds it. */
 export const entityOf = (id: number): Entity => id as unknown as Entity;
+/** @internal The ids a column of numbers holds, read-only. */
+export const entitiesOf = (column: Float64Array): ReadonlyColumn<Entity> =>
+  column as unknown as ReadonlyColumn<Entity>;
 /** @internal Whether a value is an id, which at run time is a number. */
 export const isEntity = (value: unknown): value is Entity =>
   typeof value === "number";

@@ -19,6 +19,7 @@ export interface ReferencePackage {
 export const PACKAGE_CATEGORIES: Readonly<Record<string, string>> = {
   arcadekit: "Core",
   three: "Rendering",
+  "effect-ui": "UI",
 };
 
 const OTHER = "Other";
@@ -52,6 +53,7 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
         "Component",
         "Driver",
         "Event",
+        "Exact",
         "Field",
         "Grid",
         "Overlap",
@@ -61,6 +63,8 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
         "Schemas",
         "Services",
         "Singleton",
+        "Smooth",
+        "Spatial",
         "State",
         "System",
         "Test",
@@ -96,7 +100,10 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
   ],
   three: [
     { label: "Core", modules: ["Three", "Scene", "Renderer"] },
-    { label: "Drawing", modules: ["Instances", "Objects", "Camera", "Sprite"] },
+    {
+      label: "Drawing",
+      modules: ["Instances", "Objects", "Batch", "Pool", "Camera", "Sprite"],
+    },
     { label: "Assets", modules: ["Assets", "Gltf"] },
   ],
 };

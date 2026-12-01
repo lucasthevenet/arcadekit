@@ -19,12 +19,12 @@
  * everything it holds is released.
  */
 import * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";
-import { Effect } from "effect";
+import { Effect, Queue, Stream } from "effect";
 import type { Layer, Runtime } from "effect";
 
 import type * as Assets from "../Assets.ts";
-import type * as Driver from "../Driver.ts";
-import type * as Input from "../Input.ts";
+import * as Driver from "../Driver.ts";
+import * as Input from "../Input.ts";
 import type * as Save from "../Save.ts";
 import type * as Setting from "../Setting.ts";
 import type * as Sound from "../Sound.ts";
@@ -56,7 +56,7 @@ export interface GamepadLike {
 }
 
 /**
- * The parts of an element the pointer is measured against.
+ * The parts of an element the pointer is measured against, and locked to.
  *
  * @category Models
  */
@@ -65,6 +65,7 @@ export interface PointerTarget extends EventTarget {
     readonly left: number;
     readonly top: number;
   };
+  readonly requestPointerLock?: () => unknown;
 }
 
 /**
@@ -80,6 +81,13 @@ export interface Options {
    * window.
    */
   readonly target?: PointerTarget;
+  /**
+   * Whether a press on `target` locks the pointer to it, for a camera turned
+   * with the mouse. The pointer is hidden, and only `PointerDeltaX` and
+   * `PointerDeltaY` move. Escape lets go of it, and the next press locks it
+   * again. Defaults to false.
+   */
+  readonly pointerLock?: boolean;
   /**
    * The codes of the keys whose default action in the page is prevented, such
    * as the arrows and the space bar, which scroll it.
@@ -146,6 +154,18 @@ export interface Options {
  * - Mouse buttons held together are tracked individually, even though the page
  *   reports every press but the first, and every release but the last, as
  *   moves.
+ * - `PointerDeltaX` and `PointerDeltaY` are the sum of the pointer's
+ *   `movementX` and `movementY` since the last sample, and `PointerWheel` the
+ *   sum of the wheel's `deltaY` over `target`, a line counted as 40 CSS
+ *   pixels and a page as 800. Each sample starts them again from 0.
+ * - `PointerLocked` follows the document's `pointerLockElement`, whoever
+ *   locked the pointer. With `pointerLock`, a press on `target` asks to lock
+ *   it there, and the app lets go of that lock when it is closed.
+ * - Each finger that comes down on `target` takes the lowest slot of
+ *   `Input.touch` free, by its `pointerId`, and keeps it until it is lifted,
+ *   or taken by the browser, or the page loses focus. Its deltas are how far
+ *   its place moved since the last sample. Each finger is the pointer too, as
+ *   before.
  * - Gamepads are read when the input stage samples the devices, once before
  *   each tick. Unplugging one releases all its inputs.
  * - An asset's path is read against the document's base, its `<base href>`,
@@ -197,14 +217,31 @@ export const saves = (name: string): Save.StoreShape => storage.saves(name);
 /**
  * Where a page keeps a game's settings: its local storage, under the game's
  * name. Give it to `Setting.layer`. A setting is read from the storage the
- * first time it is asked for, and from memory after.
+ * first time it is asked for, and from memory after. `Setting.update` reads
+ * the storage each time.
  *
  *   Effect.provide(Setting.layer(Browser.settings("mygame")))
  *
+ * A setting of key `game/Volume` is kept under `mygame/setting/game/Volume`.
+ * A `prefix` keeps it under another: with `{ prefix: "mygame/" }`, a setting
+ * of key `save` is the text a game kept before under `mygame/save`.
+ *
+ * **Gotchas**
+ *
+ * - From memory, a read doesn't see what another tab of the site kept since
+ *   the first. With `cache: false`, every read is from the storage.
+ *
  * @category Services
  */
-export const settings = (name: string): Setting.StoreShape =>
-  storage.settings(name);
+export const settings = (
+  name: string,
+  options?: {
+    /** What each setting's key is prefixed with in the storage. Defaults to `<name>/setting/`. */
+    readonly prefix?: string;
+    /** Whether a setting is read from memory after the first read. Defaults to `true`. */
+    readonly cache?: boolean;
+  }
+): Setting.StoreShape => storage.settings(name, options);
 
 /**
  * Makes an image asset, an `ImageBitmap` decoded and ready to draw, which is
@@ -218,6 +255,52 @@ export const settings = (name: string): Setting.StoreShape =>
  */
 export const image = (url: string): Assets.Asset<ImageBitmap> =>
   decode.image(url);
+
+/**
+ * Each press of one of `buttons`, read from the page's devices once per
+ * repaint, with no app: for the menus that a pad or the keys navigate before
+ * any run is made, or between two.
+ *
+ *   const Down = Input.button("menu/Down", ["ArrowDown", Input.padButton(0, 13)])
+ *   const Pick = Input.button("menu/Pick", ["Enter", Input.padButton(0, 0)])
+ *   Browser.presses([Down, Pick])   // Stream<typeof Down | typeof Pick>
+ *
+ * - It listens to the devices through `Input.Source` for as long as the
+ *   Stream runs, as an app does, and reads them once per frame of
+ *   `Driver.Display`. `Browser.layer` and `Browser.runMain` provide both.
+ * - A button counts once in a frame, however many of its codes went down.
+ *   Buttons pressed in one frame come in the order they are given.
+ * - A button already held when the Stream starts counts once it is let go
+ *   and pressed again, so a press made for the screen before doesn't carry
+ *   into this one.
+ * - It reads each button's own bindings, not what a game rebound.
+ *
+ * @category Constructors
+ */
+export const presses = <B extends Input.Button>(
+  buttons: readonly B[]
+): Stream.Stream<B> =>
+  Stream.callback<B>((queue) =>
+    Effect.gen(function* () {
+      const display = yield* Driver.Display;
+      const devices = yield* (yield* Input.Source).listen;
+      // What is down now went down before the Stream started.
+      devices.sample();
+      const frame = (): void => {
+        const { pressed } = devices.sample();
+        if (pressed.length > 0) {
+          for (const button of buttons) {
+            if (button.bindings.some((code) => pressed.includes(code))) {
+              Queue.offerUnsafe(queue, button);
+            }
+          }
+        }
+        takeBack = display.request(frame);
+      };
+      let takeBack = display.request(frame);
+      yield* Effect.addFinalizer(() => Effect.sync(() => takeBack()));
+    })
+  );
 
 /**
  * Runs a game in a page, with the platform's `runMain`,

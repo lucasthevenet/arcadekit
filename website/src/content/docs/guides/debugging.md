@@ -15,21 +15,24 @@ import { Effect } from "effect";
 const Game = Plugin.make("game/Game", {});
 
 Browser.runMain(
-  Driver.run(App.define({ plugins: [Game] }), {
-    hz: 60,
-    ready: (app) =>
-      Effect.gen(function* () {
-        const runSync = Effect.runSyncWith(yield* Effect.context());
-        Object.assign(globalThis, {
-          inspect: () => runSync(app.inspect()),
-        });
-      }),
-  }),
+  Effect.scoped(
+    Effect.gen(function* () {
+      const run = yield* Driver.start(App.define({ plugins: [Game] }), {
+        hz: 60,
+      });
+      // The console runs no Effect: it is handed one that runs.
+      const runSync = Effect.runSyncWith(yield* Effect.context());
+      Object.assign(globalThis, {
+        inspect: () => runSync(run.app.inspect()),
+      });
+      return yield* run.join;
+    })
+  ),
   { target: document.querySelector("canvas")! }
 );
 ```
 
-`yield* app.inspect()` gives what the game holds and what it did last, as plain data. The browser's console runs no Effect, so the page hands it a function that runs `app.inspect()`, as above and as [calling the app from outside an Effect](running-a-game.md#call-the-app-from-outside-an-effect) says. Then type `inspect()` in the console, or `console.table(inspect().systems)` for the systems. A game's own UI can show the same data, and a test can check it.
+`yield* app.inspect()` gives what the game holds and what it did last, as plain data. The browser's console runs no Effect, so the page hands it a function that runs `app.inspect()` with `runSync`, made from the program's context, as above. `runSync` returns what `app.inspect()` gives, and throws what it fails with to the console. Then type `inspect()` in the console, or `console.table(inspect().systems)` for the systems. A game's own UI can show the same data, and a test can check it.
 
 | Field | What it holds |
 | --- | --- |

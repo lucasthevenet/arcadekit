@@ -4,7 +4,7 @@
  * continues from, and makes the app's services, runner, inbox and loop.
  * `App.make` makes its app here.
  */
-import { Context, Effect, Exit, Layer, Metric, Scope } from "effect";
+import { Context, Effect, Exit, Layer, Metric, Option, Scope } from "effect";
 import * as Scheduler from "effect/Scheduler";
 
 import * as Action from "../Action.ts";
@@ -25,7 +25,7 @@ import type { Spawned } from "../Ecs/Spawned.ts";
 import { World as EcsWorld } from "../Ecs/World.ts";
 import { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
-import { Undrawn } from "../InputControls.ts";
+import { Local, Undrawn } from "../InputControls.ts";
 import type { Migration } from "../Migrate.ts";
 import * as Plugin from "../Plugin.ts";
 import { flatten } from "../PluginOrder.ts";
@@ -36,6 +36,7 @@ import { Time, World } from "../Services.ts";
 import type { TimeState } from "../Services.ts";
 import { reading } from "../ServicesHanded.ts";
 import { prepare, refuseRemovedScopes } from "../StateWorld.ts";
+import { Outlet } from "../ViewServices.ts";
 import * as Inbox from "./Inbox.ts";
 import * as Loop from "./Loop.ts";
 import { hold, moved } from "./Parts.ts";
@@ -105,6 +106,10 @@ export interface Built<E = never, HU = never> {
  * setup fails with, and with `Save.LoadRefused` only when it is given a save.
  * It throws when it is given both a save and a seed.
  *
+ * `me` is who plays at this machine, by the name its actions are handled
+ * with, as the frame and input stages read it with `Me`: a session's `me`,
+ * and undefined for an app of its own.
+ *
  * @category Constructors
  */
 export const build = <
@@ -114,7 +119,8 @@ export const build = <
   SV extends Save.Save | undefined = undefined,
 >(
   game: Game<S, H, P>,
-  start: StartOptions<SV>
+  start: StartOptions<SV>,
+  me?: string
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
@@ -122,7 +128,7 @@ export const build = <
 > =>
   Effect.suspend(() => {
     const scope = Scope.makeUnsafe();
-    return Effect.onError(assemble(game, start, scope), (cause) =>
+    return Effect.onError(assemble(game, start, me, scope), (cause) =>
       Scope.close(scope, Exit.failCause(cause))
     );
   });
@@ -171,6 +177,7 @@ const assemble = <
 >(
   game: Game<S, H, P>,
   start: StartOptions<SV>,
+  me: string | undefined,
   scope: Scope.Closeable
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
@@ -252,7 +259,9 @@ const assemble = <
         layer = Layer.provideMerge(plugin.layer, layer);
       }
     }
-    const built = yield* Layer.buildWithScope(layer, scope);
+    const built = yield* Layer.buildWithScope(layer, scope).pipe(
+      Effect.provideService(Local, me)
+    );
     // Everything the caller provided (their services, resource overrides) is
     // captured once here and handed to every system and handler, with the
     // app's own scope in place of any the caller had.
@@ -305,9 +314,14 @@ const assemble = <
       scope,
       Effect.sync(() => locals.release())
     );
+    // What a UI hears of the game once each frame is drawn: `View.plugin`
+    // with a UI there.
+    const told = Option.getOrUndefined(
+      Context.getOption(context, Outlet)
+    )?.tell;
     // What runs between ticks hears the events of every tick, the first
-    // among them: they are kept for it from the start.
-    if (schedule.frame.length > 0) {
+    // among them: they are kept for it from the start. So does the UI.
+    if (schedule.frame.length > 0 || told !== undefined) {
       events.expect("frame", time.tick);
     }
     if (schedule.input.length > 0) {
@@ -331,7 +345,9 @@ const assemble = <
       actions,
       seed: seed ?? 0,
       locals,
+      me,
       undrawn,
+      told,
       verifyFrames: start.verifyFrames === true,
     });
     // What a run ends with is what the game's systems fail with: the loop

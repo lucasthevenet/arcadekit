@@ -3,10 +3,11 @@
  * `tick(delta)`, so the same game runs in real time, turn by turn, or as fast
  * as possible in a test.
  *
- *   Driver.run(Duel, { hz: 60 })                     // the usual entry point
- *   const step = Driver.fixedStep(app, { hz: 60 })   // by hand: yield* step(seconds)
- *   yield* Driver.frames(app, { hz: 60 })            // in a page, once per repaint
- *   yield* Driver.interval(app, { hz: 60 })          // on a timer
+ *   Driver.run(Duel, { hz: 60 })                      // the usual entry point
+ *   const run = yield* Driver.start(Duel, { hz: 60 }) // a run that a UI owns
+ *   const step = Driver.fixedStep(app, { hz: 60 })    // by hand: yield* step(seconds)
+ *   yield* Driver.frames(app, { hz: 60 })             // in a page, once per repaint
+ *   yield* Driver.interval(app, { hz: 60 })           // on a timer
  *
  * A session ticks at the `hz` all its peers are made with, so its driver
  * takes no `hz`: `Driver.frames(session)`.
@@ -15,12 +16,24 @@
  * yields it: one Effect a tick, and one a frame. It fails with what a tick
  * or a frame fails with.
  */
-import { Clock, Context, Duration, Effect, Layer, Schedule } from "effect";
+import {
+  Clock,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Schedule,
+} from "effect";
 import type { Scope } from "effect";
 
+import type * as Action from "./Action.ts";
 import * as App from "./App.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
+import type * as View from "./View.ts";
+import { Ui } from "./ViewServices.ts";
 
 /**
  * Anything with a `tick` that takes the length of the tick in seconds. A
@@ -138,6 +151,8 @@ interface Pace<E> {
   readonly maxSteps: number;
   readonly whenNeeded: boolean;
   readonly lead: () => number;
+  /** Whether the run is paused, which runs frames and no tick. */
+  readonly paused?: () => boolean;
 }
 
 /** The lead at which a driver runs a session's ticks at half their rate. */
@@ -179,11 +194,20 @@ const stepper = <E>({
   maxSteps,
   whenNeeded,
   lead,
+  paused,
 }: Pace<E>): ((realDelta: number) => Effect.Effect<number, E>) => {
   let accumulator = 0;
   // Whether the call before this one found the game at rest.
   let resting = false;
   return Effect.fnUntraced(function* (realDelta: number) {
+    if (paused?.() === true) {
+      // The time paused is not owed, and the frame stays where it was
+      // between two ticks.
+      if (app.frame !== undefined) {
+        yield* app.frame(Math.min(1, accumulator / dt), realDelta);
+      }
+      return 0;
+    }
     // The time spent at rest is not owed. A game at rest has one tick
     // ready, so that the tick a move asks for runs in the frame the move
     // arrives in, and no more than that one.
@@ -582,42 +606,21 @@ export interface Closes {
 }
 
 /**
- * The step `Driver.run` takes as `ready`.
- *
- * @category Options
+ * Runs what `made` makes until interrupted, and closes it however it ends.
+ * While `paused` says so, it runs frames and no tick.
  */
-export interface ReadyOptions<A, E, R> {
-  /**
-   * Runs once the app is made, before its first frame, with the app. The run
-   * closes the app however it ends, so the app is closed when `ready` fails.
-   */
-  readonly ready?: (app: A) => Effect.Effect<unknown, E, R>;
-}
-
-/** Runs what `made` makes until interrupted, and closes it however it ends. */
-const runMade = <
-  E3,
-  A extends (Tickable<E3> | Paced<E3>) & Closes,
-  E,
-  R,
-  E2,
-  R2,
->(
+const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
   made: Effect.Effect<A, E, R>,
-  options: ((StepOptions | PacedOptions) & ReadyOptions<A, E2, R2>) | undefined
-): Effect.Effect<never, E | E2 | E3, Exclude<R | R2, Scope.Scope>> =>
-  // Closed however `ready` or the loop ends, with nothing between the making
-  // and them that an interruption could slip into.
+  options: StepOptions | PacedOptions | undefined,
+  paused: () => boolean = () => false
+): Effect.Effect<never, E | E3, Exclude<R, Scope.Scope>> =>
+  // Closed however the loop ends, with nothing between the making and it
+  // that an interruption could slip into.
   Effect.scoped(
     Effect.uninterruptibleMask((restore) =>
       Effect.flatMap(restore(made), (target) =>
         Effect.ensuring(
-          restore(
-            Effect.andThen(
-              options?.ready?.(target) ?? Effect.void,
-              loop(paceOf(target, options))
-            )
-          ),
+          restore(loop({ ...paceOf(target, options), paused })),
           target.close
         )
       )
@@ -636,7 +639,8 @@ const runMade = <
  * It takes the options of `App.make` beside its own, `seed` or `save` among
  * them, and runs `frames` on the app it makes: once per repaint, the ticks
  * due at `hz`, then the frame stage. It never ends on its own. A program that
- * makes its app itself runs `frames` instead, and closes the app itself.
+ * makes its app itself runs `frames` instead, and closes the app itself. A
+ * UI that starts, pauses and stops runs of a game uses `Driver.start`.
  *
  * Interrupting it stops the loop and closes the app. No frame is left
  * requested, no device is listened to, and everything the plugins' layers
@@ -644,15 +648,12 @@ const runMade = <
  * or dies. The platform's `runMain` interrupts it when the page closes or the
  * process is told to stop.
  *
- * To connect something to the app before its first frame, such as a button
- * that dispatches or a menu that saves, give it as `ready`:
- * `Driver.run(Duel, { hz: 60, ready: (app) => ... })`. What `ready` acquires
- * in its scope is released when the run ends, after the app is closed. When
- * `ready` fails, the run closes the app and fails with it.
+ * A program that does something with the app as it runs, such as keeping
+ * its saves, starts it with `Driver.start`, which hands back the app.
  *
  * Provide what the game needs from outside to `Driver.run` as a whole, so it
  * stays provided for as long as the game runs. It fails with what making the
- * app, `ready`, a tick or a frame fails with, so a program catches what the
+ * app, a tick or a frame fails with, so a program catches what the
  * game's systems fail with by its tag, and dies with what one of them dies
  * with.
  *
@@ -675,7 +676,7 @@ export function run<
   SV extends Save.Save | undefined = undefined,
 >(
   game: App.Game<S, H, P>,
-  options: StepOptions & App.StartOptions<SV> & { readonly ready?: never }
+  options: StepOptions & App.StartOptions<SV>
 ): Effect.Effect<
   never,
   | Plugin.ErrorOf<P[number]>
@@ -683,68 +684,235 @@ export function run<
   | App.TickError<S, P>,
   Exclude<App.External<S, H, P>, Scope.Scope>
 >;
-export function run<
-  S extends App.Systems = readonly [],
-  H extends App.Handlers = readonly [],
-  P extends App.Plugins = readonly [],
-  SV extends Save.Save | undefined = undefined,
-  E2 = never,
-  R2 = never,
->(
-  game: App.Game<S, H, P>,
-  options: StepOptions &
-    App.StartOptions<SV> &
-    ReadyOptions<App.App<App.TickError<S, P>, App.AllHandlers<H, P>>, E2, R2>
-): Effect.Effect<
-  never,
-  | Plugin.ErrorOf<P[number]>
-  | (SV extends Save.Save ? Save.LoadRefused : never)
-  | E2
-  | App.TickError<S, P>,
-  Exclude<App.External<S, H, P> | R2, Scope.Scope>
->;
 export function run<A extends Paced<unknown> & Closes, E, R>(
   session: Effect.Effect<A, E, R>,
-  options?: PacedOptions & { readonly ready?: never }
+  options?: PacedOptions
 ): Effect.Effect<never, E | FailureOf<A>, Exclude<R, Scope.Scope>>;
-export function run<
-  A extends Paced<unknown> & Closes,
-  E,
-  R,
-  E2 = never,
-  R2 = never,
->(
-  session: Effect.Effect<A, E, R>,
-  options?: PacedOptions & ReadyOptions<A, E2, R2>
-): Effect.Effect<never, E | E2 | FailureOf<A>, Exclude<R | R2, Scope.Scope>>;
 export function run<
   S extends App.Systems,
   H extends App.Handlers,
   P extends App.Plugins,
   E,
   R,
-  E2,
-  R2,
   E3,
 >(
   target: App.Game<S, H, P> | Effect.Effect<Paced<E3> & Closes, E, R>,
   options?: (StepOptions | PacedOptions) &
-    App.StartOptions<Save.Save | undefined> & {
-      // A method, which the compiler compares both ways, so that both
-      // signatures' `ready` fit this one.
-      ready?(
-        made: (Tickable<unknown> | Paced<unknown>) & Closes
-      ): Effect.Effect<unknown, E2, R2>;
-    }
+    App.StartOptions<Save.Save | undefined>
 ) {
   return Effect.isEffect(target)
-    ? runMade<E3, Paced<E3> & Closes, E, R, E2, R2>(target, options)
+    ? runMade<E3, Paced<E3> & Closes, E, R>(target, options)
     : runMade<
         App.TickError<S, P>,
         App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
         Plugin.ErrorOf<P[number]> | Save.LoadRefused,
+        App.External<S, H, P>
+      >(App.make(target, options), options);
+}
+
+/**
+ * What `Driver.start` hands back: the app it made, and what a UI needs to
+ * pause, resume and stop the run.
+ *
+ * @typeParam A the app, or the session connected to its transport
+ * @typeParam E what a tick or a frame fails with
+ * @typeParam U its bridge, or `undefined` for a game without `View.plugin`
+ *
+ * @category Models
+ */
+export interface Running<A, E = never, U = undefined> {
+  /** The app the run made. The run closes it when it stops. */
+  readonly app: A;
+  /**
+   * The bridge the run's app hands its UI, for a game with `View.plugin`: its
+   * views to read with `changes`, its events to hear with `events`, and its
+   * actions to `send`. It is `undefined` for a game without `View.plugin`,
+   * whose type says so. A session's is `undefined` when its game lists no
+   * `View.plugin`.
+   */
+  readonly ui: U;
+  /**
+   * Pauses the run. A paused run runs no tick and no input stage, and the
+   * game stands still. Its frame stage runs each frame as before:
+   * `Frame.time` and `Frame.delta` go on, and `Frame.alpha` stays where it
+   * was. Pausing a paused run does nothing.
+   */
+  readonly pause: Effect.Effect<void>;
+  /**
+   * Resumes a paused run. The time it was paused doesn't count: the ticks
+   * owed start from the first frame after it. Resuming a run that isn't
+   * paused does nothing.
+   */
+  readonly resume: Effect.Effect<void>;
+  /** Whether the run is paused. */
+  readonly paused: boolean;
+  /**
+   * Stops the run, as closing the scope it was started in does: the loop
+   * stops, and the app is closed. Stopping a run that has stopped does
+   * nothing.
+   */
+  readonly stop: Effect.Effect<void>;
+  /**
+   * Waits for the run to end. It fails or dies with what a tick or a frame
+   * fails or dies with, once the run has closed the app, and is interrupted
+   * when the run is stopped.
+   */
+  readonly join: Effect.Effect<never, E>;
+}
+
+/**
+ * The bridge of a session's app: `undefined` when its game lists no
+ * `View.plugin`, which a session's type doesn't say.
+ */
+type SessionBridge<A> = A extends {
+  readonly app: App.Steered<infer _E, infer HU>;
+}
+  ? View.Bridge<HU extends Action.AnyHandler ? HU["action"] : never> | undefined
+  : undefined;
+
+/**
+ * Runs what `made` makes as `runMade` does, in a fiber of the scope, and
+ * hands back the run once its app is made, with the bridge its app handed
+ * its UI.
+ */
+const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
+  made: Effect.Effect<A, E, R>,
+  options: StepOptions | PacedOptions | undefined
+): Effect.Effect<Running<A, E3, U>, E, R | Scope.Scope> =>
+  // A start interrupted while it makes the app stops its run, with nothing
+  // between the fork and the wait that an interruption could slip into.
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      let paused = false;
+      // What the app hands its UI as it is made, with `View.plugin`.
+      let ui: unknown;
+      // The app, or why it wasn't made, which the start succeeds or fails
+      // with. The run itself fails only as a tick or a frame does.
+      const making = yield* Deferred.make<A, E>();
+      const fiber = yield* Effect.forkScoped(
+        runMade<E3, A, never, R>(
+          made.pipe(
+            Effect.provideService(Ui, (bridge) => {
+              ui = bridge;
+            }),
+            Effect.onExit((exit) => Deferred.done(making, exit)),
+            Effect.catchCause(() => Effect.interrupt)
+          ),
+          options,
+          () => paused
+        ),
+        { startImmediately: true }
+      );
+      // A run forked into a scope that is closed already never starts.
+      fiber.addObserver(() => Deferred.doneUnsafe(making, Effect.interrupt));
+      const app = yield* Effect.onInterrupt(
+        restore(Deferred.await(making)),
+        () => Fiber.interrupt(fiber)
+      );
+      return {
+        app,
+        ui: ui as U,
+        pause: Effect.sync(() => {
+          paused = true;
+        }),
+        resume: Effect.sync(() => {
+          paused = false;
+        }),
+        get paused() {
+          return paused;
+        },
+        stop: Fiber.interrupt(fiber),
+        join: Fiber.join(fiber),
+      };
+    })
+  );
+
+/**
+ * Starts a game and hands back its run, for a UI that starts, pauses and
+ * stops it. It makes the app and runs it as `Driver.run` does, in a fiber of
+ * the scope it is started in, and succeeds with the app and its controls
+ * once the app is made.
+ *
+ *   const run = yield* Driver.start(Duel, { hz: 60, seed: 1 })
+ *   yield* run.pause
+ *   yield* run.resume
+ *   yield* run.stop
+ *
+ * It takes the options of `Driver.run`.
+ *
+ * For a game with `View.plugin`, the run hands back the bridge its app made,
+ * as `ui`: a UI reads the game's views with `run.ui.changes(Hud)`, hears its
+ * events with `run.ui.events(Ended)`, and sends actions with
+ * `run.ui.send(Start)`. For a game without it, `ui` is `undefined`.
+ *
+ * The run belongs to the scope it is started in. Closing the scope stops it
+ * as `stop` does: the loop stops, no frame is left requested, and the app is
+ * closed. A run started in the scope of a program that `Browser.runMain`
+ * runs is stopped when the page closes.
+ *
+ * - A paused run runs no tick and no input stage, so the game stands still.
+ *   Its frame stage runs each frame, with `Frame.time` going on and
+ *   `Frame.alpha` held, so what a frame system animates on its own clock,
+ *   such as a sky or a camera, goes on. The app stays open: its devices are
+ *   listened to, and the page's sound goes on, music included.
+ * - The time a run was paused doesn't count. Ticks are owed again from the
+ *   first frame after `resume`, so the game doesn't catch up.
+ * - While its tab is hidden, a run asks for no frame, paused or not.
+ * - When a tick or a frame fails or dies, the run closes its app, and `join`
+ *   fails or dies with it. Nothing else reports it.
+ * - Runs started in one scope run side by side, each with its own loop and
+ *   its own app. Pausing or stopping one leaves the others as they are.
+ *
+ * It fails with what making the app fails with. Given an effect that makes a
+ * session connected to its transport, it runs the session at its own `hz`,
+ * as `Driver.run` does, and takes neither `hz` nor `ticks`.
+ *
+ * @category Running
+ */
+export function start<
+  S extends App.Systems = readonly [],
+  H extends App.Handlers = readonly [],
+  P extends App.Plugins = readonly [],
+  SV extends Save.Save | undefined = undefined,
+>(
+  game: App.Game<S, H, P>,
+  options: StepOptions & App.StartOptions<SV>
+): Effect.Effect<
+  Running<
+    App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
+    App.TickError<S, P>,
+    View.BridgeOf<H, P>
+  >,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P> | Scope.Scope
+>;
+export function start<A extends Paced<unknown> & Closes, E, R>(
+  session: Effect.Effect<A, E, R>,
+  options?: PacedOptions
+): Effect.Effect<
+  Running<A, FailureOf<A>, SessionBridge<A>>,
+  E,
+  R | Scope.Scope
+>;
+export function start<
+  S extends App.Systems,
+  H extends App.Handlers,
+  P extends App.Plugins,
+  E,
+  R,
+  E3,
+>(
+  target: App.Game<S, H, P> | Effect.Effect<Paced<E3> & Closes, E, R>,
+  options?: (StepOptions | PacedOptions) &
+    App.StartOptions<Save.Save | undefined>
+) {
+  return Effect.isEffect(target)
+    ? startMade<E3, Paced<E3> & Closes, E, R, unknown>(target, options)
+    : startMade<
+        App.TickError<S, P>,
+        App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
+        Plugin.ErrorOf<P[number]> | Save.LoadRefused,
         App.External<S, H, P>,
-        E2,
-        R2
+        View.BridgeOf<H, P>
       >(App.make(target, options), options);
 }

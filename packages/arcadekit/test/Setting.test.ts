@@ -132,6 +132,76 @@ describe("a setting", () => {
   );
 
   it.effect(
+    "updates to what a function makes of the value kept, or of its initial value when none is",
+    () =>
+      Effect.gen(function* () {
+        const Best = Setting.define(
+          "st/Best",
+          Schema.Record(Schema.String, Schema.Number),
+          { archer: 1 }
+        );
+        yield* Setting.update(Best, (best) => ({ ...best, knight: 3 }));
+        expect(yield* Setting.get(Best)).toEqual({ archer: 1, knight: 3 });
+        yield* pipe(
+          Best,
+          Setting.update((best) => ({ ...best, archer: 6 }))
+        );
+        expect(yield* Setting.get(Best)).toEqual({ archer: 6, knight: 3 });
+      }).pipe(Effect.provide(Setting.layer(Setting.makeMemory())))
+  );
+
+  it.effect(
+    "fails to update what its schema doesn't take, leaving it kept, and fails as a set does for what it makes",
+    () =>
+      Effect.gen(function* () {
+        let called = 0;
+        const updated = yield* Effect.exit(
+          Setting.update(Volume, (volume) => {
+            called++;
+            return volume / 2;
+          })
+        );
+        expect(updated).toEqual(
+          Exit.fail(
+            new Setting.Invalid({
+              key: "st/Volume",
+              message:
+                'The setting "st/Volume" keeps a value its schema doesn\'t take: Expected a value between 0 and 1. Set it again, or read its initial value in its place with Effect.orElseSucceed.',
+            })
+          )
+        );
+        expect(called).toBe(0);
+        const store = yield* Setting.Store;
+        expect(store.get("st/Volume")).toBe("3");
+        // A game sets the record aside, and starts over from the initial value.
+        yield* Setting.update(Volume, (volume) => volume / 2).pipe(
+          Effect.catchTag("SettingInvalid", () =>
+            Effect.gen(function* () {
+              yield* store.set("st/Volume.bad", store.get("st/Volume")!);
+              yield* Setting.set(Volume, Volume.initial / 2);
+            })
+          )
+        );
+        expect(yield* Setting.get(Volume)).toBe(0.5);
+        expect(store.get("st/Volume.bad")).toBe("3");
+        expect(
+          yield* Effect.exit(Setting.update(Volume, (volume) => volume * 4))
+        ).toEqual(
+          Exit.fail(
+            new Setting.Invalid({
+              key: "st/Volume",
+              message:
+                'The setting "st/Volume" doesn\'t take this value: Expected a value between 0 and 1',
+            })
+          )
+        );
+        expect(yield* Setting.get(Volume)).toBe(0.5);
+      }).pipe(
+        Effect.provide(Setting.layer(Setting.makeMemory({ "st/Volume": "3" })))
+      )
+  );
+
+  it.effect(
     "is read in the frame and input stages, and the game hashes the same whatever it is",
     () =>
       Effect.gen(function* () {

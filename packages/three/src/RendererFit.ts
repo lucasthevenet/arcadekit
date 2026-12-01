@@ -1,19 +1,25 @@
 import type { Camera, PerspectiveCamera } from "three";
 
-import type { FitOptions, RendererLike, RendererShape } from "./Renderer.ts";
+import type {
+  Draw,
+  FitOptions,
+  RendererLike,
+  RendererShape,
+} from "./Renderer.ts";
 
 const isPerspective = (camera: Camera): camera is PerspectiveCamera =>
   (camera as { isPerspectiveCamera?: boolean }).isPerspectiveCamera === true;
 
 /**
- * Renders through a Three.js renderer, fitting it to its canvas first unless
- * `fit` is false.
+ * Renders through a Three.js renderer, or through what `draw` made of it,
+ * fitting the renderer to its canvas first unless `fit` is false.
  *
  * @internal
  */
 export const fitted = (
   renderer: RendererLike,
-  options: FitOptions
+  options: FitOptions,
+  draw: Draw | undefined
 ): RendererShape => {
   const fit = options.fit !== false;
   let width = 0;
@@ -44,6 +50,7 @@ export const fitted = (
           ratio = r;
           renderer.setPixelRatio(r);
           renderer.setSize(w, h, false);
+          draw?.setSize?.(w, h, r);
         }
         // Asked of the camera each frame, since it can be replaced.
         if (isPerspective(camera) && camera.aspect !== w / h) {
@@ -51,7 +58,11 @@ export const fitted = (
           camera.updateProjectionMatrix();
         }
       }
-      renderer.render(scene, camera);
+      if (draw === undefined) {
+        renderer.render(scene, camera);
+      } else {
+        draw.render(scene, camera);
+      }
     },
   };
 };

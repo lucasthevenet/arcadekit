@@ -1,16 +1,10 @@
 import * as Color from "arcadekit/Color";
 import { entityGeneration, entityIndex } from "arcadekit/Ecs";
 import type { Entity, EntityColumn } from "arcadekit/Ecs";
-import {
-  DynamicDrawUsage,
-  InstancedBufferAttribute,
-  InstancedMesh,
-} from "three";
-import type { Scene as ThreeScene } from "three";
 
-import type { InstancesOptions } from "./Instances.ts";
+import type { BatchMesh } from "./BatchMesh.ts";
 import * as matrices from "./InstancesMatrices.ts";
-import type { Holdings, Kept } from "./SceneHoldings.ts";
+import type { KindOptions } from "./Three.ts";
 import { isFlat } from "./ThreeKind.ts";
 import type { Placing } from "./ThreeKind.ts";
 import { smoothOf } from "./ThreeSmooth.ts";
@@ -44,25 +38,19 @@ const onTable = (step: number): number =>
   step < 0 ? 0 : step < STEPS + 1 ? step : STEPS;
 
 /**
- * One instanced mesh, and the loops that fill its buffer from columns.
+ * The loops that fill a batch from a kind's columns, one matrix per entity,
+ * and its colour for a kind that has one. Each app has its own, handed the
+ * batch each frame.
  *
  * @internal
  */
-export class Instances implements Kept {
-  readonly mesh: InstancedMesh;
-  private readonly scene: ThreeScene;
-  /** The instances' matrices, sixteen numbers each: the mesh's own buffer. */
-  private array: Float32Array;
-  private capacity: number;
-  private count = 0;
-  /** The part of the buffer uploaded to the renderer, reused every frame. */
-  private readonly range = { start: 0, count: 0 };
+export class Instances {
+  /** The batch of this frame. */
+  private batch!: BatchMesh;
   /** What interpolates the entities between two ticks, when the system was asked to. */
   private readonly smooth: Smooth | undefined;
-  /** The instances' colours, three numbers each, for a kind that has them. */
-  private colors: Float32Array | undefined;
-  private readonly colorRange = { start: 0, count: 0 };
-  private readonly name: string;
+  /** Whether the kind has a colour. */
+  private readonly colored: boolean;
   /**
    * The four loops of the kind's transform, for a position alone, with a
    * scale, with a rotation, or with both.
@@ -73,45 +61,18 @@ export class Instances implements Kept {
   private readonly wholeLoop: Columns;
 
   constructor(
-    scene: ThreeScene,
-    name: string,
-    options: InstancesOptions & Placing,
-    private readonly holdings: Holdings
+    private readonly name: string,
+    options: KindOptions & {
+      readonly color?: typeof Color.Rgb | undefined;
+    } & Placing
   ) {
-    holdings.hold(options.geometry);
-    holdings.hold(options.material);
-    this.scene = scene;
-    this.name = name;
     this.smooth = smoothOf(options);
-    this.capacity = Math.max(1, Math.floor(options.capacity ?? 256));
-    this.array = new Float32Array(this.capacity * 16);
+    this.colored = options.color !== undefined;
     const flat = isFlat(options);
     this.placedLoop = flat ? this.placedFlat : this.placed;
     this.sizedLoop = flat ? this.sizedFlat : this.sized;
     this.turnedLoop = flat ? this.turnedFlat : this.turned;
     this.wholeLoop = flat ? this.wholeFlat : this.whole;
-    if (options.color !== undefined) {
-      this.colors = new Float32Array(this.capacity * 3);
-    }
-    this.mesh = new InstancedMesh(options.geometry, options.material, 0);
-    this.mesh.name = name;
-    // Its instances are wherever the entities are, which a bounding sphere
-    // worked out once would not follow.
-    this.mesh.frustumCulled = false;
-    this.attach();
-    options.prepare?.(this.mesh);
-    scene.add(this.mesh);
-  }
-
-  private attach(): void {
-    const attribute = new InstancedBufferAttribute(this.array, 16);
-    attribute.setUsage(DynamicDrawUsage);
-    this.mesh.instanceMatrix = attribute;
-    if (this.colors !== undefined) {
-      const colors = new InstancedBufferAttribute(this.colors, 3);
-      colors.setUsage(DynamicDrawUsage);
-      this.mesh.instanceColor = colors;
-    }
   }
 
   /**
@@ -128,24 +89,24 @@ export class Instances implements Kept {
     color: Rgb | undefined,
     entities: EntityColumn
   ): void => {
-    const from = this.count;
+    const from = this.batch.add(start, end) + start;
+    const at = from * 16;
     if (rotation === undefined) {
       if (scale === undefined) {
-        this.placedLoop(start, end, position, entities);
+        this.placedLoop(at, start, end, position, entities);
       } else {
-        this.sizedLoop(start, end, position, scale, entities);
+        this.sizedLoop(at, start, end, position, scale, entities);
       }
     } else if (scale === undefined) {
-      this.turnedLoop(start, end, position, rotation, entities);
+      this.turnedLoop(at, start, end, position, rotation, entities);
     } else {
-      this.wholeLoop(start, end, position, rotation, scale, entities);
+      this.wholeLoop(at, start, end, position, rotation, scale, entities);
     }
-    if (this.colors === undefined) {
+    if (!this.colored) {
       return;
     }
     if (color === undefined) {
-      // Read after the loop, which may have made more room.
-      this.colors.fill(1, from * 3, this.count * 3);
+      this.batch.colors.fill(1, from * 3, (from + end - start) * 3);
     } else {
       this.paint(from, start, end, color, entities);
     }
@@ -171,8 +132,7 @@ export class Instances implements Kept {
     color: Rgb,
     entities: EntityColumn
   ): void {
-    // Read after the loop, which may have made more room for both.
-    const out = this.colors!;
+    const out = this.batch.colors;
     const { space } = color;
     let { r, g, b } = color;
     if (this.smooth !== undefined) {
@@ -237,42 +197,26 @@ export class Instances implements Kept {
     );
   }
 
-  /** Makes room for `rows` more instances, and returns where the first goes. */
-  private reserve(rows: number): number {
-    const at = this.count;
-    const needed = at + rows;
-    if (needed > this.capacity) {
-      let { capacity } = this;
-      while (capacity < needed) {
-        capacity *= 2;
-      }
-      const array = new Float32Array(capacity * 16);
-      array.set(this.array.subarray(0, at * 16));
-      if (this.colors !== undefined) {
-        const colors = new Float32Array(capacity * 3);
-        colors.set(this.colors.subarray(0, at * 3));
-        this.colors = colors;
-      }
-      // A buffer cannot grow where it is: the renderer lets go of the ones
-      // it made for the old attributes, and makes new ones.
-      this.mesh.dispose();
-      this.array = array;
-      this.capacity = capacity;
-      this.attach();
+  /** Takes the batch it fills in this frame. */
+  fill(batch: BatchMesh): this {
+    if (this.colored && !batch.colored) {
+      throw new Error(
+        `Three.instances("${this.name}") gives each instance its entity's Color.Rgb, and its batch has no colour of each instance. Make the batch with color: true.`
+      );
     }
-    this.count = needed;
-    return at * 16;
+    this.batch = batch;
+    return this;
   }
 
   /** Starts a frame, with the app's store when the kind is drawn smoothly. */
   begin(stores: Stores | undefined): void {
-    this.count = 0;
     if (stores !== undefined) {
       this.smooth?.begin(stores);
     }
   }
 
   readonly placed = (
+    at: number,
     start: number,
     end: number,
     position: Xyz,
@@ -282,11 +226,11 @@ export class Instances implements Kept {
     if (smooth !== undefined) {
       position = smooth.position(start, end, position, entities);
     }
-    const at = this.reserve(end - start);
-    matrices.placed(this.array, at, start, end, position);
+    matrices.placed(this.batch.matrices, at, start, end, position);
   };
 
   readonly sized = (
+    at: number,
     start: number,
     end: number,
     position: Xyz,
@@ -298,11 +242,11 @@ export class Instances implements Kept {
       position = smooth.position(start, end, position, entities);
       scale = smooth.scale(start, end, scale, entities);
     }
-    const at = this.reserve(end - start);
-    matrices.sized(this.array, at, start, end, position, scale);
+    matrices.sized(this.batch.matrices, at, start, end, position, scale);
   };
 
   readonly turned = (
+    at: number,
     start: number,
     end: number,
     position: Xyz,
@@ -314,11 +258,11 @@ export class Instances implements Kept {
       position = smooth.position(start, end, position, entities);
       rotation = smooth.rotation(start, end, rotation, entities);
     }
-    const at = this.reserve(end - start);
-    matrices.turned(this.array, at, start, end, position, rotation);
+    matrices.turned(this.batch.matrices, at, start, end, position, rotation);
   };
 
   readonly whole = (
+    at: number,
     start: number,
     end: number,
     position: Xyz,
@@ -332,11 +276,19 @@ export class Instances implements Kept {
       rotation = smooth.rotation(start, end, rotation, entities);
       scale = smooth.scale(start, end, scale, entities);
     }
-    const at = this.reserve(end - start);
-    matrices.whole(this.array, at, start, end, position, rotation, scale);
+    matrices.whole(
+      this.batch.matrices,
+      at,
+      start,
+      end,
+      position,
+      rotation,
+      scale
+    );
   };
 
   readonly placedFlat = (
+    at: number,
     start: number,
     end: number,
     position: Xy,
@@ -346,11 +298,11 @@ export class Instances implements Kept {
     if (smooth !== undefined) {
       position = smooth.flatPosition(start, end, position, entities);
     }
-    const at = this.reserve(end - start);
-    matrices.placedFlat(this.array, at, start, end, position);
+    matrices.placedFlat(this.batch.matrices, at, start, end, position);
   };
 
   readonly sizedFlat = (
+    at: number,
     start: number,
     end: number,
     position: Xy,
@@ -362,11 +314,11 @@ export class Instances implements Kept {
       position = smooth.flatPosition(start, end, position, entities);
       scale = smooth.flatScale(start, end, scale, entities);
     }
-    const at = this.reserve(end - start);
-    matrices.sizedFlat(this.array, at, start, end, position, scale);
+    matrices.sizedFlat(this.batch.matrices, at, start, end, position, scale);
   };
 
   readonly turnedFlat = (
+    at: number,
     start: number,
     end: number,
     position: Xy,
@@ -378,11 +330,18 @@ export class Instances implements Kept {
       position = smooth.flatPosition(start, end, position, entities);
       rotation = smooth.flatRotation(start, end, rotation, entities);
     }
-    const at = this.reserve(end - start);
-    matrices.turnedFlat(this.array, at, start, end, position, rotation);
+    matrices.turnedFlat(
+      this.batch.matrices,
+      at,
+      start,
+      end,
+      position,
+      rotation
+    );
   };
 
   readonly wholeFlat = (
+    at: number,
     start: number,
     end: number,
     position: Xy,
@@ -396,40 +355,14 @@ export class Instances implements Kept {
       rotation = smooth.flatRotation(start, end, rotation, entities);
       scale = smooth.flatScale(start, end, scale, entities);
     }
-    const at = this.reserve(end - start);
-    matrices.wholeFlat(this.array, at, start, end, position, rotation, scale);
+    matrices.wholeFlat(
+      this.batch.matrices,
+      at,
+      start,
+      end,
+      position,
+      rotation,
+      scale
+    );
   };
-
-  /** Sets the mesh's instance count, and the range to upload to the renderer. */
-  finish(): void {
-    const { count, mesh, range } = this;
-    mesh.count = count;
-    if (count > 0) {
-      const attribute = mesh.instanceMatrix;
-      // Only what is drawn is sent. The one range is this object every
-      // frame: the renderer empties the list once it has sent it.
-      range.count = count * 16;
-      attribute.updateRanges.length = 0;
-      attribute.updateRanges.push(range);
-      attribute.needsUpdate = true;
-      const colors = mesh.instanceColor;
-      if (colors !== null) {
-        this.colorRange.count = count * 3;
-        colors.updateRanges.length = 0;
-        colors.updateRanges.push(this.colorRange);
-        colors.needsUpdate = true;
-      }
-    }
-  }
-
-  /** How many instances the buffer currently has room for. */
-  get room(): number {
-    return this.capacity;
-  }
-
-  dispose(): void {
-    this.scene.remove(this.mesh);
-    this.mesh.dispose();
-    this.holdings.letGo();
-  }
 }

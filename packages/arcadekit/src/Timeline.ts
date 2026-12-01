@@ -217,7 +217,7 @@ const putBack = (app: Game, moment: Moment, again: boolean): void => {
  * runs, and the app then goes back to where the game was before its last
  * turn. A game lists `Timeline.plugin` to handle it.
  *
- *   ui.send(Timeline.Undo)
+ *   yield* ui.send(Timeline.Undo)
  *
  * @category Actions
  */
@@ -405,8 +405,9 @@ const turnsOf = (app: Game, call: string): Turns => {
  * by a key, a UI or `app.enqueue`. A move the rules refuse changes nothing,
  * and is no turn.
  *
- *   Driver.run(Puzzle, { hz: 60, ticks: "whenNeeded", ready: (app) => Timeline.keep(app) })
- *   yield* Timeline.undo(app)          // or, from the game's keys and UI, Timeline.Undo
+ *   const run = yield* Driver.start(Puzzle, { hz: 60, ticks: "whenNeeded" })
+ *   yield* Timeline.keep(run.app)
+ *   yield* Timeline.undo(run.app)      // or, from the game's keys and UI, Timeline.Undo
  *
  * **Details**
  *

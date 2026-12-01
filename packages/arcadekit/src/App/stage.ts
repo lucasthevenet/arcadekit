@@ -3,10 +3,10 @@
  * the same services wherever it runs, and gets them by its stage.
  *
  * - In the tick, it gets the world to change, the game's time and the game's
- *   random generator. It gets neither a frame nor the devices.
- * - In the frame stage, it gets the frame being drawn, and a random generator
- *   that isn't the game's.
- * - In the input stage, it gets what the devices say, and no frame.
+ *   random generator. It gets neither a frame, nor the devices, nor `Me`.
+ * - In the frame stage, it gets the frame being drawn, a random generator
+ *   that isn't the game's, and `Me`.
+ * - In the input stage, it gets what the devices say, `Me`, and no frame.
  *
  * A service a stage may not use is absent there, and the types refuse a
  * request for it. `Loop` runs the stages.
@@ -23,7 +23,15 @@ import type { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
 import { Board } from "../InputControls.ts";
 import type { Undrawn } from "../InputControls.ts";
-import { Commands, Events, Frame, Random, Time, World } from "../Services.ts";
+import {
+  Commands,
+  Events,
+  Frame,
+  Me,
+  Random,
+  Time,
+  World,
+} from "../Services.ts";
 import type { FrameState, TimeState } from "../Services.ts";
 import { TIME, handed, hearing, reading } from "../ServicesHanded.ts";
 import * as System from "../System.ts";
@@ -143,7 +151,7 @@ export class LocalStore {
  * and no `Commands`: an object of their own each, with nothing that changes
  * the game even to a cast. What is random there comes from a generator of its
  * own, seeded with `seed`, which is no part of the world. An action issued
- * there is input from outside.
+ * there is input from outside, and `Me` names who issues it.
  *
  * @category Constructors
  */
@@ -157,6 +165,8 @@ export const between = (
     readonly seed: number;
     /** What the app's systems keep between frames, `System.local`'s values. */
     readonly locals: LocalStore;
+    /** Who plays at this machine, `Me`. */
+    readonly me: string | undefined;
   }
 ): Context.Context<unknown> => {
   const random = new Rng(parts.seed);
@@ -170,6 +180,7 @@ export const between = (
     Context.add(Action.Actions, parts.actions),
     Context.add(Random, random),
     Context.add(EffectRandom.Random, effectRandom(random)),
+    Context.add(Me, parts.me),
     Context.omit(Commands)
   );
 };

@@ -1,9 +1,9 @@
 ---
 title: "Vectors and overlaps"
-description: "Vec2 measures and scales two-dimensional vectors in a loop, Overlap tells whether circles and boxes touch, and Overlap.pairs finds every bullet that meets an enemy."
+description: "Vec2 measures and scales two-dimensional vectors in a loop, Overlap tells whether circles and boxes touch, Overlap.pairs finds every bullet that meets an enemy, and Spatial finds who is near a place."
 ---
 
-An **overlap** is two shapes that touch. `Overlap` tests circles and boxes, and finds every pair of entities of two queries whose shapes touch, such as the bullets that meet an enemy. `Vec2` is the arithmetic of a direction or a speed in two dimensions. Both are plain functions, made to be called inside a loop of the tick: they allocate nothing, and give the same answer on every machine.
+An **overlap** is two shapes that touch. `Overlap` tests circles and boxes, and finds every pair of entities of two queries whose shapes touch, such as the bullets that meet an enemy. `Vec2` is the arithmetic of a direction or a speed in two dimensions. Both are plain functions, made to be called inside a loop of the tick: they allocate nothing, and give the same answer on every machine. `Spatial` finds who is near a place among many entities, many times a tick.
 
 ## Move at the same speed in every direction
 
@@ -109,5 +109,60 @@ A shape is a component beside `Transform2d.Position`: `Overlap.Circle` gives a `
 
 - Pairs come in the order of the first query's entities, and for each, of the second's, so a replay hits the same enemies.
 - Where the entities are is read once, when the call begins.
-- It tests every pair: about 2.5 ms for a thousand bullets against a thousand enemies. Keep the two queries to what can touch, with a tag or `Query.without`.
+- It tests every pair: about 2.5 ms for a thousand bullets against a thousand enemies. Keep the two queries to what can touch, with a tag or `Query.without`, or ask a [spatial index](#find-who-is-near-a-place) for each bullet.
 - Shapes ignore `Transform2d.Rotation` and `Transform2d.Scale`.
+
+## Find who is near a place
+
+A horde asks who is near many times a tick: each enemy keeps apart from the others, a weapon aims at the nearest, a shot hits what it reaches. A `Spatial.Index` puts each entity of a query in a square cell of the plane, and a query looks only in the cells its circle covers.
+
+```ts
+import {
+  Component,
+  Field,
+  Query,
+  Singleton,
+  Spatial,
+  System,
+  Transform2d,
+} from "arcadekit";
+
+const Enemy = Component.tag("game/Enemy");
+
+const Crowd = Singleton.define(
+  "game/Crowd",
+  { near: Field.transient<Spatial.Index>() },
+  { near: undefined }
+);
+
+const Enemies = Query.all(Transform2d.Position).pipe(Query.with(Enemy));
+const Pushed = Enemies.pipe(Query.writes(Transform2d.Position));
+
+export const KeepApart = System.tick("game/KeepApart", function* () {
+  const crowd = yield* Singleton.Write(Crowd);
+  crowd.near ??= Spatial.make({ cell: 2 });
+  const near = crowd.near;
+  Spatial.rebuild(near, yield* Query.View(Enemies), "x", "y");
+  const found: number[] = [];
+  (yield* Query.View(Pushed)).each((position, self) => {
+    const count = Spatial.within(near, position.x, position.y, 1, found);
+    for (let i = 0; i < count; i++) {
+      const row = found[i]!;
+      if (near.entities[row] !== self) {
+        position.x += (position.x - near.x[row]!) * 0.1;
+        position.y += (position.y - near.y[row]!) * 0.1;
+      }
+    }
+  });
+});
+```
+
+`Spatial.rebuild` reads where every entity of the query is, from two number fields of its first term. Here they are `"x"` and `"y"` of `Transform2d.Position`. A game in three dimensions on the ground gives `"x"` and `"z"` of `Transform3d.Position`.
+
+`Spatial.within` writes the rows of the index whose entity is within the radius to `found`, and returns how many it wrote. A row's entity is `near.entities[row]`, and where the entity was at the rebuild is `near.x[row]` and `near.y[row]`. A move in the loop changes none of them, so every enemy here is pushed by where the others were when the tick began.
+
+- The index is a cache of the world. Rebuild it in each tick before the tick asks it, and keep it in a `Field.transient` field of a singleton. No save holds it and the hash leaves it out. After a load the field is `undefined`, and `??=` makes the index again.
+- The rows come in an order that depends only on where the entities are and on their ids, so every peer and every replay finds them in the same order. The order goes cell by cell, and is not nearest first. An entity finds itself.
+- Give `Spatial.within` the same array each time, and a query allocates nothing.
+- Make a cell as wide as the circle most queries ask about, twice its radius. Such a circle covers four cells at most. A query looks in every cell of the square around its circle, so a far wider circle looks in many more.
+- Among 2,000 entities on 100 by 100, in cells of 4, a rebuild takes about 130 µs, and 2,000 queries of a radius of 2 take about 340 µs. Testing every entity for each query takes 5.3 ms.

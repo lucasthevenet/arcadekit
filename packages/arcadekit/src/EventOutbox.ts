@@ -266,9 +266,16 @@ export class Outbox {
     return listener;
   }
 
-  /** Returns a place for outside code, which hears what is told from now on. */
-  outside<P>(def: Event<P>): Listener<P> {
-    const listener = new Listener(this, def, undefined, this.tail);
+  /**
+   * Returns a place for outside code, which hears what is told from now on,
+   * or, given a stage, from where that stage last ran.
+   */
+  outside<P>(def: Event<P>, since?: Stage): Listener<P> {
+    const from =
+      since === undefined
+        ? this.tail
+        : (this.seen.get(since)?.told ?? this.tail);
+    const listener = new Listener(this, def, undefined, from);
     const outsider = new WeakRef<Listener<unknown>>(listener);
     this.outsiders.add(outsider);
     this.forgotten.register(listener, outsider);

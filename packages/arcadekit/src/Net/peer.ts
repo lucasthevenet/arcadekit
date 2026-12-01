@@ -12,13 +12,15 @@ import type { Session } from "./Session.ts";
 
 /**
  * What a peer is told of its game: what it simulates, as `Message.Made`'s
- * `game` hashes it, who it is, who plays, how many ticks a second, and how far it
- * sends and runs ahead. `Session.Options` documents the rest.
+ * `game` hashes it, what its data is, who it is, who plays, how many ticks a
+ * second, and how far it sends and runs ahead. `Session.Options` documents
+ * the rest.
  *
  * @internal
  */
 export interface Options {
   readonly game: number;
+  readonly alike: string | undefined;
   readonly me: string;
   readonly others: readonly string[];
   readonly hz: number;
@@ -28,6 +30,17 @@ export interface Options {
 
 /** Orders names by code unit, which is the same on every machine. */
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Where a peer of the game stands, as this one knows it. A peer is playing
+ * until its last message arrives. It is leaving while a message of an
+ * earlier tick is still missing. It has left once every message up to its
+ * last tick is in, and no later tick waits for it.
+ */
+type Standing =
+  | { readonly is: "playing" }
+  | { readonly is: "leaving"; readonly last: number }
+  | { readonly is: "left"; readonly last: number };
 
 /**
  * What a peer needs from its app. Every app provides it.
@@ -54,7 +67,7 @@ export const build = <E, A extends PeerApp<E>>(
   take: (issued: (name: string, payload: unknown) => void) => Reins<E>,
   options: Options
 ): Omit<Session<E>, "app"> & { readonly app: A } => {
-  const { ahead, delay, game, hz, me: peer } = options;
+  const { ahead, alike, delay, game, hz, me: peer } = options;
   if (!Number.isSafeInteger(delay) || delay < 0) {
     throw new Error(
       `A session's delay is a whole number of ticks, 0 or more, and this one is ${delay}.`
@@ -85,15 +98,24 @@ export const build = <E, A extends PeerApp<E>>(
   });
 
   const start = app.time.tick;
-  const made: Made = { game, hz, peers, start };
+  const made: Made = {
+    ...(alike === undefined ? {} : { alike }),
+    game,
+    hz,
+    peers,
+    start,
+  };
   // Per peer, the actions of each tick that may still have to be run.
   const held = new Map<string, Map<number, readonly Issued[]>>();
   // Per peer, the first tick its message is missing for: every one before
-  // it is in. This peer's own is the first tick it has made none for.
+  // it is in. This peer's own is the first tick it has made none for. A
+  // peer that has left is missing none, at any tick.
   const have = new Map<string, number>();
+  const standing = new Map<string, Standing>();
   for (const name of peers) {
     held.set(name, new Map());
     have.set(name, start);
+    standing.set(name, { is: "playing" });
   }
   const own = held.get(peer)!;
   let outbox: Message[] = [];
@@ -121,9 +143,16 @@ export const build = <E, A extends PeerApp<E>>(
    * time a message takes and all. Below 0 when every other is ahead.
    */
   const advantage = (): number =>
-    Math.max(...Array.from(clock.values(), (at) => app.time.tick - at));
+    clock.size === 0
+      ? 0
+      : Math.max(...Array.from(clock.values(), (at) => app.time.tick - at));
 
-  /** Returns the first tick this peer is missing another peer's message for. */
+  /**
+   * Returns the first tick this peer is missing another peer's message for.
+   * Once every other peer has left, it misses none, and it is the first tick
+   * this peer has made no message for. A peer that left waits for it to pass
+   * its last tick.
+   */
   const heard = (): number => {
     let least = Number.POSITIVE_INFINITY;
     for (const [name, next] of have) {
@@ -131,7 +160,7 @@ export const build = <E, A extends PeerApp<E>>(
         least = Math.min(least, next);
       }
     }
-    return least;
+    return least === Number.POSITIVE_INFINITY ? have.get(peer)! : least;
   };
 
   /** Returns how many ticks every peer's messages have arrived for: those ticks are final. */
@@ -143,13 +172,18 @@ export const build = <E, A extends PeerApp<E>>(
     return least;
   };
 
-  /** Creates this peer's messages up to the tick `delay` ahead of `now`. */
-  const say = (now: number): void => {
+  /**
+   * Creates this peer's messages up to the tick `delay` ahead of `now`, the
+   * last of them flagged as its last when it leaves. A peer that has left
+   * creates none.
+   */
+  const say = (now: number, leaving = false): void => {
     for (let tick = have.get(peer)!; tick <= now + delay; tick++) {
       // What was issued up to now applies on the last of them. The ones
       // before it, which only a session's first tick has, are empty.
-      const actions = tick === now + delay ? issued : [];
-      if (tick === now + delay) {
+      const final = tick === now + delay;
+      const actions = final ? issued : [];
+      if (final) {
         issued = [];
       }
       own.set(tick, actions);
@@ -162,7 +196,8 @@ export const build = <E, A extends PeerApp<E>>(
         actions,
         ...(hashChecks.length === 0 ? {} : { hashChecks }),
         ...(tick === start ? { made } : {}),
-        ...(acked.size === 0
+        ...(leaving && final ? { last: true as const } : {}),
+        ...(peers.length === 1
           ? {}
           : { heard: heard(), at: now, lead: advantage() }),
       };
@@ -248,6 +283,35 @@ export const build = <E, A extends PeerApp<E>>(
     }
   };
 
+  /** No longer keeps what every other peer still playing has heard. */
+  const forget = (): void => {
+    const everyone = Math.min(...acked.values());
+    for (const tick of kept.keys()) {
+      if (tick >= everyone) {
+        break;
+      }
+      kept.delete(tick);
+    }
+  };
+
+  /**
+   * Lets go of a peer that is leaving once every message up to its last tick
+   * is in: no tick waits for it, and nothing is kept for it to hear.
+   */
+  const settle = (name: string): void => {
+    const now = standing.get(name)!;
+    if (now.is !== "leaving" || have.get(name)! <= now.last) {
+      return;
+    }
+    standing.set(name, { is: "left", last: now.last });
+    have.set(name, Number.POSITIVE_INFINITY);
+    acked.delete(name);
+    clock.delete(name);
+    told.delete(name);
+    drift.left(name);
+    forget();
+  };
+
   /** Stops the session, after sending what the others are missing. */
   const stop = <R extends Drift.Unlike | Drift.Drifted>(
     reason: R
@@ -301,6 +365,11 @@ export const build = <E, A extends PeerApp<E>>(
     if (failed !== undefined) {
       return yield* failed;
     }
+    // A peer that left runs up to its last tick, and none after it.
+    const mine = standing.get(peer)!;
+    if (mine.is === "left" && now > mine.last) {
+      return false;
+    }
     // The devices next: what they issue goes into this tick's message.
     yield* app.input();
     say(now);
@@ -329,6 +398,19 @@ export const build = <E, A extends PeerApp<E>>(
     hz,
     delay,
     ahead,
+    get left() {
+      return peers.filter((name) => standing.get(name)!.is === "left");
+    },
+    leave: Effect.sync(() => {
+      if (standing.get(peer)!.is !== "playing") {
+        return;
+      }
+      // Its last tick is the one its next message would be for, `delay`
+      // ticks ahead, or past the last message it made while it waited.
+      say(Math.max(app.time.tick, have.get(peer)! - delay), true);
+      standing.set(peer, { is: "left", last: have.get(peer)! - 1 });
+      have.set(peer, Number.POSITIVE_INFINITY);
+    }),
     receive(message) {
       if (message.made !== undefined) {
         drift.told(message.from, message.made);
@@ -345,14 +427,7 @@ export const build = <E, A extends PeerApp<E>>(
         message.heard > said
       ) {
         acked.set(message.from, message.heard);
-        // What every other peer has heard is no longer kept.
-        const everyone = Math.min(...acked.values());
-        for (const tick of kept.keys()) {
-          if (tick >= everyone) {
-            break;
-          }
-          kept.delete(tick);
-        }
+        forget();
       }
       const turns = held.get(message.from);
       if (
@@ -364,6 +439,9 @@ export const build = <E, A extends PeerApp<E>>(
         return;
       }
       turns.set(message.tick, message.actions);
+      if (message.last === true) {
+        standing.set(message.from, { is: "leaving", last: message.tick });
+      }
       let first = have.get(message.from)!;
       while (turns.has(first)) {
         first++;
@@ -374,6 +452,7 @@ export const build = <E, A extends PeerApp<E>>(
         wrong = Math.min(wrong ?? message.tick, message.tick);
       }
       drift.heard(message.from, message.tick, message.hashChecks ?? []);
+      settle(message.from);
       if (begun) {
         compare();
       }

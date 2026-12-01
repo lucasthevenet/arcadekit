@@ -1,71 +1,48 @@
 import * as Assets from "arcadekit/Assets";
 import { entityIndex } from "arcadekit/Ecs";
-import type { Entity, EntityColumn } from "arcadekit/Ecs";
+import type { EntityColumn } from "arcadekit/Ecs";
 import * as Query from "arcadekit/Query";
 import * as System from "arcadekit/System";
-import type { Object3D, Scene as ThreeScene } from "three";
+import type { Object3D } from "three";
 
-import { FromAssets } from "./AssetsBuilt.ts";
-import type { ObjectsOptions, ObjectsShared } from "./Objects.ts";
+import type { BundledPool, Pool } from "./Pool.ts";
+import { BundledPoolHandle } from "./PoolObjects.ts";
+import type { PoolHandle, PoolObjects } from "./PoolObjects.ts";
 import { Scene } from "./Scene.ts";
-import { Holdings, heldIn } from "./SceneHoldings.ts";
-import type { Kept } from "./SceneHoldings.ts";
-import type { Entries, Needs } from "./Three.ts";
+import type { SceneShape } from "./Scene.ts";
+import type { KindOptions, Needs } from "./Three.ts";
 import { isFlat, placedBy, required } from "./ThreeKind.ts";
 import type { Placeable, Placing } from "./ThreeKind.ts";
 import { smoothOf, storesOf } from "./ThreeSmooth.ts";
 import type { Smooth, Stores } from "./ThreeSmooth.ts";
 import type { Angle, Columns, Xy, Xyz, Xyzw } from "./Util/Columns.ts";
 
-/** The options of `Three.objectsFrom`, as its system reads them. */
-interface Bundled<
-  B extends Entries,
-  O extends Object3D,
-> extends ObjectsShared<O> {
-  readonly from: Assets.Bundle<B>;
-  readonly make: (entity: Entity, assets: Assets.Loaded<B>) => O;
-}
-
-/** Either set of options, as the class that keeps the objects sees them. */
-interface ObjectsOf<O extends Object3D> extends ObjectsShared<O>, Placing {
-  // Handed the assets of its bundle, or none for a kind without one.
-  readonly make: (entity: Entity, assets: never) => O;
-}
-
-/** One object per entity, by entity index, and the loops that position them. */
-class Objects<O extends Object3D> implements Kept {
-  private readonly scene: ThreeScene;
-  private readonly options: ObjectsOf<O>;
-  /** What the objects are built from, for a kind built from assets. */
-  private readonly assets: unknown;
-  private readonly objects: (O | undefined)[] = [];
-  /** For each entity index, the entity its object was created for. */
-  private readonly owner: (Entity | undefined)[] = [];
-  /** For each entity index, the frame its entity was last found in, rotated, and scaled. */
-  private seen = new Uint32Array(0);
-  private turnedAt = new Uint32Array(0);
-  private sizedAt = new Uint32Array(0);
-  /** The entity indexes that have an object, unordered. */
-  private readonly live: number[] = [];
-  private stamp = 0;
+/**
+ * The loops that place a kind's objects, claimed from its pool, at their
+ * entities' transforms. Each app has its own, handed the pool each frame.
+ */
+class Objects<O extends Object3D> {
+  /** The pool of this frame. */
+  private pool!: PoolObjects<O>;
   /** What interpolates the objects between two ticks, when the system was asked to. */
   private readonly smooth: Smooth | undefined;
   /** Whether the kind is placed by a flat game's transform. */
   private readonly flat: boolean;
+  /**
+   * For each entity index, the number its object had in the pool when this
+   * kind last turned it, or sized it: 0 when it isn't turned, or sized.
+   */
+  private turnedBy = new Uint32Array(0);
+  private sizedBy = new Uint32Array(0);
+  /** Whether any object was ever turned, or sized: until then none is put back. */
+  private turnedAny = false;
+  private sizedAny = false;
   /** The three loops of the kind's transform, for a position, a rotation and a scale. */
   private readonly placedLoop: Columns;
   private readonly turnedLoop: Columns;
   private readonly sizedLoop: Columns;
 
-  constructor(
-    scene: ThreeScene,
-    options: ObjectsOf<O>,
-    assets: unknown,
-    private readonly holdings: Holdings
-  ) {
-    this.scene = scene;
-    this.options = options;
-    this.assets = assets;
+  constructor(options: KindOptions & Placing) {
     this.smooth = smoothOf(options);
     this.flat = isFlat(options);
     this.placedLoop = this.flat ? this.placedFlat : this.placed;
@@ -76,6 +53,8 @@ class Objects<O extends Object3D> implements Kept {
   /**
    * Places the objects of a run of rows, making the ones that are missing,
    * then turns and sizes them when their table has a rotation and a scale.
+   * An object that was turned, or sized, and whose entity no longer is, is
+   * drawn as one that never was.
    */
   readonly draw = (
     start: number,
@@ -85,60 +64,54 @@ class Objects<O extends Object3D> implements Kept {
     scale: unknown,
     entities: EntityColumn
   ): void => {
-    this.placedLoop(start, end, position, entities);
+    const { pool } = this;
+    const objects = pool.claim(start, end, entities);
+    if (this.turnedBy.length < pool.size) {
+      this.grow(pool.size);
+    }
+    this.placedLoop(objects, start, end, position, entities);
     if (rotation !== undefined) {
-      this.turnedLoop(start, end, rotation, entities);
+      this.turnedLoop(objects, start, end, rotation, entities);
+    } else if (this.turnedAny) {
+      this.unturn(objects, start, end, entities);
     }
     if (scale !== undefined) {
-      this.sizedLoop(start, end, scale, entities);
+      this.sizedLoop(objects, start, end, scale, entities);
+    } else if (this.sizedAny) {
+      this.unsize(objects, start, end, entities);
     }
   };
 
   private grow(size: number): void {
-    let length = Math.max(64, this.seen.length);
-    while (length < size) {
-      length *= 2;
-    }
-    for (const name of ["seen", "turnedAt", "sizedAt"] as const) {
-      const bigger = new Uint32Array(length);
+    for (const name of ["turnedBy", "sizedBy"] as const) {
+      const bigger = new Uint32Array(size);
       bigger.set(this[name]);
       this[name] = bigger;
     }
   }
 
-  private release(index: number): void {
-    const object = this.objects[index]!;
-    this.objects[index] = undefined;
-    this.scene.remove(object);
-    this.options.free?.(object, this.owner[index]!);
-  }
-
-  /** Creates the object of an entity that has none, or whose slot held another entity's. */
-  private adopt(index: number, entity: Entity): O {
-    if (this.objects[index] === undefined) {
-      this.live.push(index);
-    } else {
-      this.release(index);
+  /**
+   * Takes the pool it claims from in this frame. A pool made anew, from a
+   * bundle loaded again, has objects that this kind never turned nor sized.
+   */
+  claimFrom(pool: PoolObjects<O>): this {
+    if (pool !== this.pool) {
+      this.pool = pool;
+      this.turnedBy.fill(0);
+      this.sizedBy.fill(0);
     }
-    const object = this.options.make(entity, this.assets as never);
-    this.holdings.holdAll(object);
-    this.objects[index] = object;
-    this.owner[index] = entity;
-    this.turnedAt[index] = 0;
-    this.sizedAt[index] = 0;
-    this.scene.add(object);
-    return object;
+    return this;
   }
 
   /** Starts a frame, with the app's store when the kind is drawn smoothly. */
   begin(stores: Stores | undefined): void {
-    this.stamp++;
     if (stores !== undefined) {
       this.smooth?.begin(stores);
     }
   }
 
   readonly placed = (
+    objects: ReadonlyArray<O>,
     start: number,
     end: number,
     position: Xyz,
@@ -148,19 +121,8 @@ class Objects<O extends Object3D> implements Kept {
       position = this.smooth.position(start, end, position, entities);
     }
     const { x, y, z } = position;
-    const { objects, stamp } = this;
     for (let i = start; i < end; i++) {
-      const entity = entities[i]!;
-      const index = entityIndex(entity);
-      if (index >= this.seen.length) {
-        this.grow(index + 1);
-      }
-      let object = objects[index];
-      if (object === undefined || this.owner[index] !== entity) {
-        object = this.adopt(index, entity);
-      }
-      object.position.set(x[i]!, y[i]!, z[i]!);
-      this.seen[index] = stamp;
+      objects[i]!.position.set(x[i]!, y[i]!, z[i]!);
     }
   };
 
@@ -170,6 +132,7 @@ class Objects<O extends Object3D> implements Kept {
   // them, or as the game sets them.
 
   readonly placedFlat = (
+    objects: ReadonlyArray<O>,
     start: number,
     end: number,
     position: Xy,
@@ -179,24 +142,15 @@ class Objects<O extends Object3D> implements Kept {
       position = this.smooth.flatPosition(start, end, position, entities);
     }
     const { x, y } = position;
-    const { objects, stamp } = this;
     for (let i = start; i < end; i++) {
-      const entity = entities[i]!;
-      const index = entityIndex(entity);
-      if (index >= this.seen.length) {
-        this.grow(index + 1);
-      }
-      let object = objects[index];
-      if (object === undefined || this.owner[index] !== entity) {
-        object = this.adopt(index, entity);
-      }
-      object.position.x = x[i]!;
-      object.position.y = y[i]!;
-      this.seen[index] = stamp;
+      const at = objects[i]!.position;
+      at.x = x[i]!;
+      at.y = y[i]!;
     }
   };
 
   readonly turnedFlat = (
+    objects: ReadonlyArray<O>,
     start: number,
     end: number,
     rotation: Angle,
@@ -206,15 +160,18 @@ class Objects<O extends Object3D> implements Kept {
       rotation = this.smooth.flatRotation(start, end, rotation, entities);
     }
     const { angle } = rotation;
-    const { objects, stamp, turnedAt } = this;
+    const { turnedBy } = this;
+    const { serials } = this.pool;
     for (let i = start; i < end; i++) {
       const index = entityIndex(entities[i]!);
-      objects[index]!.rotation.z = angle[i]!;
-      turnedAt[index] = stamp;
+      objects[i]!.rotation.z = angle[i]!;
+      turnedBy[index] = serials[index]!;
     }
+    this.turnedAny = true;
   };
 
   readonly sizedFlat = (
+    objects: ReadonlyArray<O>,
     start: number,
     end: number,
     scale: Xy,
@@ -224,17 +181,20 @@ class Objects<O extends Object3D> implements Kept {
       scale = this.smooth.flatScale(start, end, scale, entities);
     }
     const { x, y } = scale;
-    const { objects, sizedAt, stamp } = this;
+    const { sizedBy } = this;
+    const { serials } = this.pool;
     for (let i = start; i < end; i++) {
       const index = entityIndex(entities[i]!);
-      const size = objects[index]!.scale;
+      const size = objects[i]!.scale;
       size.x = x[i]!;
       size.y = y[i]!;
-      sizedAt[index] = stamp;
+      sizedBy[index] = serials[index]!;
     }
+    this.sizedAny = true;
   };
 
   readonly turned = (
+    objects: ReadonlyArray<O>,
     start: number,
     end: number,
     rotation: Xyzw,
@@ -244,7 +204,8 @@ class Objects<O extends Object3D> implements Kept {
       rotation = this.smooth.rotation(start, end, rotation, entities);
     }
     const { x, y, z, w } = rotation;
-    const { objects, stamp, turnedAt } = this;
+    const { turnedBy } = this;
+    const { serials } = this.pool;
     for (let i = start; i < end; i++) {
       const index = entityIndex(entities[i]!);
       // An Object3D's quaternion has to be of length 1, which the game's
@@ -257,15 +218,17 @@ class Objects<O extends Object3D> implements Kept {
       const n = a * a + b * b + c * c + d * d;
       if (n > 0) {
         const s = 1 / Math.sqrt(n);
-        objects[index]!.quaternion.set(a * s, b * s, c * s, d * s);
+        objects[i]!.quaternion.set(a * s, b * s, c * s, d * s);
       } else {
-        objects[index]!.quaternion.identity();
+        objects[i]!.quaternion.identity();
       }
-      turnedAt[index] = stamp;
+      turnedBy[index] = serials[index]!;
     }
+    this.turnedAny = true;
   };
 
   readonly sized = (
+    objects: ReadonlyArray<O>,
     start: number,
     end: number,
     scale: Xyz,
@@ -275,58 +238,78 @@ class Objects<O extends Object3D> implements Kept {
       scale = this.smooth.scale(start, end, scale, entities);
     }
     const { x, y, z } = scale;
-    const { objects, sizedAt, stamp } = this;
+    const { sizedBy } = this;
+    const { serials } = this.pool;
     for (let i = start; i < end; i++) {
       const index = entityIndex(entities[i]!);
-      objects[index]!.scale.set(x[i]!, y[i]!, z[i]!);
-      sizedAt[index] = stamp;
+      objects[i]!.scale.set(x[i]!, y[i]!, z[i]!);
+      sizedBy[index] = serials[index]!;
     }
+    this.sizedAny = true;
   };
 
-  /** Releases the objects whose entities weren't found this frame. */
-  finish(): void {
-    const { flat, live, objects, seen, sizedAt, stamp, turnedAt } = this;
-    for (let k = live.length - 1; k >= 0; k--) {
-      const index = live[k]!;
-      if (seen[index] !== stamp) {
-        this.release(index);
-        live[k] = live.at(-1)!;
-        live.pop();
+  /**
+   * Puts back the rotation of the objects of these rows that this kind
+   * turned, and whose entities no longer have a rotation. An object made
+   * since keeps what `make` gave it.
+   */
+  private unturn(
+    objects: ReadonlyArray<O>,
+    start: number,
+    end: number,
+    entities: EntityColumn
+  ): void {
+    const { flat, turnedBy } = this;
+    const { serials } = this.pool;
+    for (let i = start; i < end; i++) {
+      const index = entityIndex(entities[i]!);
+      const by = turnedBy[index]!;
+      if (by === 0) {
         continue;
       }
-      // An entity that is no longer turned, or sized, is drawn as one that
-      // never was.
-      if (turnedAt[index] !== stamp && turnedAt[index] !== 0) {
-        if (flat) {
-          objects[index]!.rotation.z = 0;
-        } else {
-          objects[index]!.quaternion.identity();
-        }
-        turnedAt[index] = 0;
+      turnedBy[index] = 0;
+      if (by !== serials[index]) {
+        continue;
       }
-      if (sizedAt[index] !== stamp && sizedAt[index] !== 0) {
-        const size = objects[index]!.scale;
-        if (flat) {
-          size.x = 1;
-          size.y = 1;
-        } else {
-          size.set(1, 1, 1);
-        }
-        sizedAt[index] = 0;
+      if (flat) {
+        objects[i]!.rotation.z = 0;
+      } else {
+        objects[i]!.quaternion.identity();
       }
     }
   }
 
-  dispose(): void {
-    for (const index of this.live) {
-      this.release(index);
+  /** `unturn`, for a scale. */
+  private unsize(
+    objects: ReadonlyArray<O>,
+    start: number,
+    end: number,
+    entities: EntityColumn
+  ): void {
+    const { flat, sizedBy } = this;
+    const { serials } = this.pool;
+    for (let i = start; i < end; i++) {
+      const index = entityIndex(entities[i]!);
+      const by = sizedBy[index]!;
+      if (by === 0) {
+        continue;
+      }
+      sizedBy[index] = 0;
+      if (by !== serials[index]) {
+        continue;
+      }
+      const size = objects[i]!.scale;
+      if (flat) {
+        size.x = 1;
+        size.y = 1;
+      } else {
+        size.set(1, 1, 1);
+      }
     }
-    this.live.length = 0;
-    this.holdings.letGo();
   }
 }
 /** Reads a kind's query each frame and places its objects. */
-const placer = <O extends Object3D>(options: ObjectsShared<O> & Placing) => {
+const placer = (options: KindOptions & Placing) => {
   const smooth = options.smooth === true;
   const flat = isFlat(options);
   const { Position, Rotation, Scale } = options.transform;
@@ -340,74 +323,63 @@ const placer = <O extends Object3D>(options: ObjectsShared<O> & Placing) => {
     Query.with(...required(options)),
     Query.without(...(options.without ?? []))
   );
-  return function* (held: Objects<O>) {
+  return function* (held: Objects<Object3D>) {
     const placed = yield* Query.View(Placed);
-    // Every entity that is one of these is found here, and its object made
-    // if it is missing; whatever was not found is let go at the end.
+    // Every entity that is one of these is claimed here, and its object
+    // made if it is missing; the pool lets go of the rest before the scene
+    // is drawn.
     held.begin(smooth ? yield* storesOf(flat, false) : undefined);
     placed.eachChunk(held.draw);
-    held.finish();
   };
 };
 
 /**
- * The system of `Three.objects`.
+ * The system of `Three.objects`. Each app has its loops, by its scene, kept
+ * apart from what `Three.Render` visits each frame, which they need nothing
+ * of: the pool is its handle's. What a frame does is in plain
+ * functions, out of the system's generator: one that holds fewer values
+ * allocates less each time it runs.
  *
  * @internal
  */
-export const objects = <O extends Object3D>(
-  name: string,
-  of: Placeable<ObjectsOptions<O>>
-): System.System<never, Needs, string, "frame"> => {
-  const options = { ...of, transform: placedBy(of.transform) };
-  const place = placer(options);
-  return System.frame(name, function* () {
-    const kept = yield* Scene;
-    let held = heldIn(kept).kept.get(name) as Objects<O> | undefined;
-    if (held === undefined) {
-      held = new Objects(
-        kept.scene,
-        options,
-        undefined,
-        new Holdings(heldIn(kept).owned)
-      );
-      heldIn(kept).kept.set(name, held);
-    }
-    yield* place(held);
-  });
-};
-
-/**
- * The system of `Three.objectsFrom`.
- *
- * @internal
- */
-export const bundledObjects = <B extends Entries, O extends Object3D>(
-  name: string,
-  of: Placeable<Bundled<B, O>>
+export const objects = (
+  pool: Pool<Object3D> | BundledPool<Object3D>,
+  of: Placeable<KindOptions>
 ): System.System<never, Needs | Assets.Store, string, "frame"> => {
   const options = { ...of, transform: placedBy(of.transform) };
+  const name = options.name ?? pool.name;
   const place = placer(options);
-  return System.frame(name, function* () {
-    const kept = yield* Scene;
-    let sourced = heldIn(kept).kept.get(name) as
-      | FromAssets<Objects<O>>
-      | undefined;
-    if (sourced === undefined) {
-      const { scene } = kept;
-      const { owned } = heldIn(kept);
-      sourced = new FromAssets(
-        yield* Assets.Store,
-        options.from,
-        (assets) => new Objects(scene, options, assets, new Holdings(owned))
-      );
-      heldIn(kept).kept.set(name, sourced);
-    }
-    const held = sourced.now();
-    // Its assets are not there: there is nothing to make an object of.
+  const loops = new WeakMap<SceneShape, Objects<Object3D>>();
+  const loopsIn = (shown: SceneShape): Objects<Object3D> => {
+    let held = loops.get(shown);
     if (held === undefined) {
-      return;
+      held = new Objects(options);
+      loops.set(shown, held);
     }
-    yield* place(held);
+    return held;
+  };
+  // Made by `Three.pool`, whose handles are these classes.
+  const handle = pool as unknown as
+    | PoolHandle<Object3D>
+    | BundledPoolHandle<Object3D>;
+  if (handle instanceof BundledPoolHandle) {
+    // None while the bundle isn't loaded.
+    const ready = (shown: SceneShape, store: Assets.StoreShape) => {
+      const objects = handle.objectsIn(shown, store);
+      return objects === undefined
+        ? undefined
+        : loopsIn(shown).claimFrom(objects);
+    };
+    return System.frame(name, function* () {
+      const held = ready(yield* Scene, yield* Assets.Store);
+      if (held !== undefined) {
+        yield* place(held);
+      }
+    });
+  }
+  const ready = (shown: SceneShape) =>
+    loopsIn(shown).claimFrom(handle.objectsIn(shown));
+  return System.frame(name, function* () {
+    yield* place(ready(yield* Scene));
   });
 };
