@@ -1,6 +1,7 @@
 /**
- * The view bridge connects a game's menus and HUD to the game, whatever UI
- * library they are built with.
+ * The view bridge connects a game's menus and HUD to the game. A game's UI is
+ * built with Effect UI, through `@arcadekit/effect-ui`, which reads the bridge
+ * of each run; any other UI reads the same bridge.
  *
  *   // What the UI may see, and its value before the game publishes anything.
  *   const Hud = View.define("game/Hud", { score: 0, lives: 3 })
@@ -17,17 +18,10 @@
  *   })
  *   const Arcade = App.define({ plugins: [Game] })
  *
- *   // The app hands the UI its bridge, and nothing else.
- *   const mount = (ui: View.Bridge<typeof NewGame>) => {
- *     ui.subscribe(Hud, ({ score }) => { label.textContent = `${score}` })
- *     button.onclick = () => Effect.runSync(ui.send(NewGame))
- *   }
- *
- *   Browser.runMain(
- *     Driver.run(Arcade, { hz: 60 }).pipe(
- *       Effect.provide(View.mount(Arcade, mount))
- *     )
- *   )
+ *   // A run hands the UI its bridge, and nothing else.
+ *   const run = yield* Driver.start(Arcade, { hz: 60 })
+ *   run.ui.changes(Hud)      // Stream<{ score: number, lives: number }>
+ *   yield* run.ui.send(NewGame)
  *
  * A view is a value the game exposes to the UI. It is published from the frame
  * stage, once per frame while the UI watches it, and only when it differs from
@@ -140,12 +134,12 @@ export interface Sent {
  * What the UI receives: the game's views, and a way to request the actions
  * `Sends`.
  *
- * An app hands one to the `mount` of `View.mount(game, mount)`, and its
- * actions are every action the game has a handler for. A UI names the actions
- * it sends, as
- * `View.Bridge<typeof Start | typeof Quit>`, and is handed a bridge only if its
- * game handles each of them. A `View.Bridge` with no actions reads views and
- * sends nothing.
+ * `Driver.start` hands one back as `run.ui`, and `Test.make` as `game.ui`,
+ * and its actions are every action the game has a handler for: its type is
+ * `View.BridgeOf` the game's. A UI names the actions it sends, as
+ * `View.Bridge<typeof Start | typeof Quit>`, and takes a bridge only of a
+ * game that handles each of them. A `View.Bridge` with no actions reads views
+ * and sends nothing.
  *
  * @typeParam Sends the actions it sends
  *
@@ -161,18 +155,6 @@ export interface Bridge<
    * compare it with `===`.
    */
   readonly get: <A>(view: View<A>) => A;
-  /**
-   * Calls `listener` with the view's current value at once, as `get` reads
-   * it, then each time the view is published with a new value, and returns a
-   * function that unsubscribes. A listener that throws when it is published to
-   * fails the frame, like any bug in the frame stage, after every other
-   * listener has been called. One that throws at once throws to the caller,
-   * and isn't subscribed.
-   */
-  readonly subscribe: <A>(
-    view: View<A>,
-    listener: (value: A) => void
-  ) => () => void;
   /**
    * The view's value now, as `get` reads it, then each new value it is
    * published with, for as long as the Stream runs. The view is watched while
@@ -231,6 +213,39 @@ export type BridgeOf<H extends App.Handlers, P extends App.Plugins> = [
   ? Bridge<ActionOf<App.AllHandlers<H, P>>>
   : undefined;
 
+/**
+ * A bridge as the app makes it: with the listeners that `changes` and
+ * `events` are built on.
+ *
+ * @internal
+ */
+interface Listened extends Bridge<Action.Any> {
+  /**
+   * Calls `listener` with the view's current value at once, as `get` reads
+   * it, then each time the view is published with a new value, and returns a
+   * function that unsubscribes. A listener that throws when it is published to
+   * fails the frame, like any bug in the frame stage, after every other
+   * listener has been called. One that throws at once throws to the caller,
+   * and isn't subscribed.
+   */
+  readonly subscribe: <A>(
+    view: View<A>,
+    listener: (value: A) => void
+  ) => () => void;
+}
+
+/**
+ * Listens to a view of a bridge as its own `changes` does, outside any
+ * Effect: for the kit's tests and benchmarks.
+ *
+ * @internal
+ */
+export const listen = <A>(
+  ui: Bridge,
+  view: View<A>,
+  listener: (value: A) => void
+): (() => void) => (ui as unknown as Listened).subscribe(view, listener);
+
 const NOTHING: readonly Sent[] = Object.freeze([]);
 
 /** A listener of a view or of an event: handed a value, and nothing else. */
@@ -278,7 +293,7 @@ const hand = (
 
 /** A UI's bridge, and the app's end of it. */
 interface Opened extends PortValue {
-  readonly ui: Bridge<Action.Any>;
+  readonly ui: Listened;
 }
 
 const open = (events: EventBus): Opened => {
@@ -318,7 +333,7 @@ const open = (events: EventBus): Opened => {
       }
     };
   };
-  const ui: Bridge<Action.Any> = {
+  const ui: Listened = {
     get(view) {
       const slot = slotOf(view);
       slot.asked = true;
@@ -509,8 +524,9 @@ const Send = System.input("arcadekit/View.Send", function* () {
 });
 
 /**
- * Connects an app to its UI: with `View.mount`, it makes the bridge and hands
- * it to the UI when the app is made. A plugin whose systems are made with
+ * Connects an app to its UI: it makes the bridge and hands it to the UI when
+ * the app is made, as `Driver.start` and `Test.make` ask. A plugin whose
+ * systems are made with
  * `View.publish`, whose UI sends actions, or whose UI hears events lists it
  * in `plugins`.
  *
@@ -520,7 +536,8 @@ const Send = System.input("arcadekit/View.Send", function* () {
  * - The events the UI reads with `ui.events` are handed to it once the frame
  *   stage has run, after the views are published. While it reads none, the
  *   frame reads none.
- * - Without `View.mount`, the plugin does nothing.
+ * - Where no UI asks for the bridge, as on a server, in a replay and in most
+ *   tests, the plugin does nothing.
  *
  * @category Plugins
  */
@@ -528,69 +545,6 @@ export const plugin = Plugin.make("arcadekit/View", {
   layer: portLayer,
   systems: [Send],
 });
-
-/** Refuses a game without `View.plugin`, whose app would hand out no bridge. */
-type Listed<P extends readonly Plugin.Any[]> = [Port] extends [
-  Plugin.ProvidedOf<P[number]>,
-]
-  ? unknown
-  : { readonly plugins: "View.plugin is not among the game's plugins" };
-
-/**
- * Returns a layer that gives a game's app a UI. When the app is made, it makes
- * the bridge and hands it to `mount`, which puts the UI on the page. If `mount`
- * returns a function, the app calls it when it is closed, to take the UI off.
- *
- *   const Arcade = App.define({ plugins: [Game] })
- *   Browser.runMain(
- *     Driver.run(Arcade, { hz: 60 }).pipe(
- *       Effect.provide(View.mount(Arcade, (ui) => mountMenu(document.body, ui)))
- *     )
- *   )
- *
- * The game gives the bridge its type. The bridge sends every action the game
- * has a handler for, its plugins' among them, and no other. A game that does
- * not list `View.plugin`, itself or through one of its plugins, doesn't
- * compile. The bridge holds the views' values, their listeners and the actions
- * waiting to be issued, and nothing of the game or its world. The UI sees each
- * view at its initial value until the first frame publishes it.
- *
- * Each app made under the layer hands `mount` a bridge of its own. Where it
- * isn't provided, as on a server, in a replay and in most tests, there is no
- * UI: nothing is published, and no view is computed.
- *
- * **Gotchas**
- *
- * - Provided to the app of another game, its bridge can send an action that
- *   app has no handler for, which throws in the app's input stage. Provide it
- *   to an app of the game it was made from.
- *
- * @param game a game, as `App.define` makes it
- * @param mount puts the UI on the page, and may return what takes it off
- *
- * @category Layers
- */
-export function mount<
-  H extends readonly Action.AnyHandler[],
-  P extends readonly Plugin.Any[],
->(
-  game: {
-    readonly handlers: readonly [...H];
-    readonly plugins: readonly [...P];
-    // A game has a version, and a plugin has none.
-    readonly version: number;
-  } & Listed<P>,
-  mount: (
-    ui: Bridge<ActionOf<H[number] | Plugin.HandlerOf<P[number]>>>
-  ) => void | (() => void)
-): Layer.Layer<never>;
-// It takes nothing from its game but the type.
-export function mount(
-  _game: unknown,
-  ui: (ui: Bridge<Action.Any>) => void | (() => void)
-): Layer.Layer<never> {
-  return Layer.succeed(Ui, ui);
-}
 
 /**
  * Makes a frame-stage system that publishes a view. Each frame the UI watches

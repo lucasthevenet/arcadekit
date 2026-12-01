@@ -1107,27 +1107,13 @@ describe("a game saved to a slot", () => {
         let made:
           | Effect.Success<ReturnType<typeof App.make<[], [], [typeof Rolled]>>>
           | undefined;
-        yield* Effect.forkScoped(
-          Driver.run(Rolls, {
-            hz: 60,
-            seed: 1,
-            ready: (app) =>
-              Effect.sync(() => {
-                made = app;
-              }),
-          }).pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Driver.layer(display),
-                Sound.layer(sound),
-                View.mount(Rolls, (bridge) => {
-                  ui = bridge;
-                })
-              )
-            )
-          ),
-          { startImmediately: true }
+        const run = yield* Driver.start(Rolls, { hz: 60, seed: 1 }).pipe(
+          Effect.provide(
+            Layer.mergeAll(Driver.layer(display), Sound.layer(sound))
+          )
         );
+        made = run.app;
+        ui = run.ui;
         let now = 0;
         const frames = (count: number) => {
           for (let i = 0; i < count; i++) {
@@ -1137,7 +1123,7 @@ describe("a game saved to a slot", () => {
         };
         const app = made!;
         const world = yield* app.read(World);
-        ui!.subscribe(Distance, () => {});
+        View.listen(ui!, Distance, () => {});
         frames(1);
         yield* app.enqueue(Kick, { by: 2 });
         frames(30);
@@ -1275,7 +1261,7 @@ describe("a save the rules ask for", () => {
   );
 
   it.effect(
-    "is kept on the interval the rules keep, under Driver.run, and the game goes on from it after a reload",
+    "is kept on the interval the rules keep, under a driver, and the game goes on from it after a reload",
     () =>
       Effect.gen(function* () {
         const slots = Save.makeMemory();
@@ -1283,17 +1269,17 @@ describe("a save the rules ask for", () => {
         let made: App.Any | undefined;
         const visit = (save?: Save.Save) =>
           Effect.forkScoped(
-            Driver.run(Levels, {
-              hz: 60,
-              ...(save === undefined ? {} : { save }),
-              ready: (app) =>
-                Effect.andThen(
-                  Effect.sync(() => {
-                    made = app;
-                  }),
-                  Save.autosave(app)
-                ),
-            }).pipe(
+            Effect.scoped(
+              Effect.gen(function* () {
+                const run = yield* Driver.start(Levels, {
+                  hz: 60,
+                  ...(save === undefined ? {} : { save }),
+                });
+                made = run.app;
+                yield* Save.autosave(run.app);
+                return yield* run.join;
+              })
+            ).pipe(
               Effect.provide(
                 Layer.merge(Driver.layer(display), Save.layer(slots))
               )
@@ -1451,7 +1437,7 @@ describe("a save the rules ask for", () => {
       return Effect.gen(function* () {
         const game = yield* Test.make(Told);
         const told: Save.SlotStatus[] = [];
-        game.ui.subscribe(Status, (status) => {
+        View.listen(game.ui, Status, (status) => {
           told.push(status);
         });
         yield* game.step();
@@ -1493,7 +1479,7 @@ describe("a save the rules ask for", () => {
     return Effect.gen(function* () {
       const game = yield* Test.make(Told);
       const told: Save.SlotStatus[] = [];
-      game.ui.subscribe(Status, (status) => {
+      View.listen(game.ui, Status, (status) => {
         told.push(status);
       });
       yield* Save.autosave(game.app);
@@ -1513,17 +1499,20 @@ describe("a save the rules ask for", () => {
   });
 
   it.effect(
-    "that a store of the game's own throws for is a defect: the game stops, and Driver.run dies with what it threw",
+    "that a store of the game's own throws for is a defect: the game stops, and its run dies with what it threw",
     () =>
       Effect.gen(function* () {
         const quota = new Error("The quota is exceeded.");
         const logged: string[] = [];
         const display = Driver.makeManualDisplay();
         const running = yield* Effect.forkScoped(
-          Driver.run(Levels, {
-            hz: 60,
-            ready: (app) => Save.autosave(app),
-          }).pipe(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(Levels, { hz: 60 });
+              yield* Save.autosave(run.app);
+              return yield* run.join;
+            })
+          ).pipe(
             Effect.provide(
               Layer.mergeAll(
                 Driver.layer(display),
@@ -1550,7 +1539,7 @@ describe("a save the rules ask for", () => {
         }
         expect(logged).toEqual([]);
         const exit = running.pollUnsafe();
-        assert(exit !== undefined, "Driver.run is still running");
+        assert(exit !== undefined, "the run is still running");
         expect(Result.getOrThrow(Exit.findDefect(exit))).toBe(quota);
       }).pipe(Effect.scoped)
   );

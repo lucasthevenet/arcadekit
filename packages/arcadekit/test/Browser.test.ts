@@ -1338,13 +1338,16 @@ describe("Browser.layer", () => {
         const page = makePage();
         let made: App.Any | undefined;
         const fiber = yield* Effect.forkChild(
-          Driver.run(App.define({ plugins: [Flying] }), {
-            hz: 60,
-            ready: (app) =>
-              Effect.sync(() => {
-                made = app;
-              }),
-          }).pipe(Effect.provide(Browser.layer({ gamepads: () => [] }))),
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                App.define({ plugins: [Flying] }),
+                { hz: 60 }
+              );
+              made = run.app;
+              return yield* run.join;
+            })
+          ).pipe(Effect.provide(Browser.layer({ gamepads: () => [] }))),
           { startImmediately: true }
         );
         // The frame loop asks the page for its frames, and watches its tab.
@@ -1702,13 +1705,16 @@ describe("Browser.runMain", () => {
         let made: App.Any | undefined;
         let ended: Exit.Exit<unknown, unknown> | undefined;
         Browser.runMain(
-          Driver.run(App.define({ plugins: [Sound] }), {
-            hz: 60,
-            ready: (app) =>
-              Effect.sync(() => {
-                made = app;
-              }),
-          }),
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                App.define({ plugins: [Sound] }),
+                { hz: 60 }
+              );
+              made = run.app;
+              return yield* run.join;
+            })
+          ),
           {
             gamepads: () => [],
             preventDefault: ["Space"],

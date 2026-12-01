@@ -276,15 +276,6 @@ export interface Lobby<A, P = undefined> {
    */
   readonly start: Effect.Effect<Start<A, P>, Transport.Closed | Full>;
   /**
-   * Calls `listener` at once, then each time what `members`, `settings`,
-   * `picks` or `waitingFor` returns changes, until the game begins, and
-   * returns a function that unsubscribes. A listener that throws when the
-   * lobby changes makes `lobby.start` die with what it threw, after every
-   * other listener has been called. One that throws at once throws to the
-   * caller, and isn't subscribed.
-   */
-  readonly subscribe: (listener: () => void) => () => void;
-  /**
    * The room now, then the room each time what it says changes, until the
    * game begins, or can't, when the Stream ends. A reader that is behind
    * gets the room as it is last.
@@ -445,25 +436,16 @@ export const join = <
         waitingFor(),
       ]);
 
-    /** Calls every listener, once what the getters read has changed. */
+    /** Tells every reader of `changes`, once what the getters read has changed. */
     const notify = Effect.sync(() => {
       const now = looks();
       if (now === shown) {
         return;
       }
       shown = now;
-      // Every listener hears of it, even if one of them throws.
-      let failure: { readonly error: unknown } | undefined;
-      // Copied first: a listener may stop itself, or start another.
+      // Copied first: a reader may stop, or another start.
       for (const listener of Array.from(listeners)) {
-        try {
-          listener();
-        } catch (error) {
-          failure ??= { error };
-        }
-      }
-      if (failure !== undefined) {
-        throw failure.error;
+        listener();
       }
     });
 
@@ -789,15 +771,6 @@ export const join = <
             : Effect.fail(refused);
         }),
       start: Deferred.await(decided),
-      subscribe: (listener) => {
-        // As the lobby has it now, before the listener is kept: one that
-        // throws here is not subscribed.
-        listener();
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
       changes: Stream.callback(
         (queue) => {
           // What the room looked like when it was last handed.

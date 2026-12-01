@@ -606,46 +606,21 @@ export interface Closes {
 }
 
 /**
- * The step `Driver.run` takes as `ready`.
- *
- * @category Options
- */
-export interface ReadyOptions<A, E, R> {
-  /**
-   * Runs once the app is made, before its first frame, with the app. The run
-   * closes the app however it ends, so the app is closed when `ready` fails.
-   */
-  readonly ready?: (app: A) => Effect.Effect<unknown, E, R>;
-}
-
-/**
  * Runs what `made` makes until interrupted, and closes it however it ends.
  * While `paused` says so, it runs frames and no tick.
  */
-const runMade = <
-  E3,
-  A extends (Tickable<E3> | Paced<E3>) & Closes,
-  E,
-  R,
-  E2,
-  R2,
->(
+const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
   made: Effect.Effect<A, E, R>,
-  options: ((StepOptions | PacedOptions) & ReadyOptions<A, E2, R2>) | undefined,
+  options: StepOptions | PacedOptions | undefined,
   paused: () => boolean = () => false
-): Effect.Effect<never, E | E2 | E3, Exclude<R | R2, Scope.Scope>> =>
-  // Closed however `ready` or the loop ends, with nothing between the making
-  // and them that an interruption could slip into.
+): Effect.Effect<never, E | E3, Exclude<R, Scope.Scope>> =>
+  // Closed however the loop ends, with nothing between the making and it
+  // that an interruption could slip into.
   Effect.scoped(
     Effect.uninterruptibleMask((restore) =>
       Effect.flatMap(restore(made), (target) =>
         Effect.ensuring(
-          restore(
-            Effect.andThen(
-              options?.ready?.(target) ?? Effect.void,
-              loop({ ...paceOf(target, options), paused })
-            )
-          ),
+          restore(loop({ ...paceOf(target, options), paused })),
           target.close
         )
       )
@@ -673,15 +648,12 @@ const runMade = <
  * or dies. The platform's `runMain` interrupts it when the page closes or the
  * process is told to stop.
  *
- * To connect something to the app before its first frame, such as a button
- * that dispatches or a menu that saves, give it as `ready`:
- * `Driver.run(Duel, { hz: 60, ready: (app) => ... })`. What `ready` acquires
- * in its scope is released when the run ends, after the app is closed. When
- * `ready` fails, the run closes the app and fails with it.
+ * A program that does something with the app as it runs, such as keeping
+ * its saves, starts it with `Driver.start`, which hands back the app.
  *
  * Provide what the game needs from outside to `Driver.run` as a whole, so it
  * stays provided for as long as the game runs. It fails with what making the
- * app, `ready`, a tick or a frame fails with, so a program catches what the
+ * app, a tick or a frame fails with, so a program catches what the
  * game's systems fail with by its tag, and dies with what one of them dies
  * with.
  *
@@ -704,7 +676,7 @@ export function run<
   SV extends Save.Save | undefined = undefined,
 >(
   game: App.Game<S, H, P>,
-  options: StepOptions & App.StartOptions<SV> & { readonly ready?: never }
+  options: StepOptions & App.StartOptions<SV>
 ): Effect.Effect<
   never,
   | Plugin.ErrorOf<P[number]>
@@ -712,69 +684,29 @@ export function run<
   | App.TickError<S, P>,
   Exclude<App.External<S, H, P>, Scope.Scope>
 >;
-export function run<
-  S extends App.Systems = readonly [],
-  H extends App.Handlers = readonly [],
-  P extends App.Plugins = readonly [],
-  SV extends Save.Save | undefined = undefined,
-  E2 = never,
-  R2 = never,
->(
-  game: App.Game<S, H, P>,
-  options: StepOptions &
-    App.StartOptions<SV> &
-    ReadyOptions<App.App<App.TickError<S, P>, App.AllHandlers<H, P>>, E2, R2>
-): Effect.Effect<
-  never,
-  | Plugin.ErrorOf<P[number]>
-  | (SV extends Save.Save ? Save.LoadRefused : never)
-  | E2
-  | App.TickError<S, P>,
-  Exclude<App.External<S, H, P> | R2, Scope.Scope>
->;
 export function run<A extends Paced<unknown> & Closes, E, R>(
   session: Effect.Effect<A, E, R>,
-  options?: PacedOptions & { readonly ready?: never }
+  options?: PacedOptions
 ): Effect.Effect<never, E | FailureOf<A>, Exclude<R, Scope.Scope>>;
-export function run<
-  A extends Paced<unknown> & Closes,
-  E,
-  R,
-  E2 = never,
-  R2 = never,
->(
-  session: Effect.Effect<A, E, R>,
-  options?: PacedOptions & ReadyOptions<A, E2, R2>
-): Effect.Effect<never, E | E2 | FailureOf<A>, Exclude<R | R2, Scope.Scope>>;
 export function run<
   S extends App.Systems,
   H extends App.Handlers,
   P extends App.Plugins,
   E,
   R,
-  E2,
-  R2,
   E3,
 >(
   target: App.Game<S, H, P> | Effect.Effect<Paced<E3> & Closes, E, R>,
   options?: (StepOptions | PacedOptions) &
-    App.StartOptions<Save.Save | undefined> & {
-      // A method, which the compiler compares both ways, so that both
-      // signatures' `ready` fit this one.
-      ready?(
-        made: (Tickable<unknown> | Paced<unknown>) & Closes
-      ): Effect.Effect<unknown, E2, R2>;
-    }
+    App.StartOptions<Save.Save | undefined>
 ) {
   return Effect.isEffect(target)
-    ? runMade<E3, Paced<E3> & Closes, E, R, E2, R2>(target, options)
+    ? runMade<E3, Paced<E3> & Closes, E, R>(target, options)
     : runMade<
         App.TickError<S, P>,
         App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
         Plugin.ErrorOf<P[number]> | Save.LoadRefused,
-        App.External<S, H, P>,
-        E2,
-        R2
+        App.External<S, H, P>
       >(App.make(target, options), options);
 }
 
@@ -858,7 +790,7 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
       // with. The run itself fails only as a tick or a frame does.
       const making = yield* Deferred.make<A, E>();
       const fiber = yield* Effect.forkScoped(
-        runMade<E3, A, never, R, never, never>(
+        runMade<E3, A, never, R>(
           made.pipe(
             Effect.provideService(Ui, (bridge) => {
               ui = bridge;
@@ -906,8 +838,7 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  *   yield* run.resume
  *   yield* run.stop
  *
- * It takes the options of `Driver.run` but `ready`, since what it hands back
- * holds the app.
+ * It takes the options of `Driver.run`.
  *
  * For a game with `View.plugin`, the run hands back the bridge its app made,
  * as `ui`: a UI reads the game's views with `run.ui.changes(Hud)`, hears its

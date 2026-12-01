@@ -97,6 +97,27 @@ const position = Effect.fnUntraced(function* (app: App.Any) {
   return x;
 });
 
+/**
+ * Runs a game as `Driver.run` runs it, until interrupted, and hands its app
+ * to `made` once it is made.
+ */
+const played = <
+  S extends App.Systems,
+  H extends App.Handlers,
+  P extends App.Plugins,
+>(
+  game: App.Game<S, H, P>,
+  options: Driver.StepOptions & App.StartOptions<Save.Save | undefined>,
+  made: (app: App.App<App.TickError<S, P>, App.AllHandlers<H, P>>) => void
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const run = yield* Driver.start(game, options);
+      made(run.app);
+      return yield* run.join;
+    })
+  );
+
 describe("Driver.run", () => {
   it.effect(
     "makes the app, follows the display, and leaves nothing running when it is interrupted",
@@ -106,23 +127,14 @@ describe("Driver.run", () => {
         const display = Driver.makeManualDisplay();
         let made: App.Any | undefined;
         const fiber = yield* Effect.forkChild(
-          Driver.run(App.define({ plugins: [Game] }), {
-            hz: 60,
-            ready: (app) =>
-              Effect.sync(() => {
-                log.push(`ready, ${display.pending} frames asked for`);
-                made = app;
-              }),
+          played(App.define({ plugins: [Game] }), { hz: 60 }, (app) => {
+            log.push("made");
+            made = app;
           }).pipe(Effect.provideService(Driver.Display, display)),
           { startImmediately: true }
         );
-        // Made, with its setup run, and told to its caller before any frame
-        // is asked for.
-        expect(log).toEqual([
-          "sound opened",
-          "setup",
-          "ready, 0 frames asked for",
-        ]);
+        // Made, with its setup run.
+        expect(log).toEqual(["sound opened", "setup", "made"]);
         expect(display.pending).toBe(1);
         expect(display.watching).toBe(1);
         turn(display, 4);
@@ -141,74 +153,12 @@ describe("Driver.run", () => {
       })
   );
 
-  it.effect(
-    "lets a step before the first frame have the app with its handlers, and lets go of what it acquired",
-    () =>
-      Effect.gen(function* () {
-        const { Game, log } = makeGame();
-        const display = Driver.makeManualDisplay();
-        class Menu extends Context.Service<
-          Menu,
-          {
-            readonly onStart: (press: Effect.Effect<unknown>) => void;
-          }
-        >()("run/Menu") {}
-        let press: Effect.Effect<unknown> = Effect.void;
-        const fiber = yield* Effect.forkChild(
-          Driver.run(App.define({ plugins: [Game] }), {
-            hz: 60,
-            ready: (app) =>
-              Effect.gen(function* () {
-                const menu = yield* Menu;
-                // Typed from the game's handlers.
-                menu.onStart(Effect.orDie(app.dispatch(Add, { by: 5 })));
-                // @ts-expect-error not a payload of the action
-                void app.dispatch(Add, { by: "five" });
-                yield* Effect.addFinalizer(() =>
-                  Effect.sync(() => log.push("menu unwired"))
-                );
-                log.push(
-                  `score ${(yield* app.read(Singleton.Read(Score))).points}`
-                );
-              }),
-          }).pipe(
-            Effect.provideService(Driver.Display, display),
-            // What that step needs is needed of whoever runs the game.
-            Effect.provideService(Menu, {
-              onStart: (given) => {
-                press = given;
-              },
-            })
-          ),
-          { startImmediately: true }
-        );
-        expect(log.at(-1)).toBe("score 0");
-        yield* press;
-        turn(display, 2);
-        yield* Fiber.interrupt(fiber);
-        expect(log.includes("menu unwired")).toBe(true);
-        // Not providing it does not compile.
-        const unprovided = Driver.run(App.define({ plugins: [Game] }), {
-          hz: 60,
-          ready: () => Effect.asVoid(Effect.service(Menu)),
-        });
-        expectTypeOf<
-          Effect.Services<typeof unprovided>
-        >().toEqualTypeOf<Menu>();
-        // A game that needs nothing from outside runs as it is.
-        const provided = Driver.run(App.define({ plugins: [Game] }), {
-          hz: 60,
-        });
-        expectTypeOf<Effect.Services<typeof provided>>().toEqualTypeOf<never>();
-      })
-  );
-
-  it("fails with and needs what its ready does, and not what the place it is put in allows", () => {
+  it("fails with and needs what its game does, and not what the place it is put in allows", () => {
     const { Game } = makeGame();
     class Menu extends Context.Service<Menu, {}>()("run/Placed") {}
     class Lost extends Data.TaggedError("Lost")<{}> {}
     // Put where an effect that may fail and need more is expected, a game
-    // with no ready still fails with nothing and needs nothing.
+    // that needs nothing still fails with nothing and needs nothing.
     const game = Driver.run(App.define({ plugins: [Game] }), {
       hz: 60,
     }) satisfies Effect.Effect<never, Lost, Menu>;
@@ -226,58 +176,29 @@ describe("Driver.run", () => {
       Menu
     >;
     expectTypeOf(online).toEqualTypeOf<Effect.Effect<never>>();
-    // Given a ready, it has the ready's, and only those.
-    const asking = Driver.run(App.define({ plugins: [Game] }), {
-      hz: 60,
-      ready: () => Effect.asVoid(Effect.service(Menu)),
-    }) satisfies Effect.Effect<never, Lost, Menu>;
-    expectTypeOf(asking).toEqualTypeOf<Effect.Effect<never, never, Menu>>();
   });
 
   it.effect(
-    "fails with what making the app fails with, a step before the first frame included, holding on to nothing",
+    "fails with what making the app fails with, holding on to nothing",
     () =>
       Effect.gen(function* () {
         class NoCanvas extends Data.TaggedError("NoCanvas")<{}> {}
         class NoSound extends Data.TaggedError("NoSound")<{}> {}
-        const { Game, log } = makeGame();
+        const { Game } = makeGame();
         const display = Driver.makeManualDisplay();
-        const fiber = yield* Effect.forkChild(
-          Driver.run(App.define({ plugins: [Game] }), {
-            hz: 60,
-            ready: () => Effect.fail(new NoCanvas()),
-          }).pipe(Effect.provideService(Driver.Display, display)),
-          { startImmediately: true }
-        );
-        const failed: Exit.Exit<never, NoCanvas> | undefined =
-          fiber.pollUnsafe();
-        assert(failed !== undefined && Exit.isFailure(failed));
-        expect(Cause.squash(failed.cause)).toEqual(new NoCanvas());
-        expect(log.slice(0, 2)).toEqual(["sound opened", "setup"]);
-        expect(log.slice(2)).toEqual(["sound closed"]);
-        expect(display.pending).toBe(0);
-        expect(display.watching).toBe(0);
-
         const Silent = Plugin.make("Silent", {
           layer: Layer.effectDiscard(Effect.fail(new NoSound())),
         });
-        let reached = false;
         const exit = yield* Effect.exit(
-          Driver.run(App.define({ plugins: [Silent] }), {
-            hz: 60,
-            ready: () =>
-              Effect.sync(() => {
-                reached = true;
-              }),
-          })
+          Driver.run(App.define({ plugins: [Silent] }), { hz: 60 })
         ).pipe(Effect.provideService(Driver.Display, display));
         // Typed: what making the app can fail with, and nothing else.
         const typed: Exit.Exit<never, NoSound> = exit;
         expect(
           Cause.squash((typed as Exit.Failure<never, NoSound>).cause)
         ).toEqual(new NoSound());
-        expect(reached).toBe(false);
         expect(display.pending).toBe(0);
+        expect(display.watching).toBe(0);
 
         // A step tapped onto the making, which would leave the app open when it
         // fails, has nowhere to go.
@@ -298,15 +219,13 @@ describe("Driver.run", () => {
         const { Game, log } = makeGame();
         const display = Driver.makeManualDisplay();
         let made: App.Any | undefined;
-        const keep = (app: App.Any) =>
-          Effect.sync(() => {
-            made = app;
-          });
+        const keep = (app: App.Any): void => {
+          made = app;
+        };
         const first = yield* Effect.forkChild(
-          Driver.run(App.define({ plugins: [Game] }), {
-            hz: 60,
-            ready: keep,
-          }).pipe(Effect.provideService(Driver.Display, display)),
+          played(App.define({ plugins: [Game] }), { hz: 60 }, keep).pipe(
+            Effect.provideService(Driver.Display, display)
+          ),
           { startImmediately: true }
         );
         turn(display, 6);
@@ -318,11 +237,9 @@ describe("Driver.run", () => {
 
         log.length = 0;
         const second = yield* Effect.forkChild(
-          Driver.run(App.define({ plugins: [Game] }), {
-            save,
-            hz: 60,
-            ready: keep,
-          }).pipe(Effect.provideService(Driver.Display, display)),
+          played(App.define({ plugins: [Game] }), { save, hz: 60 }, keep).pipe(
+            Effect.provideService(Driver.Display, display)
+          ),
           { startImmediately: true }
         );
         // No setup: the save holds what it spawned.
@@ -397,15 +314,14 @@ describe("Driver.run", () => {
         let made: App.Any | undefined;
         let ask = (_by: number): Effect.Effect<void> => Effect.void;
         const fiber = yield* Effect.forkChild(
-          Driver.run(App.define({ handlers: [add], systems: [Count] }), {
-            hz: 60,
-            ticks: "whenNeeded",
-            ready: (app) =>
-              Effect.sync(() => {
-                made = app;
-                ask = (by) => Effect.orDie(app.enqueue(Add, { by }));
-              }),
-          }).pipe(Effect.provideService(Driver.Display, display)),
+          played(
+            App.define({ handlers: [add], systems: [Count] }),
+            { hz: 60, ticks: "whenNeeded" },
+            (app) => {
+              made = app;
+              ask = (by) => Effect.orDie(app.enqueue(Add, { by }));
+            }
+          ).pipe(Effect.provideService(Driver.Display, display)),
           { startImmediately: true }
         );
         let now = 0;
@@ -439,14 +355,13 @@ describe("Driver.run", () => {
       const display = Driver.makeManualDisplay();
       let made: App.Any | undefined;
       const fiber = yield* Effect.forkChild(
-        Driver.run(App.define({ plugins: [Game] }), {
-          hz: 60,
-          maxStepsPerCall: 2,
-          ready: (app) =>
-            Effect.sync(() => {
-              made = app;
-            }),
-        }).pipe(Effect.provideService(Driver.Display, display)),
+        played(
+          App.define({ plugins: [Game] }),
+          { hz: 60, maxStepsPerCall: 2 },
+          (app) => {
+            made = app;
+          }
+        ).pipe(Effect.provideService(Driver.Display, display)),
         { startImmediately: true }
       );
       display.frame(0);
@@ -524,12 +439,8 @@ describe("Driver.run", () => {
       const { Game, log } = makeGame();
       let made: App.Any | undefined;
       const fiber = yield* Effect.forkChild(
-        Driver.run(App.define({ plugins: [Game] }), {
-          hz: 200,
-          ready: (app) =>
-            Effect.sync(() => {
-              made = app;
-            }),
+        played(App.define({ plugins: [Game] }), { hz: 200 }, (app) => {
+          made = app;
         }),
         { startImmediately: true }
       );
@@ -775,11 +686,6 @@ describe("Driver.start", () => {
         expect(Cause.squash(typed)).toEqual(new NoSound());
         expect(display.pending).toBe(0);
         expect(display.watching).toBe(0);
-        // @ts-expect-error it takes no ready: what it hands back holds the app
-        void Driver.start(App.define({ plugins: [Silent] }), {
-          hz: 60,
-          ready: () => Effect.void,
-        });
       })
   );
 
