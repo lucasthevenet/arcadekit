@@ -35,6 +35,11 @@ export type Owned = BufferGeometry | Material;
 export interface Held {
   readonly kept: Map<string, Kept>;
   readonly owned: Map<Owned, number>;
+  /**
+   * The size of the canvas, in CSS pixels, when the scene was last rendered:
+   * -1 by -1 before it is.
+   */
+  readonly drawn: { width: number; height: number };
 }
 
 const helds = new WeakMap<SceneShape, Held>();
@@ -48,7 +53,11 @@ const helds = new WeakMap<SceneShape, Held>();
 export const heldIn = (scene: SceneShape): Held => {
   let held = helds.get(scene);
   if (held === undefined) {
-    held = { kept: new Map(), owned: new Map() };
+    held = {
+      kept: new Map(),
+      owned: new Map(),
+      drawn: { width: -1, height: -1 },
+    };
     helds.set(scene, held);
   }
   return held;

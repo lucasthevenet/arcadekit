@@ -80,6 +80,7 @@ export {
   Renderer,
 } from "./Renderer.ts";
 export type {
+  Draw,
   FitOptions,
   Recorder,
   RendererLike,
