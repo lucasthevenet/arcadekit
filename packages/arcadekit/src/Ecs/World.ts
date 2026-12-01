@@ -41,6 +41,7 @@ import {
   isBoxed,
   isComponentDef,
   makeEntity,
+  placedOf,
   refuseRetarget,
   targetOf,
   targetless,
@@ -55,6 +56,7 @@ import type {
   NumberColumn,
   Schema,
   SingletonSpec,
+  SingletonValue,
   ValueOf,
 } from "./component.ts";
 import { read, write } from "./format.ts";
@@ -75,6 +77,7 @@ import { NOT_PLACED, WHOLE } from "./records.ts";
 import type { Saved, Single } from "./records.ts";
 import type { PatchOf, RelationDef, Targeted } from "./relation.ts";
 import { STORAGES, SnapshotError, WIDTH, corrupt } from "./snapshot.ts";
+import type { Spawned } from "./Spawned.ts";
 import type { Store } from "./Store.ts";
 import type { Columns, Kept, KeptSet, Versions } from "./Table.ts";
 import {
@@ -457,6 +460,19 @@ export class World {
     }
     const index = entityIndex(ref);
     return makeEntity(index, this.gens[index]!);
+  }
+
+  /**
+   * Returns the entity of an id that a `CommandBuffer`'s `spawn` returned,
+   * once the spawn is applied. Returns undefined before then, once the entity
+   * is despawned, and for a spawn that was never applied.
+   */
+  placed(id: Spawned): Entity | undefined {
+    const entity = placedOf(id);
+    return this.isAlive(entity) &&
+      this.recTable[entityIndex(entity)] !== NOT_PLACED
+      ? entity
+      : undefined;
   }
 
   /**
@@ -1268,7 +1284,7 @@ export class World {
   singleton<S extends Schema>(
     spec: SingletonSpec<S>,
     options?: { readonly writes?: boolean }
-  ): ValueOf<S> {
+  ): SingletonValue<S> {
     let single = this.singles[spec.component.id];
     if (single === undefined) {
       if (!spec.component.single) {
@@ -1289,7 +1305,7 @@ export class World {
     if (options?.writes === true && single.arrays) {
       this.writing(single);
     }
-    return single.value as ValueOf<S>;
+    return single.value as SingletonValue<S>;
   }
 
   /**
