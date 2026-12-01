@@ -1605,14 +1605,17 @@ describe("a page that plays on while it is hidden", () => {
         let made: App.Any | undefined;
         let display: Driver.DisplayShape | undefined;
         const fiber = yield* Effect.forkChild(
-          Driver.run(App.define({ plugins: [Flying] }), {
-            hz: 60,
-            ready: (app) =>
-              Effect.map(Driver.Display, (shown) => {
-                made = app;
-                display = shown;
-              }),
-          }).pipe(Effect.provide(Browser.layer(options))),
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                App.define({ plugins: [Flying] }),
+                { hz: 60 }
+              );
+              made = run.app;
+              display = yield* Driver.Display;
+              return yield* Effect.never;
+            })
+          ).pipe(Effect.provide(Browser.layer(options))),
           { startImmediately: true }
         );
         const [worker] = workers.made;
@@ -1660,22 +1663,22 @@ describe("a page that plays on while it is hidden", () => {
         const sockets: StubSocket[] = [];
         let online: { readonly confirmed: number } | undefined;
         const fiber = yield* Effect.forkChild(
-          Driver.run(
-            Effect.flatMap(
-              Session.make(App.define({ plugins: [Flying] }), {
-                seed: 1,
-                me: "ada",
-                others: ["grace"],
-                hz: 60,
-              }),
-              Transport.connect
-            ),
-            {
-              ready: (connected) =>
-                Effect.sync(() => {
-                  online = connected;
-                }),
-            }
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                Effect.flatMap(
+                  Session.make(App.define({ plugins: [Flying] }), {
+                    seed: 1,
+                    me: "ada",
+                    others: ["grace"],
+                    hz: 60,
+                  }),
+                  Transport.connect
+                )
+              );
+              online = run.app;
+              return yield* Effect.never;
+            })
           ).pipe(
             Effect.provide(
               Transport.layerWebSocket("wss://relay.test/rooms/blue/ada")
