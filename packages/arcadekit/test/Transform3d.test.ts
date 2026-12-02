@@ -11,6 +11,7 @@ import {
   Save,
   System,
   Time,
+  Timeline,
   Transform3d,
   World,
 } from "../src/index.ts";
@@ -27,7 +28,7 @@ describe("Transform3d", () => {
   });
 
   it.effect(
-    "is three components of the game, of 32-bit floats, each known by its name",
+    "is three components of the game, its position of 64-bit floats, each known by its name",
     () =>
       Effect.gen(function* () {
         expect(Position.name).toBe("arcadekit/Transform3d.Position");
@@ -36,8 +37,12 @@ describe("Transform3d", () => {
         expect(Position.fields).toEqual(["x", "y", "z"]);
         expect(Rotation.fields).toEqual(["x", "y", "z", "w"]);
         expect(Scale.fields).toEqual(["x", "y", "z"]);
+        // A position holds what a tick computed; a rotation and a scale are
+        // read from a model's own 32-bit numbers.
+        expect(new Set(Position.kinds)).toEqual(new Set(["f64"]));
+        expect(new Set(Rotation.kinds)).toEqual(new Set(["f32"]));
+        expect(new Set(Scale.kinds)).toEqual(new Set(["f32"]));
         for (const component of [Position, Rotation, Scale]) {
-          expect(new Set(component.kinds)).toEqual(new Set(["f32"]));
           // In tables, so that a loop over columns reads them row for row.
           expect(component.storage).toBe("table");
         }
@@ -290,6 +295,134 @@ describe("Transform3d", () => {
             { x: 2, y: 3, z: 4 },
           ],
         ]);
+      })
+  );
+  it.effect(
+    "keeps every bit a tick computed, where 32 bits round a step away and sink a foot",
+    () =>
+      Effect.gen(function* () {
+        // A rock a long way from the origin, stepping by less than 32 bits
+        // can tell apart there, with its foot set on the ground each tick.
+        const START = 1000;
+        const STEP = 1e-5;
+        const GROUND = 0.7;
+        const Rocks = Query.all(Position).pipe(Query.with(Rock));
+        const Walk = System.tick("tf/Walk", function* () {
+          (yield* Query.View(Rocks.pipe(Query.writes(Position)))).eachChunk(
+            (start, end, position) => {
+              for (let i = start; i < end; i++) {
+                position.x[i] = position.x[i]! + STEP;
+                position.y[i] = GROUND;
+              }
+            }
+          );
+        });
+        const Start = Plugin.make("tf/Start", {
+          setup: Effect.gen(function* () {
+            (yield* Commands.spawns(Rock, Position)).spawn(
+              Rock,
+              Position.of({ x: START, y: 5, z: 0 })
+            );
+          }),
+        });
+        const app = yield* App.make(
+          App.define({ plugins: [Start], systems: [Walk] })
+        );
+        for (let i = 0; i < 100; i++) {
+          yield* app.tick(1);
+        }
+        let x = START;
+        for (let i = 0; i < 100; i++) {
+          x += STEP;
+        }
+        const world = yield* app.read(World);
+        const [rock] = (yield* app.read(Query.View(Rocks))).entities();
+        expect(world.get(rock!, Position)).toEqual({ x, y: GROUND, z: 0 });
+        expect(x).toBeGreaterThan(START);
+        // What 32-bit columns would have made of the same two numbers: every
+        // step rounded away, so the rock never leaves 1000, and a foot set on
+        // the ground ends up under it.
+        expect(Math.fround(START + STEP)).toBe(START);
+        expect(Math.fround(GROUND)).toBeLessThan(GROUND);
+      })
+  );
+
+  it.effect(
+    "hashes, saves, loads and rewinds a position that 32 bits cannot hold",
+    () =>
+      Effect.gen(function* () {
+        // A game whose rock stands at x, and steps by less than 32 bits can
+        // tell apart there.
+        const Rocks = Query.all(Position).pipe(Query.with(Rock));
+        const Step = System.tick("tf/Step", function* () {
+          (yield* Query.View(Rocks.pipe(Query.writes(Position)))).each(
+            (position) => {
+              position.x += 1e-5;
+            }
+          );
+        });
+        const placed = (x: number) =>
+          App.define({
+            plugins: [
+              Plugin.make("tf/Placed", {
+                setup: Effect.gen(function* () {
+                  (yield* Commands.spawns(Rock, Position, Rotation)).spawn(
+                    Rock,
+                    Position.of({ x, y: 0.7, z: 1000.00001 }),
+                    Rotation.of({ x: 0.1, y: 0.2, z: 0.3, w: 0.9 })
+                  );
+                }),
+              }),
+            ],
+            systems: [Step],
+          });
+        // What a reader of the game sees of its rock.
+        const seen = (app: App.Any) =>
+          Effect.gen(function* () {
+            const world = yield* app.read(World);
+            const [rock] = (yield* app.read(Query.View(Rocks))).entities();
+            return { hash: world.hash(), at: world.get(rock!, Position) };
+          });
+        const Game = placed(0.1);
+        const app = yield* App.make(Game);
+        yield* app.tick(1);
+        yield* app.tick(1);
+        const then = yield* seen(app);
+        expect(then.at).toEqual({
+          x: 0.1 + 1e-5 + 1e-5,
+          y: 0.7,
+          z: 1000.00001,
+        });
+        // Two places that 32 bits hold as one hash apart.
+        const nearby = 0.1 + 2 ** -40;
+        expect(Math.fround(nearby)).toBe(Math.fround(0.1));
+        const other = yield* App.make(placed(nearby));
+        yield* other.tick(1);
+        yield* other.tick(1);
+        expect((yield* seen(other)).hash).not.toBe(then.hash);
+        // A save, written out and read back.
+        const save = yield* Effect.exit(Save.make(app));
+        if (Exit.isFailure(save)) {
+          throw new Error("The game could not be saved");
+        }
+        const read = Save.decode(Save.encode(save.value));
+        if (Exit.isFailure(read)) {
+          throw new Error("The save could not be read back");
+        }
+        expect(
+          yield* seen(yield* App.make(Game, { save: read.value }))
+        ).toEqual(then);
+        // A rewind, from three ticks on.
+        const moment = yield* Effect.exit(Timeline.capture(app));
+        if (Exit.isFailure(moment)) {
+          throw new Error("The game could not be captured");
+        }
+        for (let i = 0; i < 3; i++) {
+          yield* app.tick(1);
+        }
+        expect((yield* seen(app)).hash).not.toBe(then.hash);
+        yield* Timeline.rewind(app, moment.value);
+        expect(yield* seen(app)).toEqual(then);
       })
   );
 });

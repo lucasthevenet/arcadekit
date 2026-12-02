@@ -39,6 +39,7 @@ import {
   Time,
   Timeline,
   Transform2d,
+  Transform3d,
   World as WorldService,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
@@ -492,6 +493,53 @@ const MovementRaw = System.tick("MovementRaw", function* () {
   });
 });
 
+const PlacedBy3d = Query.all(
+  Transform3d.Position,
+  Transform3d.Rotation,
+  Transform3d.Scale
+).pipe(Query.writes(Transform3d.Position));
+
+/**
+ * A hundred thousand entities placed by `Transform3d`, each moved before a
+ * pass is timed, so the hash and the capture count every column of every
+ * one: what a position of 64-bit floats costs them, where a rotation and a
+ * scale are 32-bit.
+ */
+const placing = (what: "hash" | "capture"): number => {
+  const world = new World();
+  for (let i = 0; i < N; i++) {
+    world.spawn(
+      Transform3d.Position.of({ x: i, y: 0, z: -i }),
+      Transform3d.Rotation.of({ x: 0, y: 0, z: 0, w: 1 }),
+      Transform3d.Scale.of({ x: 1, y: 1, z: 1 })
+    );
+  }
+  const view = world.view(PlacedBy3d);
+  const move = () => {
+    view.eachChunk((start, end, position) => {
+      const { x } = position;
+      for (let i = start; i < end; i++) {
+        x[i]! += DT;
+      }
+    });
+  };
+  let sink = 0;
+  const ms = measure(
+    what === "hash"
+      ? () => {
+          sink ^= world.hash();
+        }
+      : () => {
+          world._capture();
+        },
+    300,
+    80,
+    move
+  );
+  void sink;
+  return ms;
+};
+
 const Red = Component.tag("bench/Red");
 const Blue = Component.tag("bench/Blue");
 const Reds = Query.all(Transform2d.Position, Overlap.Circle).pipe(
@@ -760,6 +808,18 @@ const variants: Record<string, Variant> = {
     unit: "matches",
     label: "Replay.hashCheck: 100,000 entities, shared by 60 ticks",
     run: checkingHash,
+  },
+
+  // What a transform costs the hash and a capture. A 64-bit position is two
+  // words a number to the hash, where a 32-bit field is one, and twice the
+  // bytes to a capture.
+  hashPlaced: {
+    label: "world.hash(): 100,000 entities placed by Transform3d, all moved",
+    run: () => placing("hash"),
+  },
+  capturePlaced: {
+    label: "capture: the same, all moved since the last",
+    run: () => placing("capture"),
   },
 
   // The frame stage, drawing over 100,000 entities: checking that it left

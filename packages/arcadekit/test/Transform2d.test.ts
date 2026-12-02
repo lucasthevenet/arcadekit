@@ -15,6 +15,7 @@ import {
   Singleton,
   System,
   Time,
+  Timeline,
   Transform2d,
   Transform3d,
   World,
@@ -29,7 +30,7 @@ const Card = Component.tag("t2/Card");
 
 describe("Transform2d", () => {
   it.effect(
-    "is three components of a flat game, of 32-bit floats, each known by its name",
+    "is three components of a flat game, its position of 64-bit floats, each known by its name",
     () =>
       Effect.gen(function* () {
         expect(Position.name).toBe("arcadekit/Transform2d.Position");
@@ -39,8 +40,12 @@ describe("Transform2d", () => {
         expect(Position.fields).toEqual(["x", "y"]);
         expect(Rotation.fields).toEqual(["angle"]);
         expect(Scale.fields).toEqual(["x", "y"]);
+        // A position holds what a tick computed; a rotation and a scale are
+        // read from a model's own 32-bit numbers.
+        expect(new Set(Position.kinds)).toEqual(new Set(["f64"]));
+        expect(new Set(Rotation.kinds)).toEqual(new Set(["f32"]));
+        expect(new Set(Scale.kinds)).toEqual(new Set(["f32"]));
         for (const component of [Position, Rotation, Scale]) {
-          expect(new Set(component.kinds)).toEqual(new Set(["f32"]));
           expect(component.storage).toBe("table");
         }
         // Added bare, it is where it was made, turned by nothing, and of its
@@ -243,6 +248,84 @@ describe("Transform2d", () => {
             [{ x: 1, y: 2 }, { angle: 1.5 }, { x: 2, y: 3 }, { count: 4 }],
           ],
         });
+      })
+  );
+
+  it.effect(
+    "keeps every bit a tick computed, and hashes, saves and rewinds it",
+    () =>
+      Effect.gen(function* () {
+        // A card a long way from the origin, stepping by less than 32 bits
+        // can tell apart there.
+        const START = 1000;
+        const STEP = 1e-5;
+        const Cards = Query.all(Position).pipe(Query.with(Card));
+        const Slide = System.tick("t2/Slide", function* () {
+          (yield* Query.View(Cards.pipe(Query.writes(Position)))).eachChunk(
+            (start, end, position) => {
+              for (let i = start; i < end; i++) {
+                position.x[i] = position.x[i]! + STEP;
+              }
+            }
+          );
+        });
+        const Game = App.define({
+          plugins: [
+            Plugin.make("t2/Slid", {
+              setup: Effect.gen(function* () {
+                (yield* Commands.spawns(Card, Position)).spawn(
+                  Card,
+                  Position.of({ x: START, y: 0.7 })
+                );
+              }),
+            }),
+          ],
+          systems: [Slide],
+        });
+        // What a reader of the game sees of its card.
+        const seen = (app: App.Any) =>
+          Effect.gen(function* () {
+            const world = yield* app.read(World);
+            const [card] = (yield* app.read(Query.View(Cards))).entities();
+            return { hash: world.hash(), at: world.get(card!, Position) };
+          });
+        const app = yield* App.make(Game);
+        for (let i = 0; i < 100; i++) {
+          yield* app.tick(1);
+        }
+        let x = START;
+        for (let i = 0; i < 100; i++) {
+          x += STEP;
+        }
+        const then = yield* seen(app);
+        expect(then.at).toEqual({ x, y: 0.7 });
+        // What 32-bit columns would have made of the same two numbers: every
+        // step rounded away, and a foot set on the ground under it.
+        expect(Math.fround(START + STEP)).toBe(START);
+        expect(Math.fround(0.7)).toBeLessThan(0.7);
+        // A save, written out and read back.
+        const save = yield* Effect.exit(Save.make(app));
+        if (Exit.isFailure(save)) {
+          throw new Error("The game could not be saved");
+        }
+        const read = Save.decode(Save.encode(save.value));
+        if (Exit.isFailure(read)) {
+          throw new Error("The save could not be read back");
+        }
+        expect(
+          yield* seen(yield* App.make(Game, { save: read.value }))
+        ).toEqual(then);
+        // A rewind, from three ticks on.
+        const moment = yield* Effect.exit(Timeline.capture(app));
+        if (Exit.isFailure(moment)) {
+          throw new Error("The game could not be captured");
+        }
+        for (let i = 0; i < 3; i++) {
+          yield* app.tick(1);
+        }
+        expect((yield* seen(app)).hash).not.toBe(then.hash);
+        yield* Timeline.rewind(app, moment.value);
+        expect(yield* seen(app)).toEqual(then);
       })
   );
 });

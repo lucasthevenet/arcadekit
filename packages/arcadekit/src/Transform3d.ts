@@ -10,10 +10,12 @@
  *     Transform3d.Rotation.of(Transform3d.axisAngle(0, 0, 1, Math.PI / 2))
  *   )
  *
- * They are ordinary components, columns of 32-bit floats that the game's
- * systems write, and that are saved, hashed and replayed. Nothing here draws. A
- * renderer reads them. `@arcadekit/three` draws an entity at its `Position`,
- * rotated and scaled by its `Rotation` and `Scale` if it has them.
+ * They are ordinary components, columns of numbers that the game's systems
+ * write, and that are saved, hashed and replayed. A `Position` holds 64-bit
+ * floats, the precision a tick computes in, so storing one rounds nothing. A
+ * `Rotation` and a `Scale` hold 32-bit floats. Nothing here draws. A renderer
+ * reads them. `@arcadekit/three` draws an entity at its `Position`, rotated
+ * and scaled by its `Rotation` and `Scale` if it has them.
  *
  * Give an entity only the components it needs. `Position` alone is enough for
  * something that only has a location. Add `Rotation` and `Scale` for things
@@ -35,12 +37,17 @@ import { Row, smoothingPlaces } from "./TransformSmooth.ts";
  * An entity's position, in the game's units. Added without a value, it is at
  * the origin.
  *
+ * Its three fields are 64-bit floats, the numbers JavaScript itself computes
+ * in, so a tick's arithmetic is stored as the tick worked it out. A step too
+ * small for 32 bits still moves an entity far from the origin, and a foot set
+ * on the ground stays on it.
+ *
  * @category Components
  */
 export const Position = Component.define("arcadekit/Transform3d.Position", {
-  x: Field.f32,
-  y: Field.f32,
-  z: Field.f32,
+  x: Field.f64,
+  y: Field.f64,
+  z: Field.f64,
 });
 
 /**
@@ -268,6 +275,9 @@ const row = new Row();
  *   before: a game that reads nothing smoothly keeps nothing. What it keeps is
  *   not in the world, so the game's hash, log and save are the same with it or
  *   without.
+ * - The store holds 32-bit floats, as an instance's matrix does, so a
+ *   position far from the origin comes back rounded to 32 bits. Read the
+ *   column where a rule needs the place the tick computed.
  * - At an `alpha` of 0, just after a tick, an entity is drawn where it was
  *   before that tick. `app.frame()` draws at an `alpha` of 1, where the last
  *   tick left it, and so does a game that ticks only when needed, while it

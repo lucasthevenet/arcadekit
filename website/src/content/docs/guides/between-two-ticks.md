@@ -47,6 +47,8 @@ The app stores the previous value of each component per entity, outside the worl
 
 Interpolation costs about 17 ns more per entity per frame for a position, and 54 ns more for a position, a rotation, and a scale.
 
+The store holds 32-bit floats, as an instance's matrix does, so a position far from the origin comes back from `smooth` rounded to 32 bits. The column holds what the tick computed: read it, not `smooth`, where a rule needs the exact place.
+
 ## Interpolate in your own frame system
 
 A frame system of your own, such as one that draws on a canvas or moves a camera, interpolates with `Transform2d.smooth` or `Transform3d.smooth`:
