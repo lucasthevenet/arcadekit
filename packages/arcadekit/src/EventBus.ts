@@ -1,5 +1,6 @@
 import { Cause, Exit, Schema } from "effect";
 
+import { add, addData, addString, finish } from "./Ecs/hash.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { isPlain } from "./Ecs/Store.ts";
@@ -13,6 +14,7 @@ import type {
   Reader,
   ReadingEvents,
 } from "./Event.ts";
+import { Shape, folded } from "./EventHash.ts";
 import { Outbox } from "./EventOutbox.ts";
 import type { Stage, Told } from "./EventOutbox.ts";
 
@@ -77,6 +79,8 @@ class Channel<P> {
   emittedIn = -1;
   /** Where it ended when that run first emitted to it: what the run reads up to. */
   endBefore = 0;
+  /** The keys its payloads had when the hash last covered them. */
+  readonly shape = new Shape();
 
   constructor(def: Event<P>) {
     this.def = def;
@@ -347,15 +351,28 @@ class Waiting implements Store<WaitingMoment> {
     if (held.length === 0) {
       return undefined;
     }
-    return held.map(({ def, values }) => [
-      def.name,
-      values.map((payload) => {
-        // A payload its schema refuses counts as null, on every machine
-        // alike: nothing checks what is emitted, and a hash doesn't fail.
-        const data = encode(def, payload);
-        return Exit.isFailure(data) ? null : data.value;
-      }),
-    ]);
+    let h = 0;
+    for (const { def, shape, values } of held) {
+      h = addString(h, def.name);
+      for (let i = 0; i < values.length; i++) {
+        const payload = values[i];
+        const fold = folded(h, payload, shape);
+        if (fold === undefined) {
+          // A payload that holds what plain data doesn't is covered by its
+          // schema's JSON form. One its schema refuses counts as null, on
+          // every machine alike: nothing checks what is emitted, and a hash
+          // doesn't fail.
+          const data = encode(def, payload);
+          h = addData(h, Exit.isFailure(data) ? null : data.value);
+        } else {
+          h = fold;
+        }
+      }
+      // How many of them, so that where one payload's fold ends and the
+      // next event's name begins is marked, as the core's counts mark it.
+      h = add(h, values.length);
+    }
+    return finish(h);
   }
 
   capture(): WaitingMoment {
@@ -423,8 +440,19 @@ class Waiting implements Store<WaitingMoment> {
   }
 
   contents(): unknown {
-    const held = this.hashed() as [string, unknown[]][] | undefined;
-    return held === undefined ? undefined : Object.fromEntries(held);
+    const held = this.held();
+    if (held.length === 0) {
+      return undefined;
+    }
+    const out: Record<string, unknown[]> = {};
+    for (const { def, values } of held) {
+      out[def.name] = values.map((payload) => {
+        // A payload its schema refuses counts as null, as it does in the hash.
+        const data = encode(def, payload);
+        return Exit.isFailure(data) ? null : data.value;
+      });
+    }
+    return out;
   }
 }
 

@@ -9,11 +9,14 @@ import {
   App,
   Commands,
   Component,
+  EntityId,
   Event,
   Field,
   Input,
   Query,
   Random,
+  Replay,
+  Save,
   System,
   Test,
   Timeline,
@@ -985,6 +988,475 @@ describe("the hash of an app's world", () => {
       yield* Timeline.rewind(app, moment);
       expect(app.time).toEqual(time);
       expect(world.hash()).toBe(hash);
+    })
+  );
+});
+
+describe("the hash of the events waiting to be read", () => {
+  /**
+   * Every kind of value the hash folds in a payload: numbers and a string,
+   * an object and an array inside it, and a field a payload may leave out.
+   */
+  const Rung = Event.define(
+    "hash/Rung",
+    Schema.Struct({
+      n: Schema.Int,
+      name: Schema.String,
+      where: Schema.Struct({ x: Schema.Number, y: Schema.Number }),
+      marks: Schema.Array(Schema.Int),
+      note: Schema.optional(Schema.String),
+    })
+  );
+  type Rung = Event.PayloadOf<typeof Rung>;
+
+  /** What the tick rings, which each test sets before it makes its app. */
+  let rings: readonly Rung[] = [];
+  const Ring = System.tick("hash/RingEach", function* () {
+    const rung = yield* Event.Emitter(Rung);
+    for (const one of rings) {
+      rung.emit(one);
+    }
+  });
+  // A reader between ticks, so that the events are kept for one.
+  const Hush = System.frame("hash/Hush", function* () {
+    (yield* Event.Reader(Rung)).read();
+  });
+  const ringing = App.define({ systems: [Ring, Hush] });
+
+  const one: Rung = {
+    n: 3,
+    name: "bell",
+    where: { x: 1.5, y: -2 },
+    marks: [1, 2, 3],
+  };
+
+  /** An app whose tick rang `payloads`, with them waiting to be read. */
+  const rang = Effect.fnUntraced(function* (payloads: readonly Rung[]) {
+    rings = payloads;
+    const app = yield* App.make(ringing, { seed: 5, hashEvery: 0 });
+    yield* app.tick(1 / 60);
+    return app;
+  });
+  /** The hash of such an app's world. */
+  const hashOf = Effect.fnUntraced(function* (payloads: readonly Rung[]) {
+    const app = yield* rang(payloads);
+    return (yield* app.read(World)).hash();
+  });
+
+  it.effect("tells two games apart by every part of a payload", () =>
+    Effect.gen(function* () {
+      const rung = yield* hashOf([one]);
+      expect(yield* hashOf([one])).toBe(rung);
+      const others: Rung[] = [
+        { ...one, n: 4 },
+        { ...one, name: "bells" },
+        { ...one, where: { x: 1.5, y: -2.5 } },
+        { ...one, marks: [1, 2, 3, 4] },
+        { ...one, marks: [3, 2, 1] },
+        { ...one, note: "loud" },
+        { ...one, note: undefined },
+      ];
+      for (const other of others) {
+        expect(yield* hashOf([other])).not.toBe(rung);
+      }
+      // Two of them, and the same two the other way round.
+      const two = yield* hashOf([one, others[0]!]);
+      expect(two).not.toBe(rung);
+      expect(yield* hashOf([others[0]!, one])).not.toBe(two);
+    })
+  );
+
+  it.effect(
+    "is the same for a payload whose keys a game wrote in another order",
+    () =>
+      Effect.gen(function* () {
+        // A schema writes a struct's fields in its own order, so a save
+        // holds them in that order whatever order the game wrote them in,
+        // and a game loaded from it must hash as the game it was saved from.
+        const backwards: Rung = {
+          marks: one.marks,
+          where: { y: one.where.y, x: one.where.x },
+          name: one.name,
+          n: one.n,
+        };
+        expect(Object.keys(backwards)).not.toEqual(Object.keys(one));
+        expect(yield* hashOf([backwards])).toBe(yield* hashOf([one]));
+      })
+  );
+
+  it.effect("tells apart payloads that hold the same values elsewhere", () =>
+    Effect.gen(function* () {
+      // Which field a value is in, and how long each list is, not the
+      // values alone: two payloads of the same values laid out otherwise.
+      const Chimed = Event.define(
+        "hash/Chimed",
+        Schema.Struct({
+          first: Schema.Array(Schema.Int),
+          second: Schema.Array(Schema.Int),
+          low: Schema.optional(Schema.Int),
+          high: Schema.optional(Schema.Int),
+        })
+      );
+      type Chimed = Event.PayloadOf<typeof Chimed>;
+      let chimes: readonly Chimed[] = [];
+      const Chime = System.tick("hash/Chime", function* () {
+        const chimed = yield* Event.Emitter(Chimed);
+        for (const chime of chimes) {
+          chimed.emit(chime);
+        }
+      });
+      const Listen = System.frame("hash/Listen", function* () {
+        (yield* Event.Reader(Chimed)).read();
+      });
+      const chiming = App.define({ systems: [Chime, Listen] });
+      const chimed = Effect.fnUntraced(function* (payloads: readonly Chimed[]) {
+        chimes = payloads;
+        const app = yield* App.make(chiming, { seed: 5, hashEvery: 0 });
+        yield* app.tick(1 / 60);
+        return (yield* app.read(World)).hash();
+      });
+      // The same numbers, split between the two lists otherwise.
+      expect(yield* chimed([{ first: [1, 2], second: [3] }])).not.toBe(
+        yield* chimed([{ first: [1], second: [2, 3] }])
+      );
+      // The same number, in one field or in the other.
+      expect(yield* chimed([{ first: [], second: [], low: 1 }])).not.toBe(
+        yield* chimed([{ first: [], second: [], high: 1 }])
+      );
+    })
+  );
+
+  it.effect("tells apart which event a payload is of", () =>
+    Effect.gen(function* () {
+      const payload = Schema.Struct({ n: Schema.Int });
+      const Struck = Event.define("hash/Struck", payload);
+      const Tapped = Event.define("hash/Tapped", payload);
+      const hit = (of: Event.Event<{ readonly n: number }>) => {
+        const Hit = System.tick("hash/Hit", function* () {
+          (yield* Event.Emitter(of)).emit({ n: 1 });
+        });
+        const Felt = System.frame("hash/Felt", function* () {
+          (yield* Event.Reader(of)).read();
+        });
+        return Effect.gen(function* () {
+          const app = yield* App.make(App.define({ systems: [Hit, Felt] }), {
+            seed: 5,
+            hashEvery: 0,
+          });
+          yield* app.tick(1 / 60);
+          return (yield* app.read(World)).hash();
+        });
+      };
+      expect(yield* hit(Struck)).not.toBe(yield* hit(Tapped));
+    })
+  );
+
+  it.effect(
+    "covers a payload that holds what plain data doesn't by its schema",
+    () =>
+      Effect.gen(function* () {
+        // A Date is no plain data: only its schema says what a save holds
+        // of it, so the hash covers it by that, as it covered every payload
+        // before.
+        const Dated = Event.define(
+          "hash/Dated",
+          Schema.Struct({ n: Schema.Int, at: Schema.Date })
+        );
+        let when = 1_000;
+        const Date_ = System.tick("hash/Date", function* () {
+          (yield* Event.Emitter(Dated)).emit({ n: 1, at: new Date(when) });
+        });
+        const Watch = System.frame("hash/Watch2", function* () {
+          (yield* Event.Reader(Dated)).read();
+        });
+        const dating = App.define({ systems: [Date_, Watch] });
+        const dated = Effect.fnUntraced(function* (at: number) {
+          when = at;
+          const app = yield* App.make(dating, { seed: 5, hashEvery: 0 });
+          yield* app.tick(1 / 60);
+          const save = yield* Save.make(app);
+          const loaded = yield* App.make(dating, { save, hashEvery: 0 });
+          return {
+            hash: (yield* app.read(World)).hash(),
+            again: (yield* loaded.read(World)).hash(),
+          };
+        });
+        const first = yield* dated(1_000);
+        const later = yield* dated(1_001);
+        expect(first.again).toBe(first.hash);
+        expect(later.again).toBe(later.hash);
+        expect(later.hash).not.toBe(first.hash);
+      })
+  );
+
+  it.effect("is the same after a save and a load", () =>
+    Effect.gen(function* () {
+      for (const payloads of [
+        [one],
+        [{ ...one, note: "loud" }],
+        [{ ...one, note: undefined }],
+        [one, { ...one, n: 4, marks: [] }],
+      ]) {
+        const app = yield* rang(payloads);
+        const save = yield* Save.make(app);
+        const loaded = yield* App.make(ringing, { save, hashEvery: 0 });
+        expect((yield* loaded.read(World)).hash()).toBe(
+          (yield* app.read(World)).hash()
+        );
+      }
+    })
+  );
+
+  it.effect(
+    "is the same after a save and a load for a field left undefined",
+    () =>
+      Effect.gen(function* () {
+        // A schema writes undefined as null, and reads it back as null, so
+        // a game that holds one and a game loaded from its save are the
+        // same game. The hash reads both the same way.
+        const Tolled = Event.define(
+          "hash/Tolled",
+          Schema.Struct({
+            n: Schema.Int,
+            note: Schema.NullishOr(Schema.String),
+          })
+        );
+        const Toll = System.tick("hash/Toll", function* () {
+          (yield* Event.Emitter(Tolled)).emit({ n: 1, note: undefined });
+        });
+        const Heard = System.frame("hash/Heard", function* () {
+          (yield* Event.Reader(Tolled)).read();
+        });
+        const tolling = App.define({ systems: [Toll, Heard] });
+        const app = yield* App.make(tolling, { seed: 5, hashEvery: 0 });
+        yield* app.tick(1 / 60);
+        const save = yield* Save.make(app);
+        const loaded = yield* App.make(tolling, { save, hashEvery: 0 });
+        expect((yield* loaded.read(World)).hash()).toBe(
+          (yield* app.read(World)).hash()
+        );
+      })
+  );
+
+  /**
+   * A game that rings `def`, and the hash of its world after a tick beside
+   * the hash of the game its save loads: the fold has to read a payload the
+   * way its schema writes it, or the two differ.
+   */
+  const ringerOf = <P>(def: Event.Event<P>, name: string) => {
+    let payloads: readonly P[] = [];
+    const game = App.define({
+      systems: [
+        System.tick(`hash/Emit${name}`, function* () {
+          const out = yield* Event.Emitter(def);
+          for (const payload of payloads) {
+            out.emit(payload);
+          }
+        }),
+        System.frame(`hash/Read${name}`, function* () {
+          (yield* Event.Reader(def)).read();
+        }),
+      ],
+    });
+    return Effect.fnUntraced(function* (of: readonly P[]) {
+      payloads = of;
+      const app = yield* App.make(game, { seed: 5, hashEvery: 0 });
+      yield* app.tick(1 / 60);
+      const save = yield* Save.make(app);
+      const loaded = yield* App.make(game, { save, hashEvery: 0 });
+      return {
+        hash: (yield* app.read(World)).hash(),
+        again: (yield* loaded.read(World)).hash(),
+      };
+    });
+  };
+
+  const counted = ringerOf(
+    Event.define("hash/Counted", Schema.Struct({ v: Schema.Number })),
+    "Counted"
+  );
+
+  it.effect("folds -0 as 0, the one zero JSON has", () =>
+    Effect.gen(function* () {
+      const zero = yield* counted([{ v: 0 }]);
+      const minus = yield* counted([{ v: -0 }]);
+      expect(minus.hash).toBe(zero.hash);
+      expect(minus.again).toBe(minus.hash);
+    })
+  );
+
+  it.effect("tells apart the numbers a schema writes as their names", () =>
+    Effect.gen(function* () {
+      // NaN, the infinities and a number: a schema writes the first three as
+      // "NaN", "Infinity" and "-Infinity", and reads the numbers back.
+      const seen = new Set<number>();
+      for (const v of [
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        1,
+      ]) {
+        const { again, hash } = yield* counted([{ v }]);
+        expect(again).toBe(hash);
+        seen.add(hash);
+      }
+      expect(seen.size).toBe(4);
+    })
+  );
+
+  const bare = ringerOf(Event.define("hash/Bare", Schema.Number), "Bare");
+
+  it.effect("folds a payload that is a number and no struct", () =>
+    Effect.gen(function* () {
+      const zero = yield* bare([0]);
+      const minus = yield* bare([-0]);
+      const one = yield* bare([1]);
+      expect(minus.hash).toBe(zero.hash);
+      expect(one.hash).not.toBe(zero.hash);
+      expect(zero.again).toBe(zero.hash);
+      expect(minus.again).toBe(minus.hash);
+      expect(one.again).toBe(one.hash);
+    })
+  );
+
+  const holed = ringerOf(
+    Event.define(
+      "hash/Holed",
+      Schema.Struct({
+        a: Schema.Int,
+        b: Schema.optional(Schema.Int),
+        c: Schema.optionalKey(Schema.Int),
+      })
+    ),
+    "Holed"
+  );
+
+  it.effect("holds for a field a payload leaves out or gives undefined", () =>
+    Effect.gen(function* () {
+      const seen = new Set<number>();
+      for (const payload of [
+        { a: 1 },
+        { a: 1, b: undefined },
+        { a: 1, b: 2 },
+        { a: 1, c: 3 },
+      ]) {
+        const { again, hash } = yield* holed([payload]);
+        expect(again).toBe(hash);
+        seen.add(hash);
+      }
+      expect(seen.size).toBe(4);
+    })
+  );
+
+  const nested = ringerOf(
+    Event.define(
+      "hash/Nested",
+      Schema.Struct({
+        inner: Schema.Struct({ deep: Schema.Struct({ n: Schema.Int }) }),
+        rows: Schema.Array(Schema.Array(Schema.Int)),
+        nothing: Schema.Struct({}),
+      })
+    ),
+    "Nested"
+  );
+
+  it.effect(
+    "holds for an array or a struct inside a payload, empty or not",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<number>();
+        for (const rows of [[], [[]], [[1], [2, 3]], [[1, 2], [3]]]) {
+          const { again, hash } = yield* nested([
+            { inner: { deep: { n: 1 } }, rows, nothing: {} },
+          ]);
+          expect(again).toBe(hash);
+          seen.add(hash);
+        }
+        expect(seen.size).toBe(4);
+      })
+  );
+
+  it.effect("is put back by a rewind", () =>
+    Effect.gen(function* () {
+      const app = yield* rang([one]);
+      const world = yield* app.read(World);
+      const hash = world.hash();
+      const moment = yield* capture(app);
+      rings = [{ ...one, n: 9 }];
+      yield* app.tick(1 / 60);
+      expect(world.hash()).not.toBe(hash);
+      yield* Timeline.rewind(app, moment);
+      expect(world.hash()).toBe(hash);
+    })
+  );
+
+  it.effect("holds through a replay with a hash check every tick", () =>
+    Effect.gen(function* () {
+      rings = [one, { ...one, n: 4, note: "loud" }];
+      const app = yield* App.make(ringing, { seed: 5, hashEvery: 1 });
+      for (let tick = 0; tick < 6; tick++) {
+        yield* app.tick(1 / 60);
+      }
+      const hash = (yield* app.read(World)).hash();
+      const recording = yield* Replay.record(app);
+      const played = yield* Replay.verify(recording, ringing, { hashEvery: 1 });
+      expect(played.time.tick).toBe(6);
+      expect((yield* played.read(World)).hash()).toBe(hash);
+    })
+  );
+
+  it.effect("covers an entity the tick spawned, by the id it was given", () =>
+    Effect.gen(function* () {
+      const Bell = Component.define("hash/Bell", { note: Field.u8 });
+      const Hung = Event.define("hash/Hung", Schema.Struct({ bell: EntityId }));
+      // A payload may hold an id Commands.spawn returned, since it is read
+      // once that entity is placed: the hash covers the id it keeps.
+      let second = false;
+      const Hang = System.tick("hash/Hang", function* () {
+        const hung = yield* Event.Emitter(Hung);
+        const bells = yield* Commands.spawns(Bell);
+        const first = bells.spawn(Bell.of({ note: 1 }));
+        const other = bells.spawn(Bell.of({ note: 2 }));
+        hung.emit({ bell: second ? other : first });
+      });
+      // What the frame reads of it, so that the test sees the id the fold
+      // covers: a bare `Spawned` would be no entity of the world.
+      let read: Entity | undefined;
+      const Heed = System.frame("hash/Heed", function* () {
+        const world = yield* World;
+        for (const { bell } of (yield* Event.Reader(Hung)).read()) {
+          read = world.live(bell) === undefined ? undefined : bell;
+        }
+      });
+      const hanging = App.define({ systems: [Hang, Heed] });
+      const hung = Effect.fnUntraced(function* (other: boolean) {
+        second = other;
+        read = undefined;
+        const app = yield* App.make(hanging, { seed: 5, hashEvery: 0 });
+        yield* app.tick(1 / 60);
+        yield* app.frame();
+        const save = yield* Save.make(app);
+        const loaded = yield* App.make(hanging, { save, hashEvery: 0 });
+        const saved = (yield* loaded.inspect()).stores[Event.STORE];
+        return {
+          hash: (yield* app.read(World)).hash(),
+          again: (yield* loaded.read(World)).hash(),
+          read,
+          saved,
+        };
+      });
+      const first = yield* hung(false);
+      const other = yield* hung(true);
+      // The id the frame read is a live entity, and the save holds that id,
+      // so the fold covered the payload as its readers and its save have it.
+      expect(first.read).not.toBeUndefined();
+      expect(other.read).not.toBeUndefined();
+      expect(other.read).not.toBe(first.read);
+      expect(first.saved).toEqual({ "hash/Hung": [{ bell: first.read }] });
+      expect(other.saved).toEqual({ "hash/Hung": [{ bell: other.read }] });
+      expect(first.again).toBe(first.hash);
+      expect(other.again).toBe(other.hash);
+      expect(other.hash).not.toBe(first.hash);
     })
   );
 });
