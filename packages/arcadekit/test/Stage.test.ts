@@ -30,6 +30,13 @@ const Moved = Event.define("stg/Moved", Schema.Struct({ x: Schema.Number }));
 const Phase = State.define("stg/Phase", ["menu", "playing"]);
 const Turn = Singleton.define("stg/Turn", { player: Field.u8 }, { player: 1 });
 const Claim = Action.define("stg/Claim");
+const Shouted = Event.define(
+  "stg/Shouted",
+  Schema.Struct({ word: Schema.String })
+);
+const Shout = Action.define("stg/Shout", {
+  payload: Schema.Struct({ word: Schema.String }),
+});
 
 const Move = System.tick("stg/Move", function* () {
   const moved = yield* Event.Emitter(Moved);
@@ -69,6 +76,51 @@ describe("a system's stage", () => {
         .map((id) => world.get(id, Position)?.x);
       expect(positions).toEqual([1]);
     })
+  );
+
+  it.effect(
+    "tells the stages the events a queued action emitted as the tick began",
+    () =>
+      Effect.gen(function* () {
+        const heard: Record<string, string[]> = {
+          tick: [],
+          frame: [],
+          input: [],
+        };
+        const hear = (where: string) =>
+          Effect.gen(function* () {
+            for (const one of (yield* Event.Reader(Shouted)).read()) {
+              heard[where]!.push(one.word);
+            }
+          });
+        const app = yield* App.make(
+          App.define({
+            systems: [
+              System.tick("stg/HearTick", function* () {
+                yield* hear("tick");
+              }),
+              System.frame("stg/HearFrame", function* () {
+                yield* hear("frame");
+              }),
+              System.input("stg/HearInput", function* () {
+                yield* hear("input");
+              }),
+            ],
+            handlers: [
+              Action.handler(Shout, function* ({ word }) {
+                (yield* Event.Emitter(Shouted)).emit({ word });
+              }),
+            ],
+          })
+        );
+        // A queued action's handler runs as the tick begins, before its
+        // systems, so the event it emits is one the tick drops when it ends.
+        yield* app.enqueue(Shout, { word: "oi" });
+        yield* app.tick(1);
+        yield* app.frame();
+        yield* app.input();
+        expect(heard).toEqual({ tick: ["oi"], frame: ["oi"], input: ["oi"] });
+      })
   );
 
   it("refuses what the other stages do", () => {

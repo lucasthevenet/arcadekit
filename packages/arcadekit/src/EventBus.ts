@@ -602,13 +602,15 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * Called when tick `tick` has run: drops the events every system has had
-   * its chance to read, and tells the stages between ticks what it emitted.
+   * Called when tick `tick` has run: tells the stages between ticks what it
+   * emitted, then drops the events every system has had its chance to read.
    * @internal
    */
   close(tick: number): void {
-    this.waiting.close();
+    // Told first: the events a queued action emitted as the tick began are
+    // among those dropped, and the stages are told of them before they go.
     this.told(tick);
+    this.waiting.close();
     this.outbox.ticked(tick);
   }
 
