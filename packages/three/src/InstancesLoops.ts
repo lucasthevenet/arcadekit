@@ -33,10 +33,6 @@ const LINEAR = /* @__PURE__ */ (() => {
   return table;
 })();
 
-/** A finite step off the table, at the end of the table it is past. */
-const onTable = (step: number): number =>
-  step < 0 ? 0 : step < STEPS + 1 ? step : STEPS;
-
 /**
  * The loops that fill a batch from a kind's columns, one matrix per entity,
  * and its colour for a kind that has one. Each app has its own, handed the
@@ -170,9 +166,12 @@ export class Instances {
         ) {
           this.refuse(entities[i]!, r[i]!, g[i]!, b[i]!, space[i]!);
         }
-        u = onTable(u);
-        v = onTable(v);
-        w = onTable(w);
+        // Clamped here, not by a call: once a colour has been clamped, the
+        // compiler may keep a call here as a call, and then puts the three
+        // steps of every colour, in range or not, on the heap each frame.
+        u = u < 0 ? 0 : u < STEPS + 1 ? u : STEPS;
+        v = v < 0 ? 0 : v < STEPS + 1 ? v : STEPS;
+        w = w < 0 ? 0 : w < STEPS + 1 ? w : STEPS;
       }
       out[at] = LINEAR[u | 0]!;
       out[at + 1] = LINEAR[v | 0]!;
