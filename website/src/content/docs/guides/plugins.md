@@ -109,6 +109,8 @@ A system reads it with `yield* Gravity`. It is configuration, not game state, an
 
 A resource's default is created once and shared by every app in the process, so its value is read-only. Its type says so all the way down, and a plain object or array is frozen, so a write to it throws. To change it for an app, provide another value with `Resource.layer`.
 
+The compiler checks the default against the schema. Write it in `Resource.withDefault(Gravity, -9.81)`, the other form of the same combinator, where the schema should give the default its type: a default with a function in it, say, whose arguments the compiler then knows.
+
 A value that has no sensible default, such as content the game loads before it starts, gets no `Resource.withDefault`. A system, a handler or a setup that reads it requires it, and so does `App.make`, so an app that no layer gives it doesn't compile:
 
 ```ts sketch
@@ -122,8 +124,6 @@ Its key is a literal the compiler reads, which tells two such resources apart: g
 ```ts sketch
 App.make(Game).pipe(Effect.provide(Resource.decode(Content, JSON.parse(text))));
 ```
-
-Write the default in `Resource.withDefault(Gravity, -9.81)`, the other form of the same combinator, where its schema should give the default its type: a default with a function in it, say, whose arguments the compiler then knows.
 
 ## Lay out a game's folders
 
