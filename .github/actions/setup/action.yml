@@ -1,0 +1,25 @@
+name: Setup
+description: Node, pnpm and the workspace's node_modules, restored whole when the lockfile is unchanged.
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+    # Node from the runner's tool cache. No pnpm store cache: node_modules itself is cached below.
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    # Every node_modules of the workspace, keyed by the lockfile. A pull request reads the
+    # cache that the last push to main saved, so a pull request that leaves the lockfile
+    # alone restores it and installs nothing.
+    - id: modules
+      uses: actions/cache@v4
+      with:
+        path: |
+          node_modules
+          */*/node_modules
+          website/node_modules
+        key: modules-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', '*/*/package.json', 'website/package.json') }}
+    - if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm install --frozen-lockfile

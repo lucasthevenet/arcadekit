@@ -71,10 +71,14 @@ Examples:
 
 ## CI
 
-On a pull request, and on a push to `main` or `next`:
+On a pull request, and on a push to `main` or `next`, `ci.yml` runs four jobs side by side, none waiting on another:
 
-- `ci.yml` runs `pnpm check`, `pnpm build:packages`, `pnpm test` and `pnpm build`. The packages are built first because some tests read their built declarations, and skip without them.
-- `package-checks.yml` runs `pnpm build:packages && pnpm lint:packages`.
+- `checks`: `oxfmt --check`, `effect-tsgo oxlint`, `pnpm build:packages` and `pnpm lint:packages`. Each step runs even when one before it fails, so the job lists every failure.
+- `typecheck`: `pnpm typecheck`.
+- `test`: `pnpm build:packages`, then `pnpm test`. The packages are built first because some tests read their built declarations.
+- `build`: `pnpm build:docs`, which builds the packages itself.
+
+Each job sets up with `.github/actions/setup`, which restores every `node_modules` of the workspace from a cache keyed by the lockfile. A push to `main` saves it, and a pull request reads it.
 
 On a pull request only:
 

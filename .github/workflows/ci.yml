@@ -1,5 +1,9 @@
 name: CI
 
+# Four jobs side by side, none waiting on another. Each sets up the same way
+# (.github/actions/setup), then runs its part of `pnpm check`, `pnpm typecheck`,
+# `pnpm test` and `pnpm build`.
+
 on:
   pull_request:
   push:
@@ -9,19 +13,64 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  check:
+  # The small checks in one job. Each step runs whether or not the one before it
+  # failed, so the job lists every failure at once.
+  checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
-      # Some tests read the packages' built declarations, and skip without them.
+          filter: blob:none
+      - uses: ./.github/actions/setup
+      - name: format
+        run: pnpm exec oxfmt --check
+      - name: lint
+        if: ${{ !cancelled() }}
+        run: pnpm exec effect-tsgo oxlint
+      # The published shape of the packages: built and packed, then publint and
+      # @arethetypeswrong/cli read the tarballs, so both see exactly what npm would get.
+      - name: build packages
+        if: ${{ !cancelled() }}
+        run: pnpm build:packages
+      - name: lint packages
+        if: ${{ !cancelled() }}
+        run: pnpm lint:packages
+
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+      - uses: ./.github/actions/setup
+      - run: pnpm typecheck
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+      - uses: ./.github/actions/setup
+      # Some tests read the packages' built declarations.
       - run: pnpm build:packages
       - run: pnpm test
-      - run: pnpm build
+
+  # `pnpm build` is `pnpm typecheck`, `pnpm build:packages` and `pnpm build:docs`. The
+  # typecheck job runs the first, and the docs site's build runs the second itself.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+      - uses: ./.github/actions/setup
+      - run: pnpm build:docs
