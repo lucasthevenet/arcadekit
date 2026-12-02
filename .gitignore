@@ -4,3 +4,5 @@ dist
 .vitest
 .alchemy
 .claude/worktrees
+.test-times/
+test-times-*.json
