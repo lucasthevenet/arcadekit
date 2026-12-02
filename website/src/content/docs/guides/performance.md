@@ -43,6 +43,8 @@ Every variant does the same work, `pos += vel * dt`:
 | `world.hash()`, the same entities spread over 32 tables | 6.1 |
 | `world.hash()`, with a sparse one-field component on each | 11.9 |
 | `world.hash()`, the same entities over 100 tables, one of them written | 0.13 |
+| `world.hash()`, 100,000 entities placed by `Transform3d`, every position moved | 11.9 |
+| A capture of those entities, every position moved since the last | 2.4 |
 | `world.snapshot()`, one table (2.8 MB) | 6.9 |
 | `world.load()` of that snapshot, into a new world | 16.2 |
 | `world.restore()` of it, into the world it came from | 15.9 |
@@ -53,6 +55,7 @@ Every variant does the same work, `pos += vel * dt`:
 
 - The hash, a capture and a rewind cost what changed since the last hash or capture, not the size of the world. Each component of each table counts as changed once a loop of a query that [writes](queries.md#name-what-a-query-writes) it visits the table, or `world.set` writes it, or an entity joins or leaves the table. What did not change costs one step per component of each table.
 - Hashing what changed costs about 1.4 ns per 32-bit field per entity, with an entity's id counting as two fields when its table's rows changed. A sparse component's field costs about four times as much, because its members are hashed one by one so that their order doesn't matter.
+- A 64-bit field costs about 3.9 ns, nearly three times as much: it is two words, folded one after the other, where four 32-bit fields are folded at a time. A `Transform3d.Position` a tick moved therefore costs about 11.9 ns per entity to hash, where three 32-bit fields cost 3.3, and about 0.9 ns more per entity to capture, for twice the bytes copied.
 - A capture copies what changed and shares the rest with the moment before. Ten moments of a game that moves every entity each tick hold 9.6 MB (`tenMoments`), where ten snapshots hold 28 MB, and 2.5 MB when one table in a hundred moves (`tenMomentsFew`).
 - A rewind copies back what changed since the moment. It also drops every query's view, which each system builds again when it next runs: about 2.5 µs per view, measured with 50 views over 100 tables (`rewindViews`).
 - An app's hash also encodes each queued action and each waiting event through its schema. An event with a payload of four fields costs about 0.8 µs, and 256 events cost 0.2 ms at every hash check (`hashWaiting`).

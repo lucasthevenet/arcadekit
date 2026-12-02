@@ -27,6 +27,7 @@ import {
   Save,
   State,
   System,
+  Transform3d,
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
@@ -874,6 +875,40 @@ describe("a save from another version of the game", () => {
       { on: 5, lit: 1 },
       { on: 0, lit: 1 },
     ]);
+  });
+
+  it("refuses a transform's position that was saved in 32-bit floats, and loads it once a migration widens each field", () => {
+    // What an earlier release's columns held: a position of 32-bit floats,
+    // written under a name of this file's own and renamed to the module's, so
+    // that the only definition of that name this program has is the kit's.
+    const Narrow = Component.define("mg/Narrow", {
+      x: Field.f32,
+      y: Field.f32,
+      z: Field.f32,
+    });
+    const world = new EcsWorld();
+    const rock = world.spawn(Narrow.of({ x: 1000, y: 0.7, z: -3.5 }));
+    const was = world.get(rock, Narrow);
+    const older = readSnapshot(world.snapshot());
+    new Migrate.Contents(older).renameComponent(
+      "mg/Narrow",
+      Transform3d.Position
+    );
+    const bytes = writeSnapshot(older);
+    // The load is refused, and names both kinds.
+    expect(() => new EcsWorld().load(bytes, [Transform3d.Position])).toThrow(
+      '"arcadekit/Transform3d.Position" is not what it was when the snapshot was taken. Then: table { x: f32, y: f32, z: f32 }. Now: table { x: f64, y: f64, z: f64 }.'
+    );
+    // A migration maps each field to the kind the definition gives it, and
+    // every number comes back as it was written.
+    const contents = readSnapshot(bytes);
+    const save = new Migrate.Contents(contents);
+    for (const field of ["x", "y", "z"] as const) {
+      save.mapField(Transform3d.Position, field, (value: number) => value);
+    }
+    const loaded = new EcsWorld();
+    loaded.load(writeSnapshot(contents), [Transform3d.Position]);
+    expect(loaded.get(rock, Transform3d.Position)).toEqual(was);
   });
 });
 
