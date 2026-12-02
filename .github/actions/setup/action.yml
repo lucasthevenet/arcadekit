@@ -23,3 +23,8 @@ runs:
     - if: steps.modules.outputs.cache-hit != 'true'
       shell: bash
       run: pnpm install --frozen-lockfile
+    # When setup ended, and whether it restored node_modules, for .github/actions/budget.
+    - shell: bash
+      run: |
+        echo "SETUP_ENDED=$(date +%s)" >> "$GITHUB_ENV"
+        echo "SETUP_CACHE_HIT=${{ steps.modules.outputs.cache-hit == 'true' }}" >> "$GITHUB_ENV"
