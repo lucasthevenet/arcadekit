@@ -49,7 +49,8 @@ jobs:
         with:
           filter: blob:none
       - uses: ./.github/actions/setup
-      - run: pnpm typecheck
+      # Every project but the docs site, which the build job types after its build.
+      - run: pnpm typecheck:code
 
   test:
     runs-on: ubuntu-latest
@@ -64,7 +65,9 @@ jobs:
       - run: pnpm test
 
   # `pnpm build` is `pnpm typecheck`, `pnpm build:packages` and `pnpm build:docs`. The
-  # typecheck job runs the first, and the docs site's build runs the second itself.
+  # typecheck job types the code, the docs site's build builds the packages itself, and
+  # this job then types the site and compiles the code on its pages, which reads the
+  # types its build wrote.
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -74,3 +77,4 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/setup
       - run: pnpm build:docs
+      - run: pnpm --filter @arcadekit/website typecheck:built

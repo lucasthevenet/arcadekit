@@ -263,7 +263,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p . && tsc -p bench",
+    "typecheck": "bun check --no-script -p . && bun check --no-script -p bench",
     "bench": "tsx bench/accessors.ts",
     "bench:compare": "tsx bench/compare.ts",
     "bench:grid": "tsx bench/grid.ts",
