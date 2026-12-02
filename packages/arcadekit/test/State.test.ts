@@ -1422,7 +1422,7 @@ describe("an entity scoped to a state", () => {
   });
 
   it("is named after its state, so the scope of another state's same value is not named with it", () => {
-    const Level = State.define("st/Stage", ["menu", "playing"]);
+    const Level = State.define("st/Scene", ["menu", "playing"]);
     System.tick("OnlyPhase", function* () {
       const commands = yield* Commands.spawns(Wall, playing);
       commands.spawn(Wall.of({ n: 1 }), playing);
