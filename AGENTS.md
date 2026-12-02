@@ -82,7 +82,7 @@ Each job sets up with `.github/actions/setup`, which restores every `node_module
 
 On a pull request only:
 
-- `bench.yml` runs `bench:compare` for the storage core and for an app's stages when the source or the benchmarks of `arcadekit` change, and for the loops that draw when the source or the benchmarks of either package change. It compares each against the branch that the pull request targets.
+- `bench.yml` runs `bench:compare` for the storage core and for an app's stages when the source or the benchmarks of `arcadekit` change, and for the loops that draw when the source or the benchmarks of either package change. It compares each against the branch that the pull request targets, in shards of its variants (`--shard k/n`) on machines of their own, as the matrix in `bench.yml` sets.
 
 On a pull request that targets `main`, and on a push to `main`:
 
