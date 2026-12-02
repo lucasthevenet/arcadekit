@@ -47,6 +47,8 @@ it.effect("adds points", () =>
 
 A test changes the game as a player does, with an action. It sets the scene with a plugin of its own, whose `setup` spawns what the test needs.
 
+Each test defines the game it runs, as the examples here do: the plugins of the rules, the plugin that sets its scene, and any system that stands in for what the test leaves out. A reader then sees in the test all that runs, and a test that fails points at its own list. Share plugins between tests, not a game. A helper that is handed a list and makes a game of it doesn't compile: `App.define` checks the order of the systems of a list it can read, and a helper's list is a type parameter.
+
 - An app has a scope of its own, so making one needs no `Effect.scoped`. It holds what it opened until `app.close`. The stand-ins hold nothing. A test that opens something real, such as a page's devices or a socket, closes the app when it is done.
 - Game time is `Time`, and a test advances it by ticking. A step is a sixtieth of a second of game time, however long the test takes. Effect's `TestClock`, which `it.effect` provides, doesn't affect it. A test that waits in real time, on a socket or a timer of the page, is `it.live`.
 - Vitest's `toEqual` treats two `Data.TaggedError` errors that differ only in their `message` as equal, since `message` isn't enumerable. When a test compares a failure, compare the `message` too.
