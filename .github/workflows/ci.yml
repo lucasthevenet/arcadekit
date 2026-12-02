@@ -1,6 +1,6 @@
 name: CI
 
-# Four jobs side by side, none waiting on another. Each sets up the same way
+# Jobs side by side, none waiting on another. Each sets up the same way
 # (.github/actions/setup), then runs its part of `pnpm check`, `pnpm typecheck`,
 # `pnpm test` and `pnpm build`.
 
@@ -40,6 +40,9 @@ jobs:
       - name: lint packages
         if: ${{ !cancelled() }}
         run: pnpm lint:packages
+      - name: test shards run every file
+        if: ${{ !cancelled() }}
+        run: node tooling/build/shards.ts --check 3
 
   typecheck:
     runs-on: ubuntu-latest
@@ -52,7 +55,14 @@ jobs:
       # Every project but the docs site, which the build job types after its build.
       - run: pnpm typecheck:code
 
+  # The tests in shards, split by tooling/build/shards.ts by the times in
+  # tooling/build/test-times.json; the checks job proves the shards run every file once.
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
+    name: test ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -62,7 +72,14 @@ jobs:
       - uses: ./.github/actions/setup
       # Some tests read the packages' built declarations.
       - run: pnpm build:packages
-      - run: pnpm test
+      - run: pnpm exec vitest run --reporter=default --reporter=json --outputFile=test-times-${{ strategy.job-index }}.json $(node tooling/build/shards.ts ${{ matrix.shard }})
+      # On main, what each file took, for `pnpm test:times` to bring into test-times.json.
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-times-${{ strategy.job-index }}
+          path: test-times-${{ strategy.job-index }}.json
+          retention-days: 30
 
   # `pnpm build` is `pnpm typecheck`, `pnpm build:packages` and `pnpm build:docs`. The
   # typecheck job types the code, the docs site's build builds the packages itself, and
