@@ -5,3 +5,7 @@ packages:
 
 # A version is installed a day after it is published, not before.
 minimumReleaseAge: 1440
+
+# bun swaps its own binary in when it installs: `bun check` types the workspace.
+onlyBuiltDependencies:
+  - bun

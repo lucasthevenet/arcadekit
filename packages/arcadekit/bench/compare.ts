@@ -12,6 +12,8 @@
  *   --runs <n>        runs of each variant by each build: when left out,
  *                     15 of the storage core's and 25 of an app's stages'
  *   --only <a,b,...>  these variants alone
+ *   --shard <k>/<n>   the kth of n shards of them, every nth from the kth,
+ *                     to compare a suite on n machines at once
  *   --since <commit>  where the change begins, to read its commits'
  *                     messages from: the base checkout's HEAD when left out
  *

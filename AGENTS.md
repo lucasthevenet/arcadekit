@@ -40,9 +40,11 @@ An export that can fail returns an `Effect`, or an `Exit` if called where no Eff
 | `pnpm install` | Install dependencies |
 | `pnpm fix` | Format, and apply the lint fixes |
 | `pnpm check` | Check formatting and lint with Oxlint |
-| `pnpm typecheck` | Type-check the packages, their benchmarks, the examples, the docs site and `tooling/` |
+| `pnpm typecheck` | Type-check the packages, their benchmarks, the examples, the docs site and `tooling/`, with `bun check` |
+| `pnpm typecheck:code` | The same without the docs site, every project of `tsconfig.check.json` at once |
 | `pnpm test` | Run all tests with Vitest |
 | `pnpm test <file>` | Run one test file |
+| `pnpm test:times` | Write the times of `main`'s last CI run into `tooling/build/test-times.json`, which splits the test shards |
 | `pnpm build` | Type-check, build the packages, and build the docs site |
 | `pnpm build:packages` | Build `arcadekit` and `@arcadekit/three` into `dist/` |
 | `pnpm lint:packages` | Check the packed packages, after `pnpm build:packages` |
@@ -71,18 +73,18 @@ Examples:
 
 ## CI
 
-On a pull request, and on a push to `main` or `next`, `ci.yml` runs four jobs side by side, none waiting on another:
+On a pull request, and on a push to `main` or `next`, `ci.yml` runs its jobs side by side, none waiting on another:
 
-- `checks`: `oxfmt --check`, `effect-tsgo oxlint`, `pnpm build:packages` and `pnpm lint:packages`. Each step runs even when one before it fails, so the job lists every failure.
-- `typecheck`: `pnpm typecheck`.
-- `test`: `pnpm build:packages`, then `pnpm test`. The packages are built first because some tests read their built declarations.
-- `build`: `pnpm build:docs`, which builds the packages itself.
+- `checks`: `oxfmt --check`, `effect-tsgo oxlint`, `pnpm build:packages`, `pnpm lint:packages`, and `node tooling/build/shards.ts --check 3`, which proves the test shards run every test file once. Each step runs even when one before it fails, so the job lists every failure.
+- `typecheck`: `pnpm typecheck:code`.
+- `test 1/3`, `test 2/3`, `test 3/3`: `pnpm build:packages`, then the shard's files, which `tooling/build/shards.ts` splits by the times in `tooling/build/test-times.json`. The packages are built first because some tests read their built declarations. On `main`, each shard uploads what its files took, and `pnpm test:times` writes the newest into `test-times.json`.
+- `build`: `pnpm build:docs`, which builds the packages itself, then `pnpm --filter @arcadekit/website typecheck:built`, which types the site and compiles the code on its pages against the types its build wrote.
 
 Each job sets up with `.github/actions/setup`, which restores every `node_modules` of the workspace from a cache keyed by the lockfile. A push to `main` saves it, and a pull request reads it.
 
 On a pull request only:
 
-- `bench.yml` runs `bench:compare` for the storage core and for an app's stages when the source or the benchmarks of `arcadekit` change, and for the loops that draw when the source or the benchmarks of either package change. It compares each against the branch that the pull request targets.
+- `bench.yml` runs `bench:compare` for the storage core and for an app's stages when the source or the benchmarks of `arcadekit` change, and for the loops that draw when the source or the benchmarks of either package change. It compares each against the branch that the pull request targets, in shards of its variants (`--shard k/n`) on machines of their own, as the matrix in `bench.yml` sets.
 
 On a pull request that targets `main`, and on a push to `main`:
 

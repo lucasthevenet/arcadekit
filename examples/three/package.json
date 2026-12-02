@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "vite",
-    "typecheck": "tsc -p ."
+    "typecheck": "bun check --no-script -p ."
   },
   "dependencies": {
     "@arcadekit/three": "workspace:*",

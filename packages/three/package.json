@@ -93,7 +93,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p . && tsc -p bench",
+    "typecheck": "bun check --no-script -p . && bun check --no-script -p bench",
     "bench": "tsx --conditions=source bench/instances.ts",
     "bench:compare": "tsx --conditions=source bench/compare.ts"
   },

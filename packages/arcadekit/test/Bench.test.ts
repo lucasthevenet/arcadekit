@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ENOUGH } from "../bench/checkouts.ts";
+import { ENOUGH, shardOf } from "../bench/checkouts.ts";
 import {
   BYTES,
   CHANCE,
@@ -771,5 +771,19 @@ describe("the report", () => {
         drawn("heavy", same, judgeBytes(bytes, more(BYTES + 48))),
       ])
     ).toEqual(["heavy"]);
+  });
+});
+
+describe("a shard of a suite", () => {
+  it("holds every variant in one shard of a count, and none in two", () => {
+    const names = Array.from({ length: 38 }, (_, at) => `v${at}`);
+    for (const count of [1, 2, 3, 7, 21, 38, 40]) {
+      const shards = Array.from({ length: count }, (_, at) =>
+        shardOf(names, at + 1, count)
+      );
+      expect(shards.flat().toSorted()).toEqual(names.toSorted());
+      const sizes = shards.map((shard) => shard.length);
+      expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+    }
   });
 });

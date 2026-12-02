@@ -49,6 +49,18 @@ import { onPurpose } from "./verdict.ts";
 /** After this many runs each, a variant whose builds are as fast is let go. */
 export const ENOUGH = 6;
 
+/**
+ * The variants of one shard of `count`, numbered from 1: every `count`th
+ * name, starting at the `index`th. The shards of a count together hold every
+ * name, each once, so CI can compare a suite on several machines at once and
+ * judge each variant as one machine would.
+ */
+export const shardOf = (
+  names: readonly string[],
+  index: number,
+  count: number
+): string[] => names.filter((_, at) => at % count === index - 1);
+
 export interface Suite<Run> {
   /**
    * The file of the package's `bench/` that runs the variant named on its
@@ -106,7 +118,7 @@ export const compare = <Run, S extends Suite<Run>>(options: {
   const several = Object.keys(suites).length > 1;
   const usage = (problem: string): never => {
     console.error(
-      `${problem}\n\nUsage: ${command} <base checkout>${several ? ` [--suite ${Object.keys(suites).join("|")}]` : ""} [--runs <n>] [--only <a,b,...>] [--since <commit>]`
+      `${problem}\n\nUsage: ${command} <base checkout>${several ? ` [--suite ${Object.keys(suites).join("|")}]` : ""} [--runs <n>] [--only <a,b,...>] [--shard <k>/<n>] [--since <commit>]`
     );
     process.exit(2);
   };
@@ -131,8 +143,18 @@ export const compare = <Run, S extends Suite<Run>>(options: {
   const runs = Number(option("--runs") ?? suite.runs);
   const only = option("--only")?.split(",");
   const since = option("--since");
+  const shard = option("--shard")?.split("/").map(Number);
   if (!Number.isInteger(runs) || runs < 1) {
     usage("--runs is given a whole number, 1 or more.");
+  }
+  if (
+    shard !== undefined &&
+    (shard.length !== 2 ||
+      !shard.every(Number.isInteger) ||
+      shard[0]! < 1 ||
+      shard[0]! > shard[1]!)
+  ) {
+    usage("--shard is given <k>/<n>, with k from 1 to n: --shard 2/4.");
   }
   if (args.length !== 1) {
     usage(`${command} is given one checkout to compare with.`);
@@ -154,9 +176,11 @@ export const compare = <Run, S extends Suite<Run>>(options: {
     );
   }
 
-  const names = Object.keys(variants).filter(
+  const listed = Object.keys(variants).filter(
     (name) => only === undefined || only.includes(name)
   );
+  const names =
+    shard === undefined ? listed : shardOf(listed, shard[0]!, shard[1]!);
   for (const name of only ?? []) {
     if (variants[name] === undefined) {
       usage(

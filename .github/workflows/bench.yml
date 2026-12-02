@@ -45,17 +45,28 @@ jobs:
           else
             echo changed=true >> "$GITHUB_OUTPUT"
           fi
+  # Each suite in shards, each shard on a machine of its own and reported whatever the
+  # others found: `--shard k/n` compares every nth variant from the kth, base and pull
+  # request turn and turn about as one machine would, and the shards of a suite together
+  # compare every variant once (test/Bench.test.ts). The counts keep every job of a pull
+  # request within the 20 that GitHub runs at once on a free plan.
   compare:
     needs: arcadekit
     if: needs.arcadekit.outputs.changed == 'true'
     strategy:
-      # Each suite on a machine of its own, and each reported whatever the other found.
       fail-fast: false
       matrix:
-        suite: [core, app]
-    name: ${{ matrix.suite == 'core' && 'storage-core' || 'app' }}
+        include:
+          - { suite: core, shard: 1/4 }
+          - { suite: core, shard: 2/4 }
+          - { suite: core, shard: 3/4 }
+          - { suite: core, shard: 4/4 }
+          - { suite: app, shard: 1/3 }
+          - { suite: app, shard: 2/3 }
+          - { suite: app, shard: 3/3 }
+    name: ${{ matrix.suite == 'core' && 'storage-core' || 'app' }} ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,14 +83,18 @@ jobs:
       - run: git worktree add ../base HEAD^1
       - run: pnpm install --frozen-lockfile
         working-directory: ../base
-      - run: pnpm --filter arcadekit bench:compare "$GITHUB_WORKSPACE/../base" --suite ${{ matrix.suite }}
+      - run: pnpm --filter arcadekit bench:compare "$GITHUB_WORKSPACE/../base" --suite ${{ matrix.suite }} --shard ${{ matrix.shard }}
   # The loops that draw, on every pull request the workflow runs for: they are made of
   # arcadekit's source as much as of @arcadekit/three's. Every variant makes every run, 30 a
-  # build, which takes about half an hour.
+  # build, about a minute a variant, so eight shards of two or three.
   draw:
-    name: drawing
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
+    name: drawing ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,4 +108,4 @@ jobs:
       - run: git worktree add ../base HEAD^1
       - run: pnpm install --frozen-lockfile
         working-directory: ../base
-      - run: pnpm --filter @arcadekit/three bench:compare "$GITHUB_WORKSPACE/../base"
+      - run: pnpm --filter @arcadekit/three bench:compare "$GITHUB_WORKSPACE/../base" --shard ${{ matrix.shard }}
