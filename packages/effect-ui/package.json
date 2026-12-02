@@ -42,7 +42,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p ."
+    "typecheck": "bun check --no-script -p ."
   },
   "devDependencies": {
     "@effect/platform-browser": "~4.1.4",

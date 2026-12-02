@@ -1,0 +1,21 @@
+{
+  // Every project of the workspace that `bun check` types at once, following
+  // these references: `pnpm typecheck:code`. The docs site is not here. Its
+  // types come from `astro sync`, which reads the built packages, so it is
+  // typed after its build: `pnpm --filter @arcadekit/website typecheck:built`.
+  "files": [],
+  "references": [
+    { "path": "./packages/arcadekit" },
+    { "path": "./packages/arcadekit/bench" },
+    { "path": "./packages/three" },
+    { "path": "./packages/three/bench" },
+    { "path": "./packages/effect-ui" },
+    { "path": "./examples/demo" },
+    { "path": "./examples/duel" },
+    { "path": "./examples/page" },
+    { "path": "./examples/relay" },
+    { "path": "./examples/relay-cloudflare" },
+    { "path": "./examples/three" },
+    { "path": "./tooling" }
+  ]
+}
