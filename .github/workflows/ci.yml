@@ -19,6 +19,9 @@ permissions:
 jobs:
   # The small checks in one job. Each step runs whether or not the one before it
   # failed, so the job lists every failure at once.
+  #
+  # Every job ends with .github/actions/budget: with node_modules restored, a job that
+  # takes over 35s fails.
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -32,17 +35,10 @@ jobs:
       - name: lint
         if: ${{ !cancelled() }}
         run: pnpm exec effect-tsgo oxlint
-      # The published shape of the packages: built and packed, then publint and
-      # @arethetypeswrong/cli read the tarballs, so both see exactly what npm would get.
-      - name: build packages
-        if: ${{ !cancelled() }}
-        run: pnpm build:packages
-      - name: lint packages
-        if: ${{ !cancelled() }}
-        run: pnpm lint:packages
       - name: test shards run every file
         if: ${{ !cancelled() }}
         run: node tooling/build/shards.ts --check 3
+      - uses: ./.github/actions/budget
 
   typecheck:
     runs-on: ubuntu-latest
@@ -53,7 +49,17 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/setup
       # Every project but the docs site, which the build job types after its build.
-      - run: pnpm typecheck:code
+      - name: typecheck
+        run: pnpm typecheck:code
+      # The published shape of the packages: built and packed, then publint and
+      # @arethetypeswrong/cli read the tarballs, so both see exactly what npm would get.
+      - name: build packages
+        if: ${{ !cancelled() }}
+        run: pnpm build:packages
+      - name: lint packages
+        if: ${{ !cancelled() }}
+        run: pnpm lint:packages
+      - uses: ./.github/actions/budget
 
   # The tests in shards, split by tooling/build/shards.ts by the times in
   # tooling/build/test-times.json; the checks job proves the shards run every file once.
@@ -80,6 +86,7 @@ jobs:
           name: test-times-${{ strategy.job-index }}
           path: test-times-${{ strategy.job-index }}.json
           retention-days: 30
+      - uses: ./.github/actions/budget
 
   # `pnpm build` is `pnpm typecheck`, `pnpm build:packages` and `pnpm build:docs`. The
   # typecheck job types the code, the docs site's build builds the packages itself, and
@@ -95,3 +102,4 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm build:docs
       - run: pnpm --filter @arcadekit/website typecheck:built
+      - uses: ./.github/actions/budget
