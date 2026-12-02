@@ -203,9 +203,10 @@ type Refused<R, Ban> =
  * What the tick may require: the built-in services of the simulation, and
  * what yielding a query, a singleton, a state or an event puts there, the
  * state of the devices and of the controls that `Input.plugin` keeps in
- * the world. A resource made with `Resource.make` requires nothing, and one
- * made with `Resource.required` requires itself. A service of the game's own would
- * keep what no save, rewind or refused action sees. A helper that takes an
+ * the world. A resource that `Resource.withDefault` has given a default
+ * requires nothing, and one with no default requires itself. A service of the
+ * game's own would keep what no save, rewind or refused action sees. A
+ * helper that takes an
  * Effect to run as the tick does bounds its requirements with it, and hands
  * it on as a plugin's `setup`:
  *

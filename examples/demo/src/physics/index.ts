@@ -1,8 +1,3 @@
-/**
- * Things that fall: where they are, how fast they go, and what pulls them
- * down. The other plugins of the demo import what they need of it from
- * here, and nothing from `loops.ts`.
- */
 import {
   Component,
   Field,
@@ -12,6 +7,12 @@ import {
   System,
   Time,
 } from "arcadekit";
+/**
+ * Things that fall: where they are, how fast they go, and what pulls them
+ * down. The other plugins of the demo import what they need of it from
+ * here, and nothing from `loops.ts`.
+ */
+import { Schema } from "effect";
 
 import { fall } from "./loops.ts";
 
@@ -26,7 +27,9 @@ export const Velocity = Component.define("demo/Velocity", {
 // Toggled often, so it lives in a sparse set and never moves entities around.
 export const Frozen = Component.tag("demo/Frozen", { storage: "sparse" });
 
-export const Gravity = Resource.make("demo/Gravity", -9.81);
+export const Gravity = Resource.make("demo/Gravity", Schema.Number).pipe(
+  Resource.withDefault(-9.81)
+);
 
 /** What falls, to read. */
 export const Bodies = Query.all(Position, Velocity).pipe(Query.without(Frozen));

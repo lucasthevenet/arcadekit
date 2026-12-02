@@ -1,5 +1,5 @@
 import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Context, Data, Effect, Exit, Metric, Schema } from "effect";
+import { Cause, Context, Data, Effect, Exit, Metric, Schema } from "effect";
 
 import { TickScheduler } from "../src/App/TickScheduler.ts";
 import { idOf } from "../src/Ecs/component.ts";
@@ -16,6 +16,7 @@ import {
   Query,
   Random,
   Resource,
+  Save,
   System,
   Time,
   World,
@@ -43,6 +44,11 @@ const Moving = Query.all(Position, Velocity).pipe(
 
 /** What moves, read from outside the game. */
 const Movers = Query.all(Position, Velocity).pipe(Query.without(Stunned));
+
+/** The schema of content a game loads before its app starts. */
+const Enemies = Schema.Struct({
+  enemies: Schema.Array(Schema.Struct({ hp: Schema.Number })),
+});
 
 const Movement = System.tick("Movement", function* () {
   const moving = yield* Query.View(Moving);
@@ -232,33 +238,49 @@ describe("systems", () => {
       })
   );
 
-  it.effect("read resources with defaults that a layer can override", () =>
-    Effect.gen(function* () {
-      const Gravity = Resource.make("rt/Gravity", 9.81);
-      const seen: number[] = [];
-      const ReadGravity = System.tick("ReadGravity", function* () {
-        seen.push(yield* Gravity);
-      });
-      const app = yield* App.make(App.define({ systems: [ReadGravity] }));
-      yield* app.tick(1);
-      {
-        const app = yield* App.make(
-          App.define({ systems: [ReadGravity] })
-        ).pipe(Effect.provide(Resource.layer(Gravity, 1.62)));
+  it.effect(
+    "read resources with defaults that a layer can override, and take no default their schema refuses",
+    () =>
+      Effect.gen(function* () {
+        const Gravity = Resource.make("rt/Gravity", Schema.Number).pipe(
+          Resource.withDefault(9.81)
+        );
+        Resource.make("rt/Heavy", Schema.Number).pipe(
+          // @ts-expect-error: a default the resource's schema doesn't take.
+          Resource.withDefault("heavy")
+        );
+        const seen: number[] = [];
+        const ReadGravity = System.tick("ReadGravity", function* () {
+          seen.push(yield* Gravity);
+        });
+        const app = yield* App.make(App.define({ systems: [ReadGravity] }));
         yield* app.tick(1);
-      }
-      expect(seen).toEqual([9.81, 1.62]);
-    })
+        {
+          const app = yield* App.make(
+            App.define({ systems: [ReadGravity] })
+          ).pipe(Effect.provide(Resource.layer(Gravity, 1.62)));
+          yield* app.tick(1);
+        }
+        expect(seen).toEqual([9.81, 1.62]);
+      })
   );
 
   it.effect(
     "read a resource's value as read-only, so that no app changes another's",
     () =>
       Effect.gen(function* () {
-        const Config = Resource.make("rt/Config", {
-          difficulty: 1,
-          levels: [{ name: "start" }],
-        });
+        const Config = Resource.make(
+          "rt/Config",
+          Schema.Struct({
+            difficulty: Schema.Number,
+            levels: Schema.Array(Schema.Struct({ name: Schema.String })),
+          })
+        ).pipe(
+          Resource.withDefault({
+            difficulty: 1,
+            levels: [{ name: "start" }],
+          })
+        );
         const Harden = System.tick("rt/Harden", function* () {
           const config = yield* Config;
           // @ts-expect-error: a resource's value is read-only.
@@ -293,14 +315,12 @@ describe("systems", () => {
   );
 
   it.effect(
-    "read a resource with no default, which App.make requires until a layer gives it",
+    "read a resource with no default in a system, a handler and a setup, which App.make requires until a layer gives it",
     () =>
       Effect.gen(function* () {
-        // Loaded content, as a game reads it into the rules.
-        interface Content {
-          readonly enemies: readonly { readonly hp: number }[];
-        }
-        const Loaded = Resource.required<Content>()("rt/Content");
+        // Content a game loads before the app starts, as the rules read it.
+        const Loaded = Resource.make("rt/Content", Enemies);
+        const Wake = Action.define("rt/Wake");
         const seen: number[] = [];
         const Spawn = System.tick("rt/Spawn", function* () {
           const content = yield* Loaded;
@@ -308,25 +328,149 @@ describe("systems", () => {
           // @ts-expect-error: its value is read-only, as a default is.
           content.enemies[0]!.hp = 1;
         });
+        const wake = Action.handler(Wake, function* () {
+          seen.push((yield* Loaded).enemies[0]!.hp * 2);
+        });
+        const Rules = Plugin.make("rt/Rules", {
+          setup: Effect.gen(function* () {
+            seen.push((yield* Loaded).enemies.length);
+          }),
+        });
         const game = App.define({
-          plugins: [
-            Plugin.make("rt/Rules", {
-              setup: Effect.gen(function* () {
-                seen.push((yield* Loaded).enemies.length);
-              }),
-            }),
-          ],
+          handlers: [wake],
+          plugins: [Rules],
           systems: [Spawn],
         });
-        expectTypeOf(App.make(game)).toEqualTypeOf<
-          Effect.Effect<App.App, never, Resource.Required<"rt/Content">>
-        >();
-        const given: Content = { enemies: [{ hp: 30 }] };
+        // Each of the three puts the requirement there on its own, and so
+        // does the app that has all three.
+        type Needs = Effect.Effect<
+          unknown,
+          never,
+          Resource.Required<"rt/Content">
+        >;
+        type Needless = Effect.Effect<unknown, never>;
+        expectTypeOf(
+          App.make(App.define({ systems: [Spawn] }))
+        ).toExtend<Needs>();
+        expectTypeOf(
+          App.make(App.define({ systems: [Spawn] }))
+        ).not.toExtend<Needless>();
+        expectTypeOf(
+          App.make(App.define({ handlers: [wake] }))
+        ).toExtend<Needs>();
+        expectTypeOf(
+          App.make(App.define({ handlers: [wake] }))
+        ).not.toExtend<Needless>();
+        expectTypeOf(
+          App.make(App.define({ plugins: [Rules] }))
+        ).toExtend<Needs>();
+        expectTypeOf(
+          App.make(App.define({ plugins: [Rules] }))
+        ).not.toExtend<Needless>();
+        expectTypeOf(App.make(game)).toExtend<Needs>();
+        expectTypeOf(App.make(game)).not.toExtend<Needless>();
+        // The tick's bound admits it, where a service of the game's own is refused.
+        expectTypeOf<
+          Resource.Required<"rt/Content">
+        >().toExtend<System.TickServices>();
+        const given = { enemies: [{ hp: 30 }] };
         const app = yield* App.make(game).pipe(
           Effect.provide(Resource.layer(Loaded, given))
         );
+        yield* app.dispatch(Wake);
         expect(yield* thrown(app.tick(1))).toThrow(TypeError);
-        expect(seen).toEqual([1, 30]);
+        expect(seen).toEqual([1, 60, 30]);
+        expect(given.enemies[0]!.hp).toBe(30);
+      })
+  );
+
+  it.effect(
+    "require each resource with no default on its own, so giving one leaves the other",
+    () =>
+      Effect.gen(function* () {
+        const Content = Resource.make("rt/Loaded", Enemies);
+        const Tuning = Resource.make("rt/Tuning", Schema.Number);
+        const Read = System.tick("rt/Read", function* () {
+          yield* Content;
+          yield* Tuning;
+        });
+        const game = App.define({ systems: [Read] });
+        expectTypeOf(App.make(game)).toEqualTypeOf<
+          Effect.Effect<
+            App.App,
+            never,
+            Resource.Required<"rt/Loaded"> | Resource.Required<"rt/Tuning">
+          >
+        >();
+        // Giving one leaves the other: the app still doesn't compile.
+        const half = App.make(game).pipe(
+          Effect.provide(Resource.layer(Tuning, 2))
+        );
+        expectTypeOf(half).toEqualTypeOf<
+          Effect.Effect<App.App, never, Resource.Required<"rt/Loaded">>
+        >();
+        expectTypeOf(half).not.toExtend<Effect.Effect<unknown, never>>();
+        const app = yield* half.pipe(
+          Effect.provide(Resource.layer(Content, { enemies: [{ hp: 1 }] }))
+        );
+        yield* app.tick(1);
+      })
+  );
+
+  it.effect("keep no resource in the world's hash or in a save", () =>
+    Effect.gen(function* () {
+      const Loaded = Resource.make("rt/Hashed", Enemies);
+      const Spawn = System.tick("rt/Spawn", function* () {
+        const content = yield* Loaded;
+        (yield* Commands.spawns(Lifetime)).spawn(
+          Lifetime.of({ seconds: content.enemies.length })
+        );
+      });
+      const game = App.define({ systems: [Spawn] });
+      const played = (enemies: readonly { readonly hp: number }[]) =>
+        Effect.gen(function* () {
+          const app = yield* App.make(game).pipe(
+            Effect.provide(Resource.layer(Loaded, { enemies }))
+          );
+          yield* app.tick(1);
+          const world = yield* app.read(World);
+          return {
+            hash: world.hash(),
+            save: (yield* Save.make(app)).world,
+          };
+        });
+      // The same ticks, with two different values of the resource.
+      const one = yield* played([{ hp: 30 }]);
+      const two = yield* played([{ hp: 7 }]);
+      expect(two.hash).toBe(one.hash);
+      expect(two.save).toEqual(one.save);
+    })
+  );
+
+  it.effect(
+    "take a resource's value from untyped input with Resource.decode, which fails as the schema does",
+    () =>
+      Effect.gen(function* () {
+        const Loaded = Resource.make("rt/Decoded", Enemies);
+        const seen: number[] = [];
+        const Read = System.tick("rt/Read", function* () {
+          seen.push((yield* Loaded).enemies[0]!.hp);
+        });
+        const game = App.define({ systems: [Read] });
+        const loaded: unknown = JSON.parse('{"enemies":[{"hp":30}]}');
+        const app = yield* App.make(game).pipe(
+          Effect.provide(Resource.decode(Loaded, loaded))
+        );
+        yield* app.tick(1);
+        expect(seen).toEqual([30]);
+        // What the schema rejects fails the layer, so the app is never built.
+        const bad = yield* Effect.exit(
+          App.make(game).pipe(
+            Effect.provide(Resource.decode(Loaded, { enemies: "none" }))
+          )
+        );
+        assert(Exit.isFailure(bad));
+        expect(String(Cause.squash(bad.cause))).toContain("enemies");
       })
   );
 
@@ -452,7 +596,10 @@ describe("the built-in services", () => {
 
   it.effect("leave a game free to define a resource called World", () =>
     Effect.gen(function* () {
-      const GameWorld = Resource.make("World", { size: 0 });
+      const GameWorld = Resource.make(
+        "World",
+        Schema.Struct({ size: Schema.Number })
+      ).pipe(Resource.withDefault({ size: 0 }));
       const sizes: number[] = [];
       const Probe = System.tick("Probe", function* () {
         const world = yield* World;

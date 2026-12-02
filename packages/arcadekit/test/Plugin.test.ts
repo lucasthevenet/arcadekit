@@ -45,10 +45,20 @@ const withApp = <
 
 // --- a "physics" plugin: a resource, two systems, some setup -------------------
 
-const Bounds = Resource.make<{
-  readonly width: number;
-  readonly clamp: (x: number) => number;
-}>("pl/Bounds", { width: 100, clamp: (x) => Math.min(x, 100) });
+// A resource that holds a function, declared with `Schema.declare` for it,
+// and given its default in the form that types the default from the schema.
+const Bounds = Resource.withDefault(
+  Resource.make(
+    "pl/Bounds",
+    Schema.Struct({
+      width: Schema.Number,
+      clamp: Schema.declare(
+        (u): u is (x: number) => number => typeof u === "function"
+      ),
+    })
+  ),
+  { width: 100, clamp: (x) => Math.min(x, 100) }
+);
 
 const Movement = System.tick("Movement", function* () {
   const moving = yield* Query.View(
