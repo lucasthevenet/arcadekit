@@ -1,6 +1,6 @@
 arcadekit is a set of primitives for browser games on Effect 4 and Three.js, built as an entity component system with Effect around it. The repository publishes two packages. `arcadekit` (`packages/arcadekit`) draws nothing itself. `@arcadekit/three` (`packages/three`) is the plugin that draws a game with Three.js. arcadekit is alpha.
 
-Run every command with `pnpm` from the repository root.
+Run every command with `bun` from the repository root. bun installs the dependencies, from `bun.lock`, and runs the scripts; Node runs the TypeScript files of `tooling/`.
 
 ## Layout
 
@@ -37,59 +37,59 @@ An export that can fail returns an `Effect`, or an `Exit` if called where no Eff
 
 | Command | What it does |
 | --- | --- |
-| `pnpm install` | Install dependencies, and the git hooks of `hk.pkl` when hk is installed (`mise install`) |
-| `pnpm fix` | Format, and apply the lint fixes |
-| `pnpm check` | Check formatting and lint with Oxlint |
-| `pnpm typecheck` | Type-check the packages, their benchmarks, the examples, the docs site and `tooling/`, with `bun check` |
-| `pnpm typecheck:code` | The same without the docs site, every project of `tsconfig.check.json` at once |
-| `pnpm test` | Run all tests with Vitest, in a random order that the run prints as its seed |
-| `pnpm test --sequence.seed <seed>` | Run them again in the order of that seed |
-| `pnpm test <file>` | Run one test file |
-| `pnpm test:times` | Write the times of `main`'s last CI run into `tooling/build/test-times.json`, which splits the test shards |
-| `pnpm build` | Type-check, build the packages, and build the docs site |
-| `pnpm build:packages` | Build `arcadekit` and `@arcadekit/three` into `dist/` |
-| `pnpm lint:packages` | Check the packed packages, after `pnpm build:packages` |
-| `pnpm dev:docs` | Serve the docs site |
-| `pnpm build:docs` | Build the docs site, which fails on a dead link |
-| `pnpm --filter @arcadekit/website typecheck` | Build the packages and compile the code on the site's pages |
-| `pnpm changeset` | Add a release note |
+| `bun install` | Install dependencies, and the git hooks of `hk.pkl` when hk is installed (`mise install`) |
+| `bun run fix` | Format, and apply the lint fixes |
+| `bun run check` | Check formatting and lint with Oxlint |
+| `bun run typecheck` | Type-check the packages, their benchmarks, the examples, the docs site and `tooling/`, with `bun check` |
+| `bun run typecheck:code` | The same without the docs site, every project of `tsconfig.check.json` at once |
+| `bun run test` | Run all tests with Vitest, in a random order that the run prints as its seed |
+| `bun run test --sequence.seed <seed>` | Run them again in the order of that seed |
+| `bun run test <file>` | Run one test file |
+| `bun run test:times` | Write the times of `main`'s last CI run into `tooling/build/test-times.json`, which splits the test shards |
+| `bun run build` | Type-check, build the packages, and build the docs site |
+| `bun run build:packages` | Build `arcadekit` and `@arcadekit/three` into `dist/` |
+| `bun run lint:packages` | Check the packed packages, after `bun run build:packages` |
+| `bun run dev:docs` | Serve the docs site |
+| `bun run build:docs` | Build the docs site, which fails on a dead link |
+| `bun run --cwd website typecheck` | Build the packages and compile the code on the site's pages |
+| `bun run changeset` | Add a release note |
 
 Benchmarks:
 
 | Command | What it measures |
 | --- | --- |
-| `pnpm --filter arcadekit bench` | The storage core and its accessors |
-| `pnpm --filter arcadekit bench:compare <base checkout>` | The storage core against another checkout |
-| `pnpm --filter arcadekit bench:compare <base checkout> --suite app` | The cost of an app's stages against another checkout |
-| `pnpm --filter arcadekit bench:parallel` | Loops shared between workers |
-| `pnpm --filter @arcadekit/three bench` | The loops of `@arcadekit/three` that draw |
-| `pnpm --filter @arcadekit/three bench:compare <base checkout>` | Those loops against another checkout |
+| `bun run --cwd packages/arcadekit bench` | The storage core and its accessors |
+| `bun run --cwd packages/arcadekit bench:compare <base checkout>` | The storage core against another checkout |
+| `bun run --cwd packages/arcadekit bench:compare <base checkout> --suite app` | The cost of an app's stages against another checkout |
+| `bun run --cwd packages/arcadekit bench:parallel` | Loops shared between workers |
+| `bun run --cwd packages/three bench` | The loops of `@arcadekit/three` that draw |
+| `bun run --cwd packages/three bench:compare <base checkout>` | Those loops against another checkout |
 
 Examples:
 
 | Command | What it runs |
 | --- | --- |
-| `pnpm --filter @arcadekit/example-<folder> start` | The example in `examples/<folder>` |
-| `pnpm --filter @arcadekit/example-relay check <address>` | A check of a relay at that address |
+| `bun run --cwd examples/<folder> start` | The example in `examples/<folder>` |
+| `bun run --cwd examples/relay check <address>` | A check of a relay at that address |
 
 ## Git hooks
 
-`hk.pkl` sets them, and `hk install` puts them in a checkout. Before a commit, hk formats and lints the staged files and stages its fixes. Before a push, it checks the format and lint of the changed files, runs `pnpm typecheck:code`, and runs the tests the changed files reach (`vitest run --changed`).
+`hk.pkl` sets them, and `hk install` puts them in a checkout. Before a commit, hk formats and lints the staged files and stages its fixes. Before a push, it checks the format and lint of the changed files, runs `bun run typecheck:code`, and runs the tests the changed files reach (`vitest run --changed`).
 
 ## CI
 
 On a pull request, and on a push to `main` or `next`, `ci.yml` runs its jobs side by side, none waiting on another:
 
 - `checks`: `oxfmt --check`, `effect-tsgo oxlint`, and `node tooling/build/shards.ts --check 3`, which proves the test shards run every test file once. Each step runs even when one before it fails, so the job lists every failure.
-- `typecheck`: `pnpm typecheck:code`, then `pnpm build:packages` and `pnpm lint:packages`. Each step runs even when one before it fails.
-- `test 1/3`, `test 2/3`, `test 3/3`: `pnpm build:packages`, then the shard's files, which `tooling/build/shards.ts` splits by the times in `tooling/build/test-times.json`. The packages are built first because some tests read their built declarations. On `main`, each shard uploads what its files took, and `pnpm test:times` writes the newest into `test-times.json`.
-  - On a pull request, once the repository variable `MERGE_QUEUE` is `on`, the shards take only the test files the change can reach, as `tooling/build/select.ts` chooses them: those whose imports reach a changed file, and those its `READS` names as reading one. A change to any of these runs every test file: `pnpm-lock.yaml`, `pnpm-workspace.yaml`, any `package.json`, any `tsconfig*.json`, `vitest.config.ts`, `tooling/build/`, or `.github/`. A merge group and a push run every test file, so all of them run before anything reaches `main`.
+- `typecheck`: `bun run typecheck:code`, then `bun run build:packages` and `bun run lint:packages`. Each step runs even when one before it fails.
+- `test 1/3`, `test 2/3`, `test 3/3`: `bun run build:packages`, then the shard's files, which `tooling/build/shards.ts` splits by the times in `tooling/build/test-times.json`. The packages are built first because some tests read their built declarations. On `main`, each shard uploads what its files took, and `bun run test:times` writes the newest into `test-times.json`.
+  - On a pull request, once the repository variable `MERGE_QUEUE` is `on`, the shards take only the test files the change can reach, as `tooling/build/select.ts` chooses them: those whose imports reach a changed file, and those its `READS` names as reading one. A change to any of these runs every test file: `bun.lock`, `bunfig.toml`, any `package.json`, any `tsconfig*.json`, `vitest.config.ts`, `tooling/build/`, or `.github/`. A merge group and a push run every test file, so all of them run before anything reaches `main`.
   - A test that reads files its imports do not show is named in `READS` with what it reads, or in `READS_ONLY_WHAT_IT_IMPORTS` with why, or `tooling/build/select.test.ts` fails.
-- `build`: `pnpm build:docs`, which builds the packages itself, then `pnpm --filter @arcadekit/website typecheck:built`, which types the site and compiles the code on its pages against the types its build wrote.
+- `build`: `bun run build:docs`, which builds the packages itself, then `bun run --cwd website typecheck:built`, which types the site and compiles the code on its pages against the types its build wrote.
 
-Each job sets up with `.github/actions/setup`, which restores every `node_modules` of the workspace from a cache keyed by the lockfile, the action, and the job's list in `.github/actions/setup/leave-out/` of the folders of `node_modules/.pnpm` it does not use: `lint` for `checks`, `types` for `typecheck` and `build`, `test` for the test shards. The job removes them whether it restored `node_modules` or installed it, so a job that needs one fails on every run. On a miss, every job installs, and one job for each list (`checks`, `typecheck`, `test 1/3`) saves what it installed, right after installing. A push to `main` saves it, and a pull request reads it. A new push to a pull request cancels its run before; a push to `main` or `next` is never cancelled, since a job cancelled while saving leaves the key reserved, and no later run could save it.
+Each job sets up with `.github/actions/setup`, which installs bun at the version of `packageManager` in `package.json` and Node, then runs `bun install --frozen-lockfile`. It caches nothing: bun installs the workspace in about four seconds, within a second of what restoring a cache of `node_modules` took. A new push to a pull request cancels its run before; a push to `main` or `next` is never cancelled.
 
-Each job ends with `.github/actions/budget`, which fails it when it took over 35 seconds with `node_modules` restored, and reports its setup against 15. A job that has grown slow is a failure to fix, not a budget to raise.
+Each job ends with `.github/actions/budget`, which fails it when it took over 35 seconds, and reports its setup against 15. A job that has grown slow is a failure to fix, not a budget to raise.
 
 On a pull request only:
 

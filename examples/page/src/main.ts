@@ -11,7 +11,7 @@
  * a sound, which is the level's, and while the game is played there is
  * music, softer while it is paused.
  *
- *   pnpm --filter @arcadekit/example-page start
+ *   bun run --cwd examples/page start
  */
 import { BrowserHost } from "@effect/ui/html";
 // In a game of your own this is "arcadekit/Browser/Browser".

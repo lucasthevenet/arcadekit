@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs publint and @arethetypeswrong/cli on each published package, then
 # tooling/lint/consumer.ts on a program that installs them all.
-# Packs each package with pnpm first, so the checks see exactly what npm would get
-# (only `files` included). Build first:
-#   pnpm build:packages && pnpm lint:packages
+# Packs each package with bun first, so the checks see exactly what npm would get
+# (only `files` included), and fails on a package.json in a tarball that still holds a
+# `workspace:` range, which no one could install. Build first:
+#   bun run build:packages && bun run lint:packages
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -17,7 +18,10 @@ echo '{ "type": "module" }' >"$consumer/package.json"
 failed=()
 for name in arcadekit three effect-ui; do
   dir="$root/packages/$name"
-  tarball="$(cd "$dir" && pnpm pack --pack-destination "$out" | tail -n 1)"
+  tarball="$(cd "$dir" && "$root/node_modules/.bin/bun" pm pack --quiet --destination "$out" | tail -n 1)"
+  if tar -xzOf "$tarball" package/package.json | grep -q '"workspace:'; then
+    failed+=("workspace-range($name)")
+  fi
   installed="$consumer/node_modules/$(node -p "require('$dir/package.json').name")"
   mkdir -p "$installed"
   tar -xzf "$tarball" -C "$installed" --strip-components=1

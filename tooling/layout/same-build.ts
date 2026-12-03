@@ -3,7 +3,7 @@
 //
 //   node tooling/layout/same-build.ts <before> <after> --moves <file> --step <n> [--site]
 //
-// --moves names the file of rows that move.ts ran from. <before> and <after> are checkouts in which `pnpm build:packages` has run, and `pnpm build:docs`
+// --moves names the file of rows that move.ts ran from. <before> and <after> are checkouts in which `bun run build:packages` has run, and `bun run build:docs`
 // too with --site. Each file of packages/*/dist before is paired with the one the step puts in its
 // place, and each is "same", "same, imports reordered" or "differs":
 // - .js and .d.ts: each relative specifier is replaced by the path of its target after the step.

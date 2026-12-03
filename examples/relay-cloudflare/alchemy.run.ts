@@ -3,8 +3,8 @@
  * a Worker, and a Durable Object per room.
  *
  *   cd examples/relay-cloudflare
- *   pnpm alchemy dev       # on this machine, in workerd
- *   pnpm alchemy deploy    # to a Cloudflare account
+ *   bun run alchemy dev       # on this machine, in workerd
+ *   bun run alchemy deploy    # to a Cloudflare account
  *
  * It prints the Worker's address. A peer then connects with
  *

@@ -12,7 +12,7 @@
  * is called. The maps are 80 by 50, a roguelike's, and 250 by 250, a colony
  * game's.
  *
- *   pnpm --filter arcadekit bench:grid
+ *   bun run --cwd packages/arcadekit bench:grid
  *
  * runs every pair, each side in a process of its own and the two sides turn
  * and turn about, and prints each side's median, the difference and its share

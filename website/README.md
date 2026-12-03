@@ -18,23 +18,23 @@ The docs are laid out as [Effect's](https://effect.website/docs) and [Alchemy's]
 | Any other address | [`src/pages/404.astro`](src/pages/404.astro), which says no page has it, in the words of [`src/content/i18n/en.json`](src/content/i18n/en.json). It replaces Starlight's, which looks for a `404` entry among the pages |
 
 ```bash
-pnpm dev:docs     # from the repo root: Astro's dev server, which reloads a page as its file changes
-pnpm build:docs   # build the site to website/dist; `pnpm build` runs it too
-pnpm --filter @arcadekit/website snippets   # compile the code of the site's pages, and run their tests
-pnpm --filter @arcadekit/website preview    # serve the built site
+bun run dev:docs     # from the repo root: Astro's dev server, which reloads a page as its file changes
+bun run build:docs   # build the site to website/dist; `bun run build` runs it too
+bun run --cwd website snippets   # compile the code of the site's pages, and run their tests
+bun run --cwd website preview    # serve the built site
 ```
 
 ## A new page
 
 A markdown file under [`src/content/docs/`](src/content/docs) is a page as soon as it exists, at its path there. It is a Starlight page, with a frontmatter that gives its `title` and its `description`, the line under a shared link. Its body starts after the frontmatter, with no `# ` heading: Starlight writes the title.
 
-A new package under `packages/` that exports a module is in the reference as soon as it exists: [`src/lib/pages.ts`](src/lib/pages.ts) finds it, and `PACKAGE_CATEGORIES` in [`src/lib/reference.ts`](src/lib/reference.ts) says which heading of the index it is under, Other if none. The pages are found when the site starts, so restart `pnpm dev:docs` after adding one. No markdown of the repository outside `src/content/docs/` is a page, the packages' READMEs included: a page links to such a file on GitHub, by its relative path.
+A new package under `packages/` that exports a module is in the reference as soon as it exists: [`src/lib/pages.ts`](src/lib/pages.ts) finds it, and `PACKAGE_CATEGORIES` in [`src/lib/reference.ts`](src/lib/reference.ts) says which heading of the index it is under, Other if none. The pages are found when the site starts, so restart `bun run dev:docs` after adding one. No markdown of the repository outside `src/content/docs/` is a page, the packages' READMEs included: a page links to such a file on GitHub, by its relative path.
 
 [`src/lib/sidebar.ts`](src/lib/sidebar.ts) places each page in its topic. Its `OUTLINE` names the pages in order, in groups: a page it doesn't name goes at the end of its folder's group, so a new concept is listed at the end of Concepts, a new guide under Guides' "More" and a new package under Packages, until the outline places it. A page the outline names that doesn't exist fails the build.
 
 ## The code on a page
 
-Every `ts` block of a page under `src/content/docs/` is compiled against the packages as they are in this checkout, by [`scripts/check-snippets.mjs`](scripts/check-snippets.mjs), which `pnpm typecheck` runs:
+Every `ts` block of a page under `src/content/docs/` is compiled against the packages as they are in this checkout, by [`scripts/check-snippets.mjs`](scripts/check-snippets.mjs), which `bun run typecheck` runs:
 
 - A block is a program of its own: it imports what it uses.
 - A block with a title, ` ```ts title="rules.ts" `, is that file of its page, and Starlight shows the title over it. Another block of the page can import it by its whole name, `"./rules.ts"`, as the repository's own resolution, `NodeNext`, asks, and a later block with the same title adds to the end of it. So a walkthrough can build a game a file at a time.
@@ -48,7 +48,7 @@ An error is reported at the page and line it is on. The landing page's blocks ar
 
 Each module a package exports, every entry of its `package.json` `exports` but the package's own, has a page made from its doc comments, as [Effect's API pages](https://effect.website/docs/v4/api/effect) are made from Effect's ([`src/lib/api.ts`](src/lib/api.ts)):
 
-- It is read from the package's built declarations, `dist/<Module>.d.ts`, so every export's signature is written out, inferred or not. `pnpm dev:docs`, `pnpm build:docs` and the site's typecheck build the packages first. A change to a doc comment shows in `pnpm dev:docs` after a restart.
+- It is read from the package's built declarations, `dist/<Module>.d.ts`, so every export's signature is written out, inferred or not. `bun run dev:docs`, `bun run build:docs` and the site's typecheck build the packages first. A change to a doc comment shows in `bun run dev:docs` after a restart.
 - The page starts with the source file's first doc comment, then how to import the module, then every export, under a heading for the `@category` its doc comment gives, in the order of the source. The headings come in the order of `CATEGORIES` in [`src/lib/api.ts`](src/lib/api.ts); use one of those, or add it there. An export with no `@category` goes under its kind (values, classes, interfaces, types, namespaces), last.
 - Each export has its doc comment, its signature (all of them, for an overloaded function) and a link to the line of the source that writes it, which the declarations' source map gives.
 - A doc comment is written for an editor's tooltip, with an example as lines indented under a blank line: the page shows each such run as a `ts` block. `@param` lines are a list. An export or a member whose comment says `@internal` is left off. A member keyed by a symbol its module doesn't export, which only carries types, as `Plugin`'s `[Types]` does, says `@internal`: no game can name it, so the packages' lint lets an entry's export have it.
@@ -77,7 +77,7 @@ A page links to another by its relative path (`../guides/input.md`), to the refe
 - a link to a file that is a page goes to that page;
 - a link to any other file or folder of the repository goes to it on GitHub.
 
-`pnpm build` fails on a dead link, so CI does too ([`src/lib/dead-links.ts`](src/lib/dead-links.ts)). It lists every one, of two kinds:
+`bun run build` fails on a dead link, so CI does too ([`src/lib/dead-links.ts`](src/lib/dead-links.ts)). It lists every one, of two kinds:
 
 - A link a page's file writes to the repository, in either form: a relative link, and a full URL to the site's branch on GitHub. It must name a file or folder that exists.
 - A link of the built site to one of its own pages, from a page once rewritten, from the landing page or the sidebar. Its page must exist, and its fragment, such as `#commands`, must be a heading or an anchor on that page. GitHub gives a heading the same anchor, so a fragment that works here works there too.
@@ -104,7 +104,7 @@ The other choice is a site that describes only what is released: deploy it when 
 
 ## Images
 
-The site's mark is a D-pad, an arrow cut in each arm, and `public/favicon.svg` is the one file that holds its shape. As the favicon it is near-black in a light browser tab and lime in a dark one. The header draws the same shape inline, in lime (`src/components/site-title.astro`), and `pnpm --filter @arcadekit/website images` draws `apple-touch-icon.png` (the mark in lime on the page's near-black) and `og.png` (the card a shared link shows, in the site's look and faces) from it, in Playwright's Chromium. Both PNGs are committed: run it again after changing the mark or the look.
+The site's mark is a D-pad, an arrow cut in each arm, and `public/favicon.svg` is the one file that holds its shape. As the favicon it is near-black in a light browser tab and lime in a dark one. The header draws the same shape inline, in lime (`src/components/site-title.astro`), and `bun run --cwd website images` draws `apple-touch-icon.png` (the mark in lime on the page's near-black) and `og.png` (the card a shared link shows, in the site's look and faces) from it, in Playwright's Chromium. Both PNGs are committed: run it again after changing the mark or the look.
 
 ## Deploying
 
@@ -124,9 +124,9 @@ Before the first `prod` deploy, the zone must have no A, AAAA or CNAME record at
 Then, from this folder:
 
 ```bash
-pnpm run plan --stage prod     # what would change
-pnpm run deploy --stage prod   # build the site and upload it
-pnpm exec alchemy dev          # build it and serve it from a local Worker, as Cloudflare would
+bun run plan --stage prod     # what would change
+bun run deploy --stage prod   # build the site and upload it
+bun run alchemy dev          # build it and serve it from a local Worker, as Cloudflare would
 ```
 
 `alchemy dev` needs no Cloudflare account. It prints its URL (`http://localhost:1337` unless that port is taken).

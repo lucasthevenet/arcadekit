@@ -284,4 +284,4 @@ A program that makes its app itself can run `Driver.frames(app, { hz })`, the lo
 ## Read more
 
 - [`Browser`](/reference/arcadekit/Browser/Browser) and [`Driver`](/reference/arcadekit/Driver) in the API reference.
-- [`examples/page`](../../../../../examples/page), started with `Browser.runMain` and served by `pnpm --filter @arcadekit/example-page start`, and [`examples/demo`](../../../../../examples/demo), started under Node.
+- [`examples/page`](../../../../../examples/page), started with `Browser.runMain` and served by `bun run --cwd examples/page start`, and [`examples/demo`](../../../../../examples/demo), started under Node.

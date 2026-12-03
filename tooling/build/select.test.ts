@@ -40,7 +40,8 @@ describe("the test files a change selects", () => {
 
   it("are every one when an input of every test changed", () => {
     for (const file of [
-      "pnpm-lock.yaml",
+      "bun.lock",
+      "bunfig.toml",
       "packages/three/package.json",
       "tsconfig.base.json",
       "vitest.config.ts",

@@ -14,7 +14,7 @@
  * installed, at the commit to compare with:
  *
  *   git worktree add ../base origin/next
- *   (cd ../base && pnpm install --frozen-lockfile)
+ *   (cd ../base && bun install --frozen-lockfile)
  *
  * Both builds run this checkout's file of the suite, which is copied into
  * the base for as long as the comparison lasts, under a name of its own, so
@@ -105,7 +105,7 @@ const repository = path.resolve(
  * one, and hands back each variant's runs by each.
  */
 export const compare = <Run, S extends Suite<Run>>(options: {
-  /** How the comparison is run, for its usage: `pnpm --filter arcadekit bench:compare`. */
+  /** How the comparison is run, for its usage: `bun run --cwd packages/arcadekit bench:compare`. */
   readonly command: string;
   /** The package's folder in a checkout: `packages/arcadekit`. */
   readonly folder: string;
@@ -159,8 +159,9 @@ export const compare = <Run, S extends Suite<Run>>(options: {
   if (args.length !== 1) {
     usage(`${command} is given one checkout to compare with.`);
   }
-  // A path that is not absolute is from where the command was typed, which
-  // under pnpm is not where the script runs.
+  // A path that is not absolute is from where the command was typed when the runner
+  // says where that was (INIT_CWD, as npm sets it), and from where the script runs
+  // otherwise: `bun run --cwd` says nothing, so give it an absolute path.
   const baseRoot = path.resolve(
     process.env.INIT_CWD ?? process.cwd(),
     args[0]!
@@ -172,7 +173,7 @@ export const compare = <Run, S extends Suite<Run>>(options: {
   }
   if (!existsSync(path.join(baseRoot, "node_modules"))) {
     usage(
-      `${baseRoot} has no dependencies installed: run pnpm install --frozen-lockfile there first.`
+      `${baseRoot} has no dependencies installed: run bun install --frozen-lockfile there first.`
     );
   }
 

@@ -10,11 +10,11 @@
   "type": "module",
   "scripts": {
     "prepare": "command -v hk >/dev/null && hk install || echo 'hk is not installed, so the git hooks are off: mise install && hk install'",
-    "build": "pnpm typecheck && pnpm build:packages && pnpm build:docs",
-    "build:packages": "pnpm --filter './packages/*' --if-present run build",
-    "build:docs": "pnpm --filter @arcadekit/website build",
-    "dev:docs": "pnpm --filter @arcadekit/website dev",
-    "typecheck": "pnpm typecheck:code && pnpm --filter @arcadekit/website typecheck",
+    "build": "bun run typecheck && bun run build:packages && bun run build:docs",
+    "build:packages": "bun run --filter './packages/*' build",
+    "build:docs": "bun run --cwd website build",
+    "dev:docs": "bun run --cwd website dev",
+    "typecheck": "bun run typecheck:code && bun run --cwd website typecheck",
     "typecheck:code": "bun check --no-script -b -p tsconfig.check.json",
     "test": "vitest run --passWithNoTests",
     "test:times": "rm -rf .test-times && gh run download --name test-times-0 --name test-times-1 --name test-times-2 --dir .test-times $(gh run list --branch main --workflow CI --status success --limit 1 --json databaseId --jq '.[0].databaseId') && node tooling/build/shards.ts --record .test-times/*/*.json && rm -rf .test-times",
@@ -22,8 +22,8 @@
     "check": "oxfmt --check && effect-tsgo oxlint",
     "fix": "oxfmt && effect-tsgo oxlint --fix",
     "changeset": "changeset",
-    "version-packages": "changeset version",
-    "release": "pnpm build:packages && pnpm lint:packages && changeset publish"
+    "version-packages": "changeset version && bun install",
+    "release": "bun run build:packages && bun run lint:packages && node tooling/build/pin-workspace.ts && changeset publish"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
@@ -45,7 +45,7 @@
     "vite": "^8.3.5",
     "vitest": "^5.1.0"
   },
-  "packageManager": "pnpm@10.28.0",
+  "packageManager": "bun@1.4.5",
   "trustedDependencies": [
     "bun"
   ]

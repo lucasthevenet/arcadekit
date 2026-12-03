@@ -15,14 +15,14 @@ local format = new Step {
     "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.js", "**/*.mjs", "**/*.json",
     "**/*.jsonc", "**/*.md", "**/*.mdx", "**/*.yml", "**/*.yaml", "**/*.css"
   )
-  check = "pnpm exec oxfmt --check --no-error-on-unmatched-pattern {{ files }}"
-  fix = "pnpm exec oxfmt --no-error-on-unmatched-pattern {{ files }}"
+  check = "bun run oxfmt --check --no-error-on-unmatched-pattern {{ files }}"
+  fix = "bun run oxfmt --no-error-on-unmatched-pattern {{ files }}"
 }
 
 local lint = new Step {
   glob = code
-  check = "pnpm exec effect-tsgo oxlint {{ files }}"
-  fix = "pnpm exec effect-tsgo oxlint --fix {{ files }}"
+  check = "bun run effect-tsgo oxlint {{ files }}"
+  fix = "bun run effect-tsgo oxlint --fix {{ files }}"
 }
 
 hooks {
@@ -40,12 +40,12 @@ hooks {
       ["lint"] = lint
       ["types"] {
         glob = code
-        check = "pnpm typecheck:code"
+        check = "bun run typecheck:code"
       }
       ["tests"] {
         glob = code
         // A push with no range, as of a new branch, is compared with main.
-        check = "pnpm exec vitest run --changed {% if from_ref %}{{ from_ref }}{% else %}origin/main{% endif %}"
+        check = "bun run vitest run --changed {% if from_ref %}{{ from_ref }}{% else %}origin/main{% endif %}"
       }
     }
   }

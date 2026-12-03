@@ -12,7 +12,7 @@ import { Gltf, Three } from "@arcadekit/three";
  * The simulation runs at sixty ticks a second and knows nothing of
  * Three.js. What draws it reads the columns once per repaint.
  *
- *   pnpm --filter @arcadekit/example-three start
+ *   bun run --cwd examples/three start
  *
  * `?count=50000` draws that many.
  */

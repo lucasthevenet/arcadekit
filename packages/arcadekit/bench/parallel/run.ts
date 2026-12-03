@@ -8,7 +8,7 @@
  * waiting for all of them before it goes on, so that a tick is still one
  * synchronous step.
  *
- *   pnpm --filter arcadekit bench:parallel
+ *   bun run --cwd packages/arcadekit bench:parallel
  *
  * Each line is the best of three processes, the median pass of each. A
  * line is run on its own as

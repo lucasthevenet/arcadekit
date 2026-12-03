@@ -6,9 +6,9 @@
 // They are committed, so building the site needs no browser. Run this after changing the mark or
 // the site's look:
 //
-//   pnpm --filter @arcadekit/website images
+//   bun run --cwd website images
 //
-// It needs Playwright's Chromium: `pnpm exec playwright install chromium`.
+// It needs Playwright's Chromium: `bun run playwright install chromium`.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";

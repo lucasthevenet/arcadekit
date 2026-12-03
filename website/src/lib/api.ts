@@ -3,7 +3,7 @@
 // doc comment and a link to where it is written. There is no second copy of the text to keep
 // right.
 //
-// It reads a package's built declarations, `dist/<Module>.d.ts`, which `pnpm build:packages`
+// It reads a package's built declarations, `dist/<Module>.d.ts`, which `bun run build:packages`
 // writes with the TypeScript compiler: there every export has its signature written out,
 // inferred or not, and its doc comment kept. A module's file names what it exports, which may be
 // declared in another file it imports or exports from; this follows each name to its
@@ -542,7 +542,7 @@ export const readModule = (
   );
   if (!existsSync(entry)) {
     throw new Error(
-      `${path.relative(root, entry)} is missing: the reference is read from the packages' built declarations. Run \`pnpm build:packages\` first.`
+      `${path.relative(root, entry)} is missing: the reference is read from the packages' built declarations. Run \`bun run build:packages\` first.`
     );
   }
   const parsed = readDeclarations(entry);

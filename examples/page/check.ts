@@ -1,6 +1,6 @@
 // Plays the built page in headless Chromium, as a player would, and says
-// what it saw. `pnpm --filter @arcadekit/example-page check` builds it first.
-// It needs Playwright's Chromium: `pnpm exec playwright install chromium`.
+// what it saw. `bun run --cwd examples/page check` builds it first.
+// It needs Playwright's Chromium: `bun run playwright install chromium`.
 //
 // Each check is printed as it passes or fails, and the script exits 1 when
 // one failed.

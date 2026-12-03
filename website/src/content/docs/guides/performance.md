@@ -140,13 +140,13 @@ One action, in the world of 100,000 entities:
 The benchmarks are in the repository, not in the published packages. Run them from a checkout:
 
 ```sh
-pnpm --filter arcadekit bench
+bun run --cwd packages/arcadekit bench
 ```
 
 They are in [`packages/arcadekit/bench`](../../../../../packages/arcadekit/bench). A number of this page that no table holds names its variant after it, such as `hashCheck`. Give the name to run that variant alone. It prints its median in milliseconds, or the bytes it holds:
 
 ```sh
-pnpm --filter arcadekit bench hashCheck
+bun run --cwd packages/arcadekit bench hashCheck
 ```
 
 Each variant runs in its own process, because V8 specialises a call site for the functions it has seen. A variant that runs after others in the same process measures slower than it is. Run each variant in its own process when you benchmark your own systems too.

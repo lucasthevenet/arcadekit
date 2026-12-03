@@ -5,7 +5,7 @@
  * relay has to refuse a name that is taken and a message in another's name,
  * and it has to tell a room who joined it and who left.
  *
- *   pnpm --filter @arcadekit/example-relay check ws://localhost:8787
+ *   bun run --cwd examples/relay check ws://localhost:8787
  *
  * The address is the relay's own, to which a room and a peer are added:
  * the Node relay of `examples/relay`, the Worker of

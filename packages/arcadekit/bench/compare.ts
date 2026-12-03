@@ -5,7 +5,7 @@
  * slower by more than the noise. It ends with a failure if any is, unless a
  * commit of the change says it meant to.
  *
- *   pnpm --filter arcadekit bench:compare <base checkout> [options]
+ *   bun run --cwd packages/arcadekit bench:compare <base checkout> [options]
  *
  *   --suite <name>    `core`, the variants of `bench/core.ts`, when left
  *                     out, or `app`, those of `bench/app.ts`
@@ -21,8 +21,8 @@
  * installed, at the commit to compare with:
  *
  *   git worktree add ../base origin/next
- *   (cd ../base && pnpm install --frozen-lockfile)
- *   pnpm --filter arcadekit bench:compare "$PWD/../base"
+ *   (cd ../base && bun install --frozen-lockfile)
+ *   bun run --cwd packages/arcadekit bench:compare "$PWD/../base"
  *
  * The `Benchmarks` workflow, `.github/workflows/bench.yml`, runs both suites
  * on a pull request that touches the package's source, against what the
@@ -88,7 +88,7 @@ interface ArcadekitSuite extends Suite<number> {
 }
 
 const { compared, suite } = compare<number, ArcadekitSuite>({
-  command: "pnpm --filter arcadekit bench:compare",
+  command: "bun run --cwd packages/arcadekit bench:compare",
   folder: "packages/arcadekit",
   node: ["--import", "tsx"],
   suites: {
