@@ -71,8 +71,10 @@ export type ColumnsOf<C> =
  * the compiler reads: a name typed `string` doesn't compile. Prefix it
  * with the feature it belongs to, as in `"physics/Position"`. A world that
  * meets two different components with the same name throws when it meets
- * the second. `storage: "sparse"` keeps the component in a set of its own,
- * for one that is added and removed often or that few entities have.
+ * the second. Piped to `Migrate.was`, a component gives the names it had,
+ * which a save may hold it under. `storage: "sparse"` keeps the component in
+ * a set of its own, for one that is added and removed often or that few
+ * entities have.
  *
  * A component added or spawned bare, with no value, is all zeros, but for
  * each `json`, `ref` or `schema` field, which holds the initial value it was
@@ -114,7 +116,8 @@ export const define = Component.define;
  * point at it. `"despawn"` despawns them too, as children go with their
  * parent. `"remove"` removes the relation from them and leaves them alive,
  * as for a relation to a target or an owner. Either way, nothing is left
- * pointing at a despawned entity.
+ * pointing at a despawned entity. Piped to `Migrate.was`, a relation gives
+ * the names it had, which a save may hold it under.
  *
  * `fields` are the relation's own fields, beside `target`, and are written
  * like any others. The target is not:
@@ -136,7 +139,8 @@ export const relation = Component.relation;
 
 /**
  * Defines a tag, a component with no fields. A query uses a tag only to
- * filter entities. `requires` is as `Component.define` takes it.
+ * filter entities. `requires` and a pipe to `Migrate.was` are as
+ * `Component.define` takes them.
  *
  * @category Constructors
  */

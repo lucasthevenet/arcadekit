@@ -593,10 +593,10 @@ export interface Options<
    * migrates each from the version the save holds of it, as `Migrate` says.
    * So a change of a plugin's needs no new version of the game.
    *
-   * A field whose name changed gives the names it had with `Migrate.was`,
-   * piped: `Field.f64.pipe(Migrate.was("armor"))`. At any version, the load
-   * renames each field the save holds under one of them before each step
-   * runs, so a step names the field as the game does.
+   * A component or a field whose name changed gives the names it had with
+   * `Migrate.was`, piped: `Field.f64.pipe(Migrate.was("armor"))`. At any
+   * version, the load renames each component and field the save holds under
+   * one of them before each step runs, so a step names them as the game does.
    *
    * The load then fits each component of the save to the game's, matching
    * fields by name, and logs a warning that lists what it changed, the
@@ -613,10 +613,11 @@ export interface Options<
    * was among the events kept, and reads each of them once.
    *
    * The load refuses the rest with `"component changed"`: a component stored
-   * another way, a field of a kind that may not hold its values, a
-   * `Field.array` of another length, and a field removed beside one added of
-   * the same kind, which may be a rename that `Migrate.was` doesn't give. For a
-   * field, the message names the migration that converts it. A change that
+   * another way, a component held under two names that `Migrate.was` loads
+   * as one, a field of a kind that may not hold its values, a `Field.array` of
+   * another length, and a field removed beside one added of the same kind,
+   * which may be a rename that `Migrate.was` doesn't give. For a field, the
+   * message names the migration that converts it. A change that
    * keeps a field's name and kind, such as a field read in other units or a
    * `json` field holding another shape, loads with no error unless the
    * version is incremented with a migration that converts the old values.

@@ -1,17 +1,17 @@
 /**
  * Migrations bring a save that an older version of a game wrote up to the
- * game as it is. A field's name that changed is declared on its definition,
- * with `Migrate.was`, and what changed beside it is converted by a step, one
- * from each version to the next, an edit of the save that names what the
- * game has now by its definition.
+ * game as it is. A component's or a field's name that changed is declared on
+ * its definition, with `Migrate.was`, and what changed beside it is converted
+ * by a step, one from each version to the next, an edit of the save that
+ * names what the game has now by its definition.
  *
  *   const Ship = Component.define("game/Ship", {
  *     shield: Field.f64.pipe(Migrate.was("armor")),
- *   })
+ *   }).pipe(Migrate.was("game/Vessel"))
  *
- * Before each step, a load renames each field the save holds under such a
- * name, so a step names a field as the game does. A step still renames a
- * component, an event, an action, a state or a state's value.
+ * Before each step, a load renames each component and field the save holds
+ * under such a name, so a step names them as the game does. A step still
+ * renames an event, an action, a state or a state's value.
  *
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
@@ -24,7 +24,7 @@
  *     version: 1,
  *     migrations: [
  *       Migrate.step(0, (save) => {               // from version 0 of the plugin
- *         save.renameComponent("hangar/Bay", Dock)
+ *         save.removeComponent("hangar/Crane")
  *       }),
  *     ],
  *   })
@@ -34,7 +34,6 @@
  *     version: 2,
  *     migrations: [
  *       Migrate.step(1, (save) => {               // from version 1 to version 2
- *         save.renameComponent("game/Hp", Health)
  *         save.addField(Health, "max", 10)        // a field of Health's, its kind Health's
  *         save.renameEvent("game/Hit", Struck)
  *         save.mapPayloads(Move, (payload) => ({ ...(payload as Move0), run: false }))
@@ -718,7 +717,7 @@ export interface Migration {
  * its saves to version `from + 1`, which edits the save it is given.
  *
  *   Migrate.step(1, (save) => {
- *     save.renameComponent("game/Hp", Health)
+ *     save.addField(Health, "max", 10)
  *   })
  *
  * @category Constructors
@@ -729,15 +728,18 @@ export const step = (
 ): Migration => ({ from, migrate });
 
 /**
- * Gives a field the names it had before, which a save may hold it under. A
- * load renames the field to its name, with its values, before each step runs,
- * so a step names it by its name now, and the rename needs no step.
+ * Gives a field, a component, a relation, a tag or a singleton the names it
+ * had before, which a save may hold it under. A load renames it to its name,
+ * with its data, before each step runs, so a step names it by its name now,
+ * and the rename needs no step.
  *
- *   const Ship = Component.define("game/Ship", { shield: Field.f64.pipe(Migrate.was("armor")) })
- *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 })
+ *   const Ship = Component.define("game/Ship", { shield: Field.f64.pipe(Migrate.was("armor")) }).pipe(Migrate.was("game/Vessel"))
+ *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 }).pipe(Migrate.was("game/Stage"))
  *
  * It takes one name at least, and any field, in a component, a relation's
- * `fields` or a singleton. A field renamed twice gives both of its names.
+ * `fields` or a singleton. A definition renamed twice gives both of its
+ * names. A component piped to it is the one given, so a query that took it
+ * before holds it still.
  *
  * **Gotchas**
  *
@@ -746,14 +748,18 @@ export const step = (
  * - A save that holds the field under its name too keeps that one, and drops
  *   the other. Of two of its old names in one save, the load takes the first
  *   in the save's order of fields, and drops the other.
+ * - A save that holds a component under two names that load as one is
+ *   refused, until a step removes one with `removeComponent`.
  * - A `Field.transient` field holds no value in a save, so its old name
  *   changes only what the load lists: the field renamed, not one dropped and
  *   one added.
  * - A name that is a field of the component now, or that two of its fields
- *   give, throws where the component is defined.
+ *   give, throws where the component is defined. A name that is another
+ *   component's, or that two components give, throws where a world meets
+ *   both.
  * - A field of a component that a step renames is renamed after that step.
- * - A step's `renameField` of the field from a name it gives throws, as the
- *   load renamed it before the step.
+ * - A step's `renameComponent` or `renameField` from a name it gives throws,
+ *   as the load renamed it before the step.
  * - No save holds the names, and the world's hash doesn't read them.
  *
  * @category Combinators

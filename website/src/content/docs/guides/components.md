@@ -25,7 +25,7 @@ const Hero = Component.define("game/Hero", {
 });
 ```
 
-The first argument, `"game/Hero"`, is the component's name. It identifies the component within a world and in saves. Prefix it with the feature it belongs to, and keep it unchanged once your game has saves.
+The first argument, `"game/Hero"`, is the component's name. It identifies the component within a world and in saves. Prefix it with the feature it belongs to. A component renamed once your game has saves gives the name it had with [`Migrate.was`](migrating-saves.md#rename-a-component-or-a-field).
 
 - A world refuses a second, different component with the same name, wherever it first meets it: a spawn, an add, a command or a query.
 - Worlds share nothing, so two apps in one process, or a module evaluated twice, can each define a component with the same name.
@@ -79,7 +79,7 @@ Other values use a field type that declares how snapshots and the hash treat the
 - The value of a `json`, `ref`, `schema` or `transient` field is read-only all the way down. Replace it with `world.set` or by assigning the field in `each`. A change in place doesn't compile, because no change query would see it and no refused action would undo it.
 - An `entity` field takes an entity and reads as an `Entity.Ref`, an id whose entity may be gone. The world's calls take an `Entity`, so pass the field through `world.live(hero.target)` first: it returns the entity while it is alive, and `undefined` once it is despawned. A component added without a value holds `Entity.none` there, which is no entity's id, so `world.live` returns `undefined` for it too. A value that points at nothing yet says so with `Entity.none`, as in `Hunter.of({ target: Entity.none })`.
 - Every hash encodes each `schema` and `ref` value, and stringifies each array or object in a `json` field. Use these fields for small or rarely changing data, and keep numbers that change every tick in numeric fields.
-- Every field pipes, as a query and a system do. A field you rename gives the names it had, `Field.f64.pipe(Migrate.was("armor"))`, so a load renames it in an old save, as [renaming a field](migrating-saves.md#rename-a-field) says.
+- Every field pipes, as a query and a system do. A field you rename gives the names it had, `Field.f64.pipe(Migrate.was("armor"))`, so a load renames it in an old save, as [renaming a component or a field](migrating-saves.md#rename-a-component-or-a-field) says.
 
 ## Create and change entities
 
