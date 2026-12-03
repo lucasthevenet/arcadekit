@@ -37,6 +37,7 @@ import {
   renameAction,
   renameComponent,
   renameField,
+  renameState,
 } from "../src/MigrateRename.ts";
 import { into, storesOf } from "../src/SaveWorld.ts";
 import { placedIn } from "./placed.ts";
@@ -1427,6 +1428,28 @@ describe("a save's events, actions and states", () => {
           }),
         ]);
         expect(held(hushed)).toEqual(["mv/Hush.Scoped.still", "mv/Spark"]);
+      })
+  );
+
+  it.effect(
+    "are refused where the load renames a state the save doesn't hold, or to a name it holds already",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(Version0Moves);
+        yield* app.tick(1);
+        const world = readSnapshot(
+          unwrap(yield* Effect.exit(Save.make(app))).world
+        );
+        expect(() => {
+          renameState(world, "mv/Gone", "mv/Hush");
+        }).toThrow(
+          'The save holds no state named "mv/Gone", and no entity scoped to one of its values.'
+        );
+        expect(() => {
+          renameState(world, "mv/Phase", "mv/Spark");
+        }).toThrow(
+          'The save already holds the state "mv/Spark", or an entity scoped to one of its values.'
+        );
       })
   );
 
