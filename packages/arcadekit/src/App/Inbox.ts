@@ -20,6 +20,7 @@ import type { CommandBuffer } from "../Ecs/commands.ts";
 import type { Spawned } from "../Ecs/Spawned.ts";
 import type { World } from "../Ecs/World.ts";
 import type { EventBus } from "../EventBus.ts";
+import { meetFormerNames } from "../MigrateWas.ts";
 import type { Log } from "../ReplayLog.ts";
 import type { Runner } from "./Runner.ts";
 import { GameTime } from "./stage.ts";
@@ -51,7 +52,8 @@ export interface Parts {
 
 /**
  * Returns a game's handlers by the name of their action, which is how an inbox
- * finds them. It throws for two handlers of one action.
+ * finds them. It throws for two handlers of one action, and for actions whose
+ * names clash with those `Migrate.was` gives them.
  *
  * @category Constructors
  */
@@ -59,11 +61,22 @@ export const handlersOf = (
   handlers: readonly Action.AnyHandler[]
 ): Map<string, Action.AnyHandler> => {
   const named = new Map<string, Action.AnyHandler>();
+  const formerly = new Map<string, Action.Any>();
   for (const handler of handlers) {
-    if (named.has(handler.action.name)) {
-      throw new Error(`Two handlers for action "${handler.action.name}"`);
+    const { action } = handler;
+    if (named.has(action.name)) {
+      throw new Error(`Two handlers for action "${action.name}"`);
     }
-    named.set(handler.action.name, handler);
+    meetFormerNames(
+      "action",
+      action,
+      (name) => named.get(name)?.action,
+      (name) => formerly.get(name)
+    );
+    named.set(action.name, handler);
+    for (const former of action.was) {
+      formerly.set(former, action);
+    }
   }
   return named;
 };

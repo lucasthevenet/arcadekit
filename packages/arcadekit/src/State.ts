@@ -111,6 +111,8 @@ export class State<V extends string, N extends string = string>
 {
   readonly component: ComponentDef<Fields>;
   readonly initial: { value: string; next: string | null; entered: boolean };
+  /** Each former name `Migrate.was` gives it. */
+  readonly was: readonly string[] = [];
 
   constructor(
     readonly name: N,

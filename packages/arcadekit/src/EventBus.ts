@@ -15,6 +15,7 @@ import type {
 } from "./Event.ts";
 import { Outbox } from "./EventOutbox.ts";
 import type { Stage, Told } from "./EventOutbox.ts";
+import { meetFormerNames } from "./MigrateWas.ts";
 
 /**
  * A payload as its readers get it: an event is read once the spawns of the
@@ -173,6 +174,7 @@ class Waiting implements Store<WaitingMoment> {
   // is the one place that restores it.
   private readonly channels = new Map<object, Channel<unknown>>();
   private readonly names = new Map<string, Event<unknown>>();
+  private readonly formerly = new Map<string, Event<unknown>>();
   private readonly order: Channel<unknown>[] = [];
   /**
    * Every event emitted since `take`, in order: what the stages between ticks
@@ -212,7 +214,16 @@ class Waiting implements Store<WaitingMoment> {
         `Two different events are both named "${def.name}". An event's name identifies it in an app and in a save, so give each its own, prefixed with the feature it belongs to.`
       );
     }
+    meetFormerNames(
+      "event",
+      def,
+      (name) => this.names.get(name),
+      (name) => this.formerly.get(name)
+    );
     this.names.set(def.name, def);
+    for (const former of def.was) {
+      this.formerly.set(former, def as Event<unknown>);
+    }
     const channel = new Channel<P>(def);
     this.channels.set(def, channel as Channel<unknown>);
     this.order.push(channel as Channel<unknown>);

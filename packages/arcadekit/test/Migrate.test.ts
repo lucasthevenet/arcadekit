@@ -425,6 +425,178 @@ describe("a component, a relation, a tag or a singleton piped to Migrate.was", (
   });
 });
 
+describe("an event, an action or a state piped to Migrate.was", () => {
+  it("is the definition it was given, of its type, with each name it had", () => {
+    const StruckThen = Event.define(
+      "mw/Struck",
+      Schema.Struct({ damage: Schema.Int })
+    );
+    const Struck = StruckThen.pipe(Migrate.was("mw/Hit"));
+    const WalkThen = Action.define("mw/Walk", {
+      payload: Schema.Struct({ dx: Schema.Int }),
+    });
+    const Walk = WalkThen.pipe(
+      Migrate.was("mw/Move"),
+      Migrate.was("mw/Step", "mw/Stride")
+    );
+    const ModeThen = State.define("mw/Mode", ["menu", "play"]);
+    const Mode = ModeThen.pipe(Migrate.was("mw/Phase"));
+    expect(Struck).toBe(StruckThen);
+    expect(Struck.was).toEqual(["mw/Hit"]);
+    expect(Walk).toBe(WalkThen);
+    expect(Walk.was).toEqual(["mw/Move", "mw/Step", "mw/Stride"]);
+    // Its refusals were saved under its names then.
+    expect(Walk.rejected.was).toEqual([
+      "Action.Rejected(mw/Move)",
+      "Action.Rejected(mw/Step)",
+      "Action.Rejected(mw/Stride)",
+    ]);
+    expect(Mode).toBe(ModeThen);
+    expect(Mode.was).toEqual(["mw/Phase"]);
+    // Neither its component nor the tags of its values gives the names.
+    expect(Mode.component.was).toEqual([]);
+    expect(Event.define("mw/Calm").was).toEqual([]);
+    expect(Action.define("mw/Rest").was).toEqual([]);
+    expect(State.define("mw/Mood", ["calm"]).was).toEqual([]);
+    expectTypeOf(Struck).toEqualTypeOf<typeof StruckThen>();
+    expectTypeOf(Walk).toEqualTypeOf<typeof WalkThen>();
+    expectTypeOf(Mode).toEqualTypeOf<State.State<"menu" | "play", "mw/Mode">>();
+  });
+
+  it("throws for the name each has now", () => {
+    const Bang = Event.define("mw/Bang");
+    const Jump = Action.define("mw/Jump");
+    const Tide = State.define("mw/Tide", ["high", "low"]);
+    expect(() => Bang.pipe(Migrate.was("mw/Boom", "mw/Bang"))).toThrow(
+      'Migrate.was says "mw/Bang" was "mw/Bang", its name now.'
+    );
+    expect(() => Jump.pipe(Migrate.was("mw/Jump"))).toThrow(
+      'Migrate.was says "mw/Jump" was "mw/Jump", its name now.'
+    );
+    expect(() => Tide.pipe(Migrate.was("mw/Tide"))).toThrow(
+      'Migrate.was says "mw/Tide" was "mw/Tide", its name now.'
+    );
+    expect([Bang.was, Jump.was, Jump.rejected.was, Tide.was]).toEqual([
+      [],
+      [],
+      [],
+      [],
+    ]);
+  });
+
+  it.effect(
+    "is refused by an app that meets it beside an event of a name it gives, or beside another that gives one of its names",
+    () =>
+      Effect.gen(function* () {
+        const Gong = Event.define("mw/Gong");
+        const Chime = Event.define("mw/Chime").pipe(Migrate.was("mw/Gong"));
+        const Knell = Event.define("mw/Knell").pipe(Migrate.was("mw/Gong"));
+        const failed = (first: Event.Event<void>, second: Event.Event<void>) =>
+          Effect.gen(function* () {
+            const app = yield* App.make(
+              App.define({
+                systems: [
+                  System.tick("mw/Ring", function* () {
+                    (yield* Event.Emitter(first)).emit();
+                    (yield* Event.Emitter(second)).emit();
+                  }),
+                ],
+              })
+            );
+            const exit = yield* Effect.exit(app.tick(1));
+            assert(Exit.isFailure(exit));
+            return String(Cause.squash(exit.cause));
+          });
+        for (const [first, second] of [
+          [Gong, Chime],
+          [Chime, Gong],
+        ] as const) {
+          expect(yield* failed(first, second)).toContain(
+            'Migrate.was says "mw/Chime" was "mw/Gong", another event\'s name now: a save\'s "mw/Gong" is that event.'
+          );
+        }
+        expect(yield* failed(Chime, Knell)).toContain(
+          'Migrate.was says both "mw/Chime" and "mw/Knell" were "mw/Gong": a save\'s "mw/Gong" loads as one event.'
+        );
+      })
+  );
+
+  it.effect(
+    "is refused by an app that handles it beside an action of a name it gives, or beside another that gives one of its names",
+    () =>
+      Effect.gen(function* () {
+        const Push = Action.define("mw/Push");
+        const Shove = Action.define("mw/Shove").pipe(Migrate.was("mw/Push"));
+        const Nudge = Action.define("mw/Nudge").pipe(Migrate.was("mw/Push"));
+        const failed = (
+          first: Action.Action<string, void>,
+          second: Action.Action<string, void>
+        ) =>
+          Effect.gen(function* () {
+            const exit = yield* Effect.exit(
+              App.make(
+                App.define({
+                  handlers: [
+                    Action.handler(first, function* () {}),
+                    Action.handler(second, function* () {}),
+                  ],
+                })
+              )
+            );
+            assert(Exit.isFailure(exit));
+            return String(Cause.squash(exit.cause));
+          });
+        for (const [first, second] of [
+          [Push, Shove],
+          [Shove, Push],
+        ] as const) {
+          expect(yield* failed(first, second)).toContain(
+            'Migrate.was says "mw/Shove" was "mw/Push", another action\'s name now: a save\'s "mw/Push" is that action.'
+          );
+        }
+        expect(yield* failed(Shove, Nudge)).toContain(
+          'Migrate.was says both "mw/Shove" and "mw/Nudge" were "mw/Push": a save\'s "mw/Push" loads as one action.'
+        );
+      })
+  );
+
+  it.effect(
+    "is refused by an app that looks at it beside a state of a name it gives, or beside another that gives one of its names",
+    () =>
+      Effect.gen(function* () {
+        const Season = State.define("mw/Season", ["warm", "cold"]);
+        const Weather = State.define("mw/Weather", ["warm", "cold"]).pipe(
+          Migrate.was("mw/Season")
+        );
+        const Climate = State.define("mw/Climate", ["warm", "cold"]).pipe(
+          Migrate.was("mw/Season")
+        );
+        const failed = (
+          first: State.State<string>,
+          second: State.State<string>
+        ) =>
+          Effect.gen(function* () {
+            const app = yield* App.make(App.define({}));
+            yield* app.read(State.Reader(first));
+            const exit = yield* Effect.exit(app.read(State.Reader(second)));
+            assert(Exit.isFailure(exit));
+            return String(Cause.squash(exit.cause));
+          });
+        for (const [first, second] of [
+          [Season, Weather],
+          [Weather, Season],
+        ] as const) {
+          expect(yield* failed(first, second)).toContain(
+            'Migrate.was says "mw/Weather" was "mw/Season", another state\'s name now: a save\'s "mw/Season" is that state.'
+          );
+        }
+        expect(yield* failed(Weather, Climate)).toContain(
+          'Migrate.was says both "mw/Weather" and "mw/Climate" were "mw/Season": a save\'s "mw/Season" loads as one state.'
+        );
+      })
+  );
+});
+
 describe("a save from another version of the game", () => {
   it.effect("records the version of the game that wrote it", () =>
     Effect.gen(function* () {

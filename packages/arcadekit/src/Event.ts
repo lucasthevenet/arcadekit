@@ -91,6 +91,8 @@ export class Event<P> extends Pipeable.Class {
   readonly name: string;
   /** Converts a payload to and from JSON. Derived from the event's schema. */
   readonly codec: Schema.Codec<P, unknown>;
+  /** Each former name `Migrate.was` gives it. */
+  readonly was: readonly string[] = [];
 
   constructor(name: string, codec: Schema.Codec<P, unknown>) {
     super();

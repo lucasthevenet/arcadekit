@@ -117,6 +117,8 @@ export interface Action<
   readonly error: Schema.Codec<E, unknown>;
   /** The event of the action's refusals, which `Action.rejected` returns. */
   readonly rejected: Event.Event<Refused<P, E>>;
+  /** Each former name `Migrate.was` gives it. */
+  readonly was: readonly string[];
 }
 
 /** A schema whose values and encoded form each have a `_tag`. */
@@ -185,6 +187,7 @@ export function define(
         from: Schema.UndefinedOr(Schema.String),
       })
     ),
+    was: [],
     pipe() {
       return pipeArguments(this, arguments);
     },
@@ -255,6 +258,7 @@ export interface Any extends Pipeable {
   readonly codec: Schema.Codec<unknown, unknown>;
   readonly error: Schema.Codec<unknown, unknown>;
   readonly rejected: Event.Event<Refused<unknown, unknown>>;
+  readonly was: readonly string[];
 }
 
 /**

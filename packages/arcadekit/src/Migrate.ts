@@ -75,9 +75,10 @@ import type {
 } from "./Ecs/contents.ts";
 import { renameInChanges } from "./Ecs/query.ts";
 import * as Event from "./Event.ts";
+import { giveNames } from "./MigrateWas.ts";
 import type { LoadRefused, Save } from "./Save.ts";
 import { VISITS, VisitsData, migrated } from "./SaveWorld.ts";
-import type * as State from "./State.ts";
+import * as State from "./State.ts";
 
 /** The field types that hold numbers, in a typed array. */
 type NumericKind = "f32" | "f64" | "i32" | "u32" | "u16" | "u8" | "entity";
@@ -737,9 +738,10 @@ export const step = (
  *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 }).pipe(Migrate.was("game/Stage"))
  *
  * It takes one name at least, and any field, in a component, a relation's
- * `fields` or a singleton. A definition renamed twice gives both of its
- * names. A component piped to it is the one given, so a query that took it
- * before holds it still.
+ * `fields` or a singleton, and an event, an action or a state. A definition
+ * renamed twice gives both of its names. What is piped to it, but a field, is
+ * the definition given, so a query, a system or a handler that took it before
+ * holds it still. An action gives its `Action.Rejected` event its names too.
  *
  * **Gotchas**
  *
@@ -754,9 +756,11 @@ export const step = (
  *   changes only what the load lists: the field renamed, not one dropped and
  *   one added.
  * - A name that is a field of the component now, or that two of its fields
- *   give, throws where the component is defined. A component's own name
- *   throws where it is piped. A name that is another component's, or that
- *   two components give, throws where a world meets both.
+ *   give, throws where the component is defined. A definition's own name
+ *   throws where it is piped. A name that is another's of its kind, or that
+ *   two of a kind give, throws where both are met: two components in a
+ *   world, two events where an app emits or reads them, two actions in an
+ *   app's handlers, and two states where an app looks at them.
  * - A field of a component that a step renames is renamed after that step.
  * - A step's `renameComponent` or `renameField` from a name it gives throws.
  * - No save holds the names, and the world's hash doesn't read them.
@@ -765,15 +769,53 @@ export const step = (
  */
 export const was =
   (...names: readonly [string, ...string[]]) =>
-  <A extends FieldDef<unknown, unknown> | Component>(definition: A): A => {
-    if ("kind" in definition) {
-      const field: FieldDef<unknown, unknown> = definition;
+  <
+    A extends
+      | FieldDef<unknown, unknown>
+      | Component
+      | Event.Event<unknown>
+      | Action.Any
+      | State.State<string>,
+  >(
+    definition: A
+  ): A => {
+    const given:
+      | FieldDef<unknown, unknown>
+      | Component
+      | Event.Event<unknown>
+      | Action.Any
+      | State.State<string> = definition;
+    if ("kind" in given) {
       return makeField({
-        ...field,
-        was: [...(field.was ?? []), ...names],
+        ...given,
+        was: [...(given.was ?? []), ...names],
       }) as A;
     }
-    giveFormerNames(defOf(definition), names);
+    const named =
+      given instanceof Event.Event ||
+      given instanceof State.State ||
+      "rejected" in given
+        ? given
+        : defOf(given);
+    if (names.includes(named.name)) {
+      throw new Error(
+        `Migrate.was says "${named.name}" was "${named.name}", its name now.`
+      );
+    }
+    if (given instanceof Event.Event) {
+      giveNames("event", given, names);
+    } else if (given instanceof State.State) {
+      giveNames("state", given, names);
+    } else if ("rejected" in given) {
+      giveNames("action", given, names);
+      giveNames(
+        "event",
+        given.rejected,
+        names.map((name) => `Action.Rejected(${name})`)
+      );
+    } else {
+      giveFormerNames(defOf(given), names);
+    }
     return definition;
   };
 

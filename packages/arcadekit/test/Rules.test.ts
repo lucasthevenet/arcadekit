@@ -674,7 +674,7 @@ describe("actions", () => {
       Action.Action<"ru/Say", { readonly n: 1 }>
     >();
     expectTypeOf<keyof typeof Say>().toEqualTypeOf<
-      "name" | "codec" | "error" | "rejected" | "pipe"
+      "name" | "codec" | "error" | "rejected" | "was" | "pipe"
     >();
   });
 
