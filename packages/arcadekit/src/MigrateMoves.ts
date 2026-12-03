@@ -85,15 +85,6 @@ const shown = (value: unknown): string =>
   typeof value === "string" ? JSON.stringify(value) : String(value);
 
 /**
- * What the writers of a field read of a definition: its name and its fields,
- * by the names the save holds them under, with how each field is stored.
- */
-type Stored = Pick<
-  ComponentDef,
-  "name" | "fields" | "kinds" | "lengths" | "codecs" | "bools"
->;
-
-/**
  * A column of `count` rows of a field of `kind`, each the value `at` gives for
  * its row: `length` numbers for a `Field.array`. A number field throws for a
  * value it cannot hold, and says which.
@@ -146,7 +137,11 @@ const columnOf = (
  * A value of a field as its column holds it: an entity as its id, a boolean
  * as 1 or 0, a `ref` encoded.
  */
-const storedOf = (def: Stored, field: string, value: unknown): unknown => {
+const storedOf = (
+  def: ComponentDef,
+  field: string,
+  value: unknown
+): unknown => {
   const at = def.fields.indexOf(field);
   const kind = def.kinds[at];
   if (kind === "entity") {
@@ -285,39 +280,42 @@ const renameField = (
 };
 
 /**
- * @internal Adds a field of a definition to a component the save lists, of
- * the kind and at the place the definition gives it, with the same value for
- * every row. It throws when the component has the field already, and on a
- * value the field can't hold: a fraction, or a number out of its range, for a
- * whole-number type, or an array of another length for a `Field.array`.
+ * @internal Adds a field of a definition, named by its name now, to a
+ * component the save lists, under the name `savedName` gives it, with the
+ * same value for every row. Its kind is the definition's, and it goes before
+ * the first field the save holds that the definition puts after it, each
+ * field of the definition held under the name `savedName` gives it. It throws
+ * when the component has the field already, and on a value the field can't
+ * hold: a fraction, or a number out of its range, for a whole-number type, or
+ * an array of another length for a `Field.array`.
  */
 export const addField = (
   world: SnapshotContents,
   component: SnapshotComponent,
-  def: Stored,
+  def: ComponentDef,
   field: string,
+  savedName: (field: string) => string,
   value: unknown
 ): void => {
-  refuseHeldField(component, field);
+  const saved = savedName(field);
+  refuseHeldField(component, saved);
   const order = def.fields.indexOf(field);
   const kind = def.kinds[order]!;
   const length = def.lengths[order];
-  // Before the first field the save holds that the definition puts after it.
-  const after = component.fields.findIndex(
-    (each) => def.fields.indexOf(each.name) > order
-  );
+  const later = def.fields.slice(order + 1).map(savedName);
+  const next = component.fields.findIndex(({ name }) => later.includes(name));
   component.fields.splice(
-    after === -1 ? component.fields.length : after,
+    next === -1 ? component.fields.length : next,
     0,
-    length === undefined ? { name: field, kind } : { name: field, kind, length }
+    length === undefined ? { name: saved, kind } : { name: saved, kind, length }
   );
   if (kind === "transient") {
     return;
   }
   const stored = storedOf(def, field, value);
   for (const { columns, count } of columnSetsOf(world, component.name)) {
-    columns[field] = columnOf(
-      component.name,
+    columns[saved] = columnOf(
+      def.name,
       field,
       kind,
       count,
@@ -346,22 +344,25 @@ export const removeField = (
 };
 
 /**
- * @internal Changes a field of a component the save lists to the kind its
- * definition gives it, each value computed by `map` from the one the save
- * holds: a `ref` field's encoded form, an entity's id, or -1 where it points
- * at no entity, a `Field.bool`'s number, 0 or 1, a copy of a `Field.array`'s
- * numbers, and undefined for a `transient` field. It throws when the
- * component has no such field, and on a value the field's kind can't hold,
- * as `addField` does.
+ * @internal Changes a field of a definition, named by its name now, which a
+ * component the save lists holds under the name `savedName` gives it, to the
+ * kind the definition gives it, each value computed by `map` from the one the
+ * save holds: a `ref` field's encoded form, an entity's id, or -1 where it
+ * points at no entity, a `Field.bool`'s number, 0 or 1, a copy of a
+ * `Field.array`'s numbers, and undefined for a `transient` field. It throws
+ * when the component has no such field, and on a value the field's kind
+ * can't hold, as `addField` does.
  */
 export const mapField = (
   world: SnapshotContents,
   component: SnapshotComponent,
-  def: Stored,
+  def: ComponentDef,
   field: string,
+  savedName: (field: string) => string,
   map: (value: unknown) => unknown
 ): void => {
-  const found = savedField(component, field);
+  const saved = savedName(field);
+  const found = savedField(component, saved);
   const was = found.kind;
   const wasLength = found.length;
   const kind = def.kinds[def.fields.indexOf(field)]!;
@@ -373,13 +374,13 @@ export const mapField = (
     found.length = length;
   }
   for (const { columns, count } of columnSetsOf(world, component.name)) {
-    const old = columns[field];
+    const old = columns[saved];
     if (kind === "transient") {
-      delete columns[field];
+      delete columns[saved];
       continue;
     }
-    columns[field] = columnOf(
-      component.name,
+    columns[saved] = columnOf(
+      def.name,
       field,
       kind,
       count,
@@ -753,20 +754,12 @@ const changeFields = (
     return;
   }
   const def = defOf(definition);
-  const named = (field: string): string => names.key(definition, field);
-  const stored: Stored = {
-    name: component.name,
-    fields: def.fields.map(named),
-    kinds: def.kinds,
-    lengths: def.lengths,
-    codecs: def.codecs,
-    bools: def.bools.map(named),
-  };
+  const savedName = (field: string): string => names.key(definition, field);
   for (const [field, value] of Object.entries(insert)) {
-    addField(world, component, stored, named(field), value);
+    addField(world, component, def, field, savedName, value);
   }
   for (const [field, mapped] of Object.entries(map)) {
-    mapField(world, component, stored, named(field), mapped);
+    mapField(world, component, def, field, savedName, mapped);
   }
 };
 
@@ -781,7 +774,7 @@ const changePayloads = (
     const json = Schema.encodeUnknownExit(definition.codec)(payload(old));
     if (Exit.isFailure(json)) {
       throw new Error(
-        `A payload of "${name}" is not one its schema takes: ${String(json.cause)}`
+        `A payload of "${definition.name}" is not one its schema takes: ${String(json.cause)}`
       );
     }
     return json.value;

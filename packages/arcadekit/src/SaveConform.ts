@@ -168,6 +168,8 @@ const bareValue = (def: ComponentDef, field: string): unknown => {
 
 const asItWas = (value: unknown): unknown => value;
 
+const sameName = (field: string): string => field;
+
 const apply = (
   world: SnapshotContents,
   saved: SnapshotComponent,
@@ -179,10 +181,10 @@ const apply = (
       removeField(world, saved, field);
     },
     FieldWidened: ({ field }) => {
-      mapField(world, saved, def, field, asItWas);
+      mapField(world, saved, def, field, sameName, asItWas);
     },
     FieldAdded: ({ field }) => {
-      addField(world, saved, def, field, bareValue(def, field));
+      addField(world, saved, def, field, sameName, bareValue(def, field));
     },
     FieldsReordered: () => {
       saved.fields.sort(
