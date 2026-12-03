@@ -41,16 +41,8 @@ const columnSetsOf = (
     .map((single) => ({ columns: single.columns, count: 1 })),
 ];
 
-/** A field of a component the save lists, or a refusal that names the fields it has. */
-const savedField = (component: SnapshotComponent, field: string) => {
-  const found = component.fields.find((each) => each.name === field);
-  if (found === undefined) {
-    throw new Error(
-      `"${component.name}" has no field named "${field}" in the save. It has: ${component.fields.map((each) => each.name).join(", ") || "none"}.`
-    );
-  }
-  return found;
-};
+const savedField = (component: SnapshotComponent, field: string) =>
+  component.fields.find((each) => each.name === field);
 
 const refuseHeldField = (component: SnapshotComponent, field: string): void => {
   if (component.fields.some((each) => each.name === field)) {
@@ -259,8 +251,8 @@ const removeComponent = (
 
 /**
  * Renames a field of a component the save lists. Its values are unchanged.
- * It throws when the component has no field `from`, or has one named `to`
- * already.
+ * It does nothing when the component has no field `from`, and throws when it
+ * has one named `to` already.
  */
 const renameField = (
   world: SnapshotContents,
@@ -269,6 +261,9 @@ const renameField = (
   to: string
 ): void => {
   const field = savedField(component, from);
+  if (field === undefined) {
+    return;
+  }
   refuseHeldField(component, to);
   field.name = to;
   for (const { columns } of columnSetsOf(world, component.name)) {
@@ -327,17 +322,18 @@ export const addField = (
 
 /**
  * @internal Removes a field of a component the save lists, with its values.
- * It throws when the component has no such field.
+ * It does nothing when the component has no such field.
  */
 export const removeField = (
   world: SnapshotContents,
   component: SnapshotComponent,
   field: string
 ): void => {
-  component.fields.splice(
-    component.fields.indexOf(savedField(component, field)),
-    1
-  );
+  const found = savedField(component, field);
+  if (found === undefined) {
+    return;
+  }
+  component.fields.splice(component.fields.indexOf(found), 1);
   for (const { columns } of columnSetsOf(world, component.name)) {
     delete columns[field];
   }
@@ -349,9 +345,9 @@ export const removeField = (
  * kind the definition gives it, each value computed by `map` from the one the
  * save holds: a `ref` field's encoded form, an entity's id, or -1 where it
  * points at no entity, a `Field.bool`'s number, 0 or 1, a copy of a
- * `Field.array`'s numbers, and undefined for a `transient` field. It throws
- * when the component has no such field, and on a value the field's kind
- * can't hold, as `addField` does.
+ * `Field.array`'s numbers, and undefined for a `transient` field. It does
+ * nothing when the component has no such field, and throws on a value the
+ * field's kind can't hold, as `addField` does.
  */
 export const mapField = (
   world: SnapshotContents,
@@ -363,6 +359,9 @@ export const mapField = (
 ): void => {
   const saved = savedName(field);
   const found = savedField(component, saved);
+  if (found === undefined) {
+    return;
+  }
   const was = found.kind;
   const wasLength = found.length;
   const kind = def.kinds[def.fields.indexOf(field)]!;
@@ -707,8 +706,6 @@ const renameKey = (
 /**
  * Renames fields and states' values at once, each from the name it had to
  * its name just after the step, as `renameDefinitions` renames definitions.
- * It refuses a field the save's component doesn't have before any moves
- * aside, so the refusal lists the names the save holds.
  */
 const renameKeys = (
   world: SnapshotContents,
@@ -725,15 +722,6 @@ const renameKeys = (
       to: names.key(definition, now),
     }))
   );
-  for (const { definition, had } of renames) {
-    const component =
-      definition instanceof State
-        ? undefined
-        : savedComponent(world, names.of(definition));
-    if (component !== undefined) {
-      savedField(component, had);
-    }
-  }
   renames.forEach(({ definition, had }, at) => {
     renameKey(world, definition, names, had, aside(at));
   });
@@ -818,7 +806,7 @@ const dropField = (
   names: Names
 ): void => {
   const component = savedComponent(world, names.of(definition));
-  if (component?.fields.some((each) => each.name === field)) {
+  if (component !== undefined) {
     removeField(world, component, field);
   }
 };
