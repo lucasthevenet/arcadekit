@@ -203,7 +203,7 @@ const readFields = (
   if (flag !== undefined) {
     throw new SnapshotError(
       "component changed",
-      `"${shape.name}.${flag.field}" is a Field.bool, and the snapshot holds ${flag.held} there, which is neither false nor true: the field was a number when the snapshot was taken. A migration's mapField turns its numbers into true and false.`,
+      `"${shape.name}.${flag.field}" is a Field.bool, and the snapshot holds ${flag.held} there, which is neither false nor true: the field was a number when the snapshot was taken. The \`map\` of a migration's \`Migrate.to\` turns its numbers into true and false.`,
       shape.name
     );
   }

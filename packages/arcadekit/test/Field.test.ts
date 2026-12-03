@@ -648,7 +648,7 @@ describe("a bool field", () => {
     expect(count.problem).toBe("component changed");
     expect(count.component).toBe("fld/Switch");
     expect(count.message).toBe(
-      '"fld/Switch.on" is a Field.bool, and the snapshot holds 7 there, which is neither false nor true: the field was a number when the snapshot was taken. A migration\'s mapField turns its numbers into true and false.'
+      '"fld/Switch.on" is a Field.bool, and the snapshot holds 7 there, which is neither false nor true: the field was a number when the snapshot was taken. The `map` of a migration\'s `Migrate.to` turns its numbers into true and false.'
     );
     const sparse = refused(
       (world) => {

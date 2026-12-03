@@ -95,7 +95,7 @@ const refuseRenamed = (
     if (twin !== undefined) {
       throw refused(
         component,
-        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. A step of \`Migrate.step\` renames it with \`renameField\`, or removes the old one with \`removeField\`.`
+        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. A step of \`Migrate.step\` renames it with \`Migrate.rename\` and \`{ ${twin}: "${gone.name}" }\`, or drops the old one with \`Migrate.drop\`.`
       );
     }
   }
@@ -128,13 +128,13 @@ const changesOf = (
     if (length !== was.length) {
       throw refused(
         component,
-        `${then}, and a load changes the length of no Field.array alone. A step of \`Migrate.step\` converts its values with \`mapField\`.`
+        `${then}, and a load changes the length of no Field.array alone. A step of \`Migrate.step\` converts its values with the \`map\` of \`Migrate.to\`.`
       );
     }
     if (!WIDER[was.kind].includes(kind)) {
       throw refused(
         component,
-        `${then}, and a load widens a field alone only to a kind that holds each of its values as it was. A step of \`Migrate.step\` converts its values with \`mapField\`.`
+        `${then}, and a load widens a field alone only to a kind that holds each of its values as it was. A step of \`Migrate.step\` converts its values with the \`map\` of \`Migrate.to\`.`
       );
     }
     widened.push(
