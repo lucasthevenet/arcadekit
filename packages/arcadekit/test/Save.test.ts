@@ -2392,19 +2392,26 @@ describe("what a load reads of a save, which Save.fit returns", () => {
           })
         );
         const HullNow = Component.define("sv/Hull", {
-          points: Field.f64,
+          points: Field.f64.pipe(Migrate.was("hp")),
           armor: Field.u8,
         });
         const migrations = [
           Migrate.step(0, (contents) => {
-            contents.renameField(HullNow, "hp", "points");
+            contents.addField(HullNow, "armor", 0);
           }),
         ];
         const fitted = unwrap(
           Save.fit(App.define({ version: 1, migrations }), save)
         );
         expect(fitted.save.version).toBe(1);
+        // The step added armor, and the fit widened what the step left.
         expect(fitted.changes).toEqual([
+          {
+            _tag: "FieldRenamed",
+            component: "sv/Hull",
+            from: "hp",
+            to: "points",
+          },
           {
             _tag: "FieldWidened",
             component: "sv/Hull",
@@ -2412,7 +2419,6 @@ describe("what a load reads of a save, which Save.fit returns", () => {
             from: "f32",
             to: "f64",
           },
-          { _tag: "FieldAdded", component: "sv/Hull", field: "armor" },
         ]);
         expect(
           refusal(Save.fit(App.define({ version: 2, migrations }), save))

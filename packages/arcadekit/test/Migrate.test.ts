@@ -33,6 +33,11 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
+import {
+  renameAction,
+  renameComponent,
+  renameField,
+} from "../src/MigrateRename.ts";
 import { into, storesOf } from "../src/SaveWorld.ts";
 import { placedIn } from "./placed.ts";
 
@@ -142,12 +147,15 @@ const Game2 = Plugin.make("mg/Game", {
   handlers: [mend2, recruit2],
 });
 
+// The steps rename with the load's own renames: a name `Migrate.was` gives is
+// the program's, and a load would rename "mg/Hp" before each step this file
+// runs on a save of version 0.
 const migrations: Migrate.Migration[] = [
   Migrate.step(0, (save) => {
-    save.renameComponent("mg/Hp", Health2);
+    renameComponent(save.world, "mg/Hp", Health2.name);
     // Ahead of points, where Health puts it.
     save.addField(Health2, "armor", 5);
-    save.renameField(Pos2, "x", "px");
+    renameField(save.world, Pos2.name, "x", "px");
   }),
   Migrate.step(1, (save) => {
     save.mapField(Health2, "points", (hp: number) => hp / 4);
@@ -156,7 +164,7 @@ const migrations: Migrate.Migration[] = [
     save.mapField(Buff2, "power", (power: number) => power * 100);
     save.addField(Buff2, "fresh", undefined);
     // The action that was waiting has another name and payload now.
-    save.renameAction("mg/Heal", Mend2);
+    renameAction(save.world, "mg/Heal", Mend2.name);
     save.mapPayloads(Mend2, (payload) => ({
       by: (payload as { amount: number }).amount,
     }));
@@ -927,11 +935,8 @@ describe("a save from another version of the game", () => {
           /The state "mv\/Phase" is not at "nope", is not going there, and no entity of the save is scoped to it/,
         ],
         [
-          (one) => {
-            one.renameAction("mg/Heal", Mend2);
-            one.mapPayloads(Mend2, () => ({ by: 1.5 }));
-          },
-          /A payload of "mg\/Mend" is not one its schema takes/,
+          (one) => one.mapPayloads(Heal0, () => ({ amount: 1.5 })),
+          /A payload of "mg\/Heal" is not one its schema takes/,
         ],
       ];
       for (const [change, message] of cases) {
@@ -1136,11 +1141,11 @@ describe("a save from another version of the game", () => {
         );
         const contents = readSnapshot(save.world);
         const edited = new Migrate.Contents(contents);
-        // Renames that change where a component sorts, one of them sparse, and
-        // a sparse component and a tag taken out.
-        edited.renameComponent("mg/Pos", Apos);
-        edited.renameComponent("mg/Hp", Zhp);
-        edited.renameComponent("mg/Buff", Boon);
+        // The load's renames that change where a component sorts, one of them
+        // sparse, and a sparse component and a tag taken out.
+        renameComponent(contents, "mg/Pos", Apos.name);
+        renameComponent(contents, "mg/Hp", Zhp.name);
+        renameComponent(contents, "mg/Buff", Boon.name);
         edited.removeComponent("mg/Old");
         // A world on its own has none of an app's stores, and refuses what
         // they held: here it is the components that are looked at.
@@ -1309,10 +1314,7 @@ describe("a save from another version of the game", () => {
         const rock = world.spawn(Narrow.of({ x: 1000, y: 0.7, z: -3.5 }));
         const was = world.get(rock, Narrow);
         const older = readSnapshot(world.snapshot());
-        new Migrate.Contents(older).renameComponent(
-          "mg/Narrow",
-          Transform3d.Position
-        );
+        renameComponent(older, "mg/Narrow", Transform3d.Position.name);
         const save: Save.Save = { version: 0, world: writeSnapshot(older) };
         // A world alone reads a snapshot exactly as it was written, and refuses
         // this one, naming both kinds.
@@ -1345,10 +1347,11 @@ describe("a save from another version of the game", () => {
           world.spawn(Rig0.of({ power: 100 * n, heat: n / 4 }))
         );
         const save: Save.Save = { version: 0, world: world.snapshot() };
-        // Version 1 widens power, renames heat and adds a label.
+        // Version 1 widens power, holds heat in whole hundredths, and adds a
+        // label.
         const Rig1 = Component.define("mg/Rig", {
           power: Field.u16,
-          warmth: Field.f32,
+          heat: Field.u8,
           label: Field.json<string>("rig"),
         });
         const game = (migrate: Migrate.Migration["migrate"]) =>
@@ -1356,20 +1359,20 @@ describe("a save from another version of the game", () => {
             App.define({ version: 1, migrations: [Migrate.step(0, migrate)] }),
             { save }
           );
-        // Without the rename, the load can't tell it from a field removed and
-        // one added, and refuses it.
-        const unrenamed = refusal(yield* Effect.exit(game(() => {})));
-        expect(unrenamed.problem).toBe("component changed");
-        expect(unrenamed.message).toMatch(
-          /"warmth" piped to `Migrate\.was\("heat"\)` renames it/
+        // Without the step, the load can't turn heat into a u8 alone, and
+        // refuses it.
+        const unconverted = refusal(yield* Effect.exit(game(() => {})));
+        expect(unconverted.problem).toBe("component changed");
+        expect(unconverted.message).toMatch(
+          /"heat" of "mg\/Rig" was f32 .* converts its values with `mapField`/
         );
         const app = yield* game((one) => {
-          one.renameField(Rig1, "heat", "warmth");
+          one.mapField(Rig1, "heat", (heat: number) => heat * 100);
         });
         const loaded = yield* app.read(World);
         expect(rigs.map((rig) => loaded.get(rig, Rig1))).toEqual([
-          { power: 100, warmth: 0.25, label: "rig" },
-          { power: 200, warmth: 0.5, label: "rig" },
+          { power: 100, heat: 25, label: "rig" },
+          { power: 200, heat: 50, label: "rig" },
         ]);
       })
   );
@@ -1697,9 +1700,12 @@ const savedByHangar0 = Effect.flatMap(
 );
 
 const Dock2 = Component.define("mp/Dock", { doors: Field.u16 });
+// The step renames with the load's own rename, as the game's steps above do:
+// with `Migrate.was`, a load would rename "mp/Bay" in each save this file
+// loads into a game of Hangar0.
 const hangarSteps = [
   Migrate.step(0, (save) => {
-    save.renameComponent("mp/Bay", Dock2);
+    renameComponent(save.world, "mp/Bay", Dock2.name);
   }),
   Migrate.step(1, (save) => {
     save.mapField(Dock2, "doors", (doors: number) => doors * 100);
@@ -2021,7 +2027,7 @@ describe("a save from another version of a plugin", () => {
           version: 1,
           migrations: [
             Migrate.step(0, (one) => {
-              one.renameComponent("mp/Hold", Dock2);
+              one.removeComponent("mp/Hold");
             }),
           ],
         });

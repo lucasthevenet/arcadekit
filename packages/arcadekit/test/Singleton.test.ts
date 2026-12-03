@@ -27,6 +27,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { JsonValue } from "../src/index.ts";
+import { renameComponent, renameField } from "../src/MigrateRename.ts";
 import { renamedIn } from "./renamed.ts";
 
 const Turn = Singleton.define(
@@ -575,8 +576,9 @@ describe("a singleton in a snapshot", () => {
       { lap: 0, speed: 1 }
     );
     const save = new Migrate.Contents(contents);
-    save.renameComponent("sg/Turn", Clock);
-    save.renameField(Clock, "round", "lap");
+    // As a load renames what `Migrate.was` gives.
+    renameComponent(contents, "sg/Turn", Clock.component.name);
+    renameField(contents, Clock.component.name, "round", "lap");
     save.addField(Clock, "speed", 2);
     save.mapField(Clock, "lap", (lap: number) => lap / 8);
     save.removeField(Clock, "player");
