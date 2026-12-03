@@ -208,10 +208,10 @@ interface FieldChanges<S extends Fields> {
  *   Migrate.rename(Phase, { playing: "play" })
  *
  * A save that holds nothing under the name it had is left as it is, and so
- * is a state the save holds nowhere at the value it had. A rename onto a
- * name the save still holds once the step's other renames have moved theirs
- * away, of a definition, a field or a state's value, throws, and so does a
- * field's when the save's component has no field of the name it had.
+ * is a component with no field of the name it had, and a state the save
+ * holds nowhere at the value it had. A rename onto a name the save still
+ * holds once the step's other renames have moved theirs away, of a
+ * definition, a field or a state's value, throws.
  *
  * @category Moves
  */
@@ -260,11 +260,11 @@ export function rename(
  *   Migrate.to(Struck, { payload: (old) => ({ ...(old as Hit0), crit: false }) })
  *
  * A save that holds none of the component, the events or the actions is
- * left as it is. It throws on a field the save's component has already for
- * `insert`, or doesn't have for `map`, on a value a number field can't hold,
- * such as a fraction or a number out of range for a whole-number type, or
- * an array of another length for a `Field.array`, and on a payload the
- * schema doesn't take.
+ * left as it is, and so is a field of `map` that the save's component
+ * doesn't have. It throws on a field of `insert` that the save's component
+ * has already, on a value a number field can't hold, such as a fraction or a
+ * number out of range for a whole-number type, or an array of another length
+ * for a `Field.array`, and on a payload the schema doesn't take.
  *
  * @category Moves
  */

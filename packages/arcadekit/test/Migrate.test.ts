@@ -548,20 +548,12 @@ describe("a save from another version of the game", () => {
           /already holds a component named "mg\/Pos"/,
         ],
         [
-          [Migrate.rename(Pos2, { px: "z" })],
-          /"mg\/Pos" has no field named "z" in the save\. It has: x, y/,
-        ],
-        [
           [Migrate.rename(Pos0, { y: "x" })],
           /"mg\/Pos" already has a field named "y"/,
         ],
         [
           [Migrate.to(Pos0, { insert: { x: 0 } })],
           /"mg\/Pos" already has a field named "x"/,
-        ],
-        [
-          [Migrate.to(Pos2, { map: { px: (v: number) => v } })],
-          /"mg\/Pos" has no field named "px" in the save/,
         ],
         [
           [
@@ -596,6 +588,8 @@ describe("a save from another version of the game", () => {
           Migrate.to(Nope, { insert: { n: 1 }, map: { n: (n: number) => n } }),
           Migrate.drop(Nope, "m"),
           Migrate.drop(Pos0, "z"),
+          Migrate.rename(Pos2, { px: "z" }),
+          Migrate.to(Pos2, { map: { px: (px: number) => px } }),
           Migrate.drop("mg/Gone"),
           Migrate.rename(Struck, "mg/Hit"),
           Migrate.to(Never, { payload: (old) => old as { n: number } }),
@@ -1806,7 +1800,7 @@ describe("a save from another version of a plugin", () => {
         const Failing = Plugin.make("mp/Hangar", {
           version: 1,
           migrations: [
-            Migrate.step(0, [Migrate.rename(Bay0, { doors: "hatches" })]),
+            Migrate.step(0, [Migrate.to(Bay0, { insert: { doors: 1 } })]),
           ],
         });
         expect(
@@ -1814,7 +1808,7 @@ describe("a save from another version of a plugin", () => {
         ).toEqual({
           problem: "migration failed",
           message:
-            'The migration of the plugin "mp/Hangar" from version 0 to version 1 failed: "mp/Bay" has no field named "hatches" in the save. It has: doors.',
+            'The migration of the plugin "mp/Hangar" from version 0 to version 1 failed: "mp/Bay" already has a field named "doors".',
         });
 
         expect(
