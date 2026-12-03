@@ -12,155 +12,21 @@
  */
 import { NodeRuntime } from "@effect/platform-node";
 import {
-  Action,
   App,
-  Commands,
-  Component,
-  EntityId,
   Event,
-  Field,
   Plugin,
   Query,
   Replay,
   Save,
-  Singleton,
   System,
   World,
 } from "arcadekit";
 import type { Entity } from "arcadekit";
-import { Console, Context, Effect, Exit, Layer, Schema } from "effect";
+import { Console, Context, Effect, Exit, Layer } from "effect";
 
-// --- state ---------------------------------------------------------------------
-const Fighter = Component.define("duel/Fighter", {
-  player: Field.u8,
-  hp: Field.i32,
-  energy: Field.i32,
-});
-const Name = Component.define("duel/Name", { value: Field.json<string>("") });
-// One per game, not one per entity: whose turn it is.
-const Turn = Singleton.define("duel/Turn", { player: Field.u8 }, { player: 1 });
-
-const Fighters = Query.all(Fighter).pipe(Query.writes(Fighter));
-const Standing = Query.all(Name, Fighter);
-
-// --- what can happen -------------------------------------------------------------
-// Defined with schemas too, so that an event can be written down.
-const Struck = Event.define(
-  "duel/Struck",
-  Schema.Struct({ target: EntityId, name: Schema.String, amount: Schema.Int })
-);
-const Fell = Event.define("duel/Fell", Schema.Struct({ entity: EntityId }));
-const TurnEnded = Event.define(
-  "duel/TurnEnded",
-  Schema.Struct({ next: Schema.Literals([1, 2]) })
-);
-
-// --- what players can ask for ----------------------------------------------------
-// Refusals are schemas too, so every peer and a save hold the same one.
-class NotYourTurn extends Schema.TaggedError<NotYourTurn>()("NotYourTurn", {
-  waitingFor: Schema.Number,
-}) {}
-class TooTired extends Schema.TaggedError<TooTired>()("TooTired", {
-  energy: Schema.Number,
-  cost: Schema.Number,
-}) {}
-class NoSuchFighter extends Schema.TaggedError<NoSuchFighter>()(
-  "NoSuchFighter",
-  {}
-) {}
-
-// Defined with schemas, so a move is checked however it arrives (from this
-// program, a save file or the network) and the log can be written as JSON.
-// Each declares what its handler may refuse it with.
-const Strike = Action.define("Strike", {
-  payload: Schema.Struct({ attacker: EntityId, target: EntityId }),
-  error: Schema.Union([NoSuchFighter, NotYourTurn, TooTired]),
-});
-const Pass = Action.define("Pass", {
-  payload: Schema.Struct({ player: Schema.Literals([1, 2]) }),
-  error: NotYourTurn,
-});
-
-const STRIKE_COST = 2;
-const STRIKE_DAMAGE = 4;
-
-const strike = Action.handler(Strike, function* ({ attacker, target }) {
-  const world = yield* World.writes(Fighter);
-  const name = world.get(target, Name)?.value ?? "nobody";
-  const me = world.get(attacker, Fighter);
-  const them = world.get(target, Fighter);
-  if (me === undefined || them === undefined) {
-    return yield* NoSuchFighter.make({});
-  }
-  const turn = yield* Singleton.Read(Turn);
-  if (me.player !== turn.player) {
-    return yield* NotYourTurn.make({ waitingFor: turn.player });
-  }
-  if (me.energy < STRIKE_COST) {
-    return yield* TooTired.make({ energy: me.energy, cost: STRIKE_COST });
-  }
-  // Every check has passed. Only now does anything change.
-  world.set(attacker, Fighter, { energy: me.energy - STRIKE_COST });
-  world.set(target, Fighter, { hp: them.hp - STRIKE_DAMAGE });
-  (yield* Event.Emitter(Struck)).emit({ target, name, amount: STRIKE_DAMAGE });
-  return them.hp - STRIKE_DAMAGE;
-});
-
-const pass = Action.handler(Pass, function* ({ player }) {
-  const turn = yield* Singleton.Write(Turn);
-  if (player !== turn.player) {
-    return yield* NotYourTurn.make({ waitingFor: turn.player });
-  }
-  const next = player === 1 ? 2 : 1;
-  turn.player = next;
-  (yield* Event.Emitter(TurnEnded)).emit({ next });
-});
-
-// --- how the world reacts --------------------------------------------------------
-const Casualties = System.tick("Casualties", function* () {
-  const world = yield* World;
-  const commands = yield* Commands;
-  for (const { target } of (yield* Event.Reader(Struck)).read()) {
-    const fighter = world.get(target, Fighter);
-    if (fighter !== undefined && fighter.hp <= 0) {
-      commands.despawn(target);
-      (yield* Event.Emitter(Fell)).emit({ entity: target });
-    }
-  }
-});
-
-const Rest = System.tick("Rest", function* () {
-  const fighters = yield* Query.View(Fighters);
-  for (const { next } of (yield* Event.Reader(TurnEnded)).read()) {
-    fighters.each((fighter) => {
-      if (fighter.player === next) {
-        fighter.energy += 2;
-      }
-    });
-  }
-});
+import { Fell, Name, Pass, Rules, Standing, Strike, Struck } from "./game.ts";
 
 // --- plugins -----------------------------------------------------------------------
-/** The rules of the game, with nothing that talks to the outside world. */
-const Rules = Plugin.make("Rules", {
-  // Listed so that a saved game, which names them, can be loaded.
-  systems: [Casualties, Rest],
-  handlers: [strike, pass],
-  // Seats the two fighters. A replay runs it too, and a load doesn't: the
-  // save holds them.
-  setup: Effect.gen(function* () {
-    const commands = yield* Commands.spawns(Name, Fighter);
-    commands.spawn(
-      Name.of({ value: "Knight" }),
-      Fighter.of({ player: 1, hp: 10, energy: 4 })
-    );
-    commands.spawn(
-      Name.of({ value: "Rogue" }),
-      Fighter.of({ player: 2, hp: 11, energy: 3 })
-    );
-  }),
-});
-
 class Narrator extends Context.Service<
   Narrator,
   { readonly say: (line: string) => void }

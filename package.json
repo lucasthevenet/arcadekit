@@ -17,6 +17,7 @@
     "typecheck": "bun run typecheck:code && bun run --cwd website typecheck",
     "typecheck:code": "bun check --no-script -b -p tsconfig.check.json",
     "test": "vitest run --passWithNoTests",
+    "saves": "SAVES=write vitest run Corpus.test.ts corpus.test.ts",
     "test:times": "rm -rf .test-times && gh run download --name test-times-0 --name test-times-1 --name test-times-2 --dir .test-times $(gh run list --branch main --workflow CI --status success --limit 1 --json databaseId --jq '.[0].databaseId') && node tooling/build/shards.ts --record .test-times/*/*.json && rm -rf .test-times",
     "lint:packages": "bash tooling/lint/packages.sh",
     "check": "oxfmt --check && effect-tsgo oxlint",

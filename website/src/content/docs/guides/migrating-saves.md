@@ -70,7 +70,7 @@ After the migrations, whatever the version, a load fits each component of the sa
 | Holds its fields in another order | Puts them in the game's order |
 | Holds a number field in a wider type | Widens the field, each value as it was |
 
-The app logs a warning that lists each change the load made. A save that needs none loads as it was written, and the app logs nothing.
+The app logs a warning that lists each change the load made, and [`Save.fit`](#read-what-a-load-changed) returns them to the game. A save that needs none loads as it was written, and the app logs nothing.
 
 A number field widens only to a type that holds every value of its old type. A `Field.bool` is saved as a `u8`, and a `Field.array` widens number for number when its length is the same:
 
@@ -101,9 +101,44 @@ After the migrations, a load also fits the events waiting to be read to the game
 | Events of a name the game no longer defines | Drops them, with each system's place in them |
 | Events in a form their schema no longer takes | Drops each of them, and keeps the other events of that name |
 
-A system or a handler that had read some of the events of a name goes on from where it was among those kept. It reads none of them twice and skips none. The app's warning lists what the load dropped, with the changes to components.
+A system or a handler that had read some of the events of a name goes on from where it was among those kept. It reads none of them twice and skips none. The app's warning lists what the load dropped, with the changes to components, and so does `Save.fit`.
 
 To keep the events instead, rename them with `renameEvent`, or convert their payloads with `mapPayloads`, in a migration. A queued action of a name the game no longer handles, or with a payload its schema no longer takes, loads as it was saved, and the next tick refuses it as an `Action.Rejected` event.
+
+## Read what a load changed
+
+`Save.fit(game, save)` reads a save as `App.make(game, { save })` and `Save.load` do, and makes no app. It returns, as an `Exit`, the save as the game loads it, migrated and fitted, with the list of what the load changed, or the `Save.LoadRefused` the load fails with. The three read a save in one place, so they agree on every save.
+
+```ts
+import { App, Save } from "arcadekit";
+import { Effect } from "effect";
+
+const Game = App.define({ version: 1 });
+
+export const resume = (save: Save.Save) =>
+  Effect.gen(function* () {
+    const fitted = yield* Save.fit(Game, save); // fails with Save.LoadRefused
+    for (const change of fitted.changes) {
+      if (change._tag === "FieldDropped") {
+        yield* Effect.log(`${change.component}.${change.field} is gone`);
+      }
+    }
+    return yield* App.make(Game, { save: fitted.save });
+  });
+```
+
+Each change is a `Save.Change`, which a game tells apart by its `_tag`. It names a component, a field and an event as the game defines them:
+
+| `_tag` | Its fields | The load |
+| --- | --- | --- |
+| `FieldAdded` | `component`, `field` | Gave a field the save doesn't hold what a component added without a value holds |
+| `FieldDropped` | `component`, `field` | Dropped a field the game's component no longer has, with its values |
+| `FieldWidened` | `component`, `field`, `from`, `to` | Widened a number field from the type it was saved in, `from`, to the game's, `to` |
+| `FieldsReordered` | `component` | Put the fields of a component in the game's order |
+| `EventDropped` | `event`, `count` | Dropped the `count` waiting events of a name the game no longer defines |
+| `PayloadsDropped` | `event`, `count` | Dropped `count` waiting events in a form their schema no longer takes |
+
+The changes come in the order the app's warning lists them. `fitted.save` loads with no change and no warning, as the app made from the save given. A save that needs no change fits as the very save given. A test of a game's [old saves](saving-and-loading.md#keep-old-saves-loading) states the changes it expects of each.
 
 ## Change a save
 

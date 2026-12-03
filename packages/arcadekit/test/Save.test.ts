@@ -34,6 +34,7 @@ import {
   Event,
   Field,
   Grid,
+  Migrate,
   Plugin,
   Query,
   Random,
@@ -1394,6 +1395,153 @@ describe("a save written by another build of the game", () => {
         expect(fitted.bytes).toBe(cut);
         expect(fitted.changes).toEqual([]);
       })
+  );
+});
+
+// --- what a load reads of a save ----------------------------------------------------
+
+describe("what a load reads of a save, which Save.fit returns", () => {
+  it.effect(
+    "is the save fitted to the game, with each change, as App.make reads it",
+    () =>
+      Effect.gen(function* () {
+        const Rig = Component.define("sv/Rig", {
+          a: Field.u8,
+          b: Field.f32,
+          gone: Field.json<string>(""),
+        });
+        const Rang = Event.define("sv/Rang", Schema.Struct({ n: Schema.Int }));
+        const save = yield* savedBy(
+          Effect.gen(function* () {
+            (yield* Commands.spawns(Rig)).spawn(
+              Rig.of({ a: 7, b: 0.5, gone: "x" })
+            );
+            const rang = yield* Event.Emitter(Rang);
+            rang.emit({ n: 1 });
+            rang.emit({ n: 2 });
+          })
+        );
+        Component.define("sv/Rig", {
+          b: Field.f32,
+          a: Field.u16,
+          fresh: Field.i32,
+        });
+        Event.define("sv/Rang", Schema.Struct({ n: Schema.String }));
+        const Game = App.define({});
+
+        const fitted = unwrap(Save.fit(Game, save));
+        const changes: readonly Save.Change[] = [
+          { _tag: "FieldDropped", component: "sv/Rig", field: "gone" },
+          {
+            _tag: "FieldWidened",
+            component: "sv/Rig",
+            field: "a",
+            from: "u8",
+            to: "u16",
+          },
+          { _tag: "FieldAdded", component: "sv/Rig", field: "fresh" },
+          { _tag: "FieldsReordered", component: "sv/Rig" },
+          { _tag: "PayloadsDropped", event: "sv/Rang", count: 2 },
+        ];
+        expect(fitted.changes).toEqual(changes);
+        expect(fitted.save.version).toBe(save.version);
+
+        const logged: string[] = [];
+        const given = yield* App.make(Game, { save }).pipe(loggingTo(logged));
+        const read = yield* App.make(Game, { save: fitted.save }).pipe(
+          loggingTo(logged)
+        );
+        expect(logged).toHaveLength(1);
+        expect((yield* read.read(World)).hash()).toBe(
+          (yield* given.read(World)).hash()
+        );
+        expect(Save.fit(Game, fitted.save)).toEqual(
+          Exit.succeed({ save: fitted.save, changes: [] })
+        );
+      })
+  );
+
+  it.effect(
+    "is the very save given, with no change, for a save of the game as it is",
+    () =>
+      Effect.gen(function* () {
+        const playing = yield* App.make(Played, start);
+        for (let tick = 0; tick < 4; tick++) {
+          yield* move(playing, tick);
+          yield* playing.tick(1 / 60);
+        }
+        const save = unwrap(yield* Effect.exit(Save.make(playing)));
+        const fitted = unwrap(Save.fit(Played, save));
+        expect(fitted.save).toBe(save);
+        expect(fitted.changes).toEqual([]);
+      })
+  );
+
+  it.effect(
+    "brings a save up to the game's version with its migrations, then fits it",
+    () =>
+      Effect.gen(function* () {
+        const Hull = Component.define("sv/Hull", { hp: Field.f32 });
+        const save = yield* savedBy(
+          Effect.map(Commands.spawns(Hull), (commands) => {
+            commands.spawn(Hull.of({ hp: 3 }));
+          })
+        );
+        const HullNow = Component.define("sv/Hull", {
+          points: Field.f64,
+          armor: Field.u8,
+        });
+        const migrations = [
+          Migrate.step(0, (contents) => {
+            contents.renameField(HullNow, "hp", "points");
+          }),
+        ];
+        const fitted = unwrap(
+          Save.fit(App.define({ version: 1, migrations }), save)
+        );
+        expect(fitted.save.version).toBe(1);
+        expect(fitted.changes).toEqual([
+          {
+            _tag: "FieldWidened",
+            component: "sv/Hull",
+            field: "points",
+            from: "f32",
+            to: "f64",
+          },
+          { _tag: "FieldAdded", component: "sv/Hull", field: "armor" },
+        ]);
+        expect(
+          refusal(Save.fit(App.define({ version: 2, migrations }), save))
+            .problem
+        ).toBe("no migration");
+      })
+  );
+
+  it.effect("is refused as App.make and Save.load refuse the save", () =>
+    Effect.gen(function* () {
+      const Gauge = Component.define("sv/Dial", { x: Field.f32, y: Field.f32 });
+      const save = yield* savedBy(
+        Effect.map(Commands.spawns(Gauge), (commands) => {
+          commands.spawn(Gauge.of({ x: 1, y: 2 }));
+        })
+      );
+      Component.define("sv/Dial", { x: Field.f32, z: Field.f32 });
+      const Game = App.define({});
+      const app = yield* App.make(Game);
+      for (const given of [save, { ...save, version: 1 }]) {
+        const refused = refusal(Save.fit(Game, given));
+        expect(
+          refusal(yield* Effect.exit(App.make(Game, { save: given })))
+        ).toEqual(refused);
+        expect(refusal(yield* Effect.exit(Save.load(app, given)))).toEqual(
+          refused
+        );
+      }
+      expect(refusal(Save.fit(Game, save)).problem).toBe("component changed");
+      expect(refusal(Save.fit(Game, { ...save, version: 1 })).problem).toBe(
+        "newer version"
+      );
+    })
   );
 });
 
