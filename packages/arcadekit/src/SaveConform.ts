@@ -1,19 +1,17 @@
-import { Data } from "effect";
+import { Data, Exit } from "effect";
 
 import { bareField, kindText } from "./Ecs/component.ts";
 import type { ComponentDef, FieldKind } from "./Ecs/component.ts";
-import { readComponents, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
+import { readSnapshot, readToStores, writeSnapshot } from "./Ecs/contents.ts";
 import type { SnapshotComponent } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
+import { STORE } from "./Event.ts";
+import type { Event } from "./Event.ts";
+import { decodedChannel, savedChannels } from "./EventBus.ts";
+import type { SavedChannel } from "./EventBus.ts";
 import { Contents } from "./Migrate.ts";
 
-/**
- * One thing a load changed to fit a save of another build to the game's
- * components.
- *
- * @internal
- */
-export type Change = Data.TaggedEnum<{
+type FieldChange = Data.TaggedEnum<{
   FieldAdded: { readonly component: string; readonly field: string };
   FieldDropped: { readonly component: string; readonly field: string };
   FieldWidened: {
@@ -24,6 +22,21 @@ export type Change = Data.TaggedEnum<{
   };
   FieldsReordered: { readonly component: string };
 }>;
+const FieldChange = Data.taggedEnum<FieldChange>();
+
+type EventChange = Data.TaggedEnum<{
+  EventDropped: { readonly event: string; readonly count: number };
+  PayloadsDropped: { readonly event: string; readonly count: number };
+}>;
+const EventChange = Data.taggedEnum<EventChange>();
+
+/**
+ * One thing a load changed to fit a save of another build to the game's
+ * components and events.
+ *
+ * @internal
+ */
+export type Change = FieldChange | EventChange;
 const Change = Data.taggedEnum<Change>();
 
 // Only where the new kind holds every value of the old one: an `f32` holds
@@ -64,10 +77,13 @@ const refuseRenamed = (
   }
 };
 
-const changesOf = (saved: SnapshotComponent, def: ComponentDef): Change[] => {
+const changesOf = (
+  saved: SnapshotComponent,
+  def: ComponentDef
+): FieldChange[] => {
   const component = def.name;
   const dropped: SnapshotComponent["fields"] = [];
-  const widened: Change[] = [];
+  const widened: FieldChange[] = [];
   const keptAsSaved: string[] = [];
   for (const was of saved.fields) {
     const at = def.fields.indexOf(was.name);
@@ -98,7 +114,7 @@ const changesOf = (saved: SnapshotComponent, def: ComponentDef): Change[] => {
       );
     }
     widened.push(
-      Change.FieldWidened({
+      FieldChange.FieldWidened({
         component,
         field: was.name,
         from: was.kind,
@@ -111,13 +127,13 @@ const changesOf = (saved: SnapshotComponent, def: ComponentDef): Change[] => {
   const ordered = def.fields.filter((field) => keptAsSaved.includes(field));
   return [
     ...dropped.map(({ name }) =>
-      Change.FieldDropped({ component, field: name })
+      FieldChange.FieldDropped({ component, field: name })
     ),
     ...widened,
-    ...added.map((field) => Change.FieldAdded({ component, field })),
+    ...added.map((field) => FieldChange.FieldAdded({ component, field })),
     ...(ordered.every((field, f) => field === keptAsSaved[f])
       ? []
-      : [Change.FieldsReordered({ component })]),
+      : [FieldChange.FieldsReordered({ component })]),
   ];
 };
 
@@ -128,8 +144,8 @@ const bareValue = (def: ComponentDef, field: string): unknown => {
 
 const asItWas = (value: unknown): unknown => value;
 
-const apply = (save: Contents, def: ComponentDef, change: Change): void =>
-  Change.$match(change, {
+const apply = (save: Contents, def: ComponentDef, change: FieldChange): void =>
+  FieldChange.$match(change, {
     FieldDropped: ({ field }) => {
       save.removeField(def, field);
     },
@@ -149,14 +165,60 @@ const apply = (save: Contents, def: ComponentDef, change: Change): void =>
     },
   });
 
+const placeAmongKept = (
+  had: number,
+  payloads: readonly Exit.Exit<unknown, unknown>[]
+): number => had - payloads.slice(0, had).filter(Exit.isFailure).length;
+
+const fitWaiting = (
+  saved: readonly SavedChannel[],
+  eventOf: (name: string) => Event<unknown> | undefined
+): { readonly kept: SavedChannel[]; readonly changes: EventChange[] } => {
+  const kept: SavedChannel[] = [];
+  const changes: EventChange[] = [];
+  for (const channel of saved) {
+    const { name: event, read, waiting } = channel;
+    const found = decodedChannel(channel, eventOf);
+    if (found === undefined) {
+      changes.push(EventChange.EventDropped({ event, count: waiting.length }));
+      continue;
+    }
+    const { payloads } = found;
+    const count = payloads.filter(Exit.isFailure).length;
+    if (count === 0) {
+      kept.push(channel);
+      continue;
+    }
+    changes.push(EventChange.PayloadsDropped({ event, count }));
+    if (count < waiting.length) {
+      kept.push({
+        name: event,
+        waiting: waiting.filter((_, at) => Exit.isSuccess(payloads[at]!)),
+        read: Object.fromEntries(
+          Object.entries(read).map(([reader, had]) => [
+            reader,
+            placeAmongKept(had, payloads),
+          ])
+        ),
+      });
+    }
+  }
+  return { kept, changes };
+};
+
+const droppedText = (event: string, count: number): string =>
+  count === 1
+    ? `1 "${event}" event waiting to be read was dropped`
+    : `${count} "${event}" events waiting to be read were dropped`;
+
 /**
- * What a load changed to fit a save to the game's components, in words, as
- * it warns of them.
+ * What a load changed to fit a save to the game's components and events, in
+ * words, as it warns of them.
  *
  * @internal
  */
 export const described = (changes: readonly Change[]): string =>
-  `The save's components differ from the game's, and the load fitted them: ${changes
+  `The save differs from the game, and the load fitted it: ${changes
     .map(
       Change.$match({
         FieldAdded: ({ component, field }) =>
@@ -167,29 +229,38 @@ export const described = (changes: readonly Change[]): string =>
           `"${component}.${field}" was widened from ${from} to ${to}`,
         FieldsReordered: ({ component }) =>
           `the fields of "${component}" were put in the game's order`,
+        EventDropped: ({ count, event }) =>
+          `${droppedText(event, count)}, as the game no longer defines the event`,
+        PayloadsDropped: ({ count, event }) =>
+          `${droppedText(event, count)}, in a form the event's schema no longer takes`,
       })
     )
     .join("; ")}.`;
 
 /**
- * Fits a snapshot's components to the definitions the program has, which
- * `defOf` finds by name, and returns the snapshot fitted with what fitting it
- * changed. A snapshot none of whose components differs from its definition
- * is returned as it is, the same bytes, read no further than the list of its
- * components.
+ * Fits a snapshot to the components and events the program has, which
+ * `defOf` and `eventOf` find by name, and returns the snapshot fitted with
+ * what fitting it changed. Of the events waiting to be read, it drops those
+ * of a name the program doesn't define and those their event's schema no
+ * longer takes, and each reader keeps its place among the rest. A snapshot
+ * that needs none of this is returned as it is, the same bytes, read no
+ * further than its list of components and its stores.
  *
  * It throws a `SnapshotError` for what it can't fit, and for a snapshot it
- * can't read. It leaves alone a component the program doesn't define, and
- * one stored another way, which the world refuses as it reads them.
+ * can't read. It leaves alone a component the program doesn't define, one
+ * stored another way, and waiting events that are not as a world saves
+ * them, which the world refuses as it reads them.
  *
  * @internal
  */
 export const conform = (
   bytes: Uint8Array,
-  defOf: (name: string) => ComponentDef | undefined
+  defOf: (name: string) => ComponentDef | undefined,
+  eventOf: (name: string) => Event<unknown> | undefined
 ): { readonly bytes: Uint8Array; readonly changes: readonly Change[] } => {
-  const fits: (readonly [ComponentDef, readonly Change[]])[] = [];
-  for (const saved of readComponents(bytes)) {
+  const { components, stores } = readToStores(bytes);
+  const fits: (readonly [ComponentDef, readonly FieldChange[]])[] = [];
+  for (const saved of components) {
     const def = defOf(saved.name);
     if (
       def === undefined ||
@@ -202,7 +273,11 @@ export const conform = (
       fits.push([def, changes]);
     }
   }
-  if (fits.length === 0) {
+  const waiting = fitWaiting(
+    savedChannels(stores.find((store) => store.name === STORE)?.data) ?? [],
+    eventOf
+  );
+  if (fits.length === 0 && waiting.changes.length === 0) {
     return { bytes, changes: [] };
   }
   const save = new Contents(readSnapshot(bytes));
@@ -211,8 +286,12 @@ export const conform = (
       apply(save, def, change);
     }
   }
+  if (waiting.changes.length > 0) {
+    save.world.stores.find((store) => store.name === STORE)!.data =
+      waiting.kept;
+  }
   return {
     bytes: writeSnapshot(save.world),
-    changes: fits.flatMap(([, changes]) => changes),
+    changes: [...fits.flatMap(([, changes]) => changes), ...waiting.changes],
   };
 };

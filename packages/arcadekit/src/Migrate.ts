@@ -648,10 +648,11 @@ export class Contents {
  * - A migration turns an old save into a new game, and the log recorded
  *   before it no longer replays against it.
  * - A migration that comes with a schema change of an event or an action
- *   changes the payloads the save holds too, with `mapPayloads`. A waiting
- *   event that its schema no longer takes makes the load fail with
- *   `"store changed"`. A queued action that its schema no longer takes is
- *   refused when it is applied, as an `Action.Rejected` event.
+ *   keeps the payloads the save holds by changing them too, with
+ *   `mapPayloads`. A load drops a waiting event that its schema no longer
+ *   takes, and the app warns of it. A queued action that its schema no
+ *   longer takes is refused when it is applied, as an `Action.Rejected`
+ *   event.
  *
  * @category Models
  */

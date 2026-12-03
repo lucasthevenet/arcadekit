@@ -204,8 +204,9 @@ To return the same app to an earlier moment in the same run, use `Timeline.captu
 
 ## Keep a game savable
 
-- **Keep the names of what a save holds.** A save names every component, singleton, state and event it holds. A load finds each by the definition your program has under that name, with no list to register them in. A save that holds a name your program no longer defines fails to load with `"unknown component"`, or `"store changed"` for an event, and the message names it. Rename or remove the name in a [migration](migrating-saves.md).
+- **Keep the names of what a save holds.** A save names every component, singleton, state and event it holds. A load finds each by the definition your program has under that name, with no list to register them in. A save that holds a component your program no longer defines fails to load with `"unknown component"`, and the message names it. Rename or remove the component in a [migration](migrating-saves.md). A load drops the waiting events of a name your program no longer defines, and the app logs a warning that names them.
 - **Change a component's fields as the game needs.** A load fits a save to the game's components, matching fields by name. A field added, removed, put in another order, or widened to a number type that holds each of its values needs no [migration](migrating-saves.md#change-a-component-with-no-migration), and the app logs a warning that lists what the load changed.
+- **Change an event's payload as the game needs.** A load drops each waiting event whose schema no longer takes its payload, and keeps the others, as [changing an event with no migration](migrating-saves.md#change-an-event-with-no-migration) says. The warning lists what it dropped.
 - **Keep what the game is in the middle of in the world.** Work that takes [many ticks](systems.md#spread-work-over-many-ticks), such as a countdown or a wave of enemies, keeps its place in a component, a singleton or a state, so a save holds it.
 - **Save after a tick.** A game can't be saved while commands are queued but not applied. A tick applies them at its end.
 
@@ -240,7 +241,7 @@ The [replay](replays.md) checks itself against the tail's hash checks, so a save
 | `"no migration"` | Is older, and there is no migration from its version, or from a version on the way |
 | `"migration failed"` | Is older, and a migration threw. The message says which migration, and what it threw |
 | `"unknown component"` | Holds a component this program doesn't define, or no longer by that name |
-| `"store changed"` | Holds an event waiting to be read that this program doesn't define, or one in a form its schema no longer takes |
+| `"store changed"` | Holds actions queued for the next tick that are not in the form an app saves them in |
 | `"unknown store"` | Holds what the world it was loaded into has no store for, such as queued actions in a world with no app |
 | `"component changed"` | Holds a component the load can't fit to the game's alone after any migrations ran, as [changing a component with no migration](migrating-saves.md#change-a-component-with-no-migration) lists, or a number other than 0 or 1 where the game has a `Field.bool`. The message names the field and the migration that converts it, or lists the component's fields as saved and as the game has them |
 

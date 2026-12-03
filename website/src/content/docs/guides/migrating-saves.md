@@ -92,6 +92,19 @@ The load refuses what it can't fit alone with `"component changed"`. For a field
 
 A change that keeps a field's name and type is not seen, and a `Field.u8` that is now a `Field.bool` is seen only by a number other than 0 or 1 in it. If a field now holds metres where it held pixels, or a `json` field holds objects of another shape, a save of the same version loads with no error and the game reads the old values as new ones. Increment the version with each such change, and convert the values in its migration with `mapField`.
 
+## Change an event with no migration
+
+After the migrations, a load also fits the events waiting to be read to the game's events:
+
+| The save holds | The load |
+| --- | --- |
+| Events of a name the game no longer defines | Drops them, with each system's place in them |
+| Events in a form their schema no longer takes | Drops each of them, and keeps the other events of that name |
+
+A system or a handler that had read some of the events of a name goes on from where it was among those kept. It reads none of them twice and skips none. The app's warning lists what the load dropped, with the changes to components.
+
+To keep the events instead, rename them with `renameEvent`, or convert their payloads with `mapPayloads`, in a migration. A queued action of a name the game no longer handles, or with a payload its schema no longer takes, loads as it was saved, and the next tick refuses it as an `Action.Rejected` event.
+
 ## Change a save
 
 A step is given the save as `Migrate.Contents`, which changes it in place. Each change names what the game has now by its definition, and what it no longer has by its old name:

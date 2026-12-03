@@ -231,16 +231,16 @@ const arrayBytes = (shapes: readonly Shape[]): number => {
  * Reads a snapshot into a target. Every failure is a `SnapshotError`.
  *
  * With `until`, it stops early, and `end` is then not called: at
- * `"components"` once the components it lists are read, and at
  * `"singletons"` once the singletons are read if the snapshot holds them
- * before its tables, as format 4 does.
+ * before its tables, as format 4 does, and at `"stores"` once the stores are
+ * read, having moved past the singletons' values without reading them.
  *
  * @internal
  */
 export const read = <C extends Shape>(
   bytes: Uint8Array,
   target: Target<C>,
-  until?: "components" | "singletons"
+  until?: "singletons" | "stores"
 ): void => {
   const reader = new Reader(bytes);
   if (reader.left < 8 || reader.u32() !== MAGIC) {
@@ -305,9 +305,6 @@ export const read = <C extends Shape>(
     }
     named.push(target.component(name, storage, fields, kinds, lengths));
   }
-  if (until === "components") {
-    return;
-  }
   const componentAt = (): C => {
     const component = named[reader.u32()];
     if (component === undefined) {
@@ -324,17 +321,33 @@ export const read = <C extends Shape>(
       readFields(reader, component, target.singleton(component), 1, narrow);
     }
   };
+  const skipSingletons = (): void => {
+    for (let s = reader.count(4); s > 0; s--) {
+      const { kinds, lengths } = componentAt();
+      for (const [f, kind] of kinds.entries()) {
+        if (kind === "json" || kind === "ref") {
+          reader.skipValue();
+        } else if (kind !== "transient") {
+          reader.skip(WIDTH[kind] * (lengths[f] ?? 1));
+        }
+      }
+    }
+  };
   // Format 4 holds the singletons and the stores before the tables, so that
   // a reader looking for one stops short of the entities.
   const stores: SnapshotStore[] = [];
   if (format >= 4) {
-    readSingletons();
+    if (until === "stores") {
+      skipSingletons();
+    } else {
+      readSingletons();
+    }
     for (let s = reader.count(5); s > 0; s--) {
       stores.push({ name: reader.text(), data: reader.value() });
     }
   }
   target.stores(stores);
-  if (until === "singletons" && format >= 4) {
+  if (until === "stores" || (until === "singletons" && format >= 4)) {
     return;
   }
 
