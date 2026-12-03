@@ -37,7 +37,7 @@ An export that can fail returns an `Effect`, or an `Exit` if called where no Eff
 
 | Command | What it does |
 | --- | --- |
-| `pnpm install` | Install dependencies |
+| `pnpm install` | Install dependencies, and the git hooks of `hk.pkl` when hk is installed (`mise install`) |
 | `pnpm fix` | Format, and apply the lint fixes |
 | `pnpm check` | Check formatting and lint with Oxlint |
 | `pnpm typecheck` | Type-check the packages, their benchmarks, the examples, the docs site and `tooling/`, with `bun check` |
@@ -70,6 +70,10 @@ Examples:
 | --- | --- |
 | `pnpm --filter @arcadekit/example-<folder> start` | The example in `examples/<folder>` |
 | `pnpm --filter @arcadekit/example-relay check <address>` | A check of a relay at that address |
+
+## Git hooks
+
+`hk.pkl` sets them, and `hk install` puts them in a checkout. Before a commit, hk formats and lints the staged files and stages its fixes. Before a push, it checks the format and lint of the changed files, runs `pnpm typecheck:code`, and runs the tests the changed files reach (`vitest run --changed`).
 
 ## CI
 
