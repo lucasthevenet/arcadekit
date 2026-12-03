@@ -7,9 +7,11 @@
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
  * kit has its own for what arcadekit defines. A save records the version of
- * each. A load runs the kit's steps, then each plugin's, a plugin's
- * dependencies ahead of it, then the game's, each from the version the save
- * holds of it, and then fits what they leave to the game.
+ * each, a plugin's by its name. A load runs the kit's steps, then each
+ * plugin's, a plugin's dependencies ahead of it, then the game's, each from
+ * the version the save holds of it, and then fits what they leave to the
+ * game. A plugin whose name changed gives the name it had with
+ * `Migrate.was`, and a load reads its version under that name.
  *
  *   const Hangar = Plugin.make("hangar/Hangar", {
  *     version: 1,
@@ -18,7 +20,7 @@
  *         Migrate.rename(Dock, "hangar/Bay"),
  *       ]),
  *     ],
- *   })
+ *   }).pipe(Migrate.was("hangar/Shed"))           // the plugin's name in older saves
  *
  *   const Duel = App.define({
  *     plugins: [Game],
@@ -398,9 +400,9 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
  *
  * Every other rename is a move of a step, and a step runs from a version of
  * whoever owns what it renames. A load finds a plugin's version by the
- * plugin's name, so no version of the plugin can hold a rename of that name:
- * the plugin gives the name it had here, on its definition. A plugin renamed
- * twice pipes `Migrate.was` once for each name it had.
+ * plugin's name, so no step of the plugin can rename the plugin. The plugin
+ * gives the name it had on its definition instead. A plugin renamed twice
+ * pipes `Migrate.was` once for each name it had.
  *
  * It returns the plugin given, with the name added to those it had, so a
  * game or a plugin that took the plugin before holds it still.

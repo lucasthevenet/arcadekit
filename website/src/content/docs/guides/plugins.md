@@ -73,6 +73,27 @@ Components, events and actions are plain values, exported from the plugin's modu
 
 A plugin migrates what it saves itself. Increment its `version` whenever a save it wrote before needs a step to load as the plugin means it, and give that step in its `migrations`. A load runs a plugin's steps after those of the plugins it depends on, and before the game's, so a game that installs the new version of the plugin loads its old saves with no migration of its own. [Migrating a plugin's part of a save](migrating-saves.md#migrate-a-plugins-part-of-a-save) shows one.
 
+## Rename a plugin
+
+A save records the plugin's version by the plugin's name. If you rename a plugin once games have saves, give the name it had with `Migrate.was`, piped, so a load finds the plugin's version in an old save and runs its steps from there:
+
+```ts
+import { Component, Field, Migrate, Plugin } from "arcadekit";
+
+export const Berth = Component.define("hangar/Berth", { length: Field.f32 });
+
+export const Dock = Plugin.make("hangar/Dock", {
+  version: 1,
+  migrations: [
+    Migrate.step(0, [
+      Migrate.to(Berth, { map: { length: (feet: number) => feet * 0.3048 } }),
+    ]),
+  ],
+}).pipe(Migrate.was("hangar/Bay"));
+```
+
+A save written after the load lists the plugin as `hangar/Dock`. Every other rename is a move of a step. A load finds a plugin's version by the plugin's name, so no step of the plugin can rename the plugin, and the plugin gives the name it had on its definition instead. [Renaming a plugin](migrating-saves.md#rename-a-plugin) says how a load reads the names.
+
 ## Provide a service
 
 A service is how your game's code reaches the outside world, such as sound, storage or the network. A system asks for the service and never imports the module that does the work, so a test can swap it.
