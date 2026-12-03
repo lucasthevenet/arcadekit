@@ -115,50 +115,65 @@ const refuseRenamed = (
   }
 };
 
+// The listing's fields, each one saved under a name its component's `was`
+// gives renamed to its field, and those renames. A field the listing holds
+// under its name, or under a former name earlier in the listing, is renamed
+// no more.
+const renamedIn = (
+  listing: SnapshotComponent,
+  def: ComponentDef
+): {
+  readonly fields: SnapshotComponent["fields"];
+  readonly renamed: FieldChange[];
+} => {
+  const held = new Set(listing.fields.map(({ name }) => name));
+  const renamed: FieldChange[] = [];
+  const fields = listing.fields.map((saved) => {
+    const to = def.formerly.get(saved.name);
+    if (to === undefined || held.has(to)) {
+      return saved;
+    }
+    held.add(to);
+    renamed.push(
+      Change.FieldRenamed({ component: def.name, from: saved.name, to })
+    );
+    return { ...saved, name: to };
+  });
+  return { fields, renamed };
+};
+
 const changesOf = (
-  saved: SnapshotComponent,
+  listing: SnapshotComponent,
   def: ComponentDef
 ): FieldChange[] => {
   const component = def.name;
-  // A field saved under a name its `was` gives is renamed, unless the save
-  // holds the field already, under its name or under another it had.
-  const held = new Set(saved.fields.map(({ name }) => name));
-  const renamed: FieldChange[] = [];
-  const named = saved.fields.map((field) => {
-    const to = def.formerly.get(field.name);
-    if (to === undefined || held.has(to)) {
-      return field;
-    }
-    held.add(to);
-    renamed.push(Change.FieldRenamed({ component, from: field.name, to }));
-    return { ...field, name: to };
-  });
+  const { fields, renamed } = renamedIn(listing, def);
   const dropped: SnapshotComponent["fields"] = [];
   const widened: FieldChange[] = [];
   const keptAsSaved: string[] = [];
-  for (const was of named) {
-    const at = def.fields.indexOf(was.name);
+  for (const saved of fields) {
+    const at = def.fields.indexOf(saved.name);
     const kind = def.kinds[at];
     if (
       kind === undefined ||
-      (kind === "transient") !== (was.kind === "transient")
+      (kind === "transient") !== (saved.kind === "transient")
     ) {
-      dropped.push(was);
+      dropped.push(saved);
       continue;
     }
-    keptAsSaved.push(was.name);
+    keptAsSaved.push(saved.name);
     const length = def.lengths[at];
-    if (kind === was.kind && length === was.length) {
+    if (kind === saved.kind && length === saved.length) {
       continue;
     }
-    const then = `The ${kindText(kind, length)} field "${was.name}" of "${component}" was ${kindText(was.kind, was.length)} when the snapshot was taken`;
-    if (length !== was.length) {
+    const then = `The ${kindText(kind, length)} field "${saved.name}" of "${component}" was ${kindText(saved.kind, saved.length)} when the snapshot was taken`;
+    if (length !== saved.length) {
       throw refused(
         component,
         `${then}, and a load changes the length of no Field.array alone. A step of \`Migrate.step\` converts its values with \`mapField\`.`
       );
     }
-    if (!WIDER[was.kind].includes(kind)) {
+    if (!WIDER[saved.kind].includes(kind)) {
       throw refused(
         component,
         `${then}, and a load widens a field alone only to a kind that holds each of its values as it was. A step of \`Migrate.step\` converts its values with \`mapField\`.`
@@ -167,8 +182,8 @@ const changesOf = (
     widened.push(
       Change.FieldWidened({
         component,
-        field: was.name,
-        from: was.kind,
+        field: saved.name,
+        from: saved.kind,
         to: kind,
       })
     );
