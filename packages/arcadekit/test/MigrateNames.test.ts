@@ -488,6 +488,75 @@ describe("a name a game used again", () => {
   );
 
   it.effect(
+    "refuses a save migrated to a version before the last when a step after it is missing or renames a name from two, as a load of the game would",
+    () =>
+      Effect.gen(function* () {
+        const Vim = Component.define("vn/Vim", { points: Field.f32 });
+        const Vigor = Component.define("vn/Vigor", { points: Field.f32 });
+        const old = savedWith(0, [Vim.of({ points: 1 })]);
+        const first = Migrate.step(0, [Migrate.rename(Vigor, "vn/Vim")]);
+        const refused = (
+          save: Save.Save,
+          migrations: readonly Migrate.Migration[]
+        ) =>
+          Effect.map(
+            Effect.flip(Migrate.migrate(save, 1, migrations)),
+            ({ problem, message }) => ({ problem, message })
+          );
+        const gap = [
+          first,
+          Migrate.step(2, [Migrate.rename(Vigor, "vn/Verve")]),
+        ];
+        expect(yield* refused(old, gap)).toEqual({
+          problem: "no migration",
+          message:
+            "The save was written by version 0 of the game, and this is version 3. There is no migration from version 1 to version 2.",
+        });
+        expect(
+          yield* Effect.flip(
+            Save.fit(App.define({ version: 3, migrations: gap }), old)
+          )
+        ).toMatchObject({
+          problem: "no migration",
+          message:
+            "The save was written by version 0 of the game, and this is version 3. There is no migration from version 1 to version 2.",
+        });
+        expect(
+          yield* refused(old, [
+            first,
+            Migrate.step(1, [
+              Migrate.rename(Vigor, "vn/Verve"),
+              Migrate.rename(Vigor, "vn/Valor"),
+            ]),
+          ])
+        ).toEqual({
+          problem: "migration failed",
+          message:
+            'The migration of the game from version 1 to version 2 failed: It renames "vn/Vigor" from two names, "vn/Verve" and "vn/Valor".',
+        });
+        const at1 = savedWith(1, [Vim.of({ points: 2 })]);
+        expect(yield* Migrate.migrate(at1, 1, gap)).toBe(at1);
+      })
+  );
+
+  it.effect(
+    "refuses a damaged save for its damage, before a step's refusal",
+    () =>
+      Effect.gen(function* () {
+        const A = Component.define("vn/A", { n: Field.u8 });
+        const refused = yield* Effect.flip(
+          Migrate.migrate({ version: 0, world: new Uint8Array(40) }, 1, [
+            Migrate.step(0, [
+              Migrate.rename(A, "vn/X"),
+              Migrate.rename(A, "vn/Y"),
+            ]),
+          ])
+        );
+        expect(refused.problem).toBe("not a snapshot");
+      })
+  );
+
+  it.effect(
     "changes a plugin's definition in the plugin's step under the name it has before a step of the game renames it",
     () =>
       Effect.gen(function* () {
