@@ -550,15 +550,15 @@ const renameValues = (
   const places = ["value", "next"].map(
     (field) => single?.columns[field] as unknown[] | undefined
   );
-  const holds = (value: string): boolean =>
+  const has = (value: string): boolean =>
     places.some((column) => column?.[0] === value) ||
     listed(world, `${name}.Scoped.${value}`) !== undefined;
   for (const [now, old] of Object.entries(had)) {
     const value = key(now);
-    if (!holds(old)) {
+    if (!has(old)) {
       continue;
     }
-    if (holds(value)) {
+    if (has(value)) {
       throw new Error(
         `The save already holds the value "${value}" of the state "${name}": the state is at it or going to it, or an entity is scoped to it.`
       );
@@ -709,12 +709,10 @@ const makeMove = (world: SnapshotContents, move: Move): void => {
   }
 };
 
-const isRename = (move: Move): boolean =>
-  move._tag === "Rename" || move._tag === "RenameKeys";
-
 /**
- * @internal Makes a step's moves on a save's world: its renames first, in the
- * order it lists them, then its other moves in their order. A move whose
+ * @internal Makes a step's moves on a save's world: the renames of
+ * definitions, then the renames of fields and of states' values, then its
+ * other moves, each kind in the order the step lists them. A move whose
  * subject the save doesn't hold does nothing. A move the save refuses
  * throws, naming what it was asked for.
  */
@@ -722,10 +720,12 @@ export const makeMoves = (
   world: SnapshotContents,
   moves: readonly Move[]
 ): void => {
-  for (const move of moves.filter(isRename)) {
-    makeMove(world, move);
-  }
-  for (const move of moves.filter((move) => !isRename(move))) {
+  const definitions = moves.filter((move) => move._tag === "Rename");
+  const keys = moves.filter((move) => move._tag === "RenameKeys");
+  const others = moves.filter(
+    (move) => move._tag !== "Rename" && move._tag !== "RenameKeys"
+  );
+  for (const move of [...definitions, ...keys, ...others]) {
     makeMove(world, move);
   }
 };
