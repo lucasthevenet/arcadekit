@@ -1550,9 +1550,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
           armor: Field.u8,
         });
         const migrations = [
-          Migrate.step(0, (contents) => {
-            contents.renameField(HullNow, "hp", "points");
-          }),
+          Migrate.step(0, [Migrate.rename(HullNow, { points: "hp" })]),
         ];
         const fitted = unwrap(
           Save.fit(App.define({ version: 1, migrations }), save)
