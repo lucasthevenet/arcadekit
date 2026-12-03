@@ -44,7 +44,11 @@
 import { Effect, Exit, Schema } from "effect";
 
 import * as Action from "./Action.ts";
-import type { ComponentDef, ValueOf } from "./Ecs/component.ts";
+import type {
+  ComponentDef,
+  Schema as Fields,
+  ValueOf,
+} from "./Ecs/component.ts";
 import type { SnapshotComponent, SnapshotContents } from "./Ecs/contents.ts";
 import * as Event from "./Event.ts";
 import {
@@ -68,6 +72,254 @@ import type * as State from "./State.ts";
 export type Component<
   S extends ComponentDef["schema"] = ComponentDef["schema"],
 > = ComponentDef<S> | { readonly component: ComponentDef<S> };
+
+/**
+ * What a move names by its definition: a component, a relation, a tag, a
+ * singleton, an event, an action or a state of the game.
+ *
+ * @category Type-level
+ */
+export type Definition =
+  | Component
+  | Event.Event<unknown>
+  | Action.Any
+  | State.State<string>;
+
+/**
+ * Computes a value anew from the one the save holds. The save doesn't record
+ * the old value's type: the parameter declares it, and is `unknown` when it
+ * declares none.
+ *
+ * @category Type-level
+ */
+export type Mapper<V> = {
+  // A method, so that a parameter of any type is taken.
+  map(old: unknown): V;
+}["map"];
+
+/**
+ * A change a step makes to a save, as `rename`, `to`, `drop` and `edit`
+ * make it.
+ *
+ * @category Models
+ */
+export type Move =
+  | {
+      /** `rename(definition, had)`. */
+      readonly _tag: "Rename";
+      readonly definition: Definition;
+      readonly had: string;
+    }
+  | {
+      /** `rename(definition, { now: "had" })`, of fields or of a state's values. */
+      readonly _tag: "RenameKeys";
+      readonly definition: Component | State.State<string>;
+      readonly had: Readonly<Record<string, string>>;
+    }
+  | {
+      /** `to(definition, { insert, map })`. */
+      readonly _tag: "ChangeFields";
+      readonly definition: Component;
+      readonly insert: Readonly<Record<string, unknown>>;
+      readonly map: Readonly<Record<string, Mapper<unknown>>>;
+    }
+  | {
+      /** `to(definition, { payload })`. */
+      readonly _tag: "ChangePayloads";
+      readonly definition: Event.Event<unknown> | Action.Any;
+      readonly payload: Mapper<unknown>;
+    }
+  | {
+      /** `drop(name)`. */
+      readonly _tag: "Drop";
+      readonly name: string;
+    }
+  | {
+      /** `drop(definition, field)`. */
+      readonly _tag: "DropField";
+      readonly definition: Component;
+      readonly field: string;
+    }
+  | {
+      /** `edit(edit)`. */
+      readonly _tag: "Edit";
+      readonly edit: (world: SnapshotContents) => void;
+    };
+
+/** What `rename` takes an object of: a state's values, or a component's fields. */
+type KeysOf<D> =
+  D extends State.State<infer V>
+    ? V
+    : D extends Component<infer S>
+      ? keyof S & string
+      : never;
+
+/** The fields `to` takes of a component, a relation or a singleton: none of a tag's or a state's. */
+type ChangedFieldsOf<C> =
+  C extends State.State<string>
+    ? never
+    : C extends Component<infer S>
+      ? [keyof S] extends [never]
+        ? never
+        : S
+      : never;
+
+/** What `to` takes for a component, a relation or a singleton. */
+interface FieldChanges<S extends Fields> {
+  readonly insert?: { readonly [F in keyof S]?: ValueOf<S>[F] };
+  readonly map?: { readonly [F in keyof S]?: Mapper<ValueOf<S>[F]> };
+}
+
+/**
+ * Gives a definition of the game the name it had in the save, `had`. A
+ * component, a relation, a tag or a singleton keeps its data and what its
+ * change queries had yet to visit, so they go on from where they were. A
+ * state keeps where it is and where it is going, and the tag of the
+ * entities scoped to each of its values. The events of an event waiting to
+ * be read keep where each system had read to, in the order of names a world
+ * saves them in, and the actions of an action queued keep their places in
+ * the queue.
+ *
+ *   Migrate.rename(Health, "game/Hp")
+ *
+ * Given an object, it gives each field of a component, a relation or a
+ * singleton the name it had, by the field's name now, or each value of a
+ * state: where the state is, where it is going, and the tag of the entities
+ * scoped to the value.
+ *
+ *   Migrate.rename(Health, { points: "hp" })
+ *   Migrate.rename(Phase, { playing: "play" })
+ *
+ * A save that holds nothing under the name it had is left as it is. A
+ * rename onto a name the save holds already, of a definition or a key,
+ * throws, and so does a field's when the save's component has no field of
+ * the name it had.
+ *
+ * @category Moves
+ */
+export function rename<D extends Definition>(
+  definition: D,
+  had: [KeysOf<D>] extends [never]
+    ? string
+    : string | { readonly [K in KeysOf<D>]?: string }
+): Move;
+export function rename(
+  definition: Definition,
+  had: string | Readonly<Record<string, string | undefined>>
+): Move {
+  // The signature above takes an object for a component or a state alone,
+  // and gives each of its keys a name.
+  return typeof had === "string"
+    ? { _tag: "Rename", definition, had }
+    : {
+        _tag: "RenameKeys",
+        definition: definition as Component,
+        had: had as Readonly<Record<string, string>>,
+      };
+}
+
+/**
+ * Changes fields of a component, a relation or a singleton to its
+ * definition's: `insert` adds each field the save's component doesn't have,
+ * of its kind and at its place, with the one value given for every entity,
+ * and `map` computes each value of a field anew from the one the save holds,
+ * in the field's kind now.
+ *
+ *   Migrate.to(Health, { insert: { max: 10 }, map: { points: (hp: number) => hp / 2 } })
+ *
+ * `map` is given a `ref` field's encoded form, an entity's id, or -1 where it
+ * points at no entity, a `Field.bool`'s number, 0 or 1, a copy of a
+ * `Field.array`'s numbers, and undefined for a `transient` field.
+ *
+ * Given an event or an action, it computes anew the payload of each of its
+ * events waiting to be read or actions queued, from the one the save holds
+ * in its JSON form, and encodes it with the definition's schema.
+ *
+ *   Migrate.to(Struck, { payload: (old) => ({ ...(old as Hit0), crit: false }) })
+ *
+ * A save that holds none of the component, the events or the actions is
+ * left as it is. It throws on a field the save's component has already for
+ * `insert`, or doesn't have for `map`, on a value a number field can't hold,
+ * such as a fraction or a number out of range for a whole-number type, or
+ * an array of another length for a `Field.array`, and on a payload the
+ * schema doesn't take.
+ *
+ * @category Moves
+ */
+export function to<C extends Component>(
+  component: C,
+  change: [ChangedFieldsOf<C>] extends [never]
+    ? never
+    : FieldChanges<ChangedFieldsOf<C>>
+): Move;
+export function to<P>(
+  definition: Event.Event<P> | Action.Action<string, P>,
+  change: { readonly payload: Mapper<P> }
+): Move;
+export function to(
+  definition: Definition,
+  change: FieldChanges<Fields> | { readonly payload: Mapper<unknown> }
+): Move {
+  // The signatures above take a payload for an event or an action alone, and
+  // fields for a component.
+  return "payload" in change
+    ? {
+        _tag: "ChangePayloads",
+        definition: definition as Event.Event<unknown> | Action.Any,
+        payload: change.payload,
+      }
+    : {
+        _tag: "ChangeFields",
+        definition: definition as Component,
+        insert: change.insert ?? {},
+        map: (change.map ?? {}) as Readonly<Record<string, Mapper<unknown>>>,
+      };
+}
+
+/**
+ * Removes what the save holds under a name the game no longer has: a
+ * component, a relation, a tag or a singleton, and every entity's values of
+ * it, a state with the tags of the entities scoped to its values, the events
+ * of the name waiting to be read, and the actions of the name queued. The
+ * entities remain, and two tables that only a removed component kept apart
+ * are merged.
+ *
+ *   Migrate.drop("hangar/Crane")
+ *
+ * Given a definition and a field, it removes a field the save's component
+ * has and the definition no longer has, with its values.
+ *
+ *   Migrate.drop(Pos, "z")
+ *
+ * A save that holds none of it is left as it is.
+ *
+ * @category Moves
+ */
+export function drop(name: string): Move;
+export function drop(component: Component, field: string): Move;
+export function drop(
+  ...args: readonly [name: string] | readonly [Component, string]
+): Move {
+  return args.length === 1
+    ? { _tag: "Drop", name: args[0] }
+    : { _tag: "DropField", definition: args[0], field: args[1] };
+}
+
+/**
+ * Edits the save by hand, for what no move does: `world` is the save in a
+ * plain form that describes itself, as `SnapshotContents` says, and the edit
+ * changes it in place.
+ *
+ *   Migrate.edit((world) => {
+ *     world.freed.reverse()
+ *   })
+ *
+ * @category Moves
+ */
+export const edit = (edit: (world: SnapshotContents) => void): Move => ({
+  _tag: "Edit",
+  edit,
+});
 
 /** The fields of a component, by name. */
 type FieldsOf<C> = C extends Component<infer S> ? S : never;
@@ -368,7 +620,8 @@ export class Contents {
 
 /**
  * Turns a save written by version `from` of a game, or of a plugin, into one
- * of version `from + 1`, by editing in place the contents it receives.
+ * of version `from + 1`, by its moves: its renames first, in the order it
+ * lists them, then its other moves in their order.
  *
  * **Gotchas**
  *
@@ -385,23 +638,28 @@ export class Contents {
  */
 export interface Migration {
   readonly from: number;
-  readonly migrate: (save: Contents) => void;
+  readonly moves: readonly Move[];
 }
 
 /**
  * Makes the step of a game's or a plugin's migrations from version `from` of
- * its saves to version `from + 1`, which edits the save it is given.
+ * its saves to version `from + 1`, which makes its moves on the save, or
+ * edits the save it is given.
  *
- *   Migrate.step(1, (save) => {
- *     save.renameComponent("game/Hp", Health)
- *   })
+ *   Migrate.step(1, [Migrate.rename(Health, "game/Hp")])
  *
  * @category Constructors
  */
 export const step = (
   from: number,
-  migrate: (save: Contents) => void
-): Migration => ({ from, migrate });
+  moves: readonly Move[] | ((save: Contents) => void)
+): Migration => ({
+  from,
+  moves:
+    typeof moves === "function"
+      ? [edit((world) => moves(new Contents(world)))]
+      : moves,
+});
 
 /**
  * Migrates a save to a version of the game, one step at a time, as a game's

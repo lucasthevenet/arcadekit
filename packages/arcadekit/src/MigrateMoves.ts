@@ -1,5 +1,6 @@
-import { Schema } from "effect";
+import { Exit, Schema } from "effect";
 
+import * as Action from "./Action.ts";
 import { makeColumn } from "./Ecs/Column.ts";
 import type { Column } from "./Ecs/Column.ts";
 import { NO_ENTITY, idOf, isEntity } from "./Ecs/component.ts";
@@ -10,7 +11,10 @@ import type {
   SnapshotTable,
 } from "./Ecs/contents.ts";
 import { renameInChanges } from "./Ecs/query.ts";
+import { Event, STORE } from "./Event.ts";
+import type { Component, Definition, Move } from "./Migrate.ts";
 import { VISITS, VisitsData } from "./SaveWorld.ts";
+import { State } from "./State.ts";
 
 /** The field types that hold numbers, in a typed array. */
 type NumericKind = "f32" | "f64" | "i32" | "u32" | "u16" | "u8" | "entity";
@@ -392,5 +396,336 @@ export const mapField = (
         ),
       length
     );
+  }
+};
+
+// --- moves ---------------------------------------------------------------------------
+
+/** What a save holds of the events of a name waiting to be read. */
+interface Waiting {
+  name: string;
+  waiting: unknown[];
+  read: Record<string, number>;
+}
+
+/** What a save holds of an action queued for the next tick. */
+interface Queued {
+  name: string;
+  payload: unknown;
+}
+
+/** The store of a save under a name, or undefined when the save holds none. */
+const storeOf = (world: SnapshotContents, name: string) =>
+  world.stores.find((store) => store.name === name);
+
+/** The events the save holds waiting to be read, one entry per name. */
+const waitingIn = (world: SnapshotContents): Waiting[] =>
+  (storeOf(world, STORE)?.data as Waiting[] | undefined) ?? [];
+
+/** The actions the save holds queued for the next tick, in order. */
+const queuedIn = (world: SnapshotContents): Queued[] =>
+  (storeOf(world, Action.INTAKE)?.data as { queued: Queued[] } | undefined)
+    ?.queued ?? [];
+
+const listed = (world: SnapshotContents, name: string) =>
+  world.components.find((each) => each.name === name);
+
+/** Whether a name is a state's, or the tag of one of its values. */
+const isOfState = (name: string, state: string): boolean =>
+  name === state || name.startsWith(`${state}.Scoped.`);
+
+const defOf = (component: Component): ComponentDef =>
+  "component" in component ? component.component : component;
+
+/**
+ * The name the save holds a definition under once a step's renames are made,
+ * and the name it holds each of its fields, or of a state's values, under:
+ * their names now. A move finds what it names in the save by these alone.
+ */
+const held = (definition: Definition) => ({
+  name: "component" in definition ? definition.component.name : definition.name,
+  key: (key: string): string => key,
+});
+
+const renameEvent = (
+  world: SnapshotContents,
+  had: string,
+  to: string
+): void => {
+  const waiting = waitingIn(world);
+  const events = waiting.find((each) => each.name === had);
+  if (events === undefined) {
+    return;
+  }
+  if (waiting.some((each) => each.name === to)) {
+    throw new Error(
+      `The save already holds events named "${to}" waiting to be read.`
+    );
+  }
+  events.name = to;
+  // In the order of names a world saves them in.
+  waiting.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+};
+
+const renameAction = (
+  world: SnapshotContents,
+  had: string,
+  to: string
+): void => {
+  const queued = queuedIn(world);
+  if (!queued.some((each) => each.name === had)) {
+    return;
+  }
+  if (queued.some((each) => each.name === to)) {
+    throw new Error(
+      `The save already holds actions named "${to}" queued for the next tick.`
+    );
+  }
+  for (const action of queued) {
+    if (action.name === had) {
+      action.name = to;
+    }
+  }
+};
+
+/**
+ * Renames a state with the tags of its values. A save of a game that never
+ * set the state holds the tags alone.
+ */
+const renameState = (
+  world: SnapshotContents,
+  had: string,
+  to: string
+): void => {
+  const named = world.components.filter(({ name }) => isOfState(name, had));
+  if (named.length === 0) {
+    return;
+  }
+  if (world.components.some(({ name }) => isOfState(name, to))) {
+    throw new Error(
+      `The save already holds the state "${to}", or an entity scoped to one of its values.`
+    );
+  }
+  for (const component of named) {
+    renameComponent(
+      world,
+      component,
+      `${to}${component.name.slice(had.length)}`
+    );
+  }
+};
+
+const renameDefinition = (
+  world: SnapshotContents,
+  definition: Definition,
+  had: string
+): void => {
+  const { name } = held(definition);
+  if ("rejected" in definition) {
+    renameAction(world, had, name);
+  } else if (definition instanceof Event) {
+    renameEvent(world, had, name);
+  } else if (definition instanceof State) {
+    renameState(world, had, name);
+  } else {
+    const component = listed(world, had);
+    if (component !== undefined) {
+      renameComponent(world, component, name);
+    }
+  }
+};
+
+/**
+ * Renames values of a state: where it is, where it is going, and the tag of
+ * the entities scoped to each. A save of a game that never set the state
+ * holds the tags alone.
+ */
+const renameValues = (
+  world: SnapshotContents,
+  state: State<string>,
+  had: Readonly<Record<string, string>>
+): void => {
+  const { name, key } = held(state);
+  const single = world.singletons.find((each) => each.component === name);
+  const places = ["value", "next"].map(
+    (field) => single?.columns[field] as unknown[] | undefined
+  );
+  const holds = (value: string): boolean =>
+    places.some((column) => column?.[0] === value) ||
+    listed(world, `${name}.Scoped.${value}`) !== undefined;
+  for (const [now, old] of Object.entries(had)) {
+    const value = key(now);
+    if (!holds(old)) {
+      continue;
+    }
+    if (holds(value)) {
+      throw new Error(
+        `The save already holds the value "${value}" of the state "${name}": the state is at it or going to it, or an entity is scoped to it.`
+      );
+    }
+    for (const column of places) {
+      if (column?.[0] === old) {
+        column[0] = value;
+      }
+    }
+    const tag = listed(world, `${name}.Scoped.${old}`);
+    if (tag !== undefined) {
+      renameComponent(world, tag, `${name}.Scoped.${value}`);
+    }
+  }
+};
+
+const renameKeys = (
+  world: SnapshotContents,
+  definition: Component | State<string>,
+  had: Readonly<Record<string, string>>
+): void => {
+  if (definition instanceof State) {
+    renameValues(world, definition, had);
+    return;
+  }
+  const { name, key } = held(definition);
+  const component = listed(world, name);
+  if (component === undefined) {
+    return;
+  }
+  for (const [now, old] of Object.entries(had)) {
+    renameField(world, component, old, key(now));
+  }
+};
+
+const changeFields = (
+  world: SnapshotContents,
+  definition: Component,
+  insert: Readonly<Record<string, unknown>>,
+  map: Readonly<Record<string, (old: unknown) => unknown>>
+): void => {
+  const { name, key } = held(definition);
+  const component = listed(world, name);
+  if (component === undefined) {
+    return;
+  }
+  const def = defOf(definition);
+  for (const [field, value] of Object.entries(insert)) {
+    addField(world, component, def, key(field), value);
+  }
+  for (const [field, mapped] of Object.entries(map)) {
+    mapField(world, component, def, key(field), mapped);
+  }
+};
+
+const changePayloads = (
+  world: SnapshotContents,
+  definition: Event<unknown> | Action.Any,
+  payload: (old: unknown) => unknown
+): void => {
+  const { name } = held(definition);
+  const encoded = (old: unknown): unknown => {
+    const json = Schema.encodeUnknownExit(definition.codec)(payload(old));
+    if (Exit.isFailure(json)) {
+      throw new Error(
+        `A payload of "${name}" is not one its schema takes: ${String(json.cause)}`
+      );
+    }
+    return json.value;
+  };
+  if (definition instanceof Event) {
+    const events = waitingIn(world).find((each) => each.name === name);
+    if (events !== undefined) {
+      events.waiting = events.waiting.map(encoded);
+    }
+    return;
+  }
+  for (const action of queuedIn(world)) {
+    if (action.name === name) {
+      action.payload = encoded(action.payload);
+    }
+  }
+};
+
+const dropName = (world: SnapshotContents, name: string): void => {
+  for (const component of world.components.filter((each) =>
+    isOfState(each.name, name)
+  )) {
+    removeComponent(world, component);
+  }
+  const events = storeOf(world, STORE);
+  if (events !== undefined) {
+    events.data = waitingIn(world).filter((each) => each.name !== name);
+  }
+  const intake = storeOf(world, Action.INTAKE)?.data as
+    | { queued: Queued[] }
+    | undefined;
+  if (intake !== undefined) {
+    intake.queued = intake.queued.filter((each) => each.name !== name);
+  }
+};
+
+const dropField = (
+  world: SnapshotContents,
+  definition: Component,
+  field: string
+): void => {
+  const component = listed(world, held(definition).name);
+  if (component?.fields.some((each) => each.name === field)) {
+    removeField(world, component, field);
+  }
+};
+
+const makeMove = (world: SnapshotContents, move: Move): void => {
+  switch (move._tag) {
+    case "Rename": {
+      renameDefinition(world, move.definition, move.had);
+      return;
+    }
+    case "RenameKeys": {
+      renameKeys(world, move.definition, move.had);
+      return;
+    }
+    case "ChangeFields": {
+      changeFields(world, move.definition, move.insert, move.map);
+      return;
+    }
+    case "ChangePayloads": {
+      changePayloads(world, move.definition, move.payload);
+      return;
+    }
+    case "Drop": {
+      dropName(world, move.name);
+      return;
+    }
+    case "DropField": {
+      dropField(world, move.definition, move.field);
+      return;
+    }
+    case "Edit": {
+      move.edit(world);
+      return;
+    }
+    default: {
+      const never: never = move;
+      throw new Error(`Not a move: ${String(never)}`);
+    }
+  }
+};
+
+const isRename = (move: Move): boolean =>
+  move._tag === "Rename" || move._tag === "RenameKeys";
+
+/**
+ * @internal Makes a step's moves on a save's world: its renames first, in the
+ * order it lists them, then its other moves in their order. A move whose
+ * subject the save doesn't hold does nothing. A move the save refuses
+ * throws, naming what it was asked for.
+ */
+export const makeMoves = (
+  world: SnapshotContents,
+  moves: readonly Move[]
+): void => {
+  for (const move of moves.filter(isRename)) {
+    makeMove(world, move);
+  }
+  for (const move of moves.filter((move) => !isRename(move))) {
+    makeMove(world, move);
   }
 };

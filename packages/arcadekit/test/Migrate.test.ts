@@ -518,7 +518,7 @@ describe("a save from another version of the game", () => {
   it.effect("is refused when a migration fails, and says which and why", () =>
     Effect.gen(function* () {
       const { save } = yield* savedByVersion0();
-      const failing = (migrate: Migrate.Migration["migrate"]) =>
+      const failing = (migrate: (save: Migrate.Contents) => void) =>
         Effect.map(
           Effect.exit(Migrate.migrate(save, 1, [Migrate.step(0, migrate)])),
           refusal
@@ -939,7 +939,7 @@ describe("a save from another version of the game", () => {
           warmth: Field.f32,
           label: Field.json<string>("rig"),
         });
-        const game = (migrate: Migrate.Migration["migrate"]) =>
+        const game = (migrate: (save: Migrate.Contents) => void) =>
           App.make(
             App.define({ version: 1, migrations: [Migrate.step(0, migrate)] }),
             { save }
