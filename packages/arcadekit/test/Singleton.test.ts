@@ -225,6 +225,17 @@ describe("a singleton", () => {
     expect(world.singleton(plain).n).toBe(5);
     expect(Turn.name).toBe("sg/Turn");
   });
+
+  it("pipes, passing the singleton to each function in turn", () => {
+    expect(
+      Turn.pipe(
+        (piped) => [piped],
+        (list) => list.length
+      )
+    ).toBe(1);
+    expect(Turn.pipe((piped) => piped)).toBe(Turn);
+    expectTypeOf(Turn.pipe((piped) => piped)).toEqualTypeOf<typeof Turn>();
+  });
 });
 
 describe("a singleton and the world's hash", () => {

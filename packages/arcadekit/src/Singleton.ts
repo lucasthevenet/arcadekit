@@ -15,6 +15,7 @@
  * default that a layer can override, which no save holds.
  */
 import type { Effect } from "effect";
+import * as Pipeable from "effect/Pipeable";
 
 import { Component } from "./Ecs/component.ts";
 import type {
@@ -67,15 +68,20 @@ export type Write<T extends Singleton<Schema>> =
  * read-only, as a `Singleton.Read`. `yield* Singleton.Write(SomeSingleton)`
  * returns the same value with fields that can be assigned. Only the code of
  * the tick can ask for that one: a system of the tick, a handler or a
- * plugin's setup.
+ * plugin's setup. It pipes, as a query does.
  *
  * @category Models
  */
-export class Singleton<S extends Schema> implements SingletonSpec<S> {
+export class Singleton<S extends Schema>
+  extends Pipeable.Class
+  implements SingletonSpec<S>
+{
   constructor(
     readonly component: ComponentDef<S>,
     readonly initial: ValueOf<S>
-  ) {}
+  ) {
+    super();
+  }
 
   /** The singleton's name, which is one of the world's component names. */
   get name(): string {

@@ -406,6 +406,26 @@ describe("entities and components", () => {
   });
 });
 
+describe("a component's pipe", () => {
+  it("passes the component to each function in turn, whichever maker made it", () => {
+    const Leash = Component.relation("st/Leash", { onTargetDespawn: "remove" });
+    for (const def of [Position, Burning, Enemy, Leash]) {
+      expect(
+        def.pipe(
+          (piped) => [piped],
+          (list) => list.length
+        ),
+        def.name
+      ).toBe(1);
+      expect(
+        def.pipe((piped) => piped),
+        def.name
+      ).toBe(def);
+    }
+    expectTypeOf(Leash.pipe((def) => def)).toEqualTypeOf<typeof Leash>();
+  });
+});
+
 describe("required components", () => {
   const Size = Component.define(
     "st/Size",
@@ -461,6 +481,7 @@ describe("required components", () => {
       | "requires"
       | "formerly"
       | "of"
+      | "pipe"
     >();
     expectTypeOf<Exclude<keyof typeof Field.f32, symbol>>().toEqualTypeOf<
       "kind" | "codec" | "initial" | "bool" | "length" | "was" | "pipe"

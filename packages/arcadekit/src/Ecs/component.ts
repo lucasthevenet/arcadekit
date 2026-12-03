@@ -284,13 +284,16 @@ export interface ArrayFieldDef<C extends NumberColumn> extends FieldDef<C, C> {
   readonly length: number;
 }
 
+function pipe(
+  this: unknown,
+  ...fns: readonly ((value: unknown) => unknown)[]
+): unknown {
+  return fns.reduce((value, fn) => fn(value), this);
+}
+
 // `pipe` is on the prototype, so that a field's own properties are its data
 // alone.
-const fieldPrototype = {
-  pipe(this: unknown, ...fns: readonly ((value: unknown) => unknown)[]) {
-    return fns.reduce((value, fn) => fn(value), this);
-  },
-};
+const fieldPrototype = { pipe };
 
 /** @internal The field of these properties, which pipes as each field does. */
 export const makeField = <F extends FieldDef<unknown, unknown>>(
@@ -732,6 +735,25 @@ export interface ComponentDef<
    * so that a component of any fields is a `ComponentDef`.
    */
   of(value: InputOf<S>): ComponentValue<S, N, R>;
+  /**
+   * Passes the component to each function in turn, as a query and a system
+   * pipe, and returns what the last returns.
+   */
+  pipe<A, B>(this: A, ab: (a: A) => B): B;
+  pipe<A, B, X>(this: A, ab: (a: A) => B, bx: (b: B) => X): X;
+  pipe<A, B, X, Y>(
+    this: A,
+    ab: (a: A) => B,
+    bx: (b: B) => X,
+    xy: (x: X) => Y
+  ): Y;
+  pipe<A, B, X, Y, Z>(
+    this: A,
+    ab: (a: A) => B,
+    bx: (b: B) => X,
+    xy: (x: X) => Y,
+    yz: (y: Y) => Z
+  ): Z;
 }
 
 /**
@@ -1421,6 +1443,7 @@ const define = <
       options?.requires === undefined ? [] : closeRequires(options.requires),
     formerly: formerNames(name, schema),
     of: (value) => ({ def, value }),
+    pipe: pipe as ComponentDef["pipe"],
   };
   defined.set(name, def as ComponentDef);
   return def;
