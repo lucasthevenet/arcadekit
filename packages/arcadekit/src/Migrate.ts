@@ -120,16 +120,16 @@ export type Mapper<V> = {
  */
 export type Move =
   | {
-      /** `rename(definition, had)`. */
+      /** `rename(definition, old)`. */
       readonly _tag: "Rename";
       readonly definition: Definition;
-      readonly had: string;
+      readonly old: string;
     }
   | {
-      /** `rename(definition, { now: "had" })`, of fields or of a state's values. */
+      /** `rename(definition, { now: "old" })`, of fields or of a state's values. */
       readonly _tag: "RenameKeys";
       readonly definition: Component | State.State<string>;
-      readonly had: Readonly<Record<string, string>>;
+      readonly old: Readonly<Record<string, string>>;
     }
   | {
       /** `to(definition, { insert, map })`. */
@@ -186,7 +186,7 @@ interface FieldChanges<S extends Fields> {
 }
 
 /**
- * Renames what the save holds under the name `had` to the definition's name
+ * Renames what the save holds under the name `old` to the definition's name
  * just after the step: its name now, unless a later step renames it from
  * another. A component, a relation, a tag or a singleton keeps its data and
  * what its change queries had yet to visit, so they go on from where they
@@ -217,22 +217,22 @@ interface FieldChanges<S extends Fields> {
  */
 export function rename<D extends Definition>(
   definition: D,
-  had: [KeysOf<D>] extends [never]
+  old: [KeysOf<D>] extends [never]
     ? string
     : string | { readonly [K in KeysOf<D>]?: string }
 ): Move;
 export function rename(
   definition: Definition,
-  had: string | Readonly<Record<string, string | undefined>>
+  old: string | Readonly<Record<string, string | undefined>>
 ): Move {
   // The signature above takes an object for a component or a state alone,
   // and gives each of its keys a name.
-  return typeof had === "string"
-    ? { _tag: "Rename", definition, had }
+  return typeof old === "string"
+    ? { _tag: "Rename", definition, old }
     : {
         _tag: "RenameKeys",
         definition: definition as Component | State.State<string>,
-        had: had as Readonly<Record<string, string>>,
+        old: old as Readonly<Record<string, string>>,
       };
 }
 
