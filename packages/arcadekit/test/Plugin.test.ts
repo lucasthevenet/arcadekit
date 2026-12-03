@@ -177,7 +177,7 @@ describe("plugins", () => {
       | "plugins"
       | "version"
       | "migrations"
-      | "was"
+      | "formerNames"
       | "pipe"
     >();
     class Units extends Context.Service<Units, { readonly scale: number }>()(

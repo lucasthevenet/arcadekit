@@ -30,7 +30,7 @@ export const flatten = (plugins: readonly Any[]): Any[] => {
     if (claimed !== undefined) {
       throw wasAnother(claimed.name, plugin.name);
     }
-    for (const former of plugin.was) {
+    for (const former of plugin.formerNames) {
       if (names.has(former)) {
         throw wasAnother(plugin.name, former);
       }
@@ -42,7 +42,7 @@ export const flatten = (plugins: readonly Any[]): Any[] => {
       }
     }
     names.set(plugin.name, plugin);
-    for (const former of plugin.was) {
+    for (const former of plugin.formerNames) {
       formerly.set(former, plugin);
     }
     for (const dependency of plugin.plugins) {
