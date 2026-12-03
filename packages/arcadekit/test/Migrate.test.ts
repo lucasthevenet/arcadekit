@@ -799,6 +799,34 @@ describe("a save from another version of the game", () => {
   );
 
   it.effect(
+    "gives a step of Migrate.migrate a component `Migrate.was` renamed under its name now, as a load does",
+    () =>
+      Effect.gen(function* () {
+        const Torch0 = Component.define("mg/Torch", { flame: Field.u8 });
+        const world = new EcsWorld();
+        world.spawn(Torch0.of({ flame: 3 }));
+        const save: Save.Save = { version: 0, world: world.snapshot() };
+        const Brand = Component.define("mg/Brand", {
+          flame: Field.u8,
+        }).pipe(Migrate.was("mg/Torch"));
+        const moved = yield* Migrate.migrate(save, 1, [
+          Migrate.step(0, (one) => {
+            one.mapField(Brand, "flame", (flame: number) => flame * 2);
+          }),
+        ]);
+        const contents = readSnapshot(moved.world);
+        expect(contents.components.map(({ name }) => name)).toEqual([
+          "mg/Brand",
+        ]);
+        expect(
+          contents.tables.find(({ components }) =>
+            components.includes("mg/Brand")
+          )?.columns["mg/Brand"]?.["flame"]
+        ).toEqual(Uint8Array.of(6));
+      })
+  );
+
+  it.effect(
     "is written back the way the game itself would write it, whatever was renamed or removed",
     () =>
       Effect.gen(function* () {

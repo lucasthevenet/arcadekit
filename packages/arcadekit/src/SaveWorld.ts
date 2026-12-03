@@ -4,8 +4,8 @@ import { Intake } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { READER } from "./App/stage.ts";
 import type { CommandBuffer } from "./Ecs/commands.ts";
-import { definedComponent } from "./Ecs/component.ts";
-import type { ComponentDef, Entity } from "./Ecs/component.ts";
+import { definedComponent, renamedComponent } from "./Ecs/component.ts";
+import type { Entity } from "./Ecs/component.ts";
 import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
@@ -18,7 +18,7 @@ import { flatten } from "./PluginOrder.ts";
 import { LoadRefused, Refused } from "./Save.ts";
 import type { Fitted, Save } from "./Save.ts";
 import { conform, resolveNames } from "./SaveConform.ts";
-import type { Change } from "./SaveConform.ts";
+import type { Change, Definitions } from "./SaveConform.ts";
 import { KIT } from "./SaveVersions.ts";
 import type { Owner } from "./SaveVersions.ts";
 import { refuseRemovedScopes } from "./StateWorld.ts";
@@ -160,7 +160,7 @@ const stepped = (
   save: Save,
   tracks: readonly Track[],
   reached: Partial<Versions>,
-  defOf: (name: string) => ComponentDef | undefined
+  definitions: Definitions
 ): Exit.Exit<
   { readonly save: Save; readonly renamed: readonly Change[] },
   LoadRefused
@@ -198,7 +198,7 @@ const stepped = (
   }
   const renamed: Change[] = [];
   for (const { owner, from, migration } of steps) {
-    renamed.push(...resolveNames(contents, defOf));
+    renamed.push(...resolveNames(contents, definitions));
     try {
       migration.migrate(contents);
     } catch (error) {
@@ -248,7 +248,7 @@ export const migrated = (
       save,
       [{ owner: "the game", from: save.version, to: version, migrations }],
       { version },
-      definedComponent
+      { defined: definedComponent, renamed: renamedComponent }
     ),
     (done) => done.save
   );
@@ -267,19 +267,22 @@ export const into = (
   game: Owners,
   kit: Owner = KIT
 ): Exit.Exit<Fitted, LoadRefused> => {
-  const defOf = (name: string) => world._defined(name);
+  const definitions: Definitions = {
+    defined: (name) => world._defined(name),
+    renamed: renamedComponent,
+  };
   const stepping = stepped(
     save,
     tracksOf(save, game, kit),
     versionsOf(game, kit),
-    defOf
+    definitions
   );
   if (Exit.isFailure(stepping)) {
     return Exit.failCause(stepping.cause);
   }
   const { save: current, renamed } = stepping.value;
   try {
-    const fitted = conform(current.world, defOf, (name) =>
+    const fitted = conform(current.world, definitions, (name) =>
       events._defined(name)
     );
     world.load(fitted.bytes);
@@ -299,7 +302,7 @@ export const into = (
         problem: loading(error),
         message:
           error.problem === "unknown component"
-            ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`renameComponent\`, or removes it with \`removeComponent\`.`
+            ? `${error.message} Its definition piped to \`Migrate.was("${error.component}")\` renames it, or a step of \`Migrate.step\` removes it with \`removeComponent\`.`
             : error.problem === "unknown store"
               ? `${error.message} A step of \`Migrate.step\` renames them with \`renameEvent\` and \`renameAction\`, and changes their payloads with \`mapPayloads\`.`
               : error.message,

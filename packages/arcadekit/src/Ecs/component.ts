@@ -929,6 +929,18 @@ export const definedComponent = (name: string): ComponentDef | undefined => {
   return def?.name === name ? def : undefined;
 };
 
+/**
+ * @internal Returns the component this program gave this name last as a name
+ * it had, with `Migrate.was`, while it is the one defined last with its own
+ * name, or else undefined.
+ */
+export const renamedComponent = (name: string): ComponentDef | undefined => {
+  const def = defined.get(name);
+  return def === undefined || def.name === name || defined.get(def.name) !== def
+    ? undefined
+    : def;
+};
+
 /** @internal Gives a component the names it had before, as `Migrate.was` does. */
 export const giveFormerNames = (
   def: ComponentDef,

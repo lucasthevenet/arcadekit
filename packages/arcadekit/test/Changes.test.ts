@@ -1672,6 +1672,63 @@ describe("change queries in an app", () => {
   );
 
   it.effect(
+    "go on, under its new name, for a component `Migrate.was` renamed",
+    () =>
+      Effect.gen(function* () {
+        const Pace = Component.define("ch/Pace", { x: Field.f32 });
+        const Paced = Query.all(Pace).pipe(
+          Query.changed(Pace),
+          Query.writes(Pace)
+        );
+        const Glance = Action.define("ch/Glance");
+        const before = Action.handler(Glance, function* () {
+          return (yield* Query.View(Paced)).entities().length;
+        });
+        const Shove = Action.define("ch/Shove", {
+          payload: Schema.Struct({ entity: EntityId }),
+        });
+        const shove = Action.handler(Shove, function* ({ entity }) {
+          (yield* World.writes(Pace)).set(entity, Pace, { x: 9 });
+        });
+        const made: Spawned[] = [];
+        const Three = Plugin.make("ch/Three", {
+          setup: Effect.map(Commands.spawns(Pace), (commands) => {
+            for (let n = 0; n < 3; n++) {
+              made.push(commands.spawn(Pace.of({ x: n })));
+            }
+          }),
+        });
+        const app = yield* App.make(
+          App.define({ plugins: [Three], handlers: [before, shove] })
+        );
+        expect(yield* Effect.exit(app.dispatch(Glance))).toEqual(
+          Exit.succeed(3)
+        );
+        yield* app.dispatch(Shove, {
+          entity: placedIn(yield* app.read(World), made[1]!),
+        });
+        const save = yield* Effect.orDie(Save.make(app));
+        const Stride = Component.define("ch/Stride", { x: Field.f32 }).pipe(
+          Migrate.was("ch/Pace")
+        );
+        const Strode = Query.all(Stride).pipe(
+          Query.changed(Stride),
+          Query.writes(Stride)
+        );
+        const after = Action.handler(Glance, function* () {
+          return (yield* Query.View(Strode)).count();
+        });
+        const loaded = yield* App.make(App.define({ handlers: [after] }), {
+          save,
+        });
+        // Only the entity shoved since the last glance counts as changed.
+        expect(yield* Effect.exit(loaded.dispatch(Glance))).toEqual(
+          Exit.succeed(1)
+        );
+      })
+  );
+
+  it.effect(
     "make a load fail, with the reason, when the changes of a save are damaged",
     () =>
       Effect.gen(function* () {

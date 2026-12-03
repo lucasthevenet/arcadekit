@@ -14,7 +14,11 @@ import {
 
 import { Intake } from "../src/ActionIntake.ts";
 import * as Build from "../src/App/build.ts";
-import { definedComponent, idOf } from "../src/Ecs/component.ts";
+import {
+  definedComponent,
+  idOf,
+  renamedComponent,
+} from "../src/Ecs/component.ts";
 import {
   World as EcsWorld,
   SnapshotError,
@@ -866,7 +870,7 @@ describe("a save that cannot be loaded", () => {
   );
 
   it.effect(
-    "says a migration is what brings a save with a component this program doesn't define up to it",
+    "says `Migrate.was` or a migration is what brings a save with a component this program doesn't define up to it",
     () =>
       Effect.gen(function* () {
         const { save } = yield* record(10, 5);
@@ -882,7 +886,7 @@ describe("a save that cannot be loaded", () => {
         expect(error).toBeInstanceOf(Save.LoadRefused);
         expect(error.problem).toBe("unknown component");
         expect(error.message).toMatch(
-          /"sv\/Gone", which this program doesn't define.* A step of `Migrate\.step` renames it to its definition with `renameComponent`, or removes it with `removeComponent`\.$/su
+          /"sv\/Gone", which this program doesn't define.* Its definition piped to `Migrate\.was\("sv\/Gone"\)` renames it, or a step of `Migrate\.step` removes it with `removeComponent`\.$/su
         );
       })
   );
@@ -1555,7 +1559,154 @@ describe("a save written by another build of the game", () => {
         })
       );
       expect(aliased).toEqual(plain);
+      const renamed = yield* playedWith(
+        Component.define("sv/Raft", { logs: Field.u8 }).pipe(
+          Migrate.was("sv/Float", "sv/Pontoon")
+        )
+      );
+      expect(renamed).toEqual(plain);
     })
+  );
+
+  it.effect(
+    "renames a component, a relation, a tag and a singleton saved under a name `Migrate.was` gives, with their data, and warns of it",
+    () =>
+      Effect.gen(function* () {
+        const Barque = Component.define("sv/Barque", { x: Field.f32 });
+        const Tether = Component.relation("sv/Tether", {
+          onTargetDespawn: "remove",
+        });
+        const Moored = Component.tag("sv/Moored");
+        const Season = Singleton.define(
+          "sv/Season",
+          { month: Field.u8 },
+          { month: 0 }
+        );
+        const save = yield* savedBy(
+          Effect.gen(function* () {
+            const commands = yield* Commands.spawns(Barque, Tether, Moored);
+            const target = commands.spawn(Barque.of({ x: 1 }));
+            commands.spawn(Barque.of({ x: 2 }), Tether.of({ target }), Moored);
+            (yield* Singleton.Write(Season)).month = 4;
+          })
+        );
+        const Brig = Component.define("sv/Brig", { x: Field.f32 }).pipe(
+          Migrate.was("sv/Barque")
+        );
+        const Leash = Component.relation("sv/Leash", {
+          onTargetDespawn: "remove",
+        }).pipe(Migrate.was("sv/Tether"));
+        const Docked = Component.tag("sv/Docked").pipe(
+          Migrate.was("sv/Moored")
+        );
+        const Era = Singleton.define(
+          "sv/Era",
+          { month: Field.u8 },
+          { month: 0 }
+        ).pipe(Migrate.was("sv/Season"));
+        expect(unwrap(Save.fit(App.define({}), save)).changes).toEqual([
+          { _tag: "ComponentRenamed", from: "sv/Barque", to: "sv/Brig" },
+          { _tag: "ComponentRenamed", from: "sv/Moored", to: "sv/Docked" },
+          { _tag: "ComponentRenamed", from: "sv/Season", to: "sv/Era" },
+          { _tag: "ComponentRenamed", from: "sv/Tether", to: "sv/Leash" },
+        ]);
+        const logged: string[] = [];
+        const app = unwrap(yield* loadedBy(save).pipe(loggingTo(logged)));
+        const world = yield* app.read(World);
+        const [holder] = (yield* app.read(
+          Query.View(Query.all(Leash).pipe(Query.with(Docked)))
+        )).entities();
+        expect(world.get(world.get(holder!, Leash)!.target, Brig)).toEqual({
+          x: 1,
+        });
+        expect(yield* valuesIn(app, Brig)).toEqual([{ x: 1 }, { x: 2 }]);
+        expect({ ...(yield* app.read(Singleton.Read(Era))) }).toEqual({
+          month: 4,
+        });
+        expect(logged).toEqual([
+          'The save differs from the game, and the load fitted it: "sv/Barque" was renamed "sv/Brig", by `Migrate.was`; "sv/Moored" was renamed "sv/Docked", by `Migrate.was`; "sv/Season" was renamed "sv/Era", by `Migrate.was`; "sv/Tether" was renamed "sv/Leash", by `Migrate.was`.',
+        ]);
+      })
+  );
+
+  it.effect(
+    "renames a component and its field that `Migrate.was` renamed together, whether or not a step ran",
+    () =>
+      Effect.gen(function* () {
+        const Ketch = Component.define("sv/Ketch", { sail: Field.f32 });
+        const save = yield* savedBy(
+          Effect.map(Commands.spawns(Ketch), (commands) => {
+            commands.spawn(Ketch.of({ sail: 1.5 }));
+          })
+        );
+        const Yawl = Component.define("sv/Yawl", {
+          canvas: Field.f32.pipe(Migrate.was("sail")),
+        }).pipe(Migrate.was("sv/Ketch"));
+        for (const Game of [
+          App.define({}),
+          App.define({ version: 1, migrations: [Migrate.step(0, () => {})] }),
+        ]) {
+          expect(unwrap(Save.fit(Game, save)).changes).toEqual([
+            { _tag: "ComponentRenamed", from: "sv/Ketch", to: "sv/Yawl" },
+            {
+              _tag: "FieldRenamed",
+              component: "sv/Yawl",
+              from: "sail",
+              to: "canvas",
+            },
+          ]);
+          const app = unwrap(yield* Effect.exit(App.make(Game, { save })));
+          expect(yield* valuesIn(app, Yawl)).toEqual([{ canvas: 1.5 }]);
+        }
+      })
+  );
+
+  it.effect(
+    "loads the saves of each name `Migrate.was` gives a component, and refuses one that holds two names that load as one, whether or not a step ran, until a step removes one",
+    () =>
+      Effect.gen(function* () {
+        const Scow = Component.define("sv/Scow", { oars: Field.u8 });
+        const Wherry = Component.define("sv/Wherry", { oars: Field.u8 });
+        const Lighter = Component.define("sv/Lighter", { oars: Field.u8 });
+        const spawning = (...defs: ComponentDef<{ oars: typeof Field.u8 }>[]) =>
+          savedBy(
+            Effect.map(Commands.spawns(...defs), (commands) => {
+              defs.forEach((def, at) => {
+                commands.spawn(def.of({ oars: at + 1 }));
+              });
+            })
+          );
+        const scow = yield* spawning(Scow);
+        const wherry = yield* spawning(Wherry);
+        const both = yield* spawning(Scow, Wherry);
+        const held = yield* spawning(Lighter, Scow);
+        const LighterNow = Component.define("sv/Lighter", {
+          oars: Field.u8,
+        }).pipe(Migrate.was("sv/Scow", "sv/Wherry"));
+        for (const save of [scow, wherry]) {
+          const app = unwrap(yield* loadedBy(save));
+          expect(yield* valuesIn(app, LighterNow)).toEqual([{ oars: 1 }]);
+        }
+        const stepping = (step: (contents: Migrate.Contents) => void) =>
+          App.define({ version: 1, migrations: [Migrate.step(0, step)] });
+        for (const [save, first, second] of [
+          [both, "sv/Scow", "sv/Wherry"],
+          [held, "sv/Lighter", "sv/Scow"],
+        ] as const) {
+          for (const Game of [App.define({}), stepping(() => {})]) {
+            const error = refusal(Save.fit(Game, save));
+            expect([error.problem, error.message]).toEqual([
+              "component changed",
+              `The save holds both "${first}" and "${second}", which load as "sv/Lighter" by \`Migrate.was\`: a load can't tell which to keep. A step of \`Migrate.step\` removes one with \`removeComponent\`.`,
+            ]);
+          }
+          const Removing = stepping((contents) => {
+            contents.removeComponent(first);
+          });
+          const app = unwrap(yield* Effect.exit(App.make(Removing, { save })));
+          expect(yield* valuesIn(app, LighterNow)).toEqual([{ oars: 2 }]);
+        }
+      })
   );
 
   it.effect(
@@ -1774,8 +1925,10 @@ describe("a save written by another build of the game", () => {
           /short of what it says it holds/
         );
         const events = new EventBus(new EcsWorld());
-        const fitted = conform(cut, definedComponent, (name) =>
-          events._defined(name)
+        const fitted = conform(
+          cut,
+          { defined: definedComponent, renamed: renamedComponent },
+          (name) => events._defined(name)
         );
         expect(fitted.bytes).toBe(cut);
         expect(fitted.changes).toEqual([]);
@@ -2007,6 +2160,54 @@ describe("what a load reads of a save, which Save.fit returns", () => {
         yield* Save.load(loadedInPlace, save);
         expect(yield* valuesIn(loadedInPlace, OarNow)).toEqual([
           { paddle: 200, grip: 1 },
+        ]);
+      })
+  );
+
+  it.effect(
+    "renames a component by `Migrate.was` before each step runs, so that a step names it and its fields by its definition",
+    () =>
+      Effect.gen(function* () {
+        const Punt = Component.define("sv/Punt", {
+          pole: Field.f32,
+          depth: Field.u8,
+        });
+        const save = yield* savedBy(
+          Effect.map(Commands.spawns(Punt), (commands) => {
+            commands.spawn(Punt.of({ pole: 2, depth: 1 }));
+          })
+        );
+        const Gondola = Component.define("sv/Gondola", {
+          oar: Field.f32.pipe(Migrate.was("pole")),
+          depth: Field.u8,
+        }).pipe(Migrate.was("sv/Punt"));
+        const Game = App.define({
+          version: 1,
+          migrations: [
+            Migrate.step(0, (contents) => {
+              contents.mapField(Gondola, "oar", (v: number) => v * 100);
+            }),
+          ],
+        });
+        expect(unwrap(Save.fit(Game, save)).changes).toEqual([
+          { _tag: "ComponentRenamed", from: "sv/Punt", to: "sv/Gondola" },
+          {
+            _tag: "FieldRenamed",
+            component: "sv/Gondola",
+            from: "pole",
+            to: "oar",
+          },
+        ]);
+        const logged: string[] = [];
+        const app = yield* App.make(Game, { save }).pipe(loggingTo(logged));
+        expect(yield* valuesIn(app, Gondola)).toEqual([{ oar: 200, depth: 1 }]);
+        expect(logged).toEqual([
+          'The save differs from the game, and the load fitted it: "sv/Punt" was renamed "sv/Gondola", by `Migrate.was`; "sv/Gondola.pole" was renamed "oar", by `Migrate.was`.',
+        ]);
+        const loadedInPlace = yield* App.make(Game);
+        yield* Save.load(loadedInPlace, save);
+        expect(yield* valuesIn(loadedInPlace, Gondola)).toEqual([
+          { oar: 200, depth: 1 },
         ]);
       })
   );

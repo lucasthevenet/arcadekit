@@ -21,6 +21,13 @@ import { Contents } from "./Migrate.ts";
  */
 export type Change = Data.TaggedEnum<{
   /**
+   * The save holds a component or a singleton under `from`, a name the
+   * game's `to` had before, as `Migrate.was` gives it, and none named `to`.
+   * The load renamed it, with its data and what its change queries had yet
+   * to visit.
+   */
+  ComponentRenamed: { readonly from: string; readonly to: string };
+  /**
    * The game's component has a field the save doesn't hold, which the load
    * gave what a component given bare holds.
    */
@@ -70,7 +77,10 @@ type EventChange = Extract<
   { readonly _tag: "EventDropped" | "PayloadsDropped" }
 >;
 
-type FieldChange = Exclude<Change, EventChange>;
+type FieldChange = Exclude<
+  Change,
+  EventChange | { readonly _tag: "ComponentRenamed" }
+>;
 const FieldChange = Data.taggedEnum<FieldChange>();
 
 // Only where the new kind holds every value of the old one: an `f32` holds
@@ -229,6 +239,18 @@ const apply = (save: Contents, def: ComponentDef, change: FieldChange): void =>
     },
   });
 
+/**
+ * How a load finds the game's component for a name a save holds: `defined`
+ * finds the one with the name, and `renamed` the one that had the name, as
+ * `Migrate.was` gives it, which the load renames it to first.
+ *
+ * @internal
+ */
+export interface Definitions {
+  readonly defined: (name: string) => ComponentDef | undefined;
+  readonly renamed: (name: string) => ComponentDef | undefined;
+}
+
 const storedAsSaved = (
   listing: SnapshotComponent,
   defOf: (name: string) => ComponentDef | undefined
@@ -240,19 +262,59 @@ const storedAsSaved = (
     : undefined;
 };
 
+interface Rename {
+  readonly from: string;
+  readonly to: ComponentDef;
+  /** The name the save holds `to` under already, if it does. */
+  readonly held: string | undefined;
+}
+
+const renamesOf = (
+  listings: readonly SnapshotComponent[],
+  definitions: Definitions
+): Rename[] => {
+  const heldAs = new Map(listings.map(({ name }) => [name, name]));
+  const renames: Rename[] = [];
+  for (const { name: from } of listings) {
+    const to = definitions.renamed(from);
+    if (to === undefined) {
+      continue;
+    }
+    const held = heldAs.get(to.name);
+    if (held === undefined) {
+      heldAs.set(to.name, from);
+    }
+    renames.push({ from, to, held });
+  }
+  return renames;
+};
+
 /**
- * Renames each field a save holds under a name `Migrate.was` gives to the
- * name of its field, with its values, and returns the renames.
+ * Renames each component and singleton a save holds under a name
+ * `Migrate.was` gives to the name of its component, and then each field
+ * likewise, with their data, and returns the renames. It leaves each name of
+ * a component the save holds under two, which the fit refuses unless a step
+ * removes one.
  *
  * @internal
  */
 export const resolveNames = (
   save: Contents,
-  defOf: (name: string) => ComponentDef | undefined
+  definitions: Definitions
 ): readonly Change[] => {
-  const renames: FieldChange[] = [];
+  const components = renamesOf(save.world.components, definitions);
+  const twice = new Set(
+    components.filter(({ held }) => held !== undefined).map(({ to }) => to)
+  );
+  const renames: Change[] = [];
+  for (const { from, to } of components) {
+    if (!twice.has(to)) {
+      save.renameComponent(from, to);
+      renames.push(Change.ComponentRenamed({ from, to: to.name }));
+    }
+  }
   for (const listing of save.world.components) {
-    const def = storedAsSaved(listing, defOf);
+    const def = storedAsSaved(listing, definitions.defined);
     if (def === undefined) {
       continue;
     }
@@ -320,6 +382,8 @@ export const described = (changes: readonly Change[]): string =>
   `The save differs from the game, and the load fitted it: ${changes
     .map(
       Change.$match({
+        ComponentRenamed: ({ from, to }) =>
+          `"${from}" was renamed "${to}", by \`Migrate.was\``,
         FieldAdded: ({ component, field }) =>
           `"${component}.${field}" was added, as a component given bare holds it`,
         FieldDropped: ({ component, field }) =>
@@ -340,29 +404,45 @@ export const described = (changes: readonly Change[]): string =>
 
 /**
  * Fits a snapshot to the components and events the program has, which
- * `defOf` and `eventOf` find by name, and returns the snapshot fitted with
- * what fitting it changed. Of the events waiting to be read, it drops those
- * of a name the program doesn't define and those their event's schema no
- * longer takes, and each reader keeps its place among the rest. A snapshot
- * that needs none of this is returned as it is, the same bytes, read no
- * further than its list of components and its stores.
+ * `definitions` and `eventOf` find by name, and returns the snapshot fitted
+ * with what fitting it changed. It renames each component the snapshot holds
+ * under a name `Migrate.was` gives, then fits the fields. Of the events
+ * waiting to be read, it drops those of a name the program doesn't define
+ * and those their event's schema no longer takes, and each reader keeps its
+ * place among the rest. A snapshot that needs none of this is returned as it
+ * is, the same bytes, read no further than its list of components and its
+ * stores.
  *
- * It throws a `SnapshotError` for what it can't fit, and for a snapshot it
- * can't read. It leaves alone a component the program doesn't define, one
- * stored another way, and waiting events that are not as a world saves
- * them, which the world refuses as it reads them.
+ * It throws a `SnapshotError` for what it can't fit, such as a component held
+ * under two names that load as one, and for a snapshot it can't read. It
+ * leaves alone a component the program doesn't define, one stored another
+ * way, and waiting events that are not as a world saves them, which the
+ * world refuses as it reads them.
  *
  * @internal
  */
 export const conform = (
   bytes: Uint8Array,
-  defOf: (name: string) => ComponentDef | undefined,
+  definitions: Definitions,
   eventOf: (name: string) => Event<unknown> | undefined
 ): { readonly bytes: Uint8Array; readonly changes: readonly Change[] } => {
   const { components, stores } = readToStores(bytes);
+  const renames = renamesOf(components, definitions);
+  for (const { from, to, held } of renames) {
+    if (held !== undefined) {
+      throw refused(
+        to.name,
+        `The save holds both "${held}" and "${from}", which load as "${to.name}" by \`Migrate.was\`: a load can't tell which to keep. A step of \`Migrate.step\` removes one with \`removeComponent\`.`
+      );
+    }
+  }
   const fits: (readonly [ComponentDef, readonly FieldChange[]])[] = [];
   for (const saved of components) {
-    const def = storedAsSaved(saved, defOf);
+    const rename = renames.find(({ from }) => from === saved.name);
+    const def = storedAsSaved(
+      rename === undefined ? saved : { ...saved, name: rename.to.name },
+      definitions.defined
+    );
     if (def === undefined) {
       continue;
     }
@@ -375,10 +455,17 @@ export const conform = (
     savedChannels(stores.find((store) => store.name === STORE)?.data) ?? [],
     eventOf
   );
-  if (fits.length === 0 && waiting.changes.length === 0) {
+  if (
+    renames.length === 0 &&
+    fits.length === 0 &&
+    waiting.changes.length === 0
+  ) {
     return { bytes, changes: [] };
   }
   const save = new Contents(readSnapshot(bytes));
+  for (const { from, to } of renames) {
+    save.renameComponent(from, to);
+  }
   for (const [def, changes] of fits) {
     for (const change of changes) {
       apply(save, def, change);
@@ -390,6 +477,12 @@ export const conform = (
   }
   return {
     bytes: writeSnapshot(save.world),
-    changes: [...fits.flatMap(([, changes]) => changes), ...waiting.changes],
+    changes: [
+      ...renames.map(({ from, to }) =>
+        Change.ComponentRenamed({ from, to: to.name })
+      ),
+      ...fits.flatMap(([, changes]) => changes),
+      ...waiting.changes,
+    ],
   };
 };

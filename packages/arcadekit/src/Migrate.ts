@@ -767,10 +767,10 @@ export const was =
  * Migrates a save to a version of the game, one step at a time, as a game's
  * `migrations` do when it loads the save. It runs these steps alone, and
  * leaves the versions the save holds of the kit and of the plugins as they
- * are. Before each step it renames each field the save holds under a name
- * `Migrate.was` gives, by the program's definitions, so a step sees the names
- * it sees in a load. A save already at that version is returned unchanged.
- * `Save.fit` runs the kit's, each plugin's and the game's.
+ * are. Before each step it renames each component and field the save holds
+ * under a name `Migrate.was` gives, by the program's definitions, so a step
+ * sees the names it sees in a load. A save already at that version is
+ * returned unchanged. `Save.fit` runs the kit's, each plugin's and the game's.
  *
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later
  * version, `"no migration"` when a step is missing, `"migration failed"` when
