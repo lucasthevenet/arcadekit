@@ -615,6 +615,57 @@ describe("a saved game", () => {
         expect(unwrap(Save.decode(Save.encode(handMade)))).toEqual(handMade);
       })
   );
+
+  it.effect(
+    "holds a plugin under its name now, after a load that ran its steps from the version saved under a name it had",
+    () =>
+      Effect.gen(function* () {
+        const Bollard = Component.define("sv/Bollard", { height: Field.u16 });
+        const Pier = Plugin.make("sv/Pier", {
+          version: 1,
+          setup: Effect.map(Commands.spawns(Bollard), (commands) => {
+            commands.spawn(Bollard.of({ height: 3 }));
+          }),
+        });
+        const save = unwrap(
+          yield* Effect.exit(
+            Save.make(yield* App.make(App.define({ plugins: [Pier] })))
+          )
+        );
+        const Wharf = Plugin.make("sv/Wharf", {
+          version: 2,
+          migrations: [
+            Migrate.step(1, (one) => {
+              one.mapField(Bollard, "height", (height: number) => height * 10);
+            }),
+          ],
+        }).pipe(Migrate.was("sv/Pier"));
+        const Now = App.define({ plugins: [Wharf] });
+        const heights = (app: Pick<App.Any, "read">) =>
+          app.read(
+            Effect.gen(function* () {
+              const world = yield* World;
+              return (yield* Query.View(Query.all(Bollard)))
+                .entities()
+                .map((bollard) => world.get(bollard, Bollard)?.height);
+            })
+          );
+        const app = yield* App.make(Now, { save });
+        expect(yield* heights(app)).toEqual([30]);
+
+        const bytes = Save.encode(unwrap(yield* Effect.exit(Save.make(app))));
+        const view = new DataView(bytes.buffer);
+        expect(
+          new TextDecoder().decode(
+            bytes.subarray(12, 12 + view.getUint32(8, true))
+          )
+        ).toBe('{"version":0,"kit":0,"plugins":{"sv/Wharf":2}}');
+        const again = yield* App.make(Now, {
+          save: unwrap(Save.decode(bytes)),
+        });
+        expect(yield* heights(again)).toEqual([30]);
+      })
+  );
 });
 
 describe("a game that cannot be saved as it stands", () => {

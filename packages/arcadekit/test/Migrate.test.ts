@@ -663,9 +663,9 @@ describe("a plugin piped to Migrate.was", () => {
     const Moor = Action.define("mw/Moor", {
       payload: Schema.Struct({ berth: Schema.Int }),
     });
-    const Tide = System.tick("mw/Tide", function* () {});
+    const Ebb = System.tick("mw/Ebb", function* () {});
     const DockThen = Plugin.make("mw/Dock", {
-      systems: [Tide],
+      systems: [Ebb],
       handlers: [Action.handler(Moor, function* () {})],
       version: 3,
       migrations: [],
@@ -2125,6 +2125,122 @@ describe("a save from another version of a plugin", () => {
         )?.columns;
         expect(columns?.["mp/Silo"]?.["wheat"]).toEqual(Uint8Array.of(31));
         expect(columns?.["mp/Barn"]?.["bales"]).toEqual(Uint16Array.of(400));
+      })
+  );
+
+  it.effect(
+    "is brought up to the plugin's version from the version it saved under a name `Migrate.was` gives",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const Shipyard = Plugin.make("mp/Shipyard", {
+          version: 2,
+          migrations: hangarSteps,
+        }).pipe(Migrate.was("mp/Hangar"));
+        const Game = App.define({ plugins: [Shipyard] });
+        const app = yield* App.make(Game, { save });
+        expect(yield* doorsIn(app)).toEqual([300, 500]);
+        const loadedInPlace = yield* App.make(Game);
+        yield* Save.load(loadedInPlace, save);
+        expect(yield* doorsIn(loadedInPlace)).toEqual([300, 500]);
+        const fitted = unwrap(Save.fit(Game, save));
+        expect(fitted.save.plugins).toEqual({ "mp/Shipyard": 2 });
+        expect(readSnapshot(fitted.save.world).components).toContainEqual({
+          name: "mp/Dock",
+          storage: "table",
+          fields: [{ name: "doors", kind: "u16" }],
+        });
+        const again = unwrap(yield* Effect.exit(Save.make(app)));
+        expect(again.plugins).toEqual({ "mp/Shipyard": 2 });
+        expect(yield* doorsIn(yield* App.make(Game, { save: again }))).toEqual([
+          300, 500,
+        ]);
+      })
+  );
+
+  it.effect(
+    "reads a plugin's version under its name now, or else under the first name `Migrate.was` gave it that the save lists",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const ran: string[] = [];
+        const Shipyard = Plugin.make("mp/Shipyard", {
+          version: 3,
+          migrations: recording(ran, "mp/Shipyard", 3),
+        }).pipe(Migrate.was("mp/Pier"), Migrate.was("mp/Hangar"));
+        const Game = App.define({ plugins: [Shipyard] });
+        const steps = (plugins: Readonly<Record<string, number>>) => {
+          ran.length = 0;
+          const fitted = unwrap(Save.fit(Game, { ...save, plugins }));
+          expect(fitted.save.plugins).toEqual({ "mp/Shipyard": 3 });
+          return [...ran];
+        };
+        expect(
+          steps({ "mp/Hangar": 0, "mp/Pier": 1, "mp/Shipyard": 2 })
+        ).toEqual(["mp/Shipyard 2"]);
+        expect(steps({ "mp/Hangar": 0, "mp/Pier": 1 })).toEqual([
+          "mp/Shipyard 1",
+          "mp/Shipyard 2",
+        ]);
+        expect(steps({ "mp/Hangar": 0 })).toEqual([
+          "mp/Shipyard 0",
+          "mp/Shipyard 1",
+          "mp/Shipyard 2",
+        ]);
+      })
+  );
+
+  it.effect(
+    "fits as the very save given when no step runs, its plugin listed under a name `Migrate.was` gives, and with the names now once one runs",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const Shipyard = Plugin.make("mp/Shipyard", {}).pipe(
+          Migrate.was("mp/Hangar")
+        );
+        const Game = App.define({ plugins: [Shipyard] });
+        expect(unwrap(Save.fit(Game, save)).save).toBe(save);
+        const app = yield* App.make(Game, { save });
+        expect(unwrap(yield* Effect.exit(Save.make(app))).plugins).toEqual({
+          "mp/Shipyard": 0,
+        });
+        const Stepped = App.define({
+          plugins: [Shipyard],
+          version: 1,
+          migrations: [Migrate.step(0, () => {})],
+        });
+        expect(unwrap(Save.fit(Stepped, save)).save.plugins).toEqual({
+          "mp/Shipyard": 0,
+        });
+      })
+  );
+
+  it.effect(
+    "reads the version of a plugin's dependency under a name `Migrate.was` gives, and runs its steps ahead of the plugin's",
+    () =>
+      Effect.gen(function* () {
+        const Before = App.define({
+          plugins: [
+            Plugin.make("mp/Top", { plugins: [Plugin.make("mp/Keel", {})] }),
+          ],
+        });
+        const save = unwrap(
+          yield* Effect.exit(Save.make(yield* App.make(Before)))
+        );
+        expect(save.plugins).toEqual({ "mp/Keel": 0, "mp/Top": 0 });
+        const ran: string[] = [];
+        const Hull = Plugin.make("mp/Hull", {
+          version: 1,
+          migrations: recording(ran, "mp/Hull", 1),
+        }).pipe(Migrate.was("mp/Keel"));
+        const Top = Plugin.make("mp/Top", {
+          plugins: [Hull],
+          version: 1,
+          migrations: recording(ran, "mp/Top", 1),
+        });
+        const fitted = unwrap(Save.fit(App.define({ plugins: [Top] }), save));
+        expect(ran).toEqual(["mp/Hull 0", "mp/Top 0"]);
+        expect(fitted.save.plugins).toEqual({ "mp/Hull": 1, "mp/Top": 1 });
       })
   );
 
