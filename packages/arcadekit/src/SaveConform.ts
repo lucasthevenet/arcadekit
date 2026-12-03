@@ -183,6 +183,28 @@ const apply = (save: Contents, def: ComponentDef, change: Change): void =>
   });
 
 /**
+ * What a load changed to fit a save to the game's components, in words, as
+ * it warns of them.
+ *
+ * @internal
+ */
+export const described = (changes: readonly Change[]): string =>
+  `The save's components differ from the game's, and the load fitted them: ${changes
+    .map(
+      Change.$match({
+        FieldAdded: ({ component, field }) =>
+          `"${component}.${field}" was added, as a component given bare holds it`,
+        FieldDropped: ({ component, field }) =>
+          `"${component}.${field}" was dropped, with its values`,
+        FieldWidened: ({ component, field, from, to }) =>
+          `"${component}.${field}" was widened from ${from} to ${to}`,
+        FieldsReordered: ({ component }) =>
+          `the fields of "${component}" were put in the game's order`,
+      })
+    )
+    .join("; ")}.`;
+
+/**
  * Fits a snapshot's components to the definitions the program has, which
  * `defOf` finds by name, and returns the snapshot fitted with what fitting it
  * changed. A snapshot none of whose components differs from its definition

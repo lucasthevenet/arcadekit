@@ -31,6 +31,8 @@ import * as Plugin from "../Plugin.ts";
 import { flatten } from "../PluginOrder.ts";
 import { Log } from "../ReplayLog.ts";
 import * as Save from "../Save.ts";
+import { described } from "../SaveConform.ts";
+import type { Change } from "../SaveConform.ts";
 import { Visits, into, takeSave } from "../SaveWorld.ts";
 import type { Loaded } from "../SaveWorld.ts";
 import { Time, World } from "../Services.ts";
@@ -170,6 +172,10 @@ const tried = (
   return Exit.map(refuseRemovedScopes(world), () => loaded.value);
 };
 
+/** Warns of what a load changed to fit a save to the game's components, if anything. */
+const warnFitted = (changes: readonly Change[]): Effect.Effect<void> =>
+  changes.length === 0 ? Effect.void : Effect.logWarning(described(changes));
+
 /** Puts an app together in `scope`, which is the app's. */
 const assemble = <
   S extends Systems,
@@ -215,6 +221,7 @@ const assemble = <
         return yield* scoped;
       }
       save = loaded.value.save;
+      yield* warnFitted(loaded.value.changes);
     }
     // Loaded with the world, or written by the first tick.
     const time: TimeState = world.singleton(Stage.GameTime);
@@ -409,7 +416,9 @@ const assemble = <
           events.restarted(time.tick);
           undrawn.restarted(time.tick);
           log.restart(loaded.value.save, loading);
-          return then(Exit.void);
+          return Effect.tap(then(Exit.void), () =>
+            warnFitted(loaded.value.changes)
+          );
         }),
       record: (since) =>
         Effect.sync(() => {

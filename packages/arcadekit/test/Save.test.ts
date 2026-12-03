@@ -1158,6 +1158,48 @@ describe("a save written by another build of the game", () => {
       })
   );
 
+  it.effect(
+    "warns of what its load changed to fit it, made from it or loaded in place, and of nothing for a save of the game as it is",
+    () =>
+      Effect.gen(function* () {
+        const Kit = Component.define("sv/Kit", {
+          a: Field.u8,
+          b: Field.f32,
+          c: Field.f32,
+          gone: Field.json<string>(""),
+        });
+        const save = yield* savedBy(
+          Effect.map(Commands.spawns(Kit), (commands) => {
+            commands.spawn(Kit.of({ a: 1, b: 2, c: 3, gone: "x" }));
+          })
+        );
+        Component.define("sv/Kit", {
+          c: Field.f32,
+          b: Field.f32,
+          a: Field.u16,
+          fresh: Field.i32,
+        });
+        const logged: string[] = [];
+        const logging = Effect.provide(
+          Logger.layer([
+            Logger.make((entry) => {
+              logged.push(String(entry.message));
+            }),
+          ])
+        );
+        const app = yield* App.make(App.define({}), { save }).pipe(logging);
+        const warning =
+          'The save\'s components differ from the game\'s, and the load fitted them: "sv/Kit.gone" was dropped, with its values; "sv/Kit.a" was widened from u8 to u16; "sv/Kit.fresh" was added, as a component given bare holds it; the fields of "sv/Kit" were put in the game\'s order.';
+        expect(logged).toEqual([warning]);
+        yield* Save.load(app, save).pipe(logging);
+        expect(logged).toEqual([warning, warning]);
+        const now = unwrap(yield* Effect.exit(Save.make(app)));
+        yield* Save.load(app, now).pipe(logging);
+        yield* App.make(App.define({}), { save: now }).pipe(logging);
+        expect(logged).toEqual([warning, warning]);
+      })
+  );
+
   it("is read no further than the list of its components to find that they are the game's", () => {
     const Kept = Component.define("sv/Kept", { x: Field.f64 });
     const world = new EcsWorld();
