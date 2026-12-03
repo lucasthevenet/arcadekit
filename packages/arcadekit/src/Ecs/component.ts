@@ -725,10 +725,7 @@ export interface ComponentDef<
   readonly requires: readonly ComponentInput[];
   /** Each former name `Migrate.was` gives, with the field it names now. */
   readonly formerly: ReadonlyMap<string, string>;
-  /**
-   * The names a save may hold it under that it had before, as `Migrate.was`
-   * gives them.
-   */
+  /** Each former name `Migrate.was` gives it. */
   readonly was: readonly string[];
   /**
    * Holds no value. It carries the names of `requires`, in a tuple so that a
@@ -913,35 +910,30 @@ export type SingletonValue<S extends Schema> = ValueOf<S> &
 // apart; it is never saved or compared between processes.
 let nextId = 0;
 
-// Every component this program has defined, by its name and by each name
-// `Migrate.was` gives it, so that a world can load a save that holds one it
-// hasn't met yet. Of two definitions with one name, as a module that is loaded
-// again under hot reload makes, it is the newer. A world that meets both
-// refuses the second (see `World.register`).
+// Every component this program has defined, by name, so that a world can load
+// a save that holds one it hasn't met yet. Of two definitions with one name, as
+// a module that is loaded again under hot reload makes, it is the newer. A
+// world that meets both refuses the second (see `World.register`).
 const defined = new Map<string, ComponentDef>();
+// Every component this program gave a name it had, with `Migrate.was`, by that
+// name.
+const renamed = new Map<string, ComponentDef>();
 
 /**
  * Returns the component this program defined last with this name, or undefined
- * if it defined none, or gave the name since to another as one it had.
+ * if it defined none.
  */
-export const definedComponent = (name: string): ComponentDef | undefined => {
-  const def = defined.get(name);
-  return def?.name === name ? def : undefined;
-};
+export const definedComponent = (name: string): ComponentDef | undefined =>
+  defined.get(name);
 
 /**
  * @internal Returns the component this program gave this name last as a name
- * it had, with `Migrate.was`, while it is the one defined last with its own
- * name, or else undefined.
+ * it had, with `Migrate.was`, or undefined if it gave none the name.
  */
-export const renamedComponent = (name: string): ComponentDef | undefined => {
-  const def = defined.get(name);
-  return def === undefined || def.name === name || defined.get(def.name) !== def
-    ? undefined
-    : def;
-};
+export const renamedComponent = (name: string): ComponentDef | undefined =>
+  renamed.get(name);
 
-/** @internal Gives a component the names it had before, as `Migrate.was` does. */
+/** @internal */
 export const giveFormerNames = (
   def: ComponentDef,
   names: readonly string[]
@@ -953,7 +945,7 @@ export const giveFormerNames = (
   }
   (def as { was: readonly string[] }).was = [...def.was, ...names];
   for (const name of names) {
-    defined.set(name, def);
+    renamed.set(name, def);
   }
 };
 

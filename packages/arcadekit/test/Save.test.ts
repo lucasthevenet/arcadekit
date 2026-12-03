@@ -14,11 +14,7 @@ import {
 
 import { Intake } from "../src/ActionIntake.ts";
 import * as Build from "../src/App/build.ts";
-import {
-  definedComponent,
-  idOf,
-  renamedComponent,
-} from "../src/Ecs/component.ts";
+import { definedComponent, idOf } from "../src/Ecs/component.ts";
 import {
   World as EcsWorld,
   SnapshotError,
@@ -1925,10 +1921,8 @@ describe("a save written by another build of the game", () => {
           /short of what it says it holds/
         );
         const events = new EventBus(new EcsWorld());
-        const fitted = conform(
-          cut,
-          { defined: definedComponent, renamed: renamedComponent },
-          (name) => events._defined(name)
+        const fitted = conform(cut, definedComponent, (name) =>
+          events._defined(name)
         );
         expect(fitted.bytes).toBe(cut);
         expect(fitted.changes).toEqual([]);
