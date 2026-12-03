@@ -701,8 +701,7 @@ describe("a save from another version of the game", () => {
       Migrate.step(0, (save: SnapshotContents) => void save.stores.pop()),
     ];
     expect(steps).toHaveLength(2);
-    // @ts-expect-error the module has no class of a save's contents
-    expect(Migrate.Contents).toBeUndefined();
+    expectTypeOf<Extract<keyof typeof Migrate, "Contents">>().toBeNever();
     expect(Object.keys(Migrate).toSorted()).toEqual([
       "drop",
       "edit",
