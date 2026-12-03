@@ -2241,6 +2241,35 @@ describe("what a load reads of a save, which Save.fit returns", () => {
       })
   );
 
+  it.effect(
+    "fails a step that renames a component `Migrate.was` renamed before it, and says so",
+    () =>
+      Effect.gen(function* () {
+        const Vessel = Component.define("sv/Vessel", { x: Field.f32 });
+        const save = yield* savedBy(
+          Effect.map(Commands.spawns(Vessel), (commands) => {
+            commands.spawn(Vessel.of({ x: 1 }));
+          })
+        );
+        const Galley = Component.define("sv/Galley", { x: Field.f32 }).pipe(
+          Migrate.was("sv/Vessel")
+        );
+        const Game = App.define({
+          version: 1,
+          migrations: [
+            Migrate.step(0, (contents) => {
+              contents.renameComponent("sv/Vessel", Galley);
+            }),
+          ],
+        });
+        const error = refusal(Save.fit(Game, save));
+        expect(error.problem).toBe("migration failed");
+        expect(error.message).toBe(
+          'The migration of the game from version 0 to version 1 failed: "sv/Vessel" was renamed "sv/Galley" by `Migrate.was` already: remove the step\'s `renameComponent`.'
+        );
+      })
+  );
+
   it.effect("is refused as App.make and Save.load refuse the save", () =>
     Effect.gen(function* () {
       const Gauge = Component.define("sv/Dial", { x: Field.f32, y: Field.f32 });

@@ -296,10 +296,19 @@ export class Contents {
    * Renames a component, or a singleton, to the name of its definition, with
    * what its change queries had yet to visit, so they go on from where they
    * were. Its data is unchanged. It throws when the save holds a component of
-   * that name already.
+   * that name already, and for a name `Migrate.was` gives that the load
+   * renamed already.
    */
   renameComponent(from: string, to: Component): void {
-    this.renamed(from, defOf(to).name);
+    const def = defOf(to);
+    const holds = (name: string) =>
+      this.world.components.some((each) => each.name === name);
+    if (def.was.includes(from) && !holds(from) && holds(def.name)) {
+      throw new Error(
+        `"${from}" was renamed "${def.name}" by \`Migrate.was\` already: remove the step's \`renameComponent\`.`
+      );
+    }
+    this.renamed(from, def.name);
   }
 
   private renamed(from: string, to: string): void {
