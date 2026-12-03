@@ -72,17 +72,22 @@ import type {
   NumberColumn,
   ValueOf,
 } from "./Ecs/component.ts";
-import type {
-  SnapshotComponent,
-  SnapshotContents,
-  SnapshotTable,
-} from "./Ecs/contents.ts";
-import { renameInChanges } from "./Ecs/query.ts";
+import type { SnapshotContents, SnapshotTable } from "./Ecs/contents.ts";
 import * as Event from "./Event.ts";
+import {
+  columnsOf,
+  fieldOf,
+  listed,
+  renameAction,
+  renameComponent,
+  renameEvent,
+  renameField,
+  renameState,
+} from "./MigrateRename.ts";
 import { giveNames } from "./MigrateWas.ts";
 import type * as Plugin from "./Plugin.ts";
 import type { LoadRefused, Save } from "./Save.ts";
-import { VISITS, VisitsData, migrated } from "./SaveWorld.ts";
+import { migrated } from "./SaveWorld.ts";
 import * as State from "./State.ts";
 
 /** The field types that hold numbers, in a typed array. */
@@ -104,17 +109,6 @@ type FieldsOf<C> = C extends Component<infer S> ? S : never;
 const defOf = (component: Component): ComponentDef =>
   "component" in component ? component.component : component;
 
-/** A component as the save lists it, or a refusal that names what it holds. */
-const listed = (world: SnapshotContents, name: string): SnapshotComponent => {
-  const component = world.components.find((each) => each.name === name);
-  if (component === undefined) {
-    throw new Error(
-      `The save holds no component named "${name}". It holds: ${world.components.map((each) => each.name).join(", ") || "none"}.`
-    );
-  }
-  return component;
-};
-
 /**
  * Throws for a step's rename of a name `Migrate.was` gives, which the load
  * renamed before the step: the save holds the definition's name, not that one.
@@ -130,40 +124,6 @@ const renamedAlready = (
       `"${from}" was renamed "${to.name}" by \`Migrate.was\` already: remove the step's \`${change}\`.`
     );
   }
-};
-
-/** Whether a name is a state's, or the tag of one of its values. */
-const isOfState = (name: string, state: string): boolean =>
-  name === state || name.startsWith(`${state}.Scoped.`);
-
-/** Every set of columns the save holds for a component, with its row count. */
-const columnsOf = (
-  world: SnapshotContents,
-  name: string
-): { columns: Record<string, Column>; count: number }[] => [
-  ...world.tables
-    .filter((table) => table.components.includes(name))
-    .map((table) => ({
-      columns: (table.columns[name] ??= {}),
-      count: table.entities.length,
-    })),
-  ...world.sparse
-    .filter((set) => set.component === name)
-    .map((set) => ({ columns: set.columns, count: set.members.length })),
-  // A singleton is one row.
-  ...world.singletons
-    .filter((single) => single.component === name)
-    .map((single) => ({ columns: single.columns, count: 1 })),
-];
-
-const fieldOf = (component: SnapshotComponent, field: string) => {
-  const found = component.fields.find((each) => each.name === field);
-  if (found === undefined) {
-    throw new Error(
-      `"${component.name}" has no field named "${field}" in the save. It has: ${component.fields.map((each) => each.name).join(", ") || "none"}.`
-    );
-  }
-  return found;
 };
 
 /**
@@ -330,34 +290,7 @@ export class Contents {
     renamedAlready("renameComponent", from, def, (name) =>
       this.world.components.some((each) => each.name === name)
     );
-    this.renamed(from, def.name);
-  }
-
-  private renamed(from: string, to: string): void {
-    const { world } = this;
-    const component = listed(world, from);
-    if (world.components.some((each) => each.name === to)) {
-      throw new Error(`The save already holds a component named "${to}".`);
-    }
-    component.name = to;
-    for (const table of world.tables) {
-      const at = table.components.indexOf(from);
-      if (at !== -1) {
-        table.components[at] = to;
-        table.columns[to] = table.columns[from] ?? {};
-        delete table.columns[from];
-      }
-    }
-    for (const set of [...world.sparse, ...world.singletons]) {
-      if (set.component === from) {
-        set.component = to;
-      }
-    }
-    const visits = world.stores.find((store) => store.name === VISITS);
-    // Visits that aren't as a world saves them make the load fail as "corrupt".
-    if (visits !== undefined && Schema.is(VisitsData)(visits.data)) {
-      visits.data = renameInChanges(visits.data, from, to);
-    }
+    renameComponent(this.world, from, def.name);
   }
 
   /**
@@ -435,17 +368,11 @@ export class Contents {
         `"${def.name}.${from}" was renamed "${now}" by \`Migrate.was\` already: remove the step's \`renameField\`.`
       );
     }
-    const field = fieldOf(listing, from);
+    fieldOf(listing, from);
     if (holds(to)) {
       throw new Error(`"${def.name}" already has a field named "${to}".`);
     }
-    field.name = to;
-    for (const { columns } of columnsOf(this.world, def.name)) {
-      if (columns[from] !== undefined) {
-        columns[to] = columns[from];
-        delete columns[from];
-      }
-    }
+    renameField(this.world, def.name, from, to);
   }
 
   /**
@@ -604,15 +531,13 @@ export class Contents {
     const waiting = this.stored<Waiting[]>(Event.STORE) ?? [];
     const holds = (name: string) => waiting.some((each) => each.name === name);
     renamedAlready("renameEvent", from, to, holds);
-    const found = this.waitingOf(from);
+    this.waitingOf(from);
     if (holds(to.name)) {
       throw new Error(
         `The save already holds events named "${to.name}" waiting to be read.`
       );
     }
-    found.name = to.name;
-    // In the order a world saves them.
-    waiting.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    renameEvent(this.world, from, to.name);
   }
 
   /** Removes the events of a name that are waiting to be read. */
@@ -634,9 +559,8 @@ export class Contents {
         (each) => each.name === name
       )
     );
-    for (const action of this.queuedOf(from)) {
-      action.name = to.name;
-    }
+    this.queuedOf(from);
+    renameAction(this.world, from, to.name);
   }
 
   /** Removes the actions of a name queued for the next tick. */
@@ -689,25 +613,12 @@ export class Contents {
    * for a name `Migrate.was` gives that the load renamed already.
    */
   renameState(from: string, to: State.State<string>): void {
-    const { world } = this;
-    const holds = (state: string) =>
-      world.components.some(({ name }) => isOfState(name, state));
-    renamedAlready("renameState", from, to, holds);
-    if (!holds(from)) {
-      throw new Error(
-        `The save holds no state named "${from}", and no entity scoped to one of its values.`
-      );
-    }
-    if (holds(to.name)) {
-      throw new Error(
-        `The save already holds the state "${to.name}", or an entity scoped to one of its values.`
-      );
-    }
-    for (const { name } of world.components.filter(({ name }) =>
-      isOfState(name, from)
-    )) {
-      this.renamed(name, `${to.name}${name.slice(from.length)}`);
-    }
+    renamedAlready("renameState", from, to, (state) =>
+      this.world.components.some(
+        ({ name }) => name === state || name.startsWith(`${state}.Scoped.`)
+      )
+    );
+    renameState(this.world, from, to.name);
   }
 
   /**
@@ -734,7 +645,7 @@ export class Contents {
     }
     const tag = `${state.name}.Scoped.${from}`;
     if (this.world.components.some((each) => each.name === tag)) {
-      this.renamed(tag, `${state.name}.Scoped.${to}`);
+      renameComponent(this.world, tag, `${state.name}.Scoped.${to}`);
       found = true;
     }
     if (!found) {

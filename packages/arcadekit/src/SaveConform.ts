@@ -14,6 +14,13 @@ import type { Event } from "./Event.ts";
 import { decodedChannel, savedChannels } from "./EventBus.ts";
 import type { SavedChannel } from "./EventBus.ts";
 import { Contents } from "./Migrate.ts";
+import {
+  renameAction,
+  renameComponent,
+  renameEvent,
+  renameField,
+  renameState,
+} from "./MigrateRename.ts";
 import { renamedTo } from "./MigrateWas.ts";
 import type { State } from "./State.ts";
 
@@ -254,7 +261,7 @@ const apply = (save: Contents, def: ComponentDef, change: FieldChange): void =>
       save.removeField(def, field);
     },
     FieldRenamed: ({ from, to }) => {
-      save.renameField(def, from, to);
+      renameField(save.world, def.name, from, to);
     },
     FieldWidened: ({ field }) => {
       save.mapField(def, field, asItWas);
@@ -426,11 +433,11 @@ export const resolveNames = (
 ): readonly Change[] => {
   const renames: Change[] = [];
   for (const [from, to] of componentRenamesOf(save.world.components).renames) {
-    save.renameComponent(from, to);
+    renameComponent(save.world, from, to.name);
     renames.push(Change.ComponentRenamed({ from, to: to.name }));
   }
   for (const [from, to] of stateRenamesOf(save.world.components).renames) {
-    save.renameState(from, to);
+    renameState(save.world, from, to.name);
     renames.push(Change.StateRenamed({ from, to: to.name }));
   }
   for (const listing of save.world.components) {
@@ -447,11 +454,11 @@ export const resolveNames = (
   for (const [from, to] of eventRenamesOf(
     savedChannels(dataOf(stores, STORE)) ?? []
   ).renames) {
-    save.renameEvent(from, to);
+    renameEvent(save.world, from, to.name);
     renames.push(Change.EventRenamed({ from, to: to.name }));
   }
   for (const [from, to] of actionRenamesOf(dataOf(stores, INTAKE))) {
-    save.renameAction(from, to);
+    renameAction(save.world, from, to.name);
     renames.push(Change.ActionRenamed({ from, to: to.name }));
   }
   return renames;
@@ -610,10 +617,10 @@ export const conform = (
   }
   const save = new Contents(readSnapshot(bytes));
   for (const [from, to] of renames) {
-    save.renameComponent(from, to);
+    renameComponent(save.world, from, to.name);
   }
   for (const [from, to] of states.renames) {
-    save.renameState(from, to);
+    renameState(save.world, from, to.name);
   }
   for (const [def, changes] of fits) {
     for (const change of changes) {
@@ -625,7 +632,7 @@ export const conform = (
       waiting.kept;
   }
   for (const [from, to] of actions) {
-    save.renameAction(from, to);
+    renameAction(save.world, from, to.name);
   }
   return {
     bytes: writeSnapshot(save.world),
