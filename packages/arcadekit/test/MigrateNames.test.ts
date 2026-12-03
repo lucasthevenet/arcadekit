@@ -6,11 +6,7 @@ import {
   readSnapshot,
   writeSnapshot,
 } from "../src/Ecs/index.ts";
-import type {
-  ComponentDef,
-  ComponentInput,
-  SnapshotContents,
-} from "../src/Ecs/index.ts";
+import type { ComponentDef, ComponentInput } from "../src/Ecs/index.ts";
 import {
   App,
   Commands,
@@ -75,31 +71,6 @@ const refusedBy = (save: Save.Save, moves: readonly Migrate.Move[]) =>
     Effect.flip(Migrate.migrate(save, 1, [Migrate.step(0, moves)])),
     (refused) => refused.message
   );
-
-/** The names of the components a save holds, with the names of their fields. */
-const namesIn = (save: Save.Save) =>
-  readSnapshot(save.world).components.map(
-    ({ name, fields }) =>
-      `${name}: ${fields.map((field) => field.name).join(", ")}`
-  );
-
-/**
- * Renames a field of a table component, in a save's world, to a name its
- * definition no longer has, which `Migrate.rename` doesn't take.
- */
-const renameByHand =
-  (component: string, from: string, to: string) =>
-  (world: SnapshotContents): void => {
-    const listed = world.components.find((each) => each.name === component)!;
-    listed.fields.find((field) => field.name === from)!.name = to;
-    for (const table of world.tables) {
-      const columns = table.columns[component];
-      if (columns?.[from] !== undefined) {
-        columns[to] = columns[from];
-        delete columns[from];
-      }
-    }
-  };
 
 /** A save of an app started fresh. */
 const saveOf = <E>(made: Effect.Effect<App.Any, E>) =>
@@ -214,58 +185,230 @@ describe("a name a game used again", () => {
   );
 
   it.effect(
-    "renames a component renamed in two versions by the step of each, the later finding nothing in a save the earlier renamed",
+    "renames a component renamed in two versions from the name it had to the name of each version",
     () =>
       Effect.gen(function* () {
-        const saves = [
-          savedWith(0, [
-            Component.define("rn/Vim", { points: Field.f32 }).of({ points: 1 }),
-          ]),
-          savedWith(1, [
-            Component.define("rn/Verve", { points: Field.f32 }).of({
-              points: 2,
-            }),
-          ]),
-        ];
+        const Vim = Component.define("rn/Vim", { points: Field.f32 });
+        const Verve = Component.define("rn/Verve", { points: Field.f32 });
         const Vigor = Component.define("rn/Vigor", { points: Field.f32 });
         const migrations = [
           Migrate.step(0, [Migrate.rename(Vigor, "rn/Vim")]),
           Migrate.step(1, [Migrate.rename(Vigor, "rn/Verve")]),
         ];
-        for (const save of saves) {
-          expect(namesIn(yield* Migrate.migrate(save, 2, migrations))).toEqual([
-            "rn/Vigor: points",
-          ]);
-        }
+        const old = savedWith(0, [Vim.of({ points: 1 })]);
+        expect(heldIn(yield* Migrate.migrate(old, 1, migrations))).toEqual({
+          "rn/Verve": { points: [1] },
+        });
+        expect(heldIn(yield* Migrate.migrate(old, 2, migrations))).toEqual({
+          "rn/Vigor": { points: [1] },
+        });
+        const newer = savedWith(1, [Verve.of({ points: 2 })]);
+        expect(heldIn(yield* Migrate.migrate(newer, 2, migrations))).toEqual({
+          "rn/Vigor": { points: [2] },
+        });
       })
   );
 
   it.effect(
-    "refuses a save whose field a later step renames again, unless the earlier step renames it to the name it had then by hand",
+    "renames a field renamed in two versions from the name it had to the name of each version",
     () =>
       Effect.gen(function* () {
-        const old = savedWith(0, [
-          Component.define("rn/Pep", { hp: Field.f32 }).of({ hp: 1 }),
-        ]);
+        const Pep0 = Component.define("rn/Pep", { hp: Field.f32 });
+        const Pep1 = Component.define("rn/Pep", { points: Field.f32 });
         const Pep = Component.define("rn/Pep", { pts: Field.f32 });
-        const later = Migrate.step(1, [Migrate.rename(Pep, { pts: "points" })]);
-        const refused = yield* Effect.flip(
-          Migrate.migrate(old, 2, [
-            Migrate.step(0, [Migrate.rename(Pep, { pts: "hp" })]),
-            later,
-          ])
-        );
-        expect(refused.problem).toBe("migration failed");
-        expect(refused.message).toBe(
-          'The migration of the game from version 1 to version 2 failed: "rn/Pep" has no field named "points" in the save. It has: pts.'
-        );
-        const byHand = yield* Migrate.migrate(old, 2, [
+        const migrations = [
+          Migrate.step(0, [Migrate.rename(Pep, { pts: "hp" })]),
+          Migrate.step(1, [Migrate.rename(Pep, { pts: "points" })]),
+        ];
+        const old = savedWith(0, [Pep0.of({ hp: 1 })]);
+        expect(heldIn(yield* Migrate.migrate(old, 1, migrations))).toEqual({
+          "rn/Pep": { points: [1] },
+        });
+        expect(heldIn(yield* Migrate.migrate(old, 2, migrations))).toEqual({
+          "rn/Pep": { pts: [1] },
+        });
+        const newer = savedWith(1, [Pep1.of({ points: 2 })]);
+        expect(heldIn(yield* Migrate.migrate(newer, 2, migrations))).toEqual({
+          "rn/Pep": { pts: [2] },
+        });
+      })
+  );
+
+  it.effect(
+    "changes a definition in a step before the one that renames it, under the name it had then",
+    () =>
+      Effect.gen(function* () {
+        const Hp = Component.define("vn/Hp", { points: Field.f32 });
+        const Health = Component.define("vn/Health", { points: Field.f32 });
+        const migrations = [
           Migrate.step(0, [
-            Migrate.edit(renameByHand("rn/Pep", "hp", "points")),
+            Migrate.to(Health, {
+              map: { points: (points: number) => points / 2 },
+            }),
           ]),
-          later,
+          Migrate.step(1, [Migrate.rename(Health, "vn/Hp")]),
+        ];
+        const old = savedWith(0, [Hp.of({ points: 8 })]);
+        expect(heldIn(yield* Migrate.migrate(old, 2, migrations))).toEqual({
+          "vn/Health": { points: [4] },
+        });
+      })
+  );
+
+  it.effect(
+    "changes a field in a step before the one that renames it again, under the name it had then, and adds fields where the game has them",
+    () =>
+      Effect.gen(function* () {
+        const Zest0 = Component.define("vn/Zest", { hp: Field.u8 });
+        const Zest = Component.define("vn/Zest", {
+          max: Field.u8,
+          pts: Field.f32,
+          lit: Field.bool,
+        });
+        const migrations = [
+          Migrate.step(0, [
+            Migrate.rename(Zest, { pts: "hp" }),
+            Migrate.to(Zest, {
+              insert: { max: 9, lit: true },
+              map: { pts: (hp: number) => hp * 10 },
+            }),
+          ]),
+          Migrate.step(1, [Migrate.rename(Zest, { pts: "points", lit: "on" })]),
+        ];
+        const old = savedWith(0, [Zest0.of({ hp: 4 })]);
+        expect(
+          readSnapshot((yield* Migrate.migrate(old, 1, migrations)).world)
+            .components
+        ).toEqual([
+          {
+            name: "vn/Zest",
+            storage: "table",
+            fields: [
+              { name: "max", kind: "u8" },
+              { name: "points", kind: "f32" },
+              { name: "on", kind: "u8" },
+            ],
+          },
         ]);
-        expect(namesIn(byHand)).toEqual(["rn/Pep: pts"]);
+        const fitted = yield* Save.fit(
+          App.define({ version: 2, migrations }),
+          old
+        );
+        expect(heldIn(fitted.save)).toEqual({
+          "vn/Zest": { max: [9], pts: [40], lit: [1] },
+        });
+        expect(fitted.changes).toEqual([]);
+      })
+  );
+
+  it.effect(
+    "renames a state's value renamed in two versions from the name it had to the name of each version",
+    () =>
+      Effect.gen(function* () {
+        const Mood0 = State.define("vn/Mood", ["calm", "happy"]);
+        const Mood = State.define("vn/Mood", ["calm", "glad"]);
+        const Moody = App.define({
+          plugins: [
+            Plugin.make("vn/Moody", {
+              setup: Effect.gen(function* () {
+                const happy = State.scoped(Mood0, "happy");
+                (yield* Commands.spawns(happy)).spawn(happy);
+                (yield* State.Setter(Mood0)).set("happy");
+              }),
+            }),
+          ],
+        });
+        const played = yield* App.make(Moody);
+        yield* played.tick(1);
+        const old = yield* Effect.orDie(Save.make(played));
+        expect(stateIn(old, "vn/Mood")).toEqual({
+          value: "happy",
+          next: null,
+          tags: ["vn/Mood.Scoped.happy"],
+        });
+        const migrations = [
+          Migrate.step(0, [Migrate.rename(Mood, { glad: "happy" })]),
+          Migrate.step(1, [Migrate.rename(Mood, { glad: "joyful" })]),
+        ];
+        expect(
+          stateIn(yield* Migrate.migrate(old, 1, migrations), "vn/Mood")
+        ).toEqual({
+          value: "joyful",
+          next: null,
+          tags: ["vn/Mood.Scoped.joyful"],
+        });
+        const app = yield* App.make(App.define({ version: 2, migrations }), {
+          save: old,
+        });
+        expect((yield* app.read(State.Reader(Mood))).value).toBe("glad");
+        expect((yield* app.read(World)).entityCount).toBe(1);
+      })
+  );
+
+  it.effect(
+    "migrates a save to a version before the last with the names of that version, which the later steps go on from",
+    () =>
+      Effect.gen(function* () {
+        const Bolt0 = Component.define("vn/Bolt", { len: Field.u8 });
+        const Nail1 = Component.define("vn/Nail", { size: Field.u8 });
+        const Pin = Component.define("vn/Pin", { mm: Field.u16 });
+        const migrations = [
+          Migrate.step(0, [
+            Migrate.rename(Pin, "vn/Bolt"),
+            Migrate.rename(Pin, { mm: "len" }),
+          ]),
+          Migrate.step(1, [
+            Migrate.rename(Pin, "vn/Nail"),
+            Migrate.rename(Pin, { mm: "size" }),
+            Migrate.to(Pin, { map: { mm: (size: number) => size * 10 } }),
+          ]),
+        ];
+        const old = savedWith(0, [Bolt0.of({ len: 3 })]);
+        const middle = yield* Migrate.migrate(old, 1, migrations);
+        expect(middle.version).toBe(1);
+        expect(middle.world).toEqual(
+          savedWith(1, [Nail1.of({ size: 3 })]).world
+        );
+        const last = yield* Migrate.migrate(middle, 2, migrations);
+        expect(heldIn(last)).toEqual({ "vn/Pin": { mm: [30] } });
+        expect(last.world).toEqual(
+          (yield* Migrate.migrate(old, 2, migrations)).world
+        );
+      })
+  );
+
+  it.effect(
+    "changes a plugin's definition in the plugin's step under the name it has before a step of the game renames it",
+    () =>
+      Effect.gen(function* () {
+        const Sprocket = Component.define("vn/Sprocket", { teeth: Field.u8 });
+        const Cog = Component.define("vn/Cog", { teeth: Field.u8 });
+        const Game = App.define({
+          version: 1,
+          migrations: [Migrate.step(0, [Migrate.rename(Cog, "vn/Sprocket")])],
+          plugins: [
+            Plugin.make("vn/Gear", {
+              version: 1,
+              migrations: [
+                Migrate.step(0, [
+                  Migrate.to(Cog, {
+                    map: { teeth: (teeth: number) => teeth * 2 },
+                  }),
+                ]),
+              ],
+            }),
+          ],
+        });
+        const plugins = { "vn/Gear": 0 };
+        const old = savedWith(0, [Sprocket.of({ teeth: 5 })]);
+        expect(
+          heldIn((yield* Save.fit(Game, { ...old, plugins })).save)
+        ).toEqual({ "vn/Cog": { teeth: [10] } });
+        // Of the game's version 1, the save holds the name now.
+        const renamed = savedWith(1, [Cog.of({ teeth: 6 })]);
+        expect(
+          heldIn((yield* Save.fit(Game, { ...renamed, plugins })).save)
+        ).toEqual({ "vn/Cog": { teeth: [12] } });
       })
   );
 });
@@ -358,6 +501,35 @@ describe("the renames of one step", () => {
           yield* refusedBy(old, [Migrate.rename(Light, { red: "green" })])
         ).toBe(
           'The migration of the game from version 0 to version 1 failed: The save already holds the value "red" of the state "sw/Light": the state is at it or going to it, or an entity is scoped to it.'
+        );
+      })
+  );
+
+  it.effect(
+    "refuse a step that renames one definition, field or value from two names, or two from one name",
+    () =>
+      Effect.gen(function* () {
+        const old = savedWith(0, [OldA.of({ a: 1 })]);
+        const failed =
+          "The migration of the game from version 0 to version 1 failed:";
+        expect(
+          yield* refusedBy(old, [
+            Migrate.rename(A, "sw/X"),
+            Migrate.rename(A, "sw/Y"),
+          ])
+        ).toBe(
+          `${failed} It renames "sw/A" from two names, "sw/X" and "sw/Y".`
+        );
+        expect(
+          yield* refusedBy(old, [
+            Migrate.rename(A, "sw/X"),
+            Migrate.rename(B, "sw/X"),
+          ])
+        ).toBe(`${failed} It renames "sw/X" to two names, "sw/A" and "sw/B".`);
+        expect(
+          yield* refusedBy(old, [Migrate.rename(Pair, { x: "z", y: "z" })])
+        ).toBe(
+          `${failed} It renames "z" of "sw/Pair" to two names, "x" and "y".`
         );
       })
   );

@@ -13,7 +13,7 @@ import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { EventBus } from "./EventBus.ts";
 import type { Migration } from "./Migrate.ts";
-import { makeMoves } from "./MigrateMoves.ts";
+import { Names, makeMoves } from "./MigrateMoves.ts";
 import { flatten } from "./PluginOrder.ts";
 import { LoadRefused, Refused } from "./Save.ts";
 import type { Fitted, Save } from "./Save.ts";
@@ -129,6 +129,39 @@ interface Track {
   readonly migrations: readonly Migration[];
 }
 
+/** A step of an owner's migrations, from a version to the next. */
+interface Step {
+  readonly owner: string;
+  readonly from: number;
+  readonly migration: Migration;
+}
+
+const failed = ({ owner, from }: Step, error: unknown) =>
+  refuse(
+    "migration failed",
+    `The migration of ${owner} from version ${from} to version ${from + 1} failed: ${error instanceof Error ? error.message : String(error)}`
+  );
+
+/**
+ * What each of a sequence of steps is told: the name the save holds each
+ * definition, field and state's value under just after the step, its name
+ * now undone by the renames of every step after it, from the last. It
+ * refuses the save for a step whose renames `Names.before` refuses.
+ */
+const namesOf = (steps: readonly Step[]): Exit.Exit<Names[], LoadRefused> => {
+  const told: Names[] = [];
+  let names = Names.now;
+  for (const step of steps.toReversed()) {
+    told.unshift(names);
+    try {
+      names = names.before(step.migration.moves);
+    } catch (error) {
+      return failed(step, error);
+    }
+  }
+  return Exit.succeed(told);
+};
+
 const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
   const listed = save.plugins;
   return [
@@ -155,12 +188,17 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
   ];
 };
 
+/**
+ * Runs the steps of each track on a save, in turn. `after` are steps that
+ * follow them and don't run, whose renames still name what the save holds.
+ */
 const stepped = (
   save: Save,
   tracks: readonly Track[],
-  reached: Partial<Versions>
+  reached: Partial<Versions>,
+  after: readonly Step[]
 ): Exit.Exit<Save, LoadRefused> => {
-  const steps: { owner: string; from: number; migration: Migration }[] = [];
+  const steps: Step[] = [];
   for (const { owner, from, to, migrations } of tracks) {
     if (from > to) {
       return refuse(
@@ -182,6 +220,10 @@ const stepped = (
   if (steps.length === 0) {
     return Exit.succeed(save);
   }
+  const told = namesOf([...steps, ...after]);
+  if (Exit.isFailure(told)) {
+    return Exit.failCause(told.cause);
+  }
   let contents: SnapshotContents;
   try {
     contents = readSnapshot(save.world);
@@ -191,14 +233,11 @@ const stepped = (
     }
     throw error;
   }
-  for (const { owner, from, migration } of steps) {
+  for (const [at, step] of steps.entries()) {
     try {
-      makeMoves(contents, migration.moves);
+      makeMoves(contents, step.migration.moves, told.value[at]!);
     } catch (error) {
-      return refuse(
-        "migration failed",
-        `The migration of ${owner} from version ${from} to version ${from + 1} failed: ${error instanceof Error ? error.message : String(error)}`
-      );
+      return failed(step, error);
     }
   }
   try {
@@ -228,7 +267,7 @@ const stepped = (
 
 /**
  * `Migrate.migrate` as an `Exit`: a save brought up to a version of the game
- * by the game's steps alone.
+ * by the game's steps alone, with the names of that version.
  *
  * @internal
  */
@@ -236,12 +275,24 @@ export const migrated = (
   save: Save,
   version: number,
   migrations: readonly Migration[]
-): Exit.Exit<Save, LoadRefused> =>
-  stepped(
+): Exit.Exit<Save, LoadRefused> => {
+  // The steps from that version on, as a load finds them, up to the first
+  // version with none.
+  const after: Step[] = [];
+  for (let from = version; ; from++) {
+    const migration = migrations.find((one) => one.from === from);
+    if (migration === undefined) {
+      break;
+    }
+    after.push({ owner: "the game", from, migration });
+  }
+  return stepped(
     save,
     [{ owner: "the game", from: save.version, to: version, migrations }],
-    { version }
+    { version },
+    after
   );
+};
 
 /**
  * Fills an empty world, with the app's stores attached to it, from a save,
@@ -260,7 +311,8 @@ export const into = (
   const current = stepped(
     save,
     tracksOf(save, game, kit),
-    versionsOf(game, kit)
+    versionsOf(game, kit),
+    []
   );
   if (Exit.isFailure(current)) {
     return Exit.failCause(current.cause);
