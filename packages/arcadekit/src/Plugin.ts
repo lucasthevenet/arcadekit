@@ -389,6 +389,9 @@ export type Clashes<
  *
  * - A plugin that two others depend on is installed once. `App.define`
  *   throws for two different plugins with the same name.
+ * - A plugin whose name changed gives the names it had with `Migrate.was`,
+ *   piped, so a load finds its version in a save written under one of them:
+ *   `Plugin.make("hangar/Dock", { version: 3, migrations }).pipe(Migrate.was("hangar/Bay"))`.
  * - If a layer or a setup fails, `App.make` fails with that error.
  * - Its systems run in the order they are listed, after those of the plugins
  *   it depends on. A list in which a system watches a component ahead of one
@@ -440,8 +443,9 @@ export const make = <
      * save that the version before wrote needs a migration to load as the
      * plugin means it. Defaults to 0. A save records it by the plugin's name,
      * and a load runs the plugin's `migrations` from the version the save
-     * holds, as a game's run from its own. A change that a load fits alone,
-     * as `App.Options.version` says, needs no new version.
+     * holds, under that name or one `Migrate.was` gives the plugin, as a
+     * game's run from its own. A change that a load fits alone, as
+     * `App.Options.version` says, needs no new version.
      */
     readonly version?: number;
     /**

@@ -18,9 +18,11 @@
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
  * kit has its own for what arcadekit defines. A save records the version of
- * each. A load runs the kit's steps, then each plugin's, a plugin's
- * dependencies ahead of it, then the game's, each from the version the save
- * holds of it, and then fits what they leave to the game.
+ * each, a plugin's by its name. A load runs the kit's steps, then each
+ * plugin's, a plugin's dependencies ahead of it, then the game's, each from
+ * the version the save holds of it, and then fits what they leave to the
+ * game. A plugin whose name changed gives the names it had with
+ * `Migrate.was`, and a load reads its version under them.
  *
  *   const Hangar = Plugin.make("hangar/Hangar", {
  *     version: 1,
@@ -29,7 +31,7 @@
  *         save.removeComponent("hangar/Crane")
  *       }),
  *     ],
- *   })
+ *   }).pipe(Migrate.was("hangar/Dock"))           // saved as "hangar/Dock" before
  *
  *   const Duel = App.define({
  *     plugins: [Game],
@@ -783,24 +785,31 @@ export const step = (
 /**
  * Gives a definition the names it had before, which a save may hold it
  * under: a field, a component, a relation, a tag, a singleton, an event, an
- * action or a state. A load renames what the save holds under such a name to
- * the name now, with what it carries, before each step and in the fit, so a
- * step names it by its name now, and the rename needs no step. What it
- * carries is a component's data and what its change queries had yet to
- * visit, an event's payloads waiting with where each reader had read to, an
- * action's queued entries each in its place, and a state's value with the
+ * action, a state or a plugin. A load renames what the save holds under such
+ * a name to the name now, with what it carries, before each step and in the
+ * fit, so a step names it by its name now, and the rename needs no step.
+ * What it carries is a component's data and what its change queries had yet
+ * to visit, an event's payloads waiting with where each reader had read to,
+ * an action's queued entries each in its place, and a state's value with the
  * tag of the entities scoped to each value the save holds.
+ *
+ * A save lists a plugin's version by its name. A load reads the version
+ * under the plugin's name now when the save lists it, or else under the
+ * first of its old names, in the order given, that the save lists, and runs
+ * the plugin's steps from there. A plugin's rename changes nothing in the
+ * world, so a load lists no change for it.
  *
  *   const Ship = Component.define("game/Ship", { shield: Field.f64.pipe(Migrate.was("armor")) }).pipe(Migrate.was("game/Vessel"))
  *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 }).pipe(Migrate.was("game/Stage"))
  *   const Struck = Event.define("game/Struck", Schema.Struct({ by: Schema.Int })).pipe(Migrate.was("game/Hit"))
  *   const Steer = Action.define("game/Steer", { payload: Schema.Struct({ dx: Schema.Int }) }).pipe(Migrate.was("game/Move"))
  *   const Phase = State.define("game/Phase", ["menu", "playing"]).pipe(Migrate.was("game/Mode"))
+ *   const Dock = Plugin.make("hangar/Dock", { version: 3, migrations }).pipe(Migrate.was("hangar/Bay"))
  *
  * It takes one name at least, and any field, in a component, a relation's
  * `fields` or a singleton. A definition renamed twice gives both of its
  * names. What is piped to it, but a field, is the definition given, so a
- * query, a system or a handler that took it before holds it still.
+ * query, a system, a handler or a plugin that took it before holds it still.
  *
  * **Gotchas**
  *
@@ -823,13 +832,19 @@ export const step = (
  *   throws where it is piped. A name that is another's of its kind, or that
  *   two of a kind give, throws where both are met: two components in a
  *   world, a state among them, two events where an app emits or reads them,
- *   and two actions in an app's handlers.
+ *   two actions in an app's handlers, and two plugins that `App.define`
+ *   reaches.
  * - A field of a component that a step renames is renamed after that step.
  * - A step's `renameComponent`, `renameField`, `renameEvent`,
  *   `renameAction` or `renameState` from a name it gives throws.
  * - The names are the program's, not the game's: a load renames by the
- *   definition given a name last, whatever game it is of.
- * - No save holds the names, and the world's hash doesn't read them.
+ *   definition given a name last, whatever game it is of. A plugin's are
+ *   read from the plugins of the game that loads the save.
+ * - A load that runs no step plays from the very save given, which lists a
+ *   plugin under the name it had. A load that runs a step, and `Save.make`,
+ *   list each plugin under its name now.
+ * - No save holds the names, and neither the world's hash nor a session's
+ *   hash of the game reads them.
  *
  * @category Combinators
  */

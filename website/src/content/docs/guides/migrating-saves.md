@@ -94,14 +94,14 @@ const Game = App.define({ plugins: [Physics] });
 
 Before each step, it renames what the save holds under a name a definition gives with [`Migrate.was`](#rename-a-definition-or-a-field), so every step names it as the game does. It then [fits](#change-a-component-with-no-migration) what the steps leave to the game's definitions, renaming what is still under such a name, and loads it.
 
-- A plugin the save doesn't list was added to the game since the save was written. Its steps don't run, as the save holds nothing of it to migrate.
+- A plugin the save doesn't list, under its name or a name it [had](#rename-a-definition-or-a-field), was added to the game since the save was written. Its steps don't run, as the save holds nothing of it to migrate.
 - A plugin the save lists that the game no longer has is ignored. What it left in the world is refused with `"unknown component"`, unless a step of the game's removes it, with `save.removeComponent`.
 - A save that lists no plugins, of a format arcadekit wrote before it recorded them or made as `{ version, world }`, reads as of arcadekit's version 0 and each plugin's version 0, so each plugin's steps run from the first.
 - A save of a later version of arcadekit, of a plugin or of the game is refused with `"newer version"`, and the message says whose version it is, as it does for `"no migration"` and `"migration failed"`.
 
 ## Rename a definition or a field
 
-A component, a relation, a tag, a singleton, an event, an action, a state or a field whose name changed gives each name it had with `Migrate.was`, piped. A field is any field, in a component, a relation's `fields` or a singleton. Each of these definitions pipes, as a query and a system do:
+A component, a relation, a tag, a singleton, an event, an action, a state, a plugin or a field whose name changed gives each name it had with `Migrate.was`, piped. A field is any field, in a component, a relation's `fields` or a singleton. Each of these definitions pipes, as a query and a system do:
 
 ```ts
 import {
@@ -111,6 +111,7 @@ import {
   Event,
   Field,
   Migrate,
+  Plugin,
   State,
 } from "arcadekit";
 import { Schema } from "effect";
@@ -128,8 +129,10 @@ const Steer = Action.define("game/Steer", {
 const Voyage = State.define("game/Voyage", ["port", "sailing"]).pipe(
   Migrate.was("game/Trip")
 );
+const Harbour = Plugin.make("game/Harbour", {}).pipe(Migrate.was("game/Port"));
 
 export const Game = App.define({
+  plugins: [Harbour],
   version: 1,
   migrations: [
     Migrate.step(0, (save) => {
@@ -149,15 +152,17 @@ A load renames what the save holds under those names, whatever the version, so t
 | An event | Its events waiting to be read, with where each system had read to |
 | An action | Its actions queued for the next tick, each in its place in the queue |
 | A state | Its value, and the tag of the entities scoped to each value the save holds |
+| A plugin | Its version, which the load reads under the plugin's name when the save lists it, and otherwise under the first name `Migrate.was` gave it that the save lists. The plugin's steps run from that version |
 
-It lists the renames as `ComponentRenamed`, `FieldRenamed`, `StateRenamed`, `EventRenamed` and `ActionRenamed`, with what it fitted.
+It lists the renames as `ComponentRenamed`, `FieldRenamed`, `StateRenamed`, `EventRenamed` and `ActionRenamed`, with what it fitted. A plugin's rename changes nothing in the world, so the load lists no change for it.
 
 - A state's value that changed is a step's to rename, with `renameStateValue`, which finds the state by its name now, as above.
 - A save that holds `shield` too keeps it and drops the other, and one that holds two of its old names keeps the first in its order of fields.
 - A save that holds a component, a state or events waiting under two names that load as one is refused, until a step removes one. Actions queued under both load, each in its place.
 - A field of a component that a step renames with `renameComponent` is renamed after that step.
 - A step that still renames what `Migrate.was` renamed, with `renameComponent("game/Vessel", Ship)`, `renameField(Ship, "armor", "shield")`, `renameEvent`, `renameAction` or `renameState`, finds nothing under the old name, and the load fails with a message that says `Migrate.was` renamed it.
-- A name that is a field of the component now, or that two of its fields give, throws where the component is defined. A definition's own name throws where it is piped. A name that is another's of its kind, or that two of a kind give, throws where both are met, as [`Migrate.was`](/reference/arcadekit/Migrate) says.
+- A name that is a field of the component now, or that two of its fields give, throws where the component is defined. A definition's own name throws where it is piped. A name that is another's of its kind, or that two of a kind give, throws where both are met, as [`Migrate.was`](/reference/arcadekit/Migrate) says. For two plugins, `App.define` throws.
+- A load that runs no step plays from the save as it was given, which lists a renamed plugin under the name it had. A load that runs a step, and `Save.make`, list each plugin under its name now.
 - No save holds the names, and the hash doesn't read them.
 
 ## Change a component with no migration

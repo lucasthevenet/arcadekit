@@ -100,9 +100,11 @@ export interface Save {
    * The version of each plugin of the game that wrote the save, by its name,
    * as `Plugin.make` was given it, 0 by default: every plugin the game
    * reaches, its plugins' plugins among them. A load runs each plugin's
-   * steps from the version listed here. A plugin the game has that isn't
-   * listed was added since, and its steps don't run. A plugin listed that
-   * the game no longer has is ignored. None is every plugin at 0.
+   * steps from the version listed here under its name, or else under the
+   * first name `Migrate.was` gave it that is listed. A plugin the game has
+   * that isn't listed under any of them was added since, and its steps
+   * don't run. A plugin listed that the game no longer has is ignored. None
+   * is every plugin at 0.
    */
   readonly plugins?: Readonly<Record<string, number>>;
   /**
