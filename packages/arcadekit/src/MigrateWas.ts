@@ -2,7 +2,7 @@ import type { Any } from "./Action.ts";
 import type { Event } from "./Event.ts";
 import type { State } from "./State.ts";
 
-/** What `Migrate.was` gives former names to beside components and fields, by kind. */
+/** The definitions whose former names this file records, by kind. */
 interface Kinds {
   readonly event: Event<unknown>;
   readonly action: Any;
@@ -48,10 +48,10 @@ export const renamedTo = <K extends keyof Kinds>(
 ): Kinds[K] | undefined => renamed[kind].get(name);
 
 /**
- * @internal Throws for a definition met beside others of its kind, which
- * `named` and `formerly` find by their names and by those `Migrate.was` gives
- * them: when one of the names it gives is another's name, or one another
- * gives, and when another gives its name.
+ * @internal Throws when `definition` clashes with another of its kind met
+ * so far, which `named` finds by name and `formerly` by a former name: a
+ * former name of its is another's name or former name, or its name is
+ * another's former name.
  */
 export const meetFormerNames = (
   kind: "event" | "action" | "plugin",

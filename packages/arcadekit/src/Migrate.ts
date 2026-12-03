@@ -31,7 +31,7 @@
  *         save.removeComponent("hangar/Crane")
  *       }),
  *     ],
- *   }).pipe(Migrate.was("hangar/Dock"))           // saved as "hangar/Dock" before
+ *   }).pipe(Migrate.was("hangar/Shed"))
  *
  *   const Duel = App.define({
  *     plugins: [Game],
@@ -785,19 +785,19 @@ export const step = (
 /**
  * Gives a definition the names it had before, which a save may hold it
  * under: a field, a component, a relation, a tag, a singleton, an event, an
- * action, a state or a plugin. A load renames what the save holds under such
- * a name to the name now, with what it carries, before each step and in the
- * fit, so a step names it by its name now, and the rename needs no step.
- * What it carries is a component's data and what its change queries had yet
- * to visit, an event's payloads waiting with where each reader had read to,
- * an action's queued entries each in its place, and a state's value with the
+ * action or a state. A load renames what the save holds under such a name to
+ * the name now, with what it carries, before each step and in the fit, so a
+ * step names it by its name now, and the rename needs no step. What it
+ * carries is a component's data and what its change queries had yet to
+ * visit, an event's payloads waiting with where each reader had read to, an
+ * action's queued entries each in its place, and a state's value with the
  * tag of the entities scoped to each value the save holds.
  *
- * A save lists a plugin's version by its name. A load reads the version
- * under the plugin's name now when the save lists it, or else under the
- * first of its old names, in the order given, that the save lists, and runs
- * the plugin's steps from there. A plugin's rename changes nothing in the
- * world, so a load lists no change for it.
+ * A plugin takes names too, and a load renames nothing for it. A save lists
+ * a plugin's version by its name. A load reads the version under the
+ * plugin's name now when the save lists it, or else under the first of its
+ * old names, in the order given, that the save lists, and runs the plugin's
+ * steps from there. It lists no change for the plugin.
  *
  *   const Ship = Component.define("game/Ship", { shield: Field.f64.pipe(Migrate.was("armor")) }).pipe(Migrate.was("game/Vessel"))
  *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 }).pipe(Migrate.was("game/Stage"))
@@ -840,11 +840,11 @@ export const step = (
  * - The names are the program's, not the game's: a load renames by the
  *   definition given a name last, whatever game it is of. A plugin's are
  *   read from the plugins of the game that loads the save.
- * - A load that runs no step plays from the very save given, which lists a
- *   plugin under the name it had. A load that runs a step, and `Save.make`,
- *   list each plugin under its name now.
- * - No save holds the names, and neither the world's hash nor a session's
- *   hash of the game reads them.
+ * - A load that runs no step leaves the save's list of plugins as given, so
+ *   it lists a renamed plugin under the name it had. A load that runs a
+ *   step, and `Save.make`, list each plugin under its name now.
+ * - No save holds the list of names given here, and neither the world's hash
+ *   nor a session's hash of the game reads it.
  *
  * @category Combinators
  */

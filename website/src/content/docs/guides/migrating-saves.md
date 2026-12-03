@@ -152,9 +152,10 @@ A load renames what the save holds under those names, whatever the version, so t
 | An event | Its events waiting to be read, with where each system had read to |
 | An action | Its actions queued for the next tick, each in its place in the queue |
 | A state | Its value, and the tag of the entities scoped to each value the save holds |
-| A plugin | Its version, which the load reads under the plugin's name when the save lists it, and otherwise under the first name `Migrate.was` gave it that the save lists. The plugin's steps run from that version |
 
-It lists the renames as `ComponentRenamed`, `FieldRenamed`, `StateRenamed`, `EventRenamed` and `ActionRenamed`, with what it fitted. A plugin's rename changes nothing in the world, so the load lists no change for it.
+It lists the renames as `ComponentRenamed`, `FieldRenamed`, `StateRenamed`, `EventRenamed` and `ActionRenamed`, with what it fitted.
+
+A load renames nothing for a plugin. It reads the plugin's version under the plugin's name when the save lists it, and otherwise under the first name `Migrate.was` gave it that the save lists, and runs the plugin's steps from that version. It lists no change for the plugin.
 
 - A state's value that changed is a step's to rename, with `renameStateValue`, which finds the state by its name now, as above.
 - A save that holds `shield` too keeps it and drops the other, and one that holds two of its old names keeps the first in its order of fields.
@@ -162,8 +163,8 @@ It lists the renames as `ComponentRenamed`, `FieldRenamed`, `StateRenamed`, `Eve
 - A field of a component that a step renames with `renameComponent` is renamed after that step.
 - A step that still renames what `Migrate.was` renamed, with `renameComponent("game/Vessel", Ship)`, `renameField(Ship, "armor", "shield")`, `renameEvent`, `renameAction` or `renameState`, finds nothing under the old name, and the load fails with a message that says `Migrate.was` renamed it.
 - A name that is a field of the component now, or that two of its fields give, throws where the component is defined. A definition's own name throws where it is piped. A name that is another's of its kind, or that two of a kind give, throws where both are met, as [`Migrate.was`](/reference/arcadekit/Migrate) says. For two plugins, `App.define` throws.
-- A load that runs no step plays from the save as it was given, which lists a renamed plugin under the name it had. A load that runs a step, and `Save.make`, list each plugin under its name now.
-- No save holds the names, and the hash doesn't read them.
+- A load that runs no step leaves the save's list of plugins as given, so it lists a renamed plugin under the name it had. A load that runs a step, and `Save.make`, list each plugin under its name now.
+- No save holds the list of names `Migrate.was` was given, and the hash doesn't read it.
 
 ## Change a component with no migration
 

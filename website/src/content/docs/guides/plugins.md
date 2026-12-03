@@ -84,7 +84,6 @@ export const Dock = Plugin.make("hangar/Dock", {
   version: 1,
   migrations: [
     Migrate.step(0, (save) => {
-      // From version 0, saved as "hangar/Bay": feet to metres.
       save.mapField(Berth, "length", (feet: number) => feet * 0.3048);
     }),
   ],

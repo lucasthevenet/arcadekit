@@ -3,8 +3,9 @@ import type { Any } from "./Plugin.ts";
 
 /**
  * Every plugin reachable from `plugins`, each once, dependencies before the
- * plugins that need them. It throws for two plugins of one name, and for
- * plugins whose names clash with those `Migrate.was` gives them.
+ * plugins that need them. It throws for two different plugins of one name,
+ * for a name a plugin had that is another's name, and for a name that two
+ * plugins had.
  * @internal
  */
 export const flatten = (plugins: readonly Any[]): Any[] => {
