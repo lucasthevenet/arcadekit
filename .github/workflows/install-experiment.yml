@@ -1,0 +1,53 @@
+name: Install experiment
+
+# A measurement, run by hand and then deleted: on the same machine, how long a fresh
+# `bun install` from the registry takes, with no cache, against restoring the test
+# shards' cache of node_modules as ci.yml does, and how long actions/setup-node takes
+# when the runner already has the Node it asks for. Half the jobs run bun first, half the
+# cache first, so neither pays for a cold machine alone.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    name: measure ${{ matrix.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+      - run: echo "STARTED=$(date +%s.%N)" >> "$GITHUB_ENV"
+
+      # Bun first on odd runs.
+      - if: matrix.run % 2 == 1
+        id: bun-first
+        uses: ./.github/actions/install-experiment-bun
+      - if: matrix.run % 2 == 1
+        run: echo "CACHE_START=$(date +%s.%N)" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup
+        with:
+          leave-out: test
+      - run: echo "CACHE_END=$(date +%s.%N)" >> "$GITHUB_ENV"
+      - if: matrix.run % 2 == 0
+        id: bun-second
+        uses: ./.github/actions/install-experiment-bun
+
+      - name: report
+        env:
+          BUN: ${{ steps.bun-first.outputs.seconds || steps.bun-second.outputs.seconds }}
+          BUN_SETUP: ${{ steps.bun-first.outputs.setup || steps.bun-second.outputs.setup }}
+          BUN_PACKAGES: ${{ steps.bun-first.outputs.packages || steps.bun-second.outputs.packages }}
+          ORDER: ${{ matrix.run % 2 == 1 && 'bun first' || 'cache first' }}
+        run: |
+          start=${CACHE_START:-$STARTED}
+          cache=$(echo "$CACHE_END - $start" | bc)
+          echo "MEASURE run=${{ matrix.run }} order='$ORDER' bun_setup=${BUN_SETUP}s bun_install=${BUN}s bun_packages=$BUN_PACKAGES cache_setup=${cache}s cache_hit=$SETUP_CACHE_HIT"

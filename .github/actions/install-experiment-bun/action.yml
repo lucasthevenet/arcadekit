@@ -1,0 +1,45 @@
+name: Install experiment, bun
+description: Times a fresh bun install with no cache, then removes all it wrote. Part of install-experiment.yml.
+
+outputs:
+  setup:
+    description: Seconds to install bun itself.
+    value: ${{ steps.time.outputs.setup }}
+  seconds:
+    description: Seconds that bun install took.
+    value: ${{ steps.time.outputs.seconds }}
+  packages:
+    description: The count of packages bun installed.
+    value: ${{ steps.time.outputs.packages }}
+
+runs:
+  using: composite
+  steps:
+    # From nothing, whatever ran before.
+    - shell: bash
+      run: |
+        rm -rf node_modules */*/node_modules website/node_modules ~/.bun/install/cache
+        echo "BUN_T0=$(date +%s.%N)" >> "$GITHUB_ENV"
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: 1.4.5
+    - id: time
+      shell: bash
+      run: |
+        t1=$(date +%s.%N)
+        bun install > "$RUNNER_TEMP/bun-install.log" 2>&1
+        t2=$(date +%s.%N)
+        tail -4 "$RUNNER_TEMP/bun-install.log"
+        echo "setup=$(echo "$t1 - $BUN_T0" | bc)" >> "$GITHUB_OUTPUT"
+        echo "seconds=$(echo "$t2 - $t1" | bc)" >> "$GITHUB_OUTPUT"
+        echo "packages=$(grep -oE '[0-9]+ packages installed' "$RUNNER_TEMP/bun-install.log" | grep -oE '^[0-9]+')" >> "$GITHUB_OUTPUT"
+        # What it installed runs.
+        node_modules/.bin/vitest --version
+        node_modules/.bin/tsc --version
+    # Leaves the checkout as it found it: bun writes bun.lock and adds workspaces to
+    # package.json, which would change the cache's key.
+    - shell: bash
+      run: |
+        rm -rf node_modules */*/node_modules website/node_modules ~/.bun/install/cache bun.lock
+        git checkout -- package.json
+        git status --short
