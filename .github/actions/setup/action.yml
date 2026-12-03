@@ -4,8 +4,7 @@ description: Node, pnpm and the workspace's node_modules, restored when the lock
 inputs:
   leave-out:
     description: >-
-      The list in leave-out/ of what this job leaves out of node_modules, by its name: lint,
-      types or test. Each list is a cache of its own, so a job downloads only what it uses.
+      The list in leave-out/ of what this job leaves out of node_modules, by its name: lint, types or test. Each list is a cache of its own, so a job downloads only what it uses.
     required: true
   save:
     description: Whether this job saves node_modules to the cache when it was not there. One job of a run does.
