@@ -1444,7 +1444,7 @@ describe("a save from another version of a plugin", () => {
   );
 
   it.effect(
-    "makes the renames of definitions of a step first, in the order it lists them, then its other moves",
+    "makes the renames of definitions of a step first, at once, then its other moves",
     () =>
       Effect.gen(function* () {
         const save = yield* savedByHangar0;
@@ -1456,8 +1456,9 @@ describe("a save from another version of a plugin", () => {
               Migrate.to(Dock2, {
                 map: { doors: (doors: number) => doors * 100 },
               }),
-              Migrate.rename(Hold, "mp/Bay"),
-              Migrate.rename(Dock2, "mp/Hold"),
+              // The save holds no "mp/Dock" before the step.
+              Migrate.rename(Dock2, "mp/Bay"),
+              Migrate.rename(Hold, "mp/Dock"),
             ]),
           ],
         });
