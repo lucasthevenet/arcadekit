@@ -27,6 +27,8 @@
  * save already holds what it spawned.
  */
 import type { Effect, Layer } from "effect";
+import { pipeArguments } from "effect/Pipeable";
+import type { Pipeable } from "effect/Pipeable";
 
 import type * as Action from "./Action.ts";
 import type * as Migrate from "./Migrate.ts";
@@ -50,7 +52,8 @@ export type AnySystem = System.System<unknown, unknown>;
 export type AnyHandler = Action.AnyHandler;
 
 /**
- * A plugin, as `Plugin.make` returns it and `App.make` installs it.
+ * A plugin, as `Plugin.make` returns it and `App.make` installs it. It pipes,
+ * as a query and a system do.
  *
  * @typeParam TickE    what the plugin's systems can fail with
  * @typeParam Han      the plugin's action handlers, from which `dispatch` is typed
@@ -78,7 +81,7 @@ export interface Plugin<
   out Deps extends readonly Any[] = readonly Any[],
   out Own extends readonly AnySystem[] = readonly AnySystem[],
   out Hands extends readonly AnyHandler[] = readonly AnyHandler[],
-> {
+> extends Pipeable {
   readonly name: Id;
   readonly systems: readonly AnySystem[];
   readonly handlers: readonly AnyHandler[];
@@ -473,4 +476,7 @@ export const make = <
   plugins: options.plugins ?? [],
   version: versionOf(options.version, `The plugin "${name}"`),
   migrations: options.migrations ?? [],
+  pipe() {
+    return pipeArguments(this, arguments);
+  },
 });
