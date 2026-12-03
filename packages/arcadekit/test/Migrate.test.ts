@@ -24,6 +24,7 @@ import {
   Migrate,
   Plugin,
   Query,
+  Replay,
   Save,
   State,
   System,
@@ -31,6 +32,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
+import { Session } from "../src/Net/index.ts";
 import { into, storesOf } from "../src/SaveWorld.ts";
 import { placedIn } from "./placed.ts";
 import { renamedIn } from "./renamed.ts";
@@ -1450,11 +1452,24 @@ describe("a plugin piped to Migrate.was", () => {
           Game: App.Game<readonly [], readonly [], P>,
           message: string
         ) {
-          const made = yield* Effect.exit(App.make(Game));
-          assert(Exit.isFailure(made) && Cause.hasDies(made.cause));
-          expect(() => {
-            throw Cause.squash(made.cause);
-          }).toThrow(message);
+          for (const made of [
+            yield* Effect.exit(Effect.asVoid(App.make(Game))),
+            yield* Effect.exit(
+              Effect.asVoid(
+                Session.make(Game, {
+                  seed: 1,
+                  me: "ada",
+                  others: ["bo"],
+                  hz: 1,
+                })
+              )
+            ),
+          ]) {
+            assert(Exit.isFailure(made) && Cause.hasDies(made.cause));
+            expect(() => {
+              throw Cause.squash(made.cause);
+            }).toThrow(message);
+          }
           expect(() => Save.fit(Game, save)).toThrow(message);
         });
         const another =
@@ -1924,7 +1939,7 @@ describe("a save from another version of a plugin", () => {
   );
 
   it.effect(
-    "fits as the very save given when no step runs, its plugin listed under a name `Migrate.was` gives, and with the names now once one runs",
+    "keeps the name it had when no step runs, in the save `Save.fit` returns and in a recording of the app, and `Save.make` and a step write its name now",
     () =>
       Effect.gen(function* () {
         const save = yield* savedByHangar0;
@@ -1934,6 +1949,9 @@ describe("a save from another version of a plugin", () => {
         const Game = App.define({ plugins: [Shipyard] });
         expect(unwrap(Save.fit(Game, save)).save).toBe(save);
         const app = yield* App.make(Game, { save });
+        expect((yield* Replay.record(app)).save?.plugins).toEqual({
+          "mp/Hangar": 0,
+        });
         expect(unwrap(yield* Effect.exit(Save.make(app))).plugins).toEqual({
           "mp/Shipyard": 0,
         });
@@ -1944,6 +1962,67 @@ describe("a save from another version of a plugin", () => {
         });
         expect(unwrap(Save.fit(Stepped, save)).save.plugins).toEqual({
           "mp/Shipyard": 0,
+        });
+        const stepped = yield* App.make(Stepped, { save });
+        expect((yield* Replay.record(stepped)).save?.plugins).toEqual({
+          "mp/Shipyard": 0,
+        });
+      })
+  );
+
+  it.effect(
+    'written after a rename loads, as it is, into a build from before the rename, which refuses it with "newer version" once the game\'s version went up with the rename',
+    () =>
+      Effect.gen(function* () {
+        const Sack = Component.define("mp/Sack", { weight: Field.u16 });
+        const Shed = Plugin.make("mp/Shed", {
+          setup: Effect.map(Commands.spawns(Sack), (commands) => {
+            commands.spawn(Sack.of({ weight: 3 }));
+          }),
+        });
+        const Before = App.define({ plugins: [Shed] });
+        const old = unwrap(
+          yield* Effect.exit(Save.make(yield* App.make(Before)))
+        );
+        const Barn = Plugin.make("mp/Barn", {
+          version: 1,
+          migrations: [
+            Migrate.step(0, [
+              Migrate.to(Sack, {
+                map: { weight: (weight: number) => weight * 10 },
+              }),
+            ]),
+          ],
+        }).pipe(Migrate.was("mp/Shed"));
+        const writtenAfter = Effect.fnUntraced(function* <
+          P extends App.Plugins,
+        >(Game: App.Game<readonly [], readonly [], P>) {
+          const app = yield* App.make(Game, { save: old });
+          return unwrap(yield* Effect.exit(Save.make(app)));
+        });
+        const weightIn = (save: Save.Save) =>
+          readSnapshot(save.world).tables.find(({ components }) =>
+            components.includes(Sack.name)
+          )?.columns[Sack.name]?.["weight"];
+
+        const renamed = yield* writtenAfter(App.define({ plugins: [Barn] }));
+        expect(renamed.plugins).toEqual({ "mp/Barn": 1 });
+        const loaded = unwrap(Save.fit(Before, renamed)).save;
+        expect(loaded).toBe(renamed);
+        expect(weightIn(loaded)).toEqual(Uint16Array.of(30));
+
+        const bumped = yield* writtenAfter(
+          App.define({
+            plugins: [Barn],
+            version: 1,
+            migrations: [Migrate.step(0, [])],
+          })
+        );
+        const { problem, message } = refusal(Save.fit(Before, bumped));
+        expect({ problem, message }).toEqual({
+          problem: "newer version",
+          message:
+            "The save was written by version 1 of the game, and this is version 0. An earlier version cannot read what a later one wrote.",
         });
       })
   );

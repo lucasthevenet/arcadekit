@@ -100,11 +100,10 @@ export interface Save {
    * The version of each plugin of the game that wrote the save, by its name,
    * as `Plugin.make` was given it, 0 by default: every plugin the game
    * reaches, its plugins' plugins among them. A load runs each plugin's
-   * steps from the version listed here under its name, or else under the
-   * first name `Migrate.was` gave it that is listed. A plugin the game has
-   * that isn't listed under any of them was added since, and its steps
-   * don't run. A plugin listed that the game no longer has is ignored. None
-   * is every plugin at 0.
+   * steps from the version listed here under its name, or else under a name
+   * `Migrate.was` gave it. A plugin the game has that isn't listed under any
+   * of them was added since, and its steps don't run. A plugin listed that
+   * the game no longer has is ignored. None is every plugin at 0.
    */
   readonly plugins?: Readonly<Record<string, number>>;
   /**
@@ -202,7 +201,9 @@ export interface Fitted {
  * no app: it brings the save up to date as a load does, fits it to the
  * components and events the program defines, and returns what the load would
  * play from with each change it made, which a load only logs. It fails with
- * the `Save.LoadRefused` the load would fail with.
+ * the `Save.LoadRefused` the load would fail with. It throws for a game
+ * `App.make` would die on: two plugins of one name, or a clash of the names
+ * `Migrate.was` gives.
  *
  *   const fitted = yield* Save.fit(game, save)
  *   for (const change of fitted.changes) {

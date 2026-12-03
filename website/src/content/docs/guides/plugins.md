@@ -92,7 +92,7 @@ export const Dock = Plugin.make("hangar/Dock", {
 }).pipe(Migrate.was("hangar/Bay"));
 ```
 
-A save written after the load lists the plugin as `hangar/Dock`. Every other rename is a move of a step. A load finds a plugin's version by the plugin's name, so no step of the plugin can rename the plugin, and the plugin gives the name it had on its definition instead. [Renaming a plugin](migrating-saves.md#rename-a-plugin) says how a load reads the names.
+`Save.make` after the load lists the plugin as `hangar/Dock`. [Renaming a plugin](migrating-saves.md#rename-a-plugin) says how a load reads the names and what it refuses.
 
 ## Provide a service
 
