@@ -1,8 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit } from "effect";
 
-import { World as EcsWorld, readSnapshot } from "../src/Ecs/index.ts";
-import type { ComponentDef, SnapshotContents } from "../src/Ecs/index.ts";
+import {
+  World as EcsWorld,
+  readSnapshot,
+  writeSnapshot,
+} from "../src/Ecs/index.ts";
+import type {
+  ComponentDef,
+  ComponentInput,
+  SnapshotContents,
+} from "../src/Ecs/index.ts";
 import {
   App,
   Commands,
@@ -12,19 +20,61 @@ import {
   Plugin,
   Query,
   Save,
+  State,
   World,
 } from "../src/index.ts";
 
-/** A save of a world that holds one entity of a component, of a version of the game. */
+/** A save of a world that holds an entity of each list of components, of a version of the game. */
 const savedWith = (
   version: number,
-  component: ComponentDef,
-  values: Record<string, number>
+  ...entities: readonly (readonly ComponentInput[])[]
 ): Save.Save => {
   const world = new EcsWorld();
-  world.spawn(component.of(values));
+  for (const components of entities) {
+    world.spawn(...components);
+  }
   return { version, world: world.snapshot() };
 };
+
+/** The values a save's tables hold of each component, by its name and its fields' names. */
+const heldIn = (save: Save.Save) => {
+  const world = readSnapshot(save.world);
+  return Object.fromEntries(
+    world.components.map(({ name, fields }) => [
+      name,
+      Object.fromEntries(
+        fields.map((field) => [
+          field.name,
+          world.tables.flatMap((table) => [
+            ...(table.columns[name]?.[field.name] ?? []),
+          ]),
+        ])
+      ),
+    ])
+  );
+};
+
+/** Where a save holds a state: its value, the value it is going to, and the tags of its values. */
+const stateIn = (save: Save.Save, state: string) => {
+  const world = readSnapshot(save.world);
+  const { columns } = world.singletons.find(
+    (single) => single.component === state
+  )!;
+  return {
+    value: columns["value"]?.[0],
+    next: columns["next"]?.[0],
+    tags: world.components
+      .map(({ name }) => name)
+      .filter((name) => name.startsWith(`${state}.Scoped.`)),
+  };
+};
+
+/** The message a migration of a save of version 0 by one step is refused with. */
+const refusedBy = (save: Save.Save, moves: readonly Migrate.Move[]) =>
+  Effect.map(
+    Effect.flip(Migrate.migrate(save, 1, [Migrate.step(0, moves)])),
+    (refused) => refused.message
+  );
 
 /** The names of the components a save holds, with the names of their fields. */
 const namesIn = (save: Save.Save) =>
@@ -168,12 +218,14 @@ describe("a name a game used again", () => {
     () =>
       Effect.gen(function* () {
         const saves = [
-          savedWith(0, Component.define("rn/Vim", { points: Field.f32 }), {
-            points: 1,
-          }),
-          savedWith(1, Component.define("rn/Verve", { points: Field.f32 }), {
-            points: 2,
-          }),
+          savedWith(0, [
+            Component.define("rn/Vim", { points: Field.f32 }).of({ points: 1 }),
+          ]),
+          savedWith(1, [
+            Component.define("rn/Verve", { points: Field.f32 }).of({
+              points: 2,
+            }),
+          ]),
         ];
         const Vigor = Component.define("rn/Vigor", { points: Field.f32 });
         const migrations = [
@@ -192,13 +244,9 @@ describe("a name a game used again", () => {
     "refuses a save whose field a later step renames again, unless the earlier step renames it to the name it had then by hand",
     () =>
       Effect.gen(function* () {
-        const old = savedWith(
-          0,
-          Component.define("rn/Pep", { hp: Field.f32 }),
-          {
-            hp: 1,
-          }
-        );
+        const old = savedWith(0, [
+          Component.define("rn/Pep", { hp: Field.f32 }).of({ hp: 1 }),
+        ]);
         const Pep = Component.define("rn/Pep", { pts: Field.f32 });
         const later = Migrate.step(1, [Migrate.rename(Pep, { pts: "points" })]);
         const refused = yield* Effect.flip(
@@ -218,6 +266,99 @@ describe("a name a game used again", () => {
           later,
         ]);
         expect(namesIn(byHand)).toEqual(["rn/Pep: pts"]);
+      })
+  );
+});
+
+describe("the renames of one step", () => {
+  const OldA = Component.define("sw/A", { a: Field.u8 });
+  const OldB = Component.define("sw/B", { b: Field.u8 });
+  const A = Component.define("sw/A", { b: Field.u8 });
+  const B = Component.define("sw/B", { a: Field.u8 });
+  const Pair = Component.define("sw/Pair", { x: Field.u8, y: Field.u8 });
+
+  it.effect(
+    "swap the names of two definitions, and refuse a name the save still holds after the others moved away",
+    () =>
+      Effect.gen(function* () {
+        const old = savedWith(0, [OldA.of({ a: 1 })], [OldB.of({ b: 2 })]);
+        const swapped = yield* Migrate.migrate(old, 1, [
+          Migrate.step(0, [
+            Migrate.rename(A, "sw/B"),
+            Migrate.rename(B, "sw/A"),
+          ]),
+        ]);
+        expect(heldIn(swapped)).toEqual({
+          "sw/A": { b: [2] },
+          "sw/B": { a: [1] },
+        });
+        expect(yield* refusedBy(old, [Migrate.rename(A, "sw/B")])).toBe(
+          'The migration of the game from version 0 to version 1 failed: The save already holds a component named "sw/A".'
+        );
+      })
+  );
+
+  it.effect(
+    "swap the names of two fields, in one move or in two, and refuse a name the save still holds",
+    () =>
+      Effect.gen(function* () {
+        const old = savedWith(0, [Pair.of({ x: 1, y: 2 })]);
+        for (const moves of [
+          [Migrate.rename(Pair, { x: "y", y: "x" })],
+          [Migrate.rename(Pair, { x: "y" }), Migrate.rename(Pair, { y: "x" })],
+        ]) {
+          const swapped = yield* Migrate.migrate(old, 1, [
+            Migrate.step(0, moves),
+          ]);
+          expect(heldIn(swapped)).toEqual({ "sw/Pair": { x: [2], y: [1] } });
+        }
+        expect(yield* refusedBy(old, [Migrate.rename(Pair, { x: "y" })])).toBe(
+          'The migration of the game from version 0 to version 1 failed: "sw/Pair" already has a field named "x".'
+        );
+      })
+  );
+
+  it.effect(
+    "swap the names of two values of a state, and refuse a value the save still holds",
+    () =>
+      Effect.gen(function* () {
+        const Light = State.define("sw/Light", ["off", "red", "green"]);
+        const played = yield* App.make(
+          App.define({
+            plugins: [
+              Plugin.make("sw/Lights", {
+                setup: Effect.gen(function* () {
+                  const red = State.scoped(Light, "red");
+                  (yield* Commands.spawns(red)).spawn(red);
+                  (yield* State.Setter(Light)).set("red");
+                }),
+              }),
+            ],
+          })
+        );
+        yield* played.tick(1);
+        const saved = yield* Effect.orDie(Save.make(played));
+        // At "red", and going to "green".
+        const world = readSnapshot(saved.world);
+        world.singletons.find(
+          (single) => single.component === "sw/Light"
+        )!.columns["next"] = ["green"];
+        const old = { ...saved, world: writeSnapshot(world) };
+        const swapped = yield* Migrate.migrate(old, 1, [
+          Migrate.step(0, [
+            Migrate.rename(Light, { red: "green", green: "red" }),
+          ]),
+        ]);
+        expect(stateIn(swapped, "sw/Light")).toEqual({
+          value: "green",
+          next: "red",
+          tags: ["sw/Light.Scoped.green"],
+        });
+        expect(
+          yield* refusedBy(old, [Migrate.rename(Light, { red: "green" })])
+        ).toBe(
+          'The migration of the game from version 0 to version 1 failed: The save already holds the value "red" of the state "sw/Light": the state is at it or going to it, or an entity is scoped to it.'
+        );
       })
   );
 });
