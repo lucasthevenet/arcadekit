@@ -21,6 +21,7 @@ import {
   Component,
   Entity,
   Field,
+  Grid,
   Migrate,
   Plugin,
   Query,
@@ -28,6 +29,7 @@ import {
   Singleton,
   System,
   Timeline,
+  Timer,
   World,
 } from "../src/index.ts";
 import type { JsonValue, RefCodec } from "../src/index.ts";
@@ -1523,4 +1525,36 @@ describe("an array field in an app", () => {
         expect(yield* state(loaded)).toEqual(at40);
       })
   );
+});
+
+describe("a field made with Field.was", () => {
+  it("is the field it was given, of its type, with the names it had, and takes one name at least", () => {
+    const fields = {
+      f32: Field.f32,
+      bool: Field.bool,
+      entity: Field.entity,
+      array: Field.array(Field.u16, 3),
+      json: Field.json<readonly string[]>(["a"]),
+      ref: Field.ref(dates, new Date(0)),
+      schema: Field.schema(Schema.BigInt, 1n),
+      transient: Field.transient<object>(),
+      timer: Timer.field,
+      tiles: Grid.tiles(2, 2),
+    };
+    for (const [name, field] of Object.entries(fields)) {
+      expect(Field.was(field, "old", "older"), name).toEqual({
+        ...field,
+        was: ["old", "older"],
+      });
+    }
+    expectTypeOf(Field.was(Field.array(Field.u16, 3), "old")).toEqualTypeOf<
+      typeof fields.array
+    >();
+    expect(Field.was(Field.was(Field.f32, "old"), "older").was).toEqual([
+      "old",
+      "older",
+    ]);
+    // @ts-expect-error a field renamed had one name at least
+    Field.was(Field.f32);
+  });
 });

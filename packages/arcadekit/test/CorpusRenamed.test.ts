@@ -1,39 +1,23 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 
 import { kept } from "../../../tooling/build/saves.ts";
 import { readSnapshot } from "../src/Ecs/index.ts";
-import { Component, Field, Grid, Save, Timer } from "../src/index.ts";
-import { Kit } from "./kitGame.ts";
+import { Component, Field, Save } from "../src/index.ts";
+import { Kinds, Kit } from "./kitGame.ts";
 
-// A load finds a component by the definition the program made last with its
-// name, so this copy of `kit/Kinds` is what the kit's game loads here, and
-// it is in a file of its own, apart from Corpus.test.ts.
-Component.define(
-  "kit/Kinds",
-  {
-    small: Field.u8,
-    mid: Field.u16,
-    count: Field.u32,
-    signed: Field.i32,
-    share: Field.f64,
-    double: Field.f64,
-    flag: Field.bool,
-    triple: Field.array(Field.f32, 3),
-    target: Field.entity,
-    names: Field.json<readonly string[]>([]),
-    big: Field.schema(Schema.BigInt, 0n),
-    floor: Grid.tiles(2, 2),
-    wait: Timer.field,
-    handle: Field.transient<string>(),
-  },
-  { was: { share: "single" } }
-);
+// A world that has not met `kit/Kinds` loads it by the definition made last
+// with its name, this copy, so the copy stays out of Corpus.test.ts.
+const { single: _single, ...others } = Kinds.schema;
+Component.define("kit/Kinds", {
+  ...others,
+  share: Field.was(Field.f64, "single"),
+});
 
-describe("each save of the kit's game that a build wrote, into a game that renamed a field with `was`", () => {
+describe("each save of the kit's game that a build wrote, into a game that renamed a field with `Field.was`", () => {
   for (const { name, bytes } of kept(new URL("saves/", import.meta.url))) {
     it.effect(
-      `${name} loads with the field renamed and widened, its value kept`,
+      `${name} loads with the field renamed, widened and put last, its value kept`,
       () =>
         Effect.gen(function* () {
           const fitted = yield* Save.fit(Kit, yield* Save.decode(bytes));
@@ -56,6 +40,7 @@ describe("each save of the kit's game that a build wrote, into a game that renam
               from: "f32",
               to: "f64",
             },
+            { _tag: "FieldsReordered", component: "kit/Kinds" },
           ]);
           const kinds = readSnapshot(fitted.save.world).tables.find((table) =>
             table.components.includes("kit/Kinds")

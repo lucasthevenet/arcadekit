@@ -1217,7 +1217,7 @@ describe("a save written by another build of the game", () => {
         const error = refusal(yield* loadedBy(save));
         expect(error.problem).toBe("component changed");
         expect(error.message).toBe(
-          '"sv/Probe" has a field "z" that the snapshot doesn\'t hold, and no longer has its field "y", both f32: a load can\'t tell a renamed field from one removed and one added. Its definition renames it with `was: { z: "y" }`. A step of `Migrate.step` renames it with `renameField`, or removes the old one with `removeField`.'
+          '"sv/Probe" has a field "z" that the snapshot doesn\'t hold, and no longer has its field "y", both f32: a load can\'t tell a renamed field from one removed and one added. `z: Field.was(field, "y")` renames it. A step of `Migrate.step` renames it with `renameField`, or removes the old one with `removeField`.'
         );
         // Of another kind, the one is dropped and the other added.
         const ProbeNow = Component.define("sv/Probe", {
@@ -1228,32 +1228,40 @@ describe("a save written by another build of the game", () => {
         expect(
           yield* valuesIn(unwrap(yield* loadedBy(save)), ProbeNow)
         ).toEqual([{ x: 1, z: 0, note: "here" }]);
+      })
+  );
 
-        // A singleton's definition takes no `was`.
+  it.effect(
+    "refuses a singleton's field dropped beside one added of its kind, as a component's",
+    () =>
+      Effect.gen(function* () {
         const Tide = Singleton.define(
           "sv/Tide",
           { low: Field.f32 },
           { low: 0 }
         );
-        const tides = yield* savedBy(
+        const save = yield* savedBy(
           Effect.map(Singleton.Write(Tide), (tide) => {
             tide.low = 1;
           })
         );
         Singleton.define("sv/Tide", { ebb: Field.f32 }, { ebb: 0 });
-        expect(refusal(yield* loadedBy(tides)).message).toBe(
-          '"sv/Tide" has a field "ebb" that the snapshot doesn\'t hold, and no longer has its field "low", both f32: a load can\'t tell a renamed field from one removed and one added. A step of `Migrate.step` renames it with `renameField`, or removes the old one with `removeField`.'
+        const error = refusal(yield* loadedBy(save));
+        expect(error.problem).toBe("component changed");
+        expect(error.message).toBe(
+          '"sv/Tide" has a field "ebb" that the snapshot doesn\'t hold, and no longer has its field "low", both f32: a load can\'t tell a renamed field from one removed and one added. `ebb: Field.was(field, "low")` renames it. A step of `Migrate.step` renames it with `renameField`, or removes the old one with `removeField`.'
         );
       })
   );
 
   it.effect(
-    "renames a field saved under a name its definition's `was` gives, with its values, in a table and a sparse set, and warns of it",
+    "renames a field saved under a name `Field.was` gives, with its values, in a table and a sparse set, and warns of it",
     () =>
       Effect.gen(function* () {
         const Hauler = Component.define("sv/Hauler", {
           x: Field.f32,
           armor: Field.f64,
+          label: Field.json<string>(""),
         });
         const Crew = Component.define(
           "sv/Crew",
@@ -1262,38 +1270,70 @@ describe("a save written by another build of the game", () => {
         );
         const save = yield* savedBy(
           Effect.map(Commands.spawns(Hauler, Crew), (commands) => {
-            commands.spawn(Hauler.of({ x: 1, armor: 0.5 }));
+            commands.spawn(Hauler.of({ x: 1, armor: 0.5, label: "a" }));
             commands.spawn(
-              Hauler.of({ x: 2, armor: 0.25 }),
+              Hauler.of({ x: 2, armor: 0.25, label: "b" }),
               Crew.of({ heads: 3 })
             );
           })
         );
-        const HaulerNow = Component.define(
-          "sv/Hauler",
-          { x: Field.f32, shield: Field.f64 },
-          { was: { shield: "armor" } }
-        );
+        const HaulerNow = Component.define("sv/Hauler", {
+          x: Field.f32,
+          shield: Field.was(Field.f64, "armor"),
+          title: Field.was(Field.json<string>(""), "label"),
+        });
         const CrewNow = Component.define(
           "sv/Crew",
-          { size: Field.u8 },
-          { storage: "sparse", was: { size: "heads" } }
+          { size: Field.was(Field.u8, "heads") },
+          { storage: "sparse" }
         );
         const logged: string[] = [];
         const app = unwrap(yield* loadedBy(save).pipe(loggingTo(logged)));
         expect(yield* valuesIn(app, HaulerNow)).toEqual([
-          { x: 1, shield: 0.5 },
-          { x: 2, shield: 0.25 },
+          { x: 1, shield: 0.5, title: "a" },
+          { x: 2, shield: 0.25, title: "b" },
         ]);
         expect(yield* valuesIn(app, CrewNow)).toEqual([{ size: 3 }]);
         expect(logged).toEqual([
-          'The save differs from the game, and the load fitted it: "sv/Crew.heads" was renamed "size", as its definition\'s `was` says; "sv/Hauler.armor" was renamed "shield", as its definition\'s `was` says.',
+          'The save differs from the game, and the load fitted it: "sv/Crew.heads" was renamed "size", by `Field.was`; "sv/Hauler.armor" was renamed "shield", by `Field.was`; "sv/Hauler.label" was renamed "title", by `Field.was`.',
         ]);
       })
   );
 
+  it.effect("renames a singleton's field by `Field.was`, with its value", () =>
+    Effect.gen(function* () {
+      const Level = Singleton.define(
+        "sv/Level",
+        { depth: Field.u8 },
+        { depth: 0 }
+      );
+      const save = yield* savedBy(
+        Effect.map(Singleton.Write(Level), (level) => {
+          level.depth = 7;
+        })
+      );
+      const LevelNow = Singleton.define(
+        "sv/Level",
+        { floor: Field.was(Field.u8, "depth") },
+        { floor: 0 }
+      );
+      expect(unwrap(Save.fit(App.define({}), save)).changes).toEqual([
+        {
+          _tag: "FieldRenamed",
+          component: "sv/Level",
+          from: "depth",
+          to: "floor",
+        },
+      ]);
+      const app = unwrap(yield* loadedBy(save));
+      expect({ ...(yield* app.read(Singleton.Read(LevelNow))) }).toEqual({
+        floor: 7,
+      });
+    })
+  );
+
   it.effect(
-    "renames a relation's own field by the relation's `was`, and keeps its target",
+    "renames a relation's own field by `Field.was`, and keeps its target",
     () =>
       Effect.gen(function* () {
         const Tow = Component.relation("sv/Tow", {
@@ -1319,8 +1359,7 @@ describe("a save written by another build of the game", () => {
         const save = unwrap(yield* Effect.exit(Save.make(playing)));
         const TowNow = Component.relation("sv/Tow", {
           onTargetDespawn: "remove",
-          fields: { cable: Field.f32 },
-          was: { cable: "rope" },
+          fields: { cable: Field.was(Field.f32, "rope") },
         });
         expect(yield* valuesIn(unwrap(yield* loadedBy(save)), TowNow)).toEqual([
           { target, cable: 4 },
@@ -1329,7 +1368,7 @@ describe("a save written by another build of the game", () => {
   );
 
   it.effect(
-    "loads the saves of each name a field had, when `was` lists them, and drops one the save holds besides the field",
+    "loads the saves of each name `Field.was` gives a field, and of two in one save, the first in the save's order",
     () =>
       Effect.gen(function* () {
         const Lamp = Component.define("sv/Lamp", { glow: Field.u8 });
@@ -1353,11 +1392,9 @@ describe("a save written by another build of the game", () => {
             commands.spawn(Both.of({ glow: 3, light: 4 }));
           })
         );
-        const LampNow = Component.define(
-          "sv/Lamp",
-          { shine: Field.u8 },
-          { was: { shine: ["glow", "light"] } }
-        );
+        const LampNow = Component.define("sv/Lamp", {
+          shine: Field.was(Field.u8, "light", "glow"),
+        });
         const renamed = (from: string): Save.Change => ({
           _tag: "FieldRenamed",
           component: "sv/Lamp",
@@ -1371,7 +1408,6 @@ describe("a save written by another build of the game", () => {
         expect(unwrap(Save.fit(Game, second)).changes).toEqual([
           renamed("light"),
         ]);
-        // The save holds the field under the first of its names it holds.
         expect(unwrap(Save.fit(Game, both)).changes).toEqual([
           renamed("glow"),
           { _tag: "FieldDropped", component: "sv/Lamp", field: "light" },
@@ -1389,7 +1425,7 @@ describe("a save written by another build of the game", () => {
   );
 
   it.effect(
-    "drops a field saved under a name `was` gives when the save holds the field under its own name",
+    "drops a field saved under a name `Field.was` gives when the save holds the field under its own name",
     () =>
       Effect.gen(function* () {
         const Sail = Component.define("sv/Sail", {
@@ -1401,11 +1437,9 @@ describe("a save written by another build of the game", () => {
             commands.spawn(Sail.of({ cloth: 1, canvas: 2 }));
           })
         );
-        const SailNow = Component.define(
-          "sv/Sail",
-          { canvas: Field.u8 },
-          { was: { canvas: "cloth" } }
-        );
+        const SailNow = Component.define("sv/Sail", {
+          canvas: Field.was(Field.u8, "cloth"),
+        });
         expect(unwrap(Save.fit(App.define({}), save)).changes).toEqual([
           { _tag: "FieldDropped", component: "sv/Sail", field: "cloth" },
         ]);
@@ -1415,48 +1449,36 @@ describe("a save written by another build of the game", () => {
       })
   );
 
-  it("is refused where it is defined when `was` names a field the component has, or gives one old name to two fields", () => {
+  it("is refused where it is defined when `Field.was` gives the name of one of its fields, or one name to two fields", () => {
     expect(() =>
-      Component.define(
-        "sv/Deck",
-        { a: Field.f32, b: Field.f32 },
-        { was: { a: "b" } }
-      )
+      Component.define("sv/Deck", {
+        a: Field.was(Field.f32, "b"),
+        b: Field.f32,
+      })
     ).toThrow(
-      '`was` of "sv/Deck" says its field "a" was "b", which is a field of it now: a save\'s "b" is that field.'
+      'Field.was says "sv/Deck.a" was "b", a field of "sv/Deck" now: a save\'s "b" is that field.'
     );
     expect(() =>
-      Component.define(
-        "sv/Deck",
-        { a: Field.f32, b: Field.f32 },
-        { was: { a: "old", b: ["older", "old"] } }
-      )
+      Component.define("sv/Deck", {
+        a: Field.was(Field.f32, "old"),
+        b: Field.was(Field.f32, "older", "old"),
+      })
     ).toThrow(
-      '`was` of "sv/Deck" says both "a" and "b" were "old": a save\'s "old" loads as one field.'
+      'Field.was says both "sv/Deck.a" and "sv/Deck.b" were "old": a save\'s "old" loads as one field.'
     );
-    expect(() =>
-      Component.define(
-        "sv/Deck",
-        { a: Field.f32 },
-        // @ts-expect-error `was` names the component's own fields
-        { was: { c: "old" } }
-      )
-    ).toThrow('`was` of "sv/Deck" names "c", which is no field of it.');
     expect(() =>
       Component.relation("sv/Line", {
         onTargetDespawn: "remove",
-        fields: { slack: Field.f32 },
-        // @ts-expect-error a relation's `was` names its own fields
-        was: { rope: "old" },
+        fields: { slack: Field.was(Field.f32, "target") },
       })
-    ).toThrow('`was` of "sv/Line" names "rope", which is no field of it.');
+    ).toThrow(
+      'Field.was says "sv/Line.slack" was "target", a field of "sv/Line" now: a save\'s "target" is that field.'
+    );
     expect(() =>
-      Component.relation("sv/Bond", {
-        onTargetDespawn: "remove",
-        // @ts-expect-error a relation with no fields of its own takes no `was`
-        was: { rope: "old" },
-      })
-    ).toThrow('`was` of "sv/Bond" names "rope", which is no field of it.');
+      Singleton.define("sv/Mark", { at: Field.was(Field.f32, "at") }, { at: 0 })
+    ).toThrow(
+      'Field.was says "sv/Mark.at" was "at", a field of "sv/Mark" now: a save\'s "at" is that field.'
+    );
   });
 
   it.effect("is no part of what a save holds or of the world's hash", () =>
@@ -1483,11 +1505,9 @@ describe("a save written by another build of the game", () => {
         Component.define("sv/Raft", { logs: Field.u8 })
       );
       const aliased = yield* playedWith(
-        Component.define(
-          "sv/Raft",
-          { logs: Field.u8 },
-          { was: { logs: ["planks", "boards"] } }
-        )
+        Component.define("sv/Raft", {
+          logs: Field.was(Field.u8, "planks", "boards"),
+        })
       );
       expect(aliased).toEqual(plain);
     })
@@ -1838,7 +1858,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
   );
 
   it.effect(
-    "names a field `was` renamed as the save held it, and fits it as the field it is now: widened, or refused as a field of that name would be",
+    "names a field `Field.was` renamed as the save held it, and fits it as the field it is now: widened, or refused as a field of that name would be",
     () =>
       Effect.gen(function* () {
         const Mast = Component.define("sv/Mast", { height: Field.f32 });
@@ -1847,11 +1867,9 @@ describe("what a load reads of a save, which Save.fit returns", () => {
             commands.spawn(Mast.of({ height: 1.5 }));
           })
         );
-        const MastNow = Component.define(
-          "sv/Mast",
-          { reach: Field.f64 },
-          { was: { reach: "height" } }
-        );
+        const MastNow = Component.define("sv/Mast", {
+          reach: Field.was(Field.f64, "height"),
+        });
         const Game = App.define({});
         expect(unwrap(Save.fit(Game, save)).changes).toEqual([
           {
@@ -1871,11 +1889,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
         expect(yield* valuesIn(unwrap(yield* loadedBy(save)), MastNow)).toEqual(
           [{ reach: 1.5 }]
         );
-        Component.define(
-          "sv/Mast",
-          { reach: Field.u8 },
-          { was: { reach: "height" } }
-        );
+        Component.define("sv/Mast", { reach: Field.was(Field.u8, "height") });
         const error = refusal(Save.fit(Game, save));
         expect(error.problem).toBe("component changed");
         expect(error.message).toBe(
@@ -1885,7 +1899,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
   );
 
   it.effect(
-    "runs the migrations on the save as it was written, and renames by `was` after them",
+    "runs the migrations on the save as it was written, and renames by `Field.was` after them",
     () =>
       Effect.gen(function* () {
         const Oar = Component.define("sv/Oar", { blade: Field.f32 });
@@ -1894,11 +1908,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
             commands.spawn(Oar.of({ blade: 2 }));
           })
         );
-        Component.define(
-          "sv/Oar",
-          { paddle: Field.f32 },
-          { was: { paddle: "blade" } }
-        );
+        Component.define("sv/Oar", { paddle: Field.was(Field.f32, "blade") });
         const seen: string[] = [];
         const migrations = [
           Migrate.step(0, (contents) => {

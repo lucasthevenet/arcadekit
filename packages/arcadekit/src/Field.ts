@@ -210,6 +210,31 @@ export const ref = Field.ref;
  * @category Fields
  */
 export const transient = Field.transient;
+/**
+ * The field given, of the same type, which a save may also hold under each of
+ * `names`, the names it had before. A load renames the saved field, with its
+ * values, and needs no migration.
+ *
+ *   const Ship = Component.define("game/Ship", { shield: Field.was(Field.f64, "armor") })
+ *   const Level = Singleton.define("game/Level", { floor: Field.was(Field.u8, "depth") }, { floor: 0 })
+ *
+ * It takes any field, in a component, a relation's `fields` or a singleton.
+ * A field renamed twice gives both of its names.
+ *
+ * **Gotchas**
+ *
+ * - The renamed field then loads as a field of its name would: widened to a
+ *   wider number type, or refused for a type that may not hold its values.
+ * - A save that holds the field under its name too keeps that one, and drops
+ *   the other. Of two of its old names in one save, the load takes the first
+ *   in the save's order of fields, and drops the other.
+ * - A name that is a field of the component now, or that two of its fields
+ *   give, throws where the component is defined.
+ * - No save holds the names, and the world's hash doesn't read them.
+ *
+ * @category Fields
+ */
+export const was = Field.was;
 
 /**
  * A field that holds any value a schema describes. Snapshots and the hash use
