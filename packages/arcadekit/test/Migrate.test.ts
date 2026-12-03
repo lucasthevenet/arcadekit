@@ -1356,7 +1356,7 @@ describe("a save's events, actions and states", () => {
 });
 
 describe("a plugin piped to Migrate.was", () => {
-  it("is the plugin it was given, of its type, with each name it had", () => {
+  it("is a new plugin of the type given, with each name it had, and the plugin given is as it was", () => {
     const Moor = Action.define("mw/Moor", {
       payload: Schema.Struct({ berth: Schema.Int }),
     });
@@ -1367,14 +1367,54 @@ describe("a plugin piped to Migrate.was", () => {
       version: 3,
       migrations: [],
     });
-    const Fleet = Plugin.make("mw/Fleet", { plugins: [DockThen] });
     const Dock = DockThen.pipe(Migrate.was("mw/Bay"), Migrate.was("mw/Pier"));
-    expect(Dock).toBe(DockThen);
+    expect(Dock).not.toBe(DockThen);
     expect(Dock.formerNames).toEqual(["mw/Bay", "mw/Pier"]);
-    expect(Fleet.plugins[0]?.formerNames).toEqual(["mw/Bay", "mw/Pier"]);
-    expect(Plugin.make("mw/Quay", {}).formerNames).toEqual([]);
+    expect(DockThen.formerNames).toEqual([]);
+    expect({ ...Dock, formerNames: [], pipe: undefined }).toEqual({
+      ...DockThen,
+      pipe: undefined,
+    });
+    expect(Dock.pipe((piped) => piped)).toBe(Dock);
     expectTypeOf(Dock).toEqualTypeOf<typeof DockThen>();
+    expect(Plugin.make("mw/Quay", {}).formerNames).toEqual([]);
   });
+
+  it("lists a name piped twice twice, and a load reads the plugin's version under it once", () => {
+    const Dock = Plugin.make("mw/Dock", {
+      version: 1,
+      migrations: [Migrate.step(0, [])],
+    }).pipe(Migrate.was("mw/Bay"), Migrate.was("mw/Bay"));
+    expect(Dock.formerNames).toEqual(["mw/Bay", "mw/Bay"]);
+    const save = {
+      version: 0,
+      plugins: { "mw/Bay": 0 },
+      world: new EcsWorld().snapshot(),
+    };
+    expect(
+      unwrap(Save.fit(App.define({ plugins: [Dock] }), save)).save.plugins
+    ).toEqual({ "mw/Dock": 1 });
+  });
+
+  it.effect(
+    "is refused beside the plugin it was given, as two plugins of one name, where an app is made and where a save is fitted",
+    () =>
+      Effect.gen(function* () {
+        const DockThen = Plugin.make("mw/Dock", {});
+        const Fleet = Plugin.make("mw/Fleet", { plugins: [DockThen] });
+        const Dock = DockThen.pipe(Migrate.was("mw/Bay"));
+        const Game = App.define({ plugins: [Fleet, Dock] });
+        const twice = 'Two different plugins are both named "mw/Dock"';
+        const made = yield* Effect.exit(App.make(Game));
+        assert(Exit.isFailure(made) && Cause.hasDies(made.cause));
+        expect(() => {
+          throw Cause.squash(made.cause);
+        }).toThrow(twice);
+        expect(() =>
+          Save.fit(Game, { version: 0, world: new EcsWorld().snapshot() })
+        ).toThrow(twice);
+      })
+  );
 
   it("throws for the name it has now", () => {
     const Quay = Plugin.make("mw/Quay", {});
