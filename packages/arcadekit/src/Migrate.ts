@@ -754,9 +754,9 @@ export const step = (
  *   changes only what the load lists: the field renamed, not one dropped and
  *   one added.
  * - A name that is a field of the component now, or that two of its fields
- *   give, throws where the component is defined. A name that is another
- *   component's, or that two components give, throws where a world meets
- *   both.
+ *   give, throws where the component is defined. A component's own name
+ *   throws where it is piped. A name that is another component's, or that
+ *   two components give, throws where a world meets both.
  * - A field of a component that a step renames is renamed after that step.
  * - A step's `renameComponent` or `renameField` from a name it gives throws,
  *   as the load renamed it before the step.

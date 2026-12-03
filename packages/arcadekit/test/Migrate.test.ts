@@ -413,6 +413,14 @@ describe("a component, a relation, a tag or a singleton piped to Migrate.was", (
     // A world that meets one of them takes it.
     expect(new EcsWorld().singleton(Barge).x).toBe(0);
   });
+
+  it("throws for the name the component has now", () => {
+    const Raft = Component.define("mw/Raft", { x: Field.f32 });
+    expect(() => Raft.pipe(Migrate.was("mw/Float", "mw/Raft"))).toThrow(
+      'Migrate.was says "mw/Raft" was "mw/Raft", its name now.'
+    );
+    expect(Raft.was).toEqual([]);
+  });
 });
 
 describe("a save from another version of the game", () => {

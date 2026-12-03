@@ -946,6 +946,11 @@ export const giveFormerNames = (
   def: ComponentDef,
   names: readonly string[]
 ): void => {
+  if (names.includes(def.name)) {
+    throw new Error(
+      `Migrate.was says "${def.name}" was "${def.name}", its name now.`
+    );
+  }
   (def as { was: readonly string[] }).was = [...def.was, ...names];
   for (const name of names) {
     defined.set(name, def);
