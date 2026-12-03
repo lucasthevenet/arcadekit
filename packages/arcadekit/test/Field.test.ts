@@ -31,6 +31,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { JsonValue, RefCodec } from "../src/index.ts";
+import { makeMoves } from "../src/MigrateMoves.ts";
 
 const dates: RefCodec<Date> = {
   encode: (value) => {
@@ -855,10 +856,12 @@ describe("an entity field", () => {
     expect(loaded.hash()).toBe(world.hash());
     // A migration that maps each field to what it held.
     const contents = readSnapshot(bytes);
-    const save = new Migrate.Contents(contents);
-    for (const def of pointing) {
-      save.mapField(def, "target", (id: Entity.Ref) => id);
-    }
+    makeMoves(
+      contents,
+      pointing.map((def) =>
+        Migrate.to(def, { map: { target: (id: Entity.Ref) => id } })
+      )
+    );
     const migrated = new EcsWorld();
     migrated.load(writeSnapshot(contents), defs);
     expect(
@@ -1378,11 +1381,15 @@ describe("an array field", () => {
       pair: Field.array(Field.f64, 3),
       left: Field.array(Field.f32, 2),
     });
-    const save = new Migrate.Contents(contents);
-    save.addField(After, "left", cooldowns(0.5, 1));
-    save.mapField(After, "pair", (pair: Uint8Array) =>
-      Float64Array.of(pair[0]!, pair[1]!, pair[0]! + pair[1]!)
-    );
+    makeMoves(contents, [
+      Migrate.to(After, {
+        insert: { left: cooldowns(0.5, 1) },
+        map: {
+          pair: (pair: Uint8Array) =>
+            Float64Array.of(pair[0]!, pair[1]!, pair[0]! + pair[1]!),
+        },
+      }),
+    ]);
     const migrated = new EcsWorld();
     migrated.load(writeSnapshot(contents), [After]);
     expect(entities.map((entity) => migrated.get(entity, After))).toEqual([
@@ -1391,7 +1398,9 @@ describe("an array field", () => {
     ]);
     const short = readSnapshot(world.snapshot());
     expect(() =>
-      new Migrate.Contents(short).addField(After, "left", cooldowns(1, 2, 3))
+      makeMoves(short, [
+        Migrate.to(After, { insert: { left: cooldowns(1, 2, 3) } }),
+      ])
     ).toThrow(
       /The f32\[2\] field "left" of "fld\/Migrated" cannot hold 1,2,3: it holds 2 numbers/
     );

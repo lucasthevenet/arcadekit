@@ -1,8 +1,8 @@
 /**
  * A snapshot's contents with a component named otherwise, by name alone, for
  * a test of a world that loads a snapshot naming what the program doesn't
- * define. A migration renames a component to its definition, with
- * `Migrate.Contents`, which this is no part of.
+ * define. A migration renames a component to its definition with
+ * `Migrate.rename`, which this is no part of.
  */
 import type { SnapshotContents } from "../src/Ecs/index.ts";
 
