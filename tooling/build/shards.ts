@@ -6,13 +6,18 @@
 //   node tooling/build/shards.ts --check <n>         fails unless the n shards hold every file once
 //   node tooling/build/shards.ts --record <json>...  writes the times of Vitest's JSON reports
 //
+// With `--changed <ref>`, the first two take only the test files that a change
+// since `ref` can reach, as tooling/build/select.ts chooses them, and say why
+// on stderr.
+//
 // The times are tooling/build/test-times.json, in the repository, so that every
 // shard of a run splits the same list by the same times. A file with no time
 // yet counts as the slowest that has one: a new file can make a shard late,
 // never missed.
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+
+import { changedSince, select, vitestList } from "./select.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const timesFile = path.join(root, "tooling/build/test-times.json");
@@ -22,21 +27,32 @@ const fail = (problem: string): never => {
   process.exit(1);
 };
 
-/** Every test file Vitest's config takes in, from the root, sorted. */
+const args = process.argv.slice(2);
+const changedAt = args.indexOf("--changed");
+const since = changedAt === -1 ? undefined : args[changedAt + 1];
+if (changedAt !== -1 && (since === undefined || since.startsWith("--"))) {
+  fail("--changed takes the ref to compare with: --changed <ref>.");
+}
+if (changedAt !== -1) {
+  args.splice(changedAt, 2);
+}
+
+/**
+ * The test files Vitest's config takes in, from the root, sorted: every one,
+ * or with `--changed`, those a change since its ref can reach.
+ */
 const testFiles = (): string[] => {
-  const listed: unknown = JSON.parse(
-    execFileSync(
-      path.join(root, "node_modules/.bin/vitest"),
-      ["list", "--filesOnly", "--json"],
-      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }
-    )
-  );
-  if (!Array.isArray(listed)) {
-    return fail("vitest list printed no list of files.");
+  const all = vitestList(root, []);
+  if (since === undefined) {
+    return all;
   }
-  return listed
-    .map((entry: { file: string }) => path.relative(root, entry.file))
-    .toSorted();
+  const { files, reason } = select(
+    changedSince(root, since),
+    all,
+    vitestList(root, ["--changed", since])
+  );
+  console.error(`${reason}: ${files.length} of ${all.length}.`);
+  return files;
 };
 
 const readTimes = (): Record<string, number> =>
@@ -78,7 +94,7 @@ const countOf = (text: string | undefined): number => {
     : fail(`A count of shards is a whole number, 1 or more: not "${text}".`);
 };
 
-const [first, ...rest] = process.argv.slice(2);
+const [first, ...rest] = args;
 
 if (first === "--record") {
   const times: Record<string, number> = {};
