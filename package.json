@@ -2,6 +2,11 @@
   "name": "arcadekit-workspace",
   "private": true,
   "description": "Reusable primitives for building browser games with Effect and Three.js",
+  "workspaces": [
+    "packages/*",
+    "examples/*",
+    "website"
+  ],
   "type": "module",
   "scripts": {
     "prepare": "command -v hk >/dev/null && hk install || echo 'hk is not installed, so the git hooks are off: mise install && hk install'",
@@ -40,5 +45,8 @@
     "vite": "^8.3.5",
     "vitest": "^5.1.0"
   },
-  "packageManager": "pnpm@10.28.0"
+  "packageManager": "pnpm@10.28.0",
+  "trustedDependencies": [
+    "bun"
+  ]
 }

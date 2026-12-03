@@ -16,6 +16,8 @@ import path from "node:path";
 export const EVERYTHING: readonly RegExp[] = [
   // What is installed, and the workspace.
   /^pnpm-lock\.yaml$/u,
+  /^bun\.lock$/u,
+  /^bunfig\.toml$/u,
   /^pnpm-workspace\.yaml$/u,
   /(^|\/)package\.json$/u,
   // How the code is compiled and the tests run.
@@ -51,6 +53,8 @@ export const READS: Readonly<Record<string, readonly RegExp[]>> = {
     /^packages\/arcadekit\/(README\.md|src\/App\.ts)$/u,
     /^examples\/demo\//u,
   ],
+  // Compares the two lockfiles.
+  "tooling/build/lockfiles.test.ts": [/^pnpm-lock\.yaml$/u, /^bun\.lock$/u],
   // Reads every test file, for the tests that read files.
   "tooling/build/select.test.ts": [/\.test\.ts$/u],
 };
