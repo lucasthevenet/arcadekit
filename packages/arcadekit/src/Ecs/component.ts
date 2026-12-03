@@ -678,6 +678,11 @@ export interface ComponentDef<
    */
   readonly requires: readonly ComponentInput[];
   /**
+   * Each name of `was`, as `Component.define` was given it, with the field it
+   * was a name of. A load renames a saved field of such a name to that field.
+   */
+  readonly formerly: ReadonlyMap<string, string>;
+  /**
    * Holds no value. It carries the names of `requires`, in a tuple so that a
    * component that requires nothing has none, whatever the compiler's options.
    */
@@ -1317,6 +1322,39 @@ const bareOf = <S extends Schema>(schema: S): ValueOf<S> | undefined => {
   return value as ValueOf<S>;
 };
 
+/** What `was` takes: for a field, the name or the names a save may hold it under. */
+type Was<S> = { readonly [K in keyof S]?: string | readonly string[] };
+
+const formerNames = (
+  name: string,
+  fields: readonly string[],
+  was: Readonly<Record<string, string | readonly string[] | undefined>> = {}
+): ReadonlyMap<string, string> => {
+  const formerly = new Map<string, string>();
+  for (const [field, names] of Object.entries(was)) {
+    if (!fields.includes(field)) {
+      throw new Error(
+        `\`was\` of "${name}" names "${field}", which is no field of it.`
+      );
+    }
+    for (const former of typeof names === "string" ? [names] : (names ?? [])) {
+      if (fields.includes(former)) {
+        throw new Error(
+          `\`was\` of "${name}" says its field "${field}" was "${former}", which is a field of it now: a save's "${former}" is that field.`
+        );
+      }
+      const claimed = formerly.get(former);
+      if (claimed !== undefined && claimed !== field) {
+        throw new Error(
+          `\`was\` of "${name}" says both "${claimed}" and "${field}" were "${former}": a save's "${former}" loads as one field.`
+        );
+      }
+      formerly.set(former, field);
+    }
+  }
+  return formerly;
+};
+
 const define = <
   S extends Schema,
   St extends Storage = "table",
@@ -1330,6 +1368,7 @@ const define = <
     readonly relation?: OnTargetDespawn;
     readonly initial?: ValueOf<S>;
     readonly requires?: readonly ComponentInput[];
+    readonly was?: Was<S> | undefined;
   }
 ): ComponentDef<S, St, N, never> => {
   const fields = Object.keys(schema);
@@ -1349,6 +1388,7 @@ const define = <
     initial: options?.initial ?? bareOf(schema),
     requires:
       options?.requires === undefined ? [] : closeRequires(options.requires),
+    formerly: formerNames(name, fields, options?.was),
     of: (value) => ({ def, value }),
   };
   defined.set(name, def as ComponentDef);
@@ -1397,6 +1437,7 @@ export const Component = {
       readonly requires?: {
         readonly [K in keyof Req]: Req[K] & Requirable<Req[K]>;
       };
+      readonly was?: NoInfer<Was<S>>;
     }
   ): ComponentDef<S, St, N, Closed<Req[number]>> =>
     define(name, schema, options),
@@ -1429,6 +1470,7 @@ export const Component = {
       readonly onTargetDespawn: OnTargetDespawn;
       readonly storage?: St;
       readonly fields?: S;
+      readonly was?: NoInfer<Was<S>>;
     }
   ): ComponentDef<RelationSchema<S>, St, N, never> =>
     define<RelationSchema<S>, St, N>(
@@ -1438,8 +1480,12 @@ export const Component = {
         ...options.fields,
       } as unknown as RelationSchema<S>,
       options.storage === undefined
-        ? { relation: options.onTargetDespawn }
-        : { storage: options.storage, relation: options.onTargetDespawn }
+        ? { relation: options.onTargetDespawn, was: options.was }
+        : {
+            storage: options.storage,
+            relation: options.onTargetDespawn,
+            was: options.was,
+          }
     ),
   /**
    * Defines a tag, a component with no fields. `Component.tag` of `arcadekit`

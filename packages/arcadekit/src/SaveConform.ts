@@ -31,6 +31,16 @@ export type Change = Data.TaggedEnum<{
    */
   FieldDropped: { readonly component: string; readonly field: string };
   /**
+   * The save holds a field under `from`, a name the game's field `to` had
+   * before, as the `was` of its component's definition says, and no field
+   * named `to`. The load renamed it, with its values, and fitted it as `to`.
+   */
+  FieldRenamed: {
+    readonly component: string;
+    readonly from: string;
+    readonly to: string;
+  };
+  /**
    * The save holds a number field in a kind, `from`, that the game's kind,
    * `to`, holds each value of, and the load widened it.
    */
@@ -93,9 +103,13 @@ const refuseRenamed = (
       return def.kinds[at] === gone.kind && def.lengths[at] === gone.length;
     });
     if (twin !== undefined) {
+      // A singleton's definition takes no `was`.
+      const rename = def.single
+        ? ""
+        : ` Its definition renames it with \`was: { ${twin}: "${gone.name}" }\`.`;
       throw refused(
         component,
-        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. A step of \`Migrate.step\` renames it with \`renameField\`, or removes the old one with \`removeField\`.`
+        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added.${rename} A step of \`Migrate.step\` renames it with \`renameField\`, or removes the old one with \`removeField\`.`
       );
     }
   }
@@ -106,10 +120,23 @@ const changesOf = (
   def: ComponentDef
 ): FieldChange[] => {
   const component = def.name;
+  // A field saved under a name its `was` gives is renamed, unless the save
+  // holds the field already, under its name or under another it had.
+  const held = new Set(saved.fields.map(({ name }) => name));
+  const renamed: FieldChange[] = [];
+  const named = saved.fields.map((field) => {
+    const to = def.formerly.get(field.name);
+    if (to === undefined || held.has(to)) {
+      return field;
+    }
+    held.add(to);
+    renamed.push(Change.FieldRenamed({ component, from: field.name, to }));
+    return { ...field, name: to };
+  });
   const dropped: SnapshotComponent["fields"] = [];
   const widened: FieldChange[] = [];
   const keptAsSaved: string[] = [];
-  for (const was of saved.fields) {
+  for (const was of named) {
     const at = def.fields.indexOf(was.name);
     const kind = def.kinds[at];
     if (
@@ -150,6 +177,7 @@ const changesOf = (
   refuseRenamed(def, dropped, added);
   const ordered = def.fields.filter((field) => keptAsSaved.includes(field));
   return [
+    ...renamed,
     ...dropped.map(({ name }) =>
       Change.FieldDropped({ component, field: name })
     ),
@@ -172,6 +200,9 @@ const apply = (save: Contents, def: ComponentDef, change: FieldChange): void =>
   FieldChange.$match(change, {
     FieldDropped: ({ field }) => {
       save.removeField(def, field);
+    },
+    FieldRenamed: ({ from, to }) => {
+      save.renameField(def, from, to);
     },
     FieldWidened: ({ field }) => {
       save.mapField(def, field, asItWas);
@@ -249,6 +280,8 @@ export const described = (changes: readonly Change[]): string =>
           `"${component}.${field}" was added, as a component given bare holds it`,
         FieldDropped: ({ component, field }) =>
           `"${component}.${field}" was dropped, with its values`,
+        FieldRenamed: ({ component, from, to }) =>
+          `"${component}.${from}" was renamed "${to}", as its definition's \`was\` says`,
         FieldWidened: ({ component, field, from, to }) =>
           `"${component}.${field}" was widened from ${from} to ${to}`,
         FieldsReordered: ({ component }) =>

@@ -459,6 +459,7 @@ describe("required components", () => {
       | "relation"
       | "initial"
       | "requires"
+      | "formerly"
       | "of"
     >();
     expectTypeOf<Exclude<keyof typeof Field.f32, symbol>>().toEqualTypeOf<
