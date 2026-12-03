@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import { keep, kept } from "../../../tooling/build/saves.ts";
+import { keepWhenWriting, kept } from "../../../tooling/build/saves.ts";
 import { App, Save } from "../src/index.ts";
 import { Kit, played } from "./kitGame.ts";
 
@@ -59,6 +59,6 @@ it.effect(
       expect(fitted.save).toBe(save);
       const bytes = Save.encode(save);
       expect(yield* Save.decode(bytes)).toEqual(save);
-      keep(SAVES, bytes);
+      keepWhenWriting(SAVES, bytes);
     })
 );

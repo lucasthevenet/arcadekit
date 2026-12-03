@@ -1,7 +1,6 @@
 /**
  * The demo's game: a fountain that sprays in waves, what a player does, and
- * the plugin it all is, made of the plugins of its folders. `main.ts` runs
- * it, and `corpus.test.ts` loads the saves that builds of the kit wrote of it.
+ * the plugin it all is, made of the plugins of its folders.
  */
 import {
   Action,

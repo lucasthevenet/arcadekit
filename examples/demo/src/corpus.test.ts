@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { App, Resource, Save } from "arcadekit";
 import { Effect, Layer } from "effect";
 
-import { keep, kept } from "../../../tooling/build/saves.ts";
+import { keepWhenWriting, kept } from "../../../tooling/build/saves.ts";
 import { Demo, Launch, Thaw } from "./game.ts";
 import { Gravity } from "./physics/index.ts";
 import * as Sketch from "./sketch/index.ts";
@@ -64,6 +64,6 @@ it.effect(
       expect(fitted.save).toBe(save);
       const bytes = Save.encode(save);
       expect(yield* Save.decode(bytes)).toEqual(save);
-      keep(SAVES, bytes);
+      keepWhenWriting(SAVES, bytes);
     }).pipe(Effect.provide(runs))
 );

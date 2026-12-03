@@ -15,13 +15,7 @@ import { Contents } from "./Migrate.ts";
  * One thing a load changed to fit a save of another build to the game's
  * components and events, which `Save.fit` returns. A component, a field and
  * an event are named as the game defines them. A game tells them apart by
- * their `_tag`:
- *
- *   for (const change of fitted.changes) {
- *     if (change._tag === "EventDropped") {
- *       // change.event, change.count
- *     }
- *   }
+ * their `_tag`.
  *
  * @category Models
  */
@@ -65,7 +59,6 @@ type EventChange = Extract<
   Change,
   { readonly _tag: "EventDropped" | "PayloadsDropped" }
 >;
-const EventChange = Data.taggedEnum<EventChange>();
 
 type FieldChange = Exclude<Change, EventChange>;
 const FieldChange = Data.taggedEnum<FieldChange>();
@@ -145,7 +138,7 @@ const changesOf = (
       );
     }
     widened.push(
-      FieldChange.FieldWidened({
+      Change.FieldWidened({
         component,
         field: was.name,
         from: was.kind,
@@ -158,13 +151,13 @@ const changesOf = (
   const ordered = def.fields.filter((field) => keptAsSaved.includes(field));
   return [
     ...dropped.map(({ name }) =>
-      FieldChange.FieldDropped({ component, field: name })
+      Change.FieldDropped({ component, field: name })
     ),
     ...widened,
-    ...added.map((field) => FieldChange.FieldAdded({ component, field })),
+    ...added.map((field) => Change.FieldAdded({ component, field })),
     ...(ordered.every((field, f) => field === keptAsSaved[f])
       ? []
-      : [FieldChange.FieldsReordered({ component })]),
+      : [Change.FieldsReordered({ component })]),
   ];
 };
 
@@ -211,7 +204,7 @@ const fitWaiting = (
     const { name: event, read, waiting } = channel;
     const found = decodedChannel(channel, eventOf);
     if (found === undefined) {
-      changes.push(EventChange.EventDropped({ event, count: waiting.length }));
+      changes.push(Change.EventDropped({ event, count: waiting.length }));
       continue;
     }
     const { payloads } = found;
@@ -220,7 +213,7 @@ const fitWaiting = (
       kept.push(channel);
       continue;
     }
-    changes.push(EventChange.PayloadsDropped({ event, count }));
+    changes.push(Change.PayloadsDropped({ event, count }));
     if (count < waiting.length) {
       kept.push({
         name: event,

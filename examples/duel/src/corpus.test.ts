@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { App, Query, Save, World } from "arcadekit";
 import { Effect } from "effect";
 
-import { keep, kept } from "../../../tooling/build/saves.ts";
+import { keepWhenWriting, kept } from "../../../tooling/build/saves.ts";
 import { Name, Pass, Rules, Standing, Strike } from "./game.ts";
 
 const Duel = App.define({ plugins: [Rules] });
@@ -71,6 +71,6 @@ it.effect(
       expect(fitted.save).toBe(save);
       const bytes = Save.encode(save);
       expect(yield* Save.decode(bytes)).toEqual(save);
-      keep(SAVES, bytes);
+      keepWhenWriting(SAVES, bytes);
     })
 );

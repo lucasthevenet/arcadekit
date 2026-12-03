@@ -12,7 +12,7 @@
  *   const loaded = yield* Save.decode(bytes)       // fails with Save.LoadRefused
  *   const again = yield* App.make(game, { save: loaded }) // a new app, where it was
  *
- *   const fitted = yield* Save.fit(game, loaded)   // what a load reads, and changed
+ *   const fitted = yield* Save.fit(game, loaded)   // the save a load plays from, and what it changed
  *
  * A save is kept in a slot of `Save.Store`, which a page provides with
  * `Save.layer(Browser.saves(name))` and a test with
@@ -169,7 +169,7 @@ export interface Fitted {
  * migrations, fits it to the components and events the program defines, and
  * returns what the load would play from with each change it made, which a
  * load only logs. It fails with the `Save.LoadRefused` the load would fail
- * with, since both loads read the save here.
+ * with.
  *
  *   const fitted = yield* Save.fit(game, save)
  *   for (const change of fitted.changes) {
@@ -178,9 +178,8 @@ export interface Fitted {
  *     }
  *   }
  *
- * A test keeps a game's old saves loading with it: the bytes of each, read
- * back with `Save.decode`, fit with the changes the test expects, and none for
- * a save of the game as it is.
+ * A test that keeps a game's old saves loading decodes each with
+ * `Save.decode` and expects the changes `Save.fit` returns.
  *
  * @category Running
  */
@@ -229,8 +228,6 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
  * says, and `Save.fit` lists it. The snapshot's `"store changed"` is then a
  * save whose actions queued for the next tick are not in the form an app
  * saves them in.
- *
- * `Save.fit` fails with the refusal a load would, before any app is made.
  *
  * @category Errors
  */

@@ -186,13 +186,11 @@ const Rules = Plugin.make("kit/Rules", {
   }),
 });
 
-/** The kit's game of the corpus. */
 export const Kit = App.define({ plugins: [Rules] });
 
 /**
- * The kit's game played from one seed for twelve ticks, with what comes from
- * outside it, and saved between two ticks with actions queued and events
- * waiting to be read.
+ * A save of the kit's game taken with actions queued and events waiting to be
+ * read.
  */
 export const played = Effect.gen(function* () {
   const app = yield* App.make(Kit, { seed: 1 });

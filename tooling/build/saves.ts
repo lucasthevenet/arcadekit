@@ -1,13 +1,8 @@
-// The corpus of saved games: for each game of the corpus, the saves that
-// builds of the kit wrote, as `Save.encode` wrote them, in a folder beside the
-// game. A save is named for the kit's version and the day it was written,
-// `<version>-<date>.save`, and is never rewritten: its test loads it with the
-// build of today, so a change that stops an old save from loading fails CI.
+// Reads and writes the corpus of saved games: the saves that builds of the kit
+// wrote of each game of the corpus, named `<version>-<date>.save`, beside the
+// game.
 //
-//   bun run saves      tests the corpus, and writes a save of each game of it
-//
-// The run writes when `SAVES=write`, which `bun run saves` sets, and refuses
-// to rewrite a save.
+//   bun run saves      tests the corpus, and writes today's save of each game
 import {
   existsSync,
   mkdirSync,
@@ -18,7 +13,6 @@ import {
 import { env } from "node:process";
 import { fileURLToPath } from "node:url";
 
-/** A save of the corpus: its file's name, and its bytes. */
 export interface Kept {
   readonly name: string;
   readonly bytes: Uint8Array;
@@ -47,12 +41,10 @@ const versionAndDay = (): string => {
 };
 
 /**
- * In a run of `bun run saves`, writes a save's bytes in `folder` as the save
- * of today, `<version>-<date>.save`. It refuses a save of that name that
- * exists, since a save of the corpus is never rewritten. In any other run, it
- * writes nothing.
+ * In a run of `bun run saves`, which sets `SAVES=write`, writes a save's bytes
+ * in `folder` as today's. It refuses to write over a save that exists.
  */
-export const keep = (folder: URL, bytes: Uint8Array): void => {
+export const keepWhenWriting = (folder: URL, bytes: Uint8Array): void => {
   if (env.SAVES !== "write") {
     return;
   }

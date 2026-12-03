@@ -1,7 +1,7 @@
 /**
  * A small simulation that uses every piece of the prototype, laid out as a
- * game is: a folder for each plugin, `game.ts`, the plugin they make up with
- * the game's own rules, and this file, which makes the app.
+ * game is: a folder for each plugin, `game.ts` for the game's own rules and
+ * the plugin they all make, and this file, which makes the app.
  *
  *   bun run --cwd examples/demo start
  */

@@ -1,7 +1,6 @@
 /**
  * The duel's rules: its state, what can happen, what players can ask for,
- * and how the world reacts. `main.ts` plays them, and `corpus.test.ts` loads
- * the saves that builds of the kit wrote of them.
+ * and how the world reacts.
  */
 import {
   Action,

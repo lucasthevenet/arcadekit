@@ -165,9 +165,7 @@ export const migrated = (
  * Fills an empty world, with the app's stores attached to it, from a save,
  * brought up to a version of the game and fitted to the game's components
  * and events first, and returns the save as it was loaded, with what fitting
- * it changed. It refuses a save whose world holds the tag of a state's value
- * the state no longer has. `App.make`, `Save.load` and `Save.fit` each decide
- * here whether a save loads, and how.
+ * it changed.
  *
  * @internal
  */
@@ -304,8 +302,7 @@ export class Visits implements Store<undefined> {
 
 /**
  * Attaches to a world the stores an app keeps in its world, before the world
- * loads a save, which may hold some of each. The app's log is attached later,
- * since it saves nothing.
+ * loads a save, which may hold some of each.
  *
  * @internal
  */
