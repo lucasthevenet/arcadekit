@@ -541,7 +541,7 @@ describe("a save from another version of the game", () => {
       expect(thrown.message).toBe(
         "The migration of the game from version 0 to version 1 failed: the old saves had no such thing"
       );
-      // Each move the save refuses says what it was asked for.
+      // Each move the save refuses names what in the save stopped it.
       const cases: [readonly Migrate.Move[], RegExp][] = [
         [
           [Migrate.rename(Pos2, "mg/Hp")],
@@ -936,7 +936,7 @@ describe("a save from another version of the game", () => {
             Migrate.step(0, [
               Migrate.to(SwitchBool, {
                 insert: { lit: true },
-                // The save holds a bool field as a u8, so `map` is given its number.
+                // The save's `on` is a u8 of 0, 1 and 7, and `map` is given the number.
                 map: { on: (on: number) => on === 1 },
               }),
             ]),
@@ -1236,6 +1236,15 @@ describe("a save's events, actions and states", () => {
           ["mv/Phase.Scoped.playing", "mv/Spark"]
         );
         expect((yield* app.read(Query.View(Sparks))).count()).toBe(1);
+        // A later step that renames the value again finds none of the name it had then.
+        const twice = yield* Migrate.migrate(save, 2, [
+          Migrate.step(0, [Migrate.rename(Phase1, { playing: "play" })]),
+          Migrate.step(1, [Migrate.rename(Phase1, { playing: "running" })]),
+        ]);
+        expect(names(twice.world)).toEqual([
+          "mv/Phase.Scoped.playing",
+          "mv/Spark",
+        ]);
       })
   );
 
@@ -1273,7 +1282,7 @@ describe("a save's events, actions and states", () => {
   );
 
   it.effect(
-    "are refused a rename onto a name the save holds already, which says what it was asked for",
+    "are refused a rename onto a name the save holds already, which the refusal names",
     () =>
       Effect.gen(function* () {
         const app = yield* App.make(Version0Moves);
@@ -1478,6 +1487,69 @@ describe("a save from another version of a plugin", () => {
           storage: "table",
           fields: [{ name: "gates", kind: "u8" }],
         });
+      })
+  );
+
+  it.effect(
+    "drops a name before a rename onto it, and a field before a rename onto it, wherever the step lists them",
+    () =>
+      Effect.gen(function* () {
+        const world = new EcsWorld();
+        const entity = world.spawn(
+          Component.define("mo/Hp", { hp: Field.u8, points: Field.u8 }).of({
+            hp: 3,
+            points: 9,
+          }),
+          Component.define("mo/Shield", { points: Field.u8 }).of({ points: 4 })
+        );
+        const Shield = Component.define("mo/Shield", { points: Field.u8 });
+        const migrated = yield* Migrate.migrate(
+          { version: 0, world: world.snapshot() },
+          1,
+          [
+            Migrate.step(0, [
+              Migrate.rename(Shield, { points: "hp" }),
+              Migrate.drop(Shield, "points"),
+              Migrate.rename(Shield, "mo/Hp"),
+              Migrate.drop("mo/Shield"),
+            ]),
+          ]
+        );
+        const loaded = new EcsWorld();
+        loaded.load(migrated.world);
+        expect(loaded.get(entity, Shield)).toEqual({ points: 3 });
+      })
+  );
+
+  it.effect(
+    "is refused a store the game has none for, until a step takes it out of the save by hand",
+    () =>
+      Effect.gen(function* () {
+        const made = yield* savedByHangar0;
+        const world = readSnapshot(made.world);
+        world.stores.push({ name: "mp/Crane", data: 1 });
+        const save = { ...made, world: writeSnapshot(world) };
+        const refused = Save.fit(App.define({ plugins: [Hangar0] }), save);
+        if (Exit.isSuccess(refused)) {
+          throw new Error("the save loaded");
+        }
+        expect(String(refused.cause)).toContain(
+          "A step of `Migrate.step` takes it out of `world.stores` with `Migrate.edit`."
+        );
+        const Game = App.define({
+          plugins: [Hangar0],
+          version: 1,
+          migrations: [
+            Migrate.step(0, [
+              Migrate.edit((contents) => {
+                contents.stores = contents.stores.filter(
+                  (store) => store.name !== "mp/Crane"
+                );
+              }),
+            ]),
+          ],
+        });
+        expect(unwrap(Save.fit(Game, save)).save.version).toBe(1);
       })
   );
 
