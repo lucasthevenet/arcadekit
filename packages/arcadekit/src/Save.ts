@@ -12,6 +12,8 @@
  *   const loaded = yield* Save.decode(bytes)       // fails with Save.LoadRefused
  *   const again = yield* App.make(game, { save: loaded }) // a new app, where it was
  *
+ *   const fitted = yield* Save.fit(game, loaded)   // what a load reads, and changed
+ *
  * A save is kept in a slot of `Save.Store`, which a page provides with
  * `Save.layer(Browser.saves(name))` and a test with
  * `Save.layer(Save.makeMemory())`.
@@ -45,10 +47,15 @@ import { said } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { partsOf } from "./App/Parts.ts";
 import type { SnapshotProblem } from "./Ecs/snapshot.ts";
+import { World } from "./Ecs/World.ts";
 import * as Event from "./Event.ts";
+import type { Change } from "./SaveConform.ts";
+import { into, storesOf } from "./SaveWorld.ts";
 import * as System from "./System.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
+
+export type { Change } from "./SaveConform.ts";
 
 /**
  * A game captured between two ticks, which `Save.make(app)` makes: the game's
@@ -65,8 +72,9 @@ export interface Save {
    * version, a load fits a field added, removed, reordered or widened with
    * no migration, drops the waiting events the game no longer takes, and
    * refuses a change it can't fit alone with `"component changed"`, as
-   * `App.Options.version` says. A field whose
-   * values mean something else is caught only by incrementing the version.
+   * `App.Options.version` says. `Save.fit` returns what it changed. A field
+   * whose values mean something else is caught only by incrementing the
+   * version.
    */
   readonly version: number;
   /**
@@ -139,6 +147,58 @@ export const load = (
   Effect.suspend(() => partsOf(app).load(save));
 
 /**
+ * A save as a load reads it, which `Save.fit` returns: brought up to the
+ * game's version and fitted to its components and events, with what fitting
+ * it changed.
+ *
+ * @category Models
+ */
+export interface Fitted {
+  /**
+   * The save as the game loads it, which loads with no change: the very save
+   * given when it needed nothing.
+   */
+  readonly save: Save;
+  /** What the load changed to fit the save, in the order it warns of them. */
+  readonly changes: readonly Change[];
+}
+
+/**
+ * Reads a save as `App.make(game, { save })` and `Save.load` would, and makes
+ * no app: it brings the save up to the game's version with the game's
+ * migrations, fits it to the components and events the program defines, and
+ * returns what the load would play from with each change it made, which a
+ * load only logs. It fails with the `Save.LoadRefused` the load would fail
+ * with, since both loads read the save here.
+ *
+ *   const fitted = yield* Save.fit(game, save)
+ *   for (const change of fitted.changes) {
+ *     if (change._tag === "FieldDropped") {
+ *       yield* Effect.log(`${change.component} lost ${change.field}`)
+ *     }
+ *   }
+ *
+ * A test keeps a game's old saves loading with it: the bytes of each, read
+ * back with `Save.decode`, fit with the changes the test expects, and none for
+ * a save of the game as it is.
+ *
+ * @category Running
+ */
+export const fit = (
+  game: Pick<App.Game, "version" | "migrations">,
+  save: Save
+): Exit.Exit<Fitted, LoadRefused> => {
+  const world = new World();
+  return into(
+    world,
+    storesOf(world).events,
+    save,
+    game.version,
+    game.migrations
+  );
+};
+
+/**
  * The game can't be saved as it is. Its message names the cause: a queued
  * action or a waiting event whose payload its schema doesn't take, a field
  * that holds a value that can't be saved, or a command still queued.
@@ -166,8 +226,11 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
  *
  * A load drops an event waiting to be read that the game no longer defines,
  * or one in a form its schema no longer takes, as `App.Options.version`
- * says. The snapshot's `"store changed"` is then a save whose actions queued
- * for the next tick are not in the form an app saves them in.
+ * says, and `Save.fit` lists it. The snapshot's `"store changed"` is then a
+ * save whose actions queued for the next tick are not in the form an app
+ * saves them in.
+ *
+ * `Save.fit` fails with the refusal a load would, before any app is made.
  *
  * @category Errors
  */

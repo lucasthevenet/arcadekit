@@ -589,7 +589,8 @@ export interface Options<
    *
    * At any version, the load then fits each component of the save to the
    * game's, matching fields by name, and logs a warning that lists what it
-   * changed. A field the game added holds what a component given bare holds,
+   * changed, which `Save.fit` returns as a list a game reads, before any app
+   * is made. A field the game added holds what a component given bare holds,
    * a field it removed is dropped with its values, the fields take the game's
    * order, and a number field is widened to a kind that holds each of its
    * values, such as an `f32` that is now an `f64`. Such a change needs no

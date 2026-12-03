@@ -11,33 +11,64 @@ import { decodedChannel, savedChannels } from "./EventBus.ts";
 import type { SavedChannel } from "./EventBus.ts";
 import { Contents } from "./Migrate.ts";
 
-type FieldChange = Data.TaggedEnum<{
+/**
+ * One thing a load changed to fit a save of another build to the game's
+ * components and events, which `Save.fit` returns. A component, a field and
+ * an event are named as the game defines them. A game tells them apart by
+ * their `_tag`:
+ *
+ *   for (const change of fitted.changes) {
+ *     if (change._tag === "EventDropped") {
+ *       // change.event, change.count
+ *     }
+ *   }
+ *
+ * @category Models
+ */
+export type Change = Data.TaggedEnum<{
+  /**
+   * The game's component has a field the save doesn't hold, which the load
+   * gave what a component given bare holds.
+   */
   FieldAdded: { readonly component: string; readonly field: string };
+  /**
+   * The save holds a field the game's component no longer has, which the
+   * load dropped with its values.
+   */
   FieldDropped: { readonly component: string; readonly field: string };
+  /**
+   * The save holds a number field in a kind, `from`, that the game's kind,
+   * `to`, holds each value of, and the load widened it.
+   */
   FieldWidened: {
     readonly component: string;
     readonly field: string;
     readonly from: FieldKind;
     readonly to: FieldKind;
   };
+  /** The load put the fields of a component in the game's order. */
   FieldsReordered: { readonly component: string };
-}>;
-const FieldChange = Data.taggedEnum<FieldChange>();
-
-type EventChange = Data.TaggedEnum<{
+  /**
+   * The load dropped the `count` events waiting to be read of an event the
+   * game no longer defines.
+   */
   EventDropped: { readonly event: string; readonly count: number };
+  /**
+   * The load dropped `count` events waiting to be read, in a form their
+   * event's schema no longer takes, and kept the others of that event.
+   */
   PayloadsDropped: { readonly event: string; readonly count: number };
 }>;
+const Change = Data.taggedEnum<Change>();
+
+type EventChange = Extract<
+  Change,
+  { readonly _tag: "EventDropped" | "PayloadsDropped" }
+>;
 const EventChange = Data.taggedEnum<EventChange>();
 
-/**
- * One thing a load changed to fit a save of another build to the game's
- * components and events.
- *
- * @internal
- */
-export type Change = FieldChange | EventChange;
-const Change = Data.taggedEnum<Change>();
+type FieldChange = Exclude<Change, EventChange>;
+const FieldChange = Data.taggedEnum<FieldChange>();
 
 // Only where the new kind holds every value of the old one: an `f32` holds
 // whole numbers of 24 bits exactly, and an `f64` those of 53.

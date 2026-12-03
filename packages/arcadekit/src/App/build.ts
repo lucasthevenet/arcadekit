@@ -8,7 +8,6 @@ import { Context, Effect, Exit, Layer, Metric, Option, Scope } from "effect";
 import * as Scheduler from "effect/Scheduler";
 
 import * as Action from "../Action.ts";
-import { Intake } from "../ActionIntake.ts";
 import type {
   AllHandlers,
   App,
@@ -23,22 +22,18 @@ import type {
 import { CommandBuffer } from "../Ecs/commands.ts";
 import type { Spawned } from "../Ecs/Spawned.ts";
 import { World as EcsWorld } from "../Ecs/World.ts";
-import { EventBus } from "../EventBus.ts";
 import * as Input from "../Input.ts";
 import { Local, Undrawn } from "../InputControls.ts";
-import type { Migration } from "../Migrate.ts";
 import * as Plugin from "../Plugin.ts";
 import { flatten } from "../PluginOrder.ts";
 import { Log } from "../ReplayLog.ts";
 import * as Save from "../Save.ts";
 import { described } from "../SaveConform.ts";
-import type { Change } from "../SaveConform.ts";
-import { Visits, into, takeSave } from "../SaveWorld.ts";
-import type { Loaded } from "../SaveWorld.ts";
+import { into, storesOf, takeSave } from "../SaveWorld.ts";
 import { Time, World } from "../Services.ts";
 import type { TimeState } from "../Services.ts";
 import { reading } from "../ServicesHanded.ts";
-import { prepare, refuseRemovedScopes } from "../StateWorld.ts";
+import { prepare } from "../StateWorld.ts";
 import { Outlet } from "../ViewServices.ts";
 import * as Inbox from "./Inbox.ts";
 import * as Loop from "./Loop.ts";
@@ -136,42 +131,7 @@ export const build = <
     );
   });
 
-/**
- * Attaches to a world the stores an app keeps in its world, before the world
- * loads a save, which may hold some of each. The app's log is attached later,
- * since it saves nothing.
- */
-const storesOf = (world: EcsWorld) => {
-  const events = new EventBus(world);
-  const intake = new Intake();
-  world._attach(intake);
-  world._attach(
-    new Visits(world, (reader) => !reader.startsWith(Stage.READER))
-  );
-  return { events, intake };
-};
-
-/**
- * Loads a save into a world of its own, with the stores of an app's world,
- * as the app's world would load it: what `app.load` tries before it puts its
- * own world back to the save, so that a save it refuses leaves the app as it
- * was. It returns the save as it was loaded, brought up to `version`.
- */
-const tried = (
-  save: Save.Save,
-  version: number,
-  migrations: readonly Migration[]
-): Exit.Exit<Loaded, Save.LoadRefused> => {
-  const world = new EcsWorld();
-  const { events } = storesOf(world);
-  const loaded = into(world, events, save, version, migrations);
-  if (Exit.isFailure(loaded)) {
-    return loaded;
-  }
-  return Exit.map(refuseRemovedScopes(world), () => loaded.value);
-};
-
-const warnFitted = (changes: readonly Change[]): Effect.Effect<void> =>
+const warnFitted = (changes: readonly Save.Change[]): Effect.Effect<void> =>
   changes.length === 0 ? Effect.void : Effect.logWarning(described(changes));
 
 /** Puts an app together in `scope`, which is the app's. */
@@ -213,10 +173,6 @@ const assemble = <
       const loaded = into(world, events, given, version, game.migrations);
       if (Exit.isFailure(loaded)) {
         return yield* loaded;
-      }
-      const scoped = refuseRemovedScopes(world);
-      if (Exit.isFailure(scoped)) {
-        return yield* scoped;
       }
       save = loaded.value.save;
       yield* warnFitted(loaded.value.changes);
@@ -401,7 +357,7 @@ const assemble = <
               "Save.load() was called on an app that a session has taken over. It would put this machine's game where the other peers' are not. A session's peers start from one save together: make each peer's app from it with App.make(game, { save })."
             );
           }
-          const loaded = tried(loading, version, game.migrations);
+          const loaded = Save.fit(game, loading);
           if (Exit.isFailure(loaded)) {
             return loaded;
           }

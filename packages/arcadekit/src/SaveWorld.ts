@@ -1,5 +1,7 @@
 import { Cause, Exit, Schema } from "effect";
 
+import { Intake } from "./ActionIntake.ts";
+import { READER } from "./App/stage.ts";
 import type { CommandBuffer } from "./Ecs/commands.ts";
 import type { Entity } from "./Ecs/component.ts";
 import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
@@ -7,13 +9,13 @@ import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
-import type { EventBus } from "./EventBus.ts";
+import { EventBus } from "./EventBus.ts";
 import { Contents } from "./Migrate.ts";
 import type { Migration } from "./Migrate.ts";
 import { LoadRefused, Refused } from "./Save.ts";
-import type { Save } from "./Save.ts";
+import type { Fitted, Save } from "./Save.ts";
 import { conform } from "./SaveConform.ts";
-import type { Change } from "./SaveConform.ts";
+import { refuseRemovedScopes } from "./StateWorld.ts";
 
 /**
  * The name of the store that holds what an app's change queries have yet to
@@ -160,21 +162,12 @@ export const migrated = (
 };
 
 /**
- * What a load put into a world: the save as the world read it, and what the
- * load changed to fit it to the game's components and events.
- *
- * @internal
- */
-export interface Loaded {
-  readonly save: Save;
-  readonly changes: readonly Change[];
-}
-
-/**
- * Fills an empty world, with the app's `events` attached to it, from a save,
+ * Fills an empty world, with the app's stores attached to it, from a save,
  * brought up to a version of the game and fitted to the game's components
  * and events first, and returns the save as it was loaded, with what fitting
- * it changed.
+ * it changed. It refuses a save whose world holds the tag of a state's value
+ * the state no longer has. `App.make`, `Save.load` and `Save.fit` each decide
+ * here whether a save loads, and how.
  *
  * @internal
  */
@@ -184,7 +177,7 @@ export const into = (
   save: Save,
   version: number,
   migrations: readonly Migration[]
-): Exit.Exit<Loaded, LoadRefused> => {
+): Exit.Exit<Fitted, LoadRefused> => {
   const current = migrated(save, version, migrations);
   if (Exit.isFailure(current)) {
     return Exit.failCause(current.cause);
@@ -196,13 +189,13 @@ export const into = (
       (name) => events._defined(name)
     );
     world.load(fitted.bytes);
-    return Exit.succeed({
+    return Exit.map(refuseRemovedScopes(world), () => ({
       save:
         fitted.bytes === current.value.world
           ? current.value
           : { ...current.value, world: fitted.bytes },
       changes: fitted.changes,
-    });
+    }));
   } catch (error) {
     if (!(error instanceof SnapshotError)) {
       throw error;
@@ -308,6 +301,21 @@ export class Visits implements Store<undefined> {
     return undefined;
   }
 }
+
+/**
+ * Attaches to a world the stores an app keeps in its world, before the world
+ * loads a save, which may hold some of each. The app's log is attached later,
+ * since it saves nothing.
+ *
+ * @internal
+ */
+export const storesOf = (world: World) => {
+  const events = new EventBus(world);
+  const intake = new Intake();
+  world._attach(intake);
+  world._attach(new Visits(world, (reader) => !reader.startsWith(READER)));
+  return { events, intake };
+};
 
 /**
  * @internal A snapshot's problem as a load meets it. A load reads a snapshot
