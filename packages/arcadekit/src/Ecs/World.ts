@@ -1718,6 +1718,16 @@ export class World {
     return this.componentsByName.get(name);
   }
 
+  /**
+   * @internal
+   * The definition a load finds for a component a snapshot names: the one
+   * this world has met with that name, or else the one the program defined
+   * last with it.
+   */
+  _defined(name: string): ComponentDef | undefined {
+    return this.componentsByName.get(name) ?? definedComponent(name);
+  }
+
   // --- queries -------------------------------------------------------------
 
   /**
@@ -2240,7 +2250,7 @@ export class World {
       },
       // Checked against the one this program defines.
       component: (name, storage, fields, kinds, lengths) => {
-        const def = this.componentsByName.get(name) ?? definedComponent(name);
+        const def = this._defined(name);
         if (def === undefined) {
           throw new SnapshotError(
             "unknown component",

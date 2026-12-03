@@ -1,22 +1,3 @@
-/**
- * A save of another build of a game, fitted to the game's components: a load
- * does this after the game's migrations and before its world reads the save,
- * so that a save loads after the game added, removed, reordered or widened a
- * component's fields, with no migration and no new version. The world reads
- * the fitted save as exactly as it reads any other.
- *
- * Each field is matched by its name. A field the save and the game hold
- * alike is kept as it is, and one whose kind the game widened is converted.
- * A field only the save holds is dropped with its values, and one only the
- * game holds takes what a component of the game's given bare holds. The
- * fields are then in the game's order. A `transient` field has no values in
- * a save, so one that became or stopped being `transient` is dropped and
- * added.
- *
- * A field whose values the load can't fit without losing some, or without a
- * guess, is refused as `"component changed"`, and the refusal names the
- * migration that settles it.
- */
 import { Data } from "effect";
 
 import { bareField, kindText } from "./Ecs/component.ts";
@@ -33,29 +14,20 @@ import { Contents } from "./Migrate.ts";
  * @internal
  */
 export type Change = Data.TaggedEnum<{
-  /** A field the save doesn't hold, given what a component given bare holds. */
   FieldAdded: { readonly component: string; readonly field: string };
-  /** A field the game no longer has, dropped with its values. */
   FieldDropped: { readonly component: string; readonly field: string };
-  /** A field whose kind the game widened, with every value kept. */
   FieldWidened: {
     readonly component: string;
     readonly field: string;
     readonly from: FieldKind;
     readonly to: FieldKind;
   };
-  /** A component whose fields the game holds in another order. */
   FieldsReordered: { readonly component: string };
 }>;
 const Change = Data.taggedEnum<Change>();
 
-/**
- * The kinds a field of each kind widens to with every value it can hold kept
- * as it was: a whole number to a kind of a wider range, or to a float whose
- * significand holds all of it, 24 bits in an `f32` and 53 in an `f64`, and an
- * `f32` to an `f64`. An `entity` holds an id, which is no number to the game,
- * and a `json`, `ref` or `transient` field holds no number at all.
- */
+// Only where the new kind holds every value of the old one: an `f32` holds
+// whole numbers of 24 bits exactly, and an `f64` those of 53.
 const WIDER: Readonly<Record<FieldKind, readonly FieldKind[]>> = {
   u8: ["u16", "u32", "i32", "f32", "f64"],
   u16: ["u32", "i32", "f32", "f64"],
@@ -72,18 +44,31 @@ const WIDER: Readonly<Record<FieldKind, readonly FieldKind[]>> = {
 const refused = (component: string, message: string): SnapshotError =>
   new SnapshotError("component changed", message, component);
 
-/**
- * What a load changes of a component a save lists to fit the game's
- * definition of it, in the order it makes them: the fields it drops, those it
- * widens, those it adds, and their order last. It throws the refusal of what
- * it can't fit.
- */
+const refuseRenamed = (
+  def: ComponentDef,
+  dropped: SnapshotComponent["fields"],
+  added: readonly string[]
+): void => {
+  const component = def.name;
+  for (const gone of dropped.filter(({ kind }) => kind !== "transient")) {
+    const twin = added.find((field) => {
+      const at = def.fields.indexOf(field);
+      return def.kinds[at] === gone.kind && def.lengths[at] === gone.length;
+    });
+    if (twin !== undefined) {
+      throw refused(
+        component,
+        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. A step of \`Migrate.step\` renames it with \`renameField\`, or removes the old one with \`removeField\`.`
+      );
+    }
+  }
+};
+
 const changesOf = (saved: SnapshotComponent, def: ComponentDef): Change[] => {
   const component = def.name;
   const dropped: SnapshotComponent["fields"] = [];
   const widened: Change[] = [];
-  // The fields the save and the game both hold, in the save's order.
-  const kept: string[] = [];
+  const keptAsSaved: string[] = [];
   for (const was of saved.fields) {
     const at = def.fields.indexOf(was.name);
     const kind = def.kinds[at];
@@ -94,7 +79,7 @@ const changesOf = (saved: SnapshotComponent, def: ComponentDef): Change[] => {
       dropped.push(was);
       continue;
     }
-    kept.push(was.name);
+    keptAsSaved.push(was.name);
     const length = def.lengths[at];
     if (kind === was.kind && length === was.length) {
       continue;
@@ -121,49 +106,35 @@ const changesOf = (saved: SnapshotComponent, def: ComponentDef): Change[] => {
       })
     );
   }
-  const added = def.fields.filter((field) => !kept.includes(field));
-  // A field gone and one come of the same kind: a rename, as far as a load
-  // can tell, whose values a drop would lose. A transient field has none.
-  for (const gone of dropped.filter(({ kind }) => kind !== "transient")) {
-    const twin = added.find((field) => {
-      const at = def.fields.indexOf(field);
-      return def.kinds[at] === gone.kind && def.lengths[at] === gone.length;
-    });
-    if (twin !== undefined) {
-      throw refused(
-        component,
-        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. A step of \`Migrate.step\` renames it with \`renameField\`, or removes the old one with \`removeField\`.`
-      );
-    }
-  }
-  const ordered = def.fields.filter((field) => kept.includes(field));
+  const added = def.fields.filter((field) => !keptAsSaved.includes(field));
+  refuseRenamed(def, dropped, added);
+  const ordered = def.fields.filter((field) => keptAsSaved.includes(field));
   return [
     ...dropped.map(({ name }) =>
       Change.FieldDropped({ component, field: name })
     ),
     ...widened,
     ...added.map((field) => Change.FieldAdded({ component, field })),
-    ...(ordered.every((field, f) => field === kept[f])
+    ...(ordered.every((field, f) => field === keptAsSaved[f])
       ? []
       : [Change.FieldsReordered({ component })]),
   ];
 };
 
-/** What a field holds in a component of the definition given bare. */
 const bareValue = (def: ComponentDef, field: string): unknown => {
   const given = def.initial?.[field];
   return given === undefined ? bareField(def.schema[field]!) : given;
 };
 
-/** Makes one change to a save, with the edits of a migration. */
+const asItWas = (value: unknown): unknown => value;
+
 const apply = (save: Contents, def: ComponentDef, change: Change): void =>
   Change.$match(change, {
     FieldDropped: ({ field }) => {
       save.removeField(def, field);
     },
-    // Each value fits the wider kind: the column is copied, value for value.
     FieldWidened: ({ field }) => {
-      save.mapField(def, field, (value: unknown) => value);
+      save.mapField(def, field, asItWas);
     },
     FieldAdded: ({ field }) => {
       save.addField(def, field, bareValue(def, field));

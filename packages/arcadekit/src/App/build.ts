@@ -155,8 +155,7 @@ const storesOf = (world: EcsWorld) => {
  * Loads a save into a world of its own, with the stores of an app's world,
  * as the app's world would load it: what `app.load` tries before it puts its
  * own world back to the save, so that a save it refuses leaves the app as it
- * was. It returns the save as it was loaded, brought up to `version` and
- * fitted to the game's components, with what fitting it changed.
+ * was. It returns the save as it was loaded, brought up to `version`.
  */
 const tried = (
   save: Save.Save,
@@ -172,7 +171,6 @@ const tried = (
   return Exit.map(refuseRemovedScopes(world), () => loaded.value);
 };
 
-/** Warns of what a load changed to fit a save to the game's components, if anything. */
 const warnFitted = (changes: readonly Change[]): Effect.Effect<void> =>
   changes.length === 0 ? Effect.void : Effect.logWarning(described(changes));
 

@@ -1,7 +1,6 @@
 import { Cause, Exit, Schema } from "effect";
 
 import type { CommandBuffer } from "./Ecs/commands.ts";
-import { definedComponent } from "./Ecs/component.ts";
 import type { Entity } from "./Ecs/component.ts";
 import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
@@ -188,11 +187,7 @@ export const into = (
     return Exit.failCause(current.cause);
   }
   try {
-    // The definitions the world finds as it reads the save.
-    const fitted = conform(
-      current.value.world,
-      (name) => world.component(name) ?? definedComponent(name)
-    );
+    const fitted = conform(current.value.world, (name) => world._defined(name));
     world.load(fitted.bytes);
     return Exit.succeed({
       save:
