@@ -55,6 +55,9 @@ export const READS: Readonly<Record<string, readonly RegExp[]>> = {
   "tooling/build/select.test.ts": [/\.test\.ts$/u],
   // Each loads the saves of its game's corpus, tooling/build/saves.ts.
   "packages/arcadekit/test/Corpus.test.ts": [/^packages\/arcadekit\/test\/saves\//u],
+  "packages/arcadekit/test/CorpusRenamed.test.ts": [
+    /^packages\/arcadekit\/test\/saves\//u,
+  ],
   "examples/duel/src/corpus.test.ts": [/^examples\/duel\/src\/saves\//u],
   "examples/demo/src/corpus.test.ts": [/^examples\/demo\/src\/saves\//u],
 };
