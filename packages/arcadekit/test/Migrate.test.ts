@@ -1370,9 +1370,9 @@ describe("a plugin piped to Migrate.was", () => {
     const Fleet = Plugin.make("mw/Fleet", { plugins: [DockThen] });
     const Dock = DockThen.pipe(Migrate.was("mw/Bay"), Migrate.was("mw/Pier"));
     expect(Dock).toBe(DockThen);
-    expect(Dock.was).toEqual(["mw/Bay", "mw/Pier"]);
-    expect(Fleet.plugins[0]?.was).toEqual(["mw/Bay", "mw/Pier"]);
-    expect(Plugin.make("mw/Quay", {}).was).toEqual([]);
+    expect(Dock.formerNames).toEqual(["mw/Bay", "mw/Pier"]);
+    expect(Fleet.plugins[0]?.formerNames).toEqual(["mw/Bay", "mw/Pier"]);
+    expect(Plugin.make("mw/Quay", {}).formerNames).toEqual([]);
     expectTypeOf(Dock).toEqualTypeOf<typeof DockThen>();
   });
 
@@ -1381,7 +1381,7 @@ describe("a plugin piped to Migrate.was", () => {
     expect(() => Quay.pipe(Migrate.was("mw/Quay"))).toThrow(
       'Migrate.was says "mw/Quay" was "mw/Quay", its name now.'
     );
-    expect(Quay.was).toEqual([]);
+    expect(Quay.formerNames).toEqual([]);
   });
 
   it("does not compile piped to anything but a plugin", () => {
@@ -1394,7 +1394,7 @@ describe("a plugin piped to Migrate.was", () => {
     void (() => renamed(Phase1));
     // @ts-expect-error a game has no name to give
     void (() => renamed(App.define({})));
-    expect(renamed(Plugin.make("mw/New", {})).was).toEqual(["mw/Old"]);
+    expect(renamed(Plugin.make("mw/New", {})).formerNames).toEqual(["mw/Old"]);
   });
 
   it.effect(

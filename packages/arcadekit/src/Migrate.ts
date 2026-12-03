@@ -427,7 +427,10 @@ export const was =
         `Migrate.was says "${name}" was "${name}", its name now.`
       );
     }
-    (plugin as { was: readonly string[] }).was = [...plugin.was, name];
+    (plugin as { formerNames: readonly string[] }).formerNames = [
+      ...plugin.formerNames,
+      name,
+    ];
     return plugin;
   };
 
