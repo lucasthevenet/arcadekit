@@ -93,6 +93,8 @@ export interface Plugin<
   readonly version: number;
   /** The steps that bring what an older version of the plugin saved up to this one. */
   readonly migrations: readonly Migrate.Migration[];
+  /** Each former name `Migrate.was` gives it. */
+  readonly was: readonly string[];
   /** @internal Holds no value. It carries the plugin's types. */
   readonly [Types]?: {
     readonly TickE: TickE;
@@ -385,8 +387,8 @@ export type Clashes<
  *
  * **Details**
  *
- * - A plugin that two others depend on is installed once. Two different
- *   plugins with the same name are refused when the app is made.
+ * - A plugin that two others depend on is installed once. `App.define`
+ *   throws for two different plugins with the same name.
  * - If a layer or a setup fails, `App.make` fails with that error.
  * - Its systems run in the order they are listed, after those of the plugins
  *   it depends on. A list in which a system watches a component ahead of one
@@ -476,6 +478,7 @@ export const make = <
   plugins: options.plugins ?? [],
   version: versionOf(options.version, `The plugin "${name}"`),
   migrations: options.migrations ?? [],
+  was: [],
   pipe() {
     return pipeArguments(this, arguments);
   },

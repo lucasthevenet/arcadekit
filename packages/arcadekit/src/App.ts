@@ -55,6 +55,7 @@ import type { Entity } from "./Ecs/component.ts";
 import type { Placed } from "./Ecs/Spawned.ts";
 import type * as Migrate from "./Migrate.ts";
 import * as Plugin from "./Plugin.ts";
+import { flatten } from "./PluginOrder.ts";
 import * as Save from "./Save.ts";
 import { versionOf } from "./SaveVersions.ts";
 import type { BuiltIn, Time, TimeState, World } from "./Services.ts";
@@ -676,6 +677,10 @@ export interface Game<
  * writes it doesn't compile, and the error says which goes after which. See
  * `System.Misordered`.
  *
+ * It throws for two different plugins of one name among those it reaches, for
+ * a name a plugin had, given with `Migrate.was`, that is another plugin's
+ * name, and for a name that two plugins had.
+ *
  * @category Constructors
  */
 export const define = <
@@ -684,13 +689,17 @@ export const define = <
   P extends Plugins = readonly [],
 >(
   options: Options<S, H, P> & Plugin.Checked<P, S, H>
-): Game<S, H, P> => ({
-  plugins: options.plugins ?? ([] as unknown as readonly [...P]),
-  systems: options.systems ?? ([] as unknown as readonly [...S]),
-  handlers: options.handlers ?? ([] as unknown as readonly [...H]),
-  version: versionOf(options.version, "A game"),
-  migrations: options.migrations ?? [],
-});
+): Game<S, H, P> => {
+  const plugins = options.plugins ?? ([] as unknown as readonly [...P]);
+  flatten(plugins);
+  return {
+    plugins,
+    systems: options.systems ?? ([] as unknown as readonly [...S]),
+    handlers: options.handlers ?? ([] as unknown as readonly [...H]),
+    version: versionOf(options.version, "A game"),
+    migrations: options.migrations ?? [],
+  };
+};
 
 /**
  * One run of a game, as `App.make` takes it: where it starts, and how much

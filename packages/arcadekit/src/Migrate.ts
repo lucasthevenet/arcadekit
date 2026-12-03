@@ -78,6 +78,7 @@ import type {
 import { renameInChanges } from "./Ecs/query.ts";
 import * as Event from "./Event.ts";
 import { giveNames } from "./MigrateWas.ts";
+import type * as Plugin from "./Plugin.ts";
 import type { LoadRefused, Save } from "./Save.ts";
 import { VISITS, VisitsData, migrated } from "./SaveWorld.ts";
 import * as State from "./State.ts";
@@ -840,7 +841,8 @@ export const was =
       | Component
       | Event.Event<unknown>
       | Action.Any
-      | State.State<string>,
+      | State.State<string>
+      | Plugin.Any,
   >(
     definition: A
   ): A => {
@@ -849,7 +851,8 @@ export const was =
       | Component
       | Event.Event<unknown>
       | Action.Any
-      | State.State<string> = definition;
+      | State.State<string>
+      | Plugin.Any = definition;
     if ("kind" in given) {
       return makeField({
         ...given,
@@ -859,7 +862,8 @@ export const was =
     const named =
       given instanceof Event.Event ||
       given instanceof State.State ||
-      "rejected" in given
+      "rejected" in given ||
+      "migrations" in given
         ? given
         : defOf(given);
     if (names.includes(named.name)) {
@@ -874,6 +878,8 @@ export const was =
       hadNames(given.component, names);
     } else if ("rejected" in given) {
       giveNames("action", given, names);
+    } else if ("migrations" in given) {
+      (given as { was: readonly string[] }).was = [...given.was, ...names];
     } else {
       giveFormerNames(defOf(given), names);
     }

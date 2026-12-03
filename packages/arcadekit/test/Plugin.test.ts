@@ -177,6 +177,7 @@ describe("plugins", () => {
       | "plugins"
       | "version"
       | "migrations"
+      | "was"
       | "pipe"
     >();
     class Units extends Context.Service<Units, { readonly scale: number }>()(
@@ -672,14 +673,10 @@ describe("plugins", () => {
     Effect.gen(function* () {
       const one = Plugin.make("Twin", {});
       const two = Plugin.make("Twin", {});
-      expect(
-        yield* thrown(
-          App.make(
-            App.define(
-              // @ts-expect-error two plugins named Twin
-              { plugins: [one, two] }
-            )
-          )
+      expect(() =>
+        App.define(
+          // @ts-expect-error two plugins named Twin
+          { plugins: [one, two] }
         )
       ).toThrow(/both named "Twin"/);
       const again = App.define(

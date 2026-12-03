@@ -658,6 +658,56 @@ describe("an event, an action or a state piped to Migrate.was", () => {
   );
 });
 
+describe("a plugin piped to Migrate.was", () => {
+  it("is the plugin it was given, of its type, with each name it had", () => {
+    const Moor = Action.define("mw/Moor", {
+      payload: Schema.Struct({ berth: Schema.Int }),
+    });
+    const Tide = System.tick("mw/Tide", function* () {});
+    const DockThen = Plugin.make("mw/Dock", {
+      systems: [Tide],
+      handlers: [Action.handler(Moor, function* () {})],
+      version: 3,
+      migrations: [],
+    });
+    const Dock = DockThen.pipe(
+      Migrate.was("mw/Bay"),
+      Migrate.was("mw/Pier", "mw/Berth")
+    );
+    expect(Dock).toBe(DockThen);
+    expect(Dock.was).toEqual(["mw/Bay", "mw/Pier", "mw/Berth"]);
+    expect(Plugin.make("mw/Quay", {}).was).toEqual([]);
+    expectTypeOf(Dock).toEqualTypeOf<typeof DockThen>();
+  });
+
+  it("throws for the name it has now", () => {
+    const Quay = Plugin.make("mw/Quay", {});
+    expect(() => Quay.pipe(Migrate.was("mw/Wharf", "mw/Quay"))).toThrow(
+      'Migrate.was says "mw/Quay" was "mw/Quay", its name now.'
+    );
+    expect(Quay.was).toEqual([]);
+  });
+
+  it("is refused where a game is defined beside a plugin of a name it gives, or beside another that gives one of its names, a dependency among them", () => {
+    const Bay = Plugin.make("mw/Bay", {});
+    const Dock = Plugin.make("mw/Dock", {}).pipe(Migrate.was("mw/Bay"));
+    const Jetty = Plugin.make("mw/Jetty", {}).pipe(Migrate.was("mw/Bay"));
+    const Port = Plugin.make("mw/Port", { plugins: [Bay] });
+    for (const define of [
+      () => App.define({ plugins: [Bay, Dock] }),
+      () => App.define({ plugins: [Dock, Bay] }),
+      () => App.define({ plugins: [Port, Dock] }),
+    ]) {
+      expect(define).toThrow(
+        'Migrate.was says "mw/Dock" was "mw/Bay", another plugin\'s name now: a save\'s "mw/Bay" is that plugin.'
+      );
+    }
+    expect(() => App.define({ plugins: [Dock, Jetty] })).toThrow(
+      'Migrate.was says both "mw/Dock" and "mw/Jetty" were "mw/Bay": a save\'s "mw/Bay" loads as one plugin.'
+    );
+  });
+});
+
 describe("a save from another version of the game", () => {
   it.effect("records the version of the game that wrote it", () =>
     Effect.gen(function* () {

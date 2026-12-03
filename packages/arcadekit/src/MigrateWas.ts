@@ -54,7 +54,7 @@ export const renamedTo = <K extends keyof Kinds>(
  * gives, and when another gives its name.
  */
 export const meetFormerNames = (
-  kind: "event" | "action",
+  kind: "event" | "action" | "plugin",
   definition: Named,
   named: (name: string) => Named | undefined,
   formerly: (name: string) => Named | undefined

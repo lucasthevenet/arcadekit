@@ -222,10 +222,12 @@ describe("a system's stage", () => {
     );
     const left = Plugin.make("stg/Shared", {});
     const right = Plugin.make("stg/Shared", {});
-    App.define(
-      // @ts-expect-error duplicate plugin name
-      { plugins: [left, right] }
-    );
+    expect(() =>
+      App.define(
+        // @ts-expect-error duplicate plugin name
+        { plugins: [left, right] }
+      )
+    ).toThrow('Two different plugins are both named "stg/Shared"');
     expect(one.name).toBe(two.name);
     expect(left.name).toBe(right.name);
   });
