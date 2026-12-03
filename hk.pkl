@@ -1,0 +1,65 @@
+amends "hk:/Config.pkl"
+
+// Git hooks, run by hk (hk.jdx.dev): `hk install` once in a checkout.
+//
+// - pre-commit formats and lints the staged files, fixing what it can, and
+//   stages the fixes.
+// - pre-push runs what CI runs, on what the push changes: the format and
+//   lint of the changed files, the types of every project but the docs site,
+//   and the tests that the changed files can reach (`vitest --changed`).
+
+local code = List("**/*.ts", "**/*.tsx", "**/*.mts", "**/*.js", "**/*.mjs")
+
+local format = new Step {
+  glob = List(
+    "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.js", "**/*.mjs", "**/*.json",
+    "**/*.jsonc", "**/*.md", "**/*.mdx", "**/*.yml", "**/*.yaml", "**/*.css"
+  )
+  check = "pnpm exec oxfmt --check --no-error-on-unmatched-pattern {{ files }}"
+  fix = "pnpm exec oxfmt --no-error-on-unmatched-pattern {{ files }}"
+}
+
+local lint = new Step {
+  glob = code
+  check = "pnpm exec effect-tsgo oxlint {{ files }}"
+  fix = "pnpm exec effect-tsgo oxlint --fix {{ files }}"
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps {
+      ["format"] = format
+      ["lint"] = (lint) { depends = List("format") }
+    }
+  }
+  ["pre-push"] {
+    steps {
+      ["format"] = format
+      ["lint"] = lint
+      ["types"] {
+        glob = code
+        check = "pnpm typecheck:code"
+      }
+      ["tests"] {
+        glob = code
+        // A push with no range, as of a new branch, is compared with main.
+        check = "pnpm exec vitest run --changed {% if from_ref %}{{ from_ref }}{% else %}origin/main{% endif %}"
+      }
+    }
+  }
+  ["check"] {
+    steps {
+      ["format"] = format
+      ["lint"] = lint
+    }
+  }
+  ["fix"] {
+    fix = true
+    steps {
+      ["format"] = format
+      ["lint"] = (lint) { depends = List("format") }
+    }
+  }
+}

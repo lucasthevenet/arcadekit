@@ -1259,9 +1259,17 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
           world.get(rocks[0]!, Position)!.x,
           world.get(flatRocks[0]!, Transform2d.Position)!.x,
         ];
+        // A colour out of range, drawn clamped in the first frame, as a fade
+        // that overshoots is: it costs the frames after it nothing.
+        if (colored) {
+          yield* hand.set(rocks[0]!, Color.Rgb, { r: 2, g: -1, b: 2 });
+        }
         // Until the loops are compiled, and whatever is made once is made.
         for (let i = 0; i < 200; i++) {
           yield* step();
+          if (colored && i === 0) {
+            yield* hand.set(rocks[0]!, Color.Rgb, { r: 0.5, g: 0.5, b: 0.5 });
+          }
         }
         const meshes = ["th/Crowd", "th/FlatCrowd"].map((name) =>
           meshOf(renderer.scene, name)

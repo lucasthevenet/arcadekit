@@ -273,7 +273,9 @@ describe("Arcade.Canvas", () => {
         );
         expect(open).toMatchObject({ layers: 1, layersMade: 1, apps: 0 });
         yield* turn(3);
-        expect(frames).toBe(3);
+        // A frame's loop goes on after the display hands it the frame, and
+        // may finish it on a later task: wait for its drawing, not assume it.
+        yield* until(() => frames === 3, "three frames drawn");
 
         // A run replaces the backdrop on the same canvas and layer.
         root.send(Message.ChangedRun({ run: { seed: 1 } }));
@@ -306,8 +308,10 @@ describe("Arcade.Canvas", () => {
         yield* Effect.sleep("50 millis");
         const drawn = frames;
         yield* turn(30);
-        yield* Effect.sleep("60 millis");
-        expect(frames).toBe(drawn + 30);
+        yield* until(
+          () => frames === drawn + 30,
+          "30 frames drawn while paused"
+        );
         expect(model().ticks).toBe(13);
         root.send(Message.ChangedPaused({ paused: false }));
         yield* Effect.sleep("50 millis");

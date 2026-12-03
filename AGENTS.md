@@ -37,12 +37,13 @@ An export that can fail returns an `Effect`, or an `Exit` if called where no Eff
 
 | Command | What it does |
 | --- | --- |
-| `pnpm install` | Install dependencies |
+| `pnpm install` | Install dependencies, and the git hooks of `hk.pkl` when hk is installed (`mise install`) |
 | `pnpm fix` | Format, and apply the lint fixes |
 | `pnpm check` | Check formatting and lint with Oxlint |
 | `pnpm typecheck` | Type-check the packages, their benchmarks, the examples, the docs site and `tooling/`, with `bun check` |
 | `pnpm typecheck:code` | The same without the docs site, every project of `tsconfig.check.json` at once |
-| `pnpm test` | Run all tests with Vitest |
+| `pnpm test` | Run all tests with Vitest, in a random order that the run prints as its seed |
+| `pnpm test --sequence.seed <seed>` | Run them again in the order of that seed |
 | `pnpm test <file>` | Run one test file |
 | `pnpm test:times` | Write the times of `main`'s last CI run into `tooling/build/test-times.json`, which splits the test shards |
 | `pnpm build` | Type-check, build the packages, and build the docs site |
@@ -70,6 +71,10 @@ Examples:
 | --- | --- |
 | `pnpm --filter @arcadekit/example-<folder> start` | The example in `examples/<folder>` |
 | `pnpm --filter @arcadekit/example-relay check <address>` | A check of a relay at that address |
+
+## Git hooks
+
+`hk.pkl` sets them, and `hk install` puts them in a checkout. Before a commit, hk formats and lints the staged files and stages its fixes. Before a push, it checks the format and lint of the changed files, runs `pnpm typecheck:code`, and runs the tests the changed files reach (`vitest run --changed`).
 
 ## CI
 

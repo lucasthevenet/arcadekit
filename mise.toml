@@ -1,0 +1,3 @@
+# Tools the repository uses outside node_modules: `mise install`.
+[tools]
+hk = "2.15.0"
