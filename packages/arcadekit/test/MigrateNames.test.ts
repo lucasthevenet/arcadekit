@@ -21,7 +21,6 @@ import {
   World,
 } from "../src/index.ts";
 
-/** A save of a world that holds an entity of each list of components, of a version of the game. */
 const savedWith = (
   version: number,
   ...entities: readonly (readonly ComponentInput[])[]
@@ -33,7 +32,6 @@ const savedWith = (
   return { version, world: world.snapshot() };
 };
 
-/** The values a save's tables hold of each component, by its name and its fields' names. */
 const heldIn = (save: Save.Save) => {
   const world = readSnapshot(save.world);
   return Object.fromEntries(
@@ -51,7 +49,6 @@ const heldIn = (save: Save.Save) => {
   );
 };
 
-/** Where a save holds a state: its value, the value it is going to, and the tags of its values. */
 const stateIn = (save: Save.Save, state: string) => {
   const world = readSnapshot(save.world);
   const { columns } = world.singletons.find(
@@ -66,18 +63,15 @@ const stateIn = (save: Save.Save, state: string) => {
   };
 };
 
-/** The message a migration of a save of version 0 by one step is refused with. */
 const refusedBy = (save: Save.Save, moves: readonly Migrate.Move[]) =>
   Effect.map(
     Effect.flip(Migrate.migrate(save, 1, [Migrate.step(0, moves)])),
     (refused) => refused.message
   );
 
-/** A save of an app started fresh. */
 const saveOf = <E>(made: Effect.Effect<App.Any, E>) =>
   Effect.flatMap(made, (app) => Effect.orDie(Save.make(app)));
 
-/** A field of each entity that has a component, in the order of the values. */
 const valuesOf = (
   app: Pick<App.Any, "read">,
   component: ComponentDef,
@@ -91,7 +85,6 @@ const valuesOf = (
       .toSorted((a, b) => Number(a) - Number(b));
   });
 
-/** Version 0: hit points are `rn/Hp`. */
 const version0 = () => {
   const Hp = Component.define("rn/Hp", { points: Field.f32 });
   return App.define({
@@ -106,7 +99,6 @@ const version0 = () => {
   });
 };
 
-/** Version 1: hit points are `rn/Health`, which a save of version 0 holds as `rn/Hp`. */
 const version1 = () => {
   const Health = Component.define("rn/Health", { points: Field.f32 });
   return App.define({
@@ -122,10 +114,6 @@ const version1 = () => {
   });
 };
 
-/**
- * Version 2: hit points count tenths, and `rn/Hp` is a shield, a component
- * new to the game under the name hit points had in version 0.
- */
 const version2 = () => {
   const Health = Component.define("rn/Health", { points: Field.f32 });
   const Hp = Component.define("rn/Hp", { shield: Field.u8 });
@@ -307,7 +295,6 @@ describe("a name a game used again", () => {
     () =>
       Effect.gen(function* () {
         const Pos0 = Component.define("vn/Pos", { y: Field.f32 });
-        // Version 1 holds `x` under the name `y`, and `y` is new in version 2.
         const Spot = Component.define("vn/Pos", { y: Field.u8, x: Field.f32 });
         const Lit = Component.define("vn/Pos", { y: Field.bool, x: Field.f32 });
         const games = [
@@ -407,6 +394,45 @@ describe("a name a game used again", () => {
           ])
         ).toMatch(
           /^The migration of the game from version 0 to version 1 failed: A payload of "vn\/Mend" is not one its schema takes/
+        );
+      })
+  );
+
+  it.effect(
+    "names a definition and a field as the save holds them just after the step when the save refuses a move, a name written only in a later step",
+    () =>
+      Effect.gen(function* () {
+        const failed = (save: Save.Save, migrations: Migrate.Migration[]) =>
+          Effect.map(
+            Effect.flip(Migrate.migrate(save, 2, migrations)),
+            (refused) => refused.message
+          );
+        const Hp = Component.define("vn/Hp", { points: Field.f32 });
+        const Vigor0 = Component.define("vn/Vigor", { points: Field.f32 });
+        const Health = Component.define("vn/Health", { points: Field.f32 });
+        expect(
+          yield* failed(
+            savedWith(0, [Hp.of({ points: 1 })], [Vigor0.of({ points: 2 })]),
+            [
+              Migrate.step(0, [Migrate.rename(Health, "vn/Hp")]),
+              Migrate.step(1, [Migrate.rename(Health, "vn/Vigor")]),
+            ]
+          )
+        ).toBe(
+          'The migration of the game from version 0 to version 1 failed: The save already holds a component named "vn/Vigor".'
+        );
+        const Pep0 = Component.define("vn/Pep", {
+          hp: Field.f32,
+          points: Field.f32,
+        });
+        const Pep = Component.define("vn/Pep", { pts: Field.f32 });
+        expect(
+          yield* failed(savedWith(0, [Pep0.of({ hp: 1, points: 2 })]), [
+            Migrate.step(0, [Migrate.rename(Pep, { pts: "hp" })]),
+            Migrate.step(1, [Migrate.rename(Pep, { pts: "points" })]),
+          ])
+        ).toBe(
+          'The migration of the game from version 0 to version 1 failed: "vn/Pep" already has a field named "points".'
         );
       })
   );
@@ -557,7 +583,7 @@ describe("a name a game used again", () => {
   );
 
   it.effect(
-    "changes a plugin's definition in the plugin's step under the name it has before a step of the game renames it",
+    "changes a plugin's definition in the plugin's step under the name it has before a step of the game renames it, and under its name now in a save the game's step has renamed",
     () =>
       Effect.gen(function* () {
         const Sprocket = Component.define("vn/Sprocket", { teeth: Field.u8 });
@@ -583,7 +609,6 @@ describe("a name a game used again", () => {
         expect(
           heldIn((yield* Save.fit(Game, { ...old, plugins })).save)
         ).toEqual({ "vn/Cog": { teeth: [10] } });
-        // Of the game's version 1, the save holds the name now.
         const renamed = savedWith(1, [Cog.of({ teeth: 6 })]);
         expect(
           heldIn((yield* Save.fit(Game, { ...renamed, plugins })).save)
@@ -600,7 +625,7 @@ describe("the renames of one step", () => {
   const Pair = Component.define("sw/Pair", { x: Field.u8, y: Field.u8 });
 
   it.effect(
-    "swap the names of two definitions, and refuse a name the save still holds after the others moved away",
+    "swap the names of two definitions, and refuse a name the save holds that no rename of the step frees",
     () =>
       Effect.gen(function* () {
         const old = savedWith(0, [OldA.of({ a: 1 })], [OldB.of({ b: 2 })]);
@@ -616,6 +641,21 @@ describe("the renames of one step", () => {
         });
         expect(yield* refusedBy(old, [Migrate.rename(A, "sw/B")])).toBe(
           'The migration of the game from version 0 to version 1 failed: The save already holds a component named "sw/A".'
+        );
+        const C = Component.define("sw/C", { c: Field.u8 });
+        const three = savedWith(
+          0,
+          [OldA.of({ a: 1 })],
+          [OldB.of({ b: 2 })],
+          [C.of({ c: 3 })]
+        );
+        expect(
+          yield* refusedBy(three, [
+            Migrate.rename(B, "sw/A"),
+            Migrate.rename(C, "sw/B"),
+          ])
+        ).toBe(
+          'The migration of the game from version 0 to version 1 failed: The save already holds a component named "sw/C".'
         );
       })
   );
@@ -641,7 +681,7 @@ describe("the renames of one step", () => {
   );
 
   it.effect(
-    "swap the names of two values of a state, and refuse a value the save still holds",
+    "swap the names of two values of a state, where it is and where it is going, and refuse a value the save still holds",
     () =>
       Effect.gen(function* () {
         const Light = State.define("sw/Light", ["off", "red", "green"]);
@@ -660,7 +700,6 @@ describe("the renames of one step", () => {
         );
         yield* played.tick(1);
         const saved = yield* Effect.orDie(Save.make(played));
-        // At "red", and going to "green".
         const world = readSnapshot(saved.world);
         world.singletons.find(
           (single) => single.component === "sw/Light"
@@ -796,7 +835,6 @@ describe("a field the save's component lacks", () => {
     "is left to the fit by a rename and a map, so one step fits the saves of a version that hold a field the fit added and those that don't",
     () =>
       Effect.gen(function* () {
-        // A later build of version 0 added `b` with no step: the fit adds it.
         const Thing0 = Component.define("pb/Thing", { a: Field.u8 });
         const Later0 = Component.define("pb/Thing", {
           a: Field.u8,
