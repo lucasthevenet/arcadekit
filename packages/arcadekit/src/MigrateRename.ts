@@ -38,7 +38,6 @@ export const columnsOf = (
   ...world.sparse
     .filter((set) => set.component === name)
     .map((set) => ({ columns: set.columns, count: set.members.length })),
-  // A singleton is one row.
   ...world.singletons
     .filter((single) => single.component === name)
     .map((single) => ({ columns: single.columns, count: 1 })),
@@ -61,7 +60,8 @@ export const fieldOf = (component: SnapshotComponent, field: string) => {
 /**
  * @internal Renames a component, or a singleton, with what its change queries
  * had yet to visit, so they go on from where they were. Its data is unchanged.
- * It throws when the save holds a component of the new name already.
+ * It throws when the save holds no component of the old name, or one of the
+ * new name already.
  */
 export const renameComponent = (
   world: SnapshotContents,
@@ -93,7 +93,11 @@ export const renameComponent = (
   }
 };
 
-/** @internal Renames a field of a component. Its values are unchanged. */
+/**
+ * @internal Renames a field of a component. Its values are unchanged. It
+ * throws when the save holds no such component or field. The caller has
+ * checked that the component has no field of the new name.
+ */
 export const renameField = (
   world: SnapshotContents,
   component: string,
@@ -145,7 +149,8 @@ export const renameState = (
 
 /**
  * @internal Renames the events of a name that are waiting to be read. Where
- * each system had read to goes with them.
+ * each system had read to goes with them. The caller has found them in the
+ * save, and none waiting under the new name.
  */
 export const renameEvent = (
   world: SnapshotContents,
@@ -162,7 +167,8 @@ export const renameEvent = (
 
 /**
  * @internal Renames the actions of a name queued for the next tick, each in
- * its place in the queue, among any of the new name queued already.
+ * its place in the queue, among any of the new name queued already. The
+ * caller has found the queue in the save.
  */
 export const renameAction = (
   world: SnapshotContents,

@@ -233,9 +233,11 @@ interface Queued {
  * compile, and names what the game no longer has by its old name. Each
  * throws, naming what it was asked for, when the save doesn't hold it.
  *
- * No change renames a component, a field, an event, an action or a state.
- * One whose name changed gives the name it had with `Migrate.was`, and the
- * load renames it before the step.
+ * No change renames a definition: a component, a field, an event, an action
+ * or a state. One whose name changed gives the name it had with
+ * `Migrate.was`, and a load renames it before each step. A tool that makes
+ * one of a snapshot's contents edits `world` for a rename. `renameStateValue`
+ * renames a value of a state, which has no definition of its own.
  *
  * @category Models
  */
@@ -639,10 +641,12 @@ export const step = (
  * - A name used again can't be given. A game whose version 1 renamed
  *   `game/Hp` to `game/Health`, and whose version 2 defines another
  *   `game/Hp`, can't keep `Migrate.was("game/Hp")` on `game/Health`, because
- *   an app that holds both throws where it is made. Without it, a load reads
- *   the `game/Hp` of a save of version 0 as the new one, and fits it as it
- *   fits any component that changed. Give a new definition a name no
- *   definition of an earlier version had.
+ *   a world that meets both throws. Without it, a load reads the `game/Hp`
+ *   of a save of version 0 as the new one: a field of the same name keeps
+ *   its values, any other is dropped, and a step that names `game/Health`
+ *   fails. Give a new definition a name no definition of an earlier version
+ *   had. A step from the version that held the old one can still rename it
+ *   by hand, in `world`.
  * - The names are the program's, not the game's: a load renames by the
  *   definition given a name last, whatever game it is of. A plugin's are
  *   read from the plugins of the game that loads the save.

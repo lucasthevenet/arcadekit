@@ -1017,7 +1017,7 @@ describe("a save from another version of the game", () => {
     >().toBeNever();
     expectTypeOf<Migrate.Contents>().toHaveProperty("renameStateValue");
     const edit = (save: Migrate.Contents) => {
-      // @ts-expect-error Health2 gives the name it had with `Migrate.was`
+      // @ts-expect-error `Contents` has no `renameComponent`
       save.renameComponent("mg/Hp", Health2);
     };
     expect(edit).toBeTypeOf("function");
