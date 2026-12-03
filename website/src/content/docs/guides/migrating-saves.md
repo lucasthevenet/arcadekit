@@ -91,12 +91,42 @@ const Game = App.define({ plugins: [Physics] });
 2. Each plugin's, after those of the plugins it depends on, in the order the app installs them.
 3. The game's.
 
-It then [fits](#change-a-component-with-no-migration) what they leave to the game's components and events, and loads it.
+Before each step, it renames each field the save holds under a name that the field gives with [`Migrate.was`](#rename-a-field), so every step names a field as the game does. It then [fits](#change-a-component-with-no-migration) what the steps leave to the game's components and events, and loads it.
 
 - A plugin the save doesn't list was added to the game since the save was written. Its steps don't run, as the save holds nothing of it to migrate.
 - A plugin the save lists that the game no longer has is ignored. What it left in the world is refused with `"unknown component"`, unless a step of the game's removes it, with `save.removeComponent`.
 - A save that lists no plugins, of a format arcadekit wrote before it recorded them or made as `{ version, world }`, reads as of arcadekit's version 0 and each plugin's version 0, so each plugin's steps run from the first.
 - A save of a later version of arcadekit, of a plugin or of the game is refused with `"newer version"`, and the message says whose version it is, as it does for `"no migration"` and `"migration failed"`.
+
+## Rename a field
+
+A field whose name changed gives each name it had with `Migrate.was`, piped, in a component, a relation's `fields` or a singleton. Every field pipes, as a query and a system do:
+
+```ts
+import { App, Component, Field, Migrate } from "arcadekit";
+
+const Ship = Component.define("game/Ship", {
+  shield: Field.f64.pipe(Migrate.was("armor", "plating")),
+});
+
+export const Game = App.define({
+  version: 1,
+  migrations: [
+    Migrate.step(0, (save) => {
+      // Saved as "armor" or "plating", the field is "shield" to each step.
+      save.mapField(Ship, "shield", (armor: number) => armor * 10);
+    }),
+  ],
+});
+```
+
+A load renames the field a save holds under one of those names, with its values, before each step runs, whatever the version, so the rename needs no step and no new version. It then fits the field as a field of its new name, so one that was also widened loads with both changes, and lists the rename as `FieldRenamed` with what it fitted.
+
+- A save that holds `shield` too keeps it and drops the other, and one that holds two of its old names keeps the first in its order of fields.
+- A field of a component that a step renames with `renameComponent` is renamed after that step.
+- A step that still renames the field, with `renameField(Ship, "armor", "shield")`, finds no `armor`, and the load fails with a message that says `Migrate.was` renamed it.
+- A name that is a field of the component now, or that two of its fields give, throws where the component is defined.
+- No save holds the names, and the hash doesn't read them.
 
 ## Change a component with no migration
 
@@ -106,23 +136,10 @@ After the migrations, whatever the version, a load fits each component of the sa
 | --- | --- |
 | Has a field the save doesn't hold | Gives the field what it holds in a component [added without a value](components.md#create-and-change-entities) |
 | No longer has a field the save holds | Drops the field with its values |
-| Gives a field, with `Migrate.was`, a name it had before | Renames the field the save holds under that name, with its values |
 | Holds its fields in another order | Puts them in the game's order |
 | Holds a number field in a wider type | Widens the field, each value as it was |
 
 The app logs a warning that lists each change the load made, and [`Save.fit`](#read-what-a-load-changed) returns them to the game. A save that needs none loads as it was written, and the app logs nothing.
-
-A renamed field gives each name it had with `Migrate.was`, in a component, a relation's `fields` or a singleton:
-
-```ts
-import { Component, Field, Migrate } from "arcadekit";
-
-const Ship = Component.define("game/Ship", {
-  shield: Field.f64.pipe(Migrate.was("armor", "plating")),
-});
-```
-
-A load renames the field a save holds under one of those names, then fits it as a field of its new name, so one that was also widened loads with both changes. A save that holds `shield` too keeps it and drops the other, and one that holds two of its old names keeps the first in its order of fields. A migration's step runs before the load renames, and sees the field under the name the save holds.
 
 A number field widens only to a type that holds every value of its old type. A `Field.bool` is saved as a `u8`, and a `Field.array` widens number for number when its length is the same:
 
@@ -139,7 +156,7 @@ The load refuses what it can't fit alone with `"component changed"`. For a field
 
 - A field of another type that may not hold each old value, such as an `f64` that is now an `f32`, an `i32` that is now a `u32`, or an `entity` that is now a number: `mapField`.
 - A `Field.array` of another length: `mapField`.
-- A field removed beside one added of the same type and length, which a load can't tell from a renamed field: `Migrate.was` piped to the new field when it was renamed, and `removeField` when it was removed.
+- A field removed beside one added of the same type and length, which a load can't tell from a renamed field: [`Migrate.was`](#rename-a-field) piped to the new field when it was renamed, and `removeField` when it was removed.
 - A component stored another way, such as a table that is now a sparse set.
 
 A change that keeps a field's name and type is not seen, and a `Field.u8` that is now a `Field.bool` is seen only by a number other than 0 or 1 in it. If a field now holds metres where it held pixels, or a `json` field holds objects of another shape, a save of the same version loads with no error and the game reads the old values as new ones. Increment the version with each such change, and convert the values in its migration with `mapField`.
@@ -201,7 +218,7 @@ A step, the game's or a plugin's, is given the whole save as `Migrate.Contents`,
 | --- | --- |
 | `renameComponent(old, Def)` | Renames a component or a singleton to its definition's name, with what its change queries had yet to visit, so they go on from where they were |
 | `removeComponent(old)` | Removes a component and every entity's values of it. The entities remain |
-| `renameField(Def, old, field)` | Renames a field to one of the definition's |
+| `renameField(Def, old, field)` | Renames a field to one of the definition's, unless the field gives `old` with [`Migrate.was`](#rename-a-field) and the load renamed it already |
 | `addField(Def, field, value)` | Adds a field of the definition's, of its kind and at its place, with one value for every entity |
 | `removeField(Def, old)` | Removes a field the definition no longer has |
 | `mapField(Def, field, map)` | Changes a field to the definition's kind, each value computed from the old one |
