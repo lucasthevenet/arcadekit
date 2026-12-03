@@ -388,9 +388,6 @@ export type Clashes<
  * - Its systems run in the order they are listed, after those of the plugins
  *   it depends on. A list in which a system watches a component ahead of one
  *   that writes it doesn't compile. See `System.Misordered`.
- * - A save records its `version` by its name, and a load runs its
- *   `migrations` after those of the plugins it depends on and before the
- *   game's. See `Migrate`.
  *
  * @category Constructors
  */
@@ -474,6 +471,6 @@ export const make = <
   layer: options.layer,
   setup: options.setup as Effect.Effect<void, unknown, unknown> | undefined,
   plugins: options.plugins ?? [],
-  version: versionOf(options.version, `The plugin "${name}"'s`),
+  version: versionOf(options.version, `The plugin "${name}"`),
   migrations: options.migrations ?? [],
 });

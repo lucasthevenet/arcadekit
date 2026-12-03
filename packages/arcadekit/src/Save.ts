@@ -197,13 +197,10 @@ export interface Fitted {
 
 /**
  * Reads a save as `App.make(game, { save })` and `Save.load` would, and makes
- * no app: it brings the save up to date with the kit's migrations, then each
- * plugin's, dependencies first, then the game's, fits it to the components
- * and events the program defines, and returns what the load would play from
- * with each change it made, which a load only logs. It fails with the
- * `Save.LoadRefused` the load would fail with. `game` is the game as
- * `App.define` makes it, of which it reads the version, the migrations and
- * the plugins.
+ * no app: it brings the save up to date as a load does, fits it to the
+ * components and events the program defines, and returns what the load would
+ * play from with each change it made, which a load only logs. It fails with
+ * the `Save.LoadRefused` the load would fail with.
  *
  *   const fitted = yield* Save.fit(game, save)
  *   for (const change of fitted.changes) {
@@ -287,7 +284,7 @@ const MAGIC = 0x56534b41;
 // world, not beside it. 3: so is where each system had read the events to,
 // and what its change queries had yet to visit. 4: no length of the log that
 // made it, which format 3 held and which a save of 3 is read without. 5: the
-// kit's version and each plugin's, which a save of 3 or 4 holds none of.
+// kit's version and each plugin's.
 const FORMAT = 5;
 /** The oldest format this version reads. */
 const OLDEST = 3;
@@ -332,10 +329,7 @@ const refuse = (
 
 /**
  * Decodes a save from bytes. It checks the save's own structure. The world
- * inside is checked when the save is loaded. A save that an arcadekit wrote
- * before saves held the versions of the kit and of the plugins holds no
- * `kit` and no `plugins`, and loads as of the kit's version 0 and each
- * plugin's 0.
+ * inside is checked when the save is loaded.
  *
  * Fails with `LoadRefused`: `"not a save"`, `"older format"` or
  * `"newer format"` for a save written by an earlier or a later version of

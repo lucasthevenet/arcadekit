@@ -472,7 +472,7 @@ describe("a save from another version of the game", () => {
       expect(error).toBeInstanceOf(Save.LoadRefused);
       expect(error.problem).toBe("newer version");
       expect(error.message).toBe(
-        "The save was written by version 3 of the game, and this is version 2. The game cannot read what a later version of itself wrote."
+        "The save was written by version 3 of the game, and this is version 2. An earlier version cannot read what a later one wrote."
       );
     })
   );
@@ -1348,7 +1348,7 @@ describe("a save from another version of a plugin", () => {
         expect(refused(Save.fit(Game, { ...save, kit: 1 }))).toEqual({
           problem: "newer version",
           message:
-            "The save was written by version 1 of the kit, and this is version 0. The kit cannot read what a later version of itself wrote.",
+            "The save was written by version 1 of the kit, and this is version 0. An earlier version cannot read what a later one wrote.",
         });
         expect(
           refused(fitWithKit({ version: 1, migrations: [] }, Game, save))
@@ -1383,7 +1383,7 @@ describe("a save from another version of a plugin", () => {
         ).toEqual({
           problem: "newer version",
           message:
-            'The save was written by version 3 of the plugin "mp/Hangar", and this is version 2. The plugin "mp/Hangar" cannot read what a later version of itself wrote.',
+            'The save was written by version 3 of the plugin "mp/Hangar", and this is version 2. An earlier version cannot read what a later one wrote.',
         });
         const Skipping = Plugin.make("mp/Hangar", {
           version: 2,
@@ -1422,7 +1422,7 @@ describe("a save from another version of a plugin", () => {
         ).toEqual({
           problem: "newer version",
           message:
-            "The save was written by version 1 of the game, and this is version 0. The game cannot read what a later version of itself wrote.",
+            "The save was written by version 1 of the game, and this is version 0. An earlier version cannot read what a later one wrote.",
         });
         expect(
           refused(

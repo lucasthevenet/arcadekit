@@ -75,23 +75,23 @@ export const taking = <A>(
 export type Versions = Omit<Required<Save>, "world">;
 
 /**
- * A game as a load brings a save up to it: its version and its steps, and
- * its plugins.
+ * A game as the owners of what its saves hold: its own version and steps,
+ * and its plugins with theirs.
  *
  * @internal
  */
-export type Loaded = Pick<
+export type Owners = Pick<
   App.Game<App.Systems, App.Handlers, App.Plugins>,
   "version" | "migrations" | "plugins"
 >;
 
 /**
  * The versions a game's saves hold: its own, the kit's, and that of every
- * plugin it reaches, dependencies first.
+ * plugin it reaches.
  *
  * @internal
  */
-export const versionsOf = (game: Loaded, kit: Owner = KIT): Versions => ({
+export const versionsOf = (game: Owners, kit: Owner = KIT): Versions => ({
   version: game.version,
   kit: kit.version,
   plugins: Object.fromEntries(
@@ -122,34 +122,31 @@ const refuse = (
   Exit.fail(new LoadRefused({ problem, message }));
 
 interface Track {
-  readonly whose: string;
+  readonly owner: string;
   readonly from: number;
   readonly to: number;
   readonly migrations: readonly Migration[];
 }
 
-const tracksOf = (save: Save, game: Loaded, kit: Owner): Track[] => {
+const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
   const listed = save.plugins;
   return [
     {
-      whose: "the kit",
+      owner: "the kit",
       from: save.kit ?? 0,
       to: kit.version,
       migrations: kit.migrations,
     },
-    ...flatten(game.plugins).flatMap(({ name, version, migrations }) => {
-      const from =
-        listed === undefined
-          ? 0
-          : Object.hasOwn(listed, name)
-            ? listed[name]
-            : undefined;
-      return from === undefined
-        ? []
-        : [{ whose: `the plugin "${name}"`, from, to: version, migrations }];
-    }),
+    ...flatten(game.plugins)
+      .filter(({ name }) => listed === undefined || Object.hasOwn(listed, name))
+      .map(({ name, version, migrations }) => ({
+        owner: `the plugin "${name}"`,
+        from: listed?.[name] ?? 0,
+        to: version,
+        migrations,
+      })),
     {
-      whose: "the game",
+      owner: "the game",
       from: save.version,
       to: game.version,
       migrations: game.migrations,
@@ -157,19 +154,17 @@ const tracksOf = (save: Save, game: Loaded, kit: Owner): Track[] => {
   ];
 };
 
-const capitalized = (text: string): string =>
-  text.charAt(0).toUpperCase() + text.slice(1);
-
 const stepped = (
   save: Save,
-  tracks: readonly Track[]
-): Exit.Exit<Uint8Array, LoadRefused> => {
-  const steps: { whose: string; from: number; migration: Migration }[] = [];
-  for (const { whose, from, to, migrations } of tracks) {
+  tracks: readonly Track[],
+  reached: Partial<Versions>
+): Exit.Exit<Save, LoadRefused> => {
+  const steps: { owner: string; from: number; migration: Migration }[] = [];
+  for (const { owner, from, to, migrations } of tracks) {
     if (from > to) {
       return refuse(
         "newer version",
-        `The save was written by version ${from} of ${whose}, and this is version ${to}. ${capitalized(whose)} cannot read what a later version of itself wrote.`
+        `The save was written by version ${from} of ${owner}, and this is version ${to}. An earlier version cannot read what a later one wrote.`
       );
     }
     for (let at = from; at < to; at++) {
@@ -177,14 +172,14 @@ const stepped = (
       if (migration === undefined) {
         return refuse(
           "no migration",
-          `The save was written by version ${from} of ${whose}, and this is version ${to}. There is no migration from version ${at} to version ${at + 1}.`
+          `The save was written by version ${from} of ${owner}, and this is version ${to}. There is no migration from version ${at} to version ${at + 1}.`
         );
       }
-      steps.push({ whose, from: at, migration });
+      steps.push({ owner, from: at, migration });
     }
   }
   if (steps.length === 0) {
-    return Exit.succeed(save.world);
+    return Exit.succeed(save);
   }
   let contents: Contents;
   try {
@@ -195,18 +190,22 @@ const stepped = (
     }
     throw error;
   }
-  for (const { whose, from, migration } of steps) {
+  for (const { owner, from, migration } of steps) {
     try {
       migration.migrate(contents);
     } catch (error) {
       return refuse(
         "migration failed",
-        `The migration of ${whose} from version ${from} to version ${from + 1} failed: ${error instanceof Error ? error.message : String(error)}`
+        `The migration of ${owner} from version ${from} to version ${from + 1} failed: ${error instanceof Error ? error.message : String(error)}`
       );
     }
   }
   try {
-    return Exit.succeed(writeSnapshot(contents.world));
+    return Exit.succeed({
+      ...save,
+      ...reached,
+      world: writeSnapshot(contents.world),
+    });
   } catch (error) {
     if (!(error instanceof SnapshotError)) {
       throw error;
@@ -214,8 +213,8 @@ const stepped = (
     const ran = tracks
       .filter(({ from, to }) => from < to)
       .map(
-        ({ whose, from, to }) =>
-          `${whose} from version ${from} to version ${to}`
+        ({ owner, from, to }) =>
+          `${owner} from version ${from} to version ${to}`
       );
     return error.problem === "cannot be saved"
       ? refuse(
@@ -227,8 +226,8 @@ const stepped = (
 };
 
 /**
- * `Migrate.migrate`, for a load that runs no Effect: a save brought up to a
- * version of the game, one step at a time.
+ * `Migrate.migrate` as an `Exit`: a save brought up to a version of the game
+ * by the game's steps alone.
  *
  * @internal
  */
@@ -237,22 +236,16 @@ export const migrated = (
   version: number,
   migrations: readonly Migration[]
 ): Exit.Exit<Save, LoadRefused> =>
-  Exit.map(
-    stepped(save, [
-      { whose: "the game", from: save.version, to: version, migrations },
-    ]),
-    (world) => (save.version === version ? save : { ...save, version, world })
+  stepped(
+    save,
+    [{ owner: "the game", from: save.version, to: version, migrations }],
+    { version }
   );
 
 /**
  * Fills an empty world, with the app's stores attached to it, from a save,
- * and returns the save as it was loaded, with what fitting it changed. The
- * save is brought up first by the kit's steps, then by each plugin's,
- * dependencies first, then by the game's, each from the version the save
- * holds of it. A save that holds no versions of the kit and of the plugins,
- * written before they had any, holds 0 of each. A plugin missing from a save
- * that lists the plugins was added since, and its steps don't run. The save
- * is then fitted to the game's components and events, and loaded.
+ * brought up to the game's versions and fitted to its components and events
+ * first, and returns the save as it was loaded, with what fitting it changed.
  *
  * @internal
  */
@@ -260,13 +253,13 @@ export const into = (
   world: World,
   events: EventBus,
   save: Save,
-  game: Loaded,
+  game: Owners,
   kit: Owner = KIT
 ): Exit.Exit<Fitted, LoadRefused> => {
-  const current = Exit.map(
-    stepped(save, tracksOf(save, game, kit)),
-    (bytes): Save =>
-      bytes === save.world ? save : { ...versionsOf(game, kit), world: bytes }
+  const current = stepped(
+    save,
+    tracksOf(save, game, kit),
+    versionsOf(game, kit)
   );
   if (Exit.isFailure(current)) {
     return Exit.failCause(current.cause);

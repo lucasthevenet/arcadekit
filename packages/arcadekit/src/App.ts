@@ -589,10 +589,9 @@ export interface Options<
    *
    * It is the version of what the game itself defines. What a plugin saves
    * has the plugin's own version and migrations, given to `Plugin.make`, and
-   * what the kit saves has the kit's. A save records each, and a load runs
-   * the kit's migrations first, then each plugin's, dependencies first, then
-   * the game's, each from the version the save holds of it. So a change of a
-   * plugin's needs no new version of the game.
+   * what the kit saves has the kit's. A save records each, and a load
+   * migrates each from the version the save holds of it, as `Migrate` says.
+   * So a change of a plugin's needs no new version of the game.
    *
    * At any version, the load then fits each component of the save to the
    * game's, matching fields by name, and logs a warning that lists what it
@@ -684,7 +683,7 @@ export const define = <
   plugins: options.plugins ?? ([] as unknown as readonly [...P]),
   systems: options.systems ?? ([] as unknown as readonly [...S]),
   handlers: options.handlers ?? ([] as unknown as readonly [...H]),
-  version: versionOf(options.version, "A game's"),
+  version: versionOf(options.version, "A game"),
   migrations: options.migrations ?? [],
 });
 
@@ -793,7 +792,7 @@ export class FrameChangedWorld extends Data.TaggedError(
  *   `App.Options.version` says, or because its bytes are damaged. It also
  *   fails when the save is from another version of the kit, of a plugin or
  *   of the game, and its migrations don't bring it up to this one. See
- *   `Migrate.migrate`.
+ *   `Migrate`.
  * - The app has a scope of its own, which `app.close` closes, so making it
  *   requires none. In that scope it builds its plugins' layers and listens to
  *   the devices of `Input.Source`. With `Sound.plugin`, it also opens

@@ -59,10 +59,10 @@ export const keepWhenWriting = (folder: URL, bytes: Uint8Array): void => {
     return;
   }
   const names = new Set(held.map(({ name }) => name));
-  const day = versionAndDay();
-  let name = `${day}.save`;
+  const stem = versionAndDay();
+  let name = `${stem}.save`;
   for (let nth = 2; names.has(name); nth++) {
-    name = `${day}.${nth}.save`;
+    name = `${stem}.${nth}.save`;
   }
   mkdirSync(folder, { recursive: true });
   writeFileSync(new URL(name, folder), bytes, { flag: "wx" });
