@@ -116,8 +116,8 @@ export const define = Component.define;
  * point at it. `"despawn"` despawns them too, as children go with their
  * parent. `"remove"` removes the relation from them and leaves them alive,
  * as for a relation to a target or an owner. Either way, nothing is left
- * pointing at a despawned entity. Piped to `Migrate.was`, a relation gives
- * the names it had, which a save may hold it under.
+ * pointing at a despawned entity. A pipe to `Migrate.was` is as
+ * `Component.define` takes it.
  *
  * `fields` are the relation's own fields, beside `target`, and are written
  * like any others. The target is not:

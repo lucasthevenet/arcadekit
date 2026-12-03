@@ -68,7 +68,7 @@ export type Write<T extends Singleton<Schema>> =
  * read-only, as a `Singleton.Read`. `yield* Singleton.Write(SomeSingleton)`
  * returns the same value with fields that can be assigned. Only the code of
  * the tick can ask for that one: a system of the tick, a handler or a
- * plugin's setup. It pipes, as a query does.
+ * plugin's setup.
  *
  * @category Models
  */

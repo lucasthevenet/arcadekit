@@ -1721,7 +1721,6 @@ describe("change queries in an app", () => {
         const loaded = yield* App.make(App.define({ handlers: [after] }), {
           save,
         });
-        // Only the entity shoved since the last glance counts as changed.
         expect(yield* Effect.exit(loaded.dispatch(Glance))).toEqual(
           Exit.succeed(1)
         );

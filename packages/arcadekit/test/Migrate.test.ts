@@ -380,10 +380,13 @@ describe("a component, a relation, a tag or a singleton piped to Migrate.was", (
     expectTypeOf(Level).toEqualTypeOf<
       Singleton.Singleton<{ floor: typeof Field.u8 }>
     >();
-    // A query that took it before it was piped holds it with its names.
+  });
+
+  it("is held by a query made before it was piped, with the names it had", () => {
     const Hull = Component.define("mw/Hull", { hp: Field.u8 });
     const Hulls = Query.all(Hull);
     Hull.pipe(Migrate.was("mw/Shell"));
+    expect(Hulls.terms[0]).toBe(Hull);
     expect(Hulls.terms[0].was).toEqual(["mw/Shell"]);
   });
 
@@ -410,7 +413,6 @@ describe("a component, a relation, a tag or a singleton piped to Migrate.was", (
     expect(() => world.singleton(Barge)).toThrow(
       'Migrate.was says both "mw/Frigate" and "mw/Barge" were "mw/Hulk": a save\'s "mw/Hulk" loads as one component.'
     );
-    // A world that meets one of them takes it.
     expect(new EcsWorld().singleton(Barge).x).toBe(0);
   });
 

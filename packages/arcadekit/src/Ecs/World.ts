@@ -300,7 +300,6 @@ export class World {
   private readonly sparseList: SparseSet[] = [];
   private views = new WeakMap<QuerySpec, QueryView>();
   private readonly componentsByName = new Map<string, ComponentDef>();
-  /** The registered components by each name `Migrate.was` gives them. */
   private readonly componentsByFormerName = new Map<string, ComponentDef>();
   /** Indexed by component id: true once registered, so the common check is a single read. */
   private readonly registered: (true | undefined)[] = [];
@@ -1676,8 +1675,8 @@ export class World {
    * name. The world registers a component itself the first time it stores or
    * queries it, so a call is needed only to look one up by name before then.
    * Its name is its identity in this world, and a second component with the
-   * same name throws, as does one whose name, or a name `Migrate.was` gives
-   * it, is a name another gives.
+   * same name throws, as does one that shares its name, or a name
+   * `Migrate.was` gives it, with another's name or former name.
    */
   register(def: ComponentDef): void {
     if (this.registered[def.id] === true) {

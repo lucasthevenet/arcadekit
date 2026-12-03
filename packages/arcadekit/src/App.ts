@@ -594,9 +594,8 @@ export interface Options<
    * So a change of a plugin's needs no new version of the game.
    *
    * A component or a field whose name changed gives the names it had with
-   * `Migrate.was`, piped: `Field.f64.pipe(Migrate.was("armor"))`. At any
-   * version, the load renames each component and field the save holds under
-   * one of them before each step runs, so a step names them as the game does.
+   * `Migrate.was`, piped: `Field.f64.pipe(Migrate.was("armor"))`. The load
+   * renames each, as `Migrate.was` says.
    *
    * The load then fits each component of the save to the game's, matching
    * fields by name, and logs a warning that lists what it changed, the

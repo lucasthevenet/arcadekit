@@ -9,9 +9,9 @@
  *     shield: Field.f64.pipe(Migrate.was("armor")),
  *   }).pipe(Migrate.was("game/Vessel"))
  *
- * Before each step, a load renames each component and field the save holds
- * under such a name, so a step names them as the game does. A step still
- * renames an event, an action, a state or a state's value.
+ * Before each step and in the fit, a load renames each component and field
+ * the save holds under such a name, so a step names them as the game does. A
+ * step still renames an event, an action, a state or a state's value.
  *
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
@@ -730,8 +730,8 @@ export const step = (
 /**
  * Gives a field, a component, a relation, a tag or a singleton the names it
  * had before, which a save may hold it under. A load renames it to its name,
- * with its data, before each step runs, so a step names it by its name now,
- * and the rename needs no step.
+ * with its data, before each step and in the fit, so a step names it by its
+ * name now, and the rename needs no step.
  *
  *   const Ship = Component.define("game/Ship", { shield: Field.f64.pipe(Migrate.was("armor")) }).pipe(Migrate.was("game/Vessel"))
  *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 }).pipe(Migrate.was("game/Stage"))
@@ -758,8 +758,7 @@ export const step = (
  *   throws where it is piped. A name that is another component's, or that
  *   two components give, throws where a world meets both.
  * - A field of a component that a step renames is renamed after that step.
- * - A step's `renameComponent` or `renameField` from a name it gives throws,
- *   as the load renamed it before the step.
+ * - A step's `renameComponent` or `renameField` from a name it gives throws.
  * - No save holds the names, and the world's hash doesn't read them.
  *
  * @category Combinators
