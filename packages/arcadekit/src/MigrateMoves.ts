@@ -500,13 +500,13 @@ export const refuseTwoNames = (moves: readonly Move[]): void => {
   for (const { list, holder, now, old } of renamesIn(moves)) {
     const whose = holder === undefined ? "" : ` of "${holder}"`;
     const from = oldOf.get(slotOf(list, holder, now));
-    if (from !== undefined) {
+    if (from !== undefined && from !== old) {
       throw new Error(
         `It renames "${now}"${whose} from two names, "${from}" and "${old}".`
       );
     }
     const to = nowOf.get(slotOf(list, holder, old));
-    if (to !== undefined) {
+    if (to !== undefined && to !== now) {
       throw new Error(
         `It renames "${old}"${whose} to two names, "${to}" and "${now}".`
       );
