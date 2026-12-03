@@ -64,8 +64,14 @@ const program = Effect.gen(function* () {
 | `handlers` | Its action handlers, from which `app.dispatch` is typed | None |
 | `layer` | Services for the whole app, built once. What it acquires is released when the app is closed | None |
 | `setup` | An Effect that runs on a fresh start, but not on a load, because the save already holds what it spawned | None |
+| `version` | The version of what the plugin saves, which a save records by the plugin's name | 0 |
+| `migrations` | Its steps from each version before, made with `Migrate.step` | None |
 
 Components, events and actions are plain values, exported from the plugin's module. A plugin doesn't list them, because a save finds each by its name. See [saving and loading](saving-and-loading.md#keep-a-game-savable).
+
+## Change what a plugin saves
+
+A plugin migrates what it saves itself. Increment its `version` whenever a save it wrote before needs a step to load as the plugin means it, and give that step in its `migrations`. A load runs a plugin's steps after those of the plugins it depends on, and before the game's, so a game that installs the new version of the plugin loads its old saves with no migration of its own. [Migrating a plugin's part of a save](migrating-saves.md#migrate-a-plugins-part-of-a-save) shows one.
 
 ## Provide a service
 

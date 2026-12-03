@@ -84,7 +84,7 @@ A save is named for the kit's version and the day it was written, `<version>-<da
 
 To write one, run `bun run saves`. It plays each game from its seed and writes its save, and refuses to write over a save that exists. State in the test that a load of it changes nothing, and commit the save.
 
-Add one when the kit changes what a save holds or how, such as a component, a field, a singleton, a state, an event or the snapshot's format, and when a game of the corpus changes what it saves. A change that makes a load fit an old save in another way states the new changes, or gives the game a migration. It never rewrites or removes a save. Give the kit's game each component, singleton, state or event the kit adds, and a game new to the corpus a `saves/` folder and a test, named in `READS` of `tooling/build/select.ts`.
+Add one when the kit changes what a save holds or how, such as a component, a field, a singleton, a state, an event or the snapshot's format, and when a game of the corpus changes what it saves. A change that makes a load fit an old save in another way states the new changes, or gives the game a migration. A change to what the kit saves that a load can't fit alone increments the kit's version, `KIT` in `packages/arcadekit/src/SaveVersions.ts`, and adds its step there, so no game writes that migration. It never rewrites or removes a save. Give the kit's game each component, singleton, state or event the kit adds, and a game new to the corpus a `saves/` folder and a test, named in `READS` of `tooling/build/select.ts`.
 
 ## Git hooks
 

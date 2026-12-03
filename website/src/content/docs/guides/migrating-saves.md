@@ -1,6 +1,6 @@
 ---
 title: "Migrating old saves"
-description: "A game's version says which saves it loads as they are. A migration turns a save an older version wrote into one the current version loads, naming what the game has now by its definition."
+description: "A save records the version of the game, of each plugin and of arcadekit. A migration, the game's or a plugin's, turns a save an older version wrote into one the current version loads, naming what the game has now by its definition."
 ---
 
 A **migration** turns a save written by an older version of your game into a save the current version loads. [Saving and loading](saving-and-loading.md) covers saves themselves.
@@ -53,11 +53,50 @@ const Duel = App.define({ plugins: [Game], version: 2, migrations });
 const load = (save: Save.Save) => App.make(Duel, { save });
 ```
 
-`App.define` takes the game's `version`, an integer that defaults to 0. Increment it whenever a save of the game before needs a migration to load as the game means it. A save records the version that wrote it:
+`App.define` takes the game's `version`, an integer that defaults to 0. Increment it whenever a save of the game before needs a migration to load as the game means it. A save records the game's version that wrote it, beside [each plugin's and arcadekit's](#migrate-a-plugins-part-of-a-save):
 
 - A save of the current version loads as it is.
 - An older save is migrated one version at a time, by the step `from` each version on the way, `Migrate.step(from, edit)`.
 - A newer save is refused with `"newer version"`.
+
+## Migrate a plugin's part of a save
+
+A save is migrated by whoever defines what changed in it. A plugin that changes what it saves has a version and migrations of its own, so each game that installs it loads its old saves with no migration of the game's:
+
+```ts
+import { App, Component, Field, Migrate, Plugin } from "arcadekit";
+
+// The plugin as it is now, version 1.
+export const Velocity = Component.define("physics/Velocity", {
+  x: Field.f32,
+});
+
+export const Physics = Plugin.make("physics/Physics", {
+  version: 1,
+  migrations: [
+    Migrate.step(0, (save) => {
+      // From version 0 of the plugin to version 1.
+      save.renameComponent("physics/Speed", Velocity);
+    }),
+  ],
+});
+
+// The game's version stays as it was.
+const Game = App.define({ plugins: [Physics] });
+```
+
+`Plugin.make` takes a `version` and `migrations` as `App.define` does, and a plugin's step is given the whole save, as a game's is. arcadekit keeps a version of its own for what the kit defines, such as the game's time, which is no version of the package. A save records the three: the game's, each plugin's by its name, and the kit's. A load brings each up to date from the version the save holds of it, in this order:
+
+1. arcadekit's steps.
+2. Each plugin's, after those of the plugins it depends on, in the order the app installs them.
+3. The game's.
+
+It then [fits](#change-a-component-with-no-migration) what they leave to the game's components and events, and loads it.
+
+- A plugin the save doesn't list was added to the game since the save was written. Its steps don't run, as the save holds nothing of it to migrate.
+- A plugin the save lists that the game no longer has is ignored. What it left in the world is refused with `"unknown component"`, unless a step of the game's removes it, with `save.removeComponent`.
+- A save that lists no plugins, of a format arcadekit wrote before it recorded them or made as `{ version, world }`, reads as of arcadekit's version 0 and each plugin's version 0, so each plugin's steps run from the first.
+- A save of a later version of arcadekit, of a plugin or of the game is refused with `"newer version"`, and the message says whose version it is, as it does for `"no migration"` and `"migration failed"`.
 
 ## Change a component with no migration
 
@@ -142,7 +181,7 @@ The changes come in the order the app's warning lists them. `fitted.save` loads 
 
 ## Change a save
 
-A step is given the save as `Migrate.Contents`, which changes it in place. Each change names what the game has now by its definition, and what it no longer has by its old name:
+A step, the game's or a plugin's, is given the whole save as `Migrate.Contents`, which changes it in place. Each change names what the game has now by its definition, and what it no longer has by its old name:
 
 | Change | Does |
 | --- | --- |
@@ -165,11 +204,11 @@ A step is given the save as `Migrate.Contents`, which changes it in place. Each 
 - A state's value that was renamed in the game and not in the save leaves a tag of a value the state no longer has, and the load is refused with `"unknown component"`. `renameStateValue` renames the tag with the value.
 - A migration turns an old save into a new game, so the log recorded before it doesn't replay against the migrated save.
 
-A save the migrations can't bring up to date is refused with `"no migration"` or `"migration failed"`, one the load can't then fit to the game's components with `"component changed"`, and a save of a newer version with `"newer version"`. [Read why a load was refused](saving-and-loading.md#read-why-a-load-was-refused) lists every reason.
+A save the migrations can't bring up to date is refused with `"no migration"` or `"migration failed"`, one the load can't then fit to the game's components with `"component changed"`, and a save of a newer version of arcadekit, a plugin or the game with `"newer version"`. [Read why a load was refused](saving-and-loading.md#read-why-a-load-was-refused) lists every reason.
 
 ## Read what a save holds
 
-`save.world` is the save in a plain form that describes itself, for what the changes don't do. It lists components by name with their fields, then tables, sparse sets and singletons, with one column of values per field. The game's time is one of the world's singletons, `arcadekit/Time`. Its `stores` hold what the app keeps of the game beside its entities, each as plain data under a name: the actions queued for the next tick under `Action.INTAKE`, as `{ queued }`, and the events waiting to be read under `Event.STORE`, as one `{ name, waiting, read }` for each event. `yield* Migrate.migrate(save, version, migrations)` runs a game's migrations on a save outside an app, and a tool that edits a snapshot makes its own with `new Migrate.Contents(readSnapshot(bytes))`.
+`save.world` is the save in a plain form that describes itself, for what the changes don't do. It lists components by name with their fields, then tables, sparse sets and singletons, with one column of values per field. The game's time is one of the world's singletons, `arcadekit/Time`. Its `stores` hold what the app keeps of the game beside its entities, each as plain data under a name: the actions queued for the next tick under `Action.INTAKE`, as `{ queued }`, and the events waiting to be read under `Event.STORE`, as one `{ name, waiting, read }` for each event. `yield* Migrate.migrate(save, version, migrations)` runs a game's migrations alone on a save outside an app, and leaves the versions of arcadekit and each plugin as they were. `Save.fit` runs them all. A tool that edits a snapshot makes its own with `new Migrate.Contents(readSnapshot(bytes))`.
 
 ## Read more
 
