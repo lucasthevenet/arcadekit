@@ -637,11 +637,55 @@ describe("the renames of one step", () => {
           ])
         ).toBe(`${failed} It renames "sw/X" to two names, "sw/A" and "sw/B".`);
         expect(
+          yield* refusedBy(old, [
+            Migrate.rename(Pair, { x: "p" }),
+            Migrate.rename(Pair, { x: "q" }),
+          ])
+        ).toBe(
+          `${failed} It renames "x" of "sw/Pair" from two names, "p" and "q".`
+        );
+        expect(
           yield* refusedBy(old, [Migrate.rename(Pair, { x: "z", y: "z" })])
         ).toBe(
           `${failed} It renames "z" of "sw/Pair" to two names, "x" and "y".`
         );
+        const Light = State.define("sw/Light", ["off", "red", "green"]);
+        expect(
+          yield* refusedBy(old, [
+            Migrate.rename(Light, { red: "a" }),
+            Migrate.rename(Light, { red: "b" }),
+          ])
+        ).toBe(
+          `${failed} It renames "red" of "sw/Light" from two names, "a" and "b".`
+        );
+        expect(
+          yield* refusedBy(old, [
+            Migrate.rename(Light, { red: "z", green: "z" }),
+          ])
+        ).toBe(
+          `${failed} It renames "z" of "sw/Light" to two names, "red" and "green".`
+        );
       })
+  );
+
+  it.effect("take a rename listed twice as one", () =>
+    Effect.gen(function* () {
+      const Vim = Component.define("sw/Vim", { p: Field.u8 });
+      const Vigor = Component.define("sw/Vigor", { x: Field.u8 });
+      const twice = yield* Migrate.migrate(
+        savedWith(0, [Vim.of({ p: 1 })]),
+        1,
+        [
+          Migrate.step(0, [
+            Migrate.rename(Vigor, "sw/Vim"),
+            Migrate.rename(Vigor, "sw/Vim"),
+            Migrate.rename(Vigor, { x: "p" }),
+            Migrate.rename(Vigor, { x: "p" }),
+          ]),
+        ]
+      );
+      expect(heldIn(twice)).toEqual({ "sw/Vigor": { x: [1] } });
+    })
   );
 });
 
