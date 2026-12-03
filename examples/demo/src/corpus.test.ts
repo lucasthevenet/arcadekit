@@ -17,7 +17,7 @@ const SAVES = new URL("saves/", import.meta.url);
 const saves = kept(SAVES);
 
 const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
-  "0.7.0-897e3e1.save": [],
+  "0.7.0-2026-12-03.save": [],
 };
 
 const played = Effect.gen(function* () {

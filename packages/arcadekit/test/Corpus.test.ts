@@ -17,14 +17,14 @@ const widenedToF64 = (component: string, field: string): Save.Change => ({
 });
 
 const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
-  "0.7.0-4769563.save": [
+  "0.7.0-2026-12-01.save": [
     widenedToF64("arcadekit/Transform2d.Position", "x"),
     widenedToF64("arcadekit/Transform2d.Position", "y"),
     widenedToF64("arcadekit/Transform3d.Position", "x"),
     widenedToF64("arcadekit/Transform3d.Position", "y"),
     widenedToF64("arcadekit/Transform3d.Position", "z"),
   ],
-  "0.7.0-897e3e1.save": [],
+  "0.7.0-2026-12-03.save": [],
 };
 
 describe("each save of the kit's game that a build wrote", () => {
