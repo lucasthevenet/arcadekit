@@ -93,10 +93,41 @@ const Game = App.define({ plugins: [Physics] });
 
 It then [fits](#change-a-component-with-no-migration) what they leave to the game's components and events, and loads it.
 
-- A plugin the save doesn't list was added to the game since the save was written. Its steps don't run, as the save holds nothing of it to migrate.
+- A plugin the save doesn't list, under its name or [a name it had](#rename-a-plugin), was added to the game since the save was written. Its steps don't run, as the save holds nothing of it to migrate.
 - A plugin the save lists that the game no longer has is ignored. What it left in the world is refused with `"unknown component"`, unless a step of the game's drops it, with `Migrate.drop`.
 - A save that lists no plugins, of a format arcadekit wrote before it recorded them or made as `{ version, world }`, reads as of arcadekit's version 0 and each plugin's version 0, so each plugin's steps run from the first.
 - A save of a later version of arcadekit, of a plugin or of the game is refused with `"newer version"`, and the message says whose version it is, as it does for `"no migration"` and `"migration failed"`.
+
+## Rename a plugin
+
+A save records each plugin's version by the plugin's name. A plugin whose name changed gives the name it had with `Migrate.was`, piped where the plugin is made:
+
+```ts
+import { App, Component, Field, Migrate, Plugin } from "arcadekit";
+
+export const Velocity = Component.define("physics/Velocity", {
+  x: Field.f32,
+});
+
+// Version 0 of the plugin was named "physics/Motion".
+export const Physics = Plugin.make("physics/Physics", {
+  version: 1,
+  migrations: [Migrate.step(0, [Migrate.rename(Velocity, "physics/Speed")])],
+}).pipe(Migrate.was("physics/Motion"));
+
+const Game = App.define({ plugins: [Physics] });
+```
+
+A load reads the plugin's version under `physics/Physics` when the save lists it. Otherwise it reads the version under the first name `Migrate.was` gave the plugin that the save lists, in the order given. It runs the plugin's steps from that version, in the [order](#migrate-a-plugins-part-of-a-save) it runs any plugin's.
+
+Every other rename is a move of a step, and a step runs from a version of whoever owns what it renames. A load finds a plugin's version by the plugin's name, so no step of the plugin can rename the plugin. The plugin gives the name it had on its definition instead.
+
+- A plugin renamed twice pipes `Migrate.was` once for each name it had, as `.pipe(Migrate.was("physics/Motion"), Migrate.was("physics/Move"))` does.
+- A save that lists the plugin under its name now and under a name it had is read under its name now.
+- A save made after the load lists the plugin under its name now. A load that runs no step leaves the save's list of plugins as it was, so `Save.fit` returns the save with the plugin under the name it had.
+- `Migrate.was` returns the plugin given, so a game or a plugin that took the plugin before holds it still.
+- The plugin's name now throws where it is piped. `App.make` dies, and `Save.fit` throws, for a name a plugin had that is another plugin's name, or that two plugins had.
+- No save holds the names `Migrate.was` gives.
 
 ## Change a component with no migration
 
