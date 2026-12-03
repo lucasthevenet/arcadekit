@@ -1152,6 +1152,28 @@ describe("a save from another version of a plugin", () => {
   );
 
   it.effect(
+    "fits as the very save given when no step runs, whichever plugins wrote it and whether it lists them",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const WithRadio = App.define({
+          plugins: [Hangar0, Plugin.make("mp/Radio", { version: 3 })],
+        });
+        expect(unwrap(Save.fit(WithRadio, save)).save).toBe(save);
+        const Bare = App.define({});
+        const none = unwrap(
+          yield* Effect.exit(Save.make(yield* App.make(Bare)))
+        );
+        expect(unwrap(Save.fit(WithRadio, none)).save).toBe(none);
+        const { version, world } = save;
+        const byHand = { version, world };
+        expect(
+          unwrap(Save.fit(App.define({ plugins: [Hangar0] }), byHand)).save
+        ).toBe(byHand);
+      })
+  );
+
+  it.effect(
     "runs the kit's steps, then each plugin's with its dependencies first, then the game's",
     () =>
       Effect.gen(function* () {
@@ -1164,7 +1186,7 @@ describe("a save from another version of a plugin", () => {
         const save = unwrap(
           yield* Effect.exit(Save.make(yield* App.make(Before)))
         );
-        expect(Object.keys(save.plugins)).toEqual([
+        expect(Object.keys(save.plugins ?? {})).toEqual([
           "mp/Base",
           "mp/Top",
           "mp/Side",

@@ -109,7 +109,7 @@ export const takeSave = (
   world: World,
   commands: CommandBuffer<Entity | Spawned>,
   versions: Versions
-): Exit.Exit<Required<Save>, Refused> =>
+): Exit.Exit<Save, Refused> =>
   Exit.map(
     taking(commands, "save", () => world.snapshot()),
     (bytes) => ({ ...versions, world: bytes })
@@ -155,28 +155,6 @@ const tracksOf = (save: Save, game: Loaded, kit: Owner): Track[] => {
       migrations: game.migrations,
     },
   ];
-};
-
-const holdsVersions = (
-  save: Save,
-  versions: Versions
-): save is Required<Save> => {
-  const { plugins } = save;
-  if (
-    save.version !== versions.version ||
-    save.kit !== versions.kit ||
-    plugins === undefined
-  ) {
-    return false;
-  }
-  const names = Object.keys(versions.plugins);
-  return (
-    names.length === Object.keys(plugins).length &&
-    names.every(
-      (name) =>
-        Object.hasOwn(plugins, name) && plugins[name] === versions.plugins[name]
-    )
-  );
 };
 
 const capitalized = (text: string): string =>
@@ -285,11 +263,10 @@ export const into = (
   game: Loaded,
   kit: Owner = KIT
 ): Exit.Exit<Fitted, LoadRefused> => {
-  const versions = versionsOf(game, kit);
   const current = Exit.map(
     stepped(save, tracksOf(save, game, kit)),
-    (bytes): Required<Save> =>
-      holdsVersions(save, versions) ? save : { ...versions, world: bytes }
+    (bytes): Save =>
+      bytes === save.world ? save : { ...versionsOf(game, kit), world: bytes }
   );
   if (Exit.isFailure(current)) {
     return Exit.failCause(current.cause);

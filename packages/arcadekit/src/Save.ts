@@ -69,7 +69,8 @@ export type { Change } from "./SaveConform.ts";
  * from the version the save holds of it. `kit` and `plugins` are optional, so
  * that a save made by hand as `{ version, world }` is one. Such a save, and
  * one that a build before they existed wrote, holds the kit's version 0 and
- * each plugin's 0. `Save.make` and a load always give both.
+ * each plugin's 0. `Save.make` always gives both, and so does a load that
+ * ran a step.
  *
  * @category Models
  */
@@ -136,8 +137,7 @@ export interface Save {
  */
 export const make = (
   app: Pick<App.Any, "phase">
-): Effect.Effect<Required<Save>, Refused> =>
-  Effect.suspend(() => partsOf(app).save());
+): Effect.Effect<Save, Refused> => Effect.suspend(() => partsOf(app).save());
 
 /**
  * Loads a save into an app, in place of the game it plays: the app, its
@@ -185,11 +185,12 @@ export const load = (
  */
 export interface Fitted {
   /**
-   * The save as the game loads it, which loads with no change, with the
-   * versions of the kit, of each plugin and of the game as they are: the
-   * very save given when it needed nothing.
+   * The save as the game loads it, which loads with no change: the very
+   * save given when no step ran and nothing was fitted. Once a step ran, it
+   * holds the versions of the kit, of each plugin and of the game as they
+   * are.
    */
-  readonly save: Required<Save>;
+  readonly save: Save;
   /** What the load changed to fit the save, in the order it warns of them. */
   readonly changes: readonly Change[];
 }
