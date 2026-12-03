@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Schema } from "effect";
 
 import {
   World as EcsWorld,
@@ -8,6 +8,7 @@ import {
 } from "../src/Ecs/index.ts";
 import type { ComponentDef, ComponentInput } from "../src/Ecs/index.ts";
 import {
+  Action,
   App,
   Commands,
   Component,
@@ -298,6 +299,115 @@ describe("a name a game used again", () => {
           "vn/Zest": { max: [9], pts: [40], lit: [1] },
         });
         expect(fitted.changes).toEqual([]);
+      })
+  );
+
+  it.effect(
+    "changes a field under the name another field has now, by its own kind",
+    () =>
+      Effect.gen(function* () {
+        const Pos0 = Component.define("vn/Pos", { y: Field.f32 });
+        // Version 1 holds `x` under the name `y`, and `y` is new in version 2.
+        const Spot = Component.define("vn/Pos", { y: Field.u8, x: Field.f32 });
+        const Lit = Component.define("vn/Pos", { y: Field.bool, x: Field.f32 });
+        const games = [
+          {
+            migrations: [
+              Migrate.step(0, [
+                Migrate.to(Spot, { map: { x: (y: number) => y / 2 } }),
+              ]),
+              Migrate.step(1, [
+                Migrate.rename(Spot, { x: "y" }),
+                Migrate.to(Spot, { insert: { y: 0 } }),
+              ]),
+            ],
+          },
+          {
+            migrations: [
+              Migrate.step(0, [
+                Migrate.to(Lit, { map: { x: (y: number) => y / 2 } }),
+              ]),
+              Migrate.step(1, [
+                Migrate.rename(Lit, { x: "y" }),
+                Migrate.to(Lit, { insert: { y: false } }),
+              ]),
+            ],
+          },
+        ];
+        for (const { migrations } of games) {
+          const game = App.define({ version: 2, migrations });
+          for (const old of [1000, 8]) {
+            const fitted = yield* Save.fit(
+              game,
+              savedWith(0, [Pos0.of({ y: old })])
+            );
+            expect(fitted.changes).toEqual([]);
+            expect(readSnapshot(fitted.save.world).components).toEqual([
+              {
+                name: "vn/Pos",
+                storage: "table",
+                fields: [
+                  { name: "y", kind: "u8" },
+                  { name: "x", kind: "f32" },
+                ],
+              },
+            ]);
+            expect(heldIn(fitted.save)).toEqual({
+              "vn/Pos": { y: [0], x: [old / 2] },
+            });
+          }
+        }
+      })
+  );
+
+  it.effect(
+    "names a definition and a field by their names now when a step refuses a value, whatever a later step renames them from",
+    () =>
+      Effect.gen(function* () {
+        const failed = (save: Save.Save, migrations: Migrate.Migration[]) =>
+          Effect.map(
+            Effect.flip(Migrate.migrate(save, 2, migrations)),
+            (refused) => refused.message
+          );
+        const Count = Component.define("vn/Count", { n: Field.u8 });
+        const Old = Component.define("vn/Old", { m: Field.u8 });
+        expect(
+          yield* failed(savedWith(0, [Old.of({ m: 1 })]), [
+            Migrate.step(0, [Migrate.to(Count, { map: { n: () => 300 } })]),
+            Migrate.step(1, [
+              Migrate.rename(Count, "vn/Old"),
+              Migrate.rename(Count, { n: "m" }),
+            ]),
+          ])
+        ).toBe(
+          'The migration of the game from version 0 to version 1 failed: The u8 field "n" of "vn/Count" cannot hold 300: it holds whole numbers from 0 to 255.'
+        );
+        const Heal = Action.define("vn/Heal", {
+          payload: Schema.Struct({ amount: Schema.Int }),
+        });
+        const Mend = Action.define("vn/Mend", {
+          payload: Schema.Struct({ by: Schema.Int }),
+        });
+        const app = yield* App.make(
+          App.define({
+            plugins: [
+              Plugin.make("vn/Healing", {
+                handlers: [Action.handler(Heal, function* () {})],
+              }),
+            ],
+          })
+        );
+        yield* app.enqueue(Heal, { amount: 3 });
+        expect(
+          yield* failed(yield* Effect.orDie(Save.make(app)), [
+            Migrate.step(0, [
+              Migrate.to(Mend, { payload: () => ({ by: 1.5 }) }),
+            ]),
+            Migrate.step(1, [Migrate.rename(Mend, "vn/Heal")]),
+          ])
+        ).toMatch(
+          /^The migration of the game from version 0 to version 1 failed: A payload of "vn\/Mend" is not one its schema takes/
+        );
       })
   );
 
