@@ -1127,6 +1127,47 @@ describe("a save's events, actions and states", () => {
       })
   );
 
+  it.effect(
+    "are dropped by name: a state with its tags, and the actions queued under the name alone",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(Version0Moves);
+        yield* app.tick(1);
+        yield* app.enqueue(Move0, { dx: 3 });
+        yield* app.enqueue(Wait0);
+        yield* app.enqueue(Move0, { dx: 4 });
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        const before = readSnapshot(save.world);
+        expect(before.singletons.map((single) => single.component)).toContain(
+          "mv/Phase"
+        );
+        const moved = readSnapshot(
+          (yield* Migrate.migrate(save, 1, [
+            Migrate.step(0, [
+              Migrate.drop("mv/Phase"),
+              Migrate.drop("mv/Move"),
+            ]),
+          ])).world
+        );
+        expect(moved.components.map(({ name }) => name)).toEqual(
+          before.components
+            .map(({ name }) => name)
+            .filter((name) => !name.startsWith("mv/Phase"))
+        );
+        expect(
+          moved.singletons.map((single) => single.component)
+        ).not.toContain("mv/Phase");
+        // The entities scoped to the state remain, without its tag.
+        expect(moved.tables.flatMap((table) => [...table.entities])).toEqual(
+          before.tables.flatMap((table) => [...table.entities])
+        );
+        const intake = moved.stores.find(
+          (store) => store.name === Action.INTAKE
+        )?.data as { queued: { name: string }[] };
+        expect(intake.queued.map(({ name }) => name)).toEqual(["mv/Wait"]);
+      })
+  );
+
   it.effect("are renamed with a state, its scoped tags among them", () =>
     Effect.gen(function* () {
       const app = yield* App.make(Version0Moves);
