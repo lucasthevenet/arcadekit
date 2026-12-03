@@ -188,9 +188,17 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
         const saved = [name, ...formerNames].find((each) =>
           Object.hasOwn(listed, each)
         );
-        return saved === undefined
-          ? []
-          : [{ owner, from: listed[saved]!, to: version, migrations }];
+        if (saved === undefined) {
+          return [];
+        }
+        return [
+          {
+            owner: saved === name ? owner : `${owner} listed as "${saved}"`,
+            from: listed[saved]!,
+            to: version,
+            migrations,
+          },
+        ];
       }
     ),
     {

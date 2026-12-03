@@ -2074,6 +2074,29 @@ describe("a save from another version of a plugin", () => {
       })
   );
 
+  it.effect(
+    "is refused with a message that names the plugin by its name now and by the name the save lists it under",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const Shipyard = Plugin.make("mp/Shipyard", {
+          version: 2,
+          migrations: hangarSteps,
+        }).pipe(Migrate.was("mp/Hangar"));
+        const { problem, message } = refusal(
+          Save.fit(App.define({ plugins: [Shipyard] }), {
+            ...save,
+            plugins: { "mp/Hangar": 5 },
+          })
+        );
+        expect({ problem, message }).toEqual({
+          problem: "newer version",
+          message:
+            'The save was written by version 5 of the plugin "mp/Shipyard" listed as "mp/Hangar", and this is version 2. An earlier version cannot read what a later one wrote.',
+        });
+      })
+  );
+
   it("takes in a plugin's migrations what Migrate.step makes", () => {
     const Typed = Plugin.make("mp/Typed", {
       version: 1,
