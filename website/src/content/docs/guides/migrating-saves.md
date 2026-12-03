@@ -125,7 +125,7 @@ Every other rename is a move of a step, and a step runs from a version of whoeve
 - A plugin renamed twice pipes `Migrate.was` once for each name it had, as `.pipe(Migrate.was("physics/Motion"), Migrate.was("physics/Move"))` does.
 - A save that lists the plugin under its name now and under a name it had is read under its name now.
 - A save made after the load lists the plugin under its name now. A load that runs no step leaves the save's list of plugins as it was, so `Save.fit` returns the save with the plugin under the name it had.
-- `Migrate.was` returns the plugin given, so a game or a plugin that took the plugin before holds it still.
+- `Migrate.was` returns a new plugin, and leaves the plugin given as it was. A game that reaches both is refused, as two plugins of one name.
 - The plugin's name now throws where it is piped. `App.make` dies, and `Save.fit` throws, for a name a plugin had that is another plugin's name, or that two plugins had.
 - No save holds the names `Migrate.was` gives.
 

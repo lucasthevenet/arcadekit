@@ -404,8 +404,9 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
  * gives the name it had on its definition instead. A plugin renamed twice
  * pipes `Migrate.was` once for each name it had.
  *
- * It returns the plugin given, with the name added to those it had, so a
- * game or a plugin that took the plugin before holds it still.
+ * It returns a new plugin, with the name added to those it had, and leaves
+ * the plugin given as it was. A game that reaches both is refused, as two
+ * plugins of one name.
  *
  * **Gotchas**
  *
@@ -427,11 +428,7 @@ export const was =
         `Migrate.was says "${name}" was "${name}", its name now.`
       );
     }
-    (plugin as { formerNames: readonly string[] }).formerNames = [
-      ...plugin.formerNames,
-      name,
-    ];
-    return plugin;
+    return { ...plugin, formerNames: [...plugin.formerNames, name] };
   };
 
 /**
