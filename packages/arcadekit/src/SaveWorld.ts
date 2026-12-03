@@ -180,23 +180,17 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
       migrations: kit.migrations,
     },
     ...flatten(game.plugins).flatMap(
-      ({ name, formerNames, version, migrations }) => {
-        const saved =
-          listed === undefined
-            ? name
-            : [name, ...formerNames].find((each) =>
-                Object.hasOwn(listed, each)
-              );
+      ({ name, formerNames, version, migrations }): Track[] => {
+        const owner = `the plugin "${name}"`;
+        if (listed === undefined) {
+          return [{ owner, from: 0, to: version, migrations }];
+        }
+        const saved = [name, ...formerNames].find((each) =>
+          Object.hasOwn(listed, each)
+        );
         return saved === undefined
           ? []
-          : [
-              {
-                owner: `the plugin "${name}"`,
-                from: listed?.[saved] ?? 0,
-                to: version,
-                migrations,
-              },
-            ];
+          : [{ owner, from: listed[saved]!, to: version, migrations }];
       }
     ),
     {
