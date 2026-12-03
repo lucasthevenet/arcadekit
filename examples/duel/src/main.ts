@@ -8,7 +8,7 @@
  *
  * The game is two plugins: the rules, and commentary that depends on them.
  *
- *   pnpm --filter @arcadekit/example-duel start
+ *   bun run --cwd examples/duel start
  */
 import { NodeRuntime } from "@effect/platform-node";
 import {

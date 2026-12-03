@@ -1,8 +1,9 @@
 name: Snapshot
 
 # Publishes arcadekit and @arcadekit/three to pkg.pr.new for every pull request and every push
-# to main, so a commit can be installed before it is released to npm. `--pnpm` packs with pnpm,
-# which turns @arcadekit/three's `workspace:^` on arcadekit into the snapshot of the same commit.
+# to main, so a commit can be installed before it is released to npm. `--bun` packs with
+# `bun pm pack`, which turns @arcadekit/three's `workspace:^` on arcadekit into the snapshot of
+# the same commit.
 # Needs the pkg.pr.new GitHub App installed on lucasthevenet/arcadekit: https://github.com/apps/pkg-pr-new
 # Pull requests from forks get no snapshot, so nothing outside the repository is published under its name.
 
@@ -38,12 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build:packages
-      - run: pnpm lint:packages
-      - run: pnpm exec pkg-pr-new publish --pnpm --comment=off ./packages/*
+      - uses: ./.github/actions/setup
+      - run: bun run build:packages
+      - run: bun run lint:packages
+      - run: bun run pkg-pr-new publish --bun --comment=off ./packages/*

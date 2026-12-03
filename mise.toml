@@ -1,3 +1,6 @@
 # Tools the repository uses outside node_modules: `mise install`.
 [tools]
+# Installs the workspace and runs its scripts. package.json pins the same version in
+# packageManager, which CI reads.
+bun = "1.4.5"
 hk = "2.15.0"

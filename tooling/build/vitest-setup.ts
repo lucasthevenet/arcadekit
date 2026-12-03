@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-// `pnpm test` runs this before every test file.
+// `bun run test` runs this before every test file.
 //
 // To `toEqual`, two errors made with `Data.TaggedError` that differ only in
 // their `message` are equal: it is the one field of an error that is not an

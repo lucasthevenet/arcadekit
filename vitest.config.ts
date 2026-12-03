@@ -2,7 +2,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 import { sourceCondition } from "./tooling/build/source-condition.ts";
 
-// `pnpm test`. The kit is tested from src/, with no build.
+// `bun run test`. The kit is tested from src/, with no build.
 export default defineConfig({
   plugins: [sourceCondition()],
   test: {

@@ -209,8 +209,8 @@ const formatExample = (code: string, width: number): string | undefined => {
   );
   try {
     return execFileSync(
-      "pnpm",
-      ["exec", "oxfmt", `--config=${config}`, "--stdin-filepath=example.ts"],
+      "bun",
+      ["run", "oxfmt", `--config=${config}`, "--stdin-filepath=example.ts"],
       { input: code, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] }
     ).replace(/\n$/u, "");
   } catch {
@@ -336,7 +336,7 @@ for (const file of files) {
   }
 }
 if (written.length > 0) {
-  execFileSync("pnpm", ["exec", "oxfmt", ...written], { stdio: "inherit" });
+  execFileSync("bun", ["run", "oxfmt", ...written], { stdio: "inherit" });
 }
 rmSync(scratch, { recursive: true, force: true });
 for (const one of left) {

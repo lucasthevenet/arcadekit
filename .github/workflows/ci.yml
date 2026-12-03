@@ -1,8 +1,8 @@
 name: CI
 
 # Jobs side by side, none waiting on another. Each sets up the same way
-# (.github/actions/setup), then runs its part of `pnpm check`, `pnpm typecheck`,
-# `pnpm test` and `pnpm build`.
+# (.github/actions/setup), then runs its part of `bun run check`, `bun run typecheck`,
+# `bun run test` and `bun run build`.
 
 on:
   pull_request:
@@ -12,8 +12,7 @@ on:
     branches: [main, next]
 
 # A pull request's new push cancels its run before. A push to main or next is never
-# cancelled: each one runs every test and records what the files took, and a job cancelled
-# while saving the cache leaves its key reserved, so that no later run can save it.
+# cancelled: each one runs every test and records what the files took.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -25,8 +24,7 @@ jobs:
   # The small checks in one job. Each step runs whether or not the one before it
   # failed, so the job lists every failure at once.
   #
-  # Every job ends with .github/actions/budget: with node_modules restored, a job that
-  # takes over 35s fails.
+  # Every job ends with .github/actions/budget: a job that takes over 35s fails.
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -35,14 +33,11 @@ jobs:
         with:
           filter: blob:none
       - uses: ./.github/actions/setup
-        with:
-          leave-out: lint
-          save: true
       - name: format
-        run: pnpm exec oxfmt --check
+        run: bun run oxfmt --check
       - name: lint
         if: ${{ !cancelled() }}
-        run: pnpm exec effect-tsgo oxlint
+        run: bun run effect-tsgo oxlint
       - name: test shards run every file
         if: ${{ !cancelled() }}
         run: node tooling/build/shards.ts --check 3
@@ -56,20 +51,17 @@ jobs:
         with:
           filter: blob:none
       - uses: ./.github/actions/setup
-        with:
-          leave-out: types
-          save: true
       # Every project but the docs site, which the build job types after its build.
       - name: typecheck
-        run: pnpm typecheck:code
+        run: bun run typecheck:code
       # The published shape of the packages: built and packed, then publint and
       # @arethetypeswrong/cli read the tarballs, so both see exactly what npm would get.
       - name: build packages
         if: ${{ !cancelled() }}
-        run: pnpm build:packages
+        run: bun run build:packages
       - name: lint packages
         if: ${{ !cancelled() }}
-        run: pnpm lint:packages
+        run: bun run lint:packages
       - uses: ./.github/actions/budget
 
   # The tests in shards, split by tooling/build/shards.ts by the times in
@@ -94,9 +86,6 @@ jobs:
           # A pull request is checked out as a merge commit: its first parent is the base.
           fetch-depth: 2
       - uses: ./.github/actions/setup
-        with:
-          leave-out: test
-          save: ${{ matrix.shard == '1/3' }}
       - name: choose files
         id: files
         env:
@@ -108,11 +97,11 @@ jobs:
           echo "Test files in shard ${{ matrix.shard }}: $count" >> "$GITHUB_STEP_SUMMARY"
       # Some tests read the packages' built declarations.
       - if: steps.files.outputs.count != '0'
-        run: pnpm build:packages
+        run: bun run build:packages
       # With no file, Vitest would run them all: a shard the change cannot reach runs none.
       - if: steps.files.outputs.count != '0'
-        run: pnpm exec vitest run --reporter=default --reporter=json --outputFile=test-times-${{ strategy.job-index }}.json $(cat "$RUNNER_TEMP/shard-files.txt")
-      # On main, what each file took, for `pnpm test:times` to bring into test-times.json.
+        run: bun run vitest run --reporter=default --reporter=json --outputFile=test-times-${{ strategy.job-index }}.json $(cat "$RUNNER_TEMP/shard-files.txt")
+      # On main, what each file took, for `bun run test:times` to bring into test-times.json.
       - if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
@@ -121,7 +110,7 @@ jobs:
           retention-days: 30
       - uses: ./.github/actions/budget
 
-  # `pnpm build` is `pnpm typecheck`, `pnpm build:packages` and `pnpm build:docs`. The
+  # `bun run build` is `bun run typecheck`, `bun run build:packages` and `bun run build:docs`. The
   # typecheck job types the code, the docs site's build builds the packages itself, and
   # this job then types the site and compiles the code on its pages, which reads the
   # types its build wrote.
@@ -133,8 +122,6 @@ jobs:
         with:
           filter: blob:none
       - uses: ./.github/actions/setup
-        with:
-          leave-out: types
-      - run: pnpm build:docs
-      - run: pnpm --filter @arcadekit/website typecheck:built
+      - run: bun run build:docs
+      - run: bun run --cwd website typecheck:built
       - uses: ./.github/actions/budget

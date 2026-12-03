@@ -2,7 +2,7 @@
  * A small simulation that uses every piece of the prototype, laid out as a
  * game is: a folder for each plugin, and this file, which makes the app.
  *
- *   pnpm --filter @arcadekit/example-demo start
+ *   bun run --cwd examples/demo start
  */
 import { NodeRuntime } from "@effect/platform-node";
 import {

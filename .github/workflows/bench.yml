@@ -16,7 +16,8 @@ on:
       - packages/arcadekit/bench/**
       - packages/three/src/**
       - packages/three/bench/**
-      - pnpm-lock.yaml
+      - bun.lock
+      - bunfig.toml
       - .github/workflows/bench.yml
 
 permissions:
@@ -40,7 +41,7 @@ jobs:
           fetch-depth: 2
       - id: diff
         run: |
-          if git diff --quiet HEAD^1 HEAD -- packages/arcadekit/src packages/arcadekit/bench pnpm-lock.yaml .github/workflows/bench.yml; then
+          if git diff --quiet HEAD^1 HEAD -- packages/arcadekit/src packages/arcadekit/bench bun.lock bunfig.toml .github/workflows/bench.yml; then
             echo changed=false >> "$GITHUB_OUTPUT"
           else
             echo changed=true >> "$GITHUB_OUTPUT"
@@ -72,18 +73,13 @@ jobs:
         with:
           # Every commit of the pull request, for what their messages say.
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
       # What is checked out is the pull request merged into its base, and the first
       # parent of that merge is the base: a second checkout of it, beside this one.
       - run: git worktree add ../base HEAD^1
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
         working-directory: ../base
-      - run: pnpm --filter arcadekit bench:compare "$GITHUB_WORKSPACE/../base" --suite ${{ matrix.suite }} --shard ${{ matrix.shard }}
+      - run: bun run --cwd packages/arcadekit bench:compare "$GITHUB_WORKSPACE/../base" --suite ${{ matrix.suite }} --shard ${{ matrix.shard }}
   # The loops that draw, on every pull request the workflow runs for: they are made of
   # arcadekit's source as much as of @arcadekit/three's. Every variant makes every run, 30 a
   # build, about a minute a variant, so eight shards of two or three.
@@ -99,13 +95,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
       - run: git worktree add ../base HEAD^1
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
         working-directory: ../base
-      - run: pnpm --filter @arcadekit/three bench:compare "$GITHUB_WORKSPACE/../base" --shard ${{ matrix.shard }}
+      - run: bun run --cwd packages/three bench:compare "$GITHUB_WORKSPACE/../base" --shard ${{ matrix.shard }}

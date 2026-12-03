@@ -34,7 +34,7 @@
  * What it does not: a slowdown of less than `FLOOR`, or several such one
  * after the other; and what the two suites, the storage core's and an app's
  * stages', leave out, such as an action's dispatch or a tick over 100,000
- * entities, which `pnpm --filter arcadekit bench` reports and nothing
+ * entities, which `bun run --cwd packages/arcadekit bench` reports and nothing
  * compares. Nor does it find a slowdown of most runs that leaves the
  * fastest where it was: issue #450 measured two builds of the loops that
  * draw whose fastest runs were within a tenth, and whose medians were up to

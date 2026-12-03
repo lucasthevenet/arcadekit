@@ -1,7 +1,7 @@
 // Compiles the `ts` blocks of the site's own pages (src/content/docs/) against the packages as they are in this
 // checkout, so that the code a page shows is code that compiles.
 //
-//   pnpm --filter @arcadekit/website snippets
+//   bun run --cwd website snippets
 //
 // - A block is a program of its own: it imports what it uses.
 // - A block with a title, ` ```ts title="rules.ts" `, is that file of its page. Starlight shows the
@@ -33,7 +33,7 @@ const root = path.resolve(site, "..");
 const DOCS = "website/src/content/docs";
 const out = path.join(site, ".snippets");
 
-// tsc, Oxlint and Vitest are the workspace's, found as `pnpm run` finds them, whatever started the
+// tsc, Oxlint and Vitest are the workspace's, found as `bun run` finds them, whatever started the
 // script: the site's `node_modules/.bin` and the repository's first on the PATH.
 const PATH =
   Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ??

@@ -1,0 +1,6 @@
+# bun install: what it lays out, and what it will not fetch.
+[install]
+# Each package reaches only what it declares, as pnpm laid it out.
+linker = "isolated"
+# A version is installed a day after it is published, not before: in seconds.
+minimumReleaseAge = 86400

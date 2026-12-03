@@ -11,7 +11,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const stage = yield* Alchemy.Stage;
     const site = yield* Cloudflare.Website.StaticSite("Docs", {
-      command: "pnpm run build",
+      command: "bun run build",
       outdir: "dist",
       // The build reads markdown from all over the repository (src/lib/pages.ts), which a hash
       // of this folder would miss, and it takes seconds. So it runs on every deploy.

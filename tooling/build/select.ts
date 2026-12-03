@@ -15,8 +15,8 @@ import path from "node:path";
 /** A change to a file that matches one of these runs every test file. */
 export const EVERYTHING: readonly RegExp[] = [
   // What is installed, and the workspace.
-  /^pnpm-lock\.yaml$/u,
-  /^pnpm-workspace\.yaml$/u,
+  /^bun\.lock$/u,
+  /^bunfig\.toml$/u,
   /(^|\/)package\.json$/u,
   // How the code is compiled and the tests run.
   /(^|\/)tsconfig[^/]*\.json$/u,

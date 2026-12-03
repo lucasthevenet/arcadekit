@@ -6,7 +6,7 @@
  * whether a frame of it allocates more. It ends with a failure if any is,
  * unless a commit of the change says it meant to.
  *
- *   pnpm --filter @arcadekit/three bench:compare <base checkout> [options]
+ *   bun run --cwd packages/three bench:compare <base checkout> [options]
  *
  *   --runs <n>        runs of each variant by each build: 30 when left out
  *   --only <a,b,...>  these variants alone
@@ -19,8 +19,8 @@
  * installed, at the commit to compare with:
  *
  *   git worktree add ../base origin/main
- *   (cd ../base && pnpm install --frozen-lockfile)
- *   pnpm --filter @arcadekit/three bench:compare "$PWD/../base"
+ *   (cd ../base && bun install --frozen-lockfile)
+ *   bun run --cwd packages/three bench:compare "$PWD/../base"
  *
  * The `Benchmarks` workflow, `.github/workflows/bench.yml`, runs it on a
  * pull request that touches the source or the benchmarks of either package,
@@ -85,7 +85,7 @@ const read = (printed: unknown): Measured => {
 };
 
 const { compared } = compare<Measured, Suite<Measured>>({
-  command: "pnpm --filter @arcadekit/three bench:compare",
+  command: "bun run --cwd packages/three bench:compare",
   folder: "packages/three",
   node: ["--import", "tsx", "--conditions=source"],
   suites: {

@@ -1,6 +1,6 @@
 import { Relay } from "arcadekit/Net";
 /**
- * A relay on this machine: `pnpm --filter @arcadekit/example-relay start`, then give each
+ * A relay on this machine: `bun run --cwd examples/relay start`, then give each
  * peer `Transport.layerWebSocket(Relay.address("ws://<this machine>:8787", { room, peer }))`.
  *
  * It is `Relay.make()` behind a WebSocket server, and all there is to

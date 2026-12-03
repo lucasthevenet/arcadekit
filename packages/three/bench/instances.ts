@@ -7,7 +7,7 @@
  * entity (the median of many frames, after warm-up), and as the bytes the
  * heap grew by per frame.
  *
- *   pnpm --filter @arcadekit/three bench
+ *   bun run --cwd packages/three bench
  *
  * `bench/compare.ts` runs them for two checkouts, turn and turn about, to
  * say whether a change made any of them slower. A variant is run on its own

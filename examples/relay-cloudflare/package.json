@@ -4,7 +4,7 @@
   "description": "A relay on Cloudflare, a Worker with a Durable Object per room, declared with Alchemy",
   "type": "module",
   "scripts": {
-    "start": "pnpm --filter arcadekit build && alchemy dev",
+    "start": "bun run --cwd ../../packages/arcadekit build && alchemy dev",
     "typecheck": "bun check --no-script -p ."
   },
   "dependencies": {

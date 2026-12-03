@@ -114,7 +114,7 @@ it.runIf(process.env.CI !== undefined)(
   () => {
     expect(
       built,
-      "packages/arcadekit/dist is missing: run pnpm build:packages before pnpm test, as ci.yml does"
+      "packages/arcadekit/dist is missing: run bun run build:packages before bun run test, as ci.yml does"
     ).toBe(true);
   }
 );

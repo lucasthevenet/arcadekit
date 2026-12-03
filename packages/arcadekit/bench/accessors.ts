@@ -15,7 +15,7 @@ import { runInNewContext } from "node:vm";
  * functions it has seen there, so running variants one after another in one
  * process makes later ones look slower than they are.
  *
- *   pnpm --filter arcadekit bench
+ *   bun run --cwd packages/arcadekit bench
  */
 import { Effect, Exit, Schema } from "effect";
 

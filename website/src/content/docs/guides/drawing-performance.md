@@ -44,7 +44,7 @@ The benchmark measures the work that `@arcadekit/three` does before Three.js dra
 The benchmark is in the repository, not in the published package. Run it from a checkout:
 
 ```sh
-pnpm --filter @arcadekit/three bench
+bun run --cwd packages/three bench
 ```
 
 It is in [`packages/three/bench`](../../../../../packages/three/bench).
