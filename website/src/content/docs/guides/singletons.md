@@ -40,7 +40,7 @@ A singleton lives in the world, so it is saved, hashed, and restored when an act
 
 - Until it is first written, it holds its initial value and is neither saved nor hashed. Reading it changes nothing, so a plugin that only reads a singleton doesn't change the hash of the game it observes.
 - Loading a save in which a singleton was never written gives it the initial value of the build that loads it.
-- Its name is one of the world's component names, and a save finds it by that name. To rename it, write a [migration](migrating-saves.md) with `Migrate`, as for a component. A field added, removed, reordered or widened loads with no migration, as a component's does.
+- Its name is one of the world's component names, and a save finds it by that name. To rename it, give a [migration](migrating-saves.md#change-a-save) a `Migrate.rename` of it, as for a component. A field added, removed, reordered or widened loads with no migration, as a component's does.
 - No entity can have it, and no query visits it. Spawning or adding it throws.
 
 ## Hold an array of numbers

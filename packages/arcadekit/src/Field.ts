@@ -75,8 +75,8 @@ export const u8 = Field.u8;
  *   the field was a `Field.u8` of 0 and 1 loads with no migration, as `false`
  *   and `true`, and a field changed from `Field.bool` to `Field.u8` loads as
  *   0 and 1. A save that holds another number there was of a count, and is
- *   refused with `"component changed"`: a migration's `mapField` turns the
- *   count into `true` or `false`.
+ *   refused with `"component changed"`: the `map` of a migration's
+ *   `Migrate.to` turns the count into `true` or `false`.
  *
  * @category Fields
  */
@@ -114,10 +114,11 @@ export const bool = Field.bool;
  *   the hash, a rewind and a refused action's rollback. Ask for the value
  *   again each tick that writes it.
  * - The length is part of the component, as a field's type is. A save of
- *   another length is refused with `"component changed"`, and a migration's
- *   `mapField` turns the old numbers into the new. A save whose numbers were
- *   of a type that the new one holds each of, such as `Field.f32` where the
- *   field now holds `Field.f64`, loads with them widened and no migration.
+ *   another length is refused with `"component changed"`, and the `map` of a
+ *   migration's `Migrate.to` turns the old numbers into the new. A save whose
+ *   numbers were of a type that the new one holds each of, such as
+ *   `Field.f32` where the field now holds `Field.f64`, loads with them
+ *   widened and no migration.
  * - An assignment, a spawn or a `set` given another number of numbers
  *   throws, naming the field.
  *

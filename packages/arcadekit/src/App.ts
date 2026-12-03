@@ -620,9 +620,9 @@ export interface Options<
   /**
    * How a save of an older version becomes one of the next: one migration per
    * version, each from `from` to `from + 1`. Only a game made from a save
-   * uses them, after the kit's and every plugin's. A step is given the whole
-   * save, so it can also remove what a plugin the game no longer has left in
-   * it.
+   * uses them, after the kit's and every plugin's. A step's moves reach the
+   * whole save, so one can also drop what a plugin the game no longer has
+   * left in it.
    */
   readonly migrations?: readonly Migrate.Migration[];
   /** The systems that belong to the game itself, not to a plugin. */

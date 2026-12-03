@@ -237,7 +237,7 @@ export interface Move {
  *   either.
  * - A save that holds the tag of a value the state no longer has fails to
  *   load with `Save.LoadRefused`, `"unknown component"`. A migration renames
- *   the value with `renameStateValue`, and the tag with it.
+ *   the value with `Migrate.rename`, and the tag with it.
  *
  *   const playing = State.scoped(Phase, "playing")
  *   const commands = yield* Commands.spawns(Wall, playing)
