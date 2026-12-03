@@ -168,7 +168,7 @@ const Build = System.tick("game/Build", function* () {
 
 The entities are despawned after the exit hooks and before the enter hooks, in order of their index. An exit hook still sees them, and decides what leaves with the state: an entity it gives the tag of the next state, or takes the tag from, stays, and one it spawns with the tag of the old state is despawned with the others. Each despawn takes with it the entities that point at it with a relation, as [Relations](relations.md#choose-what-happens-when-a-target-is-despawned) says, and [`Query.Removed`](queries.md#visit-only-what-changed) reads them in the tick's systems.
 
-An entity can have the tags of several states, and is despawned when the game leaves either. The tags are components like any other: they are saved, hashed and rewound. A save that holds the tag of a value the state no longer has fails to load with `Save.LoadRefused`, whose `problem` is `"unknown component"`: a migration renames or removes the tag, as [Migrating saves](migrating-saves.md) shows for any component.
+An entity can have the tags of several states, and is despawned when the game leaves either. The tags are components like any other: they are saved, hashed and rewound. A save that holds the tag of a value the state no longer has fails to load with `Save.LoadRefused`, whose `problem` is `"unknown component"`: a migration renames the value, and the tag with it, with `Migrate.rename(Phase, { playing: "play" })`, or drops the tag with `Migrate.drop`, as [Migrating saves](migrating-saves.md#change-a-save) shows.
 
 ## Run a system only in some states
 

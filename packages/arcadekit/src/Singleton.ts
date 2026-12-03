@@ -155,8 +155,8 @@ export const Write = <S extends Schema>(
  *   at the `initial` of the build that loads it.
  * - No entity has it, and no query visits it. Spawning it, or adding it to an
  *   entity, throws.
- * - A migration changes it with `Migrate.step`, by its definition, as it
- *   does a component.
+ * - The moves of a migration name it by its definition, as they do a
+ *   component.
  *
  * @category Constructors
  */

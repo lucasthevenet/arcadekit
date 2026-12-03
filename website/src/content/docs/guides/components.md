@@ -60,7 +60,7 @@ const Cool = System.tick("game/Cool", function* () {
 - A read hands out the world's own numbers, a `Float32Array` here, which a loop writes in place. `each` hands out a view of the entity's numbers, and `eachChunk` the whole column, the numbers of row `i` at `[i * 4, i * 4 + 4)`. `world.get` returns a copy.
 - A query that names the component in `Query.writes` counts its numbers written, as it does any field it hands out, and in `each` a read of the field counts as a write for a [change query](queries.md). A query that only reads the component hands out its numbers typed read-only.
 - Assigning an array, or giving one to a spawn or to `set`, copies its numbers in. An array of another length throws, naming the field.
-- The length is part of the component, as a field's type is. A save of another length is refused as a changed component, and a [migration](migrating-saves.md)'s `mapField` turns the old numbers into the new. A save whose numbers were of a type the new one holds each of, such as `Field.f32` where the field now holds `Field.f64`, loads with them widened and no migration.
+- The length is part of the component, as a field's type is. A save of another length is refused as a changed component, and the `map` of a [migration](migrating-saves.md#change-a-save)'s `Migrate.to` turns the old numbers into the new. A save whose numbers were of a type the new one holds each of, such as `Field.f32` where the field now holds `Field.f64`, loads with them widened and no migration.
 
 Other values use a field type that declares how snapshots and the hash treat them:
 
