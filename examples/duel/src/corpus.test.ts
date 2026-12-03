@@ -10,7 +10,9 @@ const Duel = App.define({ plugins: [Rules] });
 const SAVES = new URL("saves/", import.meta.url);
 const saves = kept(SAVES);
 
-const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {};
+const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
+  "0.7.0-897e3e1.save": [],
+};
 
 const fighter = Effect.fnUntraced(function* (app: App.Any, name: string) {
   const world = yield* app.read(World);

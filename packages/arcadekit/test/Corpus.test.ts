@@ -8,7 +8,9 @@ import { Kit, played } from "./kitGame.ts";
 const SAVES = new URL("saves/", import.meta.url);
 const saves = kept(SAVES);
 
-const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {};
+const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
+  "0.7.0-897e3e1.save": [],
+};
 
 describe("each save of the kit's game that a build wrote", () => {
   it("is listed with what a load of it changes", () => {
