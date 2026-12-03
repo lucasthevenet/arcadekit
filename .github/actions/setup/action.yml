@@ -1,7 +1,12 @@
 name: Setup
-description: Node, pnpm and the workspace's node_modules, restored whole when the lockfile is unchanged.
+description: Node, pnpm and the workspace's node_modules, restored when the lockfile is unchanged.
 
 inputs:
+  leave-out:
+    description: >-
+      The list in leave-out/ of what this job leaves out of node_modules, by its name: lint,
+      types or test. Each list is a cache of its own, so a job downloads only what it uses.
+    required: true
   save:
     description: Whether this job saves node_modules to the cache when it was not there. One job of a run does.
     default: "false"
@@ -14,9 +19,10 @@ runs:
     - uses: actions/setup-node@v4
       with:
         node-version: 22
-    # Every node_modules of the workspace, keyed by the lockfile and this file. A pull request
-    # reads the cache that the last push to main saved, so a pull request that leaves the
-    # lockfile alone restores it and installs nothing.
+    # Every node_modules of the workspace, keyed by the lockfile, this action and the job's
+    # list of what it leaves out. A pull request reads the cache that the last push to main
+    # saved, so a pull request that leaves the lockfile alone restores it and installs
+    # nothing.
     - id: modules
       uses: actions/cache/restore@v4
       with:
@@ -24,10 +30,24 @@ runs:
           node_modules
           */*/node_modules
           website/node_modules
-        key: modules-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', '*/*/package.json', 'website/package.json', '.github/actions/setup/action.yml') }}
+        key: modules-${{ runner.os }}-node22-${{ inputs.leave-out }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', '*/*/package.json', 'website/package.json', '.github/actions/setup/action.yml', format('.github/actions/setup/leave-out/{0}.txt', inputs.leave-out)) }}
     - if: steps.modules.outputs.cache-hit != 'true'
       shell: bash
       run: pnpm install --frozen-lockfile
+    # The job's list leaves its folders out, whether node_modules was restored or installed:
+    # a job that needs one of them fails on every run, not only when the cache is warm.
+    - shell: bash
+      env:
+        LIST: ${{ github.action_path }}/leave-out/${{ inputs.leave-out }}.txt
+      run: |
+        shopt -s nullglob
+        cd node_modules/.pnpm
+        left=0
+        while read -r glob; do
+          case "$glob" in ""|"#"*) continue ;; esac
+          for folder in $glob; do rm -rf "$folder"; left=$((left + 1)); done
+        done < "$LIST"
+        echo "Left out $left folders of node_modules/.pnpm, as $LIST lists."
     # One job saves what it installed, right after installing: the jobs of a run do not race
     # to save the same key, and a job cancelled later leaves no save half done.
     - if: steps.modules.outputs.cache-hit != 'true' && inputs.save == 'true'

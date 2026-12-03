@@ -36,6 +36,7 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/setup
         with:
+          leave-out: lint
           save: true
       - name: format
         run: pnpm exec oxfmt --check
@@ -55,6 +56,9 @@ jobs:
         with:
           filter: blob:none
       - uses: ./.github/actions/setup
+        with:
+          leave-out: types
+          save: true
       # Every project but the docs site, which the build job types after its build.
       - name: typecheck
         run: pnpm typecheck:code
@@ -90,6 +94,9 @@ jobs:
           # A pull request is checked out as a merge commit: its first parent is the base.
           fetch-depth: 2
       - uses: ./.github/actions/setup
+        with:
+          leave-out: test
+          save: ${{ matrix.shard == '1/3' }}
       - name: choose files
         id: files
         env:
@@ -126,6 +133,8 @@ jobs:
         with:
           filter: blob:none
       - uses: ./.github/actions/setup
+        with:
+          leave-out: types
       - run: pnpm build:docs
       - run: pnpm --filter @arcadekit/website typecheck:built
       - uses: ./.github/actions/budget

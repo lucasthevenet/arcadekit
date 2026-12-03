@@ -1,0 +1,9 @@
+# What the checks job leaves out of node_modules: the folders of node_modules/.pnpm that
+# these globs match. The lint is type-aware, so it keeps every package whose types the
+# examples and the site import, Alchemy's among them.
+#
+# Cloudflare's local runtime, which `alchemy dev` runs and CI never does.
+@cloudflare+workerd-linux-64@*
+# bun, which only `bun check` runs.
+bun@*
+@oven+bun-*
