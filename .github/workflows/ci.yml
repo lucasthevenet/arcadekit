@@ -11,9 +11,12 @@ on:
   push:
     branches: [main, next]
 
+# A pull request's new push cancels its run before. A push to main or next is never
+# cancelled: each one runs every test and records what the files took, and a job cancelled
+# while saving the cache leaves its key reserved, so that no later run can save it.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -32,6 +35,8 @@ jobs:
         with:
           filter: blob:none
       - uses: ./.github/actions/setup
+        with:
+          save: true
       - name: format
         run: pnpm exec oxfmt --check
       - name: lint

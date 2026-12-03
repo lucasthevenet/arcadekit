@@ -87,7 +87,7 @@ On a pull request, and on a push to `main` or `next`, `ci.yml` runs its jobs sid
   - A test that reads files its imports do not show is named in `READS` with what it reads, or in `READS_ONLY_WHAT_IT_IMPORTS` with why, or `tooling/build/select.test.ts` fails.
 - `build`: `pnpm build:docs`, which builds the packages itself, then `pnpm --filter @arcadekit/website typecheck:built`, which types the site and compiles the code on its pages against the types its build wrote.
 
-Each job sets up with `.github/actions/setup`, which restores every `node_modules` of the workspace from a cache keyed by the lockfile. A push to `main` saves it, and a pull request reads it.
+Each job sets up with `.github/actions/setup`, which restores every `node_modules` of the workspace from a cache keyed by the lockfile and the action itself. On a miss, every job installs, and the `checks` job alone saves what it installed, right after installing. A push to `main` saves it, and a pull request reads it. A new push to a pull request cancels its run before; a push to `main` or `next` is never cancelled, since a job cancelled while saving leaves the key reserved, and no later run could save it.
 
 Each job ends with `.github/actions/budget`, which fails it when it took over 35 seconds with `node_modules` restored, and reports its setup against 15. A job that has grown slow is a failure to fix, not a budget to raise.
 
