@@ -42,7 +42,8 @@ An export that can fail returns an `Effect`, or an `Exit` if called where no Eff
 | `pnpm check` | Check formatting and lint with Oxlint |
 | `pnpm typecheck` | Type-check the packages, their benchmarks, the examples, the docs site and `tooling/`, with `bun check` |
 | `pnpm typecheck:code` | The same without the docs site, every project of `tsconfig.check.json` at once |
-| `pnpm test` | Run all tests with Vitest |
+| `pnpm test` | Run all tests with Vitest, in a random order that the run prints as its seed |
+| `pnpm test --sequence.seed <seed>` | Run them again in the order of that seed |
 | `pnpm test <file>` | Run one test file |
 | `pnpm test:times` | Write the times of `main`'s last CI run into `tooling/build/test-times.json`, which splits the test shards |
 | `pnpm build` | Type-check, build the packages, and build the docs site |
