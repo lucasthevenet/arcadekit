@@ -27,7 +27,7 @@ const Health = Component.define("game/Health", {
   points: Field.f32,
 });
 const Struck = Event.define("game/Struck", Schema.Struct({ by: Schema.Int }));
-const Move = Action.define("game/Move", {
+const Walk = Action.define("game/Walk", {
   payload: Schema.Struct({ dx: Schema.Int, run: Schema.Boolean }),
 });
 const Phase = State.define("game/Phase", ["menu", "playing", "over"]);
@@ -41,7 +41,7 @@ const migrations = [
       map: { points: (hp: number) => hp / 2 },
     }),
     Migrate.rename(Struck, "game/Hit"),
-    Migrate.to(Move, {
+    Migrate.to(Walk, {
       payload: (old) => ({ ...(old as { dx: number }), run: false }),
     }),
     Migrate.rename(Phase, { playing: "play" }),
@@ -185,20 +185,21 @@ A step, the game's or a plugin's, lists its moves, and its moves reach the whole
 
 | Move | Does |
 | --- | --- |
-| `Migrate.rename(Def, "old")` | Gives a component, a relation, a tag, a singleton, an event, an action or a state the name it had in the save. A component keeps what its change queries had yet to visit, so they go on from where they were. A state keeps where it is, where it is going, and the tags of the entities scoped to its values. Waiting events keep each system's place in them, and queued actions their places in the queue |
+| `Migrate.rename(Def, "old")` | Renames what the save holds under `"old"` to the name of a component, a relation, a tag, a singleton, an event, an action or a state. A component keeps what its change queries had yet to visit, so they go on from where they were. A state keeps where it is, where it is going, and the tags of the entities scoped to its values. Waiting events keep each system's place in them, and queued actions their places in the queue |
 | `Migrate.rename(Def, { field: "old" })` | Renames fields of a component, a relation or a singleton, from the name each had to its name now. The values are unchanged |
 | `Migrate.rename(State, { value: "old" })` | Renames values of a state: where the state is, where it is going, and the tag of the entities scoped to each |
-| `Migrate.to(Def, { insert, map })` | Adds each field of `insert`, of its kind and at its place, with one value for every entity, and computes each value of each field of `map` anew from the old one, in the field's kind now |
+| `Migrate.to(Def, { insert, map })` | Adds each field of `insert`, of its kind and at its place, with one value for every entity, then computes each value of each field of `map` anew from the old one, in the field's kind now |
 | `Migrate.to(Event or Action, { payload })` | Computes anew the payload of each waiting event or queued action of the definition, from the old one in its JSON form |
 | `Migrate.drop("old")` | Removes what the save holds under a name: a component, a relation, a tag or a singleton with every entity's values of it, a state with the tags of its values, the waiting events and the queued actions. The entities remain |
 | `Migrate.drop(Def, "old")` | Removes a field the definition no longer has, with its values |
 | `Migrate.edit((world) => { ... })` | Edits the save by hand, in the form [read what a save holds](#read-what-a-save-holds) describes, for what no move does |
 
-- A step makes its renames of definitions first, then its renames of fields and of states' values, then its other moves, each kind in the order it lists them. A move finds a definition in the save under its name now, wherever the step lists the rename that gives it that name.
-- A field the definition doesn't have doesn't compile, nor does a value of the wrong type for one, a state's value it doesn't have, or a payload its schema doesn't give the type of.
+- A step makes its moves by kind, each kind in the order it lists them: its drops of names, its renames of definitions, its drops of fields, its renames of fields and of states' values, then its `to` and `edit` moves. A drop of a name finds what the save held before the step, so a step can drop a name and rename a definition onto it.
+- Every other move finds a definition under its name now, by the renames of its own step alone. A step that changes a definition which a later step renames lists that rename too. Without it, a save older than the rename holds the definition under the name it had, and the step leaves it as it is, with no error.
+- A field the definition doesn't have doesn't compile, nor does a value of the wrong type for one, a state's value it doesn't have, or a payload of another type than its schema's.
 - A move whose subject the save doesn't hold does nothing, as a save may never have held it: a save holds no component that no entity had, no singleton the game never wrote, no event with none waiting and no action with none queued.
-- A move throws, naming what it was asked for, on a rename onto a name the save holds already, on a field that a `map` or a rename names and the save's component doesn't have, and on a field `insert` adds that it has already. A migration that throws refuses the save with `"migration failed"`, and the message says whose migration, from which version, and what it threw.
-- A field of a number type also throws for a value it can't hold, such as a fraction in an `i32`, or 300 in a `u8`, which the typed array would store as something else. An entity is kept as its id, a `Field.bool` as 1 or 0, and a `ref` field encoded by its codec.
+- A move throws, naming what in the save stopped it, on a rename onto a name the save holds already, on a field that a `map` or a rename names and the save's component doesn't have, and on a field `insert` adds that it has already. A migration that throws refuses the save with `"migration failed"`, and the message says whose migration, from which version, and what it threw.
+- A field of a number type also throws for a value it can't hold, such as a fraction in an `i32`, or 300 in a `u8`, which the typed array would store as something else. `map` is given what the save holds, an entity's id, or -1 for none, a `Field.bool`'s 0 or 1, a `ref` field's encoded form, and returns what the game holds: an entity, `true` or `false`, the value the codec encodes.
 - Entities keep their ids, and two tables that only a dropped component kept apart are merged.
 - A state's value that was renamed in the game and not in the save leaves a tag of a value the state no longer has, and the load is refused with `"unknown component"`. `Migrate.rename(State, { value: "old" })` renames the tag with the value.
 - A migration turns an old save into a new game, so the log recorded before it doesn't replay against the migrated save.
@@ -235,11 +236,11 @@ A save of each version loads:
 - A save of version 1 holds them as `game/Health`, and no `game/Hp`. The step from version 1 counts their points in tenths.
 - A save of version 2 holds `game/Hp` as the shield, and loads as it is.
 
-A step runs only on a save of its version or older, so the step from version 0 meets `game/Hp` only as the hit points it was. A definition renamed in two versions is renamed by both steps to its name now: the later one finds nothing under the name it had in a save the earlier one renamed, and does nothing. A field or a state's value renamed in two versions is not: the later step's rename refuses a save the earlier one renamed, as its component has no field of the name it had. The earlier step renames such a field to the name it had then with `Migrate.edit`.
+A step runs only on a save of its version or older, so the step from version 0 meets `game/Hp` only as the hit points it was. A definition renamed in two versions is renamed by both steps to its name now: the later one finds nothing under the name it had in a save the earlier one renamed, and does nothing. A state's value renamed in two versions is renamed by both steps the same way. A field renamed in two versions is not: the later step's rename refuses a save the earlier one renamed, as its component has no field of the name it had. The earlier step renames such a field to the name it had then with `Migrate.edit`: the `name` of the field in `world.components`, and its column in each of `world.tables`, `world.sparse` and `world.singletons` that holds the component.
 
 ## Read what a save holds
 
-`save.world` is the save in a plain form that describes itself, `SnapshotContents`, which `Migrate.edit` gives a step for what the moves don't do. It lists components by name with their fields, then tables, sparse sets and singletons, with one column of values per field. The game's time is one of the world's singletons, `arcadekit/Time`. Its `stores` hold what the app keeps of the game beside its entities, each as plain data under a name: the actions queued for the next tick under `Action.INTAKE`, as `{ queued }`, and the events waiting to be read under `Event.STORE`, as one `{ name, waiting, read }` for each event. `yield* Migrate.migrate(save, version, migrations)` runs a game's migrations alone on a save outside an app, and leaves the versions of arcadekit and each plugin as they were. `Save.fit` runs them all. A tool that edits a snapshot reads it with `readSnapshot` of `arcadekit/Ecs`, and writes it back with `writeSnapshot`.
+`readSnapshot(save.world)`, of `arcadekit/Ecs`, is the save's world in a plain form that describes itself, `SnapshotContents`. `Migrate.edit` gives a step the same form, for what the moves don't do. It lists components by name with their fields, then tables, sparse sets and singletons, with one column of values per field. The game's time is one of the world's singletons, `arcadekit/Time`. Its `stores` hold what the app keeps of the game beside its entities, each as plain data under a name: the actions queued for the next tick under `Action.INTAKE`, as `{ queued }`, and the events waiting to be read under `Event.STORE`, as one `{ name, waiting, read }` for each event. `yield* Migrate.migrate(save, version, migrations)` runs a game's migrations alone on a save outside an app, and leaves the versions of arcadekit and each plugin as they were. `Save.fit` runs them all. A tool that edits a snapshot by hand writes what `readSnapshot` returned back with `writeSnapshot`.
 
 ## Read more
 

@@ -29,7 +29,7 @@
  *         Migrate.rename(Health, { points: "hp" }), // a field's name now, and the name it had
  *         Migrate.to(Health, { insert: { max: 10 } }), // a field of Health's, its kind Health's
  *         Migrate.rename(Struck, "game/Hit"),
- *         Migrate.to(Move, { payload: (old) => ({ ...(old as Move0), run: false }) }),
+ *         Migrate.to(Walk, { payload: (old) => ({ ...(old as Walk0), run: false }) }),
  *         Migrate.rename(Phase, { playing: "play" }),
  *         Migrate.drop("game/Crane"),
  *       ]),
@@ -38,14 +38,23 @@
  *
  * A save holds the components, the singletons, the states with the entities
  * scoped to their values, the events waiting to be read and the actions
- * queued, each by name. A step's moves change all of it, whoever it belongs
- * to, and entities keep their ids. A step makes its renames of definitions
- * first, then its renames of fields and of states' values, then its other
- * moves, each kind in the order it lists them. A move whose subject the save
- * doesn't hold, such as a component no entity had or an event with none
- * waiting, does nothing. A move the save refuses, such as a rename onto a
- * name the save holds already, throws, naming what it was asked for, and the
- * load fails with `"migration failed"`.
+ * queued, each by name. A step's moves reach all of it, whoever it belongs
+ * to, and entities keep their ids.
+ *
+ * A step makes its moves by kind, each kind in the order it lists them: its
+ * drops of names, its renames of definitions, its drops of fields, its
+ * renames of fields and of states' values, then its `to` and `edit` moves.
+ * A drop of a name finds what the save held before the step, so a step can
+ * drop a name and rename a definition onto it. Every other move finds a
+ * definition under its name now, by the renames of its own step alone. A
+ * step that changes a definition which a later step renames lists that
+ * rename too: without it, a save older than the rename holds the definition
+ * under the name it had, and the step leaves it as it is, with no error.
+ *
+ * A move whose subject the save doesn't hold, such as a component no entity
+ * had or an event with none waiting, does nothing. A move the save refuses,
+ * such as a rename onto a name the save holds already, throws, naming what
+ * in the save stopped it, and the load fails with `"migration failed"`.
  */
 import { Effect } from "effect";
 
@@ -84,9 +93,9 @@ export type Definition =
   | State.State<string>;
 
 /**
- * Computes a value anew from the one the save holds. The save doesn't record
- * the old value's type: the parameter declares it, and is `unknown` when it
- * declares none.
+ * Computes a value anew from the one the save holds. The save records the
+ * kind of the old field and no TypeScript type: the parameter declares the
+ * type, unchecked, and is `unknown` when it declares none.
  *
  * @category Type-level
  */
@@ -169,8 +178,8 @@ interface FieldChanges<S extends Fields> {
 }
 
 /**
- * Gives a definition of the game the name it had in the save, `had`. A
- * component, a relation, a tag or a singleton keeps its data and what its
+ * Renames what the save holds under the name `had` to the definition's name
+ * now. A component, a relation, a tag or a singleton keeps its data and what its
  * change queries had yet to visit, so they go on from where they were. A
  * state keeps where it is and where it is going, and the tag of the
  * entities scoped to each of its values. The events of an event waiting to
@@ -180,16 +189,17 @@ interface FieldChanges<S extends Fields> {
  *
  *   Migrate.rename(Health, "game/Hp")
  *
- * Given an object, it gives each field of a component, a relation or a
- * singleton the name it had, by the field's name now, or each value of a
- * state: where the state is, where it is going, and the tag of the entities
- * scoped to the value.
+ * Given an object, it renames fields of a component, a relation or a
+ * singleton, each from the name it had, the value, to its name now, the
+ * key. It renames values of a state the same way: where the state is, where
+ * it is going, and the tag of the entities scoped to the value.
  *
  *   Migrate.rename(Health, { points: "hp" })
  *   Migrate.rename(Phase, { playing: "play" })
  *
- * A save that holds nothing under the name it had is left as it is. A
- * rename onto a name the save holds already, of a definition or a key,
+ * A save that holds nothing under the name it had is left as it is, and so
+ * is a state the save holds nowhere at the value it had. A rename onto a
+ * name the save holds already, of a definition, a field or a state's value,
  * throws, and so does a field's when the save's component has no field of
  * the name it had.
  *
@@ -211,7 +221,7 @@ export function rename(
     ? { _tag: "Rename", definition, had }
     : {
         _tag: "RenameKeys",
-        definition: definition as Component,
+        definition: definition as Component | State.State<string>,
         had: had as Readonly<Record<string, string>>,
       };
 }
@@ -219,15 +229,18 @@ export function rename(
 /**
  * Changes fields of a component, a relation or a singleton to its
  * definition's: `insert` adds each field the save's component doesn't have,
- * of its kind and at its place, with the one value given for every entity,
- * and `map` computes each value of a field anew from the one the save holds,
- * in the field's kind now.
+ * of its kind and at its place, with the one value given for every entity.
+ * `map` then computes each value of a field anew from the one the save
+ * holds, in the field's kind now.
  *
  *   Migrate.to(Health, { insert: { max: 10 }, map: { points: (hp: number) => hp / 2 } })
  *
- * `map` is given a `ref` field's encoded form, an entity's id, or -1 where it
- * points at no entity, a `Field.bool`'s number, 0 or 1, a copy of a
- * `Field.array`'s numbers, and undefined for a `transient` field.
+ * `map` is given the value as the save holds it, by the kind the field had
+ * in the save: an entity's id, or -1 where it points at no entity, a
+ * `Field.bool`'s 0 or 1, a `ref` field's encoded form, a copy of a
+ * `Field.array`'s numbers, and undefined for a `transient` field. It returns
+ * the value as the game holds it: an entity, `true` or `false`, a `ref`
+ * field's value before its codec encodes it.
  *
  * Given an event or an action, it computes anew the payload of each of its
  * events waiting to be read or actions queued, from the one the save holds
@@ -312,6 +325,10 @@ export function drop(
  *     world.freed.reverse()
  *   })
  *
+ * A step makes its edits among its `to` moves, after its drops and its
+ * renames, wherever it lists them: an edit finds each definition, field and
+ * state's value under its name now.
+ *
  * @category Moves
  */
 export const edit = (edit: (world: SnapshotContents) => void): Move => ({
@@ -321,9 +338,7 @@ export const edit = (edit: (world: SnapshotContents) => void): Move => ({
 
 /**
  * Turns a save written by version `from` of a game, or of a plugin, into one
- * of version `from + 1`, by its moves: its renames of definitions first,
- * then its renames of fields and of states' values, then its other moves,
- * each kind in the order it lists them.
+ * of version `from + 1`, by its moves.
  *
  * **Gotchas**
  *

@@ -290,7 +290,7 @@ export const into = (
           error.problem === "unknown component"
             ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`Migrate.rename\`, or drops it with \`Migrate.drop\`.`
             : error.problem === "unknown store"
-              ? `${error.message} A step of \`Migrate.step\` renames them with \`Migrate.rename\`, and changes their payloads with the \`payload\` of \`Migrate.to\`.`
+              ? `${error.message} A step of \`Migrate.step\` takes it out of \`world.stores\` with \`Migrate.edit\`.`
               : error.message,
       })
     );

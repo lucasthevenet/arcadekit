@@ -33,7 +33,10 @@ const namesIn = (save: Save.Save) =>
       `${name}: ${fields.map((field) => field.name).join(", ")}`
   );
 
-/** Renames a field of a component in a save's world by hand, as no move does. */
+/**
+ * Renames a field of a table component, in a save's world, to a name its
+ * definition no longer has, which `Migrate.rename` doesn't take.
+ */
 const renameByHand =
   (component: string, from: string, to: string) =>
   (world: SnapshotContents): void => {

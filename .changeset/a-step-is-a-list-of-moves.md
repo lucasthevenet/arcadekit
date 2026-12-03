@@ -14,21 +14,22 @@ const migrations = [
       map: { armor: (armor: number) => armor * 2 },
     }),
     Migrate.rename(Struck, "game/Hit"),
-    Migrate.to(Move, { payload: (old) => ({ ...(old as Move0), run: false }) }),
+    Migrate.to(Walk, { payload: (old) => ({ ...(old as Walk0), run: false }) }),
     Migrate.rename(Phase, { playing: "play" }), // its scope tag with it
     Migrate.drop("game/Crane"),
   ]),
 ];
 ```
 
-A step makes its renames of definitions first, then its renames of fields and of states' values, then its other moves, each kind in the order it lists them. A move whose subject the save doesn't hold does nothing, as a save holds no component that no entity had, no event with none waiting and no action with none queued. A move throws, naming what it was asked for, on a rename onto a name the save holds already, on a field a `map` or a rename names that the save's component doesn't have, and on a field `insert` adds that it has already, and the load fails with `"migration failed"`. A load refused for a name a save holds, or for a field it can't fit alone, names the move that fits it.
+A step makes its moves by kind, each kind in the order it lists them: its drops of names, its renames of definitions, its drops of fields, its renames of fields and of states' values, then its `to` and `edit` moves. Every move but a drop of a name finds a definition under its name now, by the renames of its own step alone. A move whose subject the save doesn't hold does nothing, as a save holds no component that no entity had, no event with none waiting and no action with none queued. A move throws, naming what in the save stopped it, on a rename onto a name the save holds already, on a field a `map` or a rename names that the save's component doesn't have, and on a field `insert` adds that it has already, and the load fails with `"migration failed"`. A load refused for a component a save holds, or for a field it can't fit alone, names the move that fits it.
 
 **Breaking**
 
-- `Migrate.Contents` is gone, and `Migrate.step` takes a list of moves, not a function. `Migrate.step(from, (save) => { ... })` is `Migrate.step(from, [ ... ])`, and what a step did by hand to `save.world` it does in `Migrate.edit((world) => { ... })`, given the same `SnapshotContents`. A tool that edited a snapshot with `new Migrate.Contents(readSnapshot(bytes))` edits what `readSnapshot` returns, with `readSnapshot` and `writeSnapshot` of `arcadekit/Ecs`.
+- `Migrate.Contents` is gone, and `Migrate.step` takes a list of moves, not a function. `Migrate.step(from, (save) => { ... })` is `Migrate.step(from, [ ... ])`, and what a step did by hand to `save.world` it does in `Migrate.edit((world) => { ... })`, given the same `SnapshotContents`. A tool that changed a snapshot with the methods of `new Migrate.Contents(readSnapshot(bytes))` makes the same moves with `Migrate.migrate({ version: 0, world: bytes }, 1, [Migrate.step(0, moves)])`. One that edited `contents.world` by hand edits what `readSnapshot` of `arcadekit/Ecs` returns, and writes it back with `writeSnapshot`.
 - A `Migrate.Migration` holds its `moves`, of the type `Migrate.Move`, where it held a function, `migrate`.
-- A method that named something the save didn't hold threw. The move that replaces it does nothing.
-- A rename onto a name the save holds already throws for every kind, as `renameComponent` did. `renameAction` put the actions among those of the name, `renameEvent` left two entries of one name in the events waiting, and `renameStateValue` renamed where the state was or was going whatever it held.
+- A method that named a component, an event, an action or a state the save didn't hold threw. The move that replaces it does nothing, and so does `Migrate.drop(Def, "field")` for a field the save's component doesn't have. A rename or a `map` of such a field still throws.
+- A step's moves run by kind, not in the order written, as the methods of a step ran.
+- A rename onto a name the save holds already throws for every kind, as `renameComponent` did. `renameAction` put the actions among those of the name, `renameEvent` left two entries of one name in the events waiting, and `renameStateValue` renamed where the state was, or was going, even when the state was already at the new value or going to it.
 - Each method of `Migrate.Contents` is a move:
 
 | Method | Move |
