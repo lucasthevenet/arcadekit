@@ -1844,7 +1844,7 @@ describe("a save from another version of a plugin", () => {
   );
 
   it.effect(
-    "reads a plugin's version under its name now, or else under the first name `Migrate.was` gave it that the save lists",
+    "reads a plugin's version under its name now, or else under the first name `Migrate.was` gave it that the save lists, and runs no step of it when the save lists none",
     () =>
       Effect.gen(function* () {
         const save = yield* savedByHangar0;
@@ -1876,6 +1876,10 @@ describe("a save from another version of a plugin", () => {
           "mp/Shipyard 1",
           "mp/Shipyard 2",
         ]);
+        ran.length = 0;
+        const unlisted = { ...save, plugins: { "mp/Keep": 0 } };
+        expect(unwrap(Save.fit(Game, unlisted)).save).toBe(unlisted);
+        expect(ran).toEqual([]);
       })
   );
 
