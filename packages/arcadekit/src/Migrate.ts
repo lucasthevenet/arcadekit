@@ -44,28 +44,20 @@
 import { Effect, Exit, Schema } from "effect";
 
 import * as Action from "./Action.ts";
-import { makeColumn } from "./Ecs/Column.ts";
-import type { Column } from "./Ecs/Column.ts";
-import { NO_ENTITY, idOf, isEntity } from "./Ecs/component.ts";
-import type {
-  ComponentDef,
-  FieldKind,
-  NumberColumn,
-  ValueOf,
-} from "./Ecs/component.ts";
-import type {
-  SnapshotComponent,
-  SnapshotContents,
-  SnapshotTable,
-} from "./Ecs/contents.ts";
-import { renameInChanges } from "./Ecs/query.ts";
+import type { ComponentDef, ValueOf } from "./Ecs/component.ts";
+import type { SnapshotComponent, SnapshotContents } from "./Ecs/contents.ts";
 import * as Event from "./Event.ts";
+import {
+  addField,
+  mapField,
+  removeComponent,
+  removeField,
+  renameComponent,
+  renameField,
+} from "./MigrateMoves.ts";
 import type { LoadRefused, Save } from "./Save.ts";
-import { VISITS, VisitsData, migrated } from "./SaveWorld.ts";
+import { migrated } from "./SaveWorld.ts";
 import type * as State from "./State.ts";
-
-/** The field types that hold numbers, in a typed array. */
-type NumericKind = "f32" | "f64" | "i32" | "u32" | "u16" | "u8" | "entity";
 
 /**
  * What a migration names a component of the game by: its definition, or a
@@ -92,140 +84,6 @@ const listed = (world: SnapshotContents, name: string): SnapshotComponent => {
     );
   }
   return component;
-};
-
-/** Every set of columns the save holds for a component, with its row count. */
-const columnsOf = (
-  world: SnapshotContents,
-  name: string
-): { columns: Record<string, Column>; count: number }[] => [
-  ...world.tables
-    .filter((table) => table.components.includes(name))
-    .map((table) => ({
-      columns: (table.columns[name] ??= {}),
-      count: table.entities.length,
-    })),
-  ...world.sparse
-    .filter((set) => set.component === name)
-    .map((set) => ({ columns: set.columns, count: set.members.length })),
-  // A singleton is one row.
-  ...world.singletons
-    .filter((single) => single.component === name)
-    .map((single) => ({ columns: single.columns, count: 1 })),
-];
-
-const fieldOf = (component: SnapshotComponent, field: string) => {
-  const found = component.fields.find((each) => each.name === field);
-  if (found === undefined) {
-    throw new Error(
-      `"${component.name}" has no field named "${field}" in the save. It has: ${component.fields.map((each) => each.name).join(", ") || "none"}.`
-    );
-  }
-  return found;
-};
-
-/**
- * The values a field of each number type holds. A typed array stores anything
- * else as something it is not: a string as NaN or the number it parses to, 300
- * in a `u8` as 44, 1.5 in an `i32` as 1. An entity field holds an id, or the
- * one number below them that points at no entity.
- */
-const holds: Record<
-  NumericKind,
-  { readonly whole: boolean; min: number; max: number }
-> = {
-  f32: { whole: false, min: -Infinity, max: Infinity },
-  f64: { whole: false, min: -Infinity, max: Infinity },
-  i32: { whole: true, min: -2_147_483_648, max: 2_147_483_647 },
-  u32: { whole: true, min: 0, max: 4_294_967_295 },
-  u16: { whole: true, min: 0, max: 65_535 },
-  u8: { whole: true, min: 0, max: 255 },
-  entity: { whole: true, min: NO_ENTITY, max: Number.MAX_SAFE_INTEGER },
-};
-
-const isNumeric = (kind: FieldKind): kind is NumericKind => kind in holds;
-
-const shown = (value: unknown): string =>
-  typeof value === "string" ? JSON.stringify(value) : String(value);
-
-/**
- * A column of `count` rows of a field of `kind`, each the value `at` gives for
- * its row: `length` numbers for a `Field.array`. A number field throws for a
- * value it cannot hold, and says which.
- */
-const columnOf = (
-  component: string,
-  field: string,
-  kind: FieldKind,
-  count: number,
-  at: (row: number) => unknown,
-  length?: number
-): Column => {
-  const width = length ?? 1;
-  const made = makeColumn(kind, count * width);
-  if (!isNumeric(kind)) {
-    const boxed = made as unknown[];
-    for (let row = 0; row < count; row++) {
-      boxed[row] = at(row);
-    }
-    return made;
-  }
-  const { whole, min, max } = holds[kind];
-  const numbers = made as NumberColumn;
-  const refused = (value: unknown): Error =>
-    new Error(
-      `The ${kind}${length === undefined ? "" : `[${length}]`} field "${field}" of "${component}" cannot hold ${shown(value)}: it holds ${length === undefined ? "" : `${length} `}${whole ? `whole numbers from ${min} to ${max}` : "numbers"}.`
-    );
-  for (let row = 0; row < count; row++) {
-    const value = at(row);
-    const values =
-      length === undefined ? [value] : (value as ArrayLike<unknown>);
-    if (values?.length !== width) {
-      throw refused(value);
-    }
-    for (let i = 0; i < width; i++) {
-      const number = values[i];
-      if (
-        typeof number !== "number" ||
-        (whole && (!Number.isInteger(number) || number < min || number > max))
-      ) {
-        throw refused(value);
-      }
-      numbers[row * width + i] = number;
-    }
-  }
-  return made;
-};
-
-/**
- * A value of a field as its column holds it: an entity as its id, a boolean
- * as 1 or 0, a `ref` encoded.
- */
-const storedOf = (
-  def: ComponentDef,
-  field: string,
-  value: unknown
-): unknown => {
-  const at = def.fields.indexOf(field);
-  const kind = def.kinds[at];
-  if (kind === "entity") {
-    if (!isEntity(value)) {
-      throw new Error(
-        `The entity field "${field}" of "${def.name}" cannot hold ${shown(value)}: it holds an entity.`
-      );
-    }
-    return idOf(value);
-  }
-  if (def.bools.includes(field)) {
-    if (typeof value !== "boolean") {
-      throw new Error(
-        `The bool field "${field}" of "${def.name}" cannot hold ${shown(value)}: it holds true or false.`
-      );
-    }
-    return value ? 1 : 0;
-  }
-  const codec = def.codecs[at];
-  return codec === undefined ? value : codec.encode(value);
 };
 
 /** What a snapshot holds of the events waiting to be read. */
@@ -287,30 +145,7 @@ export class Contents {
   }
 
   private renamed(from: string, to: string): void {
-    const { world } = this;
-    const component = listed(world, from);
-    if (world.components.some((each) => each.name === to)) {
-      throw new Error(`The save already holds a component named "${to}".`);
-    }
-    component.name = to;
-    for (const table of world.tables) {
-      const at = table.components.indexOf(from);
-      if (at !== -1) {
-        table.components[at] = to;
-        table.columns[to] = table.columns[from] ?? {};
-        delete table.columns[from];
-      }
-    }
-    for (const set of [...world.sparse, ...world.singletons]) {
-      if (set.component === from) {
-        set.component = to;
-      }
-    }
-    const visits = world.stores.find((store) => store.name === VISITS);
-    // Visits that aren't as a world saves them make the load fail as "corrupt".
-    if (visits !== undefined && Schema.is(VisitsData)(visits.data)) {
-      visits.data = renameInChanges(visits.data, from, to);
-    }
+    renameComponent(this.world, listed(this.world, from), to);
   }
 
   /**
@@ -319,54 +154,7 @@ export class Contents {
    * with the later table's rows after the earlier one's.
    */
   removeComponent(name: string): void {
-    const { world } = this;
-    const component = listed(world, name);
-    world.components.splice(world.components.indexOf(component), 1);
-    world.sparse = world.sparse.filter((set) => set.component !== name);
-    world.singletons = world.singletons.filter(
-      (single) => single.component !== name
-    );
-    const merged = new Map<string, SnapshotTable>();
-    const tables: SnapshotTable[] = [];
-    for (const table of world.tables) {
-      const at = table.components.indexOf(name);
-      if (at !== -1) {
-        table.components.splice(at, 1);
-        delete table.columns[name];
-      }
-      const key = table.components.toSorted().join("\\u0000");
-      const first = merged.get(key);
-      if (first === undefined) {
-        merged.set(key, table);
-        tables.push(table);
-        continue;
-      }
-      // The same set of components as an earlier table: its rows move there.
-      const count = first.entities.length;
-      const entities = new Float64Array(count + table.entities.length);
-      entities.set(first.entities);
-      entities.set(table.entities, count);
-      first.entities = entities;
-      for (const [of, columns] of Object.entries(first.columns)) {
-        for (const [field, values] of Object.entries(columns)) {
-          const more = table.columns[of]?.[field];
-          if (more === undefined) {
-            continue;
-          }
-          if (Array.isArray(values)) {
-            columns[field] = [...values, ...(more as unknown[])];
-          } else {
-            const joined = new (values.constructor as Float32ArrayConstructor)(
-              entities.length
-            );
-            joined.set(values as Float32Array);
-            joined.set(more as Float32Array, count);
-            columns[field] = joined;
-          }
-        }
-      }
-    }
-    world.tables = tables;
+    removeComponent(this.world, listed(this.world, name));
   }
 
   /** Renames a field to one of its definition's. Its values are unchanged. */
@@ -375,19 +163,12 @@ export class Contents {
     from: string,
     to: keyof FieldsOf<C> & string
   ): void {
-    const def = defOf(component);
-    const listing = listed(this.world, def.name);
-    const field = fieldOf(listing, from);
-    if (listing.fields.some((each) => each.name === to)) {
-      throw new Error(`"${def.name}" already has a field named "${to}".`);
-    }
-    field.name = to;
-    for (const { columns } of columnsOf(this.world, def.name)) {
-      if (columns[from] !== undefined) {
-        columns[to] = columns[from];
-        delete columns[from];
-      }
-    }
+    renameField(
+      this.world,
+      listed(this.world, defOf(component).name),
+      from,
+      to
+    );
   }
 
   /**
@@ -403,48 +184,12 @@ export class Contents {
     value: ValueOf<FieldsOf<C>>[F]
   ): void {
     const def = defOf(component);
-    const listing = listed(this.world, def.name);
-    if (listing.fields.some((each) => each.name === field)) {
-      throw new Error(`"${def.name}" already has a field named "${field}".`);
-    }
-    const kind = def.kinds[def.fields.indexOf(field)]!;
-    const length = def.lengths[def.fields.indexOf(field)];
-    // Before the first field the save holds that the definition puts after it.
-    const order = def.fields.indexOf(field);
-    const after = listing.fields.findIndex(
-      (each) => def.fields.indexOf(each.name) > order
-    );
-    listing.fields.splice(
-      after === -1 ? listing.fields.length : after,
-      0,
-      length === undefined
-        ? { name: field, kind }
-        : { name: field, kind, length }
-    );
-    if (kind === "transient") {
-      return;
-    }
-    const stored = storedOf(def, field, value);
-    for (const { columns, count } of columnsOf(this.world, def.name)) {
-      columns[field] = columnOf(
-        def.name,
-        field,
-        kind,
-        count,
-        () => stored,
-        length
-      );
-    }
+    addField(this.world, listed(this.world, def.name), def, field, value);
   }
 
   /** Removes a field the component's definition no longer has, and its values. */
   removeField(component: Component, field: string): void {
-    const def = defOf(component);
-    const listing = listed(this.world, def.name);
-    listing.fields.splice(listing.fields.indexOf(fieldOf(listing, field)), 1);
-    for (const { columns } of columnsOf(this.world, def.name)) {
-      delete columns[field];
-    }
+    removeField(this.world, listed(this.world, defOf(component).name), field);
   }
 
   /**
@@ -467,47 +212,13 @@ export class Contents {
     map: (value: T) => ValueOf<FieldsOf<C>>[F]
   ): void {
     const def = defOf(component);
-    const listing = listed(this.world, def.name);
-    const found = fieldOf(listing, field);
-    const was = found.kind;
-    const wasLength = found.length;
-    const kind = def.kinds[def.fields.indexOf(field)]!;
-    const length = def.lengths[def.fields.indexOf(field)];
-    found.kind = kind;
-    if (length === undefined) {
-      delete found.length;
-    } else {
-      found.length = length;
-    }
-    for (const { columns, count } of columnsOf(this.world, def.name)) {
-      const old = columns[field];
-      if (kind === "transient") {
-        delete columns[field];
-        continue;
-      }
-      columns[field] = columnOf(
-        def.name,
-        field,
-        kind,
-        count,
-        (row) =>
-          storedOf(
-            def,
-            field,
-            map(
-              (was === "transient"
-                ? undefined
-                : wasLength === undefined
-                  ? old?.[row]
-                  : (old as NumberColumn | undefined)?.slice(
-                      row * wasLength,
-                      row * wasLength + wasLength
-                    )) as T
-            )
-          ),
-        length
-      );
-    }
+    mapField(
+      this.world,
+      listed(this.world, def.name),
+      def,
+      field,
+      map as (value: unknown) => unknown
+    );
   }
 
   // --- events and actions ----------------------------------------------------------
