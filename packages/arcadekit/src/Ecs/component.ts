@@ -156,6 +156,16 @@ export type FieldKind =
   | "transient";
 
 /**
+ * A field's kind in words: `f64`, or `f64[4]` for a `Field.array` of four.
+ *
+ * @internal
+ */
+export const kindText = (
+  kind: FieldKind | undefined,
+  length: number | undefined
+): string => (length === undefined ? `${kind}` : `${kind}[${length}]`);
+
+/**
  * Returns whether a field type holds non-numeric values. Such values are stored
  * in a plain array, one per row, and each type defines what snapshots and the
  * hash do with them:

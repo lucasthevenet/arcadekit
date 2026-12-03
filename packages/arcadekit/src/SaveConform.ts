@@ -19,7 +19,7 @@
  */
 import { Data } from "effect";
 
-import { bareField } from "./Ecs/component.ts";
+import { bareField, kindText } from "./Ecs/component.ts";
 import type { ComponentDef, FieldKind } from "./Ecs/component.ts";
 import { readComponents, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
 import type { SnapshotComponent } from "./Ecs/contents.ts";
@@ -68,10 +68,6 @@ const WIDER: Readonly<Record<FieldKind, readonly FieldKind[]>> = {
   ref: [],
   transient: [],
 };
-
-/** A field's kind in words: `f64`, or `f64[4]` for a `Field.array` of four. */
-const kindText = (kind: FieldKind, length: number | undefined): string =>
-  length === undefined ? kind : `${kind}[${length}]`;
 
 const refused = (component: string, message: string): SnapshotError =>
   new SnapshotError("component changed", message, component);

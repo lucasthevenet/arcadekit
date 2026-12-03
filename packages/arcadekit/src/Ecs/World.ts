@@ -40,6 +40,7 @@ import {
   idOf,
   isBoxed,
   isComponentDef,
+  kindText,
   makeEntity,
   placedOf,
   refuseRetarget,
@@ -52,7 +53,6 @@ import type {
   ComponentInput,
   ComponentValue,
   Entity,
-  FieldKind,
   NumberColumn,
   Schema,
   SingletonSpec,
@@ -141,12 +141,6 @@ const rowsHash = (
   }
   return finish(h);
 };
-
-/** A field's kind in words: `f64`, or `f64[4]` for a `Field.array` of four. */
-const kindText = (
-  kind: FieldKind | undefined,
-  length: number | undefined
-): string => (length === undefined ? `${kind}` : `${kind}[${length}]`);
 
 const storageOf = (def: ComponentDef): 0 | 1 | 2 =>
   def.single ? 2 : def.storage === "sparse" ? 1 : 0;
