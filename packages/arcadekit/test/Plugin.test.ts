@@ -177,6 +177,7 @@ describe("plugins", () => {
       | "plugins"
       | "version"
       | "migrations"
+      | "pipe"
     >();
     class Units extends Context.Service<Units, { readonly scale: number }>()(
       "pl/Units"
@@ -191,6 +192,17 @@ describe("plugins", () => {
       Plugin.ProvidedOf<typeof Metric>
     >();
     expectTypeOf<Plugin.ProvidedOf<Described>>().toEqualTypeOf<Units>();
+  });
+
+  it("pipe, passing the plugin to each function in turn", () => {
+    expect(
+      Combat.pipe(
+        (piped) => [piped],
+        (list) => list.length
+      )
+    ).toBe(1);
+    expect(Combat.pipe((piped) => piped)).toBe(Combat);
+    expectTypeOf(Combat.pipe((piped) => piped)).toEqualTypeOf<typeof Combat>();
   });
 
   it.effect(
