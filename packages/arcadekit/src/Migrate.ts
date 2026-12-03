@@ -1,17 +1,19 @@
 /**
  * Migrations bring a save that an older version of a game wrote up to the
- * game as it is. A component's or a field's name that changed is declared on
- * its definition, with `Migrate.was`, and what changed beside it is converted
- * by a step, one from each version to the next, an edit of the save that
- * names what the game has now by its definition.
+ * game as it is. A name that changed is declared on its definition, with
+ * `Migrate.was`, and what changed beside it is converted by a step, one from
+ * each version to the next, an edit of the save that names what the game has
+ * now by its definition.
  *
  *   const Ship = Component.define("game/Ship", {
  *     shield: Field.f64.pipe(Migrate.was("armor")),
  *   }).pipe(Migrate.was("game/Vessel"))
+ *   const Struck = Event.define("game/Struck", Schema.Struct({ by: Schema.Int }))
+ *     .pipe(Migrate.was("game/Hit"))
  *
- * Before each step and in the fit, a load renames each component and field
- * the save holds under such a name, so a step names them as the game does. A
- * step still renames an event, an action, a state or a state's value.
+ * Before each step and in the fit, a load renames each component, field,
+ * event, action and state the save holds under such a name, so a step names
+ * them as the game does. A step still renames a state's value.
  *
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
@@ -35,7 +37,7 @@
  *     migrations: [
  *       Migrate.step(1, (save) => {               // from version 1 to version 2
  *         save.addField(Health, "max", 10)        // a field of Health's, its kind Health's
- *         save.renameEvent("game/Hit", Struck)
+ *         save.mapPayloads(Struck, (payload) => ({ ...(payload as Hit0), crit: false }))
  *         save.mapPayloads(Move, (payload) => ({ ...(payload as Move0), run: false }))
  *         save.renameStateValue(Phase, "play", "playing")
  *       }),
@@ -780,19 +782,26 @@ export const step = (
 ): Migration => ({ from, migrate });
 
 /**
- * Gives a field, a component, a relation, a tag or a singleton the names it
- * had before, which a save may hold it under. A load renames it to its name,
- * with its data, before each step and in the fit, so a step names it by its
- * name now, and the rename needs no step.
+ * Gives a definition the names it had before, which a save may hold it
+ * under: a field, a component, a relation, a tag, a singleton, an event, an
+ * action or a state. A load renames what the save holds under such a name to
+ * the name now, with what it carries, before each step and in the fit, so a
+ * step names it by its name now, and the rename needs no step. What it
+ * carries is a component's data and what its change queries had yet to
+ * visit, an event's payloads waiting with where each reader had read to, an
+ * action's queued entries each in its place, and a state's value with the
+ * tag of the entities scoped to each value the save holds.
  *
  *   const Ship = Component.define("game/Ship", { shield: Field.f64.pipe(Migrate.was("armor")) }).pipe(Migrate.was("game/Vessel"))
  *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 }).pipe(Migrate.was("game/Stage"))
+ *   const Struck = Event.define("game/Struck", Schema.Struct({ by: Schema.Int })).pipe(Migrate.was("game/Hit"))
+ *   const Steer = Action.define("game/Steer", { payload: Schema.Struct({ dx: Schema.Int }) }).pipe(Migrate.was("game/Move"))
+ *   const Phase = State.define("game/Phase", ["menu", "playing"]).pipe(Migrate.was("game/Mode"))
  *
  * It takes one name at least, and any field, in a component, a relation's
- * `fields` or a singleton, and an event, an action or a state. A definition
- * renamed twice gives both of its names. What is piped to it, but a field, is
- * the definition given, so a query, a system or a handler that took it before
- * holds it still.
+ * `fields` or a singleton. A definition renamed twice gives both of its
+ * names. What is piped to it, but a field, is the definition given, so a
+ * query, a system or a handler that took it before holds it still.
  *
  * **Gotchas**
  *
@@ -801,8 +810,12 @@ export const step = (
  * - A save that holds the field under its name too keeps that one, and drops
  *   the other. Of two of its old names in one save, the load takes the first
  *   in the save's order of fields, and drops the other.
- * - A save that holds a component under two names that load as one is
- *   refused, until a step removes one with `removeComponent`.
+ * - A save that holds a component, a state or events waiting under two
+ *   names that load as one is refused, until a step removes one with
+ *   `removeComponent` or `removeEvent`. Actions queued under two such names
+ *   load each in its place in the queue.
+ * - A state's value that changed is a step's to rename, with
+ *   `renameStateValue`, which finds the state by its name now.
  * - A `Field.transient` field holds no value in a save, so its old name
  *   changes only what the load lists: the field renamed, not one dropped and
  *   one added.
@@ -813,7 +826,10 @@ export const step = (
  *   world, two events where an app emits or reads them, two actions in an
  *   app's handlers, and two states where an app looks at them.
  * - A field of a component that a step renames is renamed after that step.
- * - A step's `renameComponent` or `renameField` from a name it gives throws.
+ * - A step's `renameComponent`, `renameField`, `renameEvent`,
+ *   `renameAction` or `renameState` from a name it gives throws.
+ * - The names are the program's, not the game's: a load renames by the
+ *   definition made last that gives a name, whatever game it is of.
  * - No save holds the names, and the world's hash doesn't read them.
  *
  * @category Combinators
@@ -869,9 +885,9 @@ export const was =
  * Migrates a save to a version of the game, one step at a time, as a game's
  * `migrations` do when it loads the save. It runs these steps alone, and
  * leaves the versions the save holds of the kit and of the plugins as they
- * are. Before each step it renames each component and field the save holds
- * under a name `Migrate.was` gives, by the program's definitions, so a step
- * sees the names it sees in a load. A save already at that version is
+ * are. Before each step it renames what the save holds under a name
+ * `Migrate.was` gives, by the program's definitions, so a step sees the names
+ * it sees in a load. A save already at that version is
  * returned unchanged. `Save.fit` runs the kit's, each plugin's and the game's.
  *
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later

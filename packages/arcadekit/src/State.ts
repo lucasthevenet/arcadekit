@@ -176,7 +176,8 @@ export const Setter = <V extends string, N extends string>(
  *
  * The name is one of the world's component names, a literal the compiler
  * reads, as `Component.define`'s is: a name typed `string` doesn't compile. A
- * save that holds the state finds it by that name.
+ * save that holds the state finds it by that name. A state renamed gives the
+ * name it had with `Migrate.was`.
  *
  * @category Constructors
  */

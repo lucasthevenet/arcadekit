@@ -153,6 +153,7 @@ type Tagged = Schema.Codec<
  * receive that form, so a bigint or a date in it is converted along the way.
  * The JSON form of an action with no payload is `null`. The world's hash and a
  * save hold a refusal in its JSON form too, so every peer reads the same one.
+ * An action renamed gives the name it had with `Migrate.was`.
  *
  * @category Constructors
  */

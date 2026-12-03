@@ -263,7 +263,8 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
  * or one in a form its schema no longer takes, as `App.Options.version`
  * says, and `Save.fit` lists it. The snapshot's `"store changed"` is then a
  * save whose actions queued for the next tick are not in the form an app
- * saves them in.
+ * saves them in, or that holds events waiting under two names that
+ * `Migrate.was` loads as one.
  *
  * @category Errors
  */

@@ -165,7 +165,8 @@ export const Emitter = <P>(
  *
  * An event's name identifies it in an app and in a save, so prefix each name
  * with its feature. When two different events share a name, the second throws
- * the first time an app uses it.
+ * the first time an app uses it. An event renamed gives the name it had with
+ * `Migrate.was`.
  *
  * @category Constructors
  */
