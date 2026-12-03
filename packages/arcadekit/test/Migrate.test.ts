@@ -1435,7 +1435,7 @@ describe("a save from another version of a plugin", () => {
   );
 
   it.effect(
-    "makes the renames of a step first, in the order it lists them, then its other moves",
+    "makes the renames of definitions of a step first, in the order it lists them, then its other moves",
     () =>
       Effect.gen(function* () {
         const save = yield* savedByHangar0;
@@ -1457,6 +1457,27 @@ describe("a save from another version of a plugin", () => {
             yield* App.make(App.define({ plugins: [Hangar] }), { save })
           )
         ).toEqual([300, 500]);
+      })
+  );
+
+  it.effect(
+    "renames the fields of a definition after the definition, wherever the step lists them",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const Pier = Component.define("mp/Pier", { gates: Field.u8 });
+        const migrations = [
+          Migrate.step(0, [
+            Migrate.rename(Pier, { gates: "doors" }),
+            Migrate.rename(Pier, "mp/Bay"),
+          ]),
+        ];
+        const migrated = yield* Migrate.migrate(save, 1, migrations);
+        expect(readSnapshot(migrated.world).components).toContainEqual({
+          name: "mp/Pier",
+          storage: "table",
+          fields: [{ name: "gates", kind: "u8" }],
+        });
       })
   );
 

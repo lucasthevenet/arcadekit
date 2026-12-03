@@ -39,12 +39,13 @@
  * A save holds the components, the singletons, the states with the entities
  * scoped to their values, the events waiting to be read and the actions
  * queued, each by name. A step's moves change all of it, whoever it belongs
- * to, and entities keep their ids. A step makes its renames first, in the
- * order it lists them, then its other moves in theirs. A move whose subject
- * the save doesn't hold, such as a component no entity had or an event with
- * none waiting, does nothing. A move the save refuses, such as a rename onto
- * a name the save holds already, throws, naming what it was asked for, and
- * the load fails with `"migration failed"`.
+ * to, and entities keep their ids. A step makes its renames of definitions
+ * first, then its renames of fields and of states' values, then its other
+ * moves, each kind in the order it lists them. A move whose subject the save
+ * doesn't hold, such as a component no entity had or an event with none
+ * waiting, does nothing. A move the save refuses, such as a rename onto a
+ * name the save holds already, throws, naming what it was asked for, and the
+ * load fails with `"migration failed"`.
  */
 import { Effect } from "effect";
 
@@ -320,17 +321,14 @@ export const edit = (edit: (world: SnapshotContents) => void): Move => ({
 
 /**
  * Turns a save written by version `from` of a game, or of a plugin, into one
- * of version `from + 1`, by its moves: its renames first, in the order it
- * lists them, then its other moves in their order.
+ * of version `from + 1`, by its moves: its renames of definitions first,
+ * then its renames of fields and of states' values, then its other moves,
+ * each kind in the order it lists them.
  *
  * **Gotchas**
  *
  * - A migration turns an old save into a new game, and the log recorded
  *   before it no longer replays against it.
- * - A rename of a definition's fields, or of a state's values, finds the
- *   definition in the save under its name now, so the step lists it after
- *   the rename of the definition itself. Listed before, it finds nothing,
- *   and does nothing.
  * - A migration that comes with a schema change of an event or an action
  *   keeps the payloads the save holds by changing them too, with the
  *   `payload` of `to`. A load drops a waiting event that its schema no

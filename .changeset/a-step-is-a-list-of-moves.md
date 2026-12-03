@@ -21,7 +21,7 @@ const migrations = [
 ];
 ```
 
-A step makes its renames first, in the order it lists them, then its other moves in theirs. A move whose subject the save doesn't hold does nothing, as a save holds no component that no entity had, no event with none waiting and no action with none queued. A move throws, naming what it was asked for, on a rename onto a name the save holds already, on a field a `map` or a rename names that the save's component doesn't have, and on a field `insert` adds that it has already, and the load fails with `"migration failed"`. A load refused for a name a save holds, or for a field it can't fit alone, names the move that fits it.
+A step makes its renames of definitions first, then its renames of fields and of states' values, then its other moves, each kind in the order it lists them. A move whose subject the save doesn't hold does nothing, as a save holds no component that no entity had, no event with none waiting and no action with none queued. A move throws, naming what it was asked for, on a rename onto a name the save holds already, on a field a `map` or a rename names that the save's component doesn't have, and on a field `insert` adds that it has already, and the load fails with `"migration failed"`. A load refused for a name a save holds, or for a field it can't fit alone, names the move that fits it.
 
 **Breaking**
 

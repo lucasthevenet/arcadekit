@@ -194,7 +194,7 @@ A step, the game's or a plugin's, lists its moves, and its moves reach the whole
 | `Migrate.drop(Def, "old")` | Removes a field the definition no longer has, with its values |
 | `Migrate.edit((world) => { ... })` | Edits the save by hand, in the form [read what a save holds](#read-what-a-save-holds) describes, for what no move does |
 
-- A step makes its renames first, in the order it lists them, then its other moves in theirs. A rename of a definition's fields or of a state's values finds the definition under its name now, so list it after the rename of the definition itself.
+- A step makes its renames of definitions first, then its renames of fields and of states' values, then its other moves, each kind in the order it lists them. A move finds a definition in the save under its name now, wherever the step lists the rename that gives it that name.
 - A field the definition doesn't have doesn't compile, nor does a value of the wrong type for one, a state's value it doesn't have, or a payload its schema doesn't give the type of.
 - A move whose subject the save doesn't hold does nothing, as a save may never have held it: a save holds no component that no entity had, no singleton the game never wrote, no event with none waiting and no action with none queued.
 - A move throws, naming what it was asked for, on a rename onto a name the save holds already, on a field that a `map` or a rename names and the save's component doesn't have, and on a field `insert` adds that it has already. A migration that throws refuses the save with `"migration failed"`, and the message says whose migration, from which version, and what it threw.
