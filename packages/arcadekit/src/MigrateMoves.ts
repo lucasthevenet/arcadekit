@@ -166,11 +166,11 @@ const storedOf = (
 };
 
 /**
- * @internal Renames a component the save lists, or a singleton, with what its
- * change queries had yet to visit, so they go on from where they were. Its
- * data is unchanged. It throws when the save lists a component named `to`.
+ * Renames a component the save lists, or a singleton, with what its change
+ * queries had yet to visit, so they go on from where they were. Its data is
+ * unchanged. It throws when the save lists a component named `to`.
  */
-export const renameComponent = (
+const renameComponent = (
   world: SnapshotContents,
   component: SnapshotComponent,
   to: string
@@ -201,11 +201,11 @@ export const renameComponent = (
 };
 
 /**
- * @internal Removes a component the save lists, and every entity's values of
- * it. The entities remain. Two tables that now hold the same components are
- * merged, with the later table's rows after the earlier one's.
+ * Removes a component the save lists, and every entity's values of it. The
+ * entities remain. Two tables that now hold the same components are merged,
+ * with the later table's rows after the earlier one's.
  */
-export const removeComponent = (
+const removeComponent = (
   world: SnapshotContents,
   component: SnapshotComponent
 ): void => {
@@ -259,11 +259,11 @@ export const removeComponent = (
 };
 
 /**
- * @internal Renames a field of a component the save lists. Its values are
- * unchanged. It throws when the component has no field `from`, or has one
- * named `to` already.
+ * Renames a field of a component the save lists. Its values are unchanged.
+ * It throws when the component has no field `from`, or has one named `to`
+ * already.
  */
-export const renameField = (
+const renameField = (
   world: SnapshotContents,
   component: SnapshotComponent,
   from: string,
