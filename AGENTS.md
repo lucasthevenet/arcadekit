@@ -45,6 +45,7 @@ An export that can fail returns an `Effect`, or an `Exit` if called where no Eff
 | `bun run test` | Run all tests with Vitest, in a random order that the run prints as its seed |
 | `bun run test --sequence.seed <seed>` | Run them again in the order of that seed |
 | `bun run test <file>` | Run one test file |
+| `bun run saves` | Run the tests of the corpus of saves, and write a save of each of its games for this commit where none of that name exists |
 | `bun run test:times` | Write the times of `main`'s last CI run into `tooling/build/test-times.json`, which splits the test shards |
 | `bun run build` | Type-check, build the packages, and build the docs site |
 | `bun run build:packages` | Build `arcadekit` and `@arcadekit/three` into `dist/` |
@@ -71,6 +72,19 @@ Examples:
 | --- | --- |
 | `bun run --cwd examples/<folder> start` | The example in `examples/<folder>` |
 | `bun run --cwd examples/relay check <address>` | A check of a relay at that address |
+
+## The corpus of saves
+
+A change to the kit or to a game that stops an old save from loading fails CI. Each game of the corpus keeps the saves that builds of the kit wrote of it, as `Save.encode` wrote them, in a folder `saves/` beside the game, and a test loads each with the build of today:
+
+- `packages/arcadekit/test/saves/`, of `test/kitGame.ts`, a game that holds each component, singleton, state and event of the kit that a save can hold. `test/Corpus.test.ts` loads them.
+- `examples/duel/src/saves/` and `examples/demo/src/saves/`, of the example's `game.ts`. Its `corpus.test.ts` loads them.
+
+A save is named for the build that wrote it, `<version>-<commit>.save`, and is never rewritten. The test states, in `CHANGES_ON_LOAD`, what a load of each save changes. It decodes the save, fits it with `Save.fit` to those changes, and plays a few ticks of an app made from it. A save that the load refuses fails with the load's own message.
+
+To write one, commit, then run `bun run saves`. It plays each game from its seed and writes its save, refusing a checkout with changes not committed and a save that exists. State in the test that a load of it changes nothing, and commit the save.
+
+Add one when the kit changes what a save holds or how, such as a component, a field, a singleton, a state, an event or the snapshot's format, and when a game of the corpus changes what it saves. A change that makes a load fit an old save in another way states the new changes, or gives the game a migration. It never rewrites or removes a save. Give the kit's game each component, singleton, state or event the kit adds, and a game new to the corpus a `saves/` folder and a test, named in `READS` of `tooling/build/select.ts`.
 
 ## Git hooks
 
