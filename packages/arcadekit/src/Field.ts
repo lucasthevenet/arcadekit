@@ -228,6 +228,9 @@ export const transient = Field.transient;
  * - A save that holds the field under its name too keeps that one, and drops
  *   the other. Of two of its old names in one save, the load takes the first
  *   in the save's order of fields, and drops the other.
+ * - A `Field.transient` field holds no value in a save, so its old name
+ *   changes only what the load lists: the field renamed, not one dropped and
+ *   one added.
  * - A name that is a field of the component now, or that two of its fields
  *   give, throws where the component is defined.
  * - No save holds the names, and the world's hash doesn't read them.

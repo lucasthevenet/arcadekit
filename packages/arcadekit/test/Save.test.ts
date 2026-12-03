@@ -1449,6 +1449,45 @@ describe("a save written by another build of the game", () => {
       })
   );
 
+  it.effect(
+    "lists a transient field `Field.was` gives an old name as renamed, where the load would list it dropped and added, and holds no value in it",
+    () =>
+      Effect.gen(function* () {
+        const Flag = Component.define("sv/Flag", {
+          mast: Field.u8,
+          cloth: Field.transient<string>(),
+        });
+        const save = yield* savedBy(
+          Effect.map(Commands.spawns(Flag), (commands) => {
+            commands.spawn(Flag.of({ mast: 4, cloth: "red" }));
+          })
+        );
+        Component.define("sv/Flag", {
+          mast: Field.u8,
+          banner: Field.transient<string>(),
+        });
+        expect(unwrap(Save.fit(App.define({}), save)).changes).toEqual([
+          { _tag: "FieldDropped", component: "sv/Flag", field: "cloth" },
+          { _tag: "FieldAdded", component: "sv/Flag", field: "banner" },
+        ]);
+        const FlagNow = Component.define("sv/Flag", {
+          mast: Field.u8,
+          banner: Field.was(Field.transient<string>(), "cloth"),
+        });
+        expect(unwrap(Save.fit(App.define({}), save)).changes).toEqual([
+          {
+            _tag: "FieldRenamed",
+            component: "sv/Flag",
+            from: "cloth",
+            to: "banner",
+          },
+        ]);
+        expect(yield* valuesIn(unwrap(yield* loadedBy(save)), FlagNow)).toEqual(
+          [{ mast: 4, banner: undefined }]
+        );
+      })
+  );
+
   it("is refused where it is defined when `Field.was` gives the name of one of its fields, or one name to two fields", () => {
     expect(() =>
       Component.define("sv/Deck", {
