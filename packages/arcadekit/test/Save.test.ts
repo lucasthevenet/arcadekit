@@ -719,7 +719,7 @@ describe("a save that cannot be loaded", () => {
         const error = refusal(yield* load(save, App.define({})));
         expect(error.problem).toBe("component changed");
         expect(error.message).toBe(
-          'The u8 field "x" of "sv/Shifting" was f32 when the snapshot was taken, and a load widens a field alone only to a kind that holds each of its values as it was. A step of `Migrate.step` converts its values with `mapField`.'
+          'The u8 field "x" of "sv/Shifting" was f32 when the snapshot was taken, and a load widens a field alone only to a kind that holds each of its values as it was. A step of `Migrate.step` converts its values with the `map` of `Migrate.to`.'
         );
       })
   );
@@ -882,7 +882,7 @@ describe("a save that cannot be loaded", () => {
         expect(error).toBeInstanceOf(Save.LoadRefused);
         expect(error.problem).toBe("unknown component");
         expect(error.message).toMatch(
-          /"sv\/Gone", which this program doesn't define.* A step of `Migrate\.step` renames it to its definition with `renameComponent`, or removes it with `removeComponent`\.$/su
+          /"sv\/Gone", which this program doesn't define.* A step of `Migrate\.step` renames it to its definition with `Migrate\.rename`, or drops it with `Migrate\.drop`\.$/su
         );
       })
   );
@@ -1142,7 +1142,7 @@ describe("a save written by another build of the game", () => {
                 "component changed"
               );
               expect(error.message).toBe(
-                `The ${to} field "level" of "${name}" was ${from} when the snapshot was taken, and a load widens a field alone only to a kind that holds each of its values as it was. A step of \`Migrate.step\` converts its values with \`mapField\`.`
+                `The ${to} field "level" of "${name}" was ${from} when the snapshot was taken, and a load widens a field alone only to a kind that holds each of its values as it was. A step of \`Migrate.step\` converts its values with the \`map\` of \`Migrate.to\`.`
               );
             }
           }
@@ -1190,7 +1190,7 @@ describe("a save written by another build of the game", () => {
       const error = refusal(yield* loadedBy(save));
       expect(error.problem).toBe("component changed");
       expect(error.message).toBe(
-        'The f64[3] field "marks" of "sv/Track" was f32[2] when the snapshot was taken, and a load changes the length of no Field.array alone. A step of `Migrate.step` converts its values with `mapField`.'
+        'The f64[3] field "marks" of "sv/Track" was f32[2] when the snapshot was taken, and a load changes the length of no Field.array alone. A step of `Migrate.step` converts its values with the `map` of `Migrate.to`.'
       );
     })
   );
@@ -1217,7 +1217,7 @@ describe("a save written by another build of the game", () => {
         const error = refusal(yield* loadedBy(save));
         expect(error.problem).toBe("component changed");
         expect(error.message).toBe(
-          '"sv/Probe" has a field "z" that the snapshot doesn\'t hold, and no longer has its field "y", both f32: a load can\'t tell a renamed field from one removed and one added. A step of `Migrate.step` renames it with `renameField`, or removes the old one with `removeField`.'
+          '"sv/Probe" has a field "z" that the snapshot doesn\'t hold, and no longer has its field "y", both f32: a load can\'t tell a renamed field from one removed and one added. A step of `Migrate.step` renames it with `Migrate.rename` and `{ z: "y" }`, or drops the old one with `Migrate.drop`.'
         );
         // Of another kind, the one is dropped and the other added.
         const ProbeNow = Component.define("sv/Probe", {

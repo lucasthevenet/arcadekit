@@ -288,9 +288,9 @@ export const into = (
         problem: loading(error),
         message:
           error.problem === "unknown component"
-            ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`renameComponent\`, or removes it with \`removeComponent\`.`
+            ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`Migrate.rename\`, or drops it with \`Migrate.drop\`.`
             : error.problem === "unknown store"
-              ? `${error.message} A step of \`Migrate.step\` renames them with \`renameEvent\` and \`renameAction\`, and changes their payloads with \`mapPayloads\`.`
+              ? `${error.message} A step of \`Migrate.step\` renames them with \`Migrate.rename\`, and changes their payloads with the \`payload\` of \`Migrate.to\`.`
               : error.message,
       })
     );

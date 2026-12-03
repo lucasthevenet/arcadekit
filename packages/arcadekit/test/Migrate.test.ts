@@ -1042,7 +1042,9 @@ describe("a save from another version of the game", () => {
         // one added, and refuses it.
         const unrenamed = refusal(yield* Effect.exit(game([])));
         expect(unrenamed.problem).toBe("component changed");
-        expect(unrenamed.message).toMatch(/`renameField`/);
+        expect(unrenamed.message).toMatch(
+          /`Migrate\.rename` and `\{ warmth: "heat" \}`/
+        );
         const app = yield* game([Migrate.rename(Rig1, { warmth: "heat" })]);
         const loaded = yield* app.read(World);
         expect(rigs.map((rig) => loaded.get(rig, Rig1))).toEqual([
