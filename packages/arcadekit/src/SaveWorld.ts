@@ -1,6 +1,7 @@
 import { Cause, Exit, Schema } from "effect";
 
 import type { CommandBuffer } from "./Ecs/commands.ts";
+import { definedComponent } from "./Ecs/component.ts";
 import type { Entity } from "./Ecs/component.ts";
 import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
@@ -11,6 +12,8 @@ import { Contents } from "./Migrate.ts";
 import type { Migration } from "./Migrate.ts";
 import { LoadRefused, Refused } from "./Save.ts";
 import type { Save } from "./Save.ts";
+import { conform } from "./SaveConform.ts";
+import type { Change } from "./SaveConform.ts";
 
 /**
  * The name of the store that holds what an app's change queries have yet to
@@ -157,8 +160,20 @@ export const migrated = (
 };
 
 /**
- * Fills an empty world from a save, brought up to a version of the game
- * first, and returns the save as it was loaded.
+ * What a load put into a world: the save as the world read it, and what the
+ * load changed to fit it to the game's components.
+ *
+ * @internal
+ */
+export interface Loaded {
+  readonly save: Save;
+  readonly changes: readonly Change[];
+}
+
+/**
+ * Fills an empty world from a save, brought up to a version of the game and
+ * fitted to the game's components first, and returns the save as it was
+ * loaded, with what fitting it changed.
  *
  * @internal
  */
@@ -167,13 +182,25 @@ export const into = (
   save: Save,
   version: number,
   migrations: readonly Migration[]
-): Exit.Exit<Save, LoadRefused> => {
+): Exit.Exit<Loaded, LoadRefused> => {
   const current = migrated(save, version, migrations);
   if (Exit.isFailure(current)) {
-    return current;
+    return Exit.failCause(current.cause);
   }
   try {
-    world.load(current.value.world);
+    // The definitions the world finds as it reads the save.
+    const fitted = conform(
+      current.value.world,
+      (name) => world.component(name) ?? definedComponent(name)
+    );
+    world.load(fitted.bytes);
+    return Exit.succeed({
+      save:
+        fitted.bytes === current.value.world
+          ? current.value
+          : { ...current.value, world: fitted.bytes },
+      changes: fitted.changes,
+    });
   } catch (error) {
     if (!(error instanceof SnapshotError)) {
       throw error;
@@ -191,7 +218,6 @@ export const into = (
       })
     );
   }
-  return current;
 };
 
 /**

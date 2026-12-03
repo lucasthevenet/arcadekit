@@ -13,11 +13,13 @@ import {
 } from "effect";
 
 import * as Build from "../src/App/build.ts";
+import { definedComponent, idOf } from "../src/Ecs/component.ts";
 import {
   World as EcsWorld,
   readSnapshot,
   writeSnapshot,
 } from "../src/Ecs/index.ts";
+import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -25,6 +27,7 @@ import {
   Commands,
   Component,
   Driver,
+  Entity,
   Event,
   Field,
   Grid,
@@ -44,7 +47,8 @@ import {
   View,
   World,
 } from "../src/index.ts";
-import type { JsonValue } from "../src/index.ts";
+import type { JsonValue, RefCodec } from "../src/index.ts";
+import { conform } from "../src/SaveConform.ts";
 import { thrown } from "./checks.ts";
 
 /** What one store of a save's world held. */
@@ -612,23 +616,37 @@ describe("a save that cannot be loaded", () => {
   const load = (save: Save.Save, game: object = Played) =>
     Effect.exit(App.make(game as typeof Played, { save, hashEvery: 1 }));
 
-  it.effect("says how a component has changed since the save was taken", () =>
-    Effect.gen(function* () {
-      // The game as it was, and as a later build of it defines the component.
-      const Before = Component.define("sv/Shifting", { x: Field.f32 });
-      const Then = Plugin.make("sv/Then", {
-        setup: Effect.map(Commands.spawns(Before), (commands) => {
-          commands.spawn(Before.of({ x: 1 }));
-        }),
-      });
-      const app = yield* App.make(App.define({ plugins: [Then] }));
-      const save = unwrap(yield* Effect.exit(Save.make(app)));
-      Component.define("sv/Shifting", { x: Field.f64 });
-      const error = refusal(yield* load(save, App.define({})));
-      expect(error.problem).toBe("component changed");
-      expect(error.message).toContain("x: f32");
-      expect(error.message).toContain("x: f64");
-    })
+  it.effect(
+    "says how a component has changed since the save was taken, where a load can't fit it",
+    () =>
+      Effect.gen(function* () {
+        // The game as it was, and as two later builds of it define the component.
+        const Before = Component.define("sv/Shifting", { x: Field.f32 });
+        const Then = Plugin.make("sv/Then", {
+          setup: Effect.map(Commands.spawns(Before), (commands) => {
+            commands.spawn(Before.of({ x: 1.5 }));
+          }),
+        });
+        const app = yield* App.make(App.define({ plugins: [Then] }));
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        // Widened, it loads, with its value as it was.
+        const Wider = Component.define("sv/Shifting", { x: Field.f64 });
+        const wide = unwrap(yield* load(save, App.define({})));
+        const [shifted] = (yield* wide.read(
+          Query.View(Query.all(Wider))
+        )).entities();
+        assert(shifted !== undefined);
+        expect((yield* wide.read(World)).get(shifted, Wider)).toEqual({
+          x: 1.5,
+        });
+        // Narrowed, it is refused, and the refusal names both kinds.
+        Component.define("sv/Shifting", { x: Field.u8 });
+        const error = refusal(yield* load(save, App.define({})));
+        expect(error.problem).toBe("component changed");
+        expect(error.message).toBe(
+          'The u8 field "x" of "sv/Shifting" was f32 when the snapshot was taken, and a load widens a field alone only to a kind that holds each of its values as it was. A step of `Migrate.step` converts its values with `mapField`.'
+        );
+      })
   );
 
   it.effect(
@@ -806,6 +824,353 @@ describe("a save that cannot be loaded", () => {
         );
       })
   );
+});
+
+// --- a save written by another build of the game ------------------------------------
+
+/** A save of a game whose one plugin's setup runs `setup`, as an earlier build wrote it. */
+const savedBy = <R extends System.TickServices>(
+  setup: Effect.Effect<void, never, R>
+) =>
+  Effect.flatMap(
+    App.make(App.define({ plugins: [Plugin.make("sv/Earlier", { setup })] })),
+    (app) => Effect.orDie(Save.make(app))
+  );
+
+/** A game of no plugins made from a save, or why it was refused. */
+const loadedBy = (save: Save.Save) =>
+  Effect.exit(App.make(App.define({}), { save }));
+
+/** A date, saved as its milliseconds. */
+const dates: RefCodec<Date> = {
+  encode: (date) => date.getTime(),
+  decode: (data) => new Date(data as number),
+};
+const launched = new Date(5000);
+
+/** What a component holds on each entity that has it, in the order of their ids. */
+const valuesIn = Effect.fnUntraced(function* (
+  app: Pick<App.Any, "read">,
+  def: ComponentDef
+) {
+  const world = yield* app.read(World);
+  return (yield* app.read(Query.View(Query.all(def))))
+    .entities()
+    .toSorted((a, b) => idOf(a) - idOf(b))
+    .map((entity) => world.get(entity, def));
+});
+
+describe("a save written by another build of the game", () => {
+  it.effect(
+    "gives a field the game added what a bare component holds, in a table, a sparse set and a singleton",
+    () =>
+      Effect.gen(function* () {
+        const Ship = Component.define("sv/Ship", { x: Field.f32 });
+        const Cargo = Component.define(
+          "sv/Cargo",
+          { kg: Field.u16 },
+          { storage: "sparse" }
+        );
+        const Fleet = Singleton.define(
+          "sv/Fleet",
+          { ships: Field.u8 },
+          { ships: 0 }
+        );
+        const save = yield* savedBy(
+          Effect.gen(function* () {
+            const commands = yield* Commands.spawns(Ship, Cargo);
+            commands.spawn(Ship.of({ x: 1 }));
+            commands.spawn(Ship.of({ x: 2 }), Cargo.of({ kg: 300 }));
+            (yield* Singleton.Write(Fleet)).ships = 2;
+          })
+        );
+        // The next build gives each of them a field more.
+        const ShipNow = Component.define("sv/Ship", {
+          x: Field.f32,
+          fuel: Field.f64,
+          name: Field.json<string>("unnamed"),
+          pilot: Field.entity,
+          docked: Field.bool,
+          built: Field.ref(dates, launched),
+          hull: Field.array(Field.u8, 3),
+          cache: Field.transient<object>(),
+        });
+        const CargoNow = Component.define(
+          "sv/Cargo",
+          { kg: Field.u16, sealed: Field.bool },
+          { storage: "sparse", initial: { kg: 0, sealed: true } }
+        );
+        const FleetNow = Singleton.define(
+          "sv/Fleet",
+          { ships: Field.u8, flag: Field.json<string>("blue") },
+          { ships: 0, flag: "blue" }
+        );
+        const app = unwrap(yield* loadedBy(save));
+        const bare = {
+          fuel: 0,
+          name: "unnamed",
+          pilot: Entity.none,
+          docked: false,
+          built: launched,
+          hull: Uint8Array.of(0, 0, 0),
+          cache: undefined,
+        };
+        expect(yield* valuesIn(app, ShipNow)).toEqual([
+          { x: 1, ...bare },
+          { x: 2, ...bare },
+        ]);
+        expect(yield* valuesIn(app, CargoNow)).toEqual([
+          { kg: 300, sealed: true },
+        ]);
+        expect({ ...(yield* app.read(Singleton.Read(FleetNow))) }).toEqual({
+          ships: 2,
+          flag: "blue",
+        });
+      })
+  );
+
+  it.effect(
+    "drops a field the game removed, and keeps the values of the others",
+    () =>
+      Effect.gen(function* () {
+        const Crate = Component.define("sv/Crate", {
+          x: Field.f32,
+          y: Field.f32,
+          label: Field.json<string>(""),
+        });
+        const save = yield* savedBy(
+          Effect.map(Commands.spawns(Crate), (commands) => {
+            commands.spawn(Crate.of({ x: 1, y: 2, label: "a" }));
+            commands.spawn(Crate.of({ x: 3, y: 4, label: "b" }));
+          })
+        );
+        const CrateNow = Component.define("sv/Crate", {
+          x: Field.f32,
+          label: Field.json<string>(""),
+        });
+        const app = unwrap(yield* loadedBy(save));
+        const kept = [
+          { x: 1, label: "a" },
+          { x: 3, label: "b" },
+        ];
+        expect(yield* valuesIn(app, CrateNow)).toEqual(kept);
+        // Loaded in place, as App.make loads it.
+        yield* app.tick(1 / 60);
+        yield* Save.load(app, save);
+        expect(app.time.tick).toBe(0);
+        expect(yield* valuesIn(app, CrateNow)).toEqual(kept);
+      })
+  );
+
+  it.effect("keeps the values of fields the game put in another order", () =>
+    Effect.gen(function* () {
+      const Barrel = Component.define("sv/Barrel", {
+        x: Field.f32,
+        y: Field.i32,
+        label: Field.json<string>(""),
+      });
+      const save = yield* savedBy(
+        Effect.map(Commands.spawns(Barrel), (commands) => {
+          commands.spawn(Barrel.of({ x: 1.5, y: -2, label: "a" }));
+          commands.spawn(Barrel.of({ x: 3.5, y: -4, label: "b" }));
+        })
+      );
+      const BarrelNow = Component.define("sv/Barrel", {
+        label: Field.json<string>(""),
+        y: Field.i32,
+        x: Field.f32,
+      });
+      const app = unwrap(yield* loadedBy(save));
+      const values = yield* valuesIn(app, BarrelNow);
+      expect(values).toEqual([
+        { label: "a", y: -2, x: 1.5 },
+        { label: "b", y: -4, x: 3.5 },
+      ]);
+      expect(Object.keys(values[0]!)).toEqual(["label", "y", "x"]);
+    })
+  );
+
+  it.effect(
+    "widens a number field to a kind that holds every value of the old one, and refuses any other",
+    () =>
+      Effect.gen(function* () {
+        // Each number kind, its column, and what it holds at its edges.
+        const numbers = {
+          u8: { field: Field.u8, column: Uint8Array, edges: [0, 255] },
+          u16: { field: Field.u16, column: Uint16Array, edges: [0, 65_535] },
+          u32: {
+            field: Field.u32,
+            column: Uint32Array,
+            edges: [0, 4_294_967_295],
+          },
+          i32: {
+            field: Field.i32,
+            column: Int32Array,
+            edges: [-2_147_483_648, 2_147_483_647],
+          },
+          f32: {
+            field: Field.f32,
+            column: Float32Array,
+            edges: [Math.fround(0.1), -0, Number.NaN, -Infinity, 2 ** 127],
+          },
+          f64: { field: Field.f64, column: Float64Array, edges: [0.1, -1e300] },
+        };
+        const kinds = Object.keys(numbers) as (keyof typeof numbers)[];
+        for (const from of kinds) {
+          const { edges } = numbers[from];
+          for (const to of kinds.filter((kind) => kind !== from)) {
+            const name = `sv/Gauge/${from}/${to}` as const;
+            const Then = Component.define(name, {
+              level: numbers[from].field,
+            });
+            const save = yield* savedBy(
+              Effect.map(Commands.spawns(Then), (commands) => {
+                for (const level of edges) {
+                  commands.spawn(Then.of({ level }));
+                }
+              })
+            );
+            const Now = Component.define(name, { level: numbers[to].field });
+            const loaded = yield* loadedBy(save);
+            // A kind holds every value of another when it holds each edge.
+            if (
+              edges.every((level) =>
+                Object.is(numbers[to].column.of(level)[0], level)
+              )
+            ) {
+              const levels = (yield* valuesIn(unwrap(loaded), Now)).map(
+                (value) => value?.level
+              );
+              expect(levels, `${from} to ${to}`).toEqual(edges);
+            } else {
+              const error = refusal(loaded);
+              expect(error.problem, `${from} to ${to}`).toBe(
+                "component changed"
+              );
+              expect(error.message).toBe(
+                `The ${to} field "level" of "${name}" was ${from} when the snapshot was taken, and a load widens a field alone only to a kind that holds each of its values as it was. A step of \`Migrate.step\` converts its values with \`mapField\`.`
+              );
+            }
+          }
+        }
+        // An entity is no number to the game, either way.
+        for (const [from, to] of [
+          [Field.entity, Field.f64],
+          [Field.f64, Field.entity],
+        ] as const) {
+          const name = `sv/Hunter/${from.kind}` as const;
+          const Then = Component.define(name, { target: from });
+          const save = yield* savedBy(
+            Effect.map(Commands.spawns(Then), (commands) => {
+              commands.spawn(Then);
+            })
+          );
+          Component.define(name, { target: to });
+          expect(refusal(yield* loadedBy(save)).message).toMatch(
+            new RegExp(
+              `^The ${to.kind} field "target" of "${name}" was ${from.kind} when`,
+              "u"
+            )
+          );
+        }
+      })
+  );
+
+  it.effect("widens a Field.array, and refuses one of another length", () =>
+    Effect.gen(function* () {
+      const Track = Component.define("sv/Track", {
+        marks: Field.array(Field.f32, 2),
+      });
+      const save = yield* savedBy(
+        Effect.map(Commands.spawns(Track), (commands) => {
+          commands.spawn(Track.of({ marks: Float32Array.of(0.5, -0.25) }));
+        })
+      );
+      const Wide = Component.define("sv/Track", {
+        marks: Field.array(Field.f64, 2),
+      });
+      expect(yield* valuesIn(unwrap(yield* loadedBy(save)), Wide)).toEqual([
+        { marks: Float64Array.of(0.5, -0.25) },
+      ]);
+      Component.define("sv/Track", { marks: Field.array(Field.f64, 3) });
+      const error = refusal(yield* loadedBy(save));
+      expect(error.problem).toBe("component changed");
+      expect(error.message).toBe(
+        'The f64[3] field "marks" of "sv/Track" was f32[2] when the snapshot was taken, and a load changes the length of no Field.array alone. A step of `Migrate.step` converts its values with `mapField`.'
+      );
+    })
+  );
+
+  it.effect(
+    "refuses a field dropped beside one added of its kind, which a rename would leave",
+    () =>
+      Effect.gen(function* () {
+        const Probe = Component.define("sv/Probe", {
+          x: Field.f32,
+          y: Field.f32,
+          note: Field.json<string>(""),
+        });
+        const save = yield* savedBy(
+          Effect.map(Commands.spawns(Probe), (commands) => {
+            commands.spawn(Probe.of({ x: 1, y: 2, note: "here" }));
+          })
+        );
+        Component.define("sv/Probe", {
+          x: Field.f32,
+          z: Field.f32,
+          note: Field.json<string>(""),
+        });
+        const error = refusal(yield* loadedBy(save));
+        expect(error.problem).toBe("component changed");
+        expect(error.message).toBe(
+          '"sv/Probe" has a field "z" that the snapshot doesn\'t hold, and no longer has its field "y", both f32: a load can\'t tell a renamed field from one removed and one added. A step of `Migrate.step` renames it with `renameField`, or removes the old one with `removeField`.'
+        );
+        // Of another kind, the one is dropped and the other added.
+        const ProbeNow = Component.define("sv/Probe", {
+          x: Field.f32,
+          z: Field.f64,
+          note: Field.json<string>(""),
+        });
+        expect(
+          yield* valuesIn(unwrap(yield* loadedBy(save)), ProbeNow)
+        ).toEqual([{ x: 1, z: 0, note: "here" }]);
+      })
+  );
+
+  it.effect(
+    "is loaded as the very bytes it was given when its components are the game's, and hashes as the saved game did",
+    () =>
+      Effect.gen(function* () {
+        const playing = yield* App.make(Played, start);
+        for (let tick = 0; tick < 6; tick++) {
+          yield* move(playing, tick);
+          yield* playing.tick(1 / 60);
+        }
+        const save = unwrap(yield* Effect.exit(Save.make(playing)));
+        const app = yield* App.make(Played, { save, hashEvery: 1 });
+        // The log starts from the save as the world read it: the one given.
+        expect((yield* Replay.record(app)).save?.world).toBe(save.world);
+        expect((yield* app.read(World)).hash()).toBe(
+          (yield* playing.read(World)).hash()
+        );
+        yield* Save.load(app, save);
+        expect((yield* Replay.record(app)).save?.world).toBe(save.world);
+      })
+  );
+
+  it("is read no further than the list of its components to find that they are the game's", () => {
+    const Kept = Component.define("sv/Kept", { x: Field.f64 });
+    const world = new EcsWorld();
+    for (let n = 0; n < 50; n++) {
+      world.spawn(Kept.of({ x: n }));
+    }
+    // Cut short in its entities, which a read of all of it refuses.
+    const cut = world.snapshot().subarray(0, -100);
+    expect(() => readSnapshot(cut)).toThrow(/short of what it says it holds/);
+    const fitted = conform(cut, definedComponent);
+    expect(fitted.bytes).toBe(cut);
+    expect(fitted.changes).toEqual([]);
+  });
 });
 
 // --- a save loaded into the app that is running -------------------------------------

@@ -230,15 +230,17 @@ const arrayBytes = (shapes: readonly Shape[]): number => {
 /**
  * Reads a snapshot into a target. Every failure is a `SnapshotError`.
  *
- * With `early`, it stops once the singletons are read if the snapshot holds
- * them before its tables, as format 4 does: `end` is then not called.
+ * With `until`, it stops early, and `end` is then not called: at
+ * `"components"` once the components it lists are read, and at
+ * `"singletons"` once the singletons are read if the snapshot holds them
+ * before its tables, as format 4 does.
  *
  * @internal
  */
 export const read = <C extends Shape>(
   bytes: Uint8Array,
   target: Target<C>,
-  early = false
+  until?: "components" | "singletons"
 ): void => {
   const reader = new Reader(bytes);
   if (reader.left < 8 || reader.u32() !== MAGIC) {
@@ -303,6 +305,9 @@ export const read = <C extends Shape>(
     }
     named.push(target.component(name, storage, fields, kinds, lengths));
   }
+  if (until === "components") {
+    return;
+  }
   const componentAt = (): C => {
     const component = named[reader.u32()];
     if (component === undefined) {
@@ -329,7 +334,7 @@ export const read = <C extends Shape>(
     }
   }
   target.stores(stores);
-  if (early && format >= 4) {
+  if (until === "singletons" && format >= 4) {
     return;
   }
 

@@ -32,6 +32,7 @@ import { flatten } from "../PluginOrder.ts";
 import { Log } from "../ReplayLog.ts";
 import * as Save from "../Save.ts";
 import { Visits, into, takeSave } from "../SaveWorld.ts";
+import type { Loaded } from "../SaveWorld.ts";
 import { Time, World } from "../Services.ts";
 import type { TimeState } from "../Services.ts";
 import { reading } from "../ServicesHanded.ts";
@@ -152,13 +153,14 @@ const storesOf = (world: EcsWorld) => {
  * Loads a save into a world of its own, with the stores of an app's world,
  * as the app's world would load it: what `app.load` tries before it puts its
  * own world back to the save, so that a save it refuses leaves the app as it
- * was. It returns the save as it was loaded, brought up to `version`.
+ * was. It returns the save as it was loaded, brought up to `version` and
+ * fitted to the game's components, with what fitting it changed.
  */
 const tried = (
   save: Save.Save,
   version: number,
   migrations: readonly Migration[]
-): Exit.Exit<Save.Save, Save.LoadRefused> => {
+): Exit.Exit<Loaded, Save.LoadRefused> => {
   const world = new EcsWorld();
   storesOf(world);
   const loaded = into(world, save, version, migrations);
@@ -212,7 +214,7 @@ const assemble = <
       if (Exit.isFailure(scoped)) {
         return yield* scoped;
       }
-      save = loaded.value;
+      save = loaded.value.save;
     }
     // Loaded with the world, or written by the first tick.
     const time: TimeState = world.singleton(Stage.GameTime);
@@ -402,11 +404,11 @@ const assemble = <
           // one App.make would make from it, with its own layers and stages.
           dispatcher.flush();
           commands.rollback(0);
-          world.restore(loaded.value.world);
+          world.restore(loaded.value.save.world);
           prepare(world, schedule.hooked, true);
           events.restarted(time.tick);
           undrawn.restarted(time.tick);
-          log.restart(loaded.value, loading);
+          log.restart(loaded.value.save, loading);
           return then(Exit.void);
         }),
       record: (since) =>
