@@ -235,7 +235,7 @@ export interface FieldDef<T, C> {
   readonly length?: number;
   /**
    * The names a save may hold the field under that it had before, as
-   * `Field.was` gives them. Undefined on a field that has none.
+   * `Migrate.was` gives them. Undefined on a field that has none.
    */
   readonly was?: readonly string[];
   /** Holds no value. It carries `C` in the type. */
@@ -293,12 +293,12 @@ const piped = {
 };
 
 /** @internal The field of these properties, which pipes as each field does. */
-export const fieldOf = <F extends FieldDef<unknown, unknown>>(
+export const makeField = <F extends FieldDef<unknown, unknown>>(
   properties: Omit<F, "pipe">
 ): F => Object.assign(Object.create(piped) as object, properties) as F;
 
 const field = <T, C>(kind: FieldKind): FieldDef<T, C> =>
-  fieldOf<FieldDef<T, C>>({ kind });
+  makeField<FieldDef<T, C>>({ kind });
 
 /** @internal The kinds of the number fields, which `Field.array` takes. */
 export const NUMBER_KINDS: readonly (FieldKind | undefined)[] = [
@@ -310,7 +310,10 @@ export const NUMBER_KINDS: readonly (FieldKind | undefined)[] = [
   "u8",
 ];
 
-const bool = fieldOf<FieldDef<boolean, Uint8Array>>({ kind: "u8", bool: true });
+const bool = makeField<FieldDef<boolean, Uint8Array>>({
+  kind: "u8",
+  bool: true,
+});
 
 /**
  * The field types a component is made of. A number field is a column of a
@@ -358,7 +361,7 @@ export const Field = {
         `Field.array takes how many numbers each value holds, a whole number of at least 1, and was given ${length}.`
       );
     }
-    return fieldOf<ArrayFieldDef<C>>({ kind: of.kind, length });
+    return makeField<ArrayFieldDef<C>>({ kind: of.kind, length });
   },
   /**
    * `true` or `false`, as 1 or 0 in a `Uint8Array`. It is a `u8` field to a
@@ -384,7 +387,7 @@ export const Field = {
   json: <T extends JsonValue>(
     initial: NoInfer<Frozen<T>>
   ): FieldDef<Frozen<T>, Frozen<T>[]> =>
-    fieldOf<FieldDef<Frozen<T>, Frozen<T>[]>>({ kind: "json", initial }),
+    makeField<FieldDef<Frozen<T>, Frozen<T>[]>>({ kind: "json", initial }),
   /**
    * Any value, such as a `Date`, a `Map` or a class instance, with a codec
    * that converts it to plain data and back. Snapshots and the hash use its
@@ -395,7 +398,7 @@ export const Field = {
     codec: RefCodec<T>,
     initial: NoInfer<Frozen<T>>
   ): FieldDef<Frozen<T>, Frozen<T>[]> =>
-    fieldOf<FieldDef<Frozen<T>, Frozen<T>[]>>({
+    makeField<FieldDef<Frozen<T>, Frozen<T>[]>>({
       kind: "ref",
       codec: codec as RefCodec<Frozen<T>>,
       initial,
@@ -409,14 +412,6 @@ export const Field = {
     Frozen<T> | undefined,
     (Frozen<T> | undefined)[]
   > => field<Frozen<T> | undefined, (Frozen<T> | undefined)[]>("transient"),
-  /**
-   * The field given, which a save may also hold under each of `names`, the
-   * names it had before. `Field.was` of `arcadekit` says how.
-   */
-  was: <F extends FieldDef<unknown, unknown>>(
-    of: F,
-    ...names: readonly [string, ...string[]]
-  ): F => fieldOf<F>({ ...of, was: [...(of.was ?? []), ...names] }),
 };
 
 // ---------------------------------------------------------------------------
@@ -725,7 +720,7 @@ export interface ComponentDef<
    * `Component.define`.
    */
   readonly requires: readonly ComponentInput[];
-  /** Each former name `Field.was` gives, with the field it names now. */
+  /** Each former name `Migrate.was` gives, with the field it names now. */
   readonly formerly: ReadonlyMap<string, string>;
   /**
    * Holds no value. It carries the names of `requires`, in a tuple so that a
@@ -1377,13 +1372,13 @@ const formerNames = (
     for (const former of schema[field]!.was ?? []) {
       if (fields.includes(former)) {
         throw new Error(
-          `Field.was says "${name}.${field}" was "${former}", a field of "${name}" now: a save's "${former}" is that field.`
+          `Migrate.was says "${name}.${field}" was "${former}", a field of "${name}" now: a save's "${former}" is that field.`
         );
       }
       const claimed = formerly.get(former);
       if (claimed !== undefined && claimed !== field) {
         throw new Error(
-          `Field.was says both "${name}.${claimed}" and "${name}.${field}" were "${former}": a save's "${former}" loads as one field.`
+          `Migrate.was says both "${name}.${claimed}" and "${name}.${field}" were "${former}": a save's "${former}" loads as one field.`
         );
       }
       formerly.set(former, field);

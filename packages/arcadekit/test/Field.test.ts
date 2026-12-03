@@ -1567,23 +1567,30 @@ describe("a field's pipe", () => {
   });
 });
 
-describe("a field made with Field.was", () => {
-  it("is the field it was given, of its type, with the names it had, and takes one name at least", () => {
-    const fields = eachMade;
-    for (const [name, field] of Object.entries(fields)) {
-      expect(Field.was(field, "old", "older"), name).toEqual({
-        ...field,
-        was: ["old", "older"],
-      });
+describe("a field piped to Migrate.was", () => {
+  it("is the field it was given, of its type, with the names it had, and pipes, whichever maker made it", () => {
+    for (const [name, field] of Object.entries(eachMade)) {
+      const renamed = field.pipe(Migrate.was("old", "older"));
+      expect(renamed, name).toEqual({ ...field, was: ["old", "older"] });
+      expect(
+        renamed.pipe((piped) => piped.was),
+        name
+      ).toEqual(["old", "older"]);
+      expect(field.was, name).toBeUndefined();
     }
-    expectTypeOf(Field.was(Field.array(Field.u16, 3), "old")).toEqualTypeOf<
-      typeof fields.array
+    expectTypeOf(
+      Field.array(Field.u16, 3).pipe(Migrate.was("old"))
+    ).toEqualTypeOf<typeof eachMade.array>();
+    expectTypeOf(Field.u8.pipe(Migrate.was("old"))).toEqualTypeOf<
+      typeof Field.u8
     >();
-    expect(Field.was(Field.was(Field.f32, "old"), "older").was).toEqual([
-      "old",
-      "older",
-    ]);
+  });
+
+  it("adds each name it is given to those the field had, and takes one at least", () => {
+    expect(
+      Field.f32.pipe(Migrate.was("old"), Migrate.was("older", "oldest")).was
+    ).toEqual(["old", "older", "oldest"]);
     // @ts-expect-error a field renamed had one name at least
-    Field.was(Field.f32);
+    Migrate.was();
   });
 });

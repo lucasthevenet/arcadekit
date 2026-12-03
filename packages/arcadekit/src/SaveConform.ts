@@ -32,7 +32,7 @@ export type Change = Data.TaggedEnum<{
   FieldDropped: { readonly component: string; readonly field: string };
   /**
    * The save holds a field under `from`, a name the game's field `to` had
-   * before, as `Field.was` gives it, and no field named `to`. The load
+   * before, as `Migrate.was` gives it, and no field named `to`. The load
    * renamed it, with its values, and fitted it as `to`.
    */
   FieldRenamed: {
@@ -105,13 +105,13 @@ const refuseRenamed = (
     if (twin !== undefined) {
       throw refused(
         component,
-        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. \`${twin}: Field.was(field, "${gone.name}")\` renames it. A step of \`Migrate.step\` renames it with \`renameField\`, or removes the old one with \`removeField\`.`
+        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. The field "${twin}" piped to \`Migrate.was("${gone.name}")\` renames it, or a step of \`Migrate.step\` removes the old one with \`removeField\`.`
       );
     }
   }
 };
 
-// The listing's fields, each one saved under a name `Field.was` gives renamed
+// The listing's fields, each one saved under a name `Migrate.was` gives renamed
 // to its field, and those renames. A field the listing holds under its name,
 // or under a former name earlier in the listing, is renamed no more.
 const renamedIn = (
@@ -291,7 +291,7 @@ export const described = (changes: readonly Change[]): string =>
         FieldDropped: ({ component, field }) =>
           `"${component}.${field}" was dropped, with its values`,
         FieldRenamed: ({ component, from, to }) =>
-          `"${component}.${from}" was renamed "${to}", by \`Field.was\``,
+          `"${component}.${from}" was renamed "${to}", by \`Migrate.was\``,
         FieldWidened: ({ component, field, from, to }) =>
           `"${component}.${field}" was widened from ${from} to ${to}`,
         FieldsReordered: ({ component }) =>

@@ -46,9 +46,10 @@ import { Effect, Exit, Schema } from "effect";
 import * as Action from "./Action.ts";
 import { makeColumn } from "./Ecs/Column.ts";
 import type { Column } from "./Ecs/Column.ts";
-import { NO_ENTITY, idOf, isEntity } from "./Ecs/component.ts";
+import { NO_ENTITY, idOf, isEntity, makeField } from "./Ecs/component.ts";
 import type {
   ComponentDef,
+  FieldDef,
   FieldKind,
   NumberColumn,
   ValueOf,
@@ -691,6 +692,37 @@ export const step = (
   from: number,
   migrate: (save: Contents) => void
 ): Migration => ({ from, migrate });
+
+/**
+ * Gives a field the names it had before, which a save may hold it under. A
+ * load renames the field to its name, with its values, and needs no step.
+ *
+ *   const Ship = Component.define("game/Ship", { shield: Field.f64.pipe(Migrate.was("armor")) })
+ *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 })
+ *
+ * It takes one name at least, and any field, in a component, a relation's
+ * `fields` or a singleton. A field renamed twice gives both of its names.
+ *
+ * **Gotchas**
+ *
+ * - The renamed field then loads as a field of its name would: widened to a
+ *   wider number type, or refused for a type that may not hold its values.
+ * - A save that holds the field under its name too keeps that one, and drops
+ *   the other. Of two of its old names in one save, the load takes the first
+ *   in the save's order of fields, and drops the other.
+ * - A `Field.transient` field holds no value in a save, so its old name
+ *   changes only what the load lists: the field renamed, not one dropped and
+ *   one added.
+ * - A name that is a field of the component now, or that two of its fields
+ *   give, throws where the component is defined.
+ * - No save holds the names, and the world's hash doesn't read them.
+ *
+ * @category Combinators
+ */
+export const was =
+  (...names: readonly [string, ...string[]]) =>
+  <A extends FieldDef<unknown, unknown>>(field: A): A =>
+    makeField<A>({ ...field, was: [...(field.was ?? []), ...names] });
 
 /**
  * Migrates a save to a version of the game, one step at a time, as a game's

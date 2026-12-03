@@ -3,7 +3,7 @@ import { Effect } from "effect";
 
 import { kept } from "../../../tooling/build/saves.ts";
 import { readSnapshot } from "../src/Ecs/index.ts";
-import { Component, Field, Save } from "../src/index.ts";
+import { Component, Field, Migrate, Save } from "../src/index.ts";
 import { Kinds, Kit } from "./kitGame.ts";
 
 // A world that has not met `kit/Kinds` loads it by the definition made last
@@ -11,10 +11,10 @@ import { Kinds, Kit } from "./kitGame.ts";
 const { single: _single, ...others } = Kinds.schema;
 Component.define("kit/Kinds", {
   ...others,
-  share: Field.was(Field.f64, "single"),
+  share: Field.f64.pipe(Migrate.was("single")),
 });
 
-describe("each save of the kit's game that a build wrote, into a game that renamed a field with `Field.was`", () => {
+describe("each save of the kit's game that a build wrote, into a game that renamed a field with `Migrate.was`", () => {
   for (const { name, bytes } of kept(new URL("saves/", import.meta.url))) {
     it.effect(
       `${name} loads with the field renamed, widened and put last, its value kept`,

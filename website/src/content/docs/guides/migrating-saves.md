@@ -106,19 +106,19 @@ After the migrations, whatever the version, a load fits each component of the sa
 | --- | --- |
 | Has a field the save doesn't hold | Gives the field what it holds in a component [added without a value](components.md#create-and-change-entities) |
 | No longer has a field the save holds | Drops the field with its values |
-| Gives a field, with `Field.was`, a name it had before | Renames the field the save holds under that name, with its values |
+| Gives a field, with `Migrate.was`, a name it had before | Renames the field the save holds under that name, with its values |
 | Holds its fields in another order | Puts them in the game's order |
 | Holds a number field in a wider type | Widens the field, each value as it was |
 
 The app logs a warning that lists each change the load made, and [`Save.fit`](#read-what-a-load-changed) returns them to the game. A save that needs none loads as it was written, and the app logs nothing.
 
-A renamed field gives each name it had with `Field.was`, in a component, a relation's `fields` or a singleton:
+A renamed field gives each name it had with `Migrate.was`, in a component, a relation's `fields` or a singleton:
 
 ```ts
-import { Component, Field } from "arcadekit";
+import { Component, Field, Migrate } from "arcadekit";
 
 const Ship = Component.define("game/Ship", {
-  shield: Field.was(Field.f64, "armor", "plating"),
+  shield: Field.f64.pipe(Migrate.was("armor", "plating")),
 });
 ```
 
@@ -139,7 +139,7 @@ The load refuses what it can't fit alone with `"component changed"`. For a field
 
 - A field of another type that may not hold each old value, such as an `f64` that is now an `f32`, an `i32` that is now a `u32`, or an `entity` that is now a number: `mapField`.
 - A `Field.array` of another length: `mapField`.
-- A field removed beside one added of the same type and length, which a load can't tell from a renamed field: `Field.was` on the new field or `renameField` when it was renamed, and `removeField` when it was removed.
+- A field removed beside one added of the same type and length, which a load can't tell from a renamed field: `Migrate.was` piped to the new field when it was renamed, and `removeField` when it was removed.
 - A component stored another way, such as a table that is now a sparse set.
 
 A change that keeps a field's name and type is not seen, and a `Field.u8` that is now a `Field.bool` is seen only by a number other than 0 or 1 in it. If a field now holds metres where it held pixels, or a `json` field holds objects of another shape, a save of the same version loads with no error and the game reads the old values as new ones. Increment the version with each such change, and convert the values in its migration with `mapField`.
@@ -185,7 +185,7 @@ Each change is a `Save.Change`, which a game tells apart by its `_tag`. It names
 | --- | --- | --- |
 | `FieldAdded` | `component`, `field` | Gave a field the save doesn't hold what a component added without a value holds |
 | `FieldDropped` | `component`, `field` | Dropped a field the game's component no longer has, with its values |
-| `FieldRenamed` | `component`, `from`, `to` | Renamed a field saved as `from` to `to`, the game's field that gives `from` with `Field.was` |
+| `FieldRenamed` | `component`, `from`, `to` | Renamed a field saved as `from` to `to`, the game's field that gives `from` with `Migrate.was` |
 | `FieldWidened` | `component`, `field`, `from`, `to` | Widened a number field from the type it was saved in, `from`, to the game's, `to` |
 | `FieldsReordered` | `component` | Put the fields of a component in the game's order |
 | `EventDropped` | `event`, `count` | Dropped the `count` waiting events of a name the game no longer defines |

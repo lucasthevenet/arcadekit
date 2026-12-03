@@ -25,7 +25,7 @@
  */
 import type { Effect } from "effect";
 
-import { Component, Field, fieldOf } from "./Ecs/component.ts";
+import { Component, Field, makeField } from "./Ecs/component.ts";
 import type { Entity, FieldDef } from "./Ecs/component.ts";
 import type { EntityColumn } from "./Ecs/query.ts";
 import type { Frame, Time } from "./Services.ts";
@@ -74,7 +74,7 @@ export const Linear = 1 as const;
  */
 export type Space = typeof Srgb | typeof Linear;
 
-const space = fieldOf<FieldDef<Space, Uint8Array>>({ kind: "u8" });
+const space = makeField<FieldDef<Space, Uint8Array>>({ kind: "u8" });
 
 /**
  * An entity's colour: an `r`, a `g` and a `b`, and the `space` they are
