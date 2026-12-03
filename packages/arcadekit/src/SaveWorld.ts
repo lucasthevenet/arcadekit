@@ -7,6 +7,7 @@ import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
+import type { EventBus } from "./EventBus.ts";
 import { Contents } from "./Migrate.ts";
 import type { Migration } from "./Migrate.ts";
 import { LoadRefused, Refused } from "./Save.ts";
@@ -160,7 +161,7 @@ export const migrated = (
 
 /**
  * What a load put into a world: the save as the world read it, and what the
- * load changed to fit it to the game's components.
+ * load changed to fit it to the game's components and events.
  *
  * @internal
  */
@@ -170,14 +171,16 @@ export interface Loaded {
 }
 
 /**
- * Fills an empty world from a save, brought up to a version of the game and
- * fitted to the game's components first, and returns the save as it was
- * loaded, with what fitting it changed.
+ * Fills an empty world, with the app's `events` attached to it, from a save,
+ * brought up to a version of the game and fitted to the game's components
+ * and events first, and returns the save as it was loaded, with what fitting
+ * it changed.
  *
  * @internal
  */
 export const into = (
   world: World,
+  events: EventBus,
   save: Save,
   version: number,
   migrations: readonly Migration[]
@@ -187,7 +190,11 @@ export const into = (
     return Exit.failCause(current.cause);
   }
   try {
-    const fitted = conform(current.value.world, (name) => world._defined(name));
+    const fitted = conform(
+      current.value.world,
+      (name) => world._defined(name),
+      (name) => events._defined(name)
+    );
     world.load(fitted.bytes);
     return Exit.succeed({
       save:
@@ -206,8 +213,7 @@ export const into = (
         message:
           error.problem === "unknown component"
             ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`renameComponent\`, or removes it with \`removeComponent\`.`
-            : error.problem === "unknown store" ||
-                error.problem === "store changed"
+            : error.problem === "unknown store"
               ? `${error.message} A step of \`Migrate.step\` renames them with \`renameEvent\` and \`renameAction\`, and changes their payloads with \`mapPayloads\`.`
               : error.message,
       })

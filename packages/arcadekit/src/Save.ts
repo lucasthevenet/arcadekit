@@ -63,8 +63,9 @@ export interface Save {
    * it, 0 by default. When a save of the version before needs a migration,
    * increment it and give the game one from that version. Whatever the
    * version, a load fits a field added, removed, reordered or widened with
-   * no migration, and refuses a change it can't fit alone with
-   * `"component changed"`, as `App.Options.version` says. A field whose
+   * no migration, drops the waiting events the game no longer takes, and
+   * refuses a change it can't fit alone with `"component changed"`, as
+   * `App.Options.version` says. A field whose
    * values mean something else is caught only by incrementing the version.
    */
   readonly version: number;
@@ -163,8 +164,10 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
  * - `"migration failed"`: a migration threw, or left a value that can't be
  *   saved.
  *
- * An event waiting to be read that this program doesn't define, or one in a
- * form its schema no longer takes, is the snapshot's `"store changed"`.
+ * A load drops an event waiting to be read that the game no longer defines,
+ * or one in a form its schema no longer takes, as `App.Options.version`
+ * says. The snapshot's `"store changed"` is then a save whose actions queued
+ * for the next tick are not in the form an app saves them in.
  *
  * @category Errors
  */

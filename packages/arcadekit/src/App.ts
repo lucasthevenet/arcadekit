@@ -595,6 +595,11 @@ export interface Options<
    * values, such as an `f32` that is now an `f64`. Such a change needs no
    * migration and no new version.
    *
+   * It drops, and lists in the warning, the events waiting to be read of an
+   * event the game no longer defines, and those in a form their event's
+   * schema no longer takes. Each system and handler goes on from where it
+   * was among the events kept, and reads each of them once.
+   *
    * The load refuses the rest with `"component changed"`: a component stored
    * another way, a field of a kind that may not hold its values, a
    * `Field.array` of another length, and a field removed beside one added of

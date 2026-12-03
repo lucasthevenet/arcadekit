@@ -112,6 +112,51 @@ const SavedWaiting = Schema.Array(
   })
 );
 
+/**
+ * What a snapshot holds of one event's payloads waiting to be read: an entry
+ * of `Waiting.save`, `{ name, waiting, read }`.
+ *
+ * @internal
+ */
+export type SavedEvents = (typeof SavedWaiting.Type)[number];
+
+/**
+ * What a snapshot holds of the events waiting to be read, or undefined for
+ * data that is not each `{ name, waiting, read }`.
+ *
+ * @internal
+ */
+export const savedWaiting = (
+  data: unknown
+): readonly SavedEvents[] | undefined => {
+  const saved = Schema.decodeUnknownExit(SavedWaiting)(data);
+  return Exit.isSuccess(saved) ? saved.value : undefined;
+};
+
+/**
+ * How a program takes one event's payloads waiting in a snapshot: by the
+ * event `eventOf` finds for their name, each as that event's schema decodes
+ * it, or undefined when the program defines no event of the name. A world
+ * refuses to load events it doesn't take each of, and the load of a save
+ * drops them before the world reads it.
+ *
+ * @internal
+ */
+export const taken = (
+  { name, waiting }: SavedEvents,
+  eventOf: (name: string) => Event<unknown> | undefined
+):
+  | {
+      readonly def: Event<unknown>;
+      readonly payloads: readonly Exit.Exit<unknown, Invalid>[];
+    }
+  | undefined => {
+  const def = eventOf(name);
+  return def === undefined
+    ? undefined
+    : { def, payloads: waiting.map((one) => decode(def, one)) };
+};
+
 /** What goes before a message about the events of one type that are waiting. */
 const labelOf = (name: string): string =>
   `the "${name}" events waiting to be read`;
@@ -305,25 +350,29 @@ class Waiting implements Store<WaitingMoment> {
     return out.length === 0 ? undefined : out;
   }
 
+  eventNamed(name: string): Event<unknown> | undefined {
+    return this.names.get(name) ?? defined.get(name);
+  }
+
   load(data: unknown): void {
-    const saved = Schema.decodeUnknownExit(SavedWaiting)(data);
-    if (Exit.isFailure(saved)) {
+    const saved = savedWaiting(data);
+    if (saved === undefined) {
       throw new SnapshotError(
         "corrupt",
         `The snapshot is damaged: the events waiting to be read are not each { name, waiting, read }.`
       );
     }
-    for (const { name, read, waiting } of saved.value) {
-      const def = this.names.get(name) ?? defined.get(name);
-      if (def === undefined) {
+    for (const events of saved) {
+      const { name, read, waiting } = events;
+      const found = taken(events, (one) => this.eventNamed(one));
+      if (found === undefined) {
         throw new SnapshotError(
           "store changed",
           `The snapshot holds ${waiting.length === 1 ? "an event" : `${waiting.length} events`} named "${name}" waiting to be read, which this program doesn't define: it was renamed or removed since.`
         );
       }
-      const channel = this.channel(def);
-      for (const one of waiting) {
-        const payload = decode(def, one);
+      const channel = this.channel(found.def);
+      for (const payload of found.payloads) {
         if (Exit.isFailure(payload)) {
           throw new SnapshotError(
             "store changed",
@@ -554,6 +603,16 @@ export class EventBus implements ReadingEvents {
    */
   _emit<P>(def: Event<P>, payload: P): void {
     this.waiting.emit(this.waiting.channel(def), payload);
+  }
+
+  /**
+   * The event a load finds for a name a snapshot's waiting events hold: the
+   * one this app has met with that name, or else the one the program defined
+   * last with it.
+   * @internal
+   */
+  _defined(name: string): Event<unknown> | undefined {
+    return this.waiting.eventNamed(name);
   }
 
   /**

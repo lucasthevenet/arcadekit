@@ -163,8 +163,8 @@ const tried = (
   migrations: readonly Migration[]
 ): Exit.Exit<Loaded, Save.LoadRefused> => {
   const world = new EcsWorld();
-  storesOf(world);
-  const loaded = into(world, save, version, migrations);
+  const { events } = storesOf(world);
+  const loaded = into(world, events, save, version, migrations);
   if (Exit.isFailure(loaded)) {
     return loaded;
   }
@@ -210,7 +210,7 @@ const assemble = <
     let save: Save.Save | undefined;
     if (given !== undefined) {
       // Before anything else can touch the world: a load fills an empty one.
-      const loaded = into(world, given, version, game.migrations);
+      const loaded = into(world, events, given, version, game.migrations);
       if (Exit.isFailure(loaded)) {
         return yield* loaded;
       }
