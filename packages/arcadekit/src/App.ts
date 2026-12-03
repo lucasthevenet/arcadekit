@@ -612,10 +612,10 @@ export interface Options<
    * another way, a field of a kind that may not hold its values, a
    * `Field.array` of another length, and a field removed beside one added of
    * the same kind, which may be a rename that `was` doesn't give. For a
-   * field, the message names the migration that converts it. A change that keeps a field's name and kind,
-   * such as a field read in other units or a `json` field holding another
-   * shape, loads with no error unless the version is incremented with a
-   * migration that converts the old values.
+   * field, the message names the migration that converts it. A change that
+   * keeps a field's name and kind, such as a field read in other units or a
+   * `json` field holding another shape, loads with no error unless the
+   * version is incremented with a migration that converts the old values.
    */
   readonly version?: number;
   /**
