@@ -26,6 +26,7 @@
  * pending transitions, they are entered in order of name.
  */
 import { Effect } from "effect";
+import * as Pipeable from "effect/Pipeable";
 
 import { Component, Field } from "./Ecs/component.ts";
 import type {
@@ -100,14 +101,14 @@ export interface Setter<V extends string> extends Reader<V> {
  * A state's definition. `yield* State.Reader(SomeState)` returns a
  * `State.Reader` of the world's value, and `yield* State.Setter(SomeState)`
  * a `State.Setter`, which can also `set` it. It is also the singleton that
- * holds that value.
+ * holds that value. It pipes, as a query and a system do.
  *
  * @category Models
  */
-export class State<
-  V extends string,
-  N extends string = string,
-> implements SingletonSpec<Fields> {
+export class State<V extends string, N extends string = string>
+  extends Pipeable.Class
+  implements SingletonSpec<Fields>
+{
   readonly component: ComponentDef<Fields>;
   readonly initial: { value: string; next: string | null; entered: boolean };
 
@@ -116,6 +117,7 @@ export class State<
     readonly values: readonly V[],
     first: V
   ) {
+    super();
     const spec = Component.singleton(
       name,
       {

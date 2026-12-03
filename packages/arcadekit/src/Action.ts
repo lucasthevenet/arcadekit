@@ -43,6 +43,8 @@
  * first hash check that doesn't match.
  */
 import { Context, Effect, Schema } from "effect";
+import { pipeArguments } from "effect/Pipeable";
+import type { Pipeable } from "effect/Pipeable";
 
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import * as Event from "./Event.ts";
@@ -89,7 +91,7 @@ export interface Refused<P, E> {
 
 /**
  * An action type, as `Action.define` makes it: its name, the codec of its
- * payload, and the codec of its error.
+ * payload, and the codec of its error. It pipes, as a query and a system do.
  *
  * @typeParam N the action's name
  * @typeParam P the payload a handler receives
@@ -97,7 +99,11 @@ export interface Refused<P, E> {
  *
  * @category Models
  */
-export interface Action<N extends string, in out P, out E = unknown> {
+export interface Action<
+  N extends string,
+  in out P,
+  out E = unknown,
+> extends Pipeable {
   readonly name: N;
   /**
    * Validates the payload and converts it to and from JSON. Derived from the
@@ -179,6 +185,9 @@ export function define(
         from: Schema.UndefinedOr(Schema.String),
       })
     ),
+    pipe() {
+      return pipeArguments(this, arguments);
+    },
   };
 }
 
@@ -241,7 +250,7 @@ export interface Handler<N extends string, P, A, E, R> {
  *
  * @category Type-level
  */
-export interface Any {
+export interface Any extends Pipeable {
   readonly name: string;
   readonly codec: Schema.Codec<unknown, unknown>;
   readonly error: Schema.Codec<unknown, unknown>;

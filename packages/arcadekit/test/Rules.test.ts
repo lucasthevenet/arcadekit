@@ -205,6 +205,17 @@ describe("events", () => {
         expect(yield* waiting(app)).toEqual({ "ru/Ping": [7, 1] });
       })
   );
+
+  it("pipe, passing the event to each function in turn", () => {
+    expect(
+      Ping.pipe(
+        (piped) => [piped],
+        (list) => list.length
+      )
+    ).toBe(1);
+    expect(Ping.pipe((piped) => piped)).toBe(Ping);
+    expectTypeOf(Ping.pipe((piped) => piped)).toEqualTypeOf<typeof Ping>();
+  });
 });
 
 // --- a tiny turn-based duel, used by the action tests -------------------------
@@ -663,8 +674,19 @@ describe("actions", () => {
       Action.Action<"ru/Say", { readonly n: 1 }>
     >();
     expectTypeOf<keyof typeof Say>().toEqualTypeOf<
-      "name" | "codec" | "error" | "rejected"
+      "name" | "codec" | "error" | "rejected" | "pipe"
     >();
+  });
+
+  it("pipe, passing the action to each function in turn", () => {
+    expect(
+      Say.pipe(
+        (piped) => [piped],
+        (list) => list.length
+      )
+    ).toBe(1);
+    expect(Say.pipe((piped) => piped)).toBe(Say);
+    expectTypeOf(Say.pipe((piped) => piped)).toEqualTypeOf<typeof Say>();
   });
 
   it.effect(

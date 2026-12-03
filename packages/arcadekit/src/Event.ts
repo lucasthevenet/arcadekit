@@ -35,6 +35,7 @@
  */
 import { Cause, Data, Exit, Schema } from "effect";
 import type { Effect } from "effect";
+import * as Pipeable from "effect/Pipeable";
 
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { EventBus, defining } from "./EventBus.ts";
@@ -81,16 +82,18 @@ export interface Emitter<P> extends Reader<P> {
 /**
  * An event type, as `Event.define` makes it. The code of any stage reads it
  * with `yield* Event.Reader(SomeEvent)`, and the code of the tick emits it
- * with `yield* Event.Emitter(SomeEvent)`.
+ * with `yield* Event.Emitter(SomeEvent)`. It pipes, as a query and a system
+ * do.
  *
  * @category Models
  */
-export class Event<P> {
+export class Event<P> extends Pipeable.Class {
   readonly name: string;
   /** Converts a payload to and from JSON. Derived from the event's schema. */
   readonly codec: Schema.Codec<P, unknown>;
 
   constructor(name: string, codec: Schema.Codec<P, unknown>) {
+    super();
     this.name = name;
     this.codec = codec;
     defining(this as Event<unknown>);

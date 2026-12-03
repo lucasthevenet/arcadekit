@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Cause, Context, Data, Effect, Exit, Result, Schema } from "effect";
 
 import { entityIndex } from "../src/Ecs/component.ts";
@@ -173,6 +173,17 @@ describe("a state", () => {
       expect(ran).toEqual(["Entered"]);
     })
   );
+
+  it("pipes, passing the state to each function in turn", () => {
+    expect(
+      Phase.pipe(
+        (piped) => [piped],
+        (list) => list.length
+      )
+    ).toBe(1);
+    expect(Phase.pipe((piped) => piped)).toBe(Phase);
+    expectTypeOf(Phase.pipe((piped) => piped)).toEqualTypeOf<typeof Phase>();
+  });
 });
 
 describe("a run condition", () => {
