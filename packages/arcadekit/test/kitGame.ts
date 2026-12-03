@@ -34,7 +34,7 @@ import {
 
 const Phase = State.define("kit/Phase", ["title", "playing"]);
 
-const Kinds = Component.define("kit/Kinds", {
+export const Kinds = Component.define("kit/Kinds", {
   small: Field.u8,
   mid: Field.u16,
   count: Field.u32,
