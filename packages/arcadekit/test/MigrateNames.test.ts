@@ -644,3 +644,78 @@ describe("the renames of one step", () => {
       })
   );
 });
+
+describe("a field the save's component lacks", () => {
+  it.effect(
+    "is left to the fit by a rename and a map, so one step fits the saves of a version that hold a field the fit added and those that don't",
+    () =>
+      Effect.gen(function* () {
+        // A later build of version 0 added `b` with no step: the fit adds it.
+        const Thing0 = Component.define("pb/Thing", { a: Field.u8 });
+        const Later0 = Component.define("pb/Thing", {
+          a: Field.u8,
+          b: Field.u8,
+        });
+        const Thing = Component.define("pb/Thing", {
+          a: Field.u8,
+          c: Field.u8,
+        });
+        const game = App.define({
+          version: 1,
+          migrations: [
+            Migrate.step(0, [
+              Migrate.rename(Thing, { c: "b" }),
+              Migrate.to(Thing, { map: { c: (b: number) => b * 2 } }),
+            ]),
+          ],
+        });
+        const old = yield* Save.fit(game, savedWith(0, [Thing0.of({ a: 1 })]));
+        expect(old.changes).toEqual([
+          { _tag: "FieldAdded", component: "pb/Thing", field: "c" },
+        ]);
+        expect(heldIn(old.save)).toEqual({ "pb/Thing": { a: [1], c: [0] } });
+        const added = yield* Save.fit(
+          game,
+          savedWith(0, [Later0.of({ a: 2, b: 3 })])
+        );
+        expect(added.changes).toEqual([]);
+        expect(heldIn(added.save)).toEqual({ "pb/Thing": { a: [2], c: [6] } });
+      })
+  );
+
+  it.effect(
+    "named wrong in a rename is refused by the fit when its old field is of the same kind, and dropped beside the new one when not",
+    () =>
+      Effect.gen(function* () {
+        const Pep0 = Component.define("pb/Pep", { hp: Field.f32 });
+        const Pep = Component.define("pb/Pep", { points: Field.f32 });
+        const game = App.define({
+          version: 1,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Pep, { points: "hpp" })]),
+          ],
+        });
+        const save = savedWith(0, [Pep0.of({ hp: 1 })]);
+        const refused = yield* Effect.flip(Save.fit(game, save));
+        expect(refused.problem).toBe("component changed");
+        expect(refused.message).toContain(
+          '"pb/Pep" has a field "points" that the snapshot doesn\'t hold, and no longer has its field "hp", both f32: a load can\'t tell a renamed field from one removed and one added.'
+        );
+        const Lamp0 = Component.define("pb/Lamp", { on: Field.u8 });
+        const Lamp = Component.define("pb/Lamp", { lit: Field.f32 });
+        const fitted = yield* Save.fit(
+          App.define({
+            version: 1,
+            migrations: [
+              Migrate.step(0, [Migrate.rename(Lamp, { lit: "of" })]),
+            ],
+          }),
+          savedWith(0, [Lamp0.of({ on: 1 })])
+        );
+        expect(fitted.changes).toEqual([
+          { _tag: "FieldDropped", component: "pb/Lamp", field: "on" },
+          { _tag: "FieldAdded", component: "pb/Lamp", field: "lit" },
+        ]);
+      })
+  );
+});
