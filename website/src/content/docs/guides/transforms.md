@@ -160,7 +160,7 @@ const Rules = Plugin.make("game/Rules", {
 - **Add them bare when the default fits.** Added without a value, a `Position` is at the origin, a `Rotation` turns nothing, and a `Scale` is 1 along each axis.
 - **An omitted number is 0**, never `NaN`. `of` requires every field, so the compiler asks for each, and a flat game using `Transform3d` sets every `z`. `world.set` writes only the fields you pass, and a field you name without a value keeps its current value.
 - **A `Transform2d` has no depth.** In a flat game, the renderer decides what is drawn in front, per kind of entity.
-- **A save written by a release whose positions were 32-bit is refused**, with `"component changed"` naming both kinds. A [migration](migrating-saves.md) loads one: a step that calls `save.mapField(Transform3d.Position, "x", (x: number) => x)` for each field widens its columns, and every number comes back as it was written.
+- **A save written by a release whose positions were 32-bit loads with no migration.** The load [widens](migrating-saves.md#change-a-component-with-no-migration) each field of its `Position` from `f32` to `f64`, every number as it was written, and the app logs a warning that says so.
 
 ## Read more
 

@@ -60,9 +60,11 @@ import type { Given } from "./Util/lookup.ts";
 export interface Save {
   /**
    * The `version` of the game that wrote the save, as `App.define` was given
-   * it, 0 by default. When you change the game's components, increment it and
-   * give the game a migration from the version before. A changed field kind,
-   * name or order is refused at load whatever the version; a field whose
+   * it, 0 by default. When a save of the version before needs a migration,
+   * increment it and give the game one from that version. Whatever the
+   * version, a load fits a field added, removed, reordered or widened with
+   * no migration, and refuses a change it can't fit alone with
+   * `"component changed"`, as `App.Options.version` says. A field whose
    * values mean something else is caught only by incrementing the version.
    */
   readonly version: number;
@@ -149,8 +151,9 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
 /**
  * A save couldn't be loaded. `problem` names the kind of failure:
  *
- * - one of a snapshot's problems that a load meets, such as `"corrupt"` or
- *   `"unknown component"`;
+ * - one of a snapshot's problems that a load meets, such as `"corrupt"`,
+ *   `"unknown component"`, or `"component changed"` for a component the load
+ *   can't fit to the game's alone, as `App.Options.version` says;
  * - `"not a save"`: the bytes aren't a saved game at all;
  * - `"older format"`: an earlier version of arcadekit wrote the save, in a
  *   format this version doesn't read;

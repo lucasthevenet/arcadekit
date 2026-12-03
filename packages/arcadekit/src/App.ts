@@ -582,17 +582,27 @@ export interface Options<
 > {
   readonly plugins?: readonly [...P] & Plugin.Typed<P>;
   /**
-   * The game's version, an integer you increment when the game changes its
-   * components or what its saves contain. Defaults to 0. A save records it.
-   * `App.make` loads a save of this version as is, migrates an older one with
-   * `migrations`, and refuses a newer one.
+   * The game's version, an integer you increment when a save of the game
+   * before needs a migration to load as the game means it. Defaults to 0. A
+   * save records it. `App.make` loads a save of this version as is, migrates
+   * an older one with `migrations`, and refuses a newer one.
    *
-   * At any version, a save whose components differ from the game's in
-   * storage, field names, field order or field kinds is refused with
-   * `"component changed"`. A change that keeps those, such as a field read in
-   * other units or a `json` field holding another shape, loads with no error
-   * unless the version is incremented with a migration that converts the old
-   * values.
+   * At any version, the load then fits each component of the save to the
+   * game's, matching fields by name, and logs a warning that lists what it
+   * changed. A field the game added holds what a component given bare holds,
+   * a field it removed is dropped with its values, the fields take the game's
+   * order, and a number field is widened to a kind that holds each of its
+   * values, such as an `f32` that is now an `f64`. Such a change needs no
+   * migration and no new version.
+   *
+   * The load refuses the rest with `"component changed"`: a component stored
+   * another way, a field of a kind that may not hold its values, a
+   * `Field.array` of another length, and a field removed beside one added of
+   * the same kind, which may be a rename. For a field, the message names the
+   * migration that converts it. A change that keeps a field's name and kind,
+   * such as a field read in other units or a `json` field holding another
+   * shape, loads with no error unless the version is incremented with a
+   * migration that converts the old values.
    */
   readonly version?: number;
   /**
@@ -764,10 +774,10 @@ export class FrameChangedWorld extends Data.TaggedError(
  *   recording against the log's hash checks as it goes.
  * - With `save`, it fails with `Save.LoadRefused` when the save's world can't
  *   be loaded, because the world holds a component this program doesn't
- *   define or one whose fields have changed, or because its bytes are
- *   damaged. It also fails when the save is from another version of the game
- *   and the game's `migrations` don't bring it up to this one. See
- *   `Migrate.migrate`.
+ *   define or one whose fields changed in a way the load can't fit alone, as
+ *   `App.Options.version` says, or because its bytes are damaged. It also
+ *   fails when the save is from another version of the game and the game's
+ *   `migrations` don't bring it up to this one. See `Migrate.migrate`.
  * - The app has a scope of its own, which `app.close` closes, so making it
  *   requires none. In that scope it builds its plugins' layers and listens to
  *   the devices of `Input.Source`. With `Sound.plugin`, it also opens
