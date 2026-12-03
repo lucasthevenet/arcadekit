@@ -1437,6 +1437,10 @@ export const Component = {
       readonly requires?: {
         readonly [K in keyof Req]: Req[K] & Requirable<Req[K]>;
       };
+      /**
+       * For a field, the name a save may hold it under that it had before, or
+       * the names, for a field renamed more than once.
+       */
       readonly was?: NoInfer<Was<S>>;
     }
   ): ComponentDef<S, St, N, Closed<Req[number]>> =>
@@ -1470,6 +1474,10 @@ export const Component = {
       readonly onTargetDespawn: OnTargetDespawn;
       readonly storage?: St;
       readonly fields?: S;
+      /**
+       * For a field of `fields`, the name a save may hold it under that it
+       * had before, or the names, for a field renamed more than once.
+       */
       readonly was?: NoInfer<Was<S>>;
     }
   ): ComponentDef<RelationSchema<S>, St, N, never> =>

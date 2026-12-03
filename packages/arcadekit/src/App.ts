@@ -597,7 +597,8 @@ export interface Options<
    * game's, matching fields by name, and logs a warning that lists what it
    * changed. `Save.fit` returns that list without making an app. A field the
    * game added holds what a component given bare holds,
-   * a field it removed is dropped with its values, the fields take the game's
+   * a field it removed is dropped with its values, a field saved under a
+   * name its definition's `was` gives is renamed, the fields take the game's
    * order, and a number field is widened to a kind that holds each of its
    * values, such as an `f32` that is now an `f64`. Such a change needs no
    * migration and no new version.
@@ -610,8 +611,8 @@ export interface Options<
    * The load refuses the rest with `"component changed"`: a component stored
    * another way, a field of a kind that may not hold its values, a
    * `Field.array` of another length, and a field removed beside one added of
-   * the same kind, which may be a rename. For a field, the message names the
-   * migration that converts it. A change that keeps a field's name and kind,
+   * the same kind, which may be a rename that `was` doesn't give. For a
+   * field, the message names the migration that converts it. A change that keeps a field's name and kind,
    * such as a field read in other units or a `json` field holding another
    * shape, loads with no error unless the version is incremented with a
    * migration that converts the old values.

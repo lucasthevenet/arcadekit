@@ -99,6 +99,22 @@ export type ColumnsOf<C> =
  *   replay recorded before a component required something drifts from a
  *   game that fills it in.
  *
+ * `was` gives a field the name it had before, or a list of the names, for a
+ * field renamed more than once. A load renames a field saved under one of
+ * them, with its values, and needs no migration:
+ *
+ *   const Ship = Component.define("game/Ship", { shield: Field.f64 }, {
+ *     was: { shield: "armor" },
+ *   })
+ *
+ * - The renamed field then loads as a field of its name would: widened to a
+ *   wider number type, or refused for a type that may not hold its values.
+ * - A save that holds the field under its name too loads that one, and drops
+ *   the other.
+ * - A name in `was` that is a field of the component, or that two fields
+ *   give, throws.
+ * - No save holds `was`, and the world's hash doesn't read it.
+ *
  * @category Constructors
  */
 export const define = Component.define;
@@ -129,6 +145,9 @@ export const define = Component.define;
  *   done: the holder is despawned, or the relation isn't added.
  * - An entity has one target per relation. For another kind of link, define
  *   another relation.
+ *
+ * `was` gives its own fields the names they had before, as `Component.define`
+ * takes it.
  *
  * @category Constructors
  */
