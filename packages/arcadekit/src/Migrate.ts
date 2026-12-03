@@ -59,6 +59,7 @@ import type { Column } from "./Ecs/Column.ts";
 import {
   NO_ENTITY,
   giveFormerNames,
+  hadNames,
   idOf,
   isEntity,
   makeField,
@@ -823,8 +824,8 @@ export const step = (
  *   give, throws where the component is defined. A definition's own name
  *   throws where it is piped. A name that is another's of its kind, or that
  *   two of a kind give, throws where both are met: two components in a
- *   world, two events where an app emits or reads them, two actions in an
- *   app's handlers, and two states where an app looks at them.
+ *   world, a state among them, two events where an app emits or reads them,
+ *   and two actions in an app's handlers.
  * - A field of a component that a step renames is renamed after that step.
  * - A step's `renameComponent`, `renameField`, `renameEvent`,
  *   `renameAction` or `renameState` from a name it gives throws.
@@ -873,6 +874,8 @@ export const was =
       giveNames("event", given, names);
     } else if (given instanceof State.State) {
       giveNames("state", given, names);
+      // A world then refuses the state beside a component of one of the names.
+      hadNames(given.component, names);
     } else if ("rejected" in given) {
       giveNames("action", given, names);
     } else {

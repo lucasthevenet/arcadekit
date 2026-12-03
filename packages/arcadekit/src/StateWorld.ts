@@ -5,7 +5,6 @@ import { Component, entityIndex } from "./Ecs/component.ts";
 import type { ComponentDef, ComponentInput, Entity } from "./Ecs/component.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { World as EcsWorld } from "./Ecs/World.ts";
-import { meetFormerNames } from "./MigrateWas.ts";
 import * as Query from "./Query.ts";
 import { LoadRefused } from "./Save.ts";
 import type { Spawning } from "./Services.ts";
@@ -114,12 +113,6 @@ export const handleOf = <V extends string>(
   if (found !== undefined) {
     return found as Setter<V>;
   }
-  meetFormerNames(
-    "state",
-    state,
-    (name) => registry.states.find((one) => one.name === name),
-    (name) => registry.states.find((one) => one.was.includes(name))
-  );
   const held = world.singleton(state);
   const handle: Setter<V> = {
     get value() {

@@ -933,12 +933,20 @@ export const definedComponent = (name: string): ComponentDef | undefined =>
 export const renamedComponent = (name: string): ComponentDef | undefined =>
   renamed.get(name);
 
+/**
+ * @internal Records names a component had, which a world refuses beside
+ * another component's name or former name.
+ */
+export const hadNames = (def: ComponentDef, names: readonly string[]): void => {
+  (def as { was: readonly string[] }).was = [...def.was, ...names];
+};
+
 /** @internal */
 export const giveFormerNames = (
   def: ComponentDef,
   names: readonly string[]
 ): void => {
-  (def as { was: readonly string[] }).was = [...def.was, ...names];
+  hadNames(def, names);
   for (const name of names) {
     renamed.set(name, def);
   }

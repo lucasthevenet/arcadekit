@@ -6,6 +6,7 @@ import {
   entityIndex,
   entityOf,
   idOf,
+  renamedComponent,
 } from "../src/Ecs/component.ts";
 import {
   CommandBuffer,
@@ -499,8 +500,10 @@ describe("an event, an action or a state piped to Migrate.was", () => {
     expect(Walk.rejected.was).toEqual([]);
     expect(Mode).toBe(ModeThen);
     expect(Mode.was).toEqual(["mw/Phase"]);
-    // Neither its component nor the tags of its values gives the names.
-    expect(Mode.component.was).toEqual([]);
+    // Its component holds the names, for a world to refuse another of one
+    // of them, and the load renames it as a state, not as a component.
+    expect(Mode.component.was).toEqual(["mw/Phase"]);
+    expect(renamedComponent("mw/Phase")).toBeUndefined();
     expect(Event.define("mw/Calm").was).toEqual([]);
     expect(Action.define("mw/Rest").was).toEqual([]);
     expect(State.define("mw/Mood", ["calm"]).was).toEqual([]);
@@ -602,7 +605,7 @@ describe("an event, an action or a state piped to Migrate.was", () => {
   );
 
   it.effect(
-    "is refused by an app that looks at it beside a state of a name it gives, or beside another that gives one of its names",
+    "is refused by a world that holds it beside a state or a singleton of a name it gives, or beside another that gives one of its names",
     () =>
       Effect.gen(function* () {
         const Season = State.define("mw/Season", ["warm", "cold"]);
@@ -612,14 +615,18 @@ describe("an event, an action or a state piped to Migrate.was", () => {
         const Climate = State.define("mw/Climate", ["warm", "cold"]).pipe(
           Migrate.was("mw/Season")
         );
+        const Tide = Singleton.define("mw/Tide", { at: Field.i32 }, { at: 0 });
+        const Surf = State.define("mw/Surf", ["low", "high"]).pipe(
+          Migrate.was("mw/Tide")
+        );
         const failed = (
-          first: State.State<string>,
-          second: State.State<string>
+          first: Effect.Effect<unknown, never, World>,
+          second: Effect.Effect<unknown, never, World>
         ) =>
           Effect.gen(function* () {
             const app = yield* App.make(App.define({}));
-            yield* app.read(State.Reader(first));
-            const exit = yield* Effect.exit(app.read(State.Reader(second)));
+            yield* app.read(first);
+            const exit = yield* Effect.exit(app.read(second));
             assert(Exit.isFailure(exit));
             return String(Cause.squash(exit.cause));
           });
@@ -627,13 +634,26 @@ describe("an event, an action or a state piped to Migrate.was", () => {
           [Season, Weather],
           [Weather, Season],
         ] as const) {
-          expect(yield* failed(first, second)).toContain(
-            'Migrate.was says "mw/Weather" was "mw/Season", another state\'s name now: a save\'s "mw/Season" is that state.'
+          expect(
+            yield* failed(State.Reader(first), State.Reader(second))
+          ).toContain(
+            'Migrate.was says "mw/Weather" was "mw/Season", another component\'s name now: a save\'s "mw/Season" is that component.'
           );
         }
-        expect(yield* failed(Weather, Climate)).toContain(
-          'Migrate.was says both "mw/Weather" and "mw/Climate" were "mw/Season": a save\'s "mw/Season" loads as one state.'
+        expect(
+          yield* failed(State.Reader(Weather), State.Reader(Climate))
+        ).toContain(
+          'Migrate.was says both "mw/Weather" and "mw/Climate" were "mw/Season": a save\'s "mw/Season" loads as one component.'
         );
+        // A singleton that is no state: a load would give the state its data.
+        for (const [first, second] of [
+          [Singleton.Read(Tide), State.Reader(Surf)],
+          [State.Reader(Surf), Singleton.Read(Tide)],
+        ] as const) {
+          expect(yield* failed(first, second)).toContain(
+            'Migrate.was says "mw/Surf" was "mw/Tide", another component\'s name now: a save\'s "mw/Tide" is that component.'
+          );
+        }
       })
   );
 });
