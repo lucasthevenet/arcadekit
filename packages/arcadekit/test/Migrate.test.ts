@@ -708,6 +708,34 @@ describe("a save from another version of the game", () => {
   );
 
   it.effect(
+    "gives a step of Migrate.migrate a field `Migrate.was` renamed under its name now, as a load does",
+    () =>
+      Effect.gen(function* () {
+        const Lamp0 = Component.define("mg/Lamp", { glow: Field.u8 });
+        const world = new EcsWorld();
+        world.spawn(Lamp0.of({ glow: 3 }));
+        const save: Save.Save = { version: 0, world: world.snapshot() };
+        const Lamp = Component.define("mg/Lamp", {
+          shine: Field.u8.pipe(Migrate.was("glow")),
+        });
+        const moved = yield* Migrate.migrate(save, 1, [
+          Migrate.step(0, (one) => {
+            one.mapField(Lamp, "shine", (glow: number) => glow * 2);
+          }),
+        ]);
+        const contents = readSnapshot(moved.world);
+        expect(
+          contents.components.find(({ name }) => name === "mg/Lamp")?.fields
+        ).toEqual([{ name: "shine", kind: "u8" }]);
+        expect(
+          contents.tables.find(({ components }) =>
+            components.includes("mg/Lamp")
+          )?.columns["mg/Lamp"]?.["shine"]
+        ).toEqual(Uint8Array.of(6));
+      })
+  );
+
+  it.effect(
     "is written back the way the game itself would write it, whatever was renamed or removed",
     () =>
       Effect.gen(function* () {
@@ -1435,6 +1463,77 @@ describe("a save from another version of a plugin", () => {
           message:
             "The save was written by version 0 of the game, and this is version 1. There is no migration from version 0 to version 1.",
         });
+      })
+  );
+
+  it.effect(
+    "gives the kit's steps, each plugin's and the game's each field `Migrate.was` renamed under its name now, a field of a component a step renamed too",
+    () =>
+      Effect.gen(function* () {
+        const Silo0 = Component.define("mp/Silo", { grain: Field.u8 });
+        const Shed0 = Component.define("mp/Shed", { hay: Field.u8 });
+        const Farm0 = Plugin.make("mp/Farm", {
+          setup: Effect.map(Commands.spawns(Silo0, Shed0), (commands) => {
+            commands.spawn(Silo0.of({ grain: 3 }), Shed0.of({ hay: 4 }));
+          }),
+        });
+        const save = yield* Effect.orDie(
+          Save.make(yield* App.make(App.define({ plugins: [Farm0] })))
+        );
+        const Silo = Component.define("mp/Silo", {
+          wheat: Field.u8.pipe(Migrate.was("grain")),
+        });
+        const Barn = Component.define("mp/Barn", {
+          bales: Field.u16.pipe(Migrate.was("hay")),
+        });
+        const Farm = Plugin.make("mp/Farm", {
+          version: 2,
+          migrations: [
+            Migrate.step(0, (one) => {
+              one.renameComponent("mp/Shed", Barn);
+            }),
+            Migrate.step(1, (one) => {
+              one.mapField(Barn, "bales", (hay: number) => hay * 100);
+            }),
+          ],
+        });
+        const Game = App.define({
+          plugins: [Farm],
+          version: 1,
+          migrations: [
+            Migrate.step(0, (one) => {
+              one.mapField(Silo, "wheat", (wheat: number) => wheat + 1);
+            }),
+          ],
+        });
+        const kit = {
+          version: 1,
+          migrations: [
+            Migrate.step(0, (one) => {
+              one.mapField(Silo, "wheat", (grain: number) => grain * 10);
+            }),
+          ],
+        };
+        const fitted = unwrap(fitWithKit(kit, Game, save));
+        expect(fitted.changes).toEqual([
+          {
+            _tag: "FieldRenamed",
+            component: "mp/Silo",
+            from: "grain",
+            to: "wheat",
+          },
+          {
+            _tag: "FieldRenamed",
+            component: "mp/Barn",
+            from: "hay",
+            to: "bales",
+          },
+        ]);
+        const columns = readSnapshot(fitted.save.world).tables.find(
+          ({ components }) => components.includes("mp/Silo")
+        )?.columns;
+        expect(columns?.["mp/Silo"]?.["wheat"]).toEqual(Uint8Array.of(31));
+        expect(columns?.["mp/Barn"]?.["bales"]).toEqual(Uint16Array.of(400));
       })
   );
 

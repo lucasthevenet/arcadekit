@@ -33,7 +33,8 @@ export type Change = Data.TaggedEnum<{
   /**
    * The save holds a field under `from`, a name the game's field `to` had
    * before, as `Migrate.was` gives it, and no field named `to`. The load
-   * renamed it, with its values, and fitted it as `to`.
+   * renamed it, with its values, when `Migrate.was` says, and fitted it as
+   * `to`.
    */
   FieldRenamed: {
     readonly component: string;
@@ -230,6 +231,44 @@ const apply = (save: Contents, def: ComponentDef, change: FieldChange): void =>
     },
   });
 
+// The program's definition of a component the save lists, unless it is stored
+// another way, which the world refuses as it reads it.
+const fitting = (
+  listing: SnapshotComponent,
+  defOf: (name: string) => ComponentDef | undefined
+): ComponentDef | undefined => {
+  const def = defOf(listing.name);
+  return def !== undefined &&
+    listing.storage === (def.single ? "singleton" : def.storage)
+    ? def
+    : undefined;
+};
+
+/**
+ * Renames each field a save holds under a name `Migrate.was` gives to the
+ * name of its field, with its values, as a load does before each step, and
+ * returns the renames.
+ *
+ * @internal
+ */
+export const resolveNames = (
+  save: Contents,
+  defOf: (name: string) => ComponentDef | undefined
+): readonly Change[] => {
+  const renames: FieldChange[] = [];
+  for (const listing of save.world.components) {
+    const def = fitting(listing, defOf);
+    if (def === undefined) {
+      continue;
+    }
+    for (const rename of renamedIn(listing, def).renamed) {
+      apply(save, def, rename);
+      renames.push(rename);
+    }
+  }
+  return renames;
+};
+
 const placeAmongKept = (
   had: number,
   payloads: readonly Exit.Exit<unknown, unknown>[]
@@ -328,11 +367,8 @@ export const conform = (
   const { components, stores } = readToStores(bytes);
   const fits: (readonly [ComponentDef, readonly FieldChange[]])[] = [];
   for (const saved of components) {
-    const def = defOf(saved.name);
-    if (
-      def === undefined ||
-      saved.storage !== (def.single ? "singleton" : def.storage)
-    ) {
+    const def = fitting(saved, defOf);
+    if (def === undefined) {
       continue;
     }
     const changes = changesOf(saved, def);

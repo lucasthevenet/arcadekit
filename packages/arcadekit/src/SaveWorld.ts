@@ -4,7 +4,8 @@ import { Intake } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { READER } from "./App/stage.ts";
 import type { CommandBuffer } from "./Ecs/commands.ts";
-import type { Entity } from "./Ecs/component.ts";
+import { definedComponent } from "./Ecs/component.ts";
+import type { ComponentDef, Entity } from "./Ecs/component.ts";
 import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
@@ -16,7 +17,8 @@ import type { Migration } from "./Migrate.ts";
 import { flatten } from "./PluginOrder.ts";
 import { LoadRefused, Refused } from "./Save.ts";
 import type { Fitted, Save } from "./Save.ts";
-import { conform } from "./SaveConform.ts";
+import { conform, resolveNames } from "./SaveConform.ts";
+import type { Change } from "./SaveConform.ts";
 import { KIT } from "./SaveVersions.ts";
 import type { Owner } from "./SaveVersions.ts";
 import { refuseRemovedScopes } from "./StateWorld.ts";
@@ -154,11 +156,17 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
   ];
 };
 
+// The save brought up by the tracks' steps, with what it holds under a name
+// `Migrate.was` gives renamed before each step, and those renames.
 const stepped = (
   save: Save,
   tracks: readonly Track[],
-  reached: Partial<Versions>
-): Exit.Exit<Save, LoadRefused> => {
+  reached: Partial<Versions>,
+  defOf: (name: string) => ComponentDef | undefined
+): Exit.Exit<
+  { readonly save: Save; readonly renamed: readonly Change[] },
+  LoadRefused
+> => {
   const steps: { owner: string; from: number; migration: Migration }[] = [];
   for (const { owner, from, to, migrations } of tracks) {
     if (from > to) {
@@ -179,7 +187,7 @@ const stepped = (
     }
   }
   if (steps.length === 0) {
-    return Exit.succeed(save);
+    return Exit.succeed({ save, renamed: [] });
   }
   let contents: Contents;
   try {
@@ -190,7 +198,9 @@ const stepped = (
     }
     throw error;
   }
+  const renamed: Change[] = [];
   for (const { owner, from, migration } of steps) {
+    renamed.push(...resolveNames(contents, defOf));
     try {
       migration.migrate(contents);
     } catch (error) {
@@ -202,9 +212,8 @@ const stepped = (
   }
   try {
     return Exit.succeed({
-      ...save,
-      ...reached,
-      world: writeSnapshot(contents.world),
+      save: { ...save, ...reached, world: writeSnapshot(contents.world) },
+      renamed,
     });
   } catch (error) {
     if (!(error instanceof SnapshotError)) {
@@ -227,7 +236,8 @@ const stepped = (
 
 /**
  * `Migrate.migrate` as an `Exit`: a save brought up to a version of the game
- * by the game's steps alone.
+ * by the game's steps alone, each given the fields `Migrate.was` renames
+ * under their names, as a load into a new world gives them.
  *
  * @internal
  */
@@ -236,16 +246,22 @@ export const migrated = (
   version: number,
   migrations: readonly Migration[]
 ): Exit.Exit<Save, LoadRefused> =>
-  stepped(
-    save,
-    [{ owner: "the game", from: save.version, to: version, migrations }],
-    { version }
+  Exit.map(
+    stepped(
+      save,
+      [{ owner: "the game", from: save.version, to: version, migrations }],
+      { version },
+      definedComponent
+    ),
+    (done) => done.save
   );
 
 /**
  * Fills an empty world, with the app's stores attached to it, from a save,
  * brought up to the game's versions and fitted to its components and events
  * first, and returns the save as it was loaded, with what fitting it changed.
+ * Before each step, and as it fits, the load renames each field the save
+ * holds under a name `Migrate.was` gives.
  *
  * @internal
  */
@@ -256,27 +272,28 @@ export const into = (
   game: Owners,
   kit: Owner = KIT
 ): Exit.Exit<Fitted, LoadRefused> => {
-  const current = stepped(
+  const defOf = (name: string) => world._defined(name);
+  const stepping = stepped(
     save,
     tracksOf(save, game, kit),
-    versionsOf(game, kit)
+    versionsOf(game, kit),
+    defOf
   );
-  if (Exit.isFailure(current)) {
-    return Exit.failCause(current.cause);
+  if (Exit.isFailure(stepping)) {
+    return Exit.failCause(stepping.cause);
   }
+  const { save: current, renamed } = stepping.value;
   try {
-    const fitted = conform(
-      current.value.world,
-      (name) => world._defined(name),
-      (name) => events._defined(name)
+    const fitted = conform(current.world, defOf, (name) =>
+      events._defined(name)
     );
     world.load(fitted.bytes);
     return Exit.map(refuseRemovedScopes(world), () => ({
       save:
-        fitted.bytes === current.value.world
-          ? current.value
-          : { ...current.value, world: fitted.bytes },
-      changes: fitted.changes,
+        fitted.bytes === current.world
+          ? current
+          : { ...current, world: fitted.bytes },
+      changes: [...renamed, ...fitted.changes],
     }));
   } catch (error) {
     if (!(error instanceof SnapshotError)) {

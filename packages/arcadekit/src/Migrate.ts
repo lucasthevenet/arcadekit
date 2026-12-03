@@ -1,8 +1,19 @@
 /**
  * Migrations bring a save that an older version of a game wrote up to the
- * game as it is: one step from each version to the next, each an edit of the
- * save that names what the game has now by its definition, and what it no
- * longer has by its old name.
+ * game as it is. A name that changed is declared on the definition, with
+ * `Migrate.was`, and what changed beside it is converted by a step, one from
+ * each version to the next, an edit of the save that names what the game has
+ * now by its definition.
+ *
+ *   const Ship = Component.define("game/Ship", {
+ *     shield: Field.f64.pipe(Migrate.was("armor")),  // saved as "armor" before
+ *   })
+ *
+ * A load resolves the names first: before each step, it renames each field
+ * the save holds under a name `Migrate.was` gives, so a step names a field as
+ * the game does. `Migrate.was` takes a field for now, and a step still renames
+ * a component, an event, an action, a state or a state's value, by its old
+ * name.
  *
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
@@ -695,7 +706,8 @@ export const step = (
 
 /**
  * Gives a field the names it had before, which a save may hold it under. A
- * load renames the field to its name, with its values, and needs no step.
+ * load renames the field to its name, with its values, before each step runs,
+ * so a step names it by its name now, and the rename needs no step.
  *
  *   const Ship = Component.define("game/Ship", { shield: Field.f64.pipe(Migrate.was("armor")) })
  *   const Level = Singleton.define("game/Level", { floor: Field.u8.pipe(Migrate.was("depth")) }, { floor: 0 })
@@ -715,6 +727,7 @@ export const step = (
  *   one added.
  * - A name that is a field of the component now, or that two of its fields
  *   give, throws where the component is defined.
+ * - A field of a component that a step renames is renamed after that step.
  * - No save holds the names, and the world's hash doesn't read them.
  *
  * @category Combinators
@@ -728,8 +741,10 @@ export const was =
  * Migrates a save to a version of the game, one step at a time, as a game's
  * `migrations` do when it loads the save. It runs these steps alone, and
  * leaves the versions the save holds of the kit and of the plugins as they
- * are. A save already at that version is returned unchanged. `Save.fit` runs
- * the kit's, each plugin's and the game's.
+ * are. Before each step it renames each field the save holds under a name
+ * `Migrate.was` gives, by the program's definitions, so a step sees the names
+ * it sees in a load. A save already at that version is returned unchanged.
+ * `Save.fit` runs the kit's, each plugin's and the game's.
  *
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later
  * version, `"no migration"` when a step is missing, `"migration failed"` when

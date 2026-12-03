@@ -1946,38 +1946,57 @@ describe("what a load reads of a save, which Save.fit returns", () => {
   );
 
   it.effect(
-    "runs the migrations on the save as it was written, and renames by `Migrate.was` after them",
+    "renames by `Migrate.was` before the steps run, so that a step names a field as the game does, and lists the rename once, with what the load fitted",
     () =>
       Effect.gen(function* () {
-        const Oar = Component.define("sv/Oar", { blade: Field.f32 });
+        const Oar = Component.define("sv/Oar", {
+          blade: Field.f32,
+          grip: Field.u8,
+        });
         const save = yield* savedBy(
           Effect.map(Commands.spawns(Oar), (commands) => {
-            commands.spawn(Oar.of({ blade: 2 }));
+            commands.spawn(Oar.of({ blade: 2, grip: 1 }));
           })
         );
-        Component.define("sv/Oar", {
+        const OarNow = Component.define("sv/Oar", {
           paddle: Field.f32.pipe(Migrate.was("blade")),
+          grip: Field.u16,
         });
-        const seen: string[] = [];
-        const migrations = [
-          Migrate.step(0, (contents) => {
-            const oar = contents.world.components.find(
-              ({ name }) => name === "sv/Oar"
-            );
-            seen.push(...(oar?.fields.map(({ name }) => name) ?? []));
-          }),
-        ];
-        const fitted = unwrap(
-          Save.fit(App.define({ version: 1, migrations }), save)
-        );
-        expect(seen).toEqual(["blade"]);
-        expect(fitted.changes).toEqual([
+        const Game = App.define({
+          version: 1,
+          migrations: [
+            Migrate.step(0, (contents) => {
+              contents.mapField(OarNow, "paddle", (v: number) => v * 100);
+            }),
+          ],
+        });
+        expect(unwrap(Save.fit(Game, save)).changes).toEqual([
           {
             _tag: "FieldRenamed",
             component: "sv/Oar",
             from: "blade",
             to: "paddle",
           },
+          {
+            _tag: "FieldWidened",
+            component: "sv/Oar",
+            field: "grip",
+            from: "u8",
+            to: "u16",
+          },
+        ]);
+        const logged: string[] = [];
+        const app = yield* App.make(Game, { save }).pipe(loggingTo(logged));
+        expect(yield* valuesIn(app, OarNow)).toEqual([
+          { paddle: 200, grip: 1 },
+        ]);
+        expect(logged).toEqual([
+          'The save differs from the game, and the load fitted it: "sv/Oar.blade" was renamed "paddle", by `Migrate.was`; "sv/Oar.grip" was widened from u8 to u16.',
+        ]);
+        const loadedInPlace = yield* App.make(Game);
+        yield* Save.load(loadedInPlace, save);
+        expect(yield* valuesIn(loadedInPlace, OarNow)).toEqual([
+          { paddle: 200, grip: 1 },
         ]);
       })
   );
