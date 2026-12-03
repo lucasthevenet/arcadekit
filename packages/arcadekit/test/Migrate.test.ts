@@ -201,7 +201,6 @@ const Move0 = Action.define("mv/Move", {
 });
 const Phase0 = State.define("mv/Phase", ["menu", "play", "over"]);
 const Spark = Component.define("mv/Spark", { n: Field.u8 });
-const Sparks = Query.all(Spark);
 /** Emitted by the last system, and read by the first: it waits for a tick. */
 const Hitting0 = System.tick("mv/Hits", function* () {
   (yield* Event.Emitter(Hit0)).emit({ damage: 2 });
@@ -222,12 +221,7 @@ const Version0Moves = App.define({
   ],
 });
 
-const Struck = Event.define("mv/Struck", Schema.Struct({ damage: Schema.Int }));
-const Step1 = Action.define("mv/Step", {
-  payload: Schema.Struct({ dx: Schema.Int, run: Schema.Boolean }),
-});
 const Phase1 = State.define("mv/Phase", ["menu", "playing", "over"]);
-const End1 = Action.define("mv/End");
 
 // --- the same, in a version 0 whose event, action and state version 1 renames
 // with `Migrate.was` ----------------------------------------------------------------
@@ -897,37 +891,27 @@ describe("a save from another version of the game", () => {
       // Each change refuses what is not there, by name.
       const cases: [(save: Migrate.Contents) => void, RegExp][] = [
         [
-          (one) => one.renameComponent("mg/Nope", Name2),
+          (one) => one.removeComponent("mg/Nope"),
           /holds no component named "mg\/Nope"\. It holds: arcadekit\/Time, mg\/Buff, mg\/Hp/,
-        ],
-        [
-          (one) => one.renameComponent("mg/Hp", Pos2),
-          /already holds a component named "mg\/Pos"/,
-        ],
-        [
-          (one) => one.renameField(Pos2, "z", "px"),
-          /"mg\/Pos" has no field named "z" in the save\. It has: x, y/,
-        ],
-        [
-          (one) => one.renameField(Pos0, "x", "y"),
-          /"mg\/Pos" already has a field named "y"/,
         ],
         [
           (one) => one.addField(Pos0, "x", 0),
           /"mg\/Pos" already has a field named "x"/,
         ],
-        [(one) => one.removeField(Pos2, "z"), /no field named "z"/],
+        [
+          (one) => one.removeField(Pos2, "z"),
+          /"mg\/Pos" has no field named "z" in the save\. It has: x, y/,
+        ],
         [
           (one) => one.mapField(Pos2, "px", (v: number) => v),
           /no field named "px"/,
         ],
-        [(one) => one.removeComponent("mg/Nope"), /no component named/],
         [
-          (one) => one.renameEvent("mg/Nope", Struck),
+          (one) => one.removeEvent("mg/Nope"),
           /holds no event named "mg\/Nope" waiting to be read\. It holds: none/,
         ],
         [
-          (one) => one.renameAction("mg/Nope", Mend2),
+          (one) => one.removeAction("mg/Nope"),
           /holds no action named "mg\/Nope" queued for the next tick\. It holds: mg\/Heal/,
         ],
         [
@@ -1011,14 +995,35 @@ describe("a save from another version of the game", () => {
     const edit = (save: Migrate.Contents) => {
       // @ts-expect-error GaugeU8 has no field "zz"
       save.addField(GaugeU8, "zz", 1);
-      // @ts-expect-error nor can a field be renamed to one it does not have
-      save.renameField(GaugeU8, "level", "height");
       // @ts-expect-error nor computed anew
       save.mapField(GaugeU8, "volume", (level: number) => level);
       // @ts-expect-error nor a state be given a value it does not have
       save.renameStateValue(Phase1, "play", "paused");
     };
     expect(edit).toBeTypeOf("function");
+  });
+
+  it("has no change that renames a component, a field, an event, an action or a state, which `Migrate.was` declares", () => {
+    const renames = [
+      "renameComponent",
+      "renameField",
+      "renameEvent",
+      "renameAction",
+      "renameState",
+    ] as const;
+    expectTypeOf<
+      Extract<keyof Migrate.Contents, (typeof renames)[number]>
+    >().toBeNever();
+    expectTypeOf<Migrate.Contents>().toHaveProperty("renameStateValue");
+    const edit = (save: Migrate.Contents) => {
+      // @ts-expect-error Health2 gives the name it had with `Migrate.was`
+      save.renameComponent("mg/Hp", Health2);
+    };
+    expect(edit).toBeTypeOf("function");
+    for (const name of renames) {
+      expect(name in Migrate.Contents.prototype).toBe(false);
+    }
+    expect("renameStateValue" in Migrate.Contents.prototype).toBe(true);
   });
 
   it.effect(
@@ -1380,124 +1385,9 @@ describe("a save from another version of the game", () => {
 
 describe("a save's events, actions and states", () => {
   it.effect(
-    "are carried across a rename of each, with nothing edited by hand, and go on in the game as it is now",
+    "are renamed by `Migrate.was` with a state from a save of the tags of its values alone, and a step then renames a value",
     () =>
       Effect.gen(function* () {
-        // A tick of version 0: the event is waiting, the move is queued, and
-        // the sparks are scoped to the state's "play".
-        const app = yield* App.make(Version0Moves);
-        yield* app.tick(1);
-        yield* app.enqueue(Move0, { dx: 3 });
-        const save = unwrap(yield* Effect.exit(Save.make(app)));
-        const heard: number[] = [];
-        const stepped: { dx: number; run: boolean }[] = [];
-        const game = (migrations: readonly Migrate.Migration[]) =>
-          App.define({
-            version: 1,
-            migrations,
-            systems: [
-              System.tick("mv/Hear", function* () {
-                for (const { damage } of (yield* Event.Reader(Struck)).read()) {
-                  heard.push(damage);
-                }
-              }),
-            ],
-            handlers: [
-              Action.handler(Step1, function* (step) {
-                stepped.push(step);
-              }),
-              Action.handler(End1, function* () {
-                (yield* State.Setter(Phase1)).set("over");
-              }),
-            ],
-          });
-        // Without a migration, each of them is refused.
-        const bare = refusal(
-          yield* Effect.exit(
-            App.make(game([Migrate.step(0, () => {})]), { save })
-          )
-        );
-        expect(["store changed", "unknown component"]).toContain(bare.problem);
-        const Carried = game([
-          Migrate.step(0, (one) => {
-            one.renameEvent("mv/Hit", Struck);
-            one.renameAction("mv/Move", Step1);
-            one.mapPayloads(Step1, (payload) => ({
-              ...(payload as { dx: number }),
-              run: false,
-            }));
-            one.renameStateValue(Phase1, "play", "playing");
-          }),
-        ]);
-        {
-          const app = yield* App.make(Carried, { save });
-          const world = yield* app.read(World);
-          expect((yield* app.read(State.Reader(Phase1))).value).toBe("playing");
-          expect((yield* app.read(Query.View(Sparks))).entities().length).toBe(
-            2
-          );
-          yield* app.tick(1);
-          // The event that was waiting is heard under its new name, and the
-          // move applied with the payload it has now.
-          expect(heard).toEqual([2]);
-          expect(stepped).toEqual([{ dx: 3, run: false }]);
-          // The sparks are still the state's: leaving it takes them.
-          yield* app.dispatch(End1);
-          yield* app.tick(1);
-          expect((yield* app.read(State.Reader(Phase1))).value).toBe("over");
-          expect(world.entityCount).toBe(0);
-        }
-      })
-  );
-
-  it.effect("are renamed with a state, its scoped tags among them", () =>
-    Effect.gen(function* () {
-      const app = yield* App.make(Version0Moves);
-      yield* app.tick(1);
-      const save = unwrap(yield* Effect.exit(Save.make(app)));
-      const Stage = State.define("mv/Stage", ["menu", "play", "over"]);
-      const moved = yield* Migrate.migrate(save, 1, [
-        Migrate.step(0, (one) => {
-          one.renameState("mv/Phase", Stage);
-          one.removeEvent("mv/Hit");
-        }),
-      ]);
-      const names = readSnapshot(moved.world).components.map(
-        ({ name }) => name
-      );
-      expect(names).toContain("mv/Stage");
-      expect(names).toContain("mv/Stage.Scoped.play");
-      expect(names.filter((name) => name.startsWith("mv/Phase"))).toEqual([]);
-      // No event is waiting any more.
-      expect(
-        readSnapshot(moved.world).stores.find(
-          (store) => store.name === Event.STORE
-        )?.data
-      ).toEqual([]);
-    })
-  );
-
-  it.effect(
-    "are renamed with a state, the tag of each value the save holds among them, which a step then renames, and from a save of the tags alone",
-    () =>
-      Effect.gen(function* () {
-        const app = yield* App.make(Version0Moves);
-        yield* app.tick(1);
-        const save = unwrap(yield* Effect.exit(Save.make(app)));
-        // A value the state has no more, which the step renames after.
-        const Act = State.define("mv/Act", ["menu", "playing", "over"]);
-        const moved = yield* Migrate.migrate(save, 1, [
-          Migrate.step(0, (one) => {
-            one.renameState("mv/Phase", Act);
-            one.renameStateValue(Act, "play", "playing");
-          }),
-        ]);
-        expect(
-          readSnapshot(moved.world)
-            .components.map(({ name }) => name)
-            .filter((name) => name.startsWith("mv/"))
-        ).toEqual(["mv/Act", "mv/Act.Scoped.playing", "mv/Spark"]);
-
         const Lull0 = State.define("mv/Lull", ["calm", "storm"]);
         const tagsAlone = unwrap(
           yield* Effect.exit(
@@ -1528,25 +1418,36 @@ describe("a save's events, actions and states", () => {
             .components.map(({ name }) => name)
             .filter((name) => name.startsWith("mv/"));
         expect(held(tagsAlone)).toEqual(["mv/Lull.Scoped.calm", "mv/Spark"]);
-        const Hush = State.define("mv/Hush", ["still", "storm"]);
+        const Hush = State.define("mv/Hush", ["still", "storm"]).pipe(
+          Migrate.was("mv/Lull")
+        );
         const hushed = yield* Migrate.migrate(tagsAlone, 1, [
           Migrate.step(0, (one) => {
-            one.renameState("mv/Lull", Hush);
             one.renameStateValue(Hush, "calm", "still");
           }),
         ]);
         expect(held(hushed)).toEqual(["mv/Hush.Scoped.still", "mv/Spark"]);
-        const refused = refusal(
-          yield* Effect.exit(
-            Migrate.migrate(tagsAlone, 1, [
-              Migrate.step(0, (one) => {
-                one.renameState("mv/Gone", Hush);
-              }),
-            ])
-          )
+      })
+  );
+
+  it.effect(
+    "throw in a step that renames a state's value to one whose tag the save holds already",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(Version0Moves);
+        yield* app.tick(1);
+        const contents = new Migrate.Contents(
+          readSnapshot(unwrap(yield* Effect.exit(Save.make(app))).world)
         );
-        expect(refused.message).toContain(
-          'The save holds no state named "mv/Gone", and no entity scoped to one of its values.'
+        contents.world.components.push({
+          name: "mv/Phase.Scoped.over",
+          storage: "table",
+          fields: [],
+        });
+        expect(() => {
+          contents.renameStateValue(Phase0, "play", "over");
+        }).toThrow(
+          'The save already holds a component named "mv/Phase.Scoped.over".'
         );
       })
   );
@@ -1612,75 +1513,6 @@ describe("a save's events, actions and states", () => {
         yield* app.tick(1);
         expect((yield* app.read(State.Reader(Stage1))).value).toBe("over");
         expect(world.entityCount).toBe(0);
-      })
-  );
-
-  it.effect(
-    "throw in a step that renames one of them from a name `Migrate.was` gives, which the load renamed before it",
-    () =>
-      Effect.gen(function* () {
-        const save = yield* savedByRenamed0();
-        const steps: readonly (readonly [
-          string,
-          string,
-          string,
-          (one: Migrate.Contents) => void,
-        ])[] = [
-          [
-            "renameEvent",
-            "mr/Shot",
-            "mr/Struck",
-            (one) => one.renameEvent("mr/Shot", Struck1),
-          ],
-          [
-            "renameAction",
-            "mr/Walk",
-            "mr/Stride",
-            (one) => one.renameAction("mr/Walk", Stride1),
-          ],
-          [
-            "renameState",
-            "mr/Mode",
-            "mr/Stage",
-            (one) => one.renameState("mr/Mode", Stage1),
-          ],
-        ];
-        for (const [change, from, to, step] of steps) {
-          const error = refusal(
-            Save.fit(
-              App.define({ version: 1, migrations: [Migrate.step(0, step)] }),
-              save
-            )
-          );
-          expect([error.problem, error.message]).toEqual([
-            "migration failed",
-            `The migration of the game from version 0 to version 1 failed: "${from}" was renamed "${to}" by \`Migrate.was\` already: remove the step's \`${change}\`.`,
-          ]);
-        }
-      })
-  );
-
-  it.effect(
-    "throw in a step that renames events waiting to a name the save holds waiting already",
-    () =>
-      Effect.gen(function* () {
-        const app = yield* App.make(Version0Moves);
-        yield* app.tick(1);
-        const contents = new Migrate.Contents(
-          readSnapshot(unwrap(yield* Effect.exit(Save.make(app))).world)
-        );
-        const store = contents.world.stores.find(
-          (one) => one.name === Event.STORE
-        )!;
-        store.data = [
-          ...(store.data as unknown[]),
-          { name: "mv/Struck", waiting: [{ damage: 1 }], read: {} },
-        ];
-        expect(() => {
-          contents.renameEvent("mv/Hit", Struck);
-        }).toThrow(
-          'The save already holds events named "mv/Struck" waiting to be read.'
-        );
       })
   );
 });
@@ -2064,7 +1896,7 @@ describe("a save from another version of a plugin", () => {
   );
 
   it.effect(
-    "gives the kit's steps, each plugin's and the game's each field `Migrate.was` renamed under its name now, a field of a component a step renamed too",
+    "gives the kit's steps, each plugin's and the game's each field `Migrate.was` renamed under its name now, a field of a renamed component too",
     () =>
       Effect.gen(function* () {
         const Silo0 = Component.define("mp/Silo", { grain: Field.u8 });
@@ -2082,14 +1914,11 @@ describe("a save from another version of a plugin", () => {
         });
         const Barn = Component.define("mp/Barn", {
           bales: Field.u16.pipe(Migrate.was("hay")),
-        });
+        }).pipe(Migrate.was("mp/Shed"));
         const Farm = Plugin.make("mp/Farm", {
-          version: 2,
+          version: 1,
           migrations: [
             Migrate.step(0, (one) => {
-              one.renameComponent("mp/Shed", Barn);
-            }),
-            Migrate.step(1, (one) => {
               one.mapField(Barn, "bales", (hay: number) => hay * 100);
             }),
           ],
@@ -2113,17 +1942,18 @@ describe("a save from another version of a plugin", () => {
         };
         const fitted = unwrap(fitWithKit(kit, Game, save));
         expect(fitted.changes).toEqual([
-          {
-            _tag: "FieldRenamed",
-            component: "mp/Silo",
-            from: "grain",
-            to: "wheat",
-          },
+          { _tag: "ComponentRenamed", from: "mp/Shed", to: "mp/Barn" },
           {
             _tag: "FieldRenamed",
             component: "mp/Barn",
             from: "hay",
             to: "bales",
+          },
+          {
+            _tag: "FieldRenamed",
+            component: "mp/Silo",
+            from: "grain",
+            to: "wheat",
           },
         ]);
         const columns = readSnapshot(fitted.save.world).tables.find(

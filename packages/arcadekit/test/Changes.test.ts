@@ -1579,56 +1579,45 @@ describe("change queries in an app", () => {
   );
 
   it.effect(
-    "go on, under its new name, for a component a migration renamed",
+    "go on, under its new name in each step and after, for a component `Migrate.was` renamed, those of what was added among them",
     () =>
       Effect.gen(function* () {
-        const Place = Component.define("ch/Place", {
+        const Spot = Component.define("ch/Spot", {
           x: Field.f32,
           y: Field.f32,
         });
-        const Placed = Query.all(Place).pipe(
-          Query.changed(Place),
-          Query.writes(Place)
+        const Spotted = Query.all(Spot).pipe(
+          Query.changed(Spot),
+          Query.writes(Spot)
         );
-        const Arrived = Query.all(Position).pipe(Query.added(Position));
-        const Landed = Query.all(Place).pipe(Query.added(Place));
+        const Arrived = Query.all(Spot).pipe(Query.added(Spot));
         const Look = Action.define("ch/Look");
         const before = Action.handler(Look, function* () {
           const counts = [
-            (yield* Query.View(Moved)).count(),
+            (yield* Query.View(Spotted)).count(),
             (yield* Query.View(Hurt)).count(),
             (yield* Query.View(Arrived)).count(),
           ];
           // Counting is not visiting: these are.
-          (yield* Query.View(Moved)).entities();
+          (yield* Query.View(Spotted)).entities();
           (yield* Query.View(Hurt)).entities();
           (yield* Query.View(Arrived)).entities();
           return counts;
-        });
-        const after = Action.handler(Look, function* () {
-          return [
-            (yield* Query.View(Placed)).count(),
-            (yield* Query.View(Hurt)).count(),
-            (yield* Query.View(Landed)).count(),
-          ];
         });
         const Hit = Action.define("ch/Hit", {
           payload: Schema.Struct({ entity: EntityId }),
         });
         const hit = Action.handler(Hit, function* ({ entity }) {
-          const world = yield* World.writes(Health, Position);
+          const world = yield* World.writes(Health, Spot);
           world.set(entity, Health, { hp: 9 });
-          world.set(entity, Position, { x: 9 });
+          world.set(entity, Spot, { x: 9 });
         });
         const made: Spawned[] = [];
         const Four = Plugin.make("ch/Four", {
-          setup: Effect.map(Commands.spawns(Position, Health), (commands) => {
+          setup: Effect.map(Commands.spawns(Spot, Health), (commands) => {
             for (let n = 0; n < 4; n++) {
               made.push(
-                commands.spawn(
-                  Position.of({ x: n, y: 0 }),
-                  Health.of({ hp: n })
-                )
+                commands.spawn(Spot.of({ x: n, y: 0 }), Health.of({ hp: n }))
               );
             }
           }),
@@ -1644,24 +1633,36 @@ describe("change queries in an app", () => {
         yield* app.dispatch(Hit, {
           entity: placedIn(yield* app.read(World), second),
         });
-        const save = yield* Effect.exit(Save.make(app));
-        if (Exit.isFailure(save)) {
-          throw new Error("the save was refused");
-        }
+        const save = yield* Effect.orDie(Save.make(app));
+        const Place = Component.define("ch/Place", {
+          x: Field.f32,
+          y: Field.f32,
+        }).pipe(Migrate.was("ch/Spot"));
+        const Placed = Query.all(Place).pipe(
+          Query.changed(Place),
+          Query.writes(Place)
+        );
+        const Landed = Query.all(Place).pipe(Query.added(Place));
+        const after = Action.handler(Look, function* () {
+          return [
+            (yield* Query.View(Placed)).count(),
+            (yield* Query.View(Hurt)).count(),
+            (yield* Query.View(Landed)).count(),
+          ];
+        });
         const loaded = yield* App.make(
           App.define({
             handlers: [after],
             version: 1,
             migrations: [
               Migrate.step(0, (contents) => {
-                contents.renameComponent("ch/Position", Place);
                 expect(
                   visitsOf(contents.world).map((each) => each.component)
                 ).toEqual(["ch/Health", "ch/Place", "ch/Place"]);
               }),
             ],
           }),
-          { save: save.value }
+          { save }
         );
         // Only the entity hit since the last look counts as changed, and
         // none as added.

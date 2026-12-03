@@ -13,7 +13,8 @@
  *
  * Before each step and in the fit, a load renames each component, field,
  * event, action and state the save holds under such a name, so a step names
- * them as the game does. A step still renames a state's value.
+ * them as the game does and renames none of them. A step renames a state's
+ * value, which has no definition of its own.
  *
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
@@ -78,11 +79,7 @@ import {
   columnsOf,
   fieldOf,
   listed,
-  renameAction,
   renameComponent,
-  renameEvent,
-  renameField,
-  renameState,
 } from "./MigrateRename.ts";
 import { giveNames } from "./MigrateWas.ts";
 import type * as Plugin from "./Plugin.ts";
@@ -108,23 +105,6 @@ type FieldsOf<C> = C extends Component<infer S> ? S : never;
 
 const defOf = (component: Component): ComponentDef =>
   "component" in component ? component.component : component;
-
-/**
- * Throws for a step's rename of a name `Migrate.was` gives, which the load
- * renamed before the step: the save holds the definition's name, not that one.
- */
-const renamedAlready = (
-  change: string,
-  from: string,
-  to: { readonly name: string; readonly was: readonly string[] },
-  holds: (name: string) => boolean
-): void => {
-  if (to.was.includes(from) && !holds(from) && holds(to.name)) {
-    throw new Error(
-      `"${from}" was renamed "${to.name}" by \`Migrate.was\` already: remove the step's \`${change}\`.`
-    );
-  }
-};
 
 /**
  * The values a field of each number type holds. A typed array stores anything
@@ -253,6 +233,10 @@ interface Queued {
  * compile, and names what the game no longer has by its old name. Each
  * throws, naming what it was asked for, when the save doesn't hold it.
  *
+ * No change renames a component, a field, an event, an action or a state:
+ * one whose name changed gives the name it had with `Migrate.was`, and the
+ * load renames it before the step.
+ *
  * @category Models
  */
 export class Contents {
@@ -277,21 +261,6 @@ export class Contents {
   }
 
   // --- components and their fields -------------------------------------------------
-
-  /**
-   * Renames a component, or a singleton, to the name of its definition, with
-   * what its change queries had yet to visit, so they go on from where they
-   * were. Its data is unchanged. It throws when the save holds a component of
-   * that name already, and for a name `Migrate.was` gives that the load
-   * renamed already.
-   */
-  renameComponent(from: string, to: Component): void {
-    const def = defOf(to);
-    renamedAlready("renameComponent", from, def, (name) =>
-      this.world.components.some((each) => each.name === name)
-    );
-    renameComponent(this.world, from, def.name);
-  }
 
   /**
    * Removes a component, and every entity's values of it, from the save. The
@@ -347,32 +316,6 @@ export class Contents {
       }
     }
     world.tables = tables;
-  }
-
-  /**
-   * Renames a field to one of its definition's. Its values are unchanged.
-   * Throws for a name `Migrate.was` gives that the load renamed already.
-   */
-  renameField<C extends Component>(
-    component: C,
-    from: string,
-    to: keyof FieldsOf<C> & string
-  ): void {
-    const def = defOf(component);
-    const listing = listed(this.world, def.name);
-    const now = def.formerly.get(from);
-    const holds = (name: string) =>
-      listing.fields.some((each) => each.name === name);
-    if (now !== undefined && !holds(from) && holds(now)) {
-      throw new Error(
-        `"${def.name}.${from}" was renamed "${now}" by \`Migrate.was\` already: remove the step's \`renameField\`.`
-      );
-    }
-    fieldOf(listing, from);
-    if (holds(to)) {
-      throw new Error(`"${def.name}" already has a field named "${to}".`);
-    }
-    renameField(this.world, def.name, from, to);
   }
 
   /**
@@ -521,46 +464,11 @@ export class Contents {
     return found;
   }
 
-  /**
-   * Renames the events of a name that are waiting to be read to the name of
-   * their definition. Where each system had read to goes with them. It
-   * throws when the save holds events of that name waiting already, and for
-   * a name `Migrate.was` gives that the load renamed already.
-   */
-  renameEvent(from: string, to: Event.Event<unknown>): void {
-    const waiting = this.stored<Waiting[]>(Event.STORE) ?? [];
-    const holds = (name: string) => waiting.some((each) => each.name === name);
-    renamedAlready("renameEvent", from, to, holds);
-    this.waitingOf(from);
-    if (holds(to.name)) {
-      throw new Error(
-        `The save already holds events named "${to.name}" waiting to be read.`
-      );
-    }
-    renameEvent(this.world, from, to.name);
-  }
-
   /** Removes the events of a name that are waiting to be read. */
   removeEvent(name: string): void {
     const waiting = this.waitingOf(name);
     const store = this.world.stores.find((each) => each.name === Event.STORE)!;
     store.data = (store.data as Waiting[]).filter((each) => each !== waiting);
-  }
-
-  /**
-   * Renames the actions of a name queued for the next tick to their
-   * definition's, each in its place in the queue, among any of that name
-   * queued already. It throws for a name `Migrate.was` gives that the load
-   * renamed already.
-   */
-  renameAction(from: string, to: Action.Any): void {
-    renamedAlready("renameAction", from, to, (name) =>
-      (this.stored<Queued>(Action.INTAKE)?.queued ?? []).some(
-        (each) => each.name === name
-      )
-    );
-    this.queuedOf(from);
-    renameAction(this.world, from, to.name);
   }
 
   /** Removes the actions of a name queued for the next tick. */
@@ -603,23 +511,6 @@ export class Contents {
   }
 
   // --- states ----------------------------------------------------------------------
-
-  /**
-   * Renames a state to the name of its definition, with the tag of the
-   * entities scoped to each value the save holds, which a step then renames
-   * with `renameStateValue` where the state no longer has it. A save of a
-   * game that never looked at the state holds the tags alone. It throws when
-   * the save holds the state or a tag of it under the new name already, and
-   * for a name `Migrate.was` gives that the load renamed already.
-   */
-  renameState(from: string, to: State.State<string>): void {
-    renamedAlready("renameState", from, to, (state) =>
-      this.world.components.some(
-        ({ name }) => name === state || name.startsWith(`${state}.Scoped.`)
-      )
-    );
-    renameState(this.world, from, to.name);
-  }
 
   /**
    * Renames a value of a state to one its definition has: where the state is,
@@ -745,9 +636,12 @@ export const step = (
  *   world, a state among them, two events where an app emits or reads them,
  *   two actions in an app's handlers, and two plugins that `App.define`
  *   reaches.
- * - A field of a component that a step renames is renamed after that step.
- * - A step's `renameComponent`, `renameField`, `renameEvent`,
- *   `renameAction` or `renameState` from a name it gives throws.
+ * - A name used again can't be given. A game whose version 1 renamed
+ *   `game/Hp` to `game/Health`, and whose version 2 defines another
+ *   `game/Hp`, can't pipe `Migrate.was("game/Hp")` to `game/Health`: a world
+ *   that holds both throws. With no name given, a load reads the `game/Hp`
+ *   of an older save as the new one, fits its fields to it, and only warns.
+ *   Give a new definition a name no definition of an earlier version had.
  * - The names are the program's, not the game's: a load renames by the
  *   definition given a name last, whatever game it is of. A plugin's are
  *   read from the plugins of the game that loads the save.
