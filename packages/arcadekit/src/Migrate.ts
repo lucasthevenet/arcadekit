@@ -283,8 +283,8 @@ export function to(
  *
  *   Migrate.drop("hangar/Crane")
  *
- * Given a definition and a field, it removes a field the save's component
- * has and the definition no longer has, with its values.
+ * Given a definition and a field, it removes the field from the save's
+ * component, with its values, for a field the definition no longer has.
  *
  *   Migrate.drop(Pos, "z")
  *
