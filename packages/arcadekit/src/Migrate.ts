@@ -4,6 +4,22 @@
  * save that names what the game has now by its definition, and what it no
  * longer has by its old name.
  *
+ * Whoever defines what a save holds migrates it. A plugin has a version and
+ * migrations of its own, given to `Plugin.make`, for what it saves, and the
+ * kit has its own for what arcadekit defines. A save records the version of
+ * each. A load runs the kit's steps, then each plugin's, a plugin's
+ * dependencies ahead of it, then the game's, each from the version the save
+ * holds of it, and then fits what they leave to the game.
+ *
+ *   const Hangar = Plugin.make("hangar/Hangar", {
+ *     version: 1,
+ *     migrations: [
+ *       Migrate.step(0, (save) => {               // from version 0 of the plugin
+ *         save.renameComponent("hangar/Bay", Dock)
+ *       }),
+ *     ],
+ *   })
+ *
  *   const Duel = App.define({
  *     plugins: [Game],
  *     version: 2,
@@ -20,10 +36,10 @@
  *
  * A save holds the components, the singletons, the states with the entities
  * scoped to their values, the events waiting to be read and the actions
- * queued, each by name. A step changes them in place, and entities keep their
- * ids. A change throws when what it names isn't in the save, and the load
- * fails with `"migration failed"`, so a migration that doesn't match its save
- * says so.
+ * queued, each by name. A step is given all of it, whoever it belongs to,
+ * changes it in place, and entities keep their ids. A change throws when what
+ * it names isn't in the save, and the load fails with `"migration failed"`,
+ * so a migration that doesn't match its save says so.
  */
 import { Effect, Exit, Schema } from "effect";
 
@@ -640,8 +656,8 @@ export class Contents {
 }
 
 /**
- * Turns a save written by version `from` of a game into one of version
- * `from + 1`, by editing in place the contents it receives.
+ * Turns a save written by version `from` of a game, or of a plugin, into one
+ * of version `from + 1`, by editing in place the contents it receives.
  *
  * **Gotchas**
  *
@@ -662,8 +678,8 @@ export interface Migration {
 }
 
 /**
- * Makes the step of a game's migrations from version `from` of its saves to
- * version `from + 1`, which edits the save it is given.
+ * Makes the step of a game's or a plugin's migrations from version `from` of
+ * its saves to version `from + 1`, which edits the save it is given.
  *
  *   Migrate.step(1, (save) => {
  *     save.renameComponent("game/Hp", Health)
@@ -678,8 +694,10 @@ export const step = (
 
 /**
  * Migrates a save to a version of the game, one step at a time, as a game's
- * `migrations` do when it loads the save. A save already at that version is
- * returned unchanged.
+ * `migrations` do when it loads the save. It runs these steps alone, and
+ * leaves the versions the save holds of the kit and of the plugins as they
+ * are. A save already at that version is returned unchanged. `Save.fit` runs
+ * the kit's, each plugin's and the game's.
  *
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later
  * version, `"no migration"` when a step is missing, `"migration failed"` when

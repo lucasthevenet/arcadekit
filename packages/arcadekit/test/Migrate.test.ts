@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Option, Schema } from "effect";
 
 import {
@@ -31,6 +31,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
+import { into, storesOf } from "../src/SaveWorld.ts";
 import { placedIn } from "./placed.ts";
 
 const unwrap = <A, E>(exit: Exit.Exit<A, E>): A => {
@@ -364,6 +365,9 @@ describe("a save from another version of the game", () => {
         expect(() => App.define({ version: bad })).toThrow(
           /A game's version must be a whole number from 0 up/
         );
+        expect(() => Plugin.make("mg/Bad", { version: bad })).toThrow(
+          /The plugin "mg\/Bad"'s version must be a whole number from 0 up/
+        );
       }
     })
   );
@@ -468,7 +472,7 @@ describe("a save from another version of the game", () => {
       expect(error).toBeInstanceOf(Save.LoadRefused);
       expect(error.problem).toBe("newer version");
       expect(error.message).toBe(
-        "The save was written by version 3 of the game, and this is version 2. A game cannot read what a later version of itself wrote."
+        "The save was written by version 3 of the game, and this is version 2. The game cannot read what a later version of itself wrote."
       );
     })
   );
@@ -524,7 +528,7 @@ describe("a save from another version of the game", () => {
       });
       expect(thrown.problem).toBe("migration failed");
       expect(thrown.message).toBe(
-        "The migration from version 0 to version 1 failed: the old saves had no such thing"
+        "The migration of the game from version 0 to version 1 failed: the old saves had no such thing"
       );
       // Each change refuses what is not there, by name.
       const cases: [(save: Migrate.Contents) => void, RegExp][] = [
@@ -1055,4 +1059,373 @@ describe("a save's events, actions and states", () => {
       ).toEqual([]);
     })
   );
+});
+
+// --- a plugin that versions what it saves, and the builds of it ----------------------
+
+const Bay0 = Component.define("mp/Bay", { doors: Field.u8 });
+const Hangar0 = Plugin.make("mp/Hangar", {
+  setup: Effect.map(Commands.spawns(Bay0), (commands) => {
+    commands.spawn(Bay0.of({ doors: 3 }));
+    commands.spawn(Bay0.of({ doors: 5 }));
+  }),
+});
+const savedByHangar0 = Effect.flatMap(
+  App.make(App.define({ plugins: [Hangar0] })),
+  (app) => Effect.orDie(Save.make(app))
+);
+
+const Dock2 = Component.define("mp/Dock", { doors: Field.u16 });
+const hangarSteps = [
+  Migrate.step(0, (save) => {
+    save.renameComponent("mp/Bay", Dock2);
+  }),
+  Migrate.step(1, (save) => {
+    save.mapField(Dock2, "doors", (doors: number) => doors * 100);
+  }),
+];
+const Hangar2 = Plugin.make("mp/Hangar", {
+  version: 2,
+  migrations: hangarSteps,
+});
+
+const doorsIn = Effect.fnUntraced(function* (app: Pick<App.Any, "read">) {
+  const world = yield* app.read(World);
+  return (yield* app.read(Query.View(Query.all(Dock2))))
+    .entities()
+    .toSorted((a, b) => idOf(a) - idOf(b))
+    .map((dock) => world.get(dock, Dock2)?.doors);
+});
+
+const fitWithKit = (
+  kit: {
+    readonly version: number;
+    readonly migrations: readonly Migrate.Migration[];
+  },
+  game: Parameters<typeof Save.fit>[0],
+  save: Save.Save
+) => {
+  const world = new EcsWorld();
+  return into(world, storesOf(world).events, save, game, kit);
+};
+
+const recording = (ran: string[], who: string, version: number) =>
+  Array.from({ length: version }, (_, from) =>
+    Migrate.step(from, () => {
+      ran.push(`${who} ${from}`);
+    })
+  );
+
+describe("a save from another version of a plugin", () => {
+  it.effect(
+    "is brought up to the plugin's version by its own steps, in a game whose version is the same",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        expect([save.version, save.kit, save.plugins]).toEqual([
+          0,
+          0,
+          { "mp/Hangar": 0 },
+        ]);
+        const Game = App.define({ plugins: [Hangar2] });
+        const app = yield* App.make(Game, { save });
+        expect(yield* doorsIn(app)).toEqual([300, 500]);
+        const loadedInPlace = yield* App.make(Game);
+        yield* Save.load(loadedInPlace, save);
+        expect(yield* doorsIn(loadedInPlace)).toEqual([300, 500]);
+        const fitted = unwrap(Save.fit(Game, save));
+        expect([
+          fitted.save.version,
+          fitted.save.kit,
+          fitted.save.plugins,
+        ]).toEqual([0, 0, { "mp/Hangar": 2 }]);
+        expect(readSnapshot(fitted.save.world).components).toContainEqual({
+          name: "mp/Dock",
+          storage: "table",
+          fields: [{ name: "doors", kind: "u16" }],
+        });
+
+        const again = unwrap(yield* Effect.exit(Save.make(app)));
+        expect(again.plugins).toEqual({ "mp/Hangar": 2 });
+        expect(unwrap(Save.fit(Game, again)).save).toBe(again);
+      })
+  );
+
+  it.effect(
+    "runs the kit's steps, then each plugin's with its dependencies first, then the game's",
+    () =>
+      Effect.gen(function* () {
+        const Before = App.define({
+          plugins: [
+            Plugin.make("mp/Top", { plugins: [Plugin.make("mp/Base", {})] }),
+            Plugin.make("mp/Side", {}),
+          ],
+        });
+        const save = unwrap(
+          yield* Effect.exit(Save.make(yield* App.make(Before)))
+        );
+        expect(Object.keys(save.plugins)).toEqual([
+          "mp/Base",
+          "mp/Top",
+          "mp/Side",
+        ]);
+        const ran: string[] = [];
+        const Base = Plugin.make("mp/Base", {
+          version: 2,
+          migrations: recording(ran, "mp/Base", 2),
+        });
+        const Top = Plugin.make("mp/Top", {
+          plugins: [Base],
+          version: 1,
+          migrations: recording(ran, "mp/Top", 1),
+        });
+        const Side = Plugin.make("mp/Side", {
+          version: 1,
+          migrations: recording(ran, "mp/Side", 1),
+        });
+        // Side is listed first, and Top's dependency runs ahead of Top.
+        const After = App.define({
+          plugins: [Side, Top],
+          version: 1,
+          migrations: recording(ran, "the game", 1),
+        });
+        yield* App.make(After, { save });
+        expect(ran).toEqual([
+          "mp/Side 0",
+          "mp/Base 0",
+          "mp/Base 1",
+          "mp/Top 0",
+          "the game 0",
+        ]);
+
+        ran.length = 0;
+        const fitted = unwrap(
+          fitWithKit(
+            { version: 1, migrations: recording(ran, "the kit", 1) },
+            After,
+            save
+          )
+        );
+        expect(ran).toEqual([
+          "the kit 0",
+          "mp/Side 0",
+          "mp/Base 0",
+          "mp/Base 1",
+          "mp/Top 0",
+          "the game 0",
+        ]);
+        expect([
+          fitted.save.version,
+          fitted.save.kit,
+          fitted.save.plugins,
+        ]).toEqual([1, 1, { "mp/Side": 1, "mp/Base": 2, "mp/Top": 1 }]);
+      })
+  );
+
+  it.effect(
+    "of a build before plugins had versions is read as of every plugin's version 0, in its bytes and made by hand",
+    () =>
+      Effect.gen(function* () {
+        const { version, world } = yield* savedByHangar0;
+        const bytes = Save.encode({ version, world });
+        new DataView(bytes.buffer).setUint32(4, 4, true);
+        const decoded = yield* Save.decode(bytes);
+        expect(decoded).toEqual({ version, world });
+        const Game = App.define({ plugins: [Hangar2] });
+        for (const save of [decoded, { version, world }]) {
+          const app = yield* App.make(Game, { save });
+          expect(yield* doorsIn(app)).toEqual([300, 500]);
+          const fitted = unwrap(Save.fit(Game, save)).save;
+          expect([fitted.version, fitted.kit, fitted.plugins]).toEqual([
+            version,
+            0,
+            { "mp/Hangar": 2 },
+          ]);
+        }
+      })
+  );
+
+  it.effect(
+    "runs no step of a plugin added since, which the save doesn't list",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const Late = Plugin.make("mp/Late", {
+          version: 1,
+          migrations: [
+            Migrate.step(0, () => {
+              throw new Error("the save holds nothing of mp/Late");
+            }),
+          ],
+        });
+        const Game = App.define({ plugins: [Hangar2, Late] });
+        const fitted = unwrap(Save.fit(Game, save));
+        expect(fitted.save.plugins).toEqual({ "mp/Hangar": 2, "mp/Late": 1 });
+        expect(yield* doorsIn(yield* App.make(Game, { save }))).toEqual([
+          300, 500,
+        ]);
+        // A save that lists no plugin is of a build that listed none, and
+        // each plugin's steps run from 0.
+        const legacy = refusal(
+          Save.fit(Game, { version: save.version, world: save.world })
+        );
+        expect(legacy.problem).toBe("migration failed");
+        expect(legacy.message).toBe(
+          'The migration of the plugin "mp/Late" from version 0 to version 1 failed: the save holds nothing of mp/Late'
+        );
+      })
+  );
+
+  it.effect(
+    "ignores a plugin the game no longer has, and refuses what it left in the world unless the game's migration removes it",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const listing = {
+          ...save,
+          plugins: { ...save.plugins, "mp/Gone": 4 },
+        };
+        const Game = App.define({ plugins: [Hangar2] });
+        expect(unwrap(Save.fit(Game, listing)).save.plugins).toEqual({
+          "mp/Hangar": 2,
+        });
+
+        const contents = readSnapshot(save.world);
+        contents.components.push({
+          name: "mp/Crate",
+          storage: "table",
+          fields: [],
+        });
+        const left = { ...listing, world: writeSnapshot(contents) };
+        expect(refusal(Save.fit(Game, left)).problem).toBe("unknown component");
+        const Cleared = App.define({
+          plugins: [Hangar2],
+          version: 1,
+          migrations: [
+            Migrate.step(0, (one) => {
+              one.removeComponent("mp/Crate");
+            }),
+          ],
+        });
+        expect(
+          yield* doorsIn(yield* App.make(Cleared, { save: left }))
+        ).toEqual([300, 500]);
+      })
+  );
+
+  it.effect(
+    "is refused with a message that names whose version it is: the kit's, the plugin's or the game's",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedByHangar0;
+        const Game = App.define({ plugins: [Hangar2] });
+        const refused = (exit: Exit.Exit<unknown, Save.LoadRefused>) => {
+          const { problem, message } = refusal(exit);
+          return { problem, message };
+        };
+        expect(refused(Save.fit(Game, { ...save, kit: 1 }))).toEqual({
+          problem: "newer version",
+          message:
+            "The save was written by version 1 of the kit, and this is version 0. The kit cannot read what a later version of itself wrote.",
+        });
+        expect(
+          refused(fitWithKit({ version: 1, migrations: [] }, Game, save))
+        ).toEqual({
+          problem: "no migration",
+          message:
+            "The save was written by version 0 of the kit, and this is version 1. There is no migration from version 0 to version 1.",
+        });
+        expect(
+          refused(
+            fitWithKit(
+              {
+                version: 1,
+                migrations: [
+                  Migrate.step(0, (one) => {
+                    one.removeComponent("arcadekit/Nothing");
+                  }),
+                ],
+              },
+              Game,
+              save
+            )
+          )
+        ).toEqual({
+          problem: "migration failed",
+          message:
+            'The migration of the kit from version 0 to version 1 failed: The save holds no component named "arcadekit/Nothing". It holds: mp/Bay.',
+        });
+
+        expect(
+          refused(Save.fit(Game, { ...save, plugins: { "mp/Hangar": 3 } }))
+        ).toEqual({
+          problem: "newer version",
+          message:
+            'The save was written by version 3 of the plugin "mp/Hangar", and this is version 2. The plugin "mp/Hangar" cannot read what a later version of itself wrote.',
+        });
+        const Skipping = Plugin.make("mp/Hangar", {
+          version: 2,
+          migrations: [hangarSteps[1]!],
+        });
+        expect(
+          refused(Save.fit(App.define({ plugins: [Skipping] }), save))
+        ).toEqual({
+          problem: "no migration",
+          message:
+            'The save was written by version 0 of the plugin "mp/Hangar", and this is version 2. There is no migration from version 0 to version 1.',
+        });
+        const Failing = Plugin.make("mp/Hangar", {
+          version: 1,
+          migrations: [
+            Migrate.step(0, (one) => {
+              one.renameComponent("mp/Hold", Dock2);
+            }),
+          ],
+        });
+        expect(
+          refused(Save.fit(App.define({ plugins: [Failing] }), save))
+        ).toEqual({
+          problem: "migration failed",
+          message:
+            'The migration of the plugin "mp/Hangar" from version 0 to version 1 failed: The save holds no component named "mp/Hold". It holds: mp/Bay.',
+        });
+
+        expect(
+          refused(
+            Save.fit(App.define({ plugins: [Hangar2] }), {
+              ...save,
+              version: 1,
+            })
+          )
+        ).toEqual({
+          problem: "newer version",
+          message:
+            "The save was written by version 1 of the game, and this is version 0. The game cannot read what a later version of itself wrote.",
+        });
+        expect(
+          refused(
+            Save.fit(App.define({ plugins: [Hangar2], version: 1 }), save)
+          )
+        ).toEqual({
+          problem: "no migration",
+          message:
+            "The save was written by version 0 of the game, and this is version 1. There is no migration from version 0 to version 1.",
+        });
+      })
+  );
+
+  it("takes in a plugin's migrations what Migrate.step makes", () => {
+    const Typed = Plugin.make("mp/Typed", {
+      version: 1,
+      migrations: [Migrate.step(0, () => {})],
+    });
+    expectTypeOf(Typed.migrations).toEqualTypeOf<
+      readonly Migrate.Migration[]
+    >();
+    expectTypeOf(Typed.version).toEqualTypeOf<number>();
+    Plugin.make("mp/Untyped", {
+      // @ts-expect-error a step is from a version, a number, as Migrate.step makes it
+      migrations: [{ from: "0", migrate: () => {} }],
+    });
+  });
 });

@@ -575,6 +575,46 @@ describe("a saved game", () => {
       );
     })
   );
+
+  it.effect(
+    "holds the kit's version, each plugin's by name and the game's, through bytes and back",
+    () =>
+      Effect.gen(function* () {
+        const Base = Plugin.make("sv/Base", { version: 3 });
+        const Top = Plugin.make("sv/Top", { plugins: [Base] });
+        const Versioned = App.define({ plugins: [Top, Game], version: 2 });
+        const app = yield* App.make(Versioned, start);
+        for (let tick = 0; tick < 3; tick++) {
+          yield* move(app, tick);
+          yield* app.tick(1 / 60);
+        }
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        expect([save.version, save.kit, save.plugins]).toEqual([
+          2,
+          0,
+          { "sv/Base": 3, "sv/Top": 0, "sv/Game": 0 },
+        ]);
+
+        const bytes = Save.encode(save);
+        const view = new DataView(bytes.buffer);
+        expect(view.getUint32(4, true)).toBe(5);
+        expect(
+          new TextDecoder().decode(
+            bytes.subarray(12, 12 + view.getUint32(8, true))
+          )
+        ).toBe(
+          '{"version":2,"kit":0,"plugins":{"sv/Base":3,"sv/Top":0,"sv/Game":0}}'
+        );
+        const decoded = unwrap(Save.decode(bytes));
+        expect(decoded).toEqual(save);
+        const fitted = unwrap(Save.fit(Versioned, decoded));
+        expect(fitted.save).toBe(decoded);
+        expect(fitted.changes).toEqual([]);
+
+        const handMade: Save.Save = { version: 2, world: save.world };
+        expect(unwrap(Save.decode(Save.encode(handMade)))).toEqual(handMade);
+      })
+  );
 });
 
 describe("a game that cannot be saved as it stands", () => {
@@ -742,16 +782,34 @@ describe("a save that cannot be loaded", () => {
         const older = Uint8Array.from(bytes);
         new DataView(older.buffer).setUint32(4, 2, true);
         expect(problem(older)).toBe("older format");
-        // Format 3 held the length of the log that made it, which is read past.
         const decoded = unwrap(Save.decode(bytes));
-        const json = new TextEncoder().encode('{"version":0,"logLength":4}');
-        const three = new Uint8Array(12 + json.length + decoded.world.length);
-        three.set(bytes.subarray(0, 12));
-        new DataView(three.buffer).setUint32(4, 3, true);
-        new DataView(three.buffer).setUint32(8, json.length, true);
-        three.set(json, 12);
-        three.set(decoded.world, 12 + json.length);
-        expect(Save.decode(three)).toEqual(Exit.succeed(decoded));
+        const headed = (text: string, format: number): Uint8Array => {
+          const json = new TextEncoder().encode(text);
+          const made = new Uint8Array(12 + json.length + decoded.world.length);
+          made.set(bytes.subarray(0, 12));
+          new DataView(made.buffer).setUint32(4, format, true);
+          new DataView(made.buffer).setUint32(8, json.length, true);
+          made.set(json, 12);
+          made.set(decoded.world, 12 + json.length);
+          return made;
+        };
+        // Format 3 held the length of the log that made it, which is read past,
+        // and formats 3 and 4 held the game's version alone.
+        for (const [text, format] of [
+          ['{"version":0,"logLength":4}', 3],
+          ['{"version":0}', 4],
+        ] as const) {
+          expect(Save.decode(headed(text, format))).toEqual(
+            Exit.succeed({ version: 0, world: decoded.world })
+          );
+        }
+        for (const text of [
+          '{"version":0,"kit":-1,"plugins":{}}',
+          '{"version":0,"kit":0,"plugins":{"sv/Game":0.5}}',
+          '{"version":0,"kit":0,"plugins":["sv/Game"]}',
+        ]) {
+          expect(problem(headed(text, 5))).toBe("corrupt");
+        }
         // Cut inside the text that comes before the world.
         expect(problem(bytes.subarray(0, 20))).toBe("truncated");
         // The text between the header and the world: no longer JSON, then JSON
@@ -762,7 +820,7 @@ describe("a save that cannot be loaded", () => {
         expect(problem(broken)).toBe("corrupt");
         const negative = Uint8Array.from(bytes);
         const text = new TextDecoder().decode(bytes.subarray(12, 12 + length));
-        expect(text).toBe('{"version":0}');
+        expect(text).toBe('{"version":0,"kit":0,"plugins":{"sv/Game":0}}');
         negative.set(
           new TextEncoder().encode(text.replace('"version":0', '"version":-1')),
           12

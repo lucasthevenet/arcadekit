@@ -41,7 +41,7 @@ export interface Parts {
    */
   readonly before: Set<() => void>;
   /** Takes the game's save between ticks: `Save.make`. */
-  readonly save: () => Effect.Effect<Save, Refused>;
+  readonly save: () => Effect.Effect<Required<Save>, Refused>;
   /** Loads a save in place of the game, between ticks: `Save.load`. */
   readonly load: (save: Save) => Effect.Effect<void, LoadRefused>;
   /** The game as it was played, or since a save it made: `Replay.record`. */

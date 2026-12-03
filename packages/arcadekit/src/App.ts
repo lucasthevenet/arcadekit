@@ -56,7 +56,7 @@ import type { Placed } from "./Ecs/Spawned.ts";
 import type * as Migrate from "./Migrate.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Save from "./Save.ts";
-import { versionOf } from "./SaveWorld.ts";
+import { versionOf } from "./SaveVersions.ts";
 import type { BuiltIn, Time, TimeState, World } from "./Services.ts";
 import * as System from "./System.ts";
 
@@ -587,6 +587,13 @@ export interface Options<
    * save records it. `App.make` loads a save of this version as is, migrates
    * an older one with `migrations`, and refuses a newer one.
    *
+   * It is the version of what the game itself defines. What a plugin saves
+   * has the plugin's own version and migrations, given to `Plugin.make`, and
+   * what the kit saves has the kit's. A save records each, and a load runs
+   * the kit's migrations first, then each plugin's, dependencies first, then
+   * the game's, each from the version the save holds of it. So a change of a
+   * plugin's needs no new version of the game.
+   *
    * At any version, the load then fits each component of the save to the
    * game's, matching fields by name, and logs a warning that lists what it
    * changed. `Save.fit` returns that list without making an app. A field the
@@ -614,7 +621,9 @@ export interface Options<
   /**
    * How a save of an older version becomes one of the next: one migration per
    * version, each from `from` to `from + 1`. Only a game made from a save
-   * uses them.
+   * uses them, after the kit's and every plugin's. A step is given the whole
+   * save, so it can also remove what a plugin the game no longer has left in
+   * it.
    */
   readonly migrations?: readonly Migrate.Migration[];
   /** The systems that belong to the game itself, not to a plugin. */
@@ -675,7 +684,7 @@ export const define = <
   plugins: options.plugins ?? ([] as unknown as readonly [...P]),
   systems: options.systems ?? ([] as unknown as readonly [...S]),
   handlers: options.handlers ?? ([] as unknown as readonly [...H]),
-  version: versionOf(options.version),
+  version: versionOf(options.version, "A game's"),
   migrations: options.migrations ?? [],
 });
 
@@ -782,8 +791,9 @@ export class FrameChangedWorld extends Data.TaggedError(
  *   be loaded, because the world holds a component this program doesn't
  *   define or one whose fields changed in a way the load can't fit alone, as
  *   `App.Options.version` says, or because its bytes are damaged. It also
- *   fails when the save is from another version of the game and the game's
- *   `migrations` don't bring it up to this one. See `Migrate.migrate`.
+ *   fails when the save is from another version of the kit, of a plugin or
+ *   of the game, and its migrations don't bring it up to this one. See
+ *   `Migrate.migrate`.
  * - The app has a scope of its own, which `app.close` closes, so making it
  *   requires none. In that scope it builds its plugins' layers and listens to
  *   the devices of `Input.Source`. With `Sound.plugin`, it also opens

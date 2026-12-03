@@ -1,6 +1,7 @@
 /**
  * A save is a game captured between two ticks, to continue later: its world
- * as a snapshot, which holds everything that decides what the next tick does.
+ * as a snapshot, which holds everything that decides what the next tick does,
+ * and the versions of the kit, of each plugin and of the game that wrote it.
  *
  *   const save = yield* Save.make(app)            // fails with Save.Refused
  *   yield* Save.load(app, save)                   // the same app, where it was
@@ -58,9 +59,17 @@ import type { Given } from "./Util/lookup.ts";
 export type { Change } from "./SaveConform.ts";
 
 /**
- * A game captured between two ticks, which `Save.make(app)` makes: the game's
- * version and its world as a snapshot. `Save.encode` turns it into bytes,
+ * A game captured between two ticks, which `Save.make(app)` makes: its world
+ * as a snapshot, and the versions of whoever defined what the world holds,
+ * the kit, each plugin and the game. `Save.encode` turns it into bytes,
  * `Save.load` puts it back into an app, and `App.make` makes an app from it.
+ *
+ * A load brings each part of the save up to date with its owner's steps: the
+ * kit's first, then each plugin's, dependencies first, then the game's, each
+ * from the version the save holds of it. `kit` and `plugins` are optional, so
+ * that a save made by hand as `{ version, world }` is one. Such a save, and
+ * one that a build before they existed wrote, holds the kit's version 0 and
+ * each plugin's 0. `Save.make` and a load always give both.
  *
  * @category Models
  */
@@ -78,6 +87,24 @@ export interface Save {
    */
   readonly version: number;
   /**
+   * The version of what arcadekit itself defines that the save holds, its
+   * components, singletons, states and events and those of its own plugins.
+   * It is a count of its own, not the package's version, and goes up when a
+   * save of the kit needs a step to load as a later kit means it. A load
+   * runs the kit's steps, and refuses with `"newer version"` a save that a
+   * later kit wrote. None is 0.
+   */
+  readonly kit?: number;
+  /**
+   * The version of each plugin of the game that wrote the save, by its name,
+   * as `Plugin.make` was given it, 0 by default: every plugin the game
+   * reaches, its plugins' plugins among them. A load runs each plugin's
+   * steps from the version listed here. A plugin the game has that isn't
+   * listed was added since, and its steps don't run. A plugin listed that
+   * the game no longer has is ignored. None is every plugin at 0.
+   */
+  readonly plugins?: Readonly<Record<string, number>>;
+  /**
    * The world, as `world.snapshot()` writes it. Beside the entities, it holds
    * the game's time, the actions queued for the next tick, the events waiting
    * to be read, and what change queries haven't visited yet.
@@ -89,8 +116,9 @@ export interface Save {
  * Saves the game as it is, between ticks, to load later with `Save.load` or
  * `App.make(game, { save })`. The save holds the game's world, which holds
  * its time, the actions queued for the next tick, the events waiting to be
- * read, and what the change queries haven't visited yet. Run it only between
- * ticks, since it dies anywhere else.
+ * read, and what the change queries haven't visited yet. It holds the kit's
+ * version, the version of each plugin the game reaches by its name, and the
+ * game's. Run it only between ticks, since it dies anywhere else.
  *
  *   const save = yield* Save.make(app)
  *
@@ -108,13 +136,15 @@ export interface Save {
  */
 export const make = (
   app: Pick<App.Any, "phase">
-): Effect.Effect<Save, Refused> => Effect.suspend(() => partsOf(app).save());
+): Effect.Effect<Required<Save>, Refused> =>
+  Effect.suspend(() => partsOf(app).save());
 
 /**
  * Loads a save into an app, in place of the game it plays: the app, its
  * plugins' layers, its frame and input stages, its views and its sound stay
  * as they are, and its game is the one the save holds. The save is brought up
- * to the game's version with its migrations first, as `App.make` brings one.
+ * to date by the migrations of the kit, of each plugin and of the game first,
+ * as `App.make` brings one.
  * Run it only between ticks, since it dies anywhere else.
  *
  *   const save = yield* Save.make(app)
@@ -148,28 +178,31 @@ export const load = (
 
 /**
  * A save as a load reads it, which `Save.fit` returns: brought up to the
- * game's version and fitted to its components and events, with what fitting
- * it changed.
+ * versions of the kit, of each plugin and of the game, and fitted to the
+ * game's components and events, with what fitting it changed.
  *
  * @category Models
  */
 export interface Fitted {
   /**
-   * The save as the game loads it, which loads with no change: the very save
-   * given when it needed nothing.
+   * The save as the game loads it, which loads with no change, with the
+   * versions of the kit, of each plugin and of the game as they are: the
+   * very save given when it needed nothing.
    */
-  readonly save: Save;
+  readonly save: Required<Save>;
   /** What the load changed to fit the save, in the order it warns of them. */
   readonly changes: readonly Change[];
 }
 
 /**
  * Reads a save as `App.make(game, { save })` and `Save.load` would, and makes
- * no app: it brings the save up to the game's version with the game's
- * migrations, fits it to the components and events the program defines, and
- * returns what the load would play from with each change it made, which a
- * load only logs. It fails with the `Save.LoadRefused` the load would fail
- * with.
+ * no app: it brings the save up to date with the kit's migrations, then each
+ * plugin's, dependencies first, then the game's, fits it to the components
+ * and events the program defines, and returns what the load would play from
+ * with each change it made, which a load only logs. It fails with the
+ * `Save.LoadRefused` the load would fail with. `game` is the game as
+ * `App.define` makes it, of which it reads the version, the migrations and
+ * the plugins.
  *
  *   const fitted = yield* Save.fit(game, save)
  *   for (const change of fitted.changes) {
@@ -181,20 +214,21 @@ export interface Fitted {
  * A test that keeps a game's old saves loading decodes each with
  * `Save.decode` and expects the changes `Save.fit` returns.
  *
+ * @typeParam G the game: its version, its migrations and its plugins
+ *
  * @category Running
  */
-export const fit = (
-  game: Pick<App.Game, "version" | "migrations">,
+export const fit = <
+  G extends Pick<
+    App.Game<App.Systems, App.Handlers, App.Plugins>,
+    "version" | "migrations" | "plugins"
+  >,
+>(
+  game: G,
   save: Save
 ): Exit.Exit<Fitted, LoadRefused> => {
   const world = new World();
-  return into(
-    world,
-    storesOf(world).events,
-    save,
-    game.version,
-    game.migrations
-  );
+  return into(world, storesOf(world).events, save, game);
 };
 
 /**
@@ -217,11 +251,15 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
  * - `"not a save"`: the bytes aren't a saved game at all;
  * - `"older format"`: an earlier version of arcadekit wrote the save, in a
  *   format this version doesn't read;
- * - `"newer version"`: a later version of the game wrote the save;
- * - `"no migration"`: an earlier version wrote it, and the game has no
- *   migration from that version;
+ * - `"newer version"`: a later version of the kit, of a plugin or of the
+ *   game wrote the save;
+ * - `"no migration"`: an earlier version of the kit, of a plugin or of the
+ *   game wrote it, and it has no migration from that version;
  * - `"migration failed"`: a migration threw, or left a value that can't be
  *   saved.
+ *
+ * The message of the last three names whose version it is: the kit's, a
+ * plugin's by its name, or the game's.
  *
  * A load drops an event waiting to be read that the game no longer defines,
  * or one in a form its schema no longer takes, as `App.Options.version`
@@ -247,26 +285,34 @@ const MAGIC = 0x56534b41;
 // 2: the game's time, its queued actions and its waiting events are in the
 // world, not beside it. 3: so is where each system had read the events to,
 // and what its change queries had yet to visit. 4: no length of the log that
-// made it, which format 3 held and which a save of 3 is read without.
-const FORMAT = 4;
+// made it, which format 3 held and which a save of 3 is read without. 5: the
+// kit's version and each plugin's, which a save of 3 or 4 holds none of.
+const FORMAT = 5;
 /** The oldest format this version reads. */
 const OLDEST = 3;
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-const Header = Schema.fromJsonString(Schema.Struct({ version: Count }));
+const Header = Schema.fromJsonString(
+  Schema.Struct({
+    version: Count,
+    kit: Schema.optionalKey(Count),
+    plugins: Schema.optionalKey(Schema.Record(Schema.String, Count)),
+  })
+);
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * Encodes a save as bytes: a short header, everything but the world as JSON
- * text, then the world's snapshot unchanged.
+ * text, its versions `{ version, kit, plugins }`, then the world's snapshot
+ * unchanged.
  *
  * @category Codecs
  */
 export const encode = (save: Save): Uint8Array => {
-  const { version, world } = save;
-  const json = textEncoder.encode(JSON.stringify({ version }));
+  const { version, kit, plugins, world } = save;
+  const json = textEncoder.encode(JSON.stringify({ version, kit, plugins }));
   const bytes = new Uint8Array(12 + json.length + world.length);
   const view = new DataView(bytes.buffer);
   view.setUint32(0, MAGIC, true);
@@ -285,7 +331,10 @@ const refuse = (
 
 /**
  * Decodes a save from bytes. It checks the save's own structure. The world
- * inside is checked when the save is loaded.
+ * inside is checked when the save is loaded. A save that an arcadekit wrote
+ * before saves held the versions of the kit and of the plugins holds no
+ * `kit` and no `plugins`, and loads as of the kit's version 0 and each
+ * plugin's 0.
  *
  * Fails with `LoadRefused`: `"not a save"`, `"older format"` or
  * `"newer format"` for a save written by an earlier or a later version of
@@ -323,10 +372,7 @@ export const decode = (bytes: Uint8Array): Exit.Exit<Save, LoadRefused> => {
       `The save is damaged: ${error instanceof Error ? error.message : String(error)}`
     );
   }
-  return Exit.succeed({
-    version: header.value.version,
-    world: bytes.slice(12 + length),
-  });
+  return Exit.succeed({ ...header.value, world: bytes.slice(12 + length) });
 };
 
 // --- slots: where a program keeps its saves ----------------------------------------
