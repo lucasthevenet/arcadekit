@@ -1903,7 +1903,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
   );
 
   it.effect(
-    "names a field `Migrate.was` renamed as the save held it, and fits it as the field it is now: widened, or refused as a field of that name would be",
+    "names a field `Migrate.was` renamed as the save held it, and fits it as the field it is now: widened, or refused as a field of that name would be, whether or not a step ran",
     () =>
       Effect.gen(function* () {
         const Mast = Component.define("sv/Mast", { height: Field.f32 });
@@ -1942,6 +1942,16 @@ describe("what a load reads of a save, which Save.fit returns", () => {
         expect(error.message).toBe(
           'The u8 field "reach" of "sv/Mast" was f32 when the snapshot was taken, and a load widens a field alone only to a kind that holds each of its values as it was. A step of `Migrate.step` converts its values with `mapField`.'
         );
+        const stepped = refusal(
+          Save.fit(
+            App.define({ version: 1, migrations: [Migrate.step(0, () => {})] }),
+            save
+          )
+        );
+        expect([stepped.problem, stepped.message]).toEqual([
+          error.problem,
+          error.message,
+        ]);
       })
   );
 
