@@ -64,6 +64,9 @@ export const READS: Readonly<Record<string, readonly RegExp[]>> = {
   "packages/arcadekit/test/CorpusRenamedDefinitions.test.ts": [
     /^packages\/arcadekit\/test\/saves\//u,
   ],
+  "packages/arcadekit/test/CorpusRenamedPlugin.test.ts": [
+    /^packages\/arcadekit\/test\/saves\//u,
+  ],
   "examples/duel/src/corpus.test.ts": [/^examples\/duel\/src\/saves\//u],
   "examples/demo/src/corpus.test.ts": [/^examples\/demo\/src\/saves\//u],
 };
