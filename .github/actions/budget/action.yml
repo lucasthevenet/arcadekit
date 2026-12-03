@@ -2,15 +2,13 @@ name: Budget
 description: Fails the job when it took longer than its budget.
 
 # The last step of every job of ci.yml. A job is slow before it is red: this makes it red.
-# - The job is from when the runner's worker process started to this step. Its budget holds
-#   when node_modules was restored: a lockfile that changed installs it afresh, once, and
-#   the push to main that follows saves it.
+# - The job is from when the runner's worker process started to this step.
 # - Setup, to the end of .github/actions/setup, is reported against 15s and does not fail
-#   the job: restoring node_modules alone takes 7 to 13s on a hosted runner.
+#   the job: a hosted runner's own start varies by seconds.
 
 inputs:
   job:
-    description: Seconds the job may take, with node_modules restored.
+    description: Seconds the job may take.
     default: "35"
 
 runs:
@@ -29,13 +27,13 @@ runs:
         started=$((now - $(ps -o etimes= -p "$worker" | tr -d ' ')))
         job=$((now - started))
         setup=$((SETUP_ENDED - started))
-        echo "The job took ${job}s (budget ${JOB_BUDGET}s): setup ${setup}s (target 15s, node_modules restored: ${SETUP_CACHE_HIT}), then work $((job - setup))s."
+        echo "The job took ${job}s (budget ${JOB_BUDGET}s): setup ${setup}s (target 15s), then work $((job - setup))s."
         {
-          echo "| Job | Budget | Setup | Work | node_modules restored |"
-          echo "| ---: | ---: | ---: | ---: | --- |"
-          echo "| ${job}s | ${JOB_BUDGET}s | ${setup}s | $((job - setup))s | ${SETUP_CACHE_HIT} |"
+          echo "| Job | Budget | Setup | Work |"
+          echo "| ---: | ---: | ---: | ---: |"
+          echo "| ${job}s | ${JOB_BUDGET}s | ${setup}s | $((job - setup))s |"
         } >> "$GITHUB_STEP_SUMMARY"
-        if [ "$SETUP_CACHE_HIT" = true ] && [ "$job" -gt "$JOB_BUDGET" ]; then
+        if [ "$job" -gt "$JOB_BUDGET" ]; then
           echo "::error::The job took ${job}s, over its budget of ${JOB_BUDGET}s."
           exit 1
         fi

@@ -30,16 +30,11 @@ jobs:
           persist-credentials: false
           # The commit CI checked, not whatever main is now.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # Alchemy runs the site's build itself (`pnpm run build` in website), then uploads it.
+      - uses: ./.github/actions/setup
+      # Alchemy runs the site's build itself (`bun run build` in website), then uploads it.
       - name: alchemy deploy --stage prod
         working-directory: website
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm exec alchemy deploy --stage prod --yes --no-input
+        run: bun run alchemy deploy --stage prod --yes --no-input

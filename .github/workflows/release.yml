@@ -30,11 +30,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - id: select-mode
         uses: changesets/action/select-mode@v2
 
@@ -50,14 +52,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - uses: changesets/action/version@v2
         with:
-          script: pnpm version-packages
+          script: bun run version-packages
           pr-title: Version packages
           commit-message: Version packages
         env:
@@ -76,13 +80,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build:packages
-      - run: pnpm lint:packages
+      - run: bun install --frozen-lockfile
+      - run: bun run build:packages
+      - run: bun run lint:packages
+      # Changesets packs with npm under bun, and npm writes a `workspace:` range into the
+      # tarball as it is: pin each to its version first, as pnpm did when it packed.
+      - run: node tooling/build/pin-workspace.ts
       - id: pack
         uses: changesets/action/pack@v2
         with:
@@ -98,14 +107,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
       # Trusted publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
       - run: npm install --global npm@latest
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - uses: changesets/action/publish@v2
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
