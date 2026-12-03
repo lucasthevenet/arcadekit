@@ -145,6 +145,9 @@ const rowsHash = (
 const storageOf = (def: ComponentDef): 0 | 1 | 2 =>
   def.single ? 2 : def.storage === "sparse" ? 1 : 0;
 
+const wasAnother = (name: string, former: string): string =>
+  `Migrate.was says "${name}" was "${former}", another component's name now: a save's "${former}" is that component.`;
+
 // ---------------------------------------------------------------------------
 // World
 // ---------------------------------------------------------------------------
@@ -297,6 +300,8 @@ export class World {
   private readonly sparseList: SparseSet[] = [];
   private views = new WeakMap<QuerySpec, QueryView>();
   private readonly componentsByName = new Map<string, ComponentDef>();
+  /** The registered components by each name `Migrate.was` gives them. */
+  private readonly componentsByFormerName = new Map<string, ComponentDef>();
   /** Indexed by component id: true once registered, so the common check is a single read. */
   private readonly registered: (true | undefined)[] = [];
   /** Indexed by component id: what `hash` folds in for the component itself. */
@@ -1671,7 +1676,8 @@ export class World {
    * name. The world registers a component itself the first time it stores or
    * queries it, so a call is needed only to look one up by name before then.
    * Its name is its identity in this world, and a second component with the
-   * same name throws.
+   * same name throws, as does one whose name, or a name `Migrate.was` gives
+   * it, is a name another gives.
    */
   register(def: ComponentDef): void {
     if (this.registered[def.id] === true) {
@@ -1688,7 +1694,25 @@ export class World {
         `Two different components are both named "${def.name}". A component's name identifies it in a world and in a save, so give each its own, prefixed with the feature it belongs to.`
       );
     }
+    const renamed = this.componentsByFormerName.get(def.name);
+    if (renamed !== undefined) {
+      throw new Error(wasAnother(renamed.name, def.name));
+    }
+    for (const former of def.was) {
+      if (this.componentsByName.has(former)) {
+        throw new Error(wasAnother(def.name, former));
+      }
+      const other = this.componentsByFormerName.get(former);
+      if (other !== undefined) {
+        throw new Error(
+          `Migrate.was says both "${other.name}" and "${def.name}" were "${former}": a save's "${former}" loads as one component.`
+        );
+      }
+    }
     this.componentsByName.set(def.name, def);
+    for (const former of def.was) {
+      this.componentsByFormerName.set(former, def);
+    }
     this.shapes[def.id] = shapeOf(def.name, def.fields, def.kinds, def.lengths);
     this.registered[def.id] = true;
   }

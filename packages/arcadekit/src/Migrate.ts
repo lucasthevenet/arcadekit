@@ -55,7 +55,13 @@ import { Effect, Exit, Schema } from "effect";
 import * as Action from "./Action.ts";
 import { makeColumn } from "./Ecs/Column.ts";
 import type { Column } from "./Ecs/Column.ts";
-import { NO_ENTITY, idOf, isEntity, makeField } from "./Ecs/component.ts";
+import {
+  NO_ENTITY,
+  giveFormerNames,
+  idOf,
+  isEntity,
+  makeField,
+} from "./Ecs/component.ts";
 import type {
   ComponentDef,
   FieldDef,
@@ -745,8 +751,17 @@ export const step = (
  */
 export const was =
   (...names: readonly [string, ...string[]]) =>
-  <A extends FieldDef<unknown, unknown>>(field: A): A =>
-    makeField<A>({ ...field, was: [...(field.was ?? []), ...names] });
+  <A extends FieldDef<unknown, unknown> | Component>(definition: A): A => {
+    if ("kind" in definition) {
+      const field: FieldDef<unknown, unknown> = definition;
+      return makeField({
+        ...field,
+        was: [...(field.was ?? []), ...names],
+      }) as A;
+    }
+    giveFormerNames(defOf(definition), names);
+    return definition;
+  };
 
 /**
  * Migrates a save to a version of the game, one step at a time, as a game's

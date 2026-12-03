@@ -25,6 +25,7 @@ import {
   Plugin,
   Query,
   Save,
+  Singleton,
   State,
   System,
   Transform3d,
@@ -349,6 +350,68 @@ describe("a snapshot read without the program's components", () => {
       const bytes = world.snapshot();
       expect(writeSnapshot(readSnapshot(bytes))).toEqual(bytes);
     }
+  });
+});
+
+describe("a component, a relation, a tag or a singleton piped to Migrate.was", () => {
+  it("is the definition it was given, of its type, with each name it had", () => {
+    const ShipThen = Component.define("mw/Ship", { shield: Field.f64 });
+    const Ship = ShipThen.pipe(Migrate.was("mw/Vessel"));
+    const ChildOf = Component.relation("mw/ChildOf", {
+      onTargetDespawn: "despawn",
+    }).pipe(Migrate.was("mw/Parent"));
+    const Stunned = Component.tag("mw/Stunned").pipe(
+      Migrate.was("mw/Dazed"),
+      Migrate.was("mw/Dizzy")
+    );
+    const Level = Singleton.define(
+      "mw/Level",
+      { floor: Field.u8 },
+      { floor: 0 }
+    ).pipe(Migrate.was("mw/Stage", "mw/Storey"));
+    expect(Ship).toBe(ShipThen);
+    expect(Ship.was).toEqual(["mw/Vessel"]);
+    expect(ChildOf.was).toEqual(["mw/Parent"]);
+    expect(Stunned.was).toEqual(["mw/Dazed", "mw/Dizzy"]);
+    expect(Level.component.was).toEqual(["mw/Stage", "mw/Storey"]);
+    expect(Level).toBeInstanceOf(Singleton.Singleton);
+    expect(Component.tag("mw/Calm").was).toEqual([]);
+    expectTypeOf(Ship).toEqualTypeOf<typeof ShipThen>();
+    expectTypeOf(Level).toEqualTypeOf<
+      Singleton.Singleton<{ floor: typeof Field.u8 }>
+    >();
+    // A query that took it before it was piped holds it with its names.
+    const Hull = Component.define("mw/Hull", { hp: Field.u8 });
+    const Hulls = Query.all(Hull);
+    Hull.pipe(Migrate.was("mw/Shell"));
+    expect(Hulls.terms[0].was).toEqual(["mw/Shell"]);
+  });
+
+  it("is refused by a world that meets it beside a component of a name it gives, or beside another that gives one of its names", () => {
+    const Hulk = Component.define("mw/Hulk", { x: Field.f32 });
+    const Frigate = Component.define("mw/Frigate", { x: Field.f32 }).pipe(
+      Migrate.was("mw/Hulk")
+    );
+    for (const [first, second] of [
+      [Hulk, Frigate],
+      [Frigate, Hulk],
+    ] as const) {
+      const world = new EcsWorld();
+      world.spawn(first);
+      expect(() => world.spawn(second)).toThrow(
+        'Migrate.was says "mw/Frigate" was "mw/Hulk", another component\'s name now: a save\'s "mw/Hulk" is that component.'
+      );
+    }
+    const Barge = Singleton.define("mw/Barge", { x: Field.f32 }, { x: 0 }).pipe(
+      Migrate.was("mw/Hulk")
+    );
+    const world = new EcsWorld();
+    world.spawn(Frigate);
+    expect(() => world.singleton(Barge)).toThrow(
+      'Migrate.was says both "mw/Frigate" and "mw/Barge" were "mw/Hulk": a save\'s "mw/Hulk" loads as one component.'
+    );
+    // A world that meets one of them takes it.
+    expect(new EcsWorld().singleton(Barge).x).toBe(0);
   });
 });
 

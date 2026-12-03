@@ -480,6 +480,7 @@ describe("required components", () => {
       | "initial"
       | "requires"
       | "formerly"
+      | "was"
       | "of"
       | "pipe"
     >();
