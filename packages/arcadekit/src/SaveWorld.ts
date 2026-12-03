@@ -300,9 +300,7 @@ export const into = (
         message:
           error.problem === "unknown component"
             ? `${error.message} Its definition piped to \`Migrate.was("${error.component}")\` renames it, or a step of \`Migrate.step\` removes it with \`removeComponent\`.`
-            : error.problem === "unknown store"
-              ? `${error.message} A step of \`Migrate.step\` renames them with \`renameEvent\` and \`renameAction\`, and changes their payloads with \`mapPayloads\`.`
-              : error.message,
+            : error.message,
       })
     );
   }

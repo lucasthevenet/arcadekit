@@ -85,6 +85,19 @@ const IntakeData = Schema.Struct({
   rests: Schema.optionalKey(Schema.Literal(true)),
 });
 
+/**
+ * What a snapshot holds of the actions queued for the next tick, or undefined
+ * for data that is not as an intake saves it.
+ *
+ * @internal
+ */
+export const savedQueue = (
+  data: unknown
+): typeof IntakeData.Type | undefined => {
+  const saved = Schema.decodeUnknownExit(IntakeData)(data);
+  return Exit.isSuccess(saved) ? saved.value : undefined;
+};
+
 /** What the intake holds at a moment: the actions as they are, with no schema. */
 interface IntakeMoment {
   readonly queued: readonly QueuedAction[];

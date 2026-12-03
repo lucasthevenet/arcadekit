@@ -42,6 +42,15 @@ export const giveNames = <K extends keyof Kinds>(
 };
 
 /**
+ * @internal Returns the definition of a kind this program gave this name last
+ * as a name it had, with `Migrate.was`, or undefined if it gave none the name.
+ */
+export const renamedTo = <K extends keyof Kinds>(
+  kind: K,
+  name: string
+): Kinds[K] | undefined => renamed[kind].get(name);
+
+/**
  * @internal Throws for a definition met beside others of its kind, which
  * `named` and `formerly` find by their names and by those `Migrate.was` gives
  * them: when one of the names it gives is another's name, or one another

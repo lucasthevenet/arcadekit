@@ -1565,6 +1565,64 @@ describe("a save written by another build of the game", () => {
   );
 
   it.effect(
+    "is no part of what a save holds or of the world's hash, given an event, an action or a state",
+    () =>
+      Effect.gen(function* () {
+        const playedWith = (
+          Rowed: Event.Event<{ readonly strokes: number }>,
+          Row: Action.Action<"sr/Row", { readonly strokes: number }>,
+          Tide: State.State<"in" | "out", "sr/Tide">
+        ) =>
+          Effect.gen(function* () {
+            const Oar = Component.define("sr/Oar", { n: Field.u8 });
+            const app = yield* App.make(
+              App.define({
+                plugins: [
+                  Plugin.make("sr/Rowing", {
+                    setup: Effect.gen(function* () {
+                      const out = State.scoped(Tide, "out");
+                      (yield* Commands.spawns(Oar, out)).spawn(
+                        Oar.of({ n: 1 }),
+                        out
+                      );
+                      (yield* State.Setter(Tide)).set("out");
+                    }),
+                    systems: [
+                      System.tick("sr/Stroke", function* () {
+                        (yield* Event.Emitter(Rowed)).emit({ strokes: 2 });
+                      }),
+                    ],
+                    handlers: [Action.handler(Row, function* () {})],
+                  }),
+                ],
+              })
+            );
+            yield* app.tick(1);
+            yield* app.enqueue(Row, { strokes: 3 });
+            return {
+              hash: (yield* app.read(World)).hash(),
+              save: Save.encode(yield* Effect.orDie(Save.make(app))),
+            };
+          });
+        const strokes = Schema.Struct({ strokes: Schema.Int });
+        const defined = () =>
+          [
+            Event.define("sr/Rowed", strokes),
+            Action.define("sr/Row", { payload: strokes }),
+            State.define("sr/Tide", ["in", "out"]),
+          ] as const;
+        const plain = yield* playedWith(...defined());
+        const [Rowed, Row, Tide] = defined();
+        const renamed = yield* playedWith(
+          Rowed.pipe(Migrate.was("sr/Paddled")),
+          Row.pipe(Migrate.was("sr/Paddle")),
+          Tide.pipe(Migrate.was("sr/Ebb"))
+        );
+        expect(renamed).toEqual(plain);
+      })
+  );
+
+  it.effect(
     "renames a component, a relation, a tag and a singleton saved under a name `Migrate.was` gives, with their data, and warns of it",
     () =>
       Effect.gen(function* () {
@@ -1702,6 +1760,269 @@ describe("a save written by another build of the game", () => {
           const app = unwrap(yield* Effect.exit(App.make(Removing, { save })));
           expect(yield* valuesIn(app, LighterNow)).toEqual([{ oars: 2 }]);
         }
+      })
+  );
+
+  it.effect(
+    "renames an event, an action and a state saved under a name `Migrate.was` gives, with what each carries, and warns of it",
+    () =>
+      Effect.gen(function* () {
+        const Rang = Event.define(
+          "sr/Rang",
+          Schema.Struct({ peal: Schema.Int })
+        );
+        const Toll = Action.define("sr/Toll", {
+          payload: Schema.Struct({ times: Schema.Int }),
+        });
+        const Watch = State.define("sr/Watch", ["day", "night"]);
+        const Lamp = Component.define("sr/Lamp", { lit: Field.u8 });
+        const playing = yield* App.make(
+          App.define({
+            plugins: [
+              Plugin.make("sr/Belfry", {
+                setup: Effect.gen(function* () {
+                  const night = State.scoped(Watch, "night");
+                  const commands = yield* Commands.spawns(Lamp, night);
+                  commands.spawn(Lamp.of({ lit: 1 }), night);
+                  commands.spawn(Lamp.of({ lit: 2 }), night);
+                  (yield* State.Setter(Watch)).set("night");
+                }),
+                systems: [
+                  System.tick("sr/Ring", function* () {
+                    (yield* Event.Emitter(Rang)).emit({ peal: 3 });
+                  }),
+                  System.tick("sr/Hear", function* () {
+                    (yield* Event.Reader(Rang)).read();
+                  }),
+                ],
+                handlers: [Action.handler(Toll, function* () {})],
+              }),
+            ],
+          })
+        );
+        yield* playing.tick(1);
+        yield* playing.enqueue(Toll, { times: 2 });
+        const save = unwrap(yield* Effect.exit(Save.make(playing)));
+        expect(stored(save, Event.STORE)).toEqual([
+          { name: "sr/Rang", waiting: [{ peal: 3 }], read: { "sr/Hear": 1 } },
+        ]);
+
+        const Pealed = Event.define(
+          "sr/Pealed",
+          Schema.Struct({ peal: Schema.Int })
+        ).pipe(Migrate.was("sr/Rang"));
+        const Strike = Action.define("sr/Strike", {
+          payload: Schema.Struct({ times: Schema.Int }),
+        }).pipe(Migrate.was("sr/Toll"));
+        const Vigil = State.define("sr/Vigil", ["day", "night"]).pipe(
+          Migrate.was("sr/Watch")
+        );
+        const Dawn = Action.define("sr/Dawn");
+        const heard: Record<string, number[]> = {};
+        const hearing = (name: string) =>
+          System.tick(name, function* () {
+            for (const { peal } of (yield* Event.Reader(Pealed)).read()) {
+              (heard[name] ??= []).push(peal);
+            }
+          });
+        const struck: number[] = [];
+        const Later = App.define({
+          systems: [hearing("sr/Hear"), hearing("sr/Late")],
+          handlers: [
+            Action.handler(Strike, function* ({ times }) {
+              struck.push(times);
+            }),
+            Action.handler(Dawn, function* () {
+              (yield* State.Setter(Vigil)).set("day");
+            }),
+          ],
+        });
+        expect(unwrap(Save.fit(Later, save)).changes).toEqual([
+          { _tag: "StateRenamed", from: "sr/Watch", to: "sr/Vigil" },
+          { _tag: "EventRenamed", from: "sr/Rang", to: "sr/Pealed" },
+          { _tag: "ActionRenamed", from: "sr/Toll", to: "sr/Strike" },
+        ]);
+        const logged: string[] = [];
+        const app = yield* App.make(Later, { save }).pipe(loggingTo(logged));
+        expect(logged).toEqual([
+          'The save differs from the game, and the load fitted it: the state "sr/Watch" was renamed "sr/Vigil", by `Migrate.was`; the event "sr/Rang" was renamed "sr/Pealed", by `Migrate.was`; the action "sr/Toll" was renamed "sr/Strike", by `Migrate.was`.',
+        ]);
+        expect((yield* app.read(State.Reader(Vigil))).value).toBe("night");
+        expect(yield* valuesIn(app, Lamp)).toEqual([{ lit: 1 }, { lit: 2 }]);
+        yield* app.tick(1);
+        // The reader that had read the waiting event goes on from where it
+        // was, and the other reads it.
+        expect(heard).toEqual({ "sr/Late": [3] });
+        expect(struck).toEqual([2]);
+        // The lamps are the state's still: leaving its value takes them.
+        yield* app.dispatch(Dawn);
+        yield* app.tick(1);
+        expect(yield* valuesIn(app, Lamp)).toEqual([]);
+      })
+  );
+
+  it.effect(
+    "keeps the events waiting under a name `Migrate.was` gives, which it drops as an event's the game no longer defines until then, with each reader's place",
+    () =>
+      Effect.gen(function* () {
+        const Tolled = Event.define(
+          "sr/Tolled",
+          Schema.Struct({ at: Schema.Int })
+        );
+        const save = yield* savedBy(
+          Effect.map(Event.Emitter(Tolled), (tolled) => {
+            tolled.emit({ at: 0 });
+          })
+        );
+        // As a build that named the event otherwise wrote it.
+        const contents = readSnapshot(save.world);
+        contents.stores = contents.stores.map((store) =>
+          store.name === Event.STORE
+            ? {
+                name: store.name,
+                data: [
+                  {
+                    name: "sr/Bong",
+                    waiting: [{ at: 1 }, { at: 2 }, { at: 3 }],
+                    read: { "sr/Listen": 2 },
+                  },
+                ],
+              }
+            : store
+        );
+        const older = { ...save, world: writeSnapshot(contents) };
+        expect(unwrap(Save.fit(App.define({}), older)).changes).toEqual([
+          { _tag: "EventDropped", event: "sr/Bong", count: 3 },
+        ]);
+        Tolled.pipe(Migrate.was("sr/Bong"));
+        const fitted = unwrap(Save.fit(App.define({}), older));
+        expect(fitted.changes).toEqual([
+          { _tag: "EventRenamed", from: "sr/Bong", to: "sr/Tolled" },
+        ]);
+        expect(stored(fitted.save, Event.STORE)).toEqual([
+          {
+            name: "sr/Tolled",
+            waiting: [{ at: 1 }, { at: 2 }, { at: 3 }],
+            read: { "sr/Listen": 2 },
+          },
+        ]);
+      })
+  );
+
+  it.effect(
+    "refuses a save that holds events waiting, or a state, under two names that load as one, whether or not a step ran, until a step removes one",
+    () =>
+      Effect.gen(function* () {
+        const Clang = Event.define("sr/Clang", Schema.Int);
+        const Clong = Event.define("sr/Clong", Schema.Int);
+        const Clanged = Event.define("sr/Clanged", Schema.Int);
+        const Ebb = State.define("sr/Ebb", ["slack", "running"]);
+        const Flow = State.define("sr/Flow", ["slack", "running"]);
+        const Current = State.define("sr/Current", ["slack", "running"]);
+        const Drift = Component.define("sr/Drift", { n: Field.u8 });
+        const savedWith = (
+          events: readonly Event.Event<number>[],
+          states: readonly State.State<"slack" | "running">[]
+        ) =>
+          savedBy(
+            Effect.gen(function* () {
+              for (const [at, event] of events.entries()) {
+                (yield* Event.Emitter(event)).emit(at);
+              }
+              for (const state of states) {
+                const running = State.scoped(state, "running");
+                (yield* Commands.spawns(Drift, running)).spawn(
+                  Drift.of({ n: 1 }),
+                  running
+                );
+                (yield* State.Setter(state)).set("running");
+              }
+            })
+          );
+        const events = [
+          [yield* savedWith([Clang, Clong], []), "sr/Clang", "sr/Clong"],
+          [yield* savedWith([Clanged, Clang], []), "sr/Clanged", "sr/Clang"],
+        ] as const;
+        const states = [
+          [yield* savedWith([], [Ebb, Flow]), "sr/Ebb", "sr/Flow"],
+          [yield* savedWith([], [Current, Ebb]), "sr/Current", "sr/Ebb"],
+        ] as const;
+        Clanged.pipe(Migrate.was("sr/Clang", "sr/Clong"));
+        Current.pipe(Migrate.was("sr/Ebb", "sr/Flow"));
+        const stepping = (step: (contents: Migrate.Contents) => void) =>
+          App.define({ version: 1, migrations: [Migrate.step(0, step)] });
+        for (const [save, first, second] of events) {
+          for (const Game of [App.define({}), stepping(() => {})]) {
+            const error = refusal(Save.fit(Game, save));
+            expect([error.problem, error.message]).toEqual([
+              "store changed",
+              `The save holds events waiting to be read named both "${first}" and "${second}", which load as "sr/Clanged" by \`Migrate.was\`: a load can't tell which come first. A step of \`Migrate.step\` removes one with \`removeEvent\`.`,
+            ]);
+          }
+          const removing = stepping((contents) => {
+            contents.removeEvent(first);
+          });
+          expect(unwrap(Save.fit(removing, save)).changes).toEqual([
+            { _tag: "EventRenamed", from: second, to: "sr/Clanged" },
+          ]);
+        }
+        for (const [save, first, second] of states) {
+          for (const Game of [App.define({}), stepping(() => {})]) {
+            const error = refusal(Save.fit(Game, save));
+            expect([error.problem, error.message]).toEqual([
+              "component changed",
+              `The save holds the state "sr/Current" under both "${first}" and "${second}", which load as "sr/Current" by \`Migrate.was\`: a load can't tell which to keep. A step of \`Migrate.step\` removes one, and each tag of its values, with \`removeComponent\`.`,
+            ]);
+          }
+          const removing = stepping((contents) => {
+            contents.removeComponent(first);
+            contents.removeComponent(`${first}.Scoped.running`);
+          });
+          const app = unwrap(yield* Effect.exit(App.make(removing, { save })));
+          yield* app.tick(1);
+          expect((yield* app.read(State.Reader(Current))).value).toBe(
+            "running"
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "loads the actions queued under two names that load as one by `Migrate.was`, each in its place",
+    () =>
+      Effect.gen(function* () {
+        const Bid = Action.define("sr/Bid", { payload: Schema.Int });
+        const Offer = Action.define("sr/Offer", { payload: Schema.Int });
+        const playing = yield* App.make(
+          App.define({
+            handlers: [
+              Action.handler(Bid, function* () {}),
+              Action.handler(Offer, function* () {}),
+            ],
+          })
+        );
+        yield* playing.enqueue(Bid, 1);
+        yield* playing.enqueue(Offer, 2);
+        yield* playing.enqueue(Bid, 3);
+        const save = unwrap(yield* Effect.exit(Save.make(playing)));
+        const Proposal = Action.define("sr/Proposal", {
+          payload: Schema.Int,
+        }).pipe(Migrate.was("sr/Bid", "sr/Offer"));
+        const proposed: number[] = [];
+        const Later = App.define({
+          handlers: [
+            Action.handler(Proposal, function* (n) {
+              proposed.push(n);
+            }),
+          ],
+        });
+        expect(unwrap(Save.fit(Later, save)).changes).toEqual([
+          { _tag: "ActionRenamed", from: "sr/Bid", to: "sr/Proposal" },
+          { _tag: "ActionRenamed", from: "sr/Offer", to: "sr/Proposal" },
+        ]);
+        const app = yield* App.make(Later, { save });
+        yield* app.tick(1);
+        expect(proposed).toEqual([1, 2, 3]);
       })
   );
 
