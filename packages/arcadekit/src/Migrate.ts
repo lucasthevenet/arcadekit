@@ -75,6 +75,7 @@ import type {
 } from "./Ecs/component.ts";
 import type { SnapshotContents } from "./Ecs/contents.ts";
 import type * as Event from "./Event.ts";
+import type * as Plugin from "./Plugin.ts";
 import type { LoadRefused, Save } from "./Save.ts";
 import { migrated } from "./SaveWorld.ts";
 import type * as State from "./State.ts";
@@ -380,6 +381,39 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
   from,
   moves,
 });
+
+/**
+ * Gives a plugin a name it had, piped where the plugin is made.
+ *
+ *   const Physics = Plugin.make("physics/Physics", { version: 2, migrations }).pipe(
+ *     Migrate.was("physics/Motion")
+ *   )
+ *
+ * A plugin renamed twice pipes `Migrate.was` once for each name it had.
+ *
+ * It returns the plugin given, with the name added to those it had, so a
+ * game or a plugin that took the plugin before holds it still.
+ *
+ * **Gotchas**
+ *
+ * - The plugin's name now throws.
+ * - For a name a plugin had that is another plugin's name, or that two
+ *   plugins had, among every plugin a game reaches, `App.make` dies and
+ *   `Save.fit` throws.
+ *
+ * @category Combinators
+ */
+export const was =
+  (name: string) =>
+  <P extends Plugin.Any>(plugin: P): P => {
+    if (name === plugin.name) {
+      throw new Error(
+        `Migrate.was says "${name}" was "${name}", its name now.`
+      );
+    }
+    (plugin as { was: readonly string[] }).was = [...plugin.was, name];
+    return plugin;
+  };
 
 /**
  * Migrates a save to a version of the game, one step at a time, as a game's

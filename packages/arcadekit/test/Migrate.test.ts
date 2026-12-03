@@ -703,6 +703,7 @@ describe("a save from another version of the game", () => {
       "rename",
       "step",
       "to",
+      "was",
     ]);
   });
 
@@ -1350,6 +1351,82 @@ describe("a save's events, actions and states", () => {
             `The migration of the game from version 1 to version 2 failed: ${message}`
           );
         }
+      })
+  );
+});
+
+describe("a plugin piped to Migrate.was", () => {
+  it("is the plugin it was given, of its type, with each name it had", () => {
+    const Moor = Action.define("mw/Moor", {
+      payload: Schema.Struct({ berth: Schema.Int }),
+    });
+    const Ebb = System.tick("mw/Ebb", function* () {});
+    const DockThen = Plugin.make("mw/Dock", {
+      systems: [Ebb],
+      handlers: [Action.handler(Moor, function* () {})],
+      version: 3,
+      migrations: [],
+    });
+    const Fleet = Plugin.make("mw/Fleet", { plugins: [DockThen] });
+    const Dock = DockThen.pipe(Migrate.was("mw/Bay"), Migrate.was("mw/Pier"));
+    expect(Dock).toBe(DockThen);
+    expect(Dock.was).toEqual(["mw/Bay", "mw/Pier"]);
+    expect(Fleet.plugins[0]?.was).toEqual(["mw/Bay", "mw/Pier"]);
+    expect(Plugin.make("mw/Quay", {}).was).toEqual([]);
+    expectTypeOf(Dock).toEqualTypeOf<typeof DockThen>();
+  });
+
+  it("throws for the name it has now", () => {
+    const Quay = Plugin.make("mw/Quay", {});
+    expect(() => Quay.pipe(Migrate.was("mw/Quay"))).toThrow(
+      'Migrate.was says "mw/Quay" was "mw/Quay", its name now.'
+    );
+    expect(Quay.was).toEqual([]);
+  });
+
+  it("does not compile piped to anything but a plugin", () => {
+    const renamed = Migrate.was("mw/Old");
+    // @ts-expect-error a component is renamed by a step's Migrate.rename
+    void (() => renamed(Old0));
+    // @ts-expect-error and so is an event
+    void (() => renamed(Struck));
+    // @ts-expect-error and a state
+    void (() => renamed(Phase1));
+    // @ts-expect-error a game has no name to give
+    void (() => renamed(App.define({})));
+    expect(renamed(Plugin.make("mw/New", {})).was).toEqual(["mw/Old"]);
+  });
+
+  it.effect(
+    "dies where an app is made, and throws where a save is fitted, beside a plugin of a name it gives or another that gives one of its names, a dependency among them",
+    () =>
+      Effect.gen(function* () {
+        const Bay = Plugin.make("mw/Bay", {});
+        const Dock = Plugin.make("mw/Dock", {}).pipe(Migrate.was("mw/Bay"));
+        const Jetty = Plugin.make("mw/Jetty", {}).pipe(Migrate.was("mw/Bay"));
+        const Port = Plugin.make("mw/Port", { plugins: [Bay] });
+        const save = { version: 0, world: new EcsWorld().snapshot() };
+        const refusedWith = Effect.fnUntraced(function* <P extends App.Plugins>(
+          Game: App.Game<readonly [], readonly [], P>,
+          message: string
+        ) {
+          const made = yield* Effect.exit(App.make(Game));
+          assert(Exit.isFailure(made) && Cause.hasDies(made.cause));
+          expect(() => {
+            throw Cause.squash(made.cause);
+          }).toThrow(message);
+          expect(() => Save.fit(Game, save)).toThrow(message);
+        });
+        const another =
+          'Migrate.was says "mw/Dock" was "mw/Bay", another plugin\'s name now: a save\'s "mw/Bay" is that plugin.';
+        yield* refusedWith(App.define({ plugins: [Bay, Dock] }), another);
+        yield* refusedWith(App.define({ plugins: [Dock, Bay] }), another);
+        yield* refusedWith(App.define({ plugins: [Port, Dock] }), another);
+        yield* refusedWith(App.define({ plugins: [Dock, Port] }), another);
+        yield* refusedWith(
+          App.define({ plugins: [Dock, Jetty] }),
+          'Migrate.was says both "mw/Dock" and "mw/Jetty" were "mw/Bay": a save\'s "mw/Bay" loads as one plugin.'
+        );
       })
   );
 });
