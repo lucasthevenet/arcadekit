@@ -387,14 +387,20 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
  * `migrations` do when it loads the save. It runs these steps alone, and
  * leaves the versions the save holds of the kit and of the plugins as they
  * are. A save already at that version is returned unchanged. `Save.fit` runs
- * the kit's, each plugin's and the game's. Migrated to a version before the
- * last step, the save holds the names of that version: the steps from it on
- * don't run, and their renames still undo the names now.
+ * the kit's, each plugin's and the game's.
+ *
+ * Migrated to a version before the last step, the save holds the names of
+ * that version. The steps from that version on don't run, but their renames
+ * still tell the steps that run what to name. So they can refuse the save,
+ * as a load of the game would: when one of them is missing, and when one
+ * renames a definition, field or value from two names, or two from one name.
  *
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later
- * version, `"no migration"` when a step is missing, `"migration failed"` when
- * a step throws or leaves a value that can't be saved, and a snapshot's own
- * problems when the save's world can't be read or written back.
+ * version, `"no migration"` when a step is missing from the save's version to
+ * the last step, `"migration failed"` when a step throws, leaves a value that
+ * can't be saved, or renames a name from two or two from one, and a
+ * snapshot's own problems when the save's world can't be read or written
+ * back.
  *
  * @category Migrations
  */
