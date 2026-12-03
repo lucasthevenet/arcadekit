@@ -668,6 +668,39 @@ describe("the renames of one step", () => {
       })
   );
 
+  it.effect(
+    "rename in a save that holds names which start with NUL, as the names moved aside to",
+    () =>
+      Effect.gen(function* () {
+        const Nul = Component.define("\u00000", { n: Field.u8 });
+        const Old = Component.define("sw/Old", {
+          a: Field.u8,
+          "\u00000": Field.u8,
+          "\u0000\u00000": Field.u8,
+        });
+        const New = Component.define("sw/New", {
+          b: Field.u8,
+          "\u00000": Field.u8,
+          "\u0000\u00000": Field.u8,
+        });
+        const old = savedWith(
+          0,
+          [Nul.of({ n: 1 })],
+          [Old.of({ a: 2, "\u00000": 3, "\u0000\u00000": 4 })]
+        );
+        const renamed = yield* Migrate.migrate(old, 1, [
+          Migrate.step(0, [
+            Migrate.rename(New, "sw/Old"),
+            Migrate.rename(New, { b: "a" }),
+          ]),
+        ]);
+        expect(heldIn(renamed)).toEqual({
+          "\u00000": { n: [1] },
+          "sw/New": { b: [2], "\u00000": [3], "\u0000\u00000": [4] },
+        });
+      })
+  );
+
   it.effect("take a rename listed twice as one", () =>
     Effect.gen(function* () {
       const Vim = Component.define("sw/Vim", { p: Field.u8 });
