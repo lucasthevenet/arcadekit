@@ -1427,20 +1427,20 @@ describe("a plugin piped to Migrate.was", () => {
   });
 
   it("does not compile piped to anything but a plugin", () => {
-    const renamed = Migrate.was("mw/Old");
+    const wasOld = Migrate.was("mw/Old");
     // @ts-expect-error a component is renamed by a step's Migrate.rename
-    void (() => renamed(Old0));
+    void (() => wasOld(Old0));
     // @ts-expect-error and so is an event
-    void (() => renamed(Struck));
+    void (() => wasOld(Struck));
     // @ts-expect-error and a state
-    void (() => renamed(Phase1));
+    void (() => wasOld(Phase1));
     // @ts-expect-error a game has no name to give
-    void (() => renamed(App.define({})));
-    expect(renamed(Plugin.make("mw/New", {})).formerNames).toEqual(["mw/Old"]);
+    void (() => wasOld(App.define({})));
+    expect(wasOld(Plugin.make("mw/New", {})).formerNames).toEqual(["mw/Old"]);
   });
 
   it.effect(
-    "dies where an app is made, and throws where a save is fitted, beside a plugin of a name it gives or another that gives one of its names, a dependency among them",
+    "is refused by `App.make`, `Session.make` and `Save.fit` when a name it had is another plugin's name, or a name another plugin had",
     () =>
       Effect.gen(function* () {
         const Bay = Plugin.make("mw/Bay", {});
@@ -1472,12 +1472,24 @@ describe("a plugin piped to Migrate.was", () => {
           }
           expect(() => Save.fit(Game, save)).toThrow(message);
         });
-        const another =
+        const takenNameMessage =
           'Migrate.was says "mw/Dock" was "mw/Bay", another plugin\'s name now: a save\'s "mw/Bay" is that plugin.';
-        yield* refusedWith(App.define({ plugins: [Bay, Dock] }), another);
-        yield* refusedWith(App.define({ plugins: [Dock, Bay] }), another);
-        yield* refusedWith(App.define({ plugins: [Port, Dock] }), another);
-        yield* refusedWith(App.define({ plugins: [Dock, Port] }), another);
+        yield* refusedWith(
+          App.define({ plugins: [Bay, Dock] }),
+          takenNameMessage
+        );
+        yield* refusedWith(
+          App.define({ plugins: [Dock, Bay] }),
+          takenNameMessage
+        );
+        yield* refusedWith(
+          App.define({ plugins: [Port, Dock] }),
+          takenNameMessage
+        );
+        yield* refusedWith(
+          App.define({ plugins: [Dock, Port] }),
+          takenNameMessage
+        );
         yield* refusedWith(
           App.define({ plugins: [Dock, Jetty] }),
           'Migrate.was says both "mw/Dock" and "mw/Jetty" were "mw/Bay": a save\'s "mw/Bay" loads as one plugin.'
