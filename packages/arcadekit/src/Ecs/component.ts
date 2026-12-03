@@ -1322,8 +1322,14 @@ const bareOf = <S extends Schema>(schema: S): ValueOf<S> | undefined => {
   return value as ValueOf<S>;
 };
 
-/** What `was` takes: for a field, the name or the names a save may hold it under. */
-type Was<S> = { readonly [K in keyof S]?: string | readonly string[] };
+/**
+ * What `was` takes: for a field, the name or the names a save may hold it
+ * under. A component with no fields takes none, which an object type with
+ * no keys would not say: it takes any object.
+ */
+type Was<S> = [keyof S] extends [never]
+  ? never
+  : { readonly [K in keyof S]?: string | readonly string[] };
 
 const formerNames = (
   name: string,

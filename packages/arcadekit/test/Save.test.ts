@@ -1450,6 +1450,13 @@ describe("a save written by another build of the game", () => {
         was: { rope: "old" },
       })
     ).toThrow('`was` of "sv/Line" names "rope", which is no field of it.');
+    expect(() =>
+      Component.relation("sv/Bond", {
+        onTargetDespawn: "remove",
+        // @ts-expect-error a relation with no fields of its own takes no `was`
+        was: { rope: "old" },
+      })
+    ).toThrow('`was` of "sv/Bond" names "rope", which is no field of it.');
   });
 
   it.effect("is no part of what a save holds or of the world's hash", () =>
