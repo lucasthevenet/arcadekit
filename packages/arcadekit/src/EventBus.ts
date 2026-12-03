@@ -114,11 +114,11 @@ const SavedWaiting = Schema.Array(
 
 /**
  * What a snapshot holds of one event's payloads waiting to be read: an entry
- * of `Waiting.save`, `{ name, waiting, read }`.
+ * of `Waiting.save`.
  *
  * @internal
  */
-export type SavedEvents = (typeof SavedWaiting.Type)[number];
+export type SavedChannel = (typeof SavedWaiting.Type)[number];
 
 /**
  * What a snapshot holds of the events waiting to be read, or undefined for
@@ -126,24 +126,22 @@ export type SavedEvents = (typeof SavedWaiting.Type)[number];
  *
  * @internal
  */
-export const savedWaiting = (
+export const savedChannels = (
   data: unknown
-): readonly SavedEvents[] | undefined => {
+): readonly SavedChannel[] | undefined => {
   const saved = Schema.decodeUnknownExit(SavedWaiting)(data);
   return Exit.isSuccess(saved) ? saved.value : undefined;
 };
 
 /**
- * How a program takes one event's payloads waiting in a snapshot: by the
- * event `eventOf` finds for their name, each as that event's schema decodes
- * it, or undefined when the program defines no event of the name. A world
- * refuses to load events it doesn't take each of, and the load of a save
- * drops them before the world reads it.
+ * One event's payloads waiting in a snapshot, each as its event's schema
+ * decodes it, with the event `eventOf` finds for their name, or undefined
+ * when it finds none.
  *
  * @internal
  */
-export const taken = (
-  { name, waiting }: SavedEvents,
+export const decodedChannel = (
+  { name, waiting }: SavedChannel,
   eventOf: (name: string) => Event<unknown> | undefined
 ):
   | {
@@ -355,16 +353,16 @@ class Waiting implements Store<WaitingMoment> {
   }
 
   load(data: unknown): void {
-    const saved = savedWaiting(data);
+    const saved = savedChannels(data);
     if (saved === undefined) {
       throw new SnapshotError(
         "corrupt",
         `The snapshot is damaged: the events waiting to be read are not each { name, waiting, read }.`
       );
     }
-    for (const events of saved) {
-      const { name, read, waiting } = events;
-      const found = taken(events, (one) => this.eventNamed(one));
+    for (const savedChannel of saved) {
+      const { name, read, waiting } = savedChannel;
+      const found = decodedChannel(savedChannel, (one) => this.eventNamed(one));
       if (found === undefined) {
         throw new SnapshotError(
           "store changed",

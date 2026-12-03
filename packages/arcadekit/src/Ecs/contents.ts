@@ -295,7 +295,7 @@ export const readSingleton = (
  *
  * @internal
  */
-export const readStores = (
+export const readToStores = (
   bytes: Uint8Array
 ): Pick<SnapshotContents, "components" | "stores"> => {
   const [contents, target] = reading();

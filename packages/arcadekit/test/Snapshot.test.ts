@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { entityOf, idOf } from "../src/Ecs/component.ts";
-import { readSingleton, readStores } from "../src/Ecs/contents.ts";
+import { readSingleton, readToStores } from "../src/Ecs/contents.ts";
 import { readSnapshot, writeSnapshot } from "../src/Ecs/index.ts";
 import {
   CommandBuffer,
@@ -963,7 +963,7 @@ describe("the stores read from a snapshot on their own", () => {
     expect(at).toBeGreaterThan(0);
     damaged[at] = 0xff;
     expect(() => readSnapshot(damaged)).toThrow(/text that is not text/);
-    const found = readStores(damaged.subarray(0, damaged.length - 200));
+    const found = readToStores(damaged.subarray(0, damaged.length - 200));
     expect(found.components).toEqual(components);
     expect(found.stores).toEqual(stores);
     expect(stores).toEqual([

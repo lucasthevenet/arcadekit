@@ -210,20 +210,6 @@ const readFields = (
 };
 
 /**
- * Moves past a component's values in one row without reading them, in a
- * snapshot of format 3 or later, whose ids are eight bytes.
- */
-const skipFields = (reader: Reader, { kinds, lengths }: Shape): void => {
-  for (const [f, kind] of kinds.entries()) {
-    if (kind === "json" || kind === "ref") {
-      reader.skipValue();
-    } else if (kind !== "transient") {
-      reader.skip(WIDTH[kind] * (lengths[f] ?? 1));
-    }
-  }
-};
-
-/**
  * The bytes the `Field.array`s of a row of these components take: a count
  * of rows is checked against what is left before their columns are made,
  * as the count is against its ids.
@@ -245,17 +231,16 @@ const arrayBytes = (shapes: readonly Shape[]): number => {
  * Reads a snapshot into a target. Every failure is a `SnapshotError`.
  *
  * With `until`, it stops early, and `end` is then not called: at
- * `"components"` once the components it lists are read, at `"singletons"`
- * once the singletons are read if the snapshot holds them before its tables,
- * as format 4 does, and at `"stores"` once the stores are read, having moved
- * past the singletons' values without reading them.
+ * `"singletons"` once the singletons are read if the snapshot holds them
+ * before its tables, as format 4 does, and at `"stores"` once the stores are
+ * read, having moved past the singletons' values without reading them.
  *
  * @internal
  */
 export const read = <C extends Shape>(
   bytes: Uint8Array,
   target: Target<C>,
-  until?: "components" | "singletons" | "stores"
+  until?: "singletons" | "stores"
 ): void => {
   const reader = new Reader(bytes);
   if (reader.left < 8 || reader.u32() !== MAGIC) {
@@ -320,9 +305,6 @@ export const read = <C extends Shape>(
     }
     named.push(target.component(name, storage, fields, kinds, lengths));
   }
-  if (until === "components") {
-    return;
-  }
   const componentAt = (): C => {
     const component = named[reader.u32()];
     if (component === undefined) {
@@ -339,14 +321,24 @@ export const read = <C extends Shape>(
       readFields(reader, component, target.singleton(component), 1, narrow);
     }
   };
+  const skipSingletons = (): void => {
+    for (let s = reader.count(4); s > 0; s--) {
+      const { kinds, lengths } = componentAt();
+      for (const [f, kind] of kinds.entries()) {
+        if (kind === "json" || kind === "ref") {
+          reader.skipValue();
+        } else if (kind !== "transient") {
+          reader.skip(WIDTH[kind] * (lengths[f] ?? 1));
+        }
+      }
+    }
+  };
   // Format 4 holds the singletons and the stores before the tables, so that
   // a reader looking for one stops short of the entities.
   const stores: SnapshotStore[] = [];
   if (format >= 4) {
     if (until === "stores") {
-      for (let s = reader.count(4); s > 0; s--) {
-        skipFields(reader, componentAt());
-      }
+      skipSingletons();
     } else {
       readSingletons();
     }

@@ -350,13 +350,11 @@ export class Reader {
     this.at += length;
   }
 
-  /** Moves past `count` bytes. */
   skip(count: number): void {
     this.need(count);
     this.at += count;
   }
 
-  /** Moves past one value of plain data, as `value` reads it, without making it. */
   skipValue(): void {
     const tag = this.u8();
     switch (tag) {
