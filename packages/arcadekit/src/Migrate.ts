@@ -381,7 +381,11 @@ export class Contents {
     world.tables = tables;
   }
 
-  /** Renames a field to one of its definition's. Its values are unchanged. */
+  /**
+   * Renames a field to one of its definition's. Its values are unchanged. A
+   * load renames a field from a name `Migrate.was` gives before the steps
+   * run, and a step's rename of it from that name throws, saying so.
+   */
   renameField<C extends Component>(
     component: C,
     from: string,
@@ -389,8 +393,16 @@ export class Contents {
   ): void {
     const def = defOf(component);
     const listing = listed(this.world, def.name);
+    const now = def.formerly.get(from);
+    const holds = (name: string) =>
+      listing.fields.some((each) => each.name === name);
+    if (now !== undefined && !holds(from) && holds(now)) {
+      throw new Error(
+        `"${def.name}.${from}" is renamed "${now}" by \`Migrate.was\` before the steps run: remove the step's \`renameField\`.`
+      );
+    }
     const field = fieldOf(listing, from);
-    if (listing.fields.some((each) => each.name === to)) {
+    if (holds(to)) {
       throw new Error(`"${def.name}" already has a field named "${to}".`);
     }
     field.name = to;
@@ -728,6 +740,8 @@ export const step = (
  * - A name that is a field of the component now, or that two of its fields
  *   give, throws where the component is defined.
  * - A field of a component that a step renames is renamed after that step.
+ * - A step's `renameField` of the field from a name it gives throws, as the
+ *   load renamed it before the step.
  * - No save holds the names, and the world's hash doesn't read them.
  *
  * @category Combinators
