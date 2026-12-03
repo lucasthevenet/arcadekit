@@ -1527,20 +1527,49 @@ describe("an array field in an app", () => {
   );
 });
 
+/** A field of each maker of the package, by its maker. */
+const eachMade = {
+  f32: Field.f32,
+  f64: Field.f64,
+  i32: Field.i32,
+  u32: Field.u32,
+  u16: Field.u16,
+  u8: Field.u8,
+  bool: Field.bool,
+  entity: Field.entity,
+  array: Field.array(Field.u16, 3),
+  json: Field.json<readonly string[]>(["a"]),
+  ref: Field.ref(dates, new Date(0)),
+  schema: Field.schema(Schema.BigInt, 1n),
+  transient: Field.transient<object>(),
+  timer: Timer.field,
+  tiles: Grid.tiles(2, 2),
+};
+
+describe("a field's pipe", () => {
+  it("passes the field to each function in turn, whichever maker made it", () => {
+    for (const [name, field] of Object.entries(eachMade)) {
+      expect(
+        field.pipe(
+          (piped) => [piped],
+          (list) => list.length
+        ),
+        name
+      ).toBe(1);
+      expect(
+        field.pipe((piped) => piped),
+        name
+      ).toBe(field);
+    }
+    expectTypeOf(eachMade.array.pipe((field) => field)).toEqualTypeOf<
+      typeof eachMade.array
+    >();
+  });
+});
+
 describe("a field made with Field.was", () => {
   it("is the field it was given, of its type, with the names it had, and takes one name at least", () => {
-    const fields = {
-      f32: Field.f32,
-      bool: Field.bool,
-      entity: Field.entity,
-      array: Field.array(Field.u16, 3),
-      json: Field.json<readonly string[]>(["a"]),
-      ref: Field.ref(dates, new Date(0)),
-      schema: Field.schema(Schema.BigInt, 1n),
-      transient: Field.transient<object>(),
-      timer: Timer.field,
-      tiles: Grid.tiles(2, 2),
-    };
+    const fields = eachMade;
     for (const [name, field] of Object.entries(fields)) {
       expect(Field.was(field, "old", "older"), name).toEqual({
         ...field,

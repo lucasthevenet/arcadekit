@@ -240,6 +240,25 @@ export interface FieldDef<T, C> {
   readonly was?: readonly string[];
   /** Holds no value. It carries `C` in the type. */
   readonly [ColumnType]?: C;
+  /**
+   * Passes the field to each function in turn, as a query and a system pipe,
+   * and returns what the last returns.
+   */
+  pipe<A, B>(this: A, ab: (a: A) => B): B;
+  pipe<A, B, X>(this: A, ab: (a: A) => B, bx: (b: B) => X): X;
+  pipe<A, B, X, Y>(
+    this: A,
+    ab: (a: A) => B,
+    bx: (b: B) => X,
+    xy: (x: X) => Y
+  ): Y;
+  pipe<A, B, X, Y, Z>(
+    this: A,
+    ab: (a: A) => B,
+    bx: (b: B) => X,
+    xy: (x: X) => Y,
+    yz: (y: Y) => Z
+  ): Z;
 }
 
 /**
@@ -265,7 +284,21 @@ export interface ArrayFieldDef<C extends NumberColumn> extends FieldDef<C, C> {
   readonly length: number;
 }
 
-const field = <T, C>(kind: FieldKind): FieldDef<T, C> => ({ kind });
+// The prototype of every field, which gives it its `pipe`, so that the field's
+// own properties are its data alone.
+const piped = {
+  pipe(this: unknown, ...fns: readonly ((value: unknown) => unknown)[]) {
+    return fns.reduce((value, fn) => fn(value), this);
+  },
+};
+
+/** @internal The field of these properties, which pipes as each field does. */
+export const fieldOf = <F extends FieldDef<unknown, unknown>>(
+  properties: Omit<F, "pipe">
+): F => Object.assign(Object.create(piped) as object, properties) as F;
+
+const field = <T, C>(kind: FieldKind): FieldDef<T, C> =>
+  fieldOf<FieldDef<T, C>>({ kind });
 
 /** @internal The kinds of the number fields, which `Field.array` takes. */
 export const NUMBER_KINDS: readonly (FieldKind | undefined)[] = [
@@ -277,7 +310,7 @@ export const NUMBER_KINDS: readonly (FieldKind | undefined)[] = [
   "u8",
 ];
 
-const bool: FieldDef<boolean, Uint8Array> = { kind: "u8", bool: true };
+const bool = fieldOf<FieldDef<boolean, Uint8Array>>({ kind: "u8", bool: true });
 
 /**
  * The field types a component is made of. A number field is a column of a
@@ -325,7 +358,7 @@ export const Field = {
         `Field.array takes how many numbers each value holds, a whole number of at least 1, and was given ${length}.`
       );
     }
-    return { kind: of.kind, length };
+    return fieldOf<ArrayFieldDef<C>>({ kind: of.kind, length });
   },
   /**
    * `true` or `false`, as 1 or 0 in a `Uint8Array`. It is a `u8` field to a
@@ -350,7 +383,8 @@ export const Field = {
    */
   json: <T extends JsonValue>(
     initial: NoInfer<Frozen<T>>
-  ): FieldDef<Frozen<T>, Frozen<T>[]> => ({ kind: "json", initial }),
+  ): FieldDef<Frozen<T>, Frozen<T>[]> =>
+    fieldOf<FieldDef<Frozen<T>, Frozen<T>[]>>({ kind: "json", initial }),
   /**
    * Any value, such as a `Date`, a `Map` or a class instance, with a codec
    * that converts it to plain data and back. Snapshots and the hash use its
@@ -360,11 +394,12 @@ export const Field = {
   ref: <T>(
     codec: RefCodec<T>,
     initial: NoInfer<Frozen<T>>
-  ): FieldDef<Frozen<T>, Frozen<T>[]> => ({
-    kind: "ref",
-    codec: codec as RefCodec<Frozen<T>>,
-    initial,
-  }),
+  ): FieldDef<Frozen<T>, Frozen<T>[]> =>
+    fieldOf<FieldDef<Frozen<T>, Frozen<T>[]>>({
+      kind: "ref",
+      codec: codec as RefCodec<Frozen<T>>,
+      initial,
+    }),
   /**
    * A value that isn't part of the game's state, such as a handle, a cache,
    * or something another system can rebuild. It is neither saved nor hashed,
@@ -381,7 +416,7 @@ export const Field = {
   was: <F extends FieldDef<unknown, unknown>>(
     of: F,
     ...names: readonly [string, ...string[]]
-  ): F => ({ ...of, was: [...(of.was ?? []), ...names] }),
+  ): F => fieldOf<F>({ ...of, was: [...(of.was ?? []), ...names] }),
 };
 
 // ---------------------------------------------------------------------------
