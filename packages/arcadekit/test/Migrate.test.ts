@@ -1188,7 +1188,7 @@ describe("a save's events, actions and states", () => {
   );
 
   it.effect(
-    "are renamed, a state and its values, in a save that holds the tags of its values alone",
+    "are renamed, a state and its values, in a save that holds the tags of its values alone, a value renamed in two versions by each step to the name of its version",
     () =>
       Effect.gen(function* () {
         // Entities scoped to "play" by a game that never set the state.
@@ -1229,7 +1229,6 @@ describe("a save's events, actions and states", () => {
           ["mv/Phase.Scoped.playing", "mv/Spark"]
         );
         expect((yield* app.read(Query.View(Sparks))).count()).toBe(1);
-        // Each step renames the value from the name it had to the name of its version.
         const twice = yield* Migrate.migrate(save, 2, [
           Migrate.step(0, [Migrate.rename(Phase1, { playing: "play" })]),
           Migrate.step(1, [Migrate.rename(Phase1, { playing: "running" })]),
@@ -1446,7 +1445,7 @@ describe("a save from another version of a plugin", () => {
   );
 
   it.effect(
-    "makes the renames of definitions of a step first, at once, then its other moves",
+    "makes the renames of definitions of a step first, each from the name the save held when the step started, then its other moves",
     () =>
       Effect.gen(function* () {
         const save = yield* savedByHangar0;
@@ -1458,7 +1457,6 @@ describe("a save from another version of a plugin", () => {
               Migrate.to(Dock2, {
                 map: { doors: (doors: number) => doors * 100 },
               }),
-              // The save holds no "mp/Dock" before the step.
               Migrate.rename(Dock2, "mp/Bay"),
               Migrate.rename(Hold, "mp/Dock"),
             ]),
