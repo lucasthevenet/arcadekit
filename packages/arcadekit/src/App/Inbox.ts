@@ -52,8 +52,9 @@ export interface Parts {
 
 /**
  * Returns a game's handlers by the name of their action, which is how an inbox
- * finds them. It throws for two handlers of one action, and for actions whose
- * names clash with those `Migrate.was` gives them.
+ * finds them. It throws for two handlers of one action, and for an action
+ * whose name, or a name `Migrate.was` gives it, is another's or one another
+ * gives.
  *
  * @category Constructors
  */

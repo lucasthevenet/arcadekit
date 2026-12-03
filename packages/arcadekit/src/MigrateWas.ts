@@ -9,14 +9,11 @@ interface Kinds {
   readonly state: State<string>;
 }
 
-/** A definition with its name and the names `Migrate.was` gives it. */
 interface Named {
   readonly name: string;
   readonly was: readonly string[];
 }
 
-// Every event, action and state this program gave a name it had, with
-// `Migrate.was`, by that name: the last given it.
 const renamed: { readonly [K in keyof Kinds]: Map<string, Kinds[K]> } = {
   event: new Map(),
   action: new Map(),

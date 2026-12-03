@@ -25,10 +25,11 @@ const Phase = State.define("game/Phase", ["menu", "playing"]).pipe(
 - A definition's own name throws where it is piped. A former name that is another event's or action's name, or that two of a kind give, throws where an app meets both: an event where it is emitted or read, an action among the handlers. A state's former name that is another state's, singleton's or component's name, or one another gives, throws where a world holds both.
 - No save holds the former names, and neither the world's hash nor a session's hash of the game reads them.
 - `renameState` renames the tag of every value the save holds, which `renameStateValue` then renames where the state no longer has the value, and a save that holds the tags alone. It renamed only the tags of the values the state has now.
+- `renameStateValue` renames the tag of a value in a save that holds the tags alone, the save of a game that never looked at the state. It threw for a save that holds no state.
 - `renameEvent` throws when the save already holds events of the new name waiting. It left two entries of one name, which loaded with each reader's place wrong.
 - The refusal of a store this world doesn't have no longer suggests `renameEvent` and `renameAction`.
 
 **Breaking**
 
 - `Save.Change` has the variants `StateRenamed`, `EventRenamed` and `ActionRenamed`. A game that matches the changes exhaustively, as with `Match.exhaustive` or a `switch` with a `never` check, handles them.
-- `Action.Action` and `Action.Any` gain `was` and `pipe`, and `Event.Event` and `State.State` gain `was`, so an object literal typed as an action no longer compiles.
+- `Action.Action` and `Action.Any` gain `was` and `pipe`, and `Event.Event` and `State.State` gain `was` and `pipe`, so an object literal typed as an action no longer compiles.

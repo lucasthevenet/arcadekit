@@ -36,7 +36,8 @@ export type Change = Data.TaggedEnum<{
    * The save holds a state, or the tags of the entities scoped to its
    * values, under `from`, a name the game's state `to` had before, as
    * `Migrate.was` gives it, and none under `to`. The load renamed them, with
-   * the value the state is at, which a step renames with `renameStateValue`.
+   * the value the state is at. A value the state no longer has is a step's
+   * to rename, with `renameStateValue`.
    */
   StateRenamed: { readonly from: string; readonly to: string };
   /**
@@ -361,7 +362,10 @@ const stateRenamesOf = (listings: readonly SnapshotComponent[]) =>
       )
   );
 
-/** The name a component of a save loads as, the state it is of renamed. */
+/**
+ * The name a component of a save loads as, the state it is of renamed, or
+ * undefined for a component of no renamed state.
+ */
 const movedWith = (
   { name, storage }: SnapshotComponent,
   states: ReadonlyMap<string, State<string>>
@@ -390,12 +394,11 @@ const eventRenamesOf = (saved: readonly SavedChannel[]) =>
 
 /**
  * The actions a save holds queued under a name `Migrate.was` gives, by that
- * name, with the action they load as. Those of two names that load as one
- * stay in their places in the queue.
+ * name, with the action they load as. It refuses none.
  */
 const actionRenamesOf = (data: unknown) => {
   const renames = new Map<string, Any>();
-  for (const { name } of savedQueue(data)?.queued ?? []) {
+  for (const { name } of savedQueue(data) ?? []) {
     const to = renamedTo("action", name);
     if (to !== undefined) {
       renames.set(name, to);
@@ -411,8 +414,9 @@ const dataOf = (stores: readonly SnapshotStore[], name: string): unknown =>
  * Renames what a save holds under a name `Migrate.was` gives to the name of
  * its definition, with what it carries: each component and singleton, each
  * state with the tags of its values, then each field, then the events
- * waiting and the actions queued. It returns the renames, and leaves what
- * the save holds under two names that load as one.
+ * waiting and the actions queued. It returns the renames, and leaves a
+ * component, a state or waiting events the save holds under two names that
+ * load as one.
  *
  * @internal
  */
@@ -545,10 +549,10 @@ export const described = (changes: readonly Change[]): string =>
     .join("; ")}.`;
 
 /**
- * Fits a snapshot to the components, events, actions and states the program
- * has, which `defOf` and `eventOf` find by name, and returns the snapshot
- * fitted with what fitting it changed. It renames what the snapshot holds
- * under a name `Migrate.was` gives, then fits the fields. Of the events
+ * Fits a snapshot to the components and events the program has, which
+ * `defOf` and `eventOf` find by name, and returns the snapshot fitted with
+ * what fitting it changed. It renames what the snapshot holds under a name
+ * `Migrate.was` gave a definition of this program, then fits the fields. Of the events
  * waiting to be read, it drops those of a name the program doesn't define
  * and those their event's schema no longer takes, and each reader keeps its
  * place among the rest. A snapshot that needs none of this is returned as it

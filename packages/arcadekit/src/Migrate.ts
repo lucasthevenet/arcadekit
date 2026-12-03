@@ -37,7 +37,6 @@
  *     migrations: [
  *       Migrate.step(1, (save) => {               // from version 1 to version 2
  *         save.addField(Health, "max", 10)        // a field of Health's, its kind Health's
- *         save.mapPayloads(Struck, (payload) => ({ ...(payload as Hit0), crit: false }))
  *         save.mapPayloads(Move, (payload) => ({ ...(payload as Move0), run: false }))
  *         save.renameStateValue(Phase, "play", "playing")
  *       }),
@@ -609,6 +608,8 @@ export class Contents {
       );
     }
     found.name = to.name;
+    // In the order a world saves them.
+    waiting.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   /** Removes the events of a name that are waiting to be read. */
@@ -680,7 +681,7 @@ export class Contents {
    * Renames a state to the name of its definition, with the tag of the
    * entities scoped to each value the save holds, which a step then renames
    * with `renameStateValue` where the state no longer has it. A save of a
-   * game that never entered the state holds the tags alone. It throws when
+   * game that never looked at the state holds the tags alone. It throws when
    * the save holds the state or a tag of it under the new name already, and
    * for a name `Migrate.was` gives that the load renamed already.
    */
@@ -709,7 +710,8 @@ export class Contents {
   /**
    * Renames a value of a state to one its definition has: where the state is,
    * where it is going, and the tag of the entities scoped to the value, which
-   * a value the state no longer has would leave unknown to the game.
+   * a value the state no longer has would leave unknown to the game. A save
+   * of a game that never looked at the state holds the tag alone.
    */
   renameStateValue<V extends string>(
     state: State.State<V>,
@@ -719,14 +721,9 @@ export class Contents {
     const single = this.world.singletons.find(
       (each) => each.component === state.name
     );
-    if (single === undefined) {
-      throw new Error(
-        `The save holds no state named "${state.name}": the game never entered it.`
-      );
-    }
     let found = false;
     for (const field of ["value", "next"] as const) {
-      const column = single.columns[field] as unknown[] | undefined;
+      const column = single?.columns[field] as unknown[] | undefined;
       if (column?.[0] === from) {
         column[0] = to;
         found = true;
@@ -830,7 +827,7 @@ export const step = (
  * - A step's `renameComponent`, `renameField`, `renameEvent`,
  *   `renameAction` or `renameState` from a name it gives throws.
  * - The names are the program's, not the game's: a load renames by the
- *   definition made last that gives a name, whatever game it is of.
+ *   definition given a name last, whatever game it is of.
  * - No save holds the names, and the world's hash doesn't read them.
  *
  * @category Combinators
@@ -874,7 +871,6 @@ export const was =
       giveNames("event", given, names);
     } else if (given instanceof State.State) {
       giveNames("state", given, names);
-      // A world then refuses the state beside a component of one of the names.
       hadNames(given.component, names);
     } else if ("rejected" in given) {
       giveNames("action", given, names);

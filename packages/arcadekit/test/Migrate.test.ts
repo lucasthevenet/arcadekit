@@ -874,7 +874,7 @@ describe("a save from another version of the game", () => {
         ],
         [
           (one) => one.renameStateValue(Phase1, "nope", "playing"),
-          /holds no state named "mv\/Phase"/,
+          /The state "mv\/Phase" is not at "nope", is not going there, and no entity of the save is scoped to it/,
         ],
         [
           (one) => {
@@ -1475,13 +1475,14 @@ describe("a save's events, actions and states", () => {
             .components.map(({ name }) => name)
             .filter((name) => name.startsWith("mv/"));
         expect(held(tagsAlone)).toEqual(["mv/Lull.Scoped.calm", "mv/Spark"]);
-        const Hush = State.define("mv/Hush", ["calm", "storm"]);
+        const Hush = State.define("mv/Hush", ["still", "storm"]);
         const hushed = yield* Migrate.migrate(tagsAlone, 1, [
           Migrate.step(0, (one) => {
             one.renameState("mv/Lull", Hush);
+            one.renameStateValue(Hush, "calm", "still");
           }),
         ]);
-        expect(held(hushed)).toEqual(["mv/Hush.Scoped.calm", "mv/Spark"]);
+        expect(held(hushed)).toEqual(["mv/Hush.Scoped.still", "mv/Spark"]);
         const refused = refusal(
           yield* Effect.exit(
             Migrate.migrate(tagsAlone, 1, [
