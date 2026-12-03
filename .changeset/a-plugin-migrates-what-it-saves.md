@@ -20,7 +20,7 @@ A save records the game's `version`, each plugin's by its name in `plugins`, and
 - A plugin a save doesn't list was added since, and its steps don't run.
 - A plugin a save lists that the game no longer has is ignored. What it left in the world is refused with `"unknown component"`, unless a step of the game's removes it.
 - A save of format 3 or 4, or one made as `{ version, world }`, reads as of the kit's version 0 and each plugin's 0.
-- `Save.make` and `Save.fit` give a save that holds all three, and `Save.encode` writes it in format 5, which an earlier arcadekit refuses with `"newer format"`.
+- `Save.make` gives a save that holds all three, and so does a load that ran a step. A load that ran none gives back the save it was given. `Save.encode` writes format 5, which an earlier arcadekit refuses with `"newer format"`.
 - A refusal's `problem` is as it was, and its message says whose version it is: the kit's, a plugin's or the game's.
 
 **Breaking**
