@@ -233,8 +233,8 @@ interface Queued {
  * compile, and names what the game no longer has by its old name. Each
  * throws, naming what it was asked for, when the save doesn't hold it.
  *
- * No change renames a component, a field, an event, an action or a state:
- * one whose name changed gives the name it had with `Migrate.was`, and the
+ * No change renames a component, a field, an event, an action or a state.
+ * One whose name changed gives the name it had with `Migrate.was`, and the
  * load renames it before the step.
  *
  * @category Models
@@ -638,10 +638,11 @@ export const step = (
  *   reaches.
  * - A name used again can't be given. A game whose version 1 renamed
  *   `game/Hp` to `game/Health`, and whose version 2 defines another
- *   `game/Hp`, can't pipe `Migrate.was("game/Hp")` to `game/Health`: a world
- *   that holds both throws. With no name given, a load reads the `game/Hp`
- *   of an older save as the new one, fits its fields to it, and only warns.
- *   Give a new definition a name no definition of an earlier version had.
+ *   `game/Hp`, can't keep `Migrate.was("game/Hp")` on `game/Health`, because
+ *   an app that holds both throws where it is made. Without it, a load reads
+ *   the `game/Hp` of a save of version 0 as the new one, and fits it as it
+ *   fits any component that changed. Give a new definition a name no
+ *   definition of an earlier version had.
  * - The names are the program's, not the game's: a load renames by the
  *   definition given a name last, whatever game it is of. A plugin's are
  *   read from the plugins of the game that loads the save.

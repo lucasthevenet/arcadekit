@@ -160,11 +160,11 @@ A load renames nothing for a plugin. It reads the plugin's version under the plu
 - A state's value that changed is a step's to rename, with `renameStateValue`, which finds the state by its name now, as above.
 - A save that holds `shield` too keeps it and drops the other, and one that holds two of its old names keeps the first in its order of fields.
 - A save that holds a component, a state or events waiting under two names that load as one is refused, until a step removes one. Actions queued under both load, each in its place.
-- A field of a component that a step renames with `renameComponent` is renamed after that step.
-- A step that still renames what `Migrate.was` renamed, with `renameComponent("game/Vessel", Ship)`, `renameField(Ship, "armor", "shield")`, `renameEvent`, `renameAction` or `renameState`, finds nothing under the old name, and the load fails with a message that says `Migrate.was` renamed it.
 - A name that is a field of the component now, or that two of its fields give, throws where the component is defined. A definition's own name throws where it is piped. A name that is another's of its kind, or that two of a kind give, throws where both are met, as [`Migrate.was`](/reference/arcadekit/Migrate) says. For two plugins, `App.define` throws.
 - A load that runs no step leaves the save's list of plugins as given, so it lists a renamed plugin under the name it had. A load that runs a step, and `Save.make`, list each plugin under its name now.
 - No save holds the list of names `Migrate.was` was given, and the hash doesn't read it.
+
+A name used again can't be given. Say version 1 of a game renamed `game/Hp` to `game/Health`, with `Migrate.was("game/Hp")`, and version 2 defines another component named `game/Hp`. Version 2 can't keep `Migrate.was("game/Hp")` on `game/Health`, because an app that holds both components throws where it is made. Without it, a load reads the `game/Hp` of a save of version 0 as the new `game/Hp`, and fits it [as it fits a component that changed](#change-a-component-with-no-migration). The old values load as the new component's. The load warns of what it fitted, and refuses only a field it can't fit. Give a new definition a name that no definition of an earlier version had.
 
 ## Change a component with no migration
 
@@ -259,18 +259,16 @@ A step, the game's or a plugin's, is given the whole save as `Migrate.Contents`,
 
 | Change | Does |
 | --- | --- |
-| `renameComponent(old, Def)` | Renames a component or a singleton to its definition's name, with what its change queries had yet to visit, so they go on from where they were. Throws for a name the definition gives with [`Migrate.was`](#rename-a-definition-or-a-field), once the load renamed it |
 | `removeComponent(old)` | Removes a component and every entity's values of it. The entities remain |
-| `renameField(Def, old, field)` | Renames a field to one of the definition's. Throws for a name the field gives with [`Migrate.was`](#rename-a-definition-or-a-field) |
 | `addField(Def, field, value)` | Adds a field of the definition's, of its kind and at its place, with one value for every entity |
 | `removeField(Def, old)` | Removes a field the definition no longer has |
 | `mapField(Def, field, map)` | Changes a field to the definition's kind, each value computed from the old one |
-| `renameEvent(old, Event)`, `removeEvent(old)` | Renames, or removes, the events of a name that are waiting to be read. A rename throws onto a name the save holds waiting, and for a name the event gives with [`Migrate.was`](#rename-a-definition-or-a-field), once the load renamed it |
-| `renameAction(old, Action)`, `removeAction(old)` | Renames, or removes, the actions of a name queued for the next tick. A rename throws for a name the action gives with [`Migrate.was`](#rename-a-definition-or-a-field), once the load renamed it |
+| `removeEvent(old)` | Removes the events of a name that are waiting to be read |
+| `removeAction(old)` | Removes the actions of a name queued for the next tick |
 | `mapPayloads(Event or Action, map)` | Computes anew the payload of each waiting event or queued action of the definition, from the old one in its JSON form |
-| `renameState(old, State)` | Renames a state, with the tag of the entities scoped to each value the save holds. Throws for a name the state gives with [`Migrate.was`](#rename-a-definition-or-a-field), once the load renamed it |
 | `renameStateValue(State, old, value)` | Renames a value of a state: where the state is, where it is going, and the tag of the entities scoped to it |
 
+- No change renames a component, a field, an event, an action or a state. [`Migrate.was`](#rename-a-definition-or-a-field) gives the name each had, and the load renames it before the step.
 - A field the definition doesn't have doesn't compile, nor does a value of the wrong type for one, nor a state's value it doesn't have.
 - Each change throws, naming what it was asked for and what the save holds, when the save doesn't hold it. A migration that throws refuses the save with `"migration failed"`.
 - A field of a number type also throws for a value it can't hold, such as a fraction in an `i32`, or 300 in a `u8`, which the typed array would store as something else. An entity is kept as its id, a `Field.bool` as 1 or 0, and a `ref` field encoded by its codec.
