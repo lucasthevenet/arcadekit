@@ -93,6 +93,8 @@ export interface Plugin<
   readonly version: number;
   /** The steps that bring what an older version of the plugin saved up to this one. */
   readonly migrations: readonly Migrate.Migration[];
+  /** Each name it had, as `Migrate.was` gives them, first given first. */
+  readonly was: readonly string[];
   /** @internal Holds no value. It carries the plugin's types. */
   readonly [Types]?: {
     readonly TickE: TickE;
@@ -476,6 +478,7 @@ export const make = <
   plugins: options.plugins ?? [],
   version: versionOf(options.version, `The plugin "${name}"`),
   migrations: options.migrations ?? [],
+  was: [],
   pipe() {
     return pipeArguments(this, arguments);
   },
