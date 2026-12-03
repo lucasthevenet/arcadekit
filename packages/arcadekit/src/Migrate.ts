@@ -41,20 +41,28 @@
  * queued, each by name. A step's moves reach all of it, whoever it belongs
  * to, and entities keep their ids.
  *
- * A step makes its moves by kind, each kind in the order it lists them: its
- * drops of names, its renames of definitions, its drops of fields, its
- * renames of fields and of states' values, then its `to` and `edit` moves.
- * A drop of a name finds what the save held before the step, so a step can
- * drop a name and rename a definition onto it. Every other move finds a
- * definition under its name now, by the renames of its own step alone. A
- * step that changes a definition which a later step renames lists that
- * rename too: without it, a save older than the rename holds the definition
- * under the name it had, and the step leaves it as it is, with no error.
+ * A step makes its moves by kind: its drops of names, its renames of
+ * definitions, its drops of fields, its renames of fields and of states'
+ * values, then its `to` and `edit` moves in the order it lists them. It makes
+ * the renames of each kind at once, so two definitions, two fields of one, or
+ * two values of a state can swap names. A drop names a name or a field as
+ * the save holds it before the step's renames, so a step can drop one and
+ * rename another onto it.
+ *
+ * A move finds each definition, field and state's value it names by its
+ * definition under the name the save holds it under just after the step:
+ * its name now, undone by the renames of every step that runs after it, a
+ * plugin's or the game's as well as its owner's. A rename renames to those
+ * names, so a step leaves the save with the names of the version it migrates
+ * to, and a step that changes a definition finds it whatever a later step
+ * renames it from. A step that renames one definition, field or value from
+ * two names, or two of them from one name, refuses the save, as the save held
+ * one name before it.
  *
  * A move whose subject the save doesn't hold, such as a component no entity
  * had or an event with none waiting, does nothing. A move the save refuses,
- * such as a rename onto a name the save holds already, throws, naming what
- * in the save stopped it, and the load fails with `"migration failed"`.
+ * such as a rename onto a name the save still holds, throws, naming what in
+ * the save stopped it, and the load fails with `"migration failed"`.
  */
 import { Effect } from "effect";
 
@@ -179,9 +187,10 @@ interface FieldChanges<S extends Fields> {
 
 /**
  * Renames what the save holds under the name `had` to the definition's name
- * now. A component, a relation, a tag or a singleton keeps its data and what its
- * change queries had yet to visit, so they go on from where they were. A
- * state keeps where it is and where it is going, and the tag of the
+ * just after the step: its name now, unless a later step renames it from
+ * another. A component, a relation, a tag or a singleton keeps its data and
+ * what its change queries had yet to visit, so they go on from where they
+ * were. A state keeps where it is and where it is going, and the tag of the
  * entities scoped to each of its values. The events of an event waiting to
  * be read keep where each system had read to, in the order of names a world
  * saves them in, and the actions of an action queued keep their places in
@@ -190,18 +199,19 @@ interface FieldChanges<S extends Fields> {
  *   Migrate.rename(Health, "game/Hp")
  *
  * Given an object, it renames fields of a component, a relation or a
- * singleton, each from the name it had, the value, to its name now, the
- * key. It renames values of a state the same way: where the state is, where
- * it is going, and the tag of the entities scoped to the value.
+ * singleton, each from the name it had, the value, to the name just after
+ * the step of the field the key names now. It renames values of a state the
+ * same way: where the state is, where it is going, and the tag of the
+ * entities scoped to the value.
  *
  *   Migrate.rename(Health, { points: "hp" })
  *   Migrate.rename(Phase, { playing: "play" })
  *
  * A save that holds nothing under the name it had is left as it is, and so
  * is a state the save holds nowhere at the value it had. A rename onto a
- * name the save holds already, of a definition, a field or a state's value,
- * throws, and so does a field's when the save's component has no field of
- * the name it had.
+ * name the save still holds once the step's other renames have moved theirs
+ * away, of a definition, a field or a state's value, throws, and so does a
+ * field's when the save's component has no field of the name it had.
  *
  * @category Moves
  */
@@ -231,7 +241,8 @@ export function rename(
  * definition's: `insert` adds each field the save's component doesn't have,
  * of its kind and at its place, with the one value given for every entity.
  * `map` then computes each value of a field anew from the one the save
- * holds, in the field's kind now.
+ * holds, in the field's kind now. Each key names a field by its name now,
+ * and the save holds it under its name just after the step.
  *
  *   Migrate.to(Health, { insert: { max: 10 }, map: { points: (hp: number) => hp / 2 } })
  *
@@ -327,7 +338,7 @@ export function drop(
  *
  * A step makes its edits among its `to` moves, after its drops and its
  * renames, wherever it lists them: an edit finds each definition, field and
- * state's value under its name now.
+ * state's value under the name the save holds it under just after the step.
  *
  * @category Moves
  */
@@ -376,7 +387,9 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
  * `migrations` do when it loads the save. It runs these steps alone, and
  * leaves the versions the save holds of the kit and of the plugins as they
  * are. A save already at that version is returned unchanged. `Save.fit` runs
- * the kit's, each plugin's and the game's.
+ * the kit's, each plugin's and the game's. Migrated to a version before the
+ * last step, the save holds the names of that version: the steps from it on
+ * don't run, and their renames still undo the names now.
  *
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later
  * version, `"no migration"` when a step is missing, `"migration failed"` when
