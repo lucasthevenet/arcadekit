@@ -284,8 +284,23 @@ export const readSingleton = (
   component: string
 ): SnapshotSingleton | undefined => {
   const [contents, target] = reading();
-  read(bytes, target, true);
+  read(bytes, target, "singletons");
   return contents.singletons.find((single) => single.component === component);
+};
+
+/**
+ * Reads the components a snapshot lists and what its stores held, as
+ * `readSnapshot` would, and stops there: it moves past the values of the
+ * singletons without reading them, and reads none of the entities.
+ *
+ * @internal
+ */
+export const readToStores = (
+  bytes: Uint8Array
+): Pick<SnapshotContents, "components" | "stores"> => {
+  const [contents, target] = reading();
+  read(bytes, target, "stores");
+  return contents;
 };
 
 const byName = (a: { name: string }, b: { name: string }): number =>

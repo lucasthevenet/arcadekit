@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { entityOf, idOf } from "../src/Ecs/component.ts";
-import { readSingleton } from "../src/Ecs/contents.ts";
+import { readSingleton, readToStores } from "../src/Ecs/contents.ts";
 import { readSnapshot, writeSnapshot } from "../src/Ecs/index.ts";
 import {
   CommandBuffer,
@@ -893,5 +893,81 @@ describe("a singleton read from a snapshot on its own", () => {
       new Float64Array([42])
     );
     expect(readSingleton(bytes, "snap/Missing")).toBeUndefined();
+  });
+});
+
+describe("the stores read from a snapshot on their own", () => {
+  const Ledger = Component.singleton(
+    "snap/Ledger",
+    {
+      ...kinds,
+      on: Field.bool,
+      marks: Field.array(Field.f32, 3),
+      when: Field.ref<Date>(
+        {
+          encode: (date) => date.getTime(),
+          decode: (data) => new Date(data as number),
+        },
+        new Date(0)
+      ),
+      cache: Field.transient<object>(),
+    },
+    {
+      single: 0,
+      double: 0,
+      signed: 0,
+      unsigned: 0,
+      short: 0,
+      byte: 0,
+      other: entityOf(0),
+      note: null,
+      on: false,
+      marks: new Float32Array(3),
+      when: new Date(0),
+      cache: undefined,
+    }
+  );
+  const Clock = Component.singleton(
+    "snap/Clock",
+    { tick: Field.f64 },
+    { tick: 0 }
+  );
+
+  it("are found past the singletons' values, which are not read, and short of the entities", () => {
+    const { shouts, world } = held();
+    shouts.values.push("hey", "ho");
+    const ledger = world.singleton(Ledger);
+    ledger.single = 1.5;
+    ledger.double = -2.25;
+    ledger.signed = -3;
+    ledger.unsigned = 4;
+    ledger.short = 5;
+    ledger.byte = 6;
+    ledger.other = world.spawn(C.Body.of({ x: 0, y: 0 }));
+    ledger.note = { mark: "ledger-mark" };
+    ledger.on = true;
+    ledger.marks = Float32Array.of(7, 8, 9);
+    ledger.when = new Date(10);
+    world.singleton(Clock).tick = 42;
+    for (let i = 0; i < 100; i++) {
+      world.spawn(C.Body.of({ x: i, y: i }));
+    }
+    const bytes = world.snapshot();
+    const { components, stores } = readSnapshot(bytes);
+    // A singleton's JSON made into what is no text, then cut in the entities.
+    const damaged = Uint8Array.from(bytes);
+    const mark = new TextEncoder().encode("ledger-mark");
+    const at = damaged.findIndex((_, i) =>
+      mark.every((byte, b) => damaged[i + b] === byte)
+    );
+    expect(at).toBeGreaterThan(0);
+    damaged[at] = 0xff;
+    expect(() => readSnapshot(damaged)).toThrow(/text that is not text/);
+    const found = readToStores(damaged.subarray(0, damaged.length - 200));
+    expect(found.components).toEqual(components);
+    expect(found.stores).toEqual(stores);
+    expect(stores).toEqual([
+      { name: "snap/Shouts", data: [{ said: "hey" }, { said: "ho" }] },
+    ]);
   });
 });

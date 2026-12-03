@@ -128,6 +128,12 @@ const TAG_STRING = 5;
 const TAG_BIGINT = 6;
 const TAG_JSON = 7;
 
+const unknownValue = (tag: number): SnapshotError =>
+  new SnapshotError(
+    "corrupt",
+    `The snapshot holds a value of a kind (${tag}) this version does not know.`
+  );
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -344,6 +350,36 @@ export class Reader {
     this.at += length;
   }
 
+  skip(count: number): void {
+    this.need(count);
+    this.at += count;
+  }
+
+  skipValue(): void {
+    const tag = this.u8();
+    switch (tag) {
+      case TAG_UNDEFINED:
+      case TAG_NULL:
+      case TAG_FALSE:
+      case TAG_TRUE: {
+        return;
+      }
+      case TAG_NUMBER: {
+        this.skip(8);
+        return;
+      }
+      case TAG_STRING:
+      case TAG_BIGINT:
+      case TAG_JSON: {
+        this.skip(this.count(1));
+        return;
+      }
+      default: {
+        throw unknownValue(tag);
+      }
+    }
+  }
+
   value(): unknown {
     const tag = this.u8();
     switch (tag) {
@@ -388,10 +424,7 @@ export class Reader {
         }
       }
       default: {
-        throw new SnapshotError(
-          "corrupt",
-          `The snapshot holds a value of a kind (${tag}) this version does not know.`
-        );
+        throw unknownValue(tag);
       }
     }
   }

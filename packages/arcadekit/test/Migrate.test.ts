@@ -877,39 +877,84 @@ describe("a save from another version of the game", () => {
     ]);
   });
 
-  it("refuses a transform's position that was saved in 32-bit floats, and loads it once a migration widens each field", () => {
-    // What an earlier release's columns held: a position of 32-bit floats,
-    // written under a name of this file's own and renamed to the module's, so
-    // that the only definition of that name this program has is the kit's.
-    const Narrow = Component.define("mg/Narrow", {
-      x: Field.f32,
-      y: Field.f32,
-      z: Field.f32,
-    });
-    const world = new EcsWorld();
-    const rock = world.spawn(Narrow.of({ x: 1000, y: 0.7, z: -3.5 }));
-    const was = world.get(rock, Narrow);
-    const older = readSnapshot(world.snapshot());
-    new Migrate.Contents(older).renameComponent(
-      "mg/Narrow",
-      Transform3d.Position
-    );
-    const bytes = writeSnapshot(older);
-    // The load is refused, and names both kinds.
-    expect(() => new EcsWorld().load(bytes, [Transform3d.Position])).toThrow(
-      '"arcadekit/Transform3d.Position" is not what it was when the snapshot was taken. Then: table { x: f32, y: f32, z: f32 }. Now: table { x: f64, y: f64, z: f64 }.'
-    );
-    // A migration maps each field to the kind the definition gives it, and
-    // every number comes back as it was written.
-    const contents = readSnapshot(bytes);
-    const save = new Migrate.Contents(contents);
-    for (const field of ["x", "y", "z"] as const) {
-      save.mapField(Transform3d.Position, field, (value: number) => value);
-    }
-    const loaded = new EcsWorld();
-    loaded.load(writeSnapshot(contents), [Transform3d.Position]);
-    expect(loaded.get(rock, Transform3d.Position)).toEqual(was);
-  });
+  it.effect(
+    "loads a transform's position that was saved in 32-bit floats with no migration, widened",
+    () =>
+      Effect.gen(function* () {
+        // What an earlier release's columns held: a position of 32-bit floats,
+        // written under a name of this file's own and renamed to the module's, so
+        // that the only definition of that name this program has is the kit's.
+        const Narrow = Component.define("mg/Narrow", {
+          x: Field.f32,
+          y: Field.f32,
+          z: Field.f32,
+        });
+        const world = new EcsWorld();
+        const rock = world.spawn(Narrow.of({ x: 1000, y: 0.7, z: -3.5 }));
+        const was = world.get(rock, Narrow);
+        const older = readSnapshot(world.snapshot());
+        new Migrate.Contents(older).renameComponent(
+          "mg/Narrow",
+          Transform3d.Position
+        );
+        const save: Save.Save = { version: 0, world: writeSnapshot(older) };
+        // A world alone reads a snapshot exactly as it was written, and refuses
+        // this one, naming both kinds.
+        expect(() =>
+          new EcsWorld().load(save.world, [Transform3d.Position])
+        ).toThrow(
+          '"arcadekit/Transform3d.Position" is not what it was when the snapshot was taken. Then: table { x: f32, y: f32, z: f32 }. Now: table { x: f64, y: f64, z: f64 }.'
+        );
+        // A game loads it as it is, and every number comes back as it was
+        // written.
+        const app = unwrap(
+          yield* Effect.exit(App.make(App.define({}), { save }))
+        );
+        expect(
+          (yield* app.read(World)).get(rock, Transform3d.Position)
+        ).toEqual(was);
+      })
+  );
+
+  it.effect(
+    "runs the game's migrations first, and fits what they leave to the game's components",
+    () =>
+      Effect.gen(function* () {
+        const Rig0 = Component.define("mg/Rig", {
+          power: Field.u8,
+          heat: Field.f32,
+        });
+        const world = new EcsWorld();
+        const rigs = [1, 2].map((n) =>
+          world.spawn(Rig0.of({ power: 100 * n, heat: n / 4 }))
+        );
+        const save: Save.Save = { version: 0, world: world.snapshot() };
+        // Version 1 widens power, renames heat and adds a label.
+        const Rig1 = Component.define("mg/Rig", {
+          power: Field.u16,
+          warmth: Field.f32,
+          label: Field.json<string>("rig"),
+        });
+        const game = (migrate: Migrate.Migration["migrate"]) =>
+          App.make(
+            App.define({ version: 1, migrations: [Migrate.step(0, migrate)] }),
+            { save }
+          );
+        // Without the rename, the load can't tell it from a field removed and
+        // one added, and refuses it.
+        const unrenamed = refusal(yield* Effect.exit(game(() => {})));
+        expect(unrenamed.problem).toBe("component changed");
+        expect(unrenamed.message).toMatch(/`renameField`/);
+        const app = yield* game((one) => {
+          one.renameField(Rig1, "heat", "warmth");
+        });
+        const loaded = yield* app.read(World);
+        expect(rigs.map((rig) => loaded.get(rig, Rig1))).toEqual([
+          { power: 100, warmth: 0.25, label: "rig" },
+          { power: 200, warmth: 0.5, label: "rig" },
+        ]);
+      })
+  );
 });
 
 describe("a save's events, actions and states", () => {

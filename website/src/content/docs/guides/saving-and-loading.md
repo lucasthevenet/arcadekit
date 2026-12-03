@@ -204,13 +204,61 @@ To return the same app to an earlier moment in the same run, use `Timeline.captu
 
 ## Keep a game savable
 
-- **Keep the names of what a save holds.** A save names every component, singleton, state and event it holds. A load finds each by the definition your program has under that name, with no list to register them in. A save that holds a name your program no longer defines fails to load with `"unknown component"`, or `"store changed"` for an event, and the message names it. Rename or remove the name in a [migration](migrating-saves.md).
+- **Keep the names of what a save holds.** A save names every component, singleton, state and event it holds. A load finds each by the definition your program has under that name, with no list to register them in. A save that holds a component your program no longer defines fails to load with `"unknown component"`, and the message names it. Rename or remove the component in a [migration](migrating-saves.md). A load drops the waiting events of a name your program no longer defines, and the app logs a warning that names them.
+- **Change a component's fields as the game needs.** A load fits a save to the game's components, matching fields by name. A field added, removed, put in another order, or widened to a number type that holds each of its values needs no [migration](migrating-saves.md#change-a-component-with-no-migration), and the app logs a warning that lists what the load changed. `Save.fit` returns the list, as [reading what a load changed](migrating-saves.md#read-what-a-load-changed) shows.
+- **Change an event's payload as the game needs.** A load drops each waiting event whose schema no longer takes its payload, and keeps the others, as [changing an event with no migration](migrating-saves.md#change-an-event-with-no-migration) says. The warning lists what it dropped.
 - **Keep what the game is in the middle of in the world.** Work that takes [many ticks](systems.md#spread-work-over-many-ticks), such as a countdown or a wave of enemies, keeps its place in a component, a singleton or a state, so a save holds it.
 - **Save after a tick.** A game can't be saved while commands are queued but not applied. A tick applies them at its end.
 
 `Save.make(app)` fails with `Save.Refused`, whose message names the problem, when commands are queued, when a field holds a value that can't be saved, or when a queued action or a waiting event has a payload its schema doesn't take.
 
 These aren't saved: `Field.transient` fields, which are `undefined` after a load, and anything kept outside the world, such as a variable of a module.
+
+## Keep old saves loading
+
+A test that makes its saves with the build it tests can't see a change that stops an old save from loading. Keep the bytes of a save of each build that changed what the game saves, in a folder beside the test, and never write over them. A test loads each with the build of today, and states what a load of it changes:
+
+```ts
+import { readFileSync, readdirSync } from "node:fs";
+
+import { describe, expect, it } from "@effect/vitest";
+import { App, Save } from "arcadekit";
+import { Effect } from "effect";
+
+const Game = App.define({ version: 1 });
+
+const saves = new URL("./saves/", import.meta.url);
+const changesOnLoad: Record<string, readonly Save.Change[]> = {
+  "1.2.0.save": [
+    { _tag: "FieldAdded", component: "game/Ship", field: "shield" },
+  ],
+  "1.4.0.save": [],
+};
+
+describe("each save of an earlier build", () => {
+  it("is listed with what a load of it changes", () => {
+    expect(readdirSync(saves).toSorted()).toEqual(
+      Object.keys(changesOnLoad).toSorted()
+    );
+  });
+
+  for (const [name, changes] of Object.entries(changesOnLoad)) {
+    it.effect(`${name} loads, fitted as it says, and plays on`, () =>
+      Effect.gen(function* () {
+        const bytes = new Uint8Array(readFileSync(new URL(name, saves)));
+        const save = yield* Save.decode(bytes);
+        expect((yield* Save.fit(Game, save)).changes).toEqual(changes);
+        const app = yield* App.make(Game, { save });
+        yield* app.tick(1 / 60);
+      })
+    );
+  }
+});
+```
+
+Write a build's save once, from the game played from a seed, with `Save.encode(yield* Save.make(app))`, and commit it with the change that made it. A later change that makes a load fit an old save another way fails the test, which shows the changes: state them, or give the game a [migration](migrating-saves.md). A save the load refuses fails it with the load's own message.
+
+arcadekit keeps its own saves so. [`packages/arcadekit/test/Corpus.test.ts`](../../../../../packages/arcadekit/test/Corpus.test.ts) loads the saves of a game that holds each component, singleton, state and event of the kit, and the duel and the demo of the examples keep theirs beside their `game.ts`.
 
 ## Return to the present from a save
 
@@ -227,7 +275,7 @@ The [replay](replays.md) checks itself against the tail's hash checks, so a save
 
 ## Read why a load was refused
 
-`Save.decode`, and `App.make` with a `save`, fail with `Save.LoadRefused`. Its `problem` identifies the kind of failure, and its message names the component, field or version involved:
+`Save.decode`, and `App.make`, `Save.load` and `Save.fit` with a save, fail with `Save.LoadRefused`. Its `problem` identifies the kind of failure, and its message names the component, field or version involved:
 
 | `problem` | The save |
 | --- | --- |
@@ -239,9 +287,9 @@ The [replay](replays.md) checks itself against the tail's hash checks, so a save
 | `"no migration"` | Is older, and there is no migration from its version, or from a version on the way |
 | `"migration failed"` | Is older, and a migration threw. The message says which migration, and what it threw |
 | `"unknown component"` | Holds a component this program doesn't define, or no longer by that name |
-| `"store changed"` | Holds an event waiting to be read that this program doesn't define, or one in a form its schema no longer takes |
+| `"store changed"` | Holds actions queued for the next tick that are not in the form an app saves them in |
 | `"unknown store"` | Holds what the world it was loaded into has no store for, such as queued actions in a world with no app |
-| `"component changed"` | Holds a component whose fields differ from the game's after any migrations ran, or a number other than 0 or 1 where the game has a `Field.bool`. The message lists both, or names the field |
+| `"component changed"` | Holds a component the load can't fit to the game's alone after any migrations ran, as [changing a component with no migration](migrating-saves.md#change-a-component-with-no-migration) lists, or a number other than 0 or 1 where the game has a `Field.bool`. The message names the field and the migration that converts it, or lists the component's fields as saved and as the game has them |
 
 ## Read more
 

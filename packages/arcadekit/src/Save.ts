@@ -12,6 +12,8 @@
  *   const loaded = yield* Save.decode(bytes)       // fails with Save.LoadRefused
  *   const again = yield* App.make(game, { save: loaded }) // a new app, where it was
  *
+ *   const fitted = yield* Save.fit(game, loaded)   // the save a load plays from, and what it changed
+ *
  * A save is kept in a slot of `Save.Store`, which a page provides with
  * `Save.layer(Browser.saves(name))` and a test with
  * `Save.layer(Save.makeMemory())`.
@@ -45,10 +47,15 @@ import { said } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { partsOf } from "./App/Parts.ts";
 import type { SnapshotProblem } from "./Ecs/snapshot.ts";
+import { World } from "./Ecs/World.ts";
 import * as Event from "./Event.ts";
+import type { Change } from "./SaveConform.ts";
+import { into, storesOf } from "./SaveWorld.ts";
 import * as System from "./System.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
+
+export type { Change } from "./SaveConform.ts";
 
 /**
  * A game captured between two ticks, which `Save.make(app)` makes: the game's
@@ -60,10 +67,14 @@ import type { Given } from "./Util/lookup.ts";
 export interface Save {
   /**
    * The `version` of the game that wrote the save, as `App.define` was given
-   * it, 0 by default. When you change the game's components, increment it and
-   * give the game a migration from the version before. A changed field kind,
-   * name or order is refused at load whatever the version; a field whose
-   * values mean something else is caught only by incrementing the version.
+   * it, 0 by default. When a save of the version before needs a migration,
+   * increment it and give the game one from that version. Whatever the
+   * version, a load fits a field added, removed, reordered or widened with
+   * no migration, drops the waiting events the game no longer takes, and
+   * refuses a change it can't fit alone with `"component changed"`, as
+   * `App.Options.version` says. `Save.fit` returns what it changed. A field
+   * whose values mean something else is caught only by incrementing the
+   * version.
    */
   readonly version: number;
   /**
@@ -136,6 +147,57 @@ export const load = (
   Effect.suspend(() => partsOf(app).load(save));
 
 /**
+ * A save as a load reads it, which `Save.fit` returns: brought up to the
+ * game's version and fitted to its components and events, with what fitting
+ * it changed.
+ *
+ * @category Models
+ */
+export interface Fitted {
+  /**
+   * The save as the game loads it, which loads with no change: the very save
+   * given when it needed nothing.
+   */
+  readonly save: Save;
+  /** What the load changed to fit the save, in the order it warns of them. */
+  readonly changes: readonly Change[];
+}
+
+/**
+ * Reads a save as `App.make(game, { save })` and `Save.load` would, and makes
+ * no app: it brings the save up to the game's version with the game's
+ * migrations, fits it to the components and events the program defines, and
+ * returns what the load would play from with each change it made, which a
+ * load only logs. It fails with the `Save.LoadRefused` the load would fail
+ * with.
+ *
+ *   const fitted = yield* Save.fit(game, save)
+ *   for (const change of fitted.changes) {
+ *     if (change._tag === "FieldDropped") {
+ *       yield* Effect.log(`${change.component} lost ${change.field}`)
+ *     }
+ *   }
+ *
+ * A test that keeps a game's old saves loading decodes each with
+ * `Save.decode` and expects the changes `Save.fit` returns.
+ *
+ * @category Running
+ */
+export const fit = (
+  game: Pick<App.Game, "version" | "migrations">,
+  save: Save
+): Exit.Exit<Fitted, LoadRefused> => {
+  const world = new World();
+  return into(
+    world,
+    storesOf(world).events,
+    save,
+    game.version,
+    game.migrations
+  );
+};
+
+/**
  * The game can't be saved as it is. Its message names the cause: a queued
  * action or a waiting event whose payload its schema doesn't take, a field
  * that holds a value that can't be saved, or a command still queued.
@@ -149,8 +211,9 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
 /**
  * A save couldn't be loaded. `problem` names the kind of failure:
  *
- * - one of a snapshot's problems that a load meets, such as `"corrupt"` or
- *   `"unknown component"`;
+ * - one of a snapshot's problems that a load meets, such as `"corrupt"`,
+ *   `"unknown component"`, or `"component changed"` for a component the load
+ *   can't fit to the game's alone, as `App.Options.version` says;
  * - `"not a save"`: the bytes aren't a saved game at all;
  * - `"older format"`: an earlier version of arcadekit wrote the save, in a
  *   format this version doesn't read;
@@ -160,8 +223,11 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
  * - `"migration failed"`: a migration threw, or left a value that can't be
  *   saved.
  *
- * An event waiting to be read that this program doesn't define, or one in a
- * form its schema no longer takes, is the snapshot's `"store changed"`.
+ * A load drops an event waiting to be read that the game no longer defines,
+ * or one in a form its schema no longer takes, as `App.Options.version`
+ * says, and `Save.fit` lists it. The snapshot's `"store changed"` is then a
+ * save whose actions queued for the next tick are not in the form an app
+ * saves them in.
  *
  * @category Errors
  */

@@ -53,13 +53,92 @@ const Duel = App.define({ plugins: [Game], version: 2, migrations });
 const load = (save: Save.Save) => App.make(Duel, { save });
 ```
 
-`App.define` takes the game's `version`, an integer that defaults to 0. Increment it whenever you change the game's components or what its saves hold. A save records the version that wrote it:
+`App.define` takes the game's `version`, an integer that defaults to 0. Increment it whenever a save of the game before needs a migration to load as the game means it. A save records the version that wrote it:
 
 - A save of the current version loads as it is.
 - An older save is migrated one version at a time, by the step `from` each version on the way, `Migrate.step(from, edit)`.
 - A newer save is refused with `"newer version"`.
 
-Whatever the version, a load compares each component in the save with the game's: its storage, and its fields' names, order and kinds. A save that differs is refused with `"component changed"`, unless a migration makes it match. A change that keeps all of those is not seen, and a `Field.u8` that is now a `Field.bool` is seen only by a number other than 0 or 1 in it. If a field now holds metres where it held pixels, or a `json` field holds objects of another shape, a save of the same version loads with no error and the game reads the old values as new ones. Increment the version with each such change, and convert the values in its migration with `mapField`.
+## Change a component with no migration
+
+After the migrations, whatever the version, a load fits each component of the save to the game's. It matches their fields by name:
+
+| The game's component | The load |
+| --- | --- |
+| Has a field the save doesn't hold | Gives the field what it holds in a component [added without a value](components.md#create-and-change-entities) |
+| No longer has a field the save holds | Drops the field with its values |
+| Holds its fields in another order | Puts them in the game's order |
+| Holds a number field in a wider type | Widens the field, each value as it was |
+
+The app logs a warning that lists each change the load made, and [`Save.fit`](#read-what-a-load-changed) returns them to the game. A save that needs none loads as it was written, and the app logs nothing.
+
+A number field widens only to a type that holds every value of its old type. A `Field.bool` is saved as a `u8`, and a `Field.array` widens number for number when its length is the same:
+
+| Saved as     | Widens to                         |
+| ------------ | --------------------------------- |
+| `u8`         | `u16`, `u32`, `i32`, `f32`, `f64` |
+| `u16`        | `u32`, `i32`, `f32`, `f64`        |
+| `u32`, `i32` | `f64`                             |
+| `f32`        | `f64`                             |
+
+A `Field.transient` field holds nothing in a save, so a field that became transient is dropped, and one that stopped being transient is added.
+
+The load refuses what it can't fit alone with `"component changed"`. For a field, the message names the migration that converts it:
+
+- A field of another type that may not hold each old value, such as an `f64` that is now an `f32`, an `i32` that is now a `u32`, or an `entity` that is now a number: `mapField`.
+- A `Field.array` of another length: `mapField`.
+- A field removed beside one added of the same type and length, which a load can't tell from a renamed field: `renameField`, or `removeField` when the field was removed and not renamed.
+- A component stored another way, such as a table that is now a sparse set.
+
+A change that keeps a field's name and type is not seen, and a `Field.u8` that is now a `Field.bool` is seen only by a number other than 0 or 1 in it. If a field now holds metres where it held pixels, or a `json` field holds objects of another shape, a save of the same version loads with no error and the game reads the old values as new ones. Increment the version with each such change, and convert the values in its migration with `mapField`.
+
+## Change an event with no migration
+
+After the migrations, a load also fits the events waiting to be read to the game's events:
+
+| The save holds | The load |
+| --- | --- |
+| Events of a name the game no longer defines | Drops them, with each system's place in them |
+| Events in a form their schema no longer takes | Drops each of them, and keeps the other events of that name |
+
+A system or a handler that had read some of the events of a name goes on from where it was among those kept. It reads none of them twice and skips none. The app's warning lists what the load dropped, with the changes to components, and so does `Save.fit`.
+
+To keep the events instead, rename them with `renameEvent`, or convert their payloads with `mapPayloads`, in a migration. A queued action of a name the game no longer handles, or with a payload its schema no longer takes, loads as it was saved, and the next tick refuses it as an `Action.Rejected` event.
+
+## Read what a load changed
+
+`Save.fit(game, save)` reads a save as `App.make(game, { save })` and `Save.load` do, and makes no app. It returns, as an `Exit`, the save as the game loads it, migrated and fitted, with the list of what the load changed, or the `Save.LoadRefused` the load fails with. The three read a save in one place, so they agree on every save.
+
+```ts
+import { App, Save } from "arcadekit";
+import { Effect } from "effect";
+
+const Game = App.define({ version: 1 });
+
+export const resume = (save: Save.Save) =>
+  Effect.gen(function* () {
+    const fitted = yield* Save.fit(Game, save); // fails with Save.LoadRefused
+    for (const change of fitted.changes) {
+      if (change._tag === "FieldDropped") {
+        yield* Effect.log(`${change.component}.${change.field} is gone`);
+      }
+    }
+    return yield* App.make(Game, { save: fitted.save });
+  });
+```
+
+Each change is a `Save.Change`, which a game tells apart by its `_tag`. It names a component, a field and an event as the game defines them:
+
+| `_tag` | Its fields | The load |
+| --- | --- | --- |
+| `FieldAdded` | `component`, `field` | Gave a field the save doesn't hold what a component added without a value holds |
+| `FieldDropped` | `component`, `field` | Dropped a field the game's component no longer has, with its values |
+| `FieldWidened` | `component`, `field`, `from`, `to` | Widened a number field from the type it was saved in, `from`, to the game's, `to` |
+| `FieldsReordered` | `component` | Put the fields of a component in the game's order |
+| `EventDropped` | `event`, `count` | Dropped the `count` waiting events of a name the game no longer defines |
+| `PayloadsDropped` | `event`, `count` | Dropped `count` waiting events in a form their schema no longer takes |
+
+The changes come in the order the app's warning lists them. `fitted.save` loads with no change and no warning, as the app made from the save given. A save that needs no change fits as the very save given. A test of a game's [old saves](saving-and-loading.md#keep-old-saves-loading) states the changes it expects of each.
 
 ## Change a save
 
@@ -86,7 +165,7 @@ A step is given the save as `Migrate.Contents`, which changes it in place. Each 
 - A state's value that was renamed in the game and not in the save leaves a tag of a value the state no longer has, and the load is refused with `"unknown component"`. `renameStateValue` renames the tag with the value.
 - A migration turns an old save into a new game, so the log recorded before it doesn't replay against the migrated save.
 
-A save the migrations can't bring up to date is refused with `"no migration"`, `"migration failed"` or `"component changed"`, and a save of a newer version with `"newer version"`. [Read why a load was refused](saving-and-loading.md#read-why-a-load-was-refused) lists every reason.
+A save the migrations can't bring up to date is refused with `"no migration"` or `"migration failed"`, one the load can't then fit to the game's components with `"component changed"`, and a save of a newer version with `"newer version"`. [Read why a load was refused](saving-and-loading.md#read-why-a-load-was-refused) lists every reason.
 
 ## Read what a save holds
 

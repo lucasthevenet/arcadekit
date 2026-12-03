@@ -40,6 +40,7 @@ import {
   idOf,
   isBoxed,
   isComponentDef,
+  kindText,
   makeEntity,
   placedOf,
   refuseRetarget,
@@ -52,7 +53,6 @@ import type {
   ComponentInput,
   ComponentValue,
   Entity,
-  FieldKind,
   NumberColumn,
   Schema,
   SingletonSpec,
@@ -141,12 +141,6 @@ const rowsHash = (
   }
   return finish(h);
 };
-
-/** A field's kind in words: `f64`, or `f64[4]` for a `Field.array` of four. */
-const kindText = (
-  kind: FieldKind | undefined,
-  length: number | undefined
-): string => (length === undefined ? `${kind}` : `${kind}[${length}]`);
 
 const storageOf = (def: ComponentDef): 0 | 1 | 2 =>
   def.single ? 2 : def.storage === "sparse" ? 1 : 0;
@@ -1724,6 +1718,16 @@ export class World {
     return this.componentsByName.get(name);
   }
 
+  /**
+   * @internal
+   * The definition a load finds for a component a snapshot names: the one
+   * this world has met with that name, or else the one the program defined
+   * last with it.
+   */
+  _defined(name: string): ComponentDef | undefined {
+    return this.componentsByName.get(name) ?? definedComponent(name);
+  }
+
   // --- queries -------------------------------------------------------------
 
   /**
@@ -2246,7 +2250,7 @@ export class World {
       },
       // Checked against the one this program defines.
       component: (name, storage, fields, kinds, lengths) => {
-        const def = this.componentsByName.get(name) ?? definedComponent(name);
+        const def = this._defined(name);
         if (def === undefined) {
           throw new SnapshotError(
             "unknown component",

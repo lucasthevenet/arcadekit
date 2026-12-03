@@ -115,7 +115,9 @@ export const bool = Field.bool;
  *   again each tick that writes it.
  * - The length is part of the component, as a field's type is. A save of
  *   another length is refused with `"component changed"`, and a migration's
- *   `mapField` turns the old numbers into the new.
+ *   `mapField` turns the old numbers into the new. A save whose numbers were
+ *   of a type that the new one holds each of, such as `Field.f32` where the
+ *   field now holds `Field.f64`, loads with them widened and no migration.
  * - An assignment, a spawn or a `set` given another number of numbers
  *   throws, naming the field.
  *

@@ -156,6 +156,16 @@ export type FieldKind =
   | "transient";
 
 /**
+ * A field's kind in words: `f64`, or `f64[4]` for a `Field.array` of four.
+ *
+ * @internal
+ */
+export const kindText = (
+  kind: FieldKind | undefined,
+  length: number | undefined
+): string => (length === undefined ? `${kind}` : `${kind}[${length}]`);
+
+/**
  * Returns whether a field type holds non-numeric values. Such values are stored
  * in a plain array, one per row, and each type defines what snapshots and the
  * hash do with them:
@@ -1280,6 +1290,21 @@ export const makeAccessor = (
   };
 };
 
+/**
+ * @internal What a field holds in a component given bare, when its
+ * component's `initial` doesn't say: see `ComponentDef.initial`.
+ */
+export const bareField = (fieldDef: FieldDef<unknown, unknown>): unknown =>
+  isBoxed(fieldDef.kind)
+    ? fieldDef.initial
+    : fieldDef.bool === true
+      ? false
+      : fieldDef.kind === "entity"
+        ? entityOf(NO_ENTITY)
+        : fieldDef.length !== undefined
+          ? makeColumn(fieldDef.kind, fieldDef.length)
+          : 0;
+
 const bareOf = <S extends Schema>(schema: S): ValueOf<S> | undefined => {
   const fieldDefs = Object.entries(schema);
   if (!fieldDefs.some(([, { kind }]) => kind === "json" || kind === "ref")) {
@@ -1287,15 +1312,7 @@ const bareOf = <S extends Schema>(schema: S): ValueOf<S> | undefined => {
   }
   const value: Record<string, unknown> = {};
   for (const [name, fieldDef] of fieldDefs) {
-    value[name] = isBoxed(fieldDef.kind)
-      ? fieldDef.initial
-      : fieldDef.bool === true
-        ? false
-        : fieldDef.kind === "entity"
-          ? entityOf(NO_ENTITY)
-          : fieldDef.length !== undefined
-            ? makeColumn(fieldDef.kind, fieldDef.length)
-            : 0;
+    value[name] = bareField(fieldDef);
   }
   return value as ValueOf<S>;
 };

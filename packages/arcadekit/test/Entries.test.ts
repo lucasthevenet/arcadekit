@@ -544,7 +544,7 @@ describe("a function an entry gives, and a method of what it gives", () => {
     expectTypeOf<
       Unlisted<
         ReturningExit<typeof Main>,
-        "Event.decode" | "Event.encode" | "Save.decode"
+        "Event.decode" | "Event.encode" | "Save.decode" | "Save.fit"
       >
     >().toEqualTypeOf<"as listed">();
     expectTypeOf<
