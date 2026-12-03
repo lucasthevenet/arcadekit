@@ -2,7 +2,7 @@ import { Data } from "effect";
 
 import { bareField, kindText } from "./Ecs/component.ts";
 import type { ComponentDef, FieldKind } from "./Ecs/component.ts";
-import { readComponents, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
+import { readSnapshot, readStores, writeSnapshot } from "./Ecs/contents.ts";
 import type { SnapshotComponent } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import { Contents } from "./Migrate.ts";
@@ -189,7 +189,7 @@ export const conform = (
   defOf: (name: string) => ComponentDef | undefined
 ): { readonly bytes: Uint8Array; readonly changes: readonly Change[] } => {
   const fits: (readonly [ComponentDef, readonly Change[]])[] = [];
-  for (const saved of readComponents(bytes)) {
+  for (const saved of readStores(bytes).components) {
     const def = defOf(saved.name);
     if (
       def === undefined ||
