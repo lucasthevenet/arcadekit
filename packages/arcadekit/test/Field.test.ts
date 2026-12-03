@@ -31,7 +31,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { JsonValue, RefCodec } from "../src/index.ts";
-import { makeMoves } from "../src/MigrateMoves.ts";
+import { Names, makeMoves } from "../src/MigrateMoves.ts";
 
 const dates: RefCodec<Date> = {
   encode: (value) => {
@@ -860,7 +860,8 @@ describe("an entity field", () => {
       contents,
       pointing.map((def) =>
         Migrate.to(def, { map: { target: (id: Entity.Ref) => id } })
-      )
+      ),
+      Names.now
     );
     const migrated = new EcsWorld();
     migrated.load(writeSnapshot(contents), defs);
@@ -1381,15 +1382,19 @@ describe("an array field", () => {
       pair: Field.array(Field.f64, 3),
       left: Field.array(Field.f32, 2),
     });
-    makeMoves(contents, [
-      Migrate.to(After, {
-        insert: { left: cooldowns(0.5, 1) },
-        map: {
-          pair: (pair: Uint8Array) =>
-            Float64Array.of(pair[0]!, pair[1]!, pair[0]! + pair[1]!),
-        },
-      }),
-    ]);
+    makeMoves(
+      contents,
+      [
+        Migrate.to(After, {
+          insert: { left: cooldowns(0.5, 1) },
+          map: {
+            pair: (pair: Uint8Array) =>
+              Float64Array.of(pair[0]!, pair[1]!, pair[0]! + pair[1]!),
+          },
+        }),
+      ],
+      Names.now
+    );
     const migrated = new EcsWorld();
     migrated.load(writeSnapshot(contents), [After]);
     expect(entities.map((entity) => migrated.get(entity, After))).toEqual([
@@ -1398,9 +1403,11 @@ describe("an array field", () => {
     ]);
     const short = readSnapshot(world.snapshot());
     expect(() =>
-      makeMoves(short, [
-        Migrate.to(After, { insert: { left: cooldowns(1, 2, 3) } }),
-      ])
+      makeMoves(
+        short,
+        [Migrate.to(After, { insert: { left: cooldowns(1, 2, 3) } })],
+        Names.now
+      )
     ).toThrow(
       /The f32\[2\] field "left" of "fld\/Migrated" cannot hold 1,2,3: it holds 2 numbers/
     );

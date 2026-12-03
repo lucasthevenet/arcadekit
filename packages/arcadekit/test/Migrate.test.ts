@@ -1236,7 +1236,7 @@ describe("a save's events, actions and states", () => {
           ["mv/Phase.Scoped.playing", "mv/Spark"]
         );
         expect((yield* app.read(Query.View(Sparks))).count()).toBe(1);
-        // A later step that renames the value again finds none of the name it had then.
+        // Each step renames the value from the name it had to the name of its version.
         const twice = yield* Migrate.migrate(save, 2, [
           Migrate.step(0, [Migrate.rename(Phase1, { playing: "play" })]),
           Migrate.step(1, [Migrate.rename(Phase1, { playing: "running" })]),
@@ -1316,7 +1316,16 @@ describe("a save's events, actions and states", () => {
             'The save already holds events named "mv/Struck" waiting to be read.',
           ],
           [
-            Migrate.rename(Step1, "mv/Wait"),
+            Migrate.edit((world) => {
+              const intake = world.stores.find(
+                (store) => store.name === Action.INTAKE
+              )!.data as { queued: { name: string }[] };
+              for (const action of intake.queued) {
+                if (action.name === "mv/Wait") {
+                  action.name = "mv/Step";
+                }
+              }
+            }),
             Migrate.rename(Step1, "mv/Move"),
             'The save already holds actions named "mv/Step" queued for the next tick.',
           ],
