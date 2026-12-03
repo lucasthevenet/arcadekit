@@ -13,7 +13,7 @@ import {
   readSnapshot,
   writeSnapshot,
 } from "../src/Ecs/index.ts";
-import type { JsonValue, Spawned } from "../src/index.ts";
+import type { JsonValue, SnapshotContents, Spawned } from "../src/index.ts";
 import {
   Action,
   App,
@@ -691,6 +691,26 @@ describe("a save from another version of the game", () => {
       Migrate.to(Struck, { payload: () => ({ damage: "lots" }) }),
     ];
     expect(moves).toHaveLength(10);
+  });
+
+  it("is made of moves alone: no step takes a function, and no class edits a save", () => {
+    const steps = [
+      // @ts-expect-error a step lists its moves
+      Migrate.step(0, () => {}),
+      // @ts-expect-error what a function did, an edit does
+      Migrate.step(0, (save: SnapshotContents) => void save.stores.pop()),
+    ];
+    expect(steps).toHaveLength(2);
+    // @ts-expect-error the module has no class of a save's contents
+    expect(Migrate.Contents).toBeUndefined();
+    expect(Object.keys(Migrate).toSorted()).toEqual([
+      "drop",
+      "edit",
+      "migrate",
+      "rename",
+      "step",
+      "to",
+    ]);
   });
 
   it.effect(
