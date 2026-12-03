@@ -13,7 +13,7 @@ import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { EventBus } from "./EventBus.ts";
 import type { Migration } from "./Migrate.ts";
-import { Names, makeMoves } from "./MigrateMoves.ts";
+import { Names, makeMoves, refuseTwoNames } from "./MigrateMoves.ts";
 import { flatten } from "./PluginOrder.ts";
 import { LoadRefused, Refused } from "./Save.ts";
 import type { Fitted, Save } from "./Save.ts";
@@ -142,24 +142,32 @@ const failed = ({ owner, from }: Step, error: unknown) =>
     `The migration of ${owner} from version ${from} to version ${from + 1} failed: ${error instanceof Error ? error.message : String(error)}`
   );
 
+/** A step, with the names the save holds just after it. */
+interface Run {
+  readonly step: Step;
+  readonly names: Names;
+}
+
 /**
- * What each of a sequence of steps is told: the name the save holds each
- * definition, field and state's value under just after the step, its name
- * now undone by the renames of every step after it, from the last. It
- * refuses the save for a step whose renames `Names.before` refuses.
+ * The runs of steps, with the names of the steps `pending` after them, which
+ * a later migration runs.
  */
-const namesOf = (steps: readonly Step[]): Exit.Exit<Names[], LoadRefused> => {
-  const told: Names[] = [];
+const runsOf = (
+  steps: readonly Step[],
+  pending: readonly Step[]
+): Exit.Exit<Run[], LoadRefused> => {
+  const runs: Run[] = [];
   let names = Names.now;
-  for (const step of steps.toReversed()) {
-    told.unshift(names);
+  for (const step of [...steps, ...pending].toReversed()) {
     try {
-      names = names.before(step.migration.moves);
+      refuseTwoNames(step.migration.moves);
     } catch (error) {
       return failed(step, error);
     }
+    runs.unshift({ step, names });
+    names = names.undo(step.migration.moves);
   }
-  return Exit.succeed(told);
+  return Exit.succeed(runs.slice(0, steps.length));
 };
 
 const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
@@ -188,15 +196,11 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
   ];
 };
 
-/**
- * Runs the steps of each track on a save, in turn. `after` are steps that
- * follow them and don't run, whose renames still name what the save holds.
- */
 const stepped = (
   save: Save,
   tracks: readonly Track[],
   reached: Partial<Versions>,
-  after: readonly Step[]
+  pending: readonly Step[]
 ): Exit.Exit<Save, LoadRefused> => {
   const steps: Step[] = [];
   for (const { owner, from, to, migrations } of tracks) {
@@ -220,9 +224,9 @@ const stepped = (
   if (steps.length === 0) {
     return Exit.succeed(save);
   }
-  const told = namesOf([...steps, ...after]);
-  if (Exit.isFailure(told)) {
-    return Exit.failCause(told.cause);
+  const runs = runsOf(steps, pending);
+  if (Exit.isFailure(runs)) {
+    return Exit.failCause(runs.cause);
   }
   let contents: SnapshotContents;
   try {
@@ -233,9 +237,9 @@ const stepped = (
     }
     throw error;
   }
-  for (const [at, step] of steps.entries()) {
+  for (const { step, names } of runs.value) {
     try {
-      makeMoves(contents, step.migration.moves, told.value[at]!);
+      makeMoves(contents, step.migration.moves, names);
     } catch (error) {
       return failed(step, error);
     }
@@ -276,21 +280,19 @@ export const migrated = (
   version: number,
   migrations: readonly Migration[]
 ): Exit.Exit<Save, LoadRefused> => {
-  // The steps from that version on, as a load finds them, up to the first
-  // version with none.
-  const after: Step[] = [];
+  const pending: Step[] = [];
   for (let from = version; ; from++) {
     const migration = migrations.find((one) => one.from === from);
     if (migration === undefined) {
       break;
     }
-    after.push({ owner: "the game", from, migration });
+    pending.push({ owner: "the game", from, migration });
   }
   return stepped(
     save,
     [{ owner: "the game", from: save.version, to: version, migrations }],
     { version },
-    after
+    pending
   );
 };
 
