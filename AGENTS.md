@@ -77,7 +77,7 @@ Examples:
 
 A change to the kit or to a game that stops an old save from loading fails CI. Each game of the corpus keeps the saves that builds of the kit wrote of it, as `Save.encode` wrote them, in a folder `saves/` beside the game, and a test loads each with the build of today:
 
-- `packages/arcadekit/test/saves/`, of `test/kitGame.ts`, a game that holds each component, singleton, state and event of the kit that a save can hold. `test/Corpus.test.ts` loads them.
+- `packages/arcadekit/test/saves/`, of `test/kitGame.ts`, a game that holds each component, singleton, state and event of the kit that a save can hold. `test/Corpus.test.ts` and `test/CorpusRenamedPlugin.test.ts` load them.
 - `examples/duel/src/saves/` and `examples/demo/src/saves/`, of the example's `game.ts`. Its `corpus.test.ts` loads them.
 
 A save is named for the kit's version and the day it was written, `<version>-<date>.save`, with `.2` before `.save` for a second of that day, and is never rewritten. The kit's save of 2026-12-01 was written by a checkout of `4769563`, the commit before a transform's position became 64-bit floats. The test states, in `CHANGES_ON_LOAD`, what a load of each save changes. It decodes the save, fits it with `Save.fit` to those changes, and plays a few ticks of an app made from it. A save that the load refuses fails with the load's own message.
