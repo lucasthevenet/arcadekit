@@ -1,19 +1,17 @@
 /**
  * Migrations bring a save that an older version of a game wrote up to the
- * game as it is. A name that changed is declared on the definition, with
- * `Migrate.was`, and what changed beside it is converted by a step, one from
- * each version to the next, an edit of the save that names what the game has
- * now by its definition.
+ * game as it is. A field's name that changed is declared on its definition,
+ * with `Migrate.was`, and what changed beside it is converted by a step, one
+ * from each version to the next, an edit of the save that names what the
+ * game has now by its definition.
  *
  *   const Ship = Component.define("game/Ship", {
- *     shield: Field.f64.pipe(Migrate.was("armor")),  // saved as "armor" before
+ *     shield: Field.f64.pipe(Migrate.was("armor")),
  *   })
  *
- * A load resolves the names first: before each step, it renames each field
- * the save holds under a name `Migrate.was` gives, so a step names a field as
- * the game does. `Migrate.was` takes a field for now, and a step still renames
- * a component, an event, an action, a state or a state's value, by its old
- * name.
+ * Before each step, a load renames each field the save holds under such a
+ * name, so a step names a field as the game does. A step still renames a
+ * component, an event, an action, a state or a state's value.
  *
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
@@ -382,9 +380,8 @@ export class Contents {
   }
 
   /**
-   * Renames a field to one of its definition's. Its values are unchanged. A
-   * load renames a field from a name `Migrate.was` gives before the steps
-   * run, and a step's rename of it from that name throws, saying so.
+   * Renames a field to one of its definition's. Its values are unchanged.
+   * Throws for a name `Migrate.was` gives that the load renamed already.
    */
   renameField<C extends Component>(
     component: C,
@@ -398,7 +395,7 @@ export class Contents {
       listing.fields.some((each) => each.name === name);
     if (now !== undefined && !holds(from) && holds(now)) {
       throw new Error(
-        `"${def.name}.${from}" is renamed "${now}" by \`Migrate.was\` before the steps run: remove the step's \`renameField\`.`
+        `"${def.name}.${from}" was renamed "${now}" by \`Migrate.was\` already: remove the step's \`renameField\`.`
       );
     }
     const field = fieldOf(listing, from);

@@ -33,8 +33,7 @@ export type Change = Data.TaggedEnum<{
   /**
    * The save holds a field under `from`, a name the game's field `to` had
    * before, as `Migrate.was` gives it, and no field named `to`. The load
-   * renamed it, with its values, when `Migrate.was` says, and fitted it as
-   * `to`.
+   * renamed it, with its values, and fitted it as `to`.
    */
   FieldRenamed: {
     readonly component: string;
@@ -112,9 +111,8 @@ const refuseRenamed = (
   }
 };
 
-// The listing's fields, each one saved under a name `Migrate.was` gives renamed
-// to its field, and those renames. A field the listing holds under its name,
-// or under a former name earlier in the listing, is renamed no more.
+// A field the listing holds under its name, or under a former name earlier in
+// the listing, is not renamed.
 const renamedIn = (
   listing: SnapshotComponent,
   def: ComponentDef
@@ -231,9 +229,7 @@ const apply = (save: Contents, def: ComponentDef, change: FieldChange): void =>
     },
   });
 
-// The program's definition of a component the save lists, unless it is stored
-// another way, which the world refuses as it reads it.
-const fitting = (
+const storedAsSaved = (
   listing: SnapshotComponent,
   defOf: (name: string) => ComponentDef | undefined
 ): ComponentDef | undefined => {
@@ -246,8 +242,7 @@ const fitting = (
 
 /**
  * Renames each field a save holds under a name `Migrate.was` gives to the
- * name of its field, with its values, as a load does before each step, and
- * returns the renames.
+ * name of its field, with its values, and returns the renames.
  *
  * @internal
  */
@@ -257,7 +252,7 @@ export const resolveNames = (
 ): readonly Change[] => {
   const renames: FieldChange[] = [];
   for (const listing of save.world.components) {
-    const def = fitting(listing, defOf);
+    const def = storedAsSaved(listing, defOf);
     if (def === undefined) {
       continue;
     }
@@ -367,7 +362,7 @@ export const conform = (
   const { components, stores } = readToStores(bytes);
   const fits: (readonly [ComponentDef, readonly FieldChange[]])[] = [];
   for (const saved of components) {
-    const def = fitting(saved, defOf);
+    const def = storedAsSaved(saved, defOf);
     if (def === undefined) {
       continue;
     }

@@ -284,9 +284,9 @@ export interface ArrayFieldDef<C extends NumberColumn> extends FieldDef<C, C> {
   readonly length: number;
 }
 
-// The prototype of every field, which gives it its `pipe`, so that the field's
-// own properties are its data alone.
-const piped = {
+// `pipe` is on the prototype, so that a field's own properties are its data
+// alone.
+const fieldPrototype = {
   pipe(this: unknown, ...fns: readonly ((value: unknown) => unknown)[]) {
     return fns.reduce((value, fn) => fn(value), this);
   },
@@ -295,7 +295,7 @@ const piped = {
 /** @internal The field of these properties, which pipes as each field does. */
 export const makeField = <F extends FieldDef<unknown, unknown>>(
   properties: Omit<F, "pipe">
-): F => Object.assign(Object.create(piped) as object, properties) as F;
+): F => Object.assign(Object.create(fieldPrototype) as object, properties) as F;
 
 const field = <T, C>(kind: FieldKind): FieldDef<T, C> =>
   makeField<FieldDef<T, C>>({ kind });

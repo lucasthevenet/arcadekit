@@ -1527,8 +1527,7 @@ describe("an array field in an app", () => {
   );
 });
 
-/** A field of each maker of the package, by its maker. */
-const eachMade = {
+const fieldOfEachMaker = {
   f32: Field.f32,
   f64: Field.f64,
   i32: Field.i32,
@@ -1548,7 +1547,7 @@ const eachMade = {
 
 describe("a field's pipe", () => {
   it("passes the field to each function in turn, whichever maker made it", () => {
-    for (const [name, field] of Object.entries(eachMade)) {
+    for (const [name, field] of Object.entries(fieldOfEachMaker)) {
       expect(
         field.pipe(
           (piped) => [piped],
@@ -1561,15 +1560,15 @@ describe("a field's pipe", () => {
         name
       ).toBe(field);
     }
-    expectTypeOf(eachMade.array.pipe((field) => field)).toEqualTypeOf<
-      typeof eachMade.array
+    expectTypeOf(fieldOfEachMaker.array.pipe((field) => field)).toEqualTypeOf<
+      typeof fieldOfEachMaker.array
     >();
   });
 });
 
 describe("a field piped to Migrate.was", () => {
   it("is the field it was given, of its type, with the names it had, and pipes, whichever maker made it", () => {
-    for (const [name, field] of Object.entries(eachMade)) {
+    for (const [name, field] of Object.entries(fieldOfEachMaker)) {
       const renamed = field.pipe(Migrate.was("old", "older"));
       expect(renamed, name).toEqual({ ...field, was: ["old", "older"] });
       expect(
@@ -1580,7 +1579,7 @@ describe("a field piped to Migrate.was", () => {
     }
     expectTypeOf(
       Field.array(Field.u16, 3).pipe(Migrate.was("old"))
-    ).toEqualTypeOf<typeof eachMade.array>();
+    ).toEqualTypeOf<typeof fieldOfEachMaker.array>();
     expectTypeOf(Field.u8.pipe(Migrate.was("old"))).toEqualTypeOf<
       typeof Field.u8
     >();

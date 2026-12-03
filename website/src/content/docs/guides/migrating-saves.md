@@ -113,7 +113,6 @@ export const Game = App.define({
   version: 1,
   migrations: [
     Migrate.step(0, (save) => {
-      // Saved as "armor" or "plating", the field is "shield" to each step.
       save.mapField(Ship, "shield", (armor: number) => armor * 10);
     }),
   ],
@@ -218,7 +217,7 @@ A step, the game's or a plugin's, is given the whole save as `Migrate.Contents`,
 | --- | --- |
 | `renameComponent(old, Def)` | Renames a component or a singleton to its definition's name, with what its change queries had yet to visit, so they go on from where they were |
 | `removeComponent(old)` | Removes a component and every entity's values of it. The entities remain |
-| `renameField(Def, old, field)` | Renames a field to one of the definition's, unless the field gives `old` with [`Migrate.was`](#rename-a-field) and the load renamed it already |
+| `renameField(Def, old, field)` | Renames a field to one of the definition's. Throws for a name the field gives with [`Migrate.was`](#rename-a-field) |
 | `addField(Def, field, value)` | Adds a field of the definition's, of its kind and at its place, with one value for every entity |
 | `removeField(Def, old)` | Removes a field the definition no longer has |
 | `mapField(Def, field, map)` | Changes a field to the definition's kind, each value computed from the old one |

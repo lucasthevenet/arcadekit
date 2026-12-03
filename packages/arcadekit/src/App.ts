@@ -596,8 +596,7 @@ export interface Options<
    * A field whose name changed gives the names it had with `Migrate.was`,
    * piped: `Field.f64.pipe(Migrate.was("armor"))`. At any version, the load
    * renames each field the save holds under one of them before each step
-   * runs, so a step names the field as the game does, and the rename needs
-   * no migration and no new version.
+   * runs, so a step names the field as the game does.
    *
    * The load then fits each component of the save to the game's, matching
    * fields by name, and logs a warning that lists what it changed, the

@@ -1956,7 +1956,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
   );
 
   it.effect(
-    "renames by `Migrate.was` before the steps run, so that a step names a field as the game does, and lists the rename once, with what the load fitted",
+    "renames by `Migrate.was` before each step runs, so that a step names a field as the game does, and lists the rename once, with what the load fitted",
     () =>
       Effect.gen(function* () {
         const Oar = Component.define("sv/Oar", {
@@ -2035,7 +2035,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
         const error = refusal(Save.fit(Game, save));
         expect(error.problem).toBe("migration failed");
         expect(error.message).toBe(
-          'The migration of the game from version 0 to version 1 failed: "sv/Hull.armor" is renamed "shield" by `Migrate.was` before the steps run: remove the step\'s `renameField`.'
+          'The migration of the game from version 0 to version 1 failed: "sv/Hull.armor" was renamed "shield" by `Migrate.was` already: remove the step\'s `renameField`.'
         );
       })
   );

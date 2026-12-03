@@ -156,8 +156,6 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
   ];
 };
 
-// The save brought up by the tracks' steps, with what it holds under a name
-// `Migrate.was` gives renamed before each step, and those renames.
 const stepped = (
   save: Save,
   tracks: readonly Track[],
@@ -236,8 +234,7 @@ const stepped = (
 
 /**
  * `Migrate.migrate` as an `Exit`: a save brought up to a version of the game
- * by the game's steps alone, each given the fields `Migrate.was` renames
- * under their names, as a load into a new world gives them.
+ * by the game's steps alone.
  *
  * @internal
  */
@@ -260,8 +257,6 @@ export const migrated = (
  * Fills an empty world, with the app's stores attached to it, from a save,
  * brought up to the game's versions and fitted to its components and events
  * first, and returns the save as it was loaded, with what fitting it changed.
- * Before each step, and as it fits, the load renames each field the save
- * holds under a name `Migrate.was` gives.
  *
  * @internal
  */
