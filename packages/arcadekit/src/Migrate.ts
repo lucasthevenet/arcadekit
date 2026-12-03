@@ -383,13 +383,24 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
 });
 
 /**
- * Gives a plugin a name it had, piped where the plugin is made.
+ * Gives a plugin a name it had, piped where the plugin is made, so that a
+ * load finds the version a save holds of it under that name.
  *
  *   const Physics = Plugin.make("physics/Physics", { version: 2, migrations }).pipe(
  *     Migrate.was("physics/Motion")
  *   )
  *
- * A plugin renamed twice pipes `Migrate.was` once for each name it had.
+ * A save records each plugin's version by the plugin's name. A load reads
+ * the version under the plugin's name now when the save lists it, and
+ * otherwise under the first of the names `Migrate.was` gave the plugin, in
+ * the order given, that the save lists, and runs the plugin's steps from
+ * there. A save made after the load lists the plugin under its name now.
+ *
+ * Every other rename is a move of a step, and a step runs from a version of
+ * whoever owns what it renames. A load finds a plugin's version by the
+ * plugin's name, so no version of the plugin can hold a rename of that name:
+ * the plugin gives the name it had here, on its definition. A plugin renamed
+ * twice pipes `Migrate.was` once for each name it had.
  *
  * It returns the plugin given, with the name added to those it had, so a
  * game or a plugin that took the plugin before holds it still.
@@ -400,6 +411,9 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
  * - For a name a plugin had that is another plugin's name, or that two
  *   plugins had, among every plugin a game reaches, `App.make` dies and
  *   `Save.fit` throws.
+ * - A load that runs no step leaves the save's list of plugins as given, so
+ *   `Save.fit` returns the save with the plugin under the name it had.
+ * - No save holds the names `Migrate.was` gives.
  *
  * @category Combinators
  */
