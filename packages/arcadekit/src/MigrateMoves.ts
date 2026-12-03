@@ -630,8 +630,8 @@ const renameState = (
   from: string,
   to: string
 ): void => {
-  const named = world.components.filter(({ name }) => isOfState(name, from));
-  if (named.length === 0) {
+  const parts = world.components.filter(({ name }) => isOfState(name, from));
+  if (parts.length === 0) {
     return;
   }
   if (world.components.some(({ name }) => isOfState(name, to))) {
@@ -639,7 +639,7 @@ const renameState = (
       `The save already holds the state "${to}", or an entity scoped to one of its values.`
     );
   }
-  for (const component of named) {
+  for (const component of parts) {
     renameComponent(
       world,
       component,
