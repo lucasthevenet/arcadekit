@@ -552,10 +552,33 @@ export class Names {
 }
 
 /**
- * A name the save doesn't hold, which a step's renames move each name aside
- * to first, so that one can take a name another moves away from.
+ * Names the save holds nowhere, which a step's renames move each name aside
+ * to first, so that one can take a name another moves away from. Each starts
+ * with a run of NULs that no name the save holds has in it, nor a field's
+ * name, nor a string a singleton holds, as a state's value.
  */
-const aside = (at: number): string => `\u0000${at}`;
+const asidesIn = (world: SnapshotContents): ((at: number) => string) => {
+  const held = [
+    ...world.components.flatMap(({ name, fields }) => [
+      name,
+      ...fields.map((field) => field.name),
+    ]),
+    ...waitingIn(world).map(({ name }) => name),
+    ...queuedIn(world).map(({ name }) => name),
+    ...world.singletons.flatMap(({ columns }) =>
+      Object.values(columns).flatMap((column) =>
+        Array.isArray(column)
+          ? column.filter((value) => typeof value === "string")
+          : []
+      )
+    ),
+  ];
+  let prefix = "\u0000";
+  while (held.some((name) => name.includes(prefix))) {
+    prefix += "\u0000";
+  }
+  return (at) => `${prefix}${at}`;
+};
 
 const renameEvent = (
   world: SnapshotContents,
@@ -652,6 +675,7 @@ const renameDefinitions = (
   renames: readonly MoveOf<"Rename">[],
   names: Names
 ): void => {
+  const aside = asidesIn(world);
   renames.forEach(({ definition, old }, at) => {
     renameDefinition(world, definition, old, aside(at));
   });
@@ -726,6 +750,7 @@ const renameKeys = (
       to: names.key(definition, key),
     }))
   );
+  const aside = asidesIn(world);
   renames.forEach(({ definition, from }, at) => {
     renameKey(world, definition, names, from, aside(at));
   });
