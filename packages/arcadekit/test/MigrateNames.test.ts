@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit } from "effect";
 
-import type { ComponentDef } from "../src/Ecs/index.ts";
+import { World as EcsWorld, readSnapshot } from "../src/Ecs/index.ts";
+import type { ComponentDef, SnapshotContents } from "../src/Ecs/index.ts";
 import {
   App,
   Commands,
@@ -13,6 +14,39 @@ import {
   Save,
   World,
 } from "../src/index.ts";
+
+/** A save of a world that holds one entity of a component, of a version of the game. */
+const savedWith = (
+  version: number,
+  component: ComponentDef,
+  values: Record<string, number>
+): Save.Save => {
+  const world = new EcsWorld();
+  world.spawn(component.of(values));
+  return { version, world: world.snapshot() };
+};
+
+/** The names of the components a save holds, with the names of their fields. */
+const namesIn = (save: Save.Save) =>
+  readSnapshot(save.world).components.map(
+    ({ name, fields }) =>
+      `${name}: ${fields.map((field) => field.name).join(", ")}`
+  );
+
+/** Renames a field of a component in a save's world by hand, as no move does. */
+const renameByHand =
+  (component: string, from: string, to: string) =>
+  (world: SnapshotContents): void => {
+    const listed = world.components.find((each) => each.name === component)!;
+    listed.fields.find((field) => field.name === from)!.name = to;
+    for (const table of world.tables) {
+      const columns = table.columns[component];
+      if (columns?.[from] !== undefined) {
+        columns[to] = columns[from];
+        delete columns[from];
+      }
+    }
+  };
 
 /** A save of an app started fresh. */
 const saveOf = <E>(made: Effect.Effect<App.Any, E>) =>
@@ -123,6 +157,64 @@ describe("a name a game used again", () => {
           { points: [70], shields: [] },
           { points: [90], shields: [2] },
         ]);
+      })
+  );
+
+  it.effect(
+    "renames a component renamed in two versions by the step of each, the later finding nothing in a save the earlier renamed",
+    () =>
+      Effect.gen(function* () {
+        const saves = [
+          savedWith(0, Component.define("rn/Vim", { points: Field.f32 }), {
+            points: 1,
+          }),
+          savedWith(1, Component.define("rn/Verve", { points: Field.f32 }), {
+            points: 2,
+          }),
+        ];
+        const Vigor = Component.define("rn/Vigor", { points: Field.f32 });
+        const migrations = [
+          Migrate.step(0, [Migrate.rename(Vigor, "rn/Vim")]),
+          Migrate.step(1, [Migrate.rename(Vigor, "rn/Verve")]),
+        ];
+        for (const save of saves) {
+          expect(namesIn(yield* Migrate.migrate(save, 2, migrations))).toEqual([
+            "rn/Vigor: points",
+          ]);
+        }
+      })
+  );
+
+  it.effect(
+    "refuses a save whose field a later step renames again, unless the earlier step renames it to the name it had then by hand",
+    () =>
+      Effect.gen(function* () {
+        const old = savedWith(
+          0,
+          Component.define("rn/Pep", { hp: Field.f32 }),
+          {
+            hp: 1,
+          }
+        );
+        const Pep = Component.define("rn/Pep", { pts: Field.f32 });
+        const later = Migrate.step(1, [Migrate.rename(Pep, { pts: "points" })]);
+        const refused = yield* Effect.flip(
+          Migrate.migrate(old, 2, [
+            Migrate.step(0, [Migrate.rename(Pep, { pts: "hp" })]),
+            later,
+          ])
+        );
+        expect(refused.problem).toBe("migration failed");
+        expect(refused.message).toBe(
+          'The migration of the game from version 1 to version 2 failed: "rn/Pep" has no field named "points" in the save. It has: pts.'
+        );
+        const byHand = yield* Migrate.migrate(old, 2, [
+          Migrate.step(0, [
+            Migrate.edit(renameByHand("rn/Pep", "hp", "points")),
+          ]),
+          later,
+        ]);
+        expect(namesIn(byHand)).toEqual(["rn/Pep: pts"]);
       })
   );
 });
