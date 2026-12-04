@@ -174,12 +174,19 @@ const runsOf = (
 /**
  * The tracks of a load, in the order it runs them: the kit's, each plugin's
  * that the save lists, under the name it had in the save's version of the
- * game, and the game's. A save that the game's own version refuses is read
- * under the plugins' names now, and refused at the game's track. A plugin
- * that a step renames, and that a later step finds added after it, is read
- * as added since, and the load refused when it runs the steps.
+ * game, and the game's. A save that the game's steps can't bring up to date
+ * has no plugin's track, so the load refuses it for the game, after the kit.
+ * A plugin that a step renames and that a later step finds added after it is
+ * read as added since, and the load is refused only when the save is old
+ * enough to run the step that renames it.
  */
 const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
+  const ofKit: Track = {
+    owner: "the kit",
+    from: save.kit ?? 0,
+    to: kit.version,
+    migrations: kit.migrations,
+  };
   const ofGame: Track = {
     owner: "the game",
     from: save.version,
@@ -187,39 +194,36 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
     migrations: game.migrations,
   };
   const gameSteps = stepsOf(ofGame);
-  const names = Exit.isSuccess(gameSteps)
-    ? gameSteps.value.reduceRight(
-        (after, { migration }) => after.undo(migration),
-        Names.now
-      )
-    : Names.now;
-  const plugins = flatten(game.plugins);
+  if (Exit.isFailure(gameSteps)) {
+    return [ofKit, ofGame];
+  }
+  const names = gameSteps.value.reduceRight(
+    (after, { migration }) => after.undo(migration),
+    Names.now
+  );
   const listed = save.plugins;
   return [
-    {
-      owner: "the kit",
-      from: save.kit ?? 0,
-      to: kit.version,
-      migrations: kit.migrations,
-    },
-    ...plugins.flatMap(({ name, version, migrations }): Track[] => {
-      const owner = `the plugin "${name}"`;
-      if (listed === undefined) {
-        return [{ owner, from: 0, to: version, migrations }];
+    ofKit,
+    ...flatten(game.plugins).flatMap(
+      ({ name, version, migrations }): Track[] => {
+        const owner = `the plugin "${name}"`;
+        if (listed === undefined) {
+          return [{ owner, from: 0, to: version, migrations }];
+        }
+        const as = names.listed(name);
+        if (as === undefined || !Object.hasOwn(listed, as)) {
+          return [];
+        }
+        return [
+          {
+            owner: as === name ? owner : `${owner} listed as "${as}"`,
+            from: listed[as]!,
+            to: version,
+            migrations,
+          },
+        ];
       }
-      const as = names.listed(name);
-      if (as === undefined || !Object.hasOwn(listed, as)) {
-        return [];
-      }
-      return [
-        {
-          owner: as === name ? owner : `${owner} listed as "${as}"`,
-          from: listed[as]!,
-          to: version,
-          migrations,
-        },
-      ];
-    }),
+    ),
     ofGame,
   ];
 };

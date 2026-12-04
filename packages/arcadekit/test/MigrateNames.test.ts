@@ -1011,6 +1011,49 @@ describe("a plugin a step of the game renames", () => {
         }
       })
   );
+
+  it.effect(
+    "is not read in a save that the game's steps can't bring up to date, which the load refuses for the game, after the kit",
+    () =>
+      Effect.gen(function* () {
+        const Shipyard = Plugin.make("pn/Shipyard", {
+          version: 2,
+          migrations: recording([], "pn/Shipyard", 2),
+        });
+        const game = App.define({
+          plugins: [Shipyard, Plugin.make("pn/Hangar", {})],
+          version: 2,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Shipyard, "pn/Hangar")]),
+          ],
+        });
+        const refused = (save: Save.Save) =>
+          Effect.map(
+            Effect.flip(Save.fit(game, save)),
+            ({ problem, message }) => ({
+              problem,
+              message,
+            })
+          );
+        expect(yield* refused(listing(0, { "pn/Hangar": 1 }))).toEqual({
+          problem: "no migration",
+          message:
+            "The save was written by version 0 of the game, and this is version 2. There is no migration from version 1 to version 2.",
+        });
+        expect(yield* refused(listing(3, { "pn/Hangar": 1 }))).toEqual({
+          problem: "newer version",
+          message:
+            "The save was written by version 3 of the game, and this is version 2. An earlier version cannot read what a later one wrote.",
+        });
+        expect(
+          yield* refused({ ...listing(0, { "pn/Hangar": 1 }), kit: 1 })
+        ).toEqual({
+          problem: "newer version",
+          message:
+            "The save was written by version 1 of the kit, and this is version 0. An earlier version cannot read what a later one wrote.",
+        });
+      })
+  );
 });
 
 describe("the renames of one step", () => {
