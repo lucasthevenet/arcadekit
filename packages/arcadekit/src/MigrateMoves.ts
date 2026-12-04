@@ -12,7 +12,7 @@ import type {
 } from "./Ecs/contents.ts";
 import { renameInChanges } from "./Ecs/query.ts";
 import { Event, STORE } from "./Event.ts";
-import type { Component, Definition, Move } from "./Migrate.ts";
+import type { Component, Definition, Migration, Move } from "./Migrate.ts";
 import { VISITS, VisitsData } from "./SaveWorld.ts";
 import { State } from "./State.ts";
 
@@ -529,17 +529,40 @@ export const refuseTwoNames = (moves: readonly Move[]): void => {
 };
 
 /**
+ * Why a plugin was added after a step: the step, from version `from`,
+ * renames the plugin named `by` now from `name`, the name the first plugin
+ * has just after the step.
+ */
+interface Taken {
+  readonly from: number;
+  readonly by: string;
+  readonly name: string;
+}
+
+/**
  * @internal The names a save holds just after a step, of each definition,
  * of each field or state's value of one, and of each plugin, found by their
- * names now.
+ * names now. A plugin that a step doesn't rename, and that has just after the
+ * step the name the step renames another plugin from, was added after the
+ * step, and has no name before it.
  */
 export class Names {
-  static readonly now = new Names(new Map());
+  static readonly now = new Names(new Map(), new Map(), new Map());
 
   private readonly saved: ReadonlyMap<string, string>;
+  /** The name of each plugin a later step renames, by its name now. */
+  private readonly plugins: ReadonlyMap<string, string>;
+  /** Each plugin a later step found added after it, by its name now. */
+  private readonly added: ReadonlyMap<string, Taken>;
 
-  private constructor(saved: ReadonlyMap<string, string>) {
+  private constructor(
+    saved: ReadonlyMap<string, string>,
+    plugins: ReadonlyMap<string, string>,
+    added: ReadonlyMap<string, Taken>
+  ) {
     this.saved = saved;
+    this.plugins = plugins;
+    this.added = added;
   }
 
   of(definition: Definition): string {
@@ -555,49 +578,62 @@ export class Names {
   }
 
   plugin(name: string): string {
-    return this.saved.get(slotOf("plugins", undefined, name)) ?? name;
+    return this.plugins.get(name) ?? name;
   }
 
-  /** The names just before a step: these, with the step's renames undone. */
-  undo(moves: readonly Move[]): Names {
-    const saved = new Map(this.saved);
-    for (const { list, holder, now, old } of renamesIn(moves)) {
-      saved.set(slotOf(list, holder, now), old);
-    }
-    return new Names(saved);
+  /** A plugin's name, or none for a plugin added after a later step. */
+  listed(name: string): string | undefined {
+    return this.added.has(name) ? undefined : this.plugin(name);
   }
-}
 
-/**
- * @internal The name a save of the version before `steps` lists each plugin
- * under, by its name now: its name now with the renames of each step undone,
- * the last step first, as `Names` undoes them. A plugin that a step doesn't
- * rename, and that has just after the step the name the step renames another
- * plugin from, was added after the step, and has no name before it.
- */
-export const listedNames = (
-  plugins: readonly string[],
-  steps: readonly (readonly Move[])[]
-): ReadonlyMap<string, string> => {
-  const listed = new Map(plugins.map((name) => [name, name]));
-  for (const moves of steps.toReversed()) {
-    const olds = new Map(
-      renamesIn(moves)
-        .filter(({ list }) => list === "plugins")
-        .map(({ now, old }) => [now, old])
-    );
-    const taken = new Set(olds.values());
-    for (const [now, name] of listed) {
-      const old = olds.get(now);
-      if (old !== undefined) {
-        listed.set(now, old);
-      } else if (taken.has(name)) {
-        listed.delete(now);
+  /**
+   * Throws for a step that renames a plugin which a later step found added
+   * after it, as the later step renames another plugin from the name the
+   * first has: two plugins of one name in one version.
+   */
+  refuseTaken(moves: readonly Move[]): void {
+    for (const { list, now, old } of renamesIn(moves)) {
+      const taken = list === "plugins" ? this.added.get(now) : undefined;
+      if (taken !== undefined) {
+        throw new Error(
+          `It renames the plugin "${now}" from "${old}", and the step from version ${taken.from} renames the plugin "${taken.by}" from "${taken.name}", so both are named "${taken.name}" in version ${taken.from}.`
+        );
       }
     }
   }
-  return listed;
-};
+
+  /** The names just before a step: these, with the step's renames undone. */
+  undo({ from, moves }: Migration): Names {
+    const saved = new Map(this.saved);
+    const plugins = new Map(this.plugins);
+    const added = new Map(this.added);
+    const renames = renamesIn(moves);
+    const renamed = new Set(
+      renames.filter(({ list }) => list === "plugins").map(({ now }) => now)
+    );
+    for (const { list, holder, now, old } of renames) {
+      if (list !== "plugins") {
+        saved.set(slotOf(list, holder, now), old);
+        continue;
+      }
+      for (const named of this.pluginsNamed(old)) {
+        if (!renamed.has(named) && !added.has(named)) {
+          added.set(named, { from, by: now, name: old });
+        }
+      }
+      plugins.set(now, old);
+    }
+    return new Names(saved, plugins, added);
+  }
+
+  /** The plugins named `name`, by their names now, which may be no plugin of the game's. */
+  private pluginsNamed(name: string): string[] {
+    const renamed = [...this.plugins]
+      .filter(([, then]) => then === name)
+      .map(([now]) => now);
+    return this.plugins.has(name) ? renamed : [...renamed, name];
+  }
+}
 
 /**
  * Names the save holds nowhere, which a step's renames move each name aside
@@ -733,9 +769,12 @@ const renameDefinitions = (
 };
 
 /**
- * Renames the versions a save lists of plugins, each to the plugin's name
- * `names` gives it, all at once, so two can swap names. It throws on a
- * rename onto a name the save lists that no rename of the step frees.
+ * Lists under each plugin's name that `names` gives it the version a save
+ * lists under the name a step renames it from, or nothing when it lists none
+ * there, all at once, so two can swap names. In that version no other plugin
+ * has the name, so what the save lists under it that no rename of the step
+ * moves away is of a plugin the game doesn't have then, and the step replaces
+ * or removes it.
  */
 const renamePlugins = (
   listed: Record<string, number> | undefined,
@@ -745,20 +784,22 @@ const renamePlugins = (
   if (listed === undefined) {
     return;
   }
-  const moved = new Map(
-    renames
-      .filter(({ old }) => Object.hasOwn(listed, old))
-      .map(({ plugin, old }) => [old, names.plugin(plugin.name)])
+  const versions = renames.map(
+    ({ plugin, old }) =>
+      [
+        names.plugin(plugin.name),
+        Object.hasOwn(listed, old) ? listed[old] : undefined,
+      ] as const
   );
-  const versions = [...moved].map(([old, to]) => [to, listed[old]!] as const);
-  for (const old of moved.keys()) {
+  for (const { old } of renames) {
     delete listed[old];
   }
-  for (const [to, version] of versions) {
-    if (Object.hasOwn(listed, to)) {
-      throw new Error(`The save already lists a plugin named "${to}".`);
+  for (const [name, version] of versions) {
+    if (version === undefined) {
+      delete listed[name];
+    } else {
+      listed[name] = version;
     }
-    listed[to] = version;
   }
 };
 

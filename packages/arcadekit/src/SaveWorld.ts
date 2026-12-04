@@ -13,12 +13,7 @@ import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { EventBus } from "./EventBus.ts";
 import type { Migration } from "./Migrate.ts";
-import {
-  Names,
-  listedNames,
-  makeMoves,
-  refuseTwoNames,
-} from "./MigrateMoves.ts";
+import { Names, makeMoves, refuseTwoNames } from "./MigrateMoves.ts";
 import { flatten } from "./PluginOrder.ts";
 import { LoadRefused, Refused } from "./Save.ts";
 import type { Fitted, Save } from "./Save.ts";
@@ -166,11 +161,12 @@ const runsOf = (
   for (const step of [...steps, ...pending].toReversed()) {
     try {
       refuseTwoNames(step.migration.moves);
+      names.refuseTaken(step.migration.moves);
     } catch (error) {
       return failed(step, error);
     }
     runs.unshift({ step, names });
-    names = names.undo(step.migration.moves);
+    names = names.undo(step.migration);
   }
   return Exit.succeed(runs.slice(0, steps.length));
 };
@@ -179,7 +175,9 @@ const runsOf = (
  * The tracks of a load, in the order it runs them: the kit's, each plugin's
  * that the save lists, under the name it had in the save's version of the
  * game, and the game's. A save that the game's own version refuses is read
- * under the plugins' names now, and refused at the game's track.
+ * under the plugins' names now, and refused at the game's track. A plugin
+ * that a step renames, and that a later step finds added after it, is read
+ * as added since, and the load refused when it runs the steps.
  */
 const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
   const ofGame: Track = {
@@ -189,13 +187,13 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
     migrations: game.migrations,
   };
   const gameSteps = stepsOf(ofGame);
+  const names = Exit.isSuccess(gameSteps)
+    ? gameSteps.value.reduceRight(
+        (after, { migration }) => after.undo(migration),
+        Names.now
+      )
+    : Names.now;
   const plugins = flatten(game.plugins);
-  const listedAs = listedNames(
-    plugins.map(({ name }) => name),
-    Exit.isSuccess(gameSteps)
-      ? gameSteps.value.map(({ migration }) => migration.moves)
-      : []
-  );
   const listed = save.plugins;
   return [
     {
@@ -209,7 +207,7 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
       if (listed === undefined) {
         return [{ owner, from: 0, to: version, migrations }];
       }
-      const as = listedAs.get(name);
+      const as = names.listed(name);
       if (as === undefined || !Object.hasOwn(listed, as)) {
         return [];
       }

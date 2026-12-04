@@ -60,7 +60,8 @@
  *
  * A step renames each definition, field, value or plugin from one name, and
  * each old name to one of them. A step that does otherwise refuses every
- * save it runs on.
+ * save it runs on. Two steps that give two plugins one name in one version
+ * refuse every save they both run on.
  *
  * A move that throws fails the load with `"migration failed"`, and the
  * message says what in the save stopped it. A message about the save's
@@ -227,24 +228,27 @@ interface FieldChanges<S extends Fields> {
  *   Migrate.rename(Health, { points: "hp" })
  *   Migrate.rename(Phase, { playing: "play" })
  *
- * Given a plugin, in a step of the game's, it renames the version the save
- * lists under the name `old` to the plugin's name in the version the step
- * migrates to. A load reads the plugin's version under the name it had in
- * the save's version of the game, and runs its steps from there.
+ * Given a plugin, in a step of the game's, it lists under the plugin's name
+ * in the version the step migrates to the version the save lists under the
+ * name `old`, or nothing when the save lists none there. In that version no
+ * other plugin has the name, so the step replaces or removes what the save
+ * lists under it that no rename of the step moves away. A load reads the
+ * plugin's version under the name it had in the save's version of the game,
+ * and runs its steps from there.
  *
  *   Migrate.rename(Shipyard, "mp/Hangar")
  *
  * A step of the kit's or of a plugin's renames no plugin: only the game's
  * version says which name a save lists a plugin under. Such a step doesn't
- * compile in a plugin's `migrations`, and `Plugin.make` throws on one.
+ * compile in a plugin's `migrations`, and `Plugin.make` throws on one. Two
+ * steps of the game's that give two plugins one name in one version refuse
+ * every save they both run on.
  *
  * A save that holds nothing under the name it had is left as it is, and so
- * is a component with no field of the name it had, a state the save holds
- * nowhere at the value it had, and a save that lists no plugin of the name
- * it had. A rename onto a name the save holds that no drop or rename of the
- * same step frees, of a definition, a field or a state's value, throws, and
- * so does a rename of a plugin onto a name the save lists that no rename of
- * the same step frees.
+ * is a component with no field of the name it had, and a state the save
+ * holds nowhere at the value it had. A rename onto a name the save holds
+ * that no drop or rename of the same step frees, of a definition, a field or
+ * a state's value, throws.
  *
  * @category Moves
  */
@@ -427,9 +431,10 @@ export const step = <M extends Move>(
  * Migrates a save to a version of the game, one step at a time, as a game's
  * `migrations` do when it loads the save. It runs these steps alone, and
  * leaves the versions the save holds of the kit and of the plugins as they
- * are. A step that renames a plugin moves the version the save lists of it
- * to the plugin's name. A save already at that version is returned
- * unchanged. `Save.fit` runs the kit's, each plugin's and the game's.
+ * are. A step that renames a plugin lists under the plugin's name the
+ * version the save lists under its old name, or nothing when the save lists
+ * none there. A save already at that version is returned unchanged.
+ * `Save.fit` runs the kit's, each plugin's and the game's.
  *
  * Migrated to a version before the last step, the save holds the names of
  * that version, and lists its plugins under their names in that version.
@@ -440,9 +445,9 @@ export const step = <M extends Move>(
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later
  * version, `"no migration"` when a step is missing from the save's version to
  * the last step, `"migration failed"` when a step throws, leaves a value that
- * can't be saved, or renames a name from two or two from one, and a
- * snapshot's own problems when the save's world can't be read or written
- * back.
+ * can't be saved, or renames a name from two or two from one, or when two
+ * steps give two plugins one name in one version, and a snapshot's own
+ * problems when the save's world can't be read or written back.
  *
  * @category Migrations
  */
