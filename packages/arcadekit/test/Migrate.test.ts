@@ -683,8 +683,10 @@ describe("a save from another version of the game", () => {
       Migrate.rename(Struck, { damage: "hurt" }),
       // @ts-expect-error a payload is one its schema gives the type of
       Migrate.to(Struck, { payload: () => ({ damage: "lots" }) }),
+      // @ts-expect-error a plugin is renamed from a name, and has no fields
+      Migrate.rename(Plugin.make("mg/Crane", {}), { doors: "gates" }),
     ];
-    expect(moves).toHaveLength(10);
+    expect(moves).toHaveLength(11);
   });
 
   it("is made of moves alone: no step takes a function, and no class edits a save", () => {
@@ -1833,45 +1835,6 @@ describe("a save from another version of a plugin", () => {
       })
   );
 
-  it("takes in a plugin's migrations what Migrate.step makes", () => {
-    const Typed = Plugin.make("mp/Typed", {
-      version: 1,
-      migrations: [Migrate.step(0, [])],
-    });
-    expectTypeOf(Typed.migrations).toEqualTypeOf<
-      readonly Migrate.Migration[]
-    >();
-    expectTypeOf(Migrate.step(0, [])).toEqualTypeOf<Migrate.Migration>();
-    const moves: Migrate.Move[] = [];
-    const steps: Migrate.Migration[] = [Migrate.step(0, moves)];
-    Plugin.make("mp/Listed", { version: 1, migrations: steps });
-    expectTypeOf(Typed.version).toEqualTypeOf<number>();
-    Plugin.make("mp/Untyped", {
-      // @ts-expect-error a step is from a version, a number, as Migrate.step makes it
-      migrations: [{ from: "0", moves: [] }],
-    });
-  });
-
-  it("takes in a plugin's migrations no rename of a plugin, which a step of the game makes, and throws on one where the plugin is made", () => {
-    const steps = [
-      Migrate.step(0, [
-        Migrate.rename(Dock2, "mp/Bay"),
-        Migrate.rename(Hangar2, "mp/Shed"),
-      ]),
-    ];
-    expect(() =>
-      Plugin.make("mp/Yard", { version: 1, migrations: steps })
-    ).toThrow(
-      'The step from version 0 of the plugin "mp/Yard" renames the plugin "mp/Hangar" from "mp/Shed". Only the game\'s version says which name a save lists a plugin under: rename it in a step of the game.'
-    );
-    expect(
-      App.define({ plugins: [Hangar2], version: 1, migrations: steps })
-        .migrations
-    ).toBe(steps);
-    // @ts-expect-error a plugin is renamed from a name, and has no fields
-    void (() => Migrate.rename(Hangar2, { doors: "gates" }));
-  });
-
   it.effect(
     "is brought up to the plugin's version from the version it saved under the name a step of the game renames it from, and then lists it under its name now",
     () =>
@@ -2062,4 +2025,43 @@ describe("a save from another version of a plugin", () => {
         });
       })
   );
+});
+
+describe("a plugin's migrations", () => {
+  it("take what Migrate.step makes, of any list of moves", () => {
+    const Typed = Plugin.make("mp/Typed", {
+      version: 1,
+      migrations: [Migrate.step(0, [])],
+    });
+    expectTypeOf(Typed.migrations).toEqualTypeOf<
+      readonly Migrate.Migration[]
+    >();
+    expectTypeOf(Migrate.step(0, [])).toEqualTypeOf<Migrate.Migration>();
+    const moves: Migrate.Move[] = [];
+    const steps: Migrate.Migration[] = [Migrate.step(0, moves)];
+    Plugin.make("mp/Listed", { version: 1, migrations: steps });
+    expectTypeOf(Typed.version).toEqualTypeOf<number>();
+    Plugin.make("mp/Untyped", {
+      // @ts-expect-error a step is from a version, a number, as Migrate.step makes it
+      migrations: [{ from: "0", moves: [] }],
+    });
+  });
+
+  it("throw where the plugin is made on a step that renames a plugin, which a step of the game takes", () => {
+    const steps = [
+      Migrate.step(0, [
+        Migrate.rename(Dock2, "mp/Bay"),
+        Migrate.rename(Hangar2, "mp/Shed"),
+      ]),
+    ];
+    expect(() =>
+      Plugin.make("mp/Yard", { version: 1, migrations: steps })
+    ).toThrow(
+      'The step from version 0 of the plugin "mp/Yard" renames the plugin "mp/Hangar" from "mp/Shed". Only the game\'s version says which name a save lists a plugin under: rename it in a step of the game.'
+    );
+    expect(
+      App.define({ plugins: [Hangar2], version: 1, migrations: steps })
+        .migrations
+    ).toBe(steps);
+  });
 });

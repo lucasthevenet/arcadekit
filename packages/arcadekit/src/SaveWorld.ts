@@ -161,7 +161,7 @@ const runsOf = (
   for (const step of [...steps, ...pending].toReversed()) {
     try {
       refuseTwoNames(step.migration.moves);
-      names.refuseTaken(step.migration.moves);
+      names.refuseRenamesOfAddedAfterLaterStep(step.migration.moves);
     } catch (error) {
       return failed(step, error);
     }
@@ -210,7 +210,7 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
         if (listed === undefined) {
           return [{ owner, from: 0, to: version, migrations }];
         }
-        const as = names.listed(name);
+        const as = names.pluginUnlessAddedAfterLaterStep(name);
         if (as === undefined || !Object.hasOwn(listed, as)) {
           return [];
         }

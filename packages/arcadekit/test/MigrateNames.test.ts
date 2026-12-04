@@ -86,7 +86,6 @@ const recording = (ran: string[], who: string, version: number) =>
     ])
   );
 
-/** The steps of plugins that a load of the save ran, and the plugins the save lists after it. */
 const loadedBy = (
   ran: string[],
   game: Parameters<typeof Save.fit>[0],
@@ -98,12 +97,7 @@ const loadedBy = (
     return { steps, plugins };
   });
 
-/**
- * Expects a load of the save to run the steps of plugins that a load of the
- * save migrated first to each version of the game from its own runs, and
- * returns what `loadedBy` gives for the save.
- */
-const expectEachWay = (
+const expectSameStepsMigratedFirst = (
   ran: string[],
   game: Parameters<typeof Save.fit>[0],
   save: Save.Save
@@ -827,8 +821,6 @@ describe("a plugin a step of the game renames", () => {
     () =>
       Effect.gen(function* () {
         const ran: string[] = [];
-        // Version 0 named Slip "pn/Ramp", and had another plugin named
-        // "pn/Slip", since removed.
         const Slip = Plugin.make("pn/Slip", {
           version: 3,
           migrations: recording(ran, "pn/Slip", 3),
@@ -855,7 +847,7 @@ describe("a plugin a step of the game renames", () => {
   );
 
   it.effect(
-    "runs the same steps of each plugin from the same versions in a save that a load migrates first to any version",
+    "runs the same steps of each plugin from the same versions in a save loaded as it is and migrated first to each version",
     () =>
       Effect.gen(function* () {
         const ran: string[] = [];
@@ -871,12 +863,15 @@ describe("a plugin a step of the game renames", () => {
             Migrate.step(1, [Migrate.rename(Zed, "pn/Ex")]),
           ],
         });
-        // "pn/Ex" is a plugin's since removed, and the save lists no "pn/Yew".
         expect(
-          yield* expectEachWay(ran, renamedTwice, listing(0, { "pn/Ex": 7 }))
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            renamedTwice,
+            listing(0, { "pn/Ex": 7 })
+          )
         ).toEqual({ steps: [], plugins: { "pn/Zed": 9 } });
         expect(
-          yield* expectEachWay(
+          yield* expectSameStepsMigratedFirst(
             ran,
             renamedTwice,
             listing(0, { "pn/Yew": 7, "pn/Ex": 8 })
@@ -886,7 +881,11 @@ describe("a plugin a step of the game renames", () => {
           plugins: { "pn/Zed": 9 },
         });
         expect(
-          yield* expectEachWay(ran, renamedTwice, listing(1, { "pn/Zed": 8 }))
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            renamedTwice,
+            listing(1, { "pn/Zed": 8 })
+          )
         ).toEqual({ steps: [], plugins: { "pn/Zed": 9 } });
         const Shipyard = Plugin.make("pn/Shipyard", {
           version: 2,
@@ -904,7 +903,7 @@ describe("a plugin a step of the game renames", () => {
           ],
         });
         expect(
-          yield* expectEachWay(
+          yield* expectSameStepsMigratedFirst(
             ran,
             nameUsedAgain,
             listing(0, { "pn/Hangar": 1 })
@@ -914,7 +913,7 @@ describe("a plugin a step of the game renames", () => {
           plugins: { "pn/Shipyard": 2, "pn/Hangar": 2 },
         });
         expect(
-          yield* expectEachWay(
+          yield* expectSameStepsMigratedFirst(
             ran,
             nameUsedAgain,
             listing(1, { "pn/Shipyard": 1, "pn/Hangar": 0 })
@@ -1021,7 +1020,6 @@ describe("a plugin a step of the game renames", () => {
           version: 2,
           migrations: recording(ran, "mp/Shipyard", 2),
         });
-        // Added in version 1, named "mp/Hangar" until version 6.
         const Depot = Plugin.make("mp/Depot", {
           version: 2,
           migrations: recording(ran, "mp/Depot", 2),
@@ -1037,7 +1035,11 @@ describe("a plugin a step of the game renames", () => {
         });
         const now = { "mp/Shipyard": 2, "mp/Depot": 2 };
         expect(
-          yield* expectEachWay(ran, game, listing(0, { "mp/Hangar": 0 }))
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            game,
+            listing(0, { "mp/Hangar": 0 })
+          )
         ).toEqual({ steps: ["mp/Shipyard 0", "mp/Shipyard 1"], plugins: now });
         for (const save of [
           ...[1, 2, 3, 4, 5].map((version) =>
@@ -1045,7 +1047,7 @@ describe("a plugin a step of the game renames", () => {
           ),
           listing(6, { "mp/Shipyard": 0, "mp/Depot": 1 }),
         ]) {
-          expect(yield* expectEachWay(ran, game, save)).toEqual({
+          expect(yield* expectSameStepsMigratedFirst(ran, game, save)).toEqual({
             steps: ["mp/Shipyard 0", "mp/Shipyard 1", "mp/Depot 1"],
             plugins: now,
           });

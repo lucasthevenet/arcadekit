@@ -529,14 +529,13 @@ export const refuseTwoNames = (moves: readonly Move[]): void => {
 };
 
 /**
- * Why a plugin was added after a step: the step, from version `from`,
- * renames the plugin named `by` now from `name`, the name the first plugin
- * has just after the step.
+ * A step that renames the plugin `renamed` from `shared`, the name a plugin
+ * it doesn't rename has just after it.
  */
-interface Taken {
+interface RenamingStep {
   readonly from: number;
-  readonly by: string;
-  readonly name: string;
+  readonly renamed: string;
+  readonly shared: string;
 }
 
 /**
@@ -549,54 +548,55 @@ interface Taken {
 export class Names {
   static readonly now = new Names(new Map(), new Map(), new Map());
 
-  private readonly saved: ReadonlyMap<string, string>;
-  /** The name of each plugin a later step renames, by its name now. */
-  private readonly plugins: ReadonlyMap<string, string>;
-  /** Each plugin a later step found added after it, by its name now. */
-  private readonly added: ReadonlyMap<string, Taken>;
+  private readonly justAfter: ReadonlyMap<string, string>;
+  private readonly pluginsJustAfter: ReadonlyMap<string, string>;
+  private readonly addedAfterLaterStep: ReadonlyMap<string, RenamingStep>;
 
   private constructor(
-    saved: ReadonlyMap<string, string>,
-    plugins: ReadonlyMap<string, string>,
-    added: ReadonlyMap<string, Taken>
+    justAfter: ReadonlyMap<string, string>,
+    pluginsJustAfter: ReadonlyMap<string, string>,
+    addedAfterLaterStep: ReadonlyMap<string, RenamingStep>
   ) {
-    this.saved = saved;
-    this.plugins = plugins;
-    this.added = added;
+    this.justAfter = justAfter;
+    this.pluginsJustAfter = pluginsJustAfter;
+    this.addedAfterLaterStep = addedAfterLaterStep;
   }
 
   of(definition: Definition): string {
     const now = nameNow(definition);
-    return this.saved.get(slotOf(listOf(definition), undefined, now)) ?? now;
+    return (
+      this.justAfter.get(slotOf(listOf(definition), undefined, now)) ?? now
+    );
   }
 
   key(definition: Component | State<string>, key: string): string {
     return (
-      this.saved.get(slotOf(listOf(definition), nameNow(definition), key)) ??
-      key
+      this.justAfter.get(
+        slotOf(listOf(definition), nameNow(definition), key)
+      ) ?? key
     );
   }
 
   plugin(name: string): string {
-    return this.plugins.get(name) ?? name;
+    return this.pluginsJustAfter.get(name) ?? name;
   }
 
-  /** A plugin's name, or none for a plugin added after a later step. */
-  listed(name: string): string | undefined {
-    return this.added.has(name) ? undefined : this.plugin(name);
+  pluginUnlessAddedAfterLaterStep(name: string): string | undefined {
+    return this.addedAfterLaterStep.has(name) ? undefined : this.plugin(name);
   }
 
   /**
-   * Throws for a step that renames a plugin which a later step found added
-   * after it, as the later step renames another plugin from the name the
-   * first has: two plugins of one name in one version.
+   * A plugin that a step renames was there before the step, so a later step
+   * that renames another plugin from the name it has then gives both one
+   * name in one version.
    */
-  refuseTaken(moves: readonly Move[]): void {
+  refuseRenamesOfAddedAfterLaterStep(moves: readonly Move[]): void {
     for (const { list, now, old } of renamesIn(moves)) {
-      const taken = list === "plugins" ? this.added.get(now) : undefined;
-      if (taken !== undefined) {
+      const later =
+        list === "plugins" ? this.addedAfterLaterStep.get(now) : undefined;
+      if (later !== undefined) {
         throw new Error(
-          `It renames the plugin "${now}" from "${old}", and the step from version ${taken.from} renames the plugin "${taken.by}" from "${taken.name}", so the steps name both plugins "${taken.name}" in version ${taken.from}. The rename of a plugin that the game no longer has goes when the plugin goes.`
+          `It renames the plugin "${now}" from "${old}", and the step from version ${later.from} renames the plugin "${later.renamed}" from "${later.shared}", so the steps name both plugins "${later.shared}" in version ${later.from}. The rename of a plugin that the game no longer has goes when the plugin goes.`
         );
       }
     }
@@ -604,34 +604,34 @@ export class Names {
 
   /** The names just before a step: these, with the step's renames undone. */
   undo({ from, moves }: Migration): Names {
-    const saved = new Map(this.saved);
-    const plugins = new Map(this.plugins);
-    const added = new Map(this.added);
+    const justAfter = new Map(this.justAfter);
+    const pluginsJustAfter = new Map(this.pluginsJustAfter);
+    const addedAfterLaterStep = new Map(this.addedAfterLaterStep);
     const renames = renamesIn(moves);
     const renamed = new Set(
       renames.filter(({ list }) => list === "plugins").map(({ now }) => now)
     );
     for (const { list, holder, now, old } of renames) {
       if (list !== "plugins") {
-        saved.set(slotOf(list, holder, now), old);
+        justAfter.set(slotOf(list, holder, now), old);
         continue;
       }
-      for (const named of this.pluginsNamed(old)) {
-        if (!renamed.has(named) && !added.has(named)) {
-          added.set(named, { from, by: now, name: old });
+      for (const named of this.pluginsNamedJustAfter(old)) {
+        if (!renamed.has(named) && !addedAfterLaterStep.has(named)) {
+          addedAfterLaterStep.set(named, { from, renamed: now, shared: old });
         }
       }
-      plugins.set(now, old);
+      pluginsJustAfter.set(now, old);
     }
-    return new Names(saved, plugins, added);
+    return new Names(justAfter, pluginsJustAfter, addedAfterLaterStep);
   }
 
-  /** The plugins named `name`, by their names now, which may be no plugin of the game's. */
-  private pluginsNamed(name: string): string[] {
-    const renamed = [...this.plugins]
+  /** By their names now, which may be no plugin of the game's. */
+  private pluginsNamedJustAfter(name: string): string[] {
+    const renamed = [...this.pluginsJustAfter]
       .filter(([, then]) => then === name)
       .map(([now]) => now);
-    return this.plugins.has(name) ? renamed : [...renamed, name];
+    return this.pluginsJustAfter.has(name) ? renamed : [...renamed, name];
   }
 }
 
@@ -769,12 +769,9 @@ const renameDefinitions = (
 };
 
 /**
- * Lists under each plugin's name that `names` gives it the version a save
- * lists under the name a step renames it from, or nothing when it lists none
- * there, all at once, so two can swap names. In that version no other plugin
- * has the name, so what the save lists under it that no rename of the step
- * moves away is of a plugin the game doesn't have then, and the step replaces
- * or removes it.
+ * All at once, so two plugins can swap names. Just after the step no other
+ * plugin has a renamed plugin's name, so nothing the save listed under that
+ * name before is kept.
  */
 const renamePlugins = (
   listed: Record<string, number> | undefined,
