@@ -948,7 +948,7 @@ describe("a plugin a step of the game renames", () => {
         const refusal = {
           problem: "migration failed",
           message:
-            'The migration of the game from version 3 to version 4 failed: It renames the plugin "pn/Ex" from "pn/Cue", and the step from version 4 renames the plugin "pn/Bee" from "pn/Ex", so both are named "pn/Ex" in version 4.',
+            'The migration of the game from version 3 to version 4 failed: It renames the plugin "pn/Ex" from "pn/Cue", and the step from version 4 renames the plugin "pn/Bee" from "pn/Ex", so the steps name both plugins "pn/Ex" in version 4. The rename of a plugin that the game no longer has goes when the plugin goes.',
         };
         for (const version of [0, 1, 2, 3]) {
           for (const save of [
@@ -968,6 +968,47 @@ describe("a plugin a step of the game renames", () => {
         yield* Save.fit(game, listing(4, { "pn/Ex": 2 }));
         yield* Save.fit(game, listing(5, { "pn/Ex": 1, "pn/Bee": 2 }));
         yield* Migrate.migrate(listing(4, { "pn/Ex": 2 }), 5, migrations);
+      })
+  );
+
+  it.effect(
+    "counts a rename of a plugin the game no longer has, so a save old enough to run it is refused once a later step gives the plugin's name to another, and loads once the rename goes with the plugin",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const Gone = Plugin.make("pn/X", {});
+        const Que = Plugin.make("pn/Q2", {
+          version: 2,
+          migrations: recording(ran, "pn/Q2", 2),
+        });
+        const later = [
+          Migrate.step(1, []),
+          Migrate.step(2, []),
+          Migrate.step(3, [Migrate.rename(Que, "pn/X")]),
+        ];
+        const save = listing(0, { "pn/R0": 1 });
+        const kept = App.define({
+          plugins: [Que],
+          version: 4,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Gone, "pn/R0")]),
+            ...later,
+          ],
+        });
+        expect(yield* Effect.flip(Save.fit(kept, save))).toMatchObject({
+          problem: "migration failed",
+          message:
+            'The migration of the game from version 0 to version 1 failed: It renames the plugin "pn/X" from "pn/R0", and the step from version 3 renames the plugin "pn/Q2" from "pn/X", so the steps name both plugins "pn/X" in version 3. The rename of a plugin that the game no longer has goes when the plugin goes.',
+        });
+        const removed = App.define({
+          plugins: [Que],
+          version: 4,
+          migrations: [Migrate.step(0, []), ...later],
+        });
+        expect(yield* loadedBy(ran, removed, save)).toEqual({
+          steps: [],
+          plugins: { "pn/Q2": 2 },
+        });
       })
   );
 

@@ -596,7 +596,7 @@ export class Names {
       const taken = list === "plugins" ? this.added.get(now) : undefined;
       if (taken !== undefined) {
         throw new Error(
-          `It renames the plugin "${now}" from "${old}", and the step from version ${taken.from} renames the plugin "${taken.by}" from "${taken.name}", so both are named "${taken.name}" in version ${taken.from}.`
+          `It renames the plugin "${now}" from "${old}", and the step from version ${taken.from} renames the plugin "${taken.by}" from "${taken.name}", so the steps name both plugins "${taken.name}" in version ${taken.from}. The rename of a plugin that the game no longer has goes when the plugin goes.`
         );
       }
     }
