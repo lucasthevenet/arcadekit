@@ -197,14 +197,7 @@ export const addColumn = (
       return addWords(h, new Uint32Array(buffer, byteOffset, count), count);
     }
     case "small": {
-      // A loop for each type of array, so that each reads one.
-      if (column instanceof Uint8Array) {
-        for (let i = 0; i < count; i++) {
-          h = add(h, column[i]!);
-        }
-        return h;
-      }
-      const values = column as Uint16Array;
+      const values = column as Uint8Array | Uint16Array;
       for (let i = 0; i < count; i++) {
         h = add(h, values[i]!);
       }
