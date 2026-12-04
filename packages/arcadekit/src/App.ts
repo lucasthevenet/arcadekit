@@ -405,9 +405,10 @@ export interface Any<E = unknown> {
 }
 
 /**
- * What a game holds and what it did last, as `app.inspect()` gives it. Every
- * value is a plain object or array, a copy, which can be kept, logged or shown
- * without changing the game.
+ * What a game holds and what it did last, as `app.inspect()` gives it, to
+ * keep, log or show. A write to it changes nothing the game runs on, but for
+ * what is the game's own: the value of a `json`, `ref` or `transient` field,
+ * and each payload in `events`. `stores` is a copy all the way down.
  *
  * @category Models
  */

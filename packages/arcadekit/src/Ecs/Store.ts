@@ -27,7 +27,7 @@ export interface Encoded {
   /**
    * What a snapshot holds of it, as plain data, or undefined when it saves
    * nothing: a store that saves nothing saves as one that was never attached.
-   * It is what `World.contents` shows of the store, `refused` or not.
+   * `World.contents` shows a copy of it, `refused` or not.
    */
   readonly saved: unknown;
   /**

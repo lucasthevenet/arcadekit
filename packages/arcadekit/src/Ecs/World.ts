@@ -1042,13 +1042,14 @@ export class World {
   }
 
   /**
-   * Returns a copy of what the world holds, as plain objects. `entities` has
-   * every live entity in order of index, with each of its components by name.
-   * `singletons` has every singleton the world has read or written, by name.
-   * `stores` has, by the store's name, what a snapshot holds of each store
-   * attached to the world that holds anything, in the store's own form. A
-   * store that holds what has no saved form shows what it can, as the store
-   * says.
+   * Returns what the world holds, in objects made for the call. `entities`
+   * has every live entity in order of index, with each of its components by
+   * name. `singletons` has every singleton the world has read or written, by
+   * name. The value of a `json`, `ref` or `transient` field is the world's
+   * own. `stores` has, by the store's name, a copy of what a snapshot holds
+   * of each store attached to the world that holds anything, in the store's
+   * own form. A store that holds what has no saved form shows what it can, as
+   * the store says.
    *
    * It reads every component of every entity, so it is for tools and not for
    * a system.
@@ -1103,7 +1104,11 @@ export class World {
     for (const store of this.stores) {
       const saved = store.encode(store.capture())?.saved;
       if (saved !== undefined) {
-        stores[store.name] = saved;
+        // A copy, as a snapshot holds it: `saved` may hold a store's own payloads.
+        stores[store.name] =
+          typeof saved === "object" && saved !== null
+            ? JSON.parse(JSON.stringify(saved))
+            : saved;
       }
     }
     return { entities, singletons, stores };
