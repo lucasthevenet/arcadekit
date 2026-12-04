@@ -1439,6 +1439,13 @@ const sayingTick = (save: Save.Save, tick: number): Save.Save => {
   return { ...save, world: writeSnapshot(contents) };
 };
 
+/** A copy of a save's bytes that says they are of `format`. */
+const inFormat = (bytes: Uint8Array, format: number): Uint8Array => {
+  const copy = Uint8Array.from(bytes);
+  new DataView(copy.buffer).setUint32(4, format, true);
+  return copy;
+};
+
 describe("a recording", () => {
   // A walker whose stride is the tick's delta: a tick of another length
   // leaves it somewhere else.
@@ -1759,9 +1766,8 @@ describe("a recording", () => {
         const { id: _, ...bare } = unwrap(
           yield* Effect.exit(Save.make(source))
         );
-        // The bytes of format 5, which held no id.
-        const bytes = Save.encode(bare);
-        new DataView(bytes.buffer).setUint32(4, 5, true);
+        // As a build that wrote format 5 wrote it.
+        const bytes = inFormat(Save.encode(bare), 5);
         const old = yield* Save.decode(bytes);
         expect(Object.hasOwn(old, "id")).toBe(false);
         const noId =
