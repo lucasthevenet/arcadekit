@@ -463,8 +463,7 @@ export class Visits implements Store<undefined> {
 
   /**
    * What the world's logs hold now, of the readers whose place a snapshot
-   * holds, whatever the moment: its moment holds none of it. The hash
-   * doesn't cover it.
+   * holds. Its moment holds none of it.
    */
   encode(): Encoded | undefined {
     const saved = this.world.saveChanges(this.saved);

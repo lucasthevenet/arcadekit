@@ -346,7 +346,6 @@ export class Log implements Store<Since> {
       : "captured before the app loaded a save, of the game the load replaced. To go back there, save that game and load the save.";
   }
 
-  // No snapshot holds it, and the hash doesn't cover it.
   encode(): undefined {
     return undefined;
   }

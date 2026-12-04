@@ -73,14 +73,21 @@ export interface Store<M = unknown> {
    * nothing. It trusts nothing of it: what it can't take is a `SnapshotError`.
    */
   load(data: unknown): void;
-  /** What it holds now, in memory: what `rewind` puts back and `encode` reads. */
+  /**
+   * What it holds now, in memory, for `rewind` to put back and `encode` to
+   * read. A store of what the world keeps itself, such as what an app's
+   * change queries have yet to visit, captures nothing.
+   */
   capture(): M;
   /**
-   * What `moment`, which `capture` returned, holds as plain data, or
-   * undefined when it holds nothing. One walk of the moment makes every part,
-   * so each payload goes through its codec once. A store whose moment holds
-   * all it saves reads the moment alone, so a moment captured before encodes
-   * as it was then. It doesn't throw.
+   * What a snapshot holds of the store at `moment`, which `capture` returned,
+   * as plain data, and what the hash covers of it, or undefined when there is
+   * neither. One walk of the moment makes every part, so each payload goes
+   * through its codec once. It reads the moment alone, so a moment captured
+   * before encodes as it was then, unless a payload it holds was written to
+   * since: a moment holds payloads by reference. The store of what an app's
+   * change queries have yet to visit is the exception. Its moment holds none
+   * of it, and it reads the world as it is now. It doesn't throw.
    */
   encode(moment: M): Encoded | undefined;
   /** Puts back what `capture` returned, in a store that holds nothing. */
