@@ -239,9 +239,11 @@ const asking = (
         walked.steps += steps;
         walked.blocked += blocked;
       });
+      // Its setup places the creatures at random: one seed is one crowd on
+      // every run and on every checkout.
       const app = yield* App.make(
         App.define({ plugins: [Crowd], systems: [Walk] }),
-        { hashEvery: 0 }
+        { seed: 0, hashEvery: 0 }
       );
       const ms = yield* measureEffect(
         () => app.tick(DT),
