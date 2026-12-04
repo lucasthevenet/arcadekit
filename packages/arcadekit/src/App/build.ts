@@ -4,16 +4,8 @@
  * continues from, and makes the app's services, runner, inbox and loop.
  * `App.make` makes its app here.
  */
-import {
-  Context,
-  Effect,
-  Exit,
-  Layer,
-  Metric,
-  Option,
-  Random,
-  Scope,
-} from "effect";
+import { Context, Effect, Exit, Layer, Metric, Option, Scope } from "effect";
+import { SecureRandom } from "effect/crypto";
 import * as Scheduler from "effect/Scheduler";
 
 import * as Action from "../Action.ts";
@@ -39,6 +31,7 @@ import { Log } from "../ReplayLog.ts";
 import * as Save from "../Save.ts";
 import { described } from "../SaveConform.ts";
 import { into, storesOf, takeSave, versionsOf } from "../SaveWorld.ts";
+import { Seed } from "../Seed.ts";
 import { Time, World } from "../Services.ts";
 import type { TimeState } from "../Services.ts";
 import { reading } from "../ServicesHanded.ts";
@@ -111,7 +104,8 @@ export interface Built<E = never, HU = never> {
  * over. The app has a scope of its own, which its `close` closes. When the
  * making fails, that scope is closed at once. It fails with what a plugin's
  * setup fails with, and with `Save.LoadRefused` only when it is given a save.
- * It throws when it is given both a save and a seed.
+ * A save is loaded as it is, and a seed given with `Seed.withSeed` is ignored.
+ * With no save and no seed, `demand` dies, and otherwise a fresh seed is drawn.
  *
  * `me` is who plays at this machine, by the name its actions are handled
  * with, as the frame and input stages read it with `Me`: a session's `me`,
@@ -127,7 +121,8 @@ export const build = <
 >(
   game: Game<S, H, P>,
   start: StartOptions<SV>,
-  me?: string
+  me?: string,
+  demand?: SeedDemand
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
@@ -135,13 +130,65 @@ export const build = <
 > =>
   Effect.suspend(() => {
     const scope = Scope.makeUnsafe();
-    return Effect.onError(assemble(game, start, me, scope), (cause) =>
+    return Effect.onError(assemble(game, start, me, demand, scope), (cause) =>
       Scope.close(scope, Exit.failCause(cause))
     );
   });
 
 const warnFitted = (changes: readonly Save.Change[]): Effect.Effect<void> =>
   changes.length === 0 ? Effect.void : Effect.logWarning(described(changes));
+
+/** Which makers die when a new game is given no seed and no save. */
+type SeedDemand = "Session.make" | "Session.syncTest" | "Test.make";
+
+const secureRandom = Effect.map(
+  Effect.serviceOption(SecureRandom.SecureRandom),
+  Option.getOrElse(() =>
+    SecureRandom.make((size) => SecureRandom.randomBytesUnsafe(size))
+  )
+);
+
+const hex = (bytes: Uint8Array): string => {
+  let text = "";
+  for (const byte of bytes) {
+    text += byte.toString(16).padStart(2, "0");
+  }
+  return text;
+};
+
+/** The token a save id begins with: 8 bytes from `SecureRandom`, as hex. */
+const saveToken: Effect.Effect<string> = Effect.flatMap(
+  secureRandom,
+  (random) => Effect.map(random.randomBytes(8), hex)
+);
+
+/**
+ * The seed a new game starts from. A save carries its own sequence, so the
+ * seed is ignored. A session or a test with neither dies. An app or a driver
+ * draws a fresh one.
+ */
+const resolveSeed = (
+  hasSave: boolean,
+  demand?: SeedDemand
+): Effect.Effect<number | undefined> =>
+  Effect.gen(function* () {
+    if (hasSave) {
+      return undefined;
+    }
+    const given = yield* Seed;
+    if (Option.isSome(given)) {
+      return given.value;
+    }
+    if (demand !== undefined) {
+      return yield* Effect.die(
+        new Error(
+          `${demand} was given no seed and no save. Pipe Seed.withSeed(seed) around it.`
+        )
+      );
+    }
+    const random = yield* secureRandom;
+    return yield* random.intBetween(0, Number.MAX_SAFE_INTEGER);
+  });
 
 /** Puts an app together in `scope`, which is the app's. */
 const assemble = <
@@ -153,6 +200,7 @@ const assemble = <
   game: Game<S, H, P>,
   start: StartOptions<SV>,
   me: string | undefined,
+  demand: SeedDemand | undefined,
   scope: Scope.Closeable
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
@@ -160,13 +208,13 @@ const assemble = <
   External<S, H, P>
 > =>
   Effect.gen(function* () {
-    const { save: given, seed } = start;
-    if (given !== undefined && seed !== undefined) {
-      throw new Error(
-        `App.make was given a save and the seed ${seed}. A save holds where its game's random sequence had got to: give one of the two.`
-      );
-    }
-    const world = new EcsWorld(seed === undefined ? undefined : { seed });
+    const { save: given } = start;
+    // A save carries the sequence. With none, the seed was given, or drawn,
+    // or the maker dies for want of one. The frame stage's own generator is
+    // no part of a save, and starts at 0 when the game is loaded.
+    const gameSeed = yield* resolveSeed(given !== undefined, demand);
+    const seed = gameSeed ?? 0;
+    const world = new EcsWorld(gameSeed === undefined ? undefined : { seed });
     world._checkReads = start.verifyFrames === true;
     const commands = new CommandBuffer<Spawned>(world);
     const { events, intake } = storesOf(world);
@@ -202,8 +250,8 @@ const assemble = <
       world,
       time,
       start.hashEvery ?? 60,
-      save === undefined ? { seed: seed ?? 0 } : { save },
-      yield* Random.Random,
+      save === undefined ? { seed } : { save },
+      yield* saveToken,
       given
     );
     world._attach(log);
@@ -316,7 +364,7 @@ const assemble = <
       context,
       listener,
       actions,
-      seed: seed ?? 0,
+      seed,
       locals,
       me,
       undrawn,

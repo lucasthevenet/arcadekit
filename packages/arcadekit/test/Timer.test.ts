@@ -11,6 +11,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   Singleton,
   State,
   System,
@@ -94,7 +95,7 @@ const DELTA = 0.25;
 
 const Bullets = Query.all(Bullet);
 
-const makeShooter = () => App.make(Shooter);
+const makeShooter = () => App.make(Shooter).pipe(Seed.withSeed(0));
 type ShooterApp = Effect.Success<ReturnType<typeof makeShooter>>;
 
 const run = <E>(
@@ -113,7 +114,7 @@ const hashOf = (app: Pick<App.Any, "read">) =>
 describe("a cooldown", () => {
   it.effect("lets a held trigger fire once each time it runs out", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Shooter);
+      const app = yield* App.make(Shooter).pipe(Seed.withSeed(0));
       yield* app.dispatch(Trigger, { held: true });
       yield* run(app, 12);
       // Ready on the first tick, then once a second: every fourth tick.
@@ -123,8 +124,8 @@ describe("a cooldown", () => {
 
   it.effect("is hashed, and leaves nothing behind once it runs out", () =>
     Effect.gen(function* () {
-      const long = yield* App.make(Shooter);
-      const short = yield* App.make(Shooter);
+      const long = yield* App.make(Shooter).pipe(Seed.withSeed(0));
+      const short = yield* App.make(Shooter).pipe(Seed.withSeed(0));
       yield* long.dispatch(Reload, { seconds: 1 });
       yield* short.dispatch(Reload, { seconds: 0.5 });
       yield* run(long, 2);
@@ -144,7 +145,7 @@ describe("a cooldown", () => {
           systems: [Fire],
           handlers: [reload],
         })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.dispatch(Reload, { seconds: 1 });
       const settled: boolean[] = [];
       expect(app.settled).toBe(false);
@@ -185,7 +186,7 @@ const Announce = State.onEnter(Phase, "menu", "Announce", function* () {
 describe("a lifetime", () => {
   it.effect("despawns its entity on the tick it runs out", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Shooter);
+      const app = yield* App.make(Shooter).pipe(Seed.withSeed(0));
       yield* app.dispatch(Trigger, { held: true });
       const counts: number[] = [];
       for (let i = 0; i < 6; i++) {
@@ -201,7 +202,9 @@ describe("a lifetime", () => {
     "despawns its entity on the tick it runs out in a game that lists no plugin",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ systems: [Kindle] }));
+        const app = yield* App.make(App.define({ systems: [Kindle] })).pipe(
+          Seed.withSeed(0)
+        );
         const last = SPARK_TICK + SPARK_LIFE / DELTA;
         yield* run(app, last - 1);
         expect((yield* app.read(Query.View(Sparks))).count()).toBe(1);
@@ -214,7 +217,9 @@ describe("a lifetime", () => {
     "lasts as long when a state's hook spawns it as when a system does",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ systems: [Announce] }));
+        const app = yield* App.make(App.define({ systems: [Announce] })).pipe(
+          Seed.withSeed(0)
+        );
         const counts: number[] = [];
         for (let i = 0; i <= BANNER_LIFE / DELTA; i++) {
           yield* app.tick(DELTA);
@@ -241,7 +246,9 @@ const Embers = Query.all(Ember);
 describe("a component that requires a lifetime", () => {
   it.effect("despawns with it", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(App.define({ plugins: [Kindled] }));
+      const app = yield* App.make(App.define({ plugins: [Kindled] })).pipe(
+        Seed.withSeed(0)
+      );
       const [cinder] = (yield* app.read(Query.View(Embers))).entities();
       const world = yield* app.read(World);
       expect(world.has(cinder!, Timer.Lifetime)).toBe(true);
@@ -259,7 +266,7 @@ describe("a component that requires a lifetime", () => {
 describe("a system that runs every so often", () => {
   it.effect("runs on the first tick at or after each period", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Shooter);
+      const app = yield* App.make(Shooter).pipe(Seed.withSeed(0));
       const delta = 0.375;
       const expected: number[] = [];
       for (let tick = 1; tick <= 20; tick++) {
@@ -275,7 +282,7 @@ describe("a system that runs every so often", () => {
 
   it.effect("runs once on a tick longer than its period", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Shooter);
+      const app = yield* App.make(Shooter).pipe(Seed.withSeed(0));
       yield* app.tick(2.5);
       yield* app.tick(0.25);
       yield* app.tick(2.5);
@@ -307,7 +314,7 @@ describe("a system that runs every so often", () => {
         );
         const app = yield* App.make(
           App.define({ systems: [Gated], handlers: [shut] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* run(app, 2);
         yield* app.dispatch(Shut);
         yield* run(app, 10);
@@ -364,7 +371,7 @@ const played = (app: ShooterApp, from: number, to: number) =>
 describe("timers in the world", () => {
   it.effect("fire on the same ticks in a replay", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Shooter, { seed: 3 });
+      const app = yield* App.make(Shooter).pipe(Seed.withSeed(3));
       const first = yield* played(app, 0, 30);
       expect(first.log.shots.length).toBeGreaterThan(3);
       expect(first.log.waves.length).toBe(7);
@@ -378,18 +385,24 @@ describe("timers in the world", () => {
 
   it.effect("go on from a save as they would have", () =>
     Effect.gen(function* () {
-      const whole = yield* played(yield* App.make(Shooter), 0, 30);
-      const app = yield* App.make(Shooter);
+      const whole = yield* played(
+        yield* App.make(Shooter).pipe(Seed.withSeed(0)),
+        0,
+        30
+      );
+      const app = yield* App.make(Shooter).pipe(Seed.withSeed(0));
       // Mid-cooldown and mid-period.
       yield* played(app, 0, 11);
-      const loaded = yield* App.make(Shooter, { save: yield* Save.make(app) });
+      const loaded = yield* App.make(Shooter, {
+        save: yield* Save.make(app),
+      }).pipe(Seed.withSeed(0));
       expect(yield* played(loaded, 11, 30)).toEqual(whole);
     })
   );
 
   it.effect("are put back by a rewind", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Shooter);
+      const app = yield* App.make(Shooter).pipe(Seed.withSeed(0));
       yield* played(app, 0, 11);
       const moment = yield* Timeline.capture(app);
       const first = yield* played(app, 11, 30);

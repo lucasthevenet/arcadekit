@@ -25,6 +25,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   State,
   System,
   Transform3d,
@@ -96,7 +97,9 @@ const savedByVersion0 = Effect.fnUntraced(function* () {
       }
     }),
   });
-  const app = yield* App.make(App.define({ plugins: [Game0, Units0] }));
+  const app = yield* App.make(App.define({ plugins: [Game0, Units0] })).pipe(
+    Seed.withSeed(0)
+  );
   const world = yield* app.read(World);
   yield* app.tick(1);
   yield* app.enqueue(Heal0, { amount: 3 });
@@ -365,7 +368,9 @@ describe("a save from another version of the game", () => {
   it.effect("records the version of the game that wrote it", () =>
     Effect.gen(function* () {
       expect((yield* savedByVersion0()).save.version).toBe(0);
-      const app = yield* App.make(App.define({ version: 7 }));
+      const app = yield* App.make(App.define({ version: 7 })).pipe(
+        Seed.withSeed(0)
+      );
       const save = unwrap(yield* Effect.exit(Save.make(app)));
       expect(save.version).toBe(7);
       expect(unwrap(Save.decode(Save.encode(save))).version).toBe(7);
@@ -386,7 +391,7 @@ describe("a save from another version of the game", () => {
     () =>
       Effect.gen(function* () {
         const { entities, save } = yield* savedByVersion0();
-        const app = yield* App.make(Version2, { save });
+        const app = yield* App.make(Version2, { save }).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         expect(world.entityCount).toBe(8);
         for (const entity of entities) {
@@ -432,7 +437,7 @@ describe("a save from another version of the game", () => {
         expect(again.version).toBe(2);
         const reloaded = yield* (yield* App.make(Version2, {
           save: again,
-        })).read(World);
+        }).pipe(Seed.withSeed(0))).read(World);
         expect(reloaded.hash()).toBe(world.hash());
 
         // The next entity gets the id the old game would have given.
@@ -446,7 +451,7 @@ describe("a save from another version of the game", () => {
   it.effect("joins two tables that a removed component had kept apart", () =>
     Effect.gen(function* () {
       const { entities, save } = yield* savedByVersion0();
-      const app = yield* App.make(Version2, { save });
+      const app = yield* App.make(Version2, { save }).pipe(Seed.withSeed(0));
       const world = yield* app.read(World);
       // One table now: the units that never had the tag, then those that did.
       const named = yield* app.read(Query.View(Query.all(Name2)));
@@ -475,9 +480,13 @@ describe("a save from another version of the game", () => {
 
   it.effect("is refused when a later version of the game wrote it", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(App.define({ plugins: [Game2], version: 3 }));
+      const app = yield* App.make(
+        App.define({ plugins: [Game2], version: 3 })
+      ).pipe(Seed.withSeed(0));
       const save = unwrap(yield* Effect.exit(Save.make(app)));
-      const error = refusal(yield* Effect.exit(App.make(Version2, { save })));
+      const error = refusal(
+        yield* Effect.exit(App.make(Version2, { save }).pipe(Seed.withSeed(0)))
+      );
       expect(error).toBeInstanceOf(Save.LoadRefused);
       expect(error.problem).toBe("newer version");
       expect(error.message).toBe(
@@ -498,7 +507,7 @@ describe("a save from another version of the game", () => {
             App.make(
               App.define({ plugins: [Game2], version, migrations: given }),
               { save }
-            )
+            ).pipe(Seed.withSeed(0))
           )
         );
       });
@@ -517,7 +526,9 @@ describe("a save from another version of the game", () => {
       expect(
         refusal(
           yield* Effect.exit(
-            App.make(App.define({ plugins: [Game2], version: 2 }), { save })
+            App.make(App.define({ plugins: [Game2], version: 2 }), {
+              save,
+            }).pipe(Seed.withSeed(0))
           )
         ).problem
       ).toBe("no migration");
@@ -724,7 +735,7 @@ describe("a save from another version of the game", () => {
                 migrations: [migrations[0]!],
               }),
               { save }
-            )
+            ).pipe(Seed.withSeed(0))
           )
         );
         expect(error).toBeInstanceOf(Save.LoadRefused);
@@ -1001,7 +1012,9 @@ describe("a save from another version of the game", () => {
         // A game loads it as it is, and every number comes back as it was
         // written.
         const app = unwrap(
-          yield* Effect.exit(App.make(App.define({}), { save }))
+          yield* Effect.exit(
+            App.make(App.define({}), { save }).pipe(Seed.withSeed(0))
+          )
         );
         expect(
           (yield* app.read(World)).get(rock, Transform3d.Position)
@@ -1032,7 +1045,7 @@ describe("a save from another version of the game", () => {
           App.make(
             App.define({ version: 1, migrations: [Migrate.step(0, moves)] }),
             { save }
-          );
+          ).pipe(Seed.withSeed(0));
         // Without the rename, the load can't tell it from a field removed and
         // one added, and refuses it.
         const unrenamed = refusal(yield* Effect.exit(game([])));
@@ -1057,7 +1070,7 @@ describe("a save's events, actions and states", () => {
       Effect.gen(function* () {
         // A tick of version 0: the event is waiting, the move is queued, and
         // the sparks are scoped to the state's "play".
-        const app = yield* App.make(Version0Moves);
+        const app = yield* App.make(Version0Moves).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.enqueue(Move0, { dx: 3 });
         const save = unwrap(yield* Effect.exit(Save.make(app)));
@@ -1085,7 +1098,11 @@ describe("a save's events, actions and states", () => {
           });
         // Without a migration, each of them is refused.
         const bare = refusal(
-          yield* Effect.exit(App.make(game([Migrate.step(0, [])]), { save }))
+          yield* Effect.exit(
+            App.make(game([Migrate.step(0, [])]), { save }).pipe(
+              Seed.withSeed(0)
+            )
+          )
         );
         expect(["store changed", "unknown component"]).toContain(bare.problem);
         const Carried = game([
@@ -1102,7 +1119,7 @@ describe("a save's events, actions and states", () => {
           ]),
         ]);
         {
-          const app = yield* App.make(Carried, { save });
+          const app = yield* App.make(Carried, { save }).pipe(Seed.withSeed(0));
           const world = yield* app.read(World);
           expect((yield* app.read(State.Reader(Phase1))).value).toBe("playing");
           expect((yield* app.read(Query.View(Sparks))).entities().length).toBe(
@@ -1126,7 +1143,7 @@ describe("a save's events, actions and states", () => {
     "are dropped by name: a state with its tags, and the actions queued under the name alone",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Version0Moves);
+        const app = yield* App.make(Version0Moves).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.enqueue(Move0, { dx: 3 });
         yield* app.enqueue(Wait0);
@@ -1165,7 +1182,7 @@ describe("a save's events, actions and states", () => {
 
   it.effect("are renamed with a state, its scoped tags among them", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Version0Moves);
+      const app = yield* App.make(Version0Moves).pipe(Seed.withSeed(0));
       yield* app.tick(1);
       const save = unwrap(yield* Effect.exit(Save.make(app)));
       const moved = yield* Migrate.migrate(save, 1, [
@@ -1208,7 +1225,9 @@ describe("a save's events, actions and states", () => {
           ],
         });
         const save = unwrap(
-          yield* Effect.exit(Save.make(yield* App.make(Tagging)))
+          yield* Effect.exit(
+            Save.make(yield* App.make(Tagging).pipe(Seed.withSeed(0)))
+          )
         );
         const names = (bytes: Uint8Array) =>
           readSnapshot(bytes).components.map(({ name }) => name);
@@ -1226,7 +1245,7 @@ describe("a save's events, actions and states", () => {
             Migrate.step(0, [Migrate.rename(Phase1, { playing: "play" })]),
           ],
         });
-        const app = yield* App.make(Playing, { save });
+        const app = yield* App.make(Playing, { save }).pipe(Seed.withSeed(0));
         expect(names(unwrap(yield* Effect.exit(Save.make(app))).world)).toEqual(
           ["mv/Phase.Scoped.playing", "mv/Spark"]
         );
@@ -1246,7 +1265,7 @@ describe("a save's events, actions and states", () => {
     "keep the events waiting in the order of their names, as a world saves them",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Version0Moves);
+        const app = yield* App.make(Version0Moves).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         const Zap = Event.define(
@@ -1279,7 +1298,7 @@ describe("a save's events, actions and states", () => {
     "are refused a rename onto a name the save holds already, which the refusal names",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Version0Moves);
+        const app = yield* App.make(Version0Moves).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.enqueue(Move0, { dx: 3 });
         yield* app.enqueue(Wait0);
@@ -1366,7 +1385,7 @@ const Hangar0 = Plugin.make("mp/Hangar", {
   }),
 });
 const savedByHangar0 = Effect.flatMap(
-  App.make(App.define({ plugins: [Hangar0] })),
+  App.make(App.define({ plugins: [Hangar0] })).pipe(Seed.withSeed(0)),
   (app) => Effect.orDie(Save.make(app))
 );
 
@@ -1423,9 +1442,9 @@ describe("a save from another version of a plugin", () => {
           { "mp/Hangar": 0 },
         ]);
         const Game = App.define({ plugins: [Hangar2] });
-        const app = yield* App.make(Game, { save });
+        const app = yield* App.make(Game, { save }).pipe(Seed.withSeed(0));
         expect(yield* doorsIn(app)).toEqual([300, 500]);
-        const loadedInPlace = yield* App.make(Game);
+        const loadedInPlace = yield* App.make(Game).pipe(Seed.withSeed(0));
         yield* Save.load(loadedInPlace, save);
         expect(yield* doorsIn(loadedInPlace)).toEqual([300, 500]);
         const fitted = unwrap(Save.fit(Game, save));
@@ -1466,7 +1485,9 @@ describe("a save from another version of a plugin", () => {
         });
         expect(
           yield* doorsIn(
-            yield* App.make(App.define({ plugins: [Hangar] }), { save })
+            yield* App.make(App.define({ plugins: [Hangar] }), { save }).pipe(
+              Seed.withSeed(0)
+            )
           )
         ).toEqual([300, 500]);
       })
@@ -1567,7 +1588,9 @@ describe("a save from another version of a plugin", () => {
         expect(unwrap(Save.fit(WithRadio, save)).save).toBe(save);
         const Bare = App.define({});
         const none = unwrap(
-          yield* Effect.exit(Save.make(yield* App.make(Bare)))
+          yield* Effect.exit(
+            Save.make(yield* App.make(Bare).pipe(Seed.withSeed(0)))
+          )
         );
         expect(unwrap(Save.fit(WithRadio, none)).save).toBe(none);
         const { version, world } = save;
@@ -1589,7 +1612,9 @@ describe("a save from another version of a plugin", () => {
           ],
         });
         const save = unwrap(
-          yield* Effect.exit(Save.make(yield* App.make(Before)))
+          yield* Effect.exit(
+            Save.make(yield* App.make(Before).pipe(Seed.withSeed(0)))
+          )
         );
         expect(Object.keys(save.plugins ?? {})).toEqual([
           "mp/Base",
@@ -1616,7 +1641,7 @@ describe("a save from another version of a plugin", () => {
           version: 1,
           migrations: recording(ran, "the game", 1),
         });
-        yield* App.make(After, { save });
+        yield* App.make(After, { save }).pipe(Seed.withSeed(0));
         expect(ran).toEqual([
           "mp/Side 0",
           "mp/Base 0",
@@ -1660,7 +1685,7 @@ describe("a save from another version of a plugin", () => {
         expect(decoded).toEqual({ version, world });
         const Game = App.define({ plugins: [Hangar2] });
         for (const save of [decoded, { version, world }]) {
-          const app = yield* App.make(Game, { save });
+          const app = yield* App.make(Game, { save }).pipe(Seed.withSeed(0));
           expect(yield* doorsIn(app)).toEqual([300, 500]);
           const fitted = unwrap(Save.fit(Game, save)).save;
           expect([fitted.version, fitted.kit, fitted.plugins]).toEqual([
@@ -1690,9 +1715,9 @@ describe("a save from another version of a plugin", () => {
         const Game = App.define({ plugins: [Hangar2, Late] });
         const fitted = unwrap(Save.fit(Game, save));
         expect(fitted.save.plugins).toEqual({ "mp/Hangar": 2, "mp/Late": 1 });
-        expect(yield* doorsIn(yield* App.make(Game, { save }))).toEqual([
-          300, 500,
-        ]);
+        expect(
+          yield* doorsIn(yield* App.make(Game, { save }).pipe(Seed.withSeed(0)))
+        ).toEqual([300, 500]);
         // A save that lists no plugin is of a build that listed none, and
         // each plugin's steps run from 0.
         const legacy = refusal(
@@ -1733,7 +1758,9 @@ describe("a save from another version of a plugin", () => {
           migrations: [Migrate.step(0, [Migrate.drop("mp/Crate")])],
         });
         expect(
-          yield* doorsIn(yield* App.make(Cleared, { save: left }))
+          yield* doorsIn(
+            yield* App.make(Cleared, { save: left }).pipe(Seed.withSeed(0))
+          )
         ).toEqual([300, 500]);
       })
   );
@@ -1851,9 +1878,9 @@ describe("a save from another version of a plugin", () => {
             Migrate.step(0, [Migrate.rename(Shipyard, "mp/Hangar")]),
           ],
         });
-        const app = yield* App.make(Game, { save });
+        const app = yield* App.make(Game, { save }).pipe(Seed.withSeed(0));
         expect(yield* doorsIn(app)).toEqual([300, 500]);
-        const loadedInPlace = yield* App.make(Game);
+        const loadedInPlace = yield* App.make(Game).pipe(Seed.withSeed(0));
         yield* Save.load(loadedInPlace, save);
         expect(yield* doorsIn(loadedInPlace)).toEqual([300, 500]);
         const fitted = unwrap(Save.fit(Game, save));
@@ -1884,7 +1911,9 @@ describe("a save from another version of a plugin", () => {
           ],
         });
         const save = unwrap(
-          yield* Effect.exit(Save.make(yield* App.make(Before)))
+          yield* Effect.exit(
+            Save.make(yield* App.make(Before).pipe(Seed.withSeed(0)))
+          )
         );
         expect(save.plugins).toEqual({ "mp/Keel": 0, "mp/Top": 0 });
         const ran: string[] = [];
@@ -1938,7 +1967,9 @@ describe("a save from another version of a plugin", () => {
         });
         const Before = App.define({ plugins: [Shed] });
         const old = unwrap(
-          yield* Effect.exit(Save.make(yield* App.make(Before)))
+          yield* Effect.exit(
+            Save.make(yield* App.make(Before).pipe(Seed.withSeed(0)))
+          )
         );
         const Barn = Plugin.make("mp/Barn", {
           version: 1,
@@ -1956,7 +1987,11 @@ describe("a save from another version of a plugin", () => {
           migrations: [Migrate.step(0, [Migrate.rename(Barn, "mp/Shed")])],
         });
         const renamed = unwrap(
-          yield* Effect.exit(Save.make(yield* App.make(After, { save: old })))
+          yield* Effect.exit(
+            Save.make(
+              yield* App.make(After, { save: old }).pipe(Seed.withSeed(0))
+            )
+          )
         );
         expect([renamed.version, renamed.plugins]).toEqual([
           1,

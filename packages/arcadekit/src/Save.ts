@@ -120,8 +120,8 @@ export interface Save {
    * and so has one that a build wrote in a format before 6.
    *
    * Two saves of one game at one tick differ by their ids when one app took
-   * both, or two apps made under no seed of Effect's `Random`: compare their
-   * worlds to compare the games. Two apps made under one seed of it share
+   * both, or two apps drew two tokens: compare their worlds to compare the
+   * games. Two apps given one `SecureRandom` that repeats its bytes share
    * ids, as `Save.make` says.
    */
   readonly id?: string;
@@ -151,23 +151,23 @@ export interface Save {
  *
  * - Each save has an `id`: the app's token, then a count, as
  *   `"9f3a61c204b7e85d-3"`. The app draws its token when it is made, from
- *   Effect's `Random` as the caller of `App.make` has it. Taking a save
- *   draws nothing, so it changes neither the game nor its hash. An app never
- *   gives one id twice, nor the id of the save it plays from, the one it was
- *   made from or last loaded.
+ *   `SecureRandom`. Taking a save draws nothing, so it changes neither the
+ *   game nor its hash. An app never gives one id twice, nor the id of the
+ *   save it plays from, the one it was made from or last loaded.
  * - The app knows where in its log it took each save, by the save's id, so
  *   that `Replay.record(app, save)` records what it played since, given the
  *   save or a copy read back from its bytes. Taking a save hashes none of
  *   its bytes.
- * - Two apps made under one seed of Effect's `Random` draw one token, and
- *   their saves share ids. `Replay.record(app, save)` takes a save of one
+ * - Two apps given one `SecureRandom` that repeats its bytes draw one token,
+ *   and their saves share ids. `Replay.record(app, save)` takes a save of one
  *   for the other's save of that id when both say the same tick, and
  *   `Replay.verify` is what catches a recording that then doesn't replay.
- *   Seed Effect's `Random` around `App.make` where a save's bytes must be
- *   the same on every run, as a test or a corpus does, and nowhere else.
+ *   Provide that `SecureRandom` around `App.make`, with `Seed.withSeed`, where
+ *   a save's bytes must be the same on every run, as a test or a corpus does,
+ *   and nowhere else.
  * - Two saves of one game at one tick differ by their ids when one app took
- *   both, or two apps made under no seed of Effect's `Random`. Compare their
- *   worlds to compare the games.
+ *   both, or two apps drew two tokens. Compare their worlds to compare the
+ *   games.
  *
  * @category Constructors
  */

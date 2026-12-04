@@ -27,6 +27,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   System,
   World,
 } from "../src/index.ts";
@@ -1049,7 +1050,7 @@ const Orchard = App.define({
 const Trees = Query.all(Body).pipe(Query.without(ChildOf));
 
 const orchard = Effect.gen(function* () {
-  const app = yield* App.make(Orchard, { hashEvery: 1 });
+  const app = yield* App.make(Orchard, { hashEvery: 1 }).pipe(Seed.withSeed(0));
   const world = yield* app.read(World);
   // In the order planted.
   const [first, second, third] = (yield* app.read(
@@ -1099,7 +1100,9 @@ describe("relations in an app", () => {
           const lender = commands.spawn(Body);
           commands.spawn(Body, Owes.of({ target: lender, amount: 0 }));
         });
-        const app = yield* App.make(App.define({ systems: [Accrue] }));
+        const app = yield* App.make(App.define({ systems: [Accrue] })).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* app.read(World);
         yield* app.tick(1);
         yield* app.tick(1);
@@ -1173,7 +1176,7 @@ describe("relations in an app", () => {
       const loaded = yield* App.make(
         App.define({ systems: [Grow], handlers: [fell, graft] }),
         { save: read.value, hashEvery: 1 }
-      );
+      ).pipe(Seed.withSeed(0));
       for (const each of [app, loaded]) {
         yield* each.dispatch(Fell, { tree: third });
         yield* each.tick(1);

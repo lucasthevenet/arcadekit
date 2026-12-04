@@ -8,6 +8,7 @@ import {
   Field,
   Plugin,
   Query,
+  Seed,
   System,
   Vec2,
 } from "../src/index.ts";
@@ -192,7 +193,7 @@ describe("a row of a query", () => {
           ],
           systems: [Steer],
         })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(1 / 60);
       const speeds: number[] = [];
       (yield* app.read(Query.View(Query.all(Velocity)))).each((velocity) => {

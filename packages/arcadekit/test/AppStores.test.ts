@@ -20,6 +20,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   System,
   Time,
 } from "../src/index.ts";
@@ -224,7 +225,7 @@ const pinsOf = (app: App.Any) => {
  * nobody has read the other's.
  */
 const busy = Effect.fnUntraced(function* () {
-  const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
+  const app = yield* App.make(Played, { hashEvery: 0 }).pipe(Seed.withSeed(7));
   yield* app.tick(1);
   yield* app.tick(1);
   yield* app.dispatch(Shove);
@@ -239,7 +240,7 @@ const busy = Effect.fnUntraced(function* () {
 
 /** A game at rest, with nothing queued. */
 const resting = Effect.fnUntraced(function* () {
-  const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
+  const app = yield* App.make(Played, { hashEvery: 0 }).pipe(Seed.withSeed(7));
   for (let i = 0; i < 3; i++) {
     yield* app.tick(1);
   }
@@ -356,7 +357,9 @@ describe("what an app's world saves and hashes of its stores", () => {
 
   it.effect("with an event its schema refuses", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(RefusedEvent, { seed: 7, hashEvery: 0 });
+      const app = yield* App.make(RefusedEvent, { hashEvery: 0 }).pipe(
+        Seed.withSeed(7)
+      );
       yield* app.tick(1);
       yield* app.tick(1);
       expect(pinsOf(app)).toEqual({
@@ -372,7 +375,9 @@ describe("what an app's world saves and hashes of its stores", () => {
 
   it.effect("with an action queued that its schema refuses", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(RefusedAction, { seed: 7, hashEvery: 0 });
+      const app = yield* App.make(RefusedAction, { hashEvery: 0 }).pipe(
+        Seed.withSeed(7)
+      );
       yield* app.tick(1);
       yield* app.tick(1);
       expect(pinsOf(app)).toEqual({
@@ -388,7 +393,9 @@ describe("what an app's world saves and hashes of its stores", () => {
 
   it.effect("with an event whose saved form is no plain data", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(LooseEvent, { seed: 7, hashEvery: 0 });
+      const app = yield* App.make(LooseEvent, { hashEvery: 0 }).pipe(
+        Seed.withSeed(7)
+      );
       yield* app.tick(1);
       yield* app.tick(1);
       expect(pinsOf(app)).toEqual({
@@ -404,7 +411,9 @@ describe("what an app's world saves and hashes of its stores", () => {
 
   it.effect("with an event whose payload JSON can't write", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(UnwrittenEvent, { seed: 7, hashEvery: 0 });
+      const app = yield* App.make(UnwrittenEvent, { hashEvery: 0 }).pipe(
+        Seed.withSeed(7)
+      );
       yield* app.tick(1);
       yield* app.tick(1);
       // The engine's own words follow the kit's.
@@ -424,7 +433,9 @@ describe("what an app's world saves and hashes of its stores", () => {
 
   it.effect("with an action queued whose saved form is no plain data", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(LooseAction, { seed: 7, hashEvery: 0 });
+      const app = yield* App.make(LooseAction, { hashEvery: 0 }).pipe(
+        Seed.withSeed(7)
+      );
       yield* app.tick(1);
       yield* app.tick(1);
       expect(pinsOf(app)).toEqual({
@@ -566,8 +577,8 @@ describe("a store's encoding of a moment", () => {
           systems: [Count],
           handlers: [Action.handler(Tally, function* () {})],
         }),
-        { seed: 7, hashEvery: 0 }
-      );
+        { hashEvery: 0 }
+      ).pipe(Seed.withSeed(7));
       yield* app.tick(1);
       yield* app.enqueue(Tally, 4);
       yield* app.enqueue(Tally, 5);
@@ -758,17 +769,23 @@ describe("what app.inspect() shows of the stores", () => {
           expect(() => partsOf(app).world.snapshot()).toThrow(SnapshotError);
           return (yield* app.inspect()).stores[store];
         });
-        const options = { seed: 7, hashEvery: 0 };
+        const options = { hashEvery: 0 };
         // An event and an action whose schemas refuse their payloads.
         expect(
-          yield* shown(yield* App.make(RefusedEvent, options), Event.STORE)
+          yield* shown(
+            yield* App.make(RefusedEvent, options).pipe(Seed.withSeed(7)),
+            Event.STORE
+          )
         ).toContainEqual({
           name: Odd.name,
           waiting: [null],
           read: {},
         });
         expect(
-          yield* shown(yield* App.make(RefusedAction, options), Action.INTAKE)
+          yield* shown(
+            yield* App.make(RefusedAction, options).pipe(Seed.withSeed(7)),
+            Action.INTAKE
+          )
         ).toEqual({
           queued: [
             {
@@ -780,14 +797,20 @@ describe("what app.inspect() shows of the stores", () => {
         });
         // An event and an action whose payloads' JSON forms are no plain data.
         expect(
-          yield* shown(yield* App.make(LooseEvent, options), Event.STORE)
+          yield* shown(
+            yield* App.make(LooseEvent, options).pipe(Seed.withSeed(7)),
+            Event.STORE
+          )
         ).toContainEqual({
           name: Loose.name,
           waiting: [null],
           read: {},
         });
         expect(
-          yield* shown(yield* App.make(LooseAction, options), Action.INTAKE)
+          yield* shown(
+            yield* App.make(LooseAction, options).pipe(Seed.withSeed(7)),
+            Action.INTAKE
+          )
         ).toEqual({
           queued: [{ name: Thing.name, payload: null }],
         });
@@ -796,7 +819,9 @@ describe("what app.inspect() shows of the stores", () => {
 
   it.effect("is a copy of an action enqueued by name", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Noting, { seed: 7, hashEvery: 0 });
+      const app = yield* App.make(Noting, { hashEvery: 0 }).pipe(
+        Seed.withSeed(7)
+      );
       yield* app.enqueueByName(Push.name, { by: 6 });
       const [before, after] = yield* writtenThrough(app, firstAction);
       expect(after).toBe(before);
@@ -807,7 +832,9 @@ describe("what app.inspect() shows of the stores", () => {
 
   it.effect("is a copy of an action a save was loaded with", () =>
     Effect.gen(function* () {
-      const saved = yield* App.make(Noting, { seed: 7, hashEvery: 0 });
+      const saved = yield* App.make(Noting, { hashEvery: 0 }).pipe(
+        Seed.withSeed(7)
+      );
       yield* saved.enqueue(Push, { by: 6 });
       const save = yield* Save.make(saved);
       const app = yield* App.make(Noting, { save, hashEvery: 0 });
@@ -820,7 +847,9 @@ describe("what app.inspect() shows of the stores", () => {
 
   it.effect("is a copy of an event whose schema is Schema.Any", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Noting, { seed: 7, hashEvery: 0 });
+      const app = yield* App.make(Noting, { hashEvery: 0 }).pipe(
+        Seed.withSeed(7)
+      );
       yield* app.dispatch(Shout, { by: 6 });
       const [before, after] = yield* writtenThrough(
         app,

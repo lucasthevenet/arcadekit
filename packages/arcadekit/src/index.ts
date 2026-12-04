@@ -57,6 +57,7 @@ export * as Query from "./Query.ts";
 export * as Replay from "./Replay.ts";
 export * as Resource from "./Resource.ts";
 export * as Save from "./Save.ts";
+export * as Seed from "./Seed.ts";
 export * as Setting from "./Setting.ts";
 export * as Singleton from "./Singleton.ts";
 export * as Smooth from "./Smooth.ts";

@@ -9,6 +9,7 @@ import {
   Input,
   Plugin,
   Query,
+  Seed,
   Singleton,
   System,
   Transform2d,
@@ -172,6 +173,7 @@ const play = Effect.fnUntraced(function* (
       hashEvery: 0,
     }
   ).pipe(
+    Seed.withSeed(0),
     Effect.provide(
       Layer.mergeAll(canvas.layer, files, Input.layer(source), Logger.layer([]))
     )
@@ -412,6 +414,7 @@ describe("a flat game", () => {
         ],
       });
       const app = yield* App.make(App.define({ plugins: [Still] })).pipe(
+        Seed.withSeed(0),
         Effect.provide(canvas.layer)
       );
       yield* app.frame();
@@ -469,6 +472,7 @@ describe("a flat game", () => {
           ),
         });
         const app = yield* App.make(App.define({ plugins: [Tilted] })).pipe(
+          Seed.withSeed(0),
           Effect.provide(canvas.layer)
         );
         yield* app.frame();
@@ -505,7 +509,9 @@ describe("a flat game", () => {
           plugins: [Three.plugin],
           systems: [Three.camera2d("fl/View", { height: 2 }), Probe],
         });
-        const app = yield* App.make(App.define({ plugins: [Page] }));
+        const app = yield* App.make(App.define({ plugins: [Page] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.frame();
         yield* app.input();
         // Twice as wide as high: the top right corner is at 2 and 1.

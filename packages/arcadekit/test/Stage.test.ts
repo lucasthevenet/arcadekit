@@ -15,6 +15,7 @@ import {
   Me,
   Plugin,
   Query,
+  Seed,
   Singleton,
   Sound,
   State,
@@ -59,7 +60,7 @@ describe("a system's stage", () => {
       seen.length = 0;
       const app = yield* App.make(
         App.define({ plugins: [Start], systems: [Move, Read] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(1);
       yield* app.frame();
       expect(seen).toEqual([1]);
@@ -263,7 +264,7 @@ describe("a system's stage", () => {
               }),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.input();
         yield* app.tick(1);
         yield* app.frame();

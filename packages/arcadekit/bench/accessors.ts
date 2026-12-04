@@ -34,6 +34,7 @@ import {
   Plugin,
   Query,
   Replay,
+  Seed,
   Spatial,
   System,
   Time,
@@ -140,7 +141,7 @@ const dispatchable = () =>
   // No hash checks: this measures the action, not the hash.
   App.make(App.define({ plugins: [Populated], handlers: [nudge, sweep] }), {
     hashEvery: 0,
-  });
+  }).pipe(Seed.withSeed(0));
 
 /**
  * Median milliseconds of one dispatch, in an app whose world holds N
@@ -180,7 +181,7 @@ const rewinding = (back: boolean): number =>
       });
       const app = yield* App.make(
         App.define({ plugins: [Populated], systems: [Movement] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(DT);
       const moment = yield* Timeline.capture(app);
       let sink = 0;
@@ -232,7 +233,7 @@ const rollingBack = (): number =>
       });
       const app = yield* App.make(
         App.define({ plugins: [Populated], systems: [Write, Draw] })
-      );
+      ).pipe(Seed.withSeed(0));
       ten = (yield* app.read(Query.View(Seen))).entities().slice(0, 10);
       yield* app.tick(DT);
       yield* app.frame(0);
@@ -310,7 +311,7 @@ const holding = (few: boolean): number =>
       const app = yield* App.make(
         App.define({ plugins: [few ? Layered : Populated], systems: [Move] }),
         { hashEvery: 0 }
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(DT);
       const before = inUse();
       const moments: Timeline.Moment[] = [];
@@ -361,7 +362,7 @@ const hashingWaiting = (): number =>
       });
       const app = yield* App.make(App.define({ systems: [Emit] }), {
         hashEvery: 0,
-      });
+      }).pipe(Seed.withSeed(0));
       yield* app.tick(DT);
       const waiting = partsOf(app).events.pending(Hit);
       if (waiting !== 256) {
@@ -381,7 +382,9 @@ const HASH_EVERY = 60;
 const checkingHash = (): number =>
   Effect.runSync(
     Effect.gen(function* () {
-      const app = yield* App.make(App.define({ plugins: [Populated] }));
+      const app = yield* App.make(App.define({ plugins: [Populated] })).pipe(
+        Seed.withSeed(0)
+      );
       const count = (yield* app.read(Query.View(Seen))).count();
       if (count !== N) {
         throw new Error(`The game holds ${count} entities, not ${N}.`);
@@ -425,14 +428,14 @@ const syncing = (checked: boolean): number =>
         systems: [Movement, Wrap],
       });
       if (checked) {
-        const test = yield* Session.syncTest(game);
+        const test = yield* Session.syncTest(game).pipe(Seed.withSeed(0));
         const ms = yield* measureEffect(() => test.tick(DT));
         if (test.checked !== 380) {
           throw new Error(`It checked ${test.checked} ticks, not 380.`);
         }
         return ms;
       }
-      const app = yield* App.make(game);
+      const app = yield* App.make(game).pipe(Seed.withSeed(0));
       const ms = yield* measureEffect(() => app.tick(DT));
       if (app.time.tick !== 380) {
         throw new Error(`It ran ${app.time.tick} ticks, not 380.`);
@@ -448,7 +451,7 @@ const drawingRaw = (verify: boolean): number =>
       const app = yield* App.make(
         App.define({ plugins: [Populated], systems: [drawer(0, true)] }),
         { verifyFrames: verify }
-      );
+      ).pipe(Seed.withSeed(0));
       return yield* measureEffect(() => app.frame(0.5));
     })
   );
@@ -460,7 +463,7 @@ const scanned = (handler: typeof scanPlain): number =>
       const app = yield* App.make(
         App.define({ plugins: [Populated], handlers: [handler] }),
         { hashEvery: 0 }
-      );
+      ).pipe(Seed.withSeed(0));
       return yield* measureEffect(
         () => Effect.exit(app.dispatch(Scan)),
         300,
@@ -749,7 +752,7 @@ const variants: Record<string, Variant> = {
         Effect.gen(function* () {
           const app = yield* App.make(
             App.define({ plugins: [Populated], systems: [Movement] })
-          );
+          ).pipe(Seed.withSeed(0));
           return yield* measureEffect(() => app.tick(DT));
         })
       ),
@@ -762,7 +765,7 @@ const variants: Record<string, Variant> = {
         Effect.gen(function* () {
           const app = yield* App.make(
             App.define({ plugins: [Populated], systems: [MovementRaw] })
-          );
+          ).pipe(Seed.withSeed(0));
           return yield* measureEffect(() => app.tick(DT));
         })
       ),

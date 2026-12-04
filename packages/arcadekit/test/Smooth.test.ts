@@ -8,6 +8,7 @@ import {
   Field,
   Plugin,
   Query,
+  Seed,
   Smooth,
   System,
 } from "../src/index.ts";
@@ -47,7 +48,7 @@ describe("Smooth.of", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Empty], systems: [Fill, Draw] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.frame(1);
         yield* app.tick(1);
         yield* app.frame(0.5);
@@ -97,7 +98,7 @@ describe("Smooth.of", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Place], systems: [Turn, Columns, One] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.frame(1);
         yield* app.tick(1);
         columns.length = 0;

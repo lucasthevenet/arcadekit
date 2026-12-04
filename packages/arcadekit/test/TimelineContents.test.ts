@@ -11,6 +11,7 @@ import {
   Field,
   Query,
   Save,
+  Seed,
   Singleton,
   System,
   Time,
@@ -87,7 +88,7 @@ const Game = App.define({
   handlers: [drop],
 });
 
-const game = () => App.make(Game);
+const game = () => App.make(Game).pipe(Seed.withSeed(0));
 type Played = Effect.Success<ReturnType<typeof game>>;
 
 /** Ticks of the game, each with a drop queued, then a frame drawn. */
@@ -301,7 +302,7 @@ describe("Timeline.contents", () => {
     "of a moment that holds an event its schema refuses and an action whose payload is no plain data, gives null for each payload, as app.inspect() did",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(UnsavedGame);
+        const app = yield* App.make(UnsavedGame).pipe(Seed.withSeed(0));
         yield* app.tick(1 / 60);
         const inspected = yield* app.inspect();
         const moment = yield* Timeline.capture(app);
@@ -323,7 +324,7 @@ describe("Timeline.contents", () => {
     "gives values a write to which changes nothing of the moment, of a later read, of a rewind to it or of the game, but for a json value, which is the moment's own",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(ShapeGame);
+        const app = yield* App.make(ShapeGame).pipe(Seed.withSeed(0));
         yield* app.enqueue(Place, { x: 1 });
         yield* app.tick(1 / 60);
         // Queued for the next tick, beside the event that waits: one whose

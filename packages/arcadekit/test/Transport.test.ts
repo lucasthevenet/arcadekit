@@ -16,6 +16,7 @@ import {
   Plugin,
   Replay,
   Save,
+  Seed,
   World,
 } from "../src/index.ts";
 import { Drift, Message, Session, Transport } from "../src/Net/index.ts";
@@ -65,13 +66,12 @@ const seated = (
     for (const name of names) {
       const source = Input.makeManualSource();
       const session = yield* Session.make(CoinGame, {
-        seed: 5,
         hashEvery: 1,
         me: name,
         others: playing.filter((other) => other !== name),
         hz: HZ,
         ahead: ahead ?? 0,
-      }).pipe(Effect.provide(Input.layer(source)));
+      }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
       // Provided to the one line that connects, and held in the scope of
       // the program, which closes it.
       const connected = yield* Effect.acquireRelease(
@@ -646,17 +646,16 @@ describe("a session joined to a transport", () => {
                     const run = yield* Driver.start(
                       Effect.flatMap(
                         Session.make(CoinGame, {
-                          seed: 5,
                           hashEvery: 1,
                           me: "ada",
                           others: ["grace"],
                           hz: HZ,
                           ahead: 0,
-                        }),
+                        }).pipe(Seed.withSeed(5)),
                         (session) =>
                           Transport.connect(session, { awayFor: 1000 })
                       )
-                    );
+                    ).pipe(Seed.withSeed(0));
                     online = run.app;
                     return yield* run.join;
                   })
@@ -933,13 +932,12 @@ describe("a session joined to a transport", () => {
     Effect.gen(function* () {
       const hub = Transport.makeHub();
       const session = yield* Session.make(CoinGame, {
-        seed: 5,
         hashEvery: 1,
         me: "ada",
         others: [],
         hz: HZ,
         ahead: 0,
-      });
+      }).pipe(Seed.withSeed(5));
       let drawn = 0;
       const connected = yield* Transport.connect({
         ...session,
@@ -957,13 +955,12 @@ describe("a session joined to a transport", () => {
   it.effect("does not compile without a transport", () =>
     Effect.gen(function* () {
       const session = yield* Session.make(CoinGame, {
-        seed: 5,
         hashEvery: 1,
         me: "ada",
         others: [],
         hz: HZ,
         ahead: 0,
-      });
+      }).pipe(Seed.withSeed(5));
       // A game of several peers is given a transport, and one without it
       // finds none.
       expectTypeOf<
@@ -1076,7 +1073,8 @@ declare const failing: Transport.Connected<NoSuchCoin>;
 
 describe("a session connected to a transport", () => {
   it("is run by Driver.run, which fails with what its tick fails with, each by its tag", () => {
-    const run = () => Driver.run(Effect.succeed(failing));
+    const run = () =>
+      Driver.run(Effect.succeed(failing)).pipe(Seed.withSeed(0));
     expectTypeOf<Effect.Error<ReturnType<typeof run>>>().toEqualTypeOf<
       | NoSuchCoin
       | Drift.Unlike
@@ -1092,14 +1090,13 @@ describe("a session connected to a transport", () => {
       Driver.run(
         Effect.flatMap(
           Session.make(CoinGame, {
-            seed: 5,
             me: "ada",
             others: ["grace"],
             hz: HZ,
-          }),
+          }).pipe(Seed.withSeed(5)),
           (session) => Transport.connect(session)
         )
-      );
+      ).pipe(Seed.withSeed(0));
     expectTypeOf<Effect.Error<ReturnType<typeof online>>>().toEqualTypeOf<
       | Drift.Unlike
       | Drift.Drifted
@@ -1116,11 +1113,10 @@ describe("the transport between tabs, a BroadcastChannel", () => {
   it.effect("stops waiting to be heard once its connection is closed", () =>
     Effect.gen(function* () {
       const session = yield* Session.make(CoinGame, {
-        seed: 5,
         me: "grace",
         others: ["ada"],
         hz: HZ,
-      });
+      }).pipe(Seed.withSeed(5));
       const connected = yield* Transport.connect(session).pipe(
         Effect.provide(Transport.layerBroadcastChannel(nextRoom(), "grace"))
       );
@@ -1276,11 +1272,10 @@ describe("the transport between tabs, a BroadcastChannel", () => {
         const connected = yield* Effect.scoped(
           Effect.flatMap(
             Session.make(App.define({ plugins: [Held] }), {
-              seed: 5,
               me: "ada",
               others: ["grace"],
               hz: HZ,
-            }),
+            }).pipe(Seed.withSeed(5)),
             (session) =>
               Transport.connect(session).pipe(
                 Effect.provide(Transport.layerBroadcastChannel(name, "ada"))

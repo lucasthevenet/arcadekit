@@ -632,13 +632,15 @@ const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
  * when it ends. It is a game's usual entry point.
  *
  *   const Duel = App.define({ plugins: [Game] })
- *   Browser.runMain(Driver.run(Duel, { hz: 60, seed: 1 }), {
+ *   Browser.runMain(Driver.run(Duel, { hz: 60 }).pipe(Seed.withSeed(1)), {
  *     target: canvas,
  *   })
  *
- * It takes the options of `App.make` beside its own, `seed` or `save` among
- * them, and runs `frames` on the app it makes: once per repaint, the ticks
- * due at `hz`, then the frame stage. It never ends on its own. A program that
+ * It takes the options of `App.make` beside its own, a `save` among them.
+ * Give a new game its seed with `Seed.withSeed`. With no seed and no save,
+ * the run draws a fresh seed. It runs `frames` on the app it makes: once
+ * per repaint, the ticks due at `hz`, then the frame stage. It never ends
+ * on its own. A program that
  * makes its app itself runs `frames` instead, and closes the app itself. A
  * UI that starts, pauses and stops runs of a game uses `Driver.start`.
  *
@@ -833,7 +835,7 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  * the scope it is started in, and succeeds with the app and its controls
  * once the app is made.
  *
- *   const run = yield* Driver.start(Duel, { hz: 60, seed: 1 })
+ *   const run = yield* Driver.start(Duel, { hz: 60 }).pipe(Seed.withSeed(1))
  *   yield* run.pause
  *   yield* run.resume
  *   yield* run.stop

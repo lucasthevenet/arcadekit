@@ -12,6 +12,7 @@ import {
   Plugin,
   Query,
   Replay,
+  Seed,
   Singleton,
   State,
   System,
@@ -56,7 +57,7 @@ describe("a game, from outside it", () => {
     "is read with app.read: the world, a query that reads, a singleton, a state and the time",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Game);
+        const app = yield* App.make(Game).pipe(Seed.withSeed(0));
         yield* app.tick(1 / 60);
         const world = yield* app.read(World);
         const [rock] = (yield* app.read(Query.View(Placed))).entities();
@@ -79,7 +80,7 @@ describe("a game, from outside it", () => {
     "is changed by an action alone: the app has no world to write, and app.read takes nothing that writes",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Game);
+        const app = yield* App.make(Game).pipe(Seed.withSeed(0));
         // @ts-expect-error the app hands out no world
         void app.world;
         // @ts-expect-error nor the buffer of commands
@@ -125,7 +126,9 @@ describe("a game, from outside it", () => {
     "is replayed to the same world, since what changed it is in the log",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Game, { hashEvery: 0 });
+        const app = yield* App.make(Game, { hashEvery: 0 }).pipe(
+          Seed.withSeed(0)
+        );
         for (let n = 0; n < 5; n++) {
           yield* app.tick(1 / 60);
         }
@@ -154,7 +157,9 @@ describe("a game, from outside it", () => {
       expect(
         yield* thrown(
           Effect.gen(function* () {
-            const app = yield* App.make(App.define({ systems: [Peek] }));
+            const app = yield* App.make(App.define({ systems: [Peek] })).pipe(
+              Seed.withSeed(0)
+            );
             outside.app = app;
             yield* app.tick(1 / 60);
           })
@@ -185,7 +190,9 @@ describe("the world a system is handed", () => {
             commands.spawn(Aim.of({ at: rock }));
           }),
         });
-        const app = yield* App.make(App.define({ plugins: [Setup] }));
+        const app = yield* App.make(App.define({ plugins: [Setup] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.tick(1 / 60);
         const world = yield* app.read(World);
         const [rock] = (yield* app.read(Query.View(Placed))).entities();
@@ -204,7 +211,9 @@ describe("the world a system is handed", () => {
         const Look = System.tick("rd/Look", function* () {
           seen.push(yield* World, yield* World.writes(Position));
         });
-        const app = yield* App.make(App.define({ systems: [Look] }));
+        const app = yield* App.make(App.define({ systems: [Look] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.tick(1 / 60);
         expect(seen).toHaveLength(2);
         for (const world of seen) {
@@ -245,7 +254,7 @@ describe("the player of a game", () => {
       });
       const game = yield* Test.make(
         App.define({ plugins: [Run], systems: [Walk] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* game.step();
       yield* game.step();
       const [position, player] = (yield* game.app.read(
@@ -296,7 +305,7 @@ describe("a plain function that takes what a system was handed", () => {
         });
         const game = yield* Test.make(
           App.define({ plugins: [Spawn], systems: [Strike] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* game.step();
         const world = yield* game.app.read(World);
         const [target] = (yield* game.app.read(

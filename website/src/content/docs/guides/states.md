@@ -121,14 +121,16 @@ export const Rules = Plugin.make("game/Rules", {
 
 ```ts title="run.test.ts"
 import { expect, it } from "@effect/vitest";
-import { App, Query, Test } from "arcadekit";
+import { App, Query, Seed, Test } from "arcadekit";
 import { Effect } from "effect";
 
 import { Go, Hero, Rules } from "./run.ts";
 
 it.effect("starts a run, keeps it through a pause, and starts another", () =>
   Effect.gen(function* () {
-    const game = yield* Test.make(App.define({ plugins: [Rules] }));
+    const game = yield* Test.make(App.define({ plugins: [Rules] })).pipe(
+      Seed.withSeed(1)
+    );
     const go = Effect.fnUntraced(function* (to: "menu" | "playing" | "paused") {
       yield* game.app.enqueue(Go, { to });
       yield* game.step();

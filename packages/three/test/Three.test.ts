@@ -25,6 +25,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   Smooth,
   System,
   Time,
@@ -481,7 +482,7 @@ describe("Three.instances", () => {
       Effect.gen(function* () {
         const renderer = makeRenderer();
         const { app, hand, world } = yield* start(
-          App.make(App.define({ plugins: [Look] })),
+          App.make(App.define({ plugins: [Look] })).pipe(Seed.withSeed(0)),
           renderer
         );
         const turn = Transform3d.axisAngle(0, 0, 1, Math.PI / 3);
@@ -541,7 +542,7 @@ describe("Three.instances", () => {
             plugins: [Three.plugin, Hand],
             systems: [Rocks.pipe(System.runIf(Effect.sync(() => phase.on)))],
           })
-        ),
+        ).pipe(Seed.withSeed(0)),
         renderer
       );
       yield* hand.spawn(Rock, Position.of({ x: 1, y: 2, z: 3 }));
@@ -755,7 +756,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
     Effect.gen(function* () {
       const renderer = makeRenderer();
       const { app, hand } = yield* start(
-        App.make(App.define({ plugins: [Look] })),
+        App.make(App.define({ plugins: [Look] })).pipe(Seed.withSeed(0)),
         renderer
       );
       yield* hand.spawn(Rock, Position.of({ x: 1, y: 2, z: 3 }), Rotation);
@@ -779,7 +780,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
       Effect.gen(function* () {
         const renderer = makeRenderer();
         const { app, hand, world } = yield* start(
-          App.make(App.define({ plugins: [Look] })),
+          App.make(App.define({ plugins: [Look] })).pipe(Seed.withSeed(0)),
           renderer
         );
         const quarter = Transform3d.axisAngle(0, 0, 1, Math.PI / 2);
@@ -839,7 +840,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
         const random = makeRandom(20_261_116);
         const renderer = makeRenderer();
         const { app, hand, world } = yield* start(
-          App.make(App.define({ plugins: [Look] })),
+          App.make(App.define({ plugins: [Look] })).pipe(Seed.withSeed(0)),
           renderer
         );
         const alive: Entity[] = [];
@@ -927,7 +928,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
         const { app, hand, world } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Heavies] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const at = (x: number) => Position.of({ x, y: 0, z: 0 });
@@ -991,7 +992,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
         const { app, hand } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Shadows] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         yield* hand.spawn(Rock, Position.of({ x: 0, y: 0, z: 0 }));
@@ -1020,7 +1021,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
         const { app, hand, world } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Few] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const rocks: Entity[] = [];
@@ -1085,7 +1086,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
       Effect.gen(function* () {
         const renderer = makeRenderer();
         const { app, hand } = yield* start(
-          App.make(App.define({ plugins: [Look] })),
+          App.make(App.define({ plugins: [Look] })).pipe(Seed.withSeed(0)),
           renderer
         );
         const rocks = yield* Effect.forEach([0, 1, 2], (x) =>
@@ -1185,7 +1186,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
                 crowd("th/FlatCrowd", FlatRock, Transform2d),
               ],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const random = makeRandom(5);
@@ -1315,7 +1316,7 @@ Three.objects(Three.pool("game/Bares", { from: Forest, make }), { of: bares, tra
       Effect.gen(function* () {
         const renderer = makeRenderer();
         const { app, close, hand } = yield* start(
-          App.make(App.define({ plugins: [Look] })),
+          App.make(App.define({ plugins: [Look] })).pipe(Seed.withSeed(0)),
           renderer
         );
         yield* hand.spawn(Rock, Position.of({ x: 0, y: 0, z: 0 }));
@@ -1343,7 +1344,7 @@ describe("a flat game's Transform2d", () => {
       Effect.gen(function* () {
         const renderer = makeRenderer();
         const { app, hand, world } = yield* start(
-          App.make(App.define({ plugins: [FlatLook] })),
+          App.make(App.define({ plugins: [FlatLook] })).pipe(Seed.withSeed(0)),
           renderer
         );
         const rocks = [
@@ -1395,7 +1396,7 @@ describe("a flat game's Transform2d", () => {
               plugins: [Three.plugin, Hand],
               systems: [Rocks, FlatRocks],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         // Both positions, and a turn and a size of each module.
@@ -1452,7 +1453,7 @@ describe("a flat game's Transform2d", () => {
               plugins: [Three.plugin, Hand],
               systems: [Rocks, FlatRocks],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const alive: Entity[] = [];
@@ -1573,7 +1574,7 @@ describe("a flat game's Transform2d", () => {
         const { app, hand, world } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Heavies] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const turn = Flat.Rotation.of({ angle: 1 });
@@ -1639,7 +1640,7 @@ describe("a flat game's Transform2d", () => {
         const { app, hand } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Cards] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const objectOf = (entity: Entity): Object3D =>
@@ -1743,7 +1744,7 @@ describe("a flat game's Transform2d", () => {
         const { app, hand } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Cards] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           makeRenderer()
         );
         const first = yield* hand.spawn(
@@ -1776,7 +1777,7 @@ describe("a flat game's Transform2d", () => {
           systems: [FlatRocks],
         });
         const first = yield* start(
-          App.make(App.define({ plugins: [Flatland] })),
+          App.make(App.define({ plugins: [Flatland] })).pipe(Seed.withSeed(0)),
           makeRenderer()
         );
         const rock = yield* first.hand.spawn(
@@ -1791,7 +1792,9 @@ describe("a flat game's Transform2d", () => {
         }
         const renderer = makeRenderer();
         const { app, world } = yield* start(
-          App.make(App.define({ plugins: [Flatland] }), { save: save.value }),
+          App.make(App.define({ plugins: [Flatland] }), {
+            save: save.value,
+          }).pipe(Seed.withSeed(0)),
           renderer
         );
         expect(world.hash()).toBe(first.world.hash());
@@ -1845,7 +1848,10 @@ describe("an entity drawn between two ticks", () => {
     >
   ) {
     const renderer = makeRenderer();
-    const { app, hand, world } = yield* start(App.make(game), renderer);
+    const { app, hand, world } = yield* start(
+      App.make(game).pipe(Seed.withSeed(0)),
+      renderer
+    );
     return {
       app,
       hand,
@@ -2625,7 +2631,7 @@ describe("an entity drawn between two ticks", () => {
                 }),
               ],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const { app, hand, mesh } = {
@@ -2699,12 +2705,12 @@ describe("an entity drawn between two ticks", () => {
           App.make(App.define({ plugins: [Drawn] }), {
             hashEvery: 1,
             verifyFrames: true,
-          }),
+          }).pipe(Seed.withSeed(0)),
           makeRenderer()
         );
         const bareApp = yield* App.make(App.define({ plugins: [Rules] }), {
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(0));
         const bare = {
           app: bareApp,
           world: yield* bareApp.read(World),
@@ -2807,7 +2813,10 @@ describe("a colour per instance", () => {
     > = App.define({ plugins, systems: [Painted] })
   ) {
     const renderer = makeRenderer();
-    const { app, close, hand, world } = yield* start(App.make(game), renderer);
+    const { app, close, hand, world } = yield* start(
+      App.make(game).pipe(Seed.withSeed(0)),
+      renderer
+    );
     return {
       app,
       close,
@@ -3259,7 +3268,7 @@ describe("a colour per instance", () => {
                 ),
               ],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const rock = yield* hand.spawn(
@@ -3486,7 +3495,10 @@ describe("Three.objects", () => {
     const renderer = makeRenderer();
     return {
       renderer,
-      ...(yield* start(App.make(App.define({ plugins: [Fleet] })), renderer)),
+      ...(yield* start(
+        App.make(App.define({ plugins: [Fleet] })).pipe(Seed.withSeed(0)),
+        renderer
+      )),
     };
   });
   const objectOf = (entity: Entity): Object3D | undefined =>
@@ -3507,7 +3519,7 @@ describe("Three.objects", () => {
               plugins: [Three.plugin, Hand],
               systems: [Ships.pipe(System.runIf(Effect.sync(() => phase.on)))],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const ship = yield* hand.spawn(Ship, Position.of({ x: 1, y: 0, z: 0 }));
@@ -3867,7 +3879,9 @@ describe("Three.objects", () => {
         made.length = 0;
         const renderer = makeRenderer();
         const { app, world } = yield* start(
-          App.make(App.define({ plugins: [Fleet] }), { save: save.value }),
+          App.make(App.define({ plugins: [Fleet] }), { save: save.value }).pipe(
+            Seed.withSeed(0)
+          ),
           renderer
         );
         expect(world.hash()).toBe(hash);
@@ -3936,7 +3950,7 @@ describe("Three.plugin", () => {
               plugins: [Three.plugin, Hand],
               systems: [Rocks, Ships, Aim],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           { layer }
         );
         expect(app.frameOrder.at(-1)).toBe("arcadekit/three/Render");
@@ -3976,7 +3990,7 @@ describe("Three.plugin", () => {
         });
         const renderer = makeRenderer();
         const { app } = yield* start(
-          App.make(App.define({ plugins: [Stage] })),
+          App.make(App.define({ plugins: [Stage] })).pipe(Seed.withSeed(0)),
           renderer
         );
         expect(seen?.camera).toBeInstanceOf(PerspectiveCamera);
@@ -4029,16 +4043,14 @@ describe("Three.plugin", () => {
         // Checked after every system of every frame.
         const { app: drawnGame, world: drawnWorld } = yield* start(
           App.make(App.define({ plugins: [Drawn] }), {
-            seed: 3,
             hashEvery: 1,
             verifyFrames: true,
-          }),
+          }).pipe(Seed.withSeed(3)),
           renderer
         );
         const bare = yield* App.make(App.define({ plugins: [Rules] }), {
-          seed: 3,
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(3));
         const bareWorld = yield* bare.read(World);
         for (let tick = 0; tick < 60; tick++) {
           yield* drawnGame.tick(1 / 60);
@@ -4066,7 +4078,7 @@ describe("Three.plugin", () => {
         const renderer = Three.makeRecorder({ width: 800, height: 400 });
         const app = yield* App.make(
           App.define({ plugins: [Three.plugin], systems: [Hold] })
-        ).pipe(Effect.provide(Three.layer(renderer)));
+        ).pipe(Seed.withSeed(0), Effect.provide(Three.layer(renderer)));
         const frames = Effect.fnUntraced(function* (count: number) {
           for (let i = 0; i < count; i++) {
             yield* app.frame();
@@ -4098,7 +4110,7 @@ describe("Three.plugin", () => {
         const renderer = Three.makeRecorder();
         const app = yield* App.make(
           App.define({ plugins: [Three.plugin], systems: [Hold] })
-        ).pipe(Effect.provide(Three.layer(renderer)));
+        ).pipe(Seed.withSeed(0), Effect.provide(Three.layer(renderer)));
         yield* app.frame();
         yield* app.frame();
         expect(renderer.rendered.length).toBe(1);
@@ -4106,7 +4118,9 @@ describe("Three.plugin", () => {
   );
 
   it("does not compile without a renderer", () => {
-    const made = App.make(App.define({ plugins: [Look] }));
+    const made = App.make(App.define({ plugins: [Look] })).pipe(
+      Seed.withSeed(0)
+    );
     // Three.Renderer is still needed, and nothing else.
     expectTypeOf(made).not.toExtend<Effect.Effect<unknown, never, never>>();
     expectTypeOf(made.pipe(Effect.provide(makeRenderer().layer))).toExtend<
@@ -4412,7 +4426,7 @@ describe("the geometries and materials a system draws with", () => {
         });
         const renderer = makeRenderer();
         const { app, close, hand } = yield* start(
-          App.make(App.define({ plugins: [Rocks] })),
+          App.make(App.define({ plugins: [Rocks] })).pipe(Seed.withSeed(0)),
           renderer
         );
         yield* hand.spawn(Rock, Position.of({ x: 0, y: 0, z: 0 }));
@@ -4456,7 +4470,7 @@ describe("the geometries and materials a system draws with", () => {
         });
         const renderer = makeRenderer();
         const { app, close, hand } = yield* start(
-          App.make(App.define({ plugins: [Ships] })),
+          App.make(App.define({ plugins: [Ships] })).pipe(Seed.withSeed(0)),
           renderer
         );
         const first = yield* hand.spawn(
@@ -4548,7 +4562,7 @@ describe("Three.batch", () => {
         const { app, hand, world } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Face] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const rocks = [
@@ -4630,7 +4644,7 @@ describe("Three.batch", () => {
         const { app, hand } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Flash] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         yield* hand.spawn(Rock, Position.of({ x: 1, y: 0, z: 0 }));
@@ -4692,7 +4706,7 @@ describe("Three.batch", () => {
                 ),
               ],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         for (const x of [1, 2]) {
@@ -4749,7 +4763,7 @@ describe("Three.batch", () => {
         const { app, close } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin], systems: [DrawSparks] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         /** What each geometry disposed of still held then: the buffers the renderer deletes. */
@@ -4820,7 +4834,9 @@ describe("Three.batch", () => {
           yield* Shadowed;
         });
         const { app } = yield* start(
-          App.make(App.define({ plugins: [Three.plugin], systems: [Use] })),
+          App.make(
+            App.define({ plugins: [Three.plugin], systems: [Use] })
+          ).pipe(Seed.withSeed(0)),
           makeRenderer()
         );
         const exit = yield* Effect.exit(app.frame());
@@ -4839,8 +4855,8 @@ describe("Three.batch", () => {
       });
       const first = makeRenderer();
       const second = makeRenderer();
-      const one = yield* start(App.make(game), first);
-      const two = yield* start(App.make(game), second);
+      const one = yield* start(App.make(game).pipe(Seed.withSeed(0)), first);
+      const two = yield* start(App.make(game).pipe(Seed.withSeed(0)), second);
       yield* one.hand.spawn(Rock, Position.of({ x: 1, y: 0, z: 0 }));
       for (const x of [1, 2, 3]) {
         yield* two.hand.spawn(Rock, Position.of({ x, y: 0, z: 0 }));
@@ -4951,7 +4967,7 @@ describe("Three.pool", () => {
               plugins: [Three.plugin, Hand],
               systems: [Tilt, LeanShips],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const tilted = yield* hand.spawn(
@@ -5027,7 +5043,7 @@ describe("Three.pool", () => {
               plugins: [Three.plugin, Hand],
               systems: [Tilt, LeanShips],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           makeRenderer()
         );
         const ship = yield* hand.spawn(
@@ -5078,7 +5094,7 @@ describe("Three.pool", () => {
               plugins: [Three.plugin, Hand],
               systems: [Place, Sink],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           makeRenderer()
         );
         const first = yield* hand.spawn(
@@ -5150,7 +5166,7 @@ describe("a preset that takes a handle", () => {
               plugins: [Three.plugin, Hand],
               systems: [Rocky, Shippy],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           renderer
         );
         const drawn = [
@@ -5186,7 +5202,7 @@ describe("a preset that takes a handle", () => {
         const { app } = yield* start(
           App.make(
             App.define({ plugins: [Three.plugin, Hand], systems: [Painting] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           makeRenderer()
         );
         const exit = yield* Effect.exit(app.frame());
