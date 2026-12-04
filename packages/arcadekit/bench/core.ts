@@ -903,8 +903,9 @@ export const variants: Record<string, Variant> = {
         () => {
           sink += world._differenceAt(before, after).changed.length;
         },
-        300,
-        80,
+        // A pass takes about 40 ms, so it times 30 of them: 300 take 20 s a run.
+        30,
+        8,
         () => {
           before = world._capture();
           step(world, Moving);
