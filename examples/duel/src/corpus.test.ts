@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { App, Query, Save, World } from "arcadekit";
-import { Effect, Random } from "effect";
+import { App, Query, Save, Seed, World } from "arcadekit";
+import { Effect } from "effect";
+import { SecureRandom } from "effect/crypto";
 
 import { keepWhenWriting, kept } from "../../../tooling/build/saves.ts";
 import { Name, Pass, Rules, Standing, Strike } from "./game.ts";
@@ -13,6 +14,7 @@ const saves = kept(SAVES);
 const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   "0.7.0-2026-12-03.2.save": [],
   "0.7.0-2026-12-03.save": [],
+  "0.7.0-2026-12-04.2.save": [],
   "0.7.0-2026-12-04.save": [],
 };
 
@@ -27,10 +29,24 @@ const fighter = Effect.fnUntraced(function* (app: App.Any, name: string) {
   return found;
 });
 
+const fixedTokens = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  return SecureRandom.make((size) => {
+    const out = new Uint8Array(size);
+    for (let i = 0; i < size; i++) {
+      out[i] = bytes[i % bytes.length]!;
+    }
+    return out;
+  });
+};
+
 const played = Effect.gen(function* () {
-  // Made under a seed of Effect's Random, which the app draws the token of
-  // its saves' ids from: every run takes the same bytes.
-  const app = yield* App.make(Duel, { seed: 1 }).pipe(Random.withSeed("duel"));
+  // The seed fixes the game, and a repeating SecureRandom fixes the token of
+  // the save's id, so every run takes the same bytes.
+  const app = yield* App.make(Duel).pipe(
+    Seed.withSeed(1),
+    Effect.provideService(SecureRandom.SecureRandom, fixedTokens("duel"))
+  );
   const knight = yield* fighter(app, "Knight");
   const rogue = yield* fighter(app, "Rogue");
   yield* app.dispatch(Strike, { attacker: knight, target: rogue });
@@ -55,7 +71,7 @@ describe("each save of the duel that a build wrote", () => {
         const save = yield* Save.decode(bytes);
         const fitted = yield* Save.fit(Duel, save);
         expect(fitted.changes).toEqual(CHANGES_ON_LOAD[name]);
-        const app = yield* App.make(Duel, { save });
+        const app = yield* App.make(Duel, { save }).pipe(Seed.withSeed(0));
         for (let tick = 0; tick < 3; tick++) {
           yield* app.tick(1);
         }

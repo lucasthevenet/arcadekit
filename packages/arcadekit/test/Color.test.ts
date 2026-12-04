@@ -9,6 +9,7 @@ import {
   Commands,
   Plugin,
   Query,
+  Seed,
   System,
   World,
 } from "../src/index.ts";
@@ -70,7 +71,9 @@ describe("Color", () => {
             );
           }),
         });
-        const app = yield* App.make(App.define({ plugins: [Paint] }));
+        const app = yield* App.make(App.define({ plugins: [Paint] })).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* app.read(World);
         const colours = spawned
           .map((id) => placedIn(world, id))
@@ -115,7 +118,7 @@ describe("Color", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Dark], systems: [Fade, Draw] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.frame(1);
         yield* app.tick(1);
         yield* app.frame(0.25);

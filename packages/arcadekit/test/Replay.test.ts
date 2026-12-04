@@ -1,13 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import {
-  Cause,
-  Effect,
-  Random as EffectRandom,
-  Exit,
-  Fiber,
-  Layer,
-  Schema,
-} from "effect";
+import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
 import { entityOf } from "../src/Ecs/component.ts";
@@ -30,6 +22,7 @@ import {
   Random,
   Replay,
   Save,
+  Seed,
   Singleton,
   System,
   Time,
@@ -39,7 +32,7 @@ import {
 import type { Entity } from "../src/index.ts";
 import { Layout } from "../src/ReplayLayout.ts";
 import type { BuiltIn } from "../src/Services.ts";
-import { thrown, unwrap } from "./checks.ts";
+import { thrown, unwrap, withRepeatingRandom } from "./checks.ts";
 
 // --- a small game: coins are dropped, drift about at random, and are taken ------
 
@@ -143,9 +136,8 @@ const hashChecking = (options: Options) =>
 
 const game = (options: Options = {}) =>
   App.make(coinGame(options.faulty, options.coins), {
-    seed: options.seed ?? 1,
     ...hashChecking(options),
-  });
+  }).pipe(Seed.withSeed(options.seed ?? 1));
 
 /** Runs `use` with an app and its world, as `app.read(World)` gives it. */
 const withApp = <T extends Pick<App.Any, "read">, A, E2 = never>(
@@ -418,7 +410,9 @@ describe("hash checks", () => {
       });
       let asking: App.Any | undefined;
       {
-        const app = yield* App.make(App.define({ systems: [Asks] }));
+        const app = yield* App.make(App.define({ systems: [Asks] })).pipe(
+          Seed.withSeed(0)
+        );
         asking = app;
         yield* app.tick(1);
       }
@@ -1024,7 +1018,7 @@ const busyGame = (value = 1) =>
     handlers: [double, add, chain],
   });
 const busy = (hashEvery = 1, value = 1) =>
-  App.make(busyGame(value), { seed: 4, hashEvery });
+  App.make(busyGame(value), { hashEvery }).pipe(Seed.withSeed(4));
 const replayBusy = (recording: Replay.Recording) =>
   Replay.verify(recording, busyGame(), { hashEvery: 1 });
 
@@ -1162,7 +1156,7 @@ describe("app.enqueue from inside the simulation", () => {
         handlers: [add, relay],
       }),
       { hashEvery: 1 }
-    );
+    ).pipe(Seed.withSeed(0));
     enqueue = (by) => Effect.orDie(app.enqueue(Add, { by }));
     return app;
   });
@@ -1260,7 +1254,7 @@ describe("app.enqueue from inside the simulation", () => {
           {
             hashEvery: 0,
           }
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.enqueue(Add, { by: 4000 });
         yield* app.tick(1);
         expect((yield* tallyOf(app)).value).toBe(4010);
@@ -1390,7 +1384,7 @@ describe("a game whose simulation issues actions itself", () => {
           plugins: [counting(1)],
           handlers: [double, add, chain],
         });
-        const make = App.make(Ordered, { hashEvery: 1 });
+        const make = App.make(Ordered, { hashEvery: 1 }).pipe(Seed.withSeed(0));
         const play = Effect.fnUntraced(function* (
           first: "enqueue" | "dispatch"
         ) {
@@ -1476,7 +1470,7 @@ describe("a recording", () => {
     systems: [Walk],
     handlers: [drop],
   });
-  const walking = App.make(Walking, { hashEvery: 1 });
+  const walking = App.make(Walking, { hashEvery: 1 }).pipe(Seed.withSeed(0));
   const replayWalking = (recording: Replay.Recording) =>
     Effect.orDie(Replay.verify(recording, Walking, { hashEvery: 1 }));
   const steps = [1 / 60, 1 / 60, 1 / 60, 1 / 30, 1 / 30, 1 / 60];
@@ -1609,7 +1603,9 @@ describe("a recording", () => {
     "records no save its log no longer reaches: one of a future a rewind gave up, or from before a load",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Walking, { hashEvery: 0 });
+        const app = yield* App.make(Walking, { hashEvery: 0 }).pipe(
+          Seed.withSeed(0)
+        );
         // Two coins dropped at tick 1, then a tick: whichever coins they
         // are, the log is as long, and its ticks the same.
         const play = Effect.fnUntraced(function* (first: number) {
@@ -1669,7 +1665,9 @@ describe("a recording", () => {
     "begins at a save again once a game rewound to before it comes to its tick, with nothing logged on the way",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Walking, { hashEvery: 0 });
+        const app = yield* App.make(Walking, { hashEvery: 0 }).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* app.read(World);
         const unreached = /its log no longer reaches/;
         yield* app.tick(1 / 60);
@@ -1719,7 +1717,10 @@ describe("a recording", () => {
           version: save.version,
           world: Uint8Array.from(save.world),
         };
-        const began = yield* App.make(Walking, { save: bare, hashEvery: 1 });
+        const began = yield* App.make(Walking, {
+          save: bare,
+          hashEvery: 1,
+        }).pipe(Seed.withSeed(0));
         yield* began.tick(1 / 60);
         bare.world.set(sayingTick(bare, 1000).world);
         expect(yield* thrown(Replay.record(began, bare))).toThrow(changed);
@@ -1749,11 +1750,12 @@ describe("a recording", () => {
   );
 
   it.effect(
-    "takes a save of another app made under the same seed of Effect's Random for its own save of that id, when both say the same tick",
+    "takes a save of another app given the same SecureRandom for its own save of that id, when both say the same tick",
     () =>
       Effect.gen(function* () {
-        const seeded = App.make(Walking, { hashEvery: 1 }).pipe(
-          EffectRandom.withSeed("one token")
+        const seeded = withRepeatingRandom(
+          App.make(Walking, { hashEvery: 1 }).pipe(Seed.withSeed(0)),
+          "one token"
         );
         const app = yield* seeded;
         const other = yield* seeded;
@@ -1828,7 +1830,9 @@ describe("a recording", () => {
         const noId =
           /Replay\.record\(\) was given a save with no id that is not the very save the app began from\. A save with no id is found only as that object: the one given to App\.make or Save\.load, or the one Replay\.record\(app\) holds\. A copy of it is not found/;
 
-        const app = yield* App.make(Walking, { save: old, hashEvery: 1 });
+        const app = yield* App.make(Walking, { save: old, hashEvery: 1 }).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.dispatch(Drop, { value: 2 });
         yield* app.tick(1 / 60);
         const tail = yield* Replay.record(app, old);
@@ -1924,9 +1928,9 @@ describe("how a recorded game began", () => {
         );
         // @ts-expect-error nor in a variable
         void Replay.verify(recorded.recording, coinGame(), options);
-        // A game made with no seed began with seed 0, and its recording says so.
+        // A seed of 0 is that seed, and the recording says so.
         {
-          const app = yield* App.make(coinGame());
+          const app = yield* App.make(coinGame()).pipe(Seed.withSeed(0));
           expect((yield* Replay.record(app)).seed).toBe(0);
         }
         // Through bytes and back.
@@ -1981,7 +1985,9 @@ describe("how a recorded game began", () => {
 
         // An app made from a save began there, and its recording says so.
         {
-          const app = yield* Effect.orDie(App.make(coinGame(), { save }));
+          const app = yield* Effect.orDie(
+            App.make(coinGame(), { save }).pipe(Seed.withSeed(0))
+          );
           yield* drops(app, 2);
           const recording = yield* Replay.record(app);
           expect(recording.save).toEqual(save);
@@ -2191,7 +2197,9 @@ describe("a recording a person watches", () => {
     () =>
       Effect.gen(function* () {
         // The race as it was played, with the world's hash at every tick.
-        const raced = yield* App.make(Race, { seed: 3, hashEvery: 1 });
+        const raced = yield* App.make(Race, { hashEvery: 1 }).pipe(
+          Seed.withSeed(3)
+        );
         const world = yield* raced.read(World);
         const hashes = new Map<number, number>([[0, world.hash()]]);
         for (let tick = 0; tick < 150; tick++) {
@@ -2206,6 +2214,7 @@ describe("a recording a person watches", () => {
         const display = Driver.makeManualDisplay();
         let player: Replay.Player<App.Any, never> | undefined;
         player = (yield* Driver.start(Replay.play(recording, Race)).pipe(
+          Seed.withSeed(0),
           Effect.provide(Driver.layer(display))
         )).app;
         let now = 0;
@@ -2262,7 +2271,9 @@ describe("a recording a person watches", () => {
 
   it.effect("stops the driver where the recording doesn't replay", () =>
     Effect.gen(function* () {
-      const raced = yield* App.make(Race, { seed: 3, hashEvery: 1 });
+      const raced = yield* App.make(Race, { hashEvery: 1 }).pipe(
+        Seed.withSeed(3)
+      );
       for (let tick = 0; tick < 20; tick++) {
         yield* raced.tick(1 / 60);
       }
@@ -2274,6 +2285,7 @@ describe("a recording a person watches", () => {
       const fiber = yield* Effect.forkScoped(
         Effect.exit(
           Driver.run(Replay.play(recording, Still)).pipe(
+            Seed.withSeed(0),
             Effect.provide(Driver.layer(display))
           )
         ),

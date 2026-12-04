@@ -13,6 +13,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   Singleton,
   State,
   System,
@@ -141,7 +142,7 @@ const play = Effect.fnUntraced(function* (
   worked.hud = 0;
   worked.menu = 0;
   const game = App.define({ plugins: [Game, begun(start)] });
-  const made = App.make(game, { seed, hashEvery: 1 });
+  const made = App.make(game, { hashEvery: 1 }).pipe(Seed.withSeed(seed));
   return yield* mount === undefined
     ? made
     : made.pipe(Effect.provide(withUi(mount)));
@@ -281,6 +282,7 @@ describe("a view", () => {
         const Boards = App.define({ plugins: [View.plugin], systems: [Show] });
         const kept = keeper();
         const app = yield* App.make(Boards).pipe(
+          Seed.withSeed(0),
           Effect.provide(withUi(kept.mount))
         );
         const ui = kept.ui();
@@ -319,6 +321,7 @@ describe("a view", () => {
         const Lucky = App.define({ plugins: [Game, Chance] });
         const kept = keeper();
         const app = yield* App.make(Lucky).pipe(
+          Seed.withSeed(0),
           Effect.provide(withUi(kept.mount))
         );
         const ui = kept.ui();
@@ -496,6 +499,7 @@ describe("a view", () => {
         const Gated = App.define({ plugins: [Rules] });
         const kept = keeper<typeof Start | typeof Quit>();
         const app = yield* App.make(Gated).pipe(
+          Seed.withSeed(0),
           Effect.provide(withUi(kept.mount))
         );
         const { heard } = listen(kept.ui(), Menu);
@@ -740,6 +744,7 @@ describe("a view", () => {
         const Reset = App.define({ plugins: [Rules, begun({ gold: 9 })] });
         const kept = keeper<typeof Start | typeof Quit>();
         const app = yield* App.make(Reset).pipe(
+          Seed.withSeed(0),
           Effect.provide(withUi(kept.mount))
         );
         const { heard } = listen(kept.ui(), Hud);
@@ -772,6 +777,7 @@ describe("a view", () => {
         const Gated = App.define({ plugins: [Rules, begun({ gold: 9 })] });
         const kept = keeper();
         const app = yield* App.make(Gated).pipe(
+          Seed.withSeed(0),
           Effect.provide(withUi(kept.mount))
         );
         const { heard } = listen(kept.ui(), Hud);
@@ -814,7 +820,7 @@ describe("a view", () => {
         });
         const Reset = App.define({ plugins: [Rules, begun({ gold: 9 })] });
         const kept = keeper();
-        const made = App.make(Reset);
+        const made = App.make(Reset).pipe(Seed.withSeed(0));
         const app = yield* made.pipe(Effect.provide(withUi(kept.mount)));
         const ui = kept.ui();
         const { heard } = listen(ui, Hud);
@@ -869,6 +875,7 @@ describe("a view", () => {
         const Owned = App.define({ plugins: [View.plugin], systems: [Own] });
         const kept = keeper();
         const app = yield* App.make(Owned).pipe(
+          Seed.withSeed(0),
           Effect.provide(withUi(kept.mount))
         );
         const { heard } = listen(kept.ui(), Hud);
@@ -956,9 +963,8 @@ describe("what the UI sends", () => {
         const Funded = App.define({ plugins: [Game, begun({ gold: 5 })] });
         const kept = keeper<Sends>();
         const app = yield* App.make(Funded, {
-          seed: 1,
           hashEvery: 1,
-        }).pipe(Effect.provide(withUi(kept.mount)));
+        }).pipe(Seed.withSeed(1), Effect.provide(withUi(kept.mount)));
         const ui = kept.ui();
         yield* ui.send(Buy, { price: 3 });
         yield* ui.send(Start, {});
@@ -1124,9 +1130,10 @@ describe("what the UI sends", () => {
       Effect.gen(function* () {
         // The game, begun with a coin.
         const Kept = App.define({ plugins: [Game, begun({ coins: [1] })] });
-        const start = { seed: 11, hashEvery: 1 } as const;
+        const start = { hashEvery: 1 } as const;
         const kept = keeper<Sends>();
         const app = yield* App.make(Kept, start).pipe(
+          Seed.withSeed(11),
           Effect.provide(withUi(kept.mount))
         );
         const ui = kept.ui();
@@ -1155,7 +1162,7 @@ describe("what the UI sends", () => {
         expect(yield* hashOf(again)).toBe(hashes.at(-1));
         expect(yield* coinsOf(again)).toBe(2);
         // And the same game with no UI at all, given nothing, differs.
-        const idle = yield* App.make(Kept, start);
+        const idle = yield* App.make(Kept, start).pipe(Seed.withSeed(0));
         for (let i = 0; i < 5; i++) {
           yield* idle.input();
           yield* idle.tick(1);
@@ -1223,7 +1230,7 @@ describe("what the UI sends", () => {
               Ask("vw/AskFrame", "frame"),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.input();
         yield* app.tick(1);
         yield* app.frame();
@@ -1253,6 +1260,7 @@ const Granting = App.define({
 const granting = Effect.fnUntraced(function* () {
   const kept = keeper<typeof Grant>();
   const app = yield* App.make(Granting).pipe(
+    Seed.withSeed(0),
     Effect.provide(withUi(kept.mount))
   );
   return { app, ui: kept.ui() };
@@ -1412,6 +1420,7 @@ describe("an event the UI hears", () => {
       });
       const kept = keeper<typeof Grant>();
       const app = yield* App.make(Shown).pipe(
+        Seed.withSeed(0),
         Effect.provide(withUi(kept.mount))
       );
       const ui = kept.ui();
@@ -1456,10 +1465,9 @@ describe("the bridge", () => {
         const Watched = App.define({ plugins: [Game, begun({ coins: [3] })] });
         const kept = keeper();
         const seen = App.make(Watched, {
-          seed: 4,
           hashEvery: 1,
           verifyFrames: true,
-        }).pipe(Effect.provide(withUi(kept.mount)));
+        }).pipe(Seed.withSeed(4), Effect.provide(withUi(kept.mount)));
         const watched = yield* seen;
         const ui = kept.ui();
         listen(ui, Hud);
@@ -1501,6 +1509,7 @@ describe("the bridge", () => {
         };
         pings = 0;
         const app = yield* App.make(Played).pipe(
+          Seed.withSeed(0),
           Effect.provide(withUi(mountMenu))
         );
         yield* app.input();
@@ -1527,6 +1536,7 @@ describe("the bridge", () => {
       Effect.gen(function* () {
         const said: string[] = [];
         const made = App.make(Played).pipe(
+          Seed.withSeed(0),
           Effect.provide(
             withUi((ui) => {
               said.push(`mounted at ${JSON.stringify(ui.get(Menu))}`);
@@ -1567,11 +1577,13 @@ describe("the bridge", () => {
 
   it("is what a plugin's systems need: a game that publishes and leaves out View.plugin does not compile", () => {
     // View.Port is still needed: View.plugin provides it.
-    expectTypeOf(App.make(App.define({ systems: [ShowHud] }))).not.toExtend<
-      Effect.Effect<unknown, never>
-    >();
     expectTypeOf(
-      App.make(App.define({ plugins: [View.plugin], systems: [ShowHud] }))
+      App.make(App.define({ systems: [ShowHud] })).pipe(Seed.withSeed(0))
+    ).not.toExtend<Effect.Effect<unknown, never>>();
+    expectTypeOf(
+      App.make(App.define({ plugins: [View.plugin], systems: [ShowHud] })).pipe(
+        Seed.withSeed(0)
+      )
     ).toExtend<Effect.Effect<unknown, never>>();
   });
 });

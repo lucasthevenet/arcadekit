@@ -4,7 +4,7 @@
  *
  *   it.effect("plays a turn", () =>
  *     Effect.gen(function*() {
- *       const game = yield* Test.make(Rogue, { seed: 7, files: { "/one.json": level } })
+ *       const game = yield* Test.make(Rogue, { files: { "/one.json": level } }).pipe(Seed.withSeed(7))
  *       game.input.press("KeyW")
  *       yield* game.step()           // the input stage, one tick, the frame stage
  *       yield* game.rest()           // steps until the app is settled
@@ -22,6 +22,7 @@
 import { Effect, Layer } from "effect";
 
 import * as App from "./App.ts";
+import { build } from "./App/build.ts";
 import * as Assets from "./Assets.ts";
 import * as Input from "./Input.ts";
 import type * as Plugin from "./Plugin.ts";
@@ -88,9 +89,11 @@ export interface Test<E = never, HU = never, U = undefined> {
 /**
  * Makes the app of a game with a stand-in for each thing a page provides, and
  * hands them back beside it. It takes how the app starts as `App.make` does,
- * the files the game loads, and how long a step's tick is.
+ * the files the game loads, and how long a step's tick is. A new game needs
+ * `Seed.withSeed`, and with no seed and no save it dies. A save is loaded
+ * as it is.
  *
- *   const game = yield* Test.make(Duel, { seed: 1 })
+ *   const game = yield* Test.make(Duel).pipe(Seed.withSeed(1))
  *   yield* game.app.enqueue(Strike, { damage: 3 })
  *   yield* game.step()
  *
@@ -139,8 +142,8 @@ export const make = <
       })
     );
     return Effect.map(
-      App.make(game, start).pipe(Effect.provide(standIns)),
-      (app) => {
+      build(game, start, undefined, "Test.make").pipe(Effect.provide(standIns)),
+      ({ app }) => {
         const step = Effect.fnUntraced(function* (seconds: number = delta) {
           yield* app.input();
           yield* app.tick(seconds);

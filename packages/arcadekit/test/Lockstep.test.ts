@@ -11,6 +11,7 @@ import {
   Input,
   Replay,
   Save,
+  Seed,
   System,
   Time,
   World,
@@ -640,7 +641,9 @@ describe("a lockstep session", () => {
         yield* going.enqueueByName("ls/Take", { by: "grace", coin }, "grace");
         const saved = yield* Effect.exit(Save.make(going));
         assert(Exit.isSuccess(saved));
-        const loaded = yield* App.make(CoinGame, { save: saved.value });
+        const loaded = yield* App.make(CoinGame, { save: saved.value }).pipe(
+          Seed.withSeed(0)
+        );
         untaken.length = 0;
         for (const app of [going, loaded]) {
           yield* app.tick(DELTA);
@@ -692,7 +695,7 @@ describe("a lockstep session", () => {
         delay: 0,
         ahead: 0,
       };
-      const session = yield* Session.make(Fused, alone);
+      const session = yield* Session.make(Fused, alone).pipe(Seed.withSeed(5));
       expect(yield* Effect.exit(session.tick())).toEqual(Exit.succeed(true));
       expect(yield* Effect.exit(session.tick())).toEqual(
         Exit.fail(new Blown({ at: 2 }))
@@ -700,7 +703,9 @@ describe("a lockstep session", () => {
       expect(yield* session.tick()).toBe(true);
       expect(session.app.time.tick).toBe(3);
       {
-        const session = yield* Session.make(Fused, alone);
+        const session = yield* Session.make(Fused, alone).pipe(
+          Seed.withSeed(5)
+        );
         yield* session.tick();
         expect(yield* thrown(session.tick())).toThrow(Blown);
       }
@@ -722,7 +727,7 @@ describe("a lockstep session", () => {
         hz: HZ,
         delay: 0,
         ahead: 0,
-      });
+      }).pipe(Seed.withSeed(5));
       expect(yield* Effect.exit(session.tick())).toEqual(
         Exit.fail(new Jammed())
       );
@@ -820,7 +825,7 @@ describe("a lockstep session", () => {
             Effect.succeed(ada.session),
             // @ts-expect-error a session ticks 1 / delta times a second
             { hz: 30 }
-          );
+          ).pipe(Seed.withSeed(0));
           // Its tick simulates its delta, and is given none.
           const told = [
             // @ts-expect-error a session's tick takes no delta
@@ -864,7 +869,9 @@ describe("a lockstep session", () => {
         })
       );
       // Nor is an app taken over twice.
-      const { take } = yield* Build.build(CoinGame, { seed: 5, hashEvery: 1 });
+      const { take } = yield* Build.build(CoinGame, { hashEvery: 1 }).pipe(
+        Seed.withSeed(5)
+      );
       take(() => {});
       expect(() => take(() => {})).toThrow(/taken over already/u);
     })
@@ -874,9 +881,8 @@ describe("a lockstep session", () => {
     Effect.gen(function* () {
       const source = Input.makeManualSource();
       const { app, take } = yield* Build.build(CoinGame, {
-        seed: 5,
         hashEvery: 1,
-      }).pipe(Effect.provide(Input.layer(source)));
+      }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
       const taken: string[] = [];
       const reins = take((name) => {
         taken.push(name);
@@ -901,9 +907,8 @@ describe("a lockstep session", () => {
     () =>
       Effect.gen(function* () {
         const { app, take } = yield* Build.build(CoinGame, {
-          seed: 5,
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(5));
         const reins = take(() => {});
         const told: (string | undefined)[] = [];
         expect(
@@ -926,14 +931,13 @@ describe("a lockstep session", () => {
         options: Partial<Session.Options>
       ) {
         return yield* Session.make(CoinGame, {
-          seed: 5,
           hashEvery: 1,
           me: "ada",
           others: ["grace"],
           hz: HZ,
           ...options,
           ahead: 0,
-        });
+        }).pipe(Seed.withSeed(5));
       });
       // Names the compiler knows only as text, which it cannot refuse.
       expect(yield* thrown(attempt({ others: ["grace", "ada"] }))).toThrow(
@@ -971,7 +975,7 @@ describe("a lockstep session", () => {
             hz: HZ,
             delay: 1,
             ahead: 0,
-          });
+          }).pipe(Seed.withSeed(5));
         const ada = yield* peerOf("ada");
         const grace = yield* peerOf("grace");
         expect(ada.app.time.tick).toBe(9);
@@ -1162,13 +1166,12 @@ describe("peers that have come apart", () => {
         );
         // Nobody answers a peer that plays alone.
         const session = yield* Session.make(CoinGame, {
-          seed: 5,
           hashEvery: 1,
           me: "ada",
           others: [],
           hz: HZ,
           ahead: 0,
-        });
+        }).pipe(Seed.withSeed(5));
         for (let i = 0; i < 700; i++) {
           yield* session.tick();
         }
@@ -1369,7 +1372,6 @@ const madeApart = (
 
 /** How each peer of these tests is made, unless it is told otherwise. */
 const alike = {
-  seed: 5,
   hz: HZ,
   ahead: 0,
 } as const;
@@ -1387,7 +1389,11 @@ describe("peers that were not made alike", () => {
         const { stopped, ticks } = yield* madeApart([
           [
             "ada",
-            Session.make(CoinGame, { ...alike, me: "ada", others: ["grace"] }),
+            Session.make(CoinGame, {
+              ...alike,
+              me: "ada",
+              others: ["grace"],
+            }).pipe(Seed.withSeed(5)),
           ],
           [
             "grace",
@@ -1396,7 +1402,7 @@ describe("peers that were not made alike", () => {
               me: "grace",
               others: ["ada"],
               hz: 60,
-            }),
+            }).pipe(Seed.withSeed(5)),
           ],
         ]);
         const found = unlike(stopped.get("ada"));
@@ -1437,7 +1443,7 @@ describe("peers that were not made alike", () => {
             me,
             others: [other],
             ...(data === undefined ? {} : { alike: data }),
-          });
+          }).pipe(Seed.withSeed(5));
         for (const [mine, theirs, said] of [
           [
             "levels-1",
@@ -1487,7 +1493,7 @@ describe("peers that were not made alike", () => {
               ...alike,
               me: "ada",
               others: ["edsger", "grace"],
-            }),
+            }).pipe(Seed.withSeed(5)),
           ],
           [
             "edsger",
@@ -1495,12 +1501,16 @@ describe("peers that were not made alike", () => {
               ...alike,
               me: "edsger",
               others: ["ada", "grace"],
-            }),
+            }).pipe(Seed.withSeed(5)),
           ],
           // Grace never hears edsger, and would wait for nobody.
           [
             "grace",
-            Session.make(CoinGame, { ...alike, me: "grace", others: ["ada"] }),
+            Session.make(CoinGame, {
+              ...alike,
+              me: "grace",
+              others: ["ada"],
+            }).pipe(Seed.withSeed(5)),
           ],
         ]);
         expect(stopped.size).toBe(3);
@@ -1526,7 +1536,7 @@ describe("peers that were not made alike", () => {
                 ...alike,
                 me: "ada",
                 others: ["grace"],
-              }),
+              }).pipe(Seed.withSeed(5)),
             ],
             [
               "mallory",
@@ -1534,7 +1544,7 @@ describe("peers that were not made alike", () => {
                 ...alike,
                 me: "mallory",
                 others: ["ada"],
-              }),
+              }).pipe(Seed.withSeed(5)),
             ],
           ],
           20
@@ -1564,7 +1574,7 @@ describe("peers that were not made alike", () => {
                 me: "ada",
                 others: ["grace"],
                 ahead,
-              }),
+              }).pipe(Seed.withSeed(5)),
             ],
             [
               "grace",
@@ -1574,7 +1584,7 @@ describe("peers that were not made alike", () => {
                 others: ["ada"],
                 hz: HZ,
                 ahead,
-              }),
+              }).pipe(Seed.withSeed(5)),
             ],
           ]);
           for (const failure of stopped.values()) {
@@ -1604,25 +1614,25 @@ describe("peers that were not made alike", () => {
               handlers,
             }),
             grace
-          ),
+          ).pipe(Seed.withSeed(5)),
           Session.make(
             App.define({
               systems: [Fault, Bot, Wander, Tally, Controls, Hear] as const,
               handlers,
             }),
             grace
-          ),
+          ).pipe(Seed.withSeed(5)),
           Session.make(
             App.define({
               systems: CoinGame.systems,
               handlers: [take, tip, fire, mint, whisper] as const,
             }),
             grace
-          ),
+          ).pipe(Seed.withSeed(5)),
           Session.make(
             App.define({ systems: CoinGame.systems, handlers, version: 1 }),
             grace
-          ),
+          ).pipe(Seed.withSeed(5)),
         ];
         for (const other of others) {
           const { stopped } = yield* madeApart([
@@ -1632,7 +1642,7 @@ describe("peers that were not made alike", () => {
                 ...alike,
                 me: "ada",
                 others: ["grace"],
-              }),
+              }).pipe(Seed.withSeed(5)),
             ],
             ["grace", other],
           ]);
@@ -1652,11 +1662,19 @@ describe("peers that were not made alike", () => {
         const { stopped, ticks } = yield* madeApart([
           [
             "ada",
-            Session.make(CoinGame, { ...alike, me: "ada", others: ["grace"] }),
+            Session.make(CoinGame, {
+              ...alike,
+              me: "ada",
+              others: ["grace"],
+            }).pipe(Seed.withSeed(5)),
           ],
           [
             "grace",
-            Session.make(drawn, { ...alike, me: "grace", others: ["ada"] }),
+            Session.make(drawn, {
+              ...alike,
+              me: "grace",
+              others: ["ada"],
+            }).pipe(Seed.withSeed(5)),
           ],
         ]);
         expect(stopped.size).toBe(0);

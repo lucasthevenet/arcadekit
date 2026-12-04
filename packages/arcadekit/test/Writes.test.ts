@@ -14,6 +14,7 @@ import {
   Field,
   Plugin,
   Query,
+  Seed,
   System,
   World,
 } from "../src/index.ts";
@@ -392,7 +393,7 @@ describe("a query, which writes only what it names, in an app", () => {
         const Watch = System.tick("Watch", function* () {
           turned.push((yield* Query.View(Turned)).entities().length);
         });
-        const Seed = Plugin.make("rd/Seed", {
+        const planted = Plugin.make("rd/Seed", {
           setup: Effect.gen(function* () {
             const commands = yield* Commands.spawns(Position, Velocity);
             for (let n = 0; n < 4; n++) {
@@ -405,12 +406,12 @@ describe("a query, which writes only what it names, in an app", () => {
         });
         const app = yield* App.make(
           App.define({
-            plugins: [Seed],
+            plugins: [planted],
             systems: [Move, Watch],
             handlers: [survey],
           }),
           { hashEvery: 1 }
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.tick(1);
         yield* app.tick(1);
@@ -509,7 +510,7 @@ describe("a raw column a loop is handed read-only, in an app made with verifyFra
       const app = yield* App.make(
         App.define({ plugins: [Bodies], systems: [Move] }),
         { verifyFrames: true }
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(1);
       yield* app.tick(1);
       expect((yield* bodies(app)).slice(0, 4)).toEqual([3, 0, 1, 2]);
@@ -523,7 +524,7 @@ describe("a raw column a loop is handed read-only, in an app made with verifyFra
         const ticked = yield* App.make(
           App.define({ plugins: [Bodies], systems: [Brake] }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const before = yield* bodies(ticked);
         expect(yield* thrown(ticked.tick(1))).toThrow(refusal("x"));
         expect(yield* bodies(ticked)).toEqual(before);
@@ -531,7 +532,7 @@ describe("a raw column a loop is handed read-only, in an app made with verifyFra
         const handled = yield* App.make(
           App.define({ plugins: [Bodies], handlers: [halt] }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const unhalted = yield* bodies(handled);
         const exit = yield* Effect.exit(handled.dispatch(Halt));
         expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toEqual(
@@ -542,7 +543,7 @@ describe("a raw column a loop is handed read-only, in an app made with verifyFra
         const turned = yield* App.make(
           App.define({ plugins: [Bodies], systems: [Turn] }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const unturned = yield* bodies(turned);
         expect(yield* thrown(turned.tick(1))).toThrow(
           /^eachChunk\(\) wrote the target of "rd\/Pointing" through its raw column, and it has been put back\. "rd\/Pointing" is a relation/
@@ -555,7 +556,7 @@ describe("a raw column a loop is handed read-only, in an app made with verifyFra
     Effect.gen(function* () {
       const app = yield* App.make(
         App.define({ plugins: [Bodies], systems: [Brake] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(1);
       expect((yield* bodies(app)).slice(0, 4)).toEqual([1, 0, 0, 2]);
     })
@@ -593,7 +594,7 @@ describe("an id Commands.spawn returns", () => {
       });
       const app = yield* App.make(
         App.define({ handlers: [fire], systems: [Hear] })
-      );
+      ).pipe(Seed.withSeed(0));
       const world = yield* app.read(World);
       const exit = yield* Effect.exit(app.dispatch(Fire));
       // dispatch gives it back as an entity, once the handler has ended.

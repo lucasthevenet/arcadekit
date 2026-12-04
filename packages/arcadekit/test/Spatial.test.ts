@@ -14,6 +14,7 @@ import {
   Query,
   Random,
   Save,
+  Seed,
   Singleton,
   Spatial,
   System,
@@ -375,7 +376,7 @@ describe("an index in a transient field of a singleton", () => {
     () =>
       Effect.gen(function* () {
         made = 0;
-        const straight = yield* App.make(Game, { seed: 9 });
+        const straight = yield* App.make(Game).pipe(Seed.withSeed(9));
         const before = yield* crowded(straight);
         for (let i = 0; i < 40; i++) {
           yield* straight.tick(1);
@@ -385,7 +386,7 @@ describe("an index in a transient field of a singleton", () => {
         expect(yield* crowded(straight)).toBeLessThan(before / 4);
         expect(made).toBe(1);
 
-        const broken = yield* App.make(Game, { seed: 9 });
+        const broken = yield* App.make(Game).pipe(Seed.withSeed(9));
         for (let i = 0; i < 20; i++) {
           yield* broken.tick(1);
         }
@@ -404,7 +405,7 @@ describe("an index in a transient field of a singleton", () => {
 
         const loaded = yield* App.make(Game, {
           save: yield* Save.decode(Save.encode(save)),
-        });
+        }).pipe(Seed.withSeed(0));
         expect(
           (yield* loaded.read(Singleton.Read(Crowd))).near
         ).toBeUndefined();

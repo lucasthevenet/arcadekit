@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber, Random, Result, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
-import { Driver, Input, World } from "../src/index.ts";
+import { Driver, Input, Seed, World } from "../src/index.ts";
 import type { Action } from "../src/index.ts";
 import { Drift, Lobby, Session, Transport } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
@@ -29,6 +29,22 @@ const wait = Effect.fnUntraced(function* (hub: Transport.Hub, steps = 10) {
   }
 });
 
+/** A session of the game the lobby agreed, from its start. */
+const fromStart = <const Others extends readonly string[]>(
+  start: {
+    readonly seed: number;
+    readonly me: string;
+    readonly others: Others;
+  },
+  hashEvery?: number
+) =>
+  Session.make(CoinGame, {
+    me: start.me,
+    others: start.others,
+    hz: HZ,
+    ...(hashEvery === undefined ? {} : { hashEvery }),
+  }).pipe(Seed.withSeed(start.seed));
+
 /** Plays the started peers to rest, and returns each world's hash. */
 const play = Effect.fnUntraced(function* (
   hub: Transport.Hub,
@@ -37,11 +53,9 @@ const play = Effect.fnUntraced(function* (
 ) {
   const seats = [];
   for (const [at, lobby] of lobbies.entries()) {
-    const session = yield* Session.make(CoinGame, {
-      ...starts[at]!,
-      hashEvery: 1,
-      hz: HZ,
-    }).pipe(Effect.provide(Input.layer(Input.makeManualSource())));
+    const session = yield* fromStart(starts[at]!, 1).pipe(
+      Effect.provide(Input.layer(Input.makeManualSource()))
+    );
     const connected = yield* Effect.acquireRelease(
       lobby.connect(session),
       (made) => made.close
@@ -520,10 +534,7 @@ describe("a lobby", () => {
           const refused = yield* Effect.forkChild(Effect.flip(late.start));
           const sessions = [];
           for (const [at, lobby] of [ada, grace].entries()) {
-            const session = yield* Session.make(CoinGame, {
-              ...starts[at]!,
-              hz: HZ,
-            });
+            const session = yield* fromStart(starts[at]!);
             sessions.push(yield* lobby.connect(session));
           }
           for (let i = 0; i < 5; i++) {
@@ -552,9 +563,9 @@ describe("a lobby", () => {
           const alone = yield* Session.make(CoinGame, {
             me: "ada",
             others: [],
-            seed: 1,
+
             hz: HZ,
-          });
+          }).pipe(Seed.withSeed(1));
           expect(yield* thrown(ada.connect(alone))).toThrow(
             /lobby\.connect was called before the game began/u
           );
@@ -565,9 +576,9 @@ describe("a lobby", () => {
           const other = yield* Session.make(CoinGame, {
             me: "ada",
             others: ["grace"],
-            seed: start.seed,
+
             hz: HZ,
-          });
+          }).pipe(Seed.withSeed(start.seed));
           expect(yield* thrown(ada.connect(other))).toThrow(
             /was given a session of ada, grace as "ada", and the lobby began with ada as "ada"/u
           );
@@ -578,9 +589,7 @@ describe("a lobby", () => {
               )
             )
           ).toThrow(/A lobby's players are a whole number from 1/u);
-          const connected = yield* ada.connect(
-            yield* Session.make(CoinGame, { ...start, hz: HZ })
-          );
+          const connected = yield* ada.connect(yield* fromStart(start));
           expect(yield* connected.tick()).toBe(true);
         })
       )
@@ -619,11 +628,7 @@ describe("a lobby", () => {
           const hub = Transport.makeHub();
           const sessions = [];
           for (const start of [dunes[0]!, lakes[1]!]) {
-            const session = yield* Session.make(CoinGame, {
-              ...start,
-              hashEvery: 1,
-              hz: HZ,
-            });
+            const session = yield* fromStart(start, 1);
             sessions.push(
               yield* Transport.connect(session).pipe(
                 Effect.provide(Transport.layer(hub.port(start.me)))
@@ -667,13 +672,7 @@ describe("a lobby", () => {
           // session's first messages are lost on their way to grace.
           hub.disconnect("ada");
           const connected = yield* Effect.acquireRelease(
-            ada.connect(
-              yield* Session.make(CoinGame, {
-                ...begun,
-                hashEvery: 1,
-                hz: HZ,
-              })
-            ),
+            ada.connect(yield* fromStart(begun, 1)),
             (made) => made.close
           );
           for (let i = 0; i < 5; i++) {
@@ -696,13 +695,7 @@ describe("a lobby", () => {
             others: ["ada"],
           });
           // And she plays the game ada plays, from what ada sent meanwhile.
-          const theirs = yield* grace.connect(
-            yield* Session.make(CoinGame, {
-              ...started,
-              hashEvery: 1,
-              hz: HZ,
-            })
-          );
+          const theirs = yield* grace.connect(yield* fromStart(started, 1));
           for (let i = 0; i < 30; i++) {
             hub.step();
             yield* connected.tick();

@@ -4,7 +4,7 @@
  * save can hold, in fields of every kind, so that a change to the kit that
  * stops a save of an earlier build from loading fails its test.
  */
-import { Effect, Random as EffectRandom, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import {
   Action,
@@ -22,6 +22,7 @@ import {
   Query,
   Random,
   Save,
+  Seed,
   Singleton,
   State,
   System,
@@ -31,6 +32,7 @@ import {
   Transform2d,
   Transform3d,
 } from "../src/index.ts";
+import { withRepeatingRandom } from "./checks.ts";
 
 const Phase = State.define("kit/Phase", ["title", "playing"]);
 
@@ -190,13 +192,14 @@ export const Kit = App.define({ plugins: [Rules] });
 
 /**
  * A save of the kit's game taken with actions queued and events waiting to be
- * read. Its app is made under a seed of Effect's `Random`, which the app
- * draws the token of its saves' ids from, so that every run takes the same
- * bytes.
+ * read. Its app is made under `Seed.withSeed`, and a `SecureRandom` that
+ * repeats its bytes, which the app draws the token of its saves' ids from,
+ * so that every run takes the same bytes.
  */
 export const played = Effect.gen(function* () {
-  const app = yield* App.make(Kit, { seed: 1 }).pipe(
-    EffectRandom.withSeed("kit")
+  const app = yield* withRepeatingRandom(
+    App.make(Kit).pipe(Seed.withSeed(1)),
+    "kit"
   );
   yield* app.enqueue(Input.Report, {
     down: ["Space"],

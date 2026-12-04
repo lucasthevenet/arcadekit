@@ -1,7 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
-import { Action, App, Replay, Save, System, Timeline } from "../src/index.ts";
+import {
+  Action,
+  App,
+  Replay,
+  Save,
+  Seed,
+  System,
+  Timeline,
+} from "../src/index.ts";
 describe("what an app is running", () => {
   it.effect("is told by its phase, in each stage and handler", () =>
     Effect.gen(function* () {
@@ -28,7 +36,7 @@ describe("what an app is running", () => {
       });
       const made = yield* App.make(
         App.define({ systems: [Step, Draw, Hear], handlers: [noted] })
-      );
+      ).pipe(Seed.withSeed(0));
       app = made;
       expect(made.phase).toBe("idle");
       yield* made.dispatch(Note, { by: "dispatch" });
@@ -79,7 +87,9 @@ describe("what an app is running", () => {
           const calling = Action.handler(Call, function* () {
             yield* Effect.orDie(call(app!));
           });
-          const made = yield* App.make(App.define({ handlers: [calling] }));
+          const made = yield* App.make(
+            App.define({ handlers: [calling] })
+          ).pipe(Seed.withSeed(0));
           app = made;
           yield* made.tick(1);
           const log = made.actionLog.length;

@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Data, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect";
 
-import { Action, App, Plugin, System, Timeline } from "../src/index.ts";
+import { Action, App, Plugin, Seed, System, Timeline } from "../src/index.ts";
 
 /** A plugin whose layer notes when it is acquired and released. */
 const makeHeld = () => {
@@ -59,7 +59,9 @@ describe("an app", () => {
         const Fails = System.tick("app/Fails", function* () {
           return yield* new Boom();
         });
-        const app = yield* App.make(App.define({ systems: [Fails] }));
+        const app = yield* App.make(App.define({ systems: [Fails] })).pipe(
+          Seed.withSeed(0)
+        );
         const ticked = <E>(each: App.Any<E>) => each.tick(1);
         expectTypeOf(ticked(app)).toEqualTypeOf<Effect.Effect<void, Boom>>();
         expect(yield* Effect.exit(ticked(app))).toEqual(Exit.fail(new Boom()));
@@ -93,9 +95,9 @@ describe("an app", () => {
 
   it("requires no scope to be made: it has one of its own", () => {
     const { Held } = makeHeld();
-    expectTypeOf(App.make(App.define({ plugins: [Held] }))).toEqualTypeOf<
-      Effect.Effect<App.App<never, never>, never, never>
-    >();
+    expectTypeOf(
+      App.make(App.define({ plugins: [Held] })).pipe(Seed.withSeed(0))
+    ).toEqualTypeOf<Effect.Effect<App.App<never, never>, never, never>>();
     // Nor hands one to a system, where what it opened on each frame would be
     // kept until the app closed.
     System.frame(
@@ -121,7 +123,7 @@ describe("an app", () => {
         const { Held, log } = makeHeld();
         // Made in a scope that closes as soon as the line has run.
         const app = yield* Effect.scoped(
-          App.make(App.define({ plugins: [Held] }))
+          App.make(App.define({ plugins: [Held] })).pipe(Seed.withSeed(0))
         );
         expect(log).toEqual(["acquired"]);
         yield* app.tick(0.1);
@@ -142,7 +144,9 @@ describe("an app", () => {
         setup: Effect.fail(new Broken()),
       });
       expect(
-        yield* Effect.exit(App.make(App.define({ plugins: [Fails] })))
+        yield* Effect.exit(
+          App.make(App.define({ plugins: [Fails] })).pipe(Seed.withSeed(0))
+        )
       ).toEqual(Exit.fail(new Broken()));
       expect(log).toEqual(["acquired", "released"]);
       // And when it is interrupted while it is being made.
@@ -152,7 +156,7 @@ describe("an app", () => {
       });
       log.length = 0;
       const fiber = yield* Effect.forkChild(
-        App.make(App.define({ plugins: [Waits] })),
+        App.make(App.define({ plugins: [Waits] })).pipe(Seed.withSeed(0)),
         { startImmediately: true }
       );
       expect(log).toEqual(["acquired"]);

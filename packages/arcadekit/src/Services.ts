@@ -410,12 +410,13 @@ export class Events extends Context.Service<Events, ReadingEvents>()(
  *   random.shuffle(items)  // in place
  *
  * Its methods are plain calls, cheap enough for a loop. Seed the app with
- * `App.make(game, { seed })`. The same seed produces the same numbers on every
- * machine. The generator's state is part of the world, so the world's hash
- * covers it and a replay draws the same numbers.
+ * `App.make(game).pipe(Seed.withSeed(seed))`. The same seed produces the same
+ * numbers on every machine. The generator's state is part of the world, so
+ * the world's hash covers it and a replay draws the same numbers.
  *
- * - It is the only source of randomness in a simulation. The seed defaults to
- *   0, so a game is repeatable until you seed it from outside.
+ * - It is the only source of randomness in a simulation. With no seed, an
+ *   app or a driver draws a fresh one, so two runs differ until you seed
+ *   them. A session or a test dies instead.
  * - Inside an app, Effect's own `Random` module is seeded from the same
  *   generator, so `Random.next` from `"effect"`, and anything built on it,
  *   replays too. It costs an Effect per draw, so don't use it in loops.

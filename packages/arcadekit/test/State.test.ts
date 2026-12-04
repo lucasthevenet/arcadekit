@@ -14,6 +14,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   Singleton,
   State,
   System,
@@ -63,7 +64,9 @@ describe("a state", () => {
     "starts in its first value, or the one it is given, and is asked for by name",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ handlers: [go] }));
+        const app = yield* App.make(App.define({ handlers: [go] })).pipe(
+          Seed.withSeed(0)
+        );
         const read = yield* app.read(
           Effect.gen(function* () {
             const phase = yield* State.Reader(Phase);
@@ -113,7 +116,7 @@ describe("a state", () => {
       });
       const app = yield* App.make(
         App.define({ systems: [Watch], handlers: [go] })
-      );
+      ).pipe(Seed.withSeed(0));
       for (let tick = 0; tick < 5; tick++) {
         yield* app.tick(1);
       }
@@ -149,7 +152,7 @@ describe("a state", () => {
           ],
           handlers: [go],
         })
-      );
+      ).pipe(Seed.withSeed(0));
       const world = yield* app.read(World);
       // Asking for the state a game is in already changes nothing at all.
       const untouched = world.hash();
@@ -192,7 +195,7 @@ describe("a run condition", () => {
           ],
           handlers: [go],
         })
-      );
+      ).pipe(Seed.withSeed(0));
       const tick = Effect.fnUntraced(function* () {
         ran.length = 0;
         yield* app.tick(1);
@@ -245,7 +248,7 @@ describe("a run condition", () => {
         );
         const app = yield* App.make(
           App.define({ systems: [Both, Either], handlers: [flip] })
-        );
+        ).pipe(Seed.withSeed(0));
         for (let tick = 0; tick < 6; tick++) {
           yield* app.tick(1);
         }
@@ -286,7 +289,7 @@ describe("a run condition", () => {
               System.frame("Needy", function* () {}).pipe(System.runIf(pulled)),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         void needs;
       })
   );
@@ -321,8 +324,8 @@ describe("a run condition", () => {
           });
         const played: string[] = [];
         const idled: string[] = [];
-        const playing = yield* App.make(game(played));
-        const idling = yield* App.make(game(idled));
+        const playing = yield* App.make(game(played)).pipe(Seed.withSeed(0));
+        const idling = yield* App.make(game(idled)).pipe(Seed.withSeed(0));
         const tick = Effect.fnUntraced(function* () {
           played.length = 0;
           idled.length = 0;
@@ -384,7 +387,7 @@ describe("a run condition", () => {
             ],
             handlers: [go],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         const tick = Effect.fnUntraced(function* () {
           ran.length = 0;
           yield* app.tick(1);
@@ -491,7 +494,7 @@ describe("a run condition", () => {
             ],
             handlers: [go],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect(ran).toEqual([]);
         yield* app.dispatch(Go, { to: "playing", refuse: false });
@@ -556,7 +559,7 @@ describe("a run condition", () => {
               handlers: [go],
             }
           )
-        );
+        ).pipe(Seed.withSeed(0));
         const tick = Effect.fnUntraced(function* () {
           yield* app.tick(1);
           yield* app.frame();
@@ -605,7 +608,7 @@ describe("hooks", () => {
     ] as const;
   const start = (
     game: App.Game<readonly System.System<never, World>[], readonly [typeof go]>
-  ) => App.make(game, { hashEvery: 1 });
+  ) => App.make(game, { hashEvery: 1 }).pipe(Seed.withSeed(0));
   const game = (ran: string[]) =>
     start(App.define({ systems: hooks(ran), handlers: [go] }));
 
@@ -682,7 +685,7 @@ describe("hooks", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Count, Entering, Leaving], handlers: [go] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
@@ -726,7 +729,7 @@ describe("hooks", () => {
             ],
             handlers: [go],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
@@ -806,9 +809,15 @@ describe("hooks", () => {
         const Draw = System.frame("Draw", function* () {
           void (yield* State.Reader(Phase)).value;
         });
-        const looked = yield* App.make(App.define({ systems: [Late] }));
-        const drawn = yield* App.make(App.define({ systems: [Draw] }));
-        const unseen = yield* App.make(App.define({ systems: [] }));
+        const looked = yield* App.make(App.define({ systems: [Late] })).pipe(
+          Seed.withSeed(0)
+        );
+        const drawn = yield* App.make(App.define({ systems: [Draw] })).pipe(
+          Seed.withSeed(0)
+        );
+        const unseen = yield* App.make(App.define({ systems: [] })).pipe(
+          Seed.withSeed(0)
+        );
         const [lookedWorld, drawnWorld, unseenWorld] = [
           yield* looked.read(World),
           yield* drawn.read(World),
@@ -865,10 +874,12 @@ describe("hooks", () => {
             }
           });
           const app: App.Any<never> = yield* weatherFirst
-            ? App.make(App.define({ systems: [Rain, Sun, Menu, Play, Change] }))
+            ? App.make(
+                App.define({ systems: [Rain, Sun, Menu, Play, Change] })
+              ).pipe(Seed.withSeed(0))
             : App.make(
                 App.define({ systems: [Play, Menu, Sun, Rain, Change] })
-              );
+              ).pipe(Seed.withSeed(0));
           yield* app.tick(1);
           yield* app.tick(1);
           // "st/Phase" before "st/Weather".
@@ -887,7 +898,9 @@ describe("hooks", () => {
           value: "flying",
         });
         expect(
-          yield* thrown(App.make(App.define({ systems: [Flying] })))
+          yield* thrown(
+            App.make(App.define({ systems: [Flying] })).pipe(Seed.withSeed(0))
+          )
         ).toThrow(
           /System "Flying" is a hook for "flying", which is not a value of the state "st\/Phase"/
         );
@@ -947,11 +960,11 @@ describe("a state in a save", () => {
       Effect.gen(function* () {
         const app = yield* App.make(App.define({ plugins: [Rules] }), {
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(0));
         // Before the first tick nothing has been entered or written.
         const fresh = yield* App.make(App.define({ plugins: [Rules] }), {
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         expect((yield* fresh.read(World)).hash()).toBe(world.hash());
         yield* app.tick(1);
@@ -970,7 +983,7 @@ describe("a state in a save", () => {
         const loaded = yield* App.make(App.define({ plugins: [Rules] }), {
           save: read.value,
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(0));
         const loadedWorld = yield* loaded.read(World);
         expect(loadedWorld.hash()).toBe(world.hash());
         for (const each of [app, loaded]) {
@@ -1009,12 +1022,16 @@ describe("a state in a save", () => {
         const prop = Action.handler(Prop, function* () {
           (yield* State.Setter(Before)).set("ajar");
         });
-        const app = yield* App.make(App.define({ handlers: [prop] }));
+        const app = yield* App.make(App.define({ handlers: [prop] })).pipe(
+          Seed.withSeed(0)
+        );
         expect(yield* Effect.exit(app.dispatch(Prop))).toEqual(Exit.void);
         yield* app.tick(1);
         const save = yield* Effect.exit(Save.make(app));
         assert(Exit.isSuccess(save));
-        const loaded = yield* App.make(App.define({}), { save: save.value });
+        const loaded = yield* App.make(App.define({}), {
+          save: save.value,
+        }).pipe(Seed.withSeed(0));
         const exit = yield* Effect.exit(
           loaded.read(Effect.map(State.Reader(After), (door) => door.value))
         );
@@ -1029,7 +1046,9 @@ describe("a state in a save", () => {
     "goes on after a load into a game that never looks at it, with what was asked for",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ plugins: [Rules] }));
+        const app = yield* App.make(App.define({ plugins: [Rules] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.tick(1);
         expect(Exit.isSuccess(yield* Effect.exit(app.dispatch(Next)))).toBe(
           true
@@ -1041,7 +1060,7 @@ describe("a state in a save", () => {
         // Nothing in this game looks at the level, and no list names it.
         const loaded = yield* App.make(App.define({ handlers: [] }), {
           save: save.value,
-        });
+        }).pipe(Seed.withSeed(0));
         yield* loaded.tick(1);
         expect({ ...(yield* loaded.read(World)).singleton(Level) }).toEqual({
           value: "two",
@@ -1142,7 +1161,7 @@ describe("an entity scoped to a state", () => {
             systems: [Build, Leaving, Enter, Gone],
             handlers: [go],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
@@ -1169,7 +1188,7 @@ describe("an entity scoped to a state", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Title, Build], handlers: [go] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
         expect(yield* walls(app)).toEqual([1, 2, 3, 4]);
@@ -1180,7 +1199,7 @@ describe("an entity scoped to a state", () => {
     Effect.gen(function* () {
       const app = yield* App.make(
         App.define({ systems: [Build], handlers: [go] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.dispatch(Go, { to: "playing", refuse: false });
       yield* app.tick(1);
       yield* app.dispatch(Go, { to: "paused", refuse: false });
@@ -1218,7 +1237,7 @@ describe("an entity scoped to a state", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Build, Meddle], handlers: [go] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
         yield* app.dispatch(Go, { to: "menu", refuse: false });
@@ -1239,7 +1258,7 @@ describe("an entity scoped to a state", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Hang], handlers: [go] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
         yield* app.dispatch(Go, { to: "menu", refuse: false });
@@ -1279,13 +1298,13 @@ describe("an entity scoped to a state", () => {
         });
         const auto = yield* App.make(
           App.define({ systems: [Build, Shuffle, Again], handlers: [go] })
-        );
+        ).pipe(Seed.withSeed(0));
         const hand = yield* App.make(
           App.define({
             systems: [Build, Shuffle, Again, ByHand],
             handlers: [go],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         for (const app of [auto, hand]) {
           yield* app.dispatch(Go, { to: "playing", refuse: false });
           yield* app.tick(1);
@@ -1307,7 +1326,7 @@ describe("an entity scoped to a state", () => {
     () =>
       Effect.gen(function* () {
         const game = App.define({ systems: [Build], handlers: [go] });
-        const app = yield* App.make(game);
+        const app = yield* App.make(game).pipe(Seed.withSeed(0));
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
         const save = yield* Effect.exit(Save.make(app));
@@ -1318,7 +1337,9 @@ describe("an entity scoped to a state", () => {
         if (Exit.isFailure(read)) {
           throw new Error("the save did not decode");
         }
-        const loaded = yield* App.make(game, { save: read.value });
+        const loaded = yield* App.make(game, { save: read.value }).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* app.read(World);
         const loadedWorld = yield* loaded.read(World);
         expect(loadedWorld.hash()).toBe(world.hash());
@@ -1337,7 +1358,7 @@ describe("an entity scoped to a state", () => {
       Effect.gen(function* () {
         const app = yield* App.make(
           App.define({ systems: [Build], handlers: [go] })
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
@@ -1369,13 +1390,15 @@ describe("an entity scoped to a state", () => {
         const pull = Action.handler(Pull, function* () {
           (yield* Commands.spawns(gone)).spawn(gone);
         });
-        const app = yield* App.make(App.define({ handlers: [pull] }));
+        const app = yield* App.make(App.define({ handlers: [pull] })).pipe(
+          Seed.withSeed(0)
+        );
         expect(yield* Effect.exit(app.dispatch(Pull))).toEqual(Exit.void);
         const save = yield* Effect.exit(Save.make(app));
         assert(Exit.isSuccess(save));
         const After = State.define("st/Lever", ["up", "down"]);
         const loaded = yield* Effect.exit(
-          App.make(App.define({}), { save: save.value })
+          App.make(App.define({}), { save: save.value }).pipe(Seed.withSeed(0))
         );
         expect(loaded).toEqual(
           Exit.fail(
@@ -1400,7 +1423,7 @@ describe("an entity scoped to a state", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Both], handlers: [go, dry] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.dispatch(Go, { to: "playing", refuse: false });
         yield* app.tick(1);
         yield* app.dispatch(Dry);
@@ -1512,7 +1535,7 @@ describe("a run, started, paused, resumed and restarted", () => {
             systems: [startRun(started), Resumed],
             handlers: [go],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         const to = Effect.fnUntraced(function* (
           phase: "menu" | "playing" | "paused"
         ) {
@@ -1557,7 +1580,7 @@ describe("a run, started, paused, resumed and restarted", () => {
               ),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect(started).toEqual([]);
       })
@@ -1581,7 +1604,9 @@ describe("a run, started, paused, resumed and restarted", () => {
           from: ["flying"],
         });
         expect(
-          yield* thrown(App.make(App.define({ systems: [Flying] })))
+          yield* thrown(
+            App.make(App.define({ systems: [Flying] })).pipe(Seed.withSeed(0))
+          )
         ).toThrow(
           /System "Flying" is a hook for "flying", which is not a value of the state "st\/Phase"/
         );
@@ -1630,7 +1655,9 @@ describe("a run, started, paused, resumed and restarted", () => {
           )).spawn(Crate.of({ n: 3 }));
         }),
       });
-      const app = yield* App.make(App.define({ plugins: [Build] }));
+      const app = yield* App.make(App.define({ plugins: [Build] })).pipe(
+        Seed.withSeed(0)
+      );
       const world = yield* app.read(World);
       const [wall] = (yield* app.read(Query.View(Everything))).entities();
       expect([

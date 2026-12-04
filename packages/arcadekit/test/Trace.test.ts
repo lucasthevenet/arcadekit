@@ -10,6 +10,7 @@ import {
   Plugin,
   Query,
   Random,
+  Seed,
   State,
   System,
   World,
@@ -97,9 +98,8 @@ const game = () =>
       plugins: [Start],
       systems: [Grow, Roll, Asleep, Opening, Draw, Read],
       handlers,
-    }),
-    { seed: 7 }
-  );
+    })
+  ).pipe(Seed.withSeed(7));
 
 describe("tracing an app", () => {
   it.effect(
@@ -232,7 +232,7 @@ describe("tracing an app", () => {
         });
         const app = yield* traced(
           tracer,
-          App.make(App.define({ systems: [Fails] }))
+          App.make(App.define({ systems: [Fails] })).pipe(Seed.withSeed(0))
         );
         const exit = yield* Effect.exit(app.tick(1 / 60));
         expect(Exit.isFailure(exit)).toBe(true);
@@ -284,7 +284,9 @@ describe("whether an app traces", () => {
     const Look = System.tick("tr/Look", function* () {
       seen = Option.isSome(yield* Effect.option(Effect.currentSpan));
     });
-    const made = wrap(App.make(App.define({ systems: [Look] })));
+    const made = wrap(
+      App.make(App.define({ systems: [Look] })).pipe(Seed.withSeed(0))
+    );
     const app =
       tracer === undefined ? yield* made : yield* traced(tracer, made);
     yield* app.tick(1 / 60);

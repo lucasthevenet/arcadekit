@@ -33,6 +33,7 @@ import {
   Field,
   Plugin,
   Query,
+  Seed,
   Transform2d,
   Transform3d,
   World,
@@ -140,8 +141,12 @@ const drawn =
     const plugins = [Three.plugin, Assets.plugin, crowd(parts)] as const;
     const made =
       also === undefined
-        ? App.make(App.define({ plugins, systems: [system()] }))
-        : App.make(App.define({ plugins, systems: [also(), system()] }));
+        ? App.make(App.define({ plugins, systems: [system()] })).pipe(
+            Seed.withSeed(0)
+          )
+        : App.make(App.define({ plugins, systems: [also(), system()] })).pipe(
+            Seed.withSeed(0)
+          );
     const noRenderer = Layer.mergeAll(
       Three.layer({ render() {} }),
       Assets.layer(Assets.makeMemory({ "/bark.png": "" }))
@@ -270,7 +275,7 @@ const byHand = (): Measured => {
         App.define({
           plugins: [crowd(() => [Thing, place(), turn(), size()])],
         })
-      );
+      ).pipe(Seed.withSeed(0));
       return {
         entities: (yield* app.read(
           Query.View(Query.all().pipe(Query.with(Thing)))

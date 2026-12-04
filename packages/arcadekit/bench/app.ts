@@ -34,6 +34,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   Singleton,
   Sound,
   State,
@@ -129,7 +130,9 @@ const idling = (power: "on" | "off"): number =>
           (yield* State.Setter(Power)).set(power);
         }),
       });
-      const app = yield* App.make(App.define({ plugins: [Switched], systems }));
+      const app = yield* App.make(
+        App.define({ plugins: [Switched], systems })
+      ).pipe(Seed.withSeed(0));
       return yield* measureEffect(() => app.tick(DT), 50_000, 20_000);
     })
   );
@@ -175,7 +178,9 @@ const playing = (kept: boolean, moved: boolean): number =>
   Effect.runSync(
     Effect.scoped(
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ plugins: [Board] }));
+        const app = yield* App.make(App.define({ plugins: [Board] })).pipe(
+          Seed.withSeed(0)
+        );
         if (kept) {
           yield* Timeline.keep(app);
         }
@@ -242,7 +247,7 @@ const listening = (changing: boolean, controls = false): number =>
       const app = yield* App.make(
         App.define({ plugins: [controls ? Controls : Input.plugin] }),
         { hashEvery: 0 }
-      ).pipe(Effect.provide(Input.layer(source)));
+      ).pipe(Seed.withSeed(0), Effect.provide(Input.layer(source)));
       const held: readonly Input.ButtonCode[] = [
         "ArrowLeft",
         "ShiftLeft",
@@ -313,7 +318,7 @@ const showing = (mode: "same" | "new" | "nobody"): number =>
       const ui = Layer.succeed(Ui, (bridge) => {
         View.listen(bridge, Hud, () => {});
       });
-      const made = App.make(WithHud, { hashEvery: 0 });
+      const made = App.make(WithHud, { hashEvery: 0 }).pipe(Seed.withSeed(0));
       const app = yield* mode === "nobody"
         ? made
         : made.pipe(Effect.provide(ui));
@@ -355,7 +360,10 @@ const sounding = (happening: boolean): number =>
       const app = yield* App.make(
         App.define({ plugins: [Sound.plugin], systems: [Score, Cues] }),
         { hashEvery: 0 }
-      ).pipe(Effect.provide(Sound.layer({ play() {}, music() {} })));
+      ).pipe(
+        Seed.withSeed(0),
+        Effect.provide(Sound.layer({ play() {}, music() {} }))
+      );
       return yield* measureEffect(
         () => app.frame(),
         50_000,
@@ -383,7 +391,10 @@ const scoring = (): number =>
       const app = yield* App.make(
         App.define({ plugins: [Sound.plugin], systems: [Score] }),
         { hashEvery: 0 }
-      ).pipe(Effect.provide(Sound.layer({ play() {}, music() {} })));
+      ).pipe(
+        Seed.withSeed(0),
+        Effect.provide(Sound.layer({ play() {}, music() {} }))
+      );
       return yield* measureEffect(() => app.frame(), 50_000, 20_000);
     })
   );
@@ -408,6 +419,7 @@ const atRest = (): number =>
         systems: [Show],
       });
       const app = yield* App.make(Resting, { hashEvery: 0 }).pipe(
+        Seed.withSeed(0),
         Effect.provide(
           Layer.merge(
             Input.layer(source),
@@ -465,7 +477,9 @@ const drawingIdle = (): number =>
         drawer(8, false),
         drawer(9, false),
       ] as const;
-      const app = yield* App.make(App.define({ plugins: [Empty], systems }));
+      const app = yield* App.make(
+        App.define({ plugins: [Empty], systems })
+      ).pipe(Seed.withSeed(0));
       return yield* measureEffect(() => app.frame(0.5), 50_000, 20_000);
     })
   );
@@ -516,7 +530,9 @@ export const variants: Record<string, Variant> = {
             idle(8),
             idle(9),
           ] as const;
-          const app = yield* App.make(App.define({ systems }));
+          const app = yield* App.make(App.define({ systems })).pipe(
+            Seed.withSeed(0)
+          );
           return yield* measureEffect(() => app.tick(DT), 50_000, 20_000);
         })
       ),
@@ -569,7 +585,9 @@ export const variants: Record<string, Variant> = {
       Effect.runSync(
         Effect.scoped(
           Effect.gen(function* () {
-            const app = yield* App.make(App.define({ plugins: [Board] }));
+            const app = yield* App.make(App.define({ plugins: [Board] })).pipe(
+              Seed.withSeed(0)
+            );
             yield* Save.autosave(app).pipe(
               Effect.provide(Save.layer(Save.makeMemory()))
             );

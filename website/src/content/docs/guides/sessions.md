@@ -8,7 +8,7 @@ A **session** is one peer of a game played on several machines. It makes its app
 ## Make a session
 
 ```ts
-import { Action, App, Plugin } from "arcadekit";
+import { Action, App, Plugin, Seed } from "arcadekit";
 import { Message, Session } from "arcadekit/Net";
 import { Effect, Schema } from "effect";
 
@@ -24,11 +24,10 @@ const Duel = App.define({ plugins: [Game] });
 const program = Effect.gen(function* () {
   const session = yield* Effect.acquireRelease(
     Session.make(Duel, {
-      seed: 1, // or a save: how the game starts, as App.make takes it
       me: "ada", // this machine's player
       others: ["grace"], // everyone else: grace's machine has me: "grace", others: ["ada"]
       hz: 60, // the ticks a second, the same everywhere
-    }),
+    }).pipe(Seed.withSeed(1)), // or a save, as App.make takes it
     (made) => made.close // closes its app with the program's scope
   );
 
@@ -46,7 +45,7 @@ Everything a multiplayer game needs is in `arcadekit/Net`, not in `arcadekit`, s
 
 Pass each message from another peer to `session.receive(message)`. Usually a [transport](transports-and-relays.md) carries messages both ways and a driver steps the session, so your game never calls these itself. To carry messages some other way, turn them into bytes with `yield* Message.encode(message)` and back with `Message.decode(bytes)`, which returns an `Exit`. Each fails with `Message.Invalid` for what isn't a message.
 
-- A game begins with its peers agreeing on who plays, a seed and its settings, in a [lobby](lobbies.md): `Session.make(Duel, { ...start, hz: 60 })` with what `lobby.start` succeeds with.
+- A game begins with its peers agreeing on who plays, a seed and its settings, in a [lobby](lobbies.md). Peel the seed and pipe it: `const { seed, ...peers } = yield* lobby.start`, then `Session.make(Duel, { ...peers, hz: 60 }).pipe(Seed.withSeed(seed))`.
 - Make every peer alike: the same game, the same seed or save, the same `alike`, the same `hz` and the same peer names. A peer made with another game, `alike`, `hz`, names or starting tick stops every peer with `Drift.Unlike`. A different seed shows as `Drift.Drifted`. See [detecting drift](detecting-drift.md).
 - A session begins at whatever tick its app does, so a game can start from a save that every peer loaded.
 - Give each peer its own name as `me`, and every other peer's name in `others`, in any order. A name given twice, as `me` and in `others` or twice in `others`, doesn't compile when the compiler knows the names. When it knows them only as strings, `Session.make` throws.
@@ -61,13 +60,12 @@ Pass each message from another peer to `session.receive(message)`. Usually a [tr
 const session =
   yield *
   Session.make(Duel, {
-    seed: 1,
     me: "ada",
     others: ["grace"],
     hz: 60,
     delay: 0, // how many ticks pass before a player's own action applies
     ahead: 8, // how many ticks it may run past what every peer has sent
-  });
+  }).pipe(Seed.withSeed(1));
 ```
 
 A session runs ahead with [rollback](../concepts/several-players.md#rollback-predicts-and-rewinds) by default. Two options say how far it sends and runs ahead:
@@ -91,7 +89,7 @@ Before each tick it isn't sure of, the session captures the game with [`Timeline
 ## Drive a session
 
 ```ts
-import { App, Driver, Plugin } from "arcadekit";
+import { App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Relay, Session, Transport } from "arcadekit/Net";
 import { Effect, Schedule } from "effect";
@@ -108,11 +106,10 @@ const program = Effect.scoped(
     const run = yield* Driver.start(
       Effect.gen(function* () {
         const session = yield* Session.make(Duel, {
-          seed: 1,
           me: "ada",
           others: ["grace"],
           hz: 60,
-        });
+        }).pipe(Seed.withSeed(1));
         return yield* Transport.connect(session);
       })
     );
@@ -234,7 +231,7 @@ const Follow = System.frame("game/Follow", function* () {
 ## Leave a game
 
 ```ts
-import { Action, App, Driver, Plugin } from "arcadekit";
+import { Action, App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Relay, Session, Transport } from "arcadekit/Net";
 import { Effect } from "effect";
@@ -251,11 +248,10 @@ const program = Effect.scoped(
     const run = yield* Driver.start(
       Effect.gen(function* () {
         const session = yield* Session.make(Raid, {
-          seed: 1,
           me: "ada",
           others: ["edsger", "grace"],
           hz: 60,
-        });
+        }).pipe(Seed.withSeed(1));
         return yield* Transport.connect(session);
       })
     );

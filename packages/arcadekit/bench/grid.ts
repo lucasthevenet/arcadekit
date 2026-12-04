@@ -38,6 +38,7 @@ import {
   Query,
   Random,
   Save,
+  Seed,
   Singleton,
   System,
   Time,
@@ -121,7 +122,7 @@ const digging = (size: Size | undefined, hashed: boolean): number =>
       const app = yield* App.make(
         App.define({ systems: [map === undefined ? Bare : map.Dig] }),
         { hashEvery: hashed ? 1 : 0 }
-      );
+      ).pipe(Seed.withSeed(0));
       const ms = yield* measureEffect(
         () => app.tick(DT),
         TICKS.runs,
@@ -154,7 +155,7 @@ const saving = (size: Size | undefined): number =>
       const app = yield* App.make(
         App.define({ systems: [map === undefined ? Bare : map.Dig] }),
         { hashEvery: 0 }
-      );
+      ).pipe(Seed.withSeed(0));
       let bytes = 0;
       const ms = yield* measureEffect(
         () =>
@@ -242,7 +243,7 @@ const asking = (
       const app = yield* App.make(
         App.define({ plugins: [Crowd], systems: [Walk] }),
         { hashEvery: 0 }
-      );
+      ).pipe(Seed.withSeed(0));
       const ms = yield* measureEffect(
         () => app.tick(DT),
         TICKS.runs,
