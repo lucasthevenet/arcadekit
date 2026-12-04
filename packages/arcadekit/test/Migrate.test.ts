@@ -548,20 +548,12 @@ describe("a save from another version of the game", () => {
           /already holds a component named "mg\/Pos"/,
         ],
         [
-          [Migrate.rename(Pos2, { px: "z" })],
-          /"mg\/Pos" has no field named "z" in the save\. It has: x, y/,
-        ],
-        [
           [Migrate.rename(Pos0, { y: "x" })],
           /"mg\/Pos" already has a field named "y"/,
         ],
         [
           [Migrate.to(Pos0, { insert: { x: 0 } })],
           /"mg\/Pos" already has a field named "x"/,
-        ],
-        [
-          [Migrate.to(Pos2, { map: { px: (v: number) => v } })],
-          /"mg\/Pos" has no field named "px" in the save/,
         ],
         [
           [
@@ -596,6 +588,8 @@ describe("a save from another version of the game", () => {
           Migrate.to(Nope, { insert: { n: 1 }, map: { n: (n: number) => n } }),
           Migrate.drop(Nope, "m"),
           Migrate.drop(Pos0, "z"),
+          Migrate.rename(Pos2, { px: "z" }),
+          Migrate.to(Pos2, { map: { px: (px: number) => px } }),
           Migrate.drop("mg/Gone"),
           Migrate.rename(Struck, "mg/Hit"),
           Migrate.to(Never, { payload: (old) => old as { n: number } }),
@@ -701,8 +695,7 @@ describe("a save from another version of the game", () => {
       Migrate.step(0, (save: SnapshotContents) => void save.stores.pop()),
     ];
     expect(steps).toHaveLength(2);
-    // @ts-expect-error the module has no class of a save's contents
-    expect(Migrate.Contents).toBeUndefined();
+    expectTypeOf<Extract<keyof typeof Migrate, "Contents">>().toBeNever();
     expect(Object.keys(Migrate).toSorted()).toEqual([
       "drop",
       "edit",
@@ -1195,7 +1188,7 @@ describe("a save's events, actions and states", () => {
   );
 
   it.effect(
-    "are renamed, a state and its values, in a save that holds the tags of its values alone",
+    "are renamed, a state and its values, in a save that holds the tags of its values alone, a value renamed in two versions by each step to the name of its version",
     () =>
       Effect.gen(function* () {
         // Entities scoped to "play" by a game that never set the state.
@@ -1236,7 +1229,6 @@ describe("a save's events, actions and states", () => {
           ["mv/Phase.Scoped.playing", "mv/Spark"]
         );
         expect((yield* app.read(Query.View(Sparks))).count()).toBe(1);
-        // A later step that renames the value again finds none of the name it had then.
         const twice = yield* Migrate.migrate(save, 2, [
           Migrate.step(0, [Migrate.rename(Phase1, { playing: "play" })]),
           Migrate.step(1, [Migrate.rename(Phase1, { playing: "running" })]),
@@ -1316,7 +1308,16 @@ describe("a save's events, actions and states", () => {
             'The save already holds events named "mv/Struck" waiting to be read.',
           ],
           [
-            Migrate.rename(Step1, "mv/Wait"),
+            Migrate.edit((world) => {
+              const intake = world.stores.find(
+                (store) => store.name === Action.INTAKE
+              )!.data as { queued: { name: string }[] };
+              for (const action of intake.queued) {
+                if (action.name === "mv/Wait") {
+                  action.name = "mv/Step";
+                }
+              }
+            }),
             Migrate.rename(Step1, "mv/Move"),
             'The save already holds actions named "mv/Step" queued for the next tick.',
           ],
@@ -1444,7 +1445,7 @@ describe("a save from another version of a plugin", () => {
   );
 
   it.effect(
-    "makes the renames of definitions of a step first, in the order it lists them, then its other moves",
+    "makes the renames of definitions of a step first, each from the name the save held when the step started, then its other moves",
     () =>
       Effect.gen(function* () {
         const save = yield* savedByHangar0;
@@ -1456,8 +1457,8 @@ describe("a save from another version of a plugin", () => {
               Migrate.to(Dock2, {
                 map: { doors: (doors: number) => doors * 100 },
               }),
-              Migrate.rename(Hold, "mp/Bay"),
-              Migrate.rename(Dock2, "mp/Hold"),
+              Migrate.rename(Dock2, "mp/Bay"),
+              Migrate.rename(Hold, "mp/Dock"),
             ]),
           ],
         });
@@ -1797,7 +1798,7 @@ describe("a save from another version of a plugin", () => {
         const Failing = Plugin.make("mp/Hangar", {
           version: 1,
           migrations: [
-            Migrate.step(0, [Migrate.rename(Bay0, { doors: "hatches" })]),
+            Migrate.step(0, [Migrate.to(Bay0, { insert: { doors: 1 } })]),
           ],
         });
         expect(
@@ -1805,7 +1806,7 @@ describe("a save from another version of a plugin", () => {
         ).toEqual({
           problem: "migration failed",
           message:
-            'The migration of the plugin "mp/Hangar" from version 0 to version 1 failed: "mp/Bay" has no field named "hatches" in the save. It has: doors.',
+            'The migration of the plugin "mp/Hangar" from version 0 to version 1 failed: "mp/Bay" already has a field named "doors".',
         });
 
         expect(

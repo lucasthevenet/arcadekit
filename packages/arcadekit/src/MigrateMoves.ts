@@ -41,16 +41,8 @@ const columnSetsOf = (
     .map((single) => ({ columns: single.columns, count: 1 })),
 ];
 
-/** A field of a component the save lists, or a refusal that names the fields it has. */
-const savedField = (component: SnapshotComponent, field: string) => {
-  const found = component.fields.find((each) => each.name === field);
-  if (found === undefined) {
-    throw new Error(
-      `"${component.name}" has no field named "${field}" in the save. It has: ${component.fields.map((each) => each.name).join(", ") || "none"}.`
-    );
-  }
-  return found;
-};
+const savedField = (component: SnapshotComponent, field: string) =>
+  component.fields.find((each) => each.name === field);
 
 const refuseHeldField = (component: SnapshotComponent, field: string): void => {
   if (component.fields.some((each) => each.name === field)) {
@@ -259,8 +251,8 @@ const removeComponent = (
 
 /**
  * Renames a field of a component the save lists. Its values are unchanged.
- * It throws when the component has no field `from`, or has one named `to`
- * already.
+ * It does nothing when the component has no field `from`, and throws when it
+ * has one named `to` already.
  */
 const renameField = (
   world: SnapshotContents,
@@ -269,6 +261,9 @@ const renameField = (
   to: string
 ): void => {
   const field = savedField(component, from);
+  if (field === undefined) {
+    return;
+  }
   refuseHeldField(component, to);
   field.name = to;
   for (const { columns } of columnSetsOf(world, component.name)) {
@@ -280,39 +275,42 @@ const renameField = (
 };
 
 /**
- * @internal Adds a field of a definition to a component the save lists, of
- * the kind and at the place the definition gives it, with the same value for
- * every row. It throws when the component has the field already, and on a
- * value the field can't hold: a fraction, or a number out of its range, for a
- * whole-number type, or an array of another length for a `Field.array`.
+ * @internal Adds a field of a definition, named by its name now, to a
+ * component the save lists, under the name `savedName` gives it, with the
+ * same value for every row. Its kind is the definition's, and it goes before
+ * the first field the save holds that the definition puts after it, each
+ * field of the definition held under the name `savedName` gives it. It throws
+ * when the component has the field already, and on a value the field can't
+ * hold: a fraction, or a number out of its range, for a whole-number type, or
+ * an array of another length for a `Field.array`.
  */
 export const addField = (
   world: SnapshotContents,
   component: SnapshotComponent,
   def: ComponentDef,
   field: string,
+  savedName: (field: string) => string,
   value: unknown
 ): void => {
-  refuseHeldField(component, field);
+  const saved = savedName(field);
+  refuseHeldField(component, saved);
   const order = def.fields.indexOf(field);
   const kind = def.kinds[order]!;
   const length = def.lengths[order];
-  // Before the first field the save holds that the definition puts after it.
-  const after = component.fields.findIndex(
-    (each) => def.fields.indexOf(each.name) > order
-  );
+  const later = def.fields.slice(order + 1).map(savedName);
+  const next = component.fields.findIndex(({ name }) => later.includes(name));
   component.fields.splice(
-    after === -1 ? component.fields.length : after,
+    next === -1 ? component.fields.length : next,
     0,
-    length === undefined ? { name: field, kind } : { name: field, kind, length }
+    length === undefined ? { name: saved, kind } : { name: saved, kind, length }
   );
   if (kind === "transient") {
     return;
   }
   const stored = storedOf(def, field, value);
   for (const { columns, count } of columnSetsOf(world, component.name)) {
-    columns[field] = columnOf(
-      component.name,
+    columns[saved] = columnOf(
+      def.name,
       field,
       kind,
       count,
@@ -324,39 +322,46 @@ export const addField = (
 
 /**
  * @internal Removes a field of a component the save lists, with its values.
- * It throws when the component has no such field.
+ * It does nothing when the component has no such field.
  */
 export const removeField = (
   world: SnapshotContents,
   component: SnapshotComponent,
   field: string
 ): void => {
-  component.fields.splice(
-    component.fields.indexOf(savedField(component, field)),
-    1
-  );
+  const found = savedField(component, field);
+  if (found === undefined) {
+    return;
+  }
+  component.fields.splice(component.fields.indexOf(found), 1);
   for (const { columns } of columnSetsOf(world, component.name)) {
     delete columns[field];
   }
 };
 
 /**
- * @internal Changes a field of a component the save lists to the kind its
- * definition gives it, each value computed by `map` from the one the save
- * holds: a `ref` field's encoded form, an entity's id, or -1 where it points
- * at no entity, a `Field.bool`'s number, 0 or 1, a copy of a `Field.array`'s
- * numbers, and undefined for a `transient` field. It throws when the
- * component has no such field, and on a value the field's kind can't hold,
- * as `addField` does.
+ * @internal Changes a field of a definition, named by its name now, which a
+ * component the save lists holds under the name `savedName` gives it, to the
+ * kind the definition gives it, each value computed by `map` from the one the
+ * save holds: a `ref` field's encoded form, an entity's id, or -1 where it
+ * points at no entity, a `Field.bool`'s number, 0 or 1, a copy of a
+ * `Field.array`'s numbers, and undefined for a `transient` field. It does
+ * nothing when the component has no such field, and throws on a value the
+ * field's kind can't hold, as `addField` does.
  */
 export const mapField = (
   world: SnapshotContents,
   component: SnapshotComponent,
   def: ComponentDef,
   field: string,
+  savedName: (field: string) => string,
   map: (value: unknown) => unknown
 ): void => {
-  const found = savedField(component, field);
+  const saved = savedName(field);
+  const found = savedField(component, saved);
+  if (found === undefined) {
+    return;
+  }
   const was = found.kind;
   const wasLength = found.length;
   const kind = def.kinds[def.fields.indexOf(field)]!;
@@ -368,13 +373,13 @@ export const mapField = (
     found.length = length;
   }
   for (const { columns, count } of columnSetsOf(world, component.name)) {
-    const old = columns[field];
+    const old = columns[saved];
     if (kind === "transient") {
-      delete columns[field];
+      delete columns[saved];
       continue;
     }
-    columns[field] = columnOf(
-      component.name,
+    columns[saved] = columnOf(
+      def.name,
       field,
       kind,
       count,
@@ -434,13 +439,154 @@ const defOf = (component: Component): ComponentDef =>
 const nameNow = (definition: Definition): string =>
   "component" in definition ? definition.component.name : definition.name;
 
+/**
+ * The list of a save that holds a definition's name: `world.components`
+ * holds a component's, a relation's, a tag's, a singleton's and a state's.
+ * A save tells definitions apart by the list and the name.
+ */
+type List = "components" | "events" | "actions";
+
+const listOf = (definition: Definition): List =>
+  "rejected" in definition
+    ? "actions"
+    : definition instanceof Event
+      ? "events"
+      : "components";
+
+/**
+ * A rename a step makes, from the name `old` to the name `now`: of a
+ * definition, or of a field or a value of the definition named `holder` now.
+ */
+interface Rename {
+  readonly list: List;
+  readonly holder: string | undefined;
+  readonly now: string;
+  readonly old: string;
+}
+
+const renamesIn = (moves: readonly Move[]): Rename[] =>
+  moves.flatMap((move): Rename[] =>
+    move._tag === "Rename"
+      ? [
+          {
+            list: listOf(move.definition),
+            holder: undefined,
+            now: nameNow(move.definition),
+            old: move.old,
+          },
+        ]
+      : move._tag === "RenameKeys"
+        ? Object.entries(move.old).map(([now, old]) => ({
+            list: listOf(move.definition),
+            holder: nameNow(move.definition),
+            now,
+            old,
+          }))
+        : []
+  );
+
+/** The key of a name among the definitions of a list, or the fields or values of one. */
+const slotOf = (list: List, holder: string | undefined, name: string) =>
+  JSON.stringify([list, holder, name]);
+
+/**
+ * @internal Throws for a step that renames one definition, field or value
+ * from two names, or two of them from one name, as a save holds one name of
+ * each before the step.
+ */
+export const refuseTwoNames = (moves: readonly Move[]): void => {
+  const oldOf = new Map<string, string>();
+  const nowOf = new Map<string, string>();
+  for (const { list, holder, now, old } of renamesIn(moves)) {
+    const whose = holder === undefined ? "" : ` of "${holder}"`;
+    const from = oldOf.get(slotOf(list, holder, now));
+    if (from !== undefined && from !== old) {
+      throw new Error(
+        `It renames "${now}"${whose} from two names, "${from}" and "${old}".`
+      );
+    }
+    const to = nowOf.get(slotOf(list, holder, old));
+    if (to !== undefined && to !== now) {
+      throw new Error(
+        `It renames "${old}"${whose} to two names, "${to}" and "${now}".`
+      );
+    }
+    oldOf.set(slotOf(list, holder, now), old);
+    nowOf.set(slotOf(list, holder, old), now);
+  }
+};
+
+/**
+ * @internal The names a save holds just after a step, of each definition
+ * and of each field or state's value of one, found by their names now.
+ */
+export class Names {
+  static readonly now = new Names(new Map());
+
+  private readonly saved: ReadonlyMap<string, string>;
+
+  private constructor(saved: ReadonlyMap<string, string>) {
+    this.saved = saved;
+  }
+
+  of(definition: Definition): string {
+    const now = nameNow(definition);
+    return this.saved.get(slotOf(listOf(definition), undefined, now)) ?? now;
+  }
+
+  key(definition: Component | State<string>, key: string): string {
+    return (
+      this.saved.get(slotOf(listOf(definition), nameNow(definition), key)) ??
+      key
+    );
+  }
+
+  /** The names just before a step: these, with the step's renames undone. */
+  undo(moves: readonly Move[]): Names {
+    const saved = new Map(this.saved);
+    for (const { list, holder, now, old } of renamesIn(moves)) {
+      saved.set(slotOf(list, holder, now), old);
+    }
+    return new Names(saved);
+  }
+}
+
+/**
+ * Names the save holds nowhere, which a step's renames move each name aside
+ * to first, so that one can take a name another moves away from. Each starts
+ * with a run of NULs that no name the save holds has in it, nor a field's
+ * name, nor a string a singleton holds, as a state's value.
+ */
+const asidesIn = (world: SnapshotContents): ((at: number) => string) => {
+  const held = [
+    ...world.components.flatMap(({ name, fields }) => [
+      name,
+      ...fields.map((field) => field.name),
+    ]),
+    ...waitingIn(world).map(({ name }) => name),
+    ...queuedIn(world).map(({ name }) => name),
+    ...world.singletons.flatMap(({ columns }) =>
+      Object.values(columns).flatMap((column) =>
+        Array.isArray(column)
+          ? column.filter((value) => typeof value === "string")
+          : []
+      )
+    ),
+  ];
+  let prefix = "\u0000";
+  while (held.some((name) => name.includes(prefix))) {
+    prefix += "\u0000";
+  }
+  return (at) => `${prefix}${at}`;
+};
+
 const renameEvent = (
   world: SnapshotContents,
-  had: string,
+  from: string,
   to: string
 ): void => {
   const waiting = waitingIn(world);
-  const events = waiting.find((each) => each.name === had);
+  const events = waiting.find((each) => each.name === from);
   if (events === undefined) {
     return;
   }
@@ -456,11 +602,11 @@ const renameEvent = (
 
 const renameAction = (
   world: SnapshotContents,
-  had: string,
+  from: string,
   to: string
 ): void => {
   const queued = queuedIn(world);
-  if (!queued.some((each) => each.name === had)) {
+  if (!queued.some((each) => each.name === from)) {
     return;
   }
   if (queued.some((each) => each.name === to)) {
@@ -469,7 +615,7 @@ const renameAction = (
     );
   }
   for (const action of queued) {
-    if (action.name === had) {
+    if (action.name === from) {
       action.name = to;
     }
   }
@@ -481,11 +627,11 @@ const renameAction = (
  */
 const renameState = (
   world: SnapshotContents,
-  had: string,
+  from: string,
   to: string
 ): void => {
-  const named = world.components.filter(({ name }) => isOfState(name, had));
-  if (named.length === 0) {
+  const parts = world.components.filter(({ name }) => isOfState(name, from));
+  if (parts.length === 0) {
     return;
   }
   if (world.components.some(({ name }) => isOfState(name, to))) {
@@ -493,11 +639,11 @@ const renameState = (
       `The save already holds the state "${to}", or an entity scoped to one of its values.`
     );
   }
-  for (const component of named) {
+  for (const component of parts) {
     renameComponent(
       world,
       component,
-      `${to}${component.name.slice(had.length)}`
+      `${to}${component.name.slice(from.length)}`
     );
   }
 };
@@ -505,110 +651,147 @@ const renameState = (
 const renameDefinition = (
   world: SnapshotContents,
   definition: Definition,
-  had: string
+  from: string,
+  to: string
 ): void => {
-  const name = nameNow(definition);
   if ("rejected" in definition) {
-    renameAction(world, had, name);
+    renameAction(world, from, to);
   } else if (definition instanceof Event) {
-    renameEvent(world, had, name);
+    renameEvent(world, from, to);
   } else if (definition instanceof State) {
-    renameState(world, had, name);
+    renameState(world, from, to);
   } else {
-    const component = savedComponent(world, had);
+    const component = savedComponent(world, from);
     if (component !== undefined) {
-      renameComponent(world, component, name);
+      renameComponent(world, component, to);
     }
   }
 };
 
-/**
- * Renames values of a state: where it is, where it is going, and the tag of
- * the entities scoped to each. A save of a game that never set the state
- * holds the tags alone.
- */
-const renameStateValues = (
+type MoveOf<T extends Move["_tag"]> = Extract<Move, { readonly _tag: T }>;
+
+const renameDefinitions = (
   world: SnapshotContents,
-  state: State<string>,
-  had: Readonly<Record<string, string>>
+  renames: readonly MoveOf<"Rename">[],
+  names: Names
 ): void => {
-  const { name } = state;
+  const aside = asidesIn(world);
+  renames.forEach(({ definition, old }, at) => {
+    renameDefinition(world, definition, old, aside(at));
+  });
+  renames.forEach(({ definition }, at) => {
+    renameDefinition(world, definition, aside(at), names.of(definition));
+  });
+};
+
+/**
+ * Renames a value of a state: where it is, where it is going, and the tag of
+ * the entities scoped to it. A save of a game that never set the state holds
+ * the tag alone.
+ */
+const renameStateValue = (
+  world: SnapshotContents,
+  name: string,
+  old: string,
+  value: string
+): void => {
   const single = world.singletons.find((each) => each.component === name);
   const places = ["value", "next"].map(
     (field) => single?.columns[field] as unknown[] | undefined
   );
-  const holdsValue = (value: string): boolean =>
-    places.some((column) => column?.[0] === value) ||
-    savedComponent(world, `${name}.Scoped.${value}`) !== undefined;
-  for (const [value, old] of Object.entries(had)) {
-    if (!holdsValue(old)) {
-      continue;
+  const holdsValue = (held: string): boolean =>
+    places.some((column) => column?.[0] === held) ||
+    savedComponent(world, `${name}.Scoped.${held}`) !== undefined;
+  if (!holdsValue(old)) {
+    return;
+  }
+  if (holdsValue(value)) {
+    throw new Error(
+      `The save already holds the value "${value}" of the state "${name}": the state is at it or going to it, or an entity is scoped to it.`
+    );
+  }
+  for (const column of places) {
+    if (column?.[0] === old) {
+      column[0] = value;
     }
-    if (holdsValue(value)) {
-      throw new Error(
-        `The save already holds the value "${value}" of the state "${name}": the state is at it or going to it, or an entity is scoped to it.`
-      );
-    }
-    for (const column of places) {
-      if (column?.[0] === old) {
-        column[0] = value;
-      }
-    }
-    const tag = savedComponent(world, `${name}.Scoped.${old}`);
-    if (tag !== undefined) {
-      renameComponent(world, tag, `${name}.Scoped.${value}`);
-    }
+  }
+  const tag = savedComponent(world, `${name}.Scoped.${old}`);
+  if (tag !== undefined) {
+    renameComponent(world, tag, `${name}.Scoped.${value}`);
+  }
+};
+
+const renameKey = (
+  world: SnapshotContents,
+  definition: Component | State<string>,
+  names: Names,
+  from: string,
+  to: string
+): void => {
+  if (definition instanceof State) {
+    renameStateValue(world, names.of(definition), from, to);
+    return;
+  }
+  const component = savedComponent(world, names.of(definition));
+  if (component !== undefined) {
+    renameField(world, component, from, to);
   }
 };
 
 const renameKeys = (
   world: SnapshotContents,
-  definition: Component | State<string>,
-  had: Readonly<Record<string, string>>
+  moves: readonly MoveOf<"RenameKeys">[],
+  names: Names
 ): void => {
-  if (definition instanceof State) {
-    renameStateValues(world, definition, had);
-    return;
-  }
-  const component = savedComponent(world, nameNow(definition));
-  if (component === undefined) {
-    return;
-  }
-  for (const [now, old] of Object.entries(had)) {
-    renameField(world, component, old, now);
-  }
+  const renames = moves.flatMap(({ definition, old }) =>
+    Object.entries(old).map(([key, from]) => ({
+      definition,
+      from,
+      to: names.key(definition, key),
+    }))
+  );
+  const aside = asidesIn(world);
+  renames.forEach(({ definition, from }, at) => {
+    renameKey(world, definition, names, from, aside(at));
+  });
+  renames.forEach(({ definition, to }, at) => {
+    renameKey(world, definition, names, aside(at), to);
+  });
 };
 
 const changeFields = (
   world: SnapshotContents,
   definition: Component,
   insert: Readonly<Record<string, unknown>>,
-  map: Readonly<Record<string, (old: unknown) => unknown>>
+  map: Readonly<Record<string, (old: unknown) => unknown>>,
+  names: Names
 ): void => {
-  const component = savedComponent(world, nameNow(definition));
+  const component = savedComponent(world, names.of(definition));
   if (component === undefined) {
     return;
   }
   const def = defOf(definition);
+  const savedName = (field: string): string => names.key(definition, field);
   for (const [field, value] of Object.entries(insert)) {
-    addField(world, component, def, field, value);
+    addField(world, component, def, field, savedName, value);
   }
   for (const [field, mapped] of Object.entries(map)) {
-    mapField(world, component, def, field, mapped);
+    mapField(world, component, def, field, savedName, mapped);
   }
 };
 
 const changePayloads = (
   world: SnapshotContents,
   definition: Event<unknown> | Action.Any,
-  payload: (old: unknown) => unknown
+  payload: (old: unknown) => unknown,
+  names: Names
 ): void => {
-  const name = nameNow(definition);
+  const name = names.of(definition);
   const encoded = (old: unknown): unknown => {
     const json = Schema.encodeUnknownExit(definition.codec)(payload(old));
     if (Exit.isFailure(json)) {
       throw new Error(
-        `A payload of "${name}" is not one its schema takes: ${String(json.cause)}`
+        `A payload of "${definition.name}" is not one its schema takes: ${String(json.cause)}`
       );
     }
     return json.value;
@@ -648,75 +831,80 @@ const dropName = (world: SnapshotContents, name: string): void => {
 const dropField = (
   world: SnapshotContents,
   definition: Component,
-  field: string
+  field: string,
+  names: Names
 ): void => {
-  const component = savedComponent(world, nameNow(definition));
-  if (component?.fields.some((each) => each.name === field)) {
+  const component = savedComponent(world, names.of(definition));
+  if (component !== undefined) {
     removeField(world, component, field);
   }
 };
 
-const makeMove = (world: SnapshotContents, move: Move): void => {
-  switch (move._tag) {
-    case "Rename": {
-      renameDefinition(world, move.definition, move.had);
-      return;
-    }
-    case "RenameKeys": {
-      renameKeys(world, move.definition, move.had);
-      return;
-    }
-    case "ChangeFields": {
-      changeFields(world, move.definition, move.insert, move.map);
-      return;
-    }
-    case "ChangePayloads": {
-      changePayloads(world, move.definition, move.payload);
-      return;
-    }
-    case "Drop": {
-      dropName(world, move.name);
-      return;
-    }
-    case "DropField": {
-      dropField(world, move.definition, move.field);
-      return;
-    }
-    case "Edit": {
-      move.edit(world);
-      return;
-    }
-    default: {
-      const never: never = move;
-      throw new Error(`Not a move: ${String(never)}`);
-    }
-  }
-};
-
-/** The kinds of move a step makes ahead of its others, in this order. */
-const FIRST: readonly Move["_tag"][] = [
-  "Drop",
-  "Rename",
-  "DropField",
-  "RenameKeys",
-];
-
 /**
- * @internal Makes a step's moves on a save's world: its drops of names, its
- * renames of definitions, its drops of fields, its renames of fields and of
- * states' values, then its other moves, each kind in the order the step
- * lists them. A move whose subject the save doesn't hold does nothing. A
- * move the save refuses throws, naming what in the save stopped it.
+ * @internal Makes a step's moves on a save's world, each finding what it
+ * names under the name `names` gives it.
  */
 export const makeMoves = (
   world: SnapshotContents,
-  moves: readonly Move[]
+  moves: readonly Move[],
+  names: Names
 ): void => {
-  const ordered = [
-    ...FIRST.flatMap((tag) => moves.filter((move) => move._tag === tag)),
-    ...moves.filter((move) => !FIRST.includes(move._tag)),
-  ];
-  for (const move of ordered) {
-    makeMove(world, move);
+  const drops: string[] = [];
+  const renames: MoveOf<"Rename">[] = [];
+  const fieldDrops: MoveOf<"DropField">[] = [];
+  const keyRenames: MoveOf<"RenameKeys">[] = [];
+  const changes: (() => void)[] = [];
+  for (const move of moves) {
+    switch (move._tag) {
+      case "Drop": {
+        drops.push(move.name);
+        break;
+      }
+      case "Rename": {
+        renames.push(move);
+        break;
+      }
+      case "DropField": {
+        fieldDrops.push(move);
+        break;
+      }
+      case "RenameKeys": {
+        keyRenames.push(move);
+        break;
+      }
+      case "ChangeFields": {
+        changes.push(() => {
+          changeFields(world, move.definition, move.insert, move.map, names);
+        });
+        break;
+      }
+      case "ChangePayloads": {
+        changes.push(() => {
+          changePayloads(world, move.definition, move.payload, names);
+        });
+        break;
+      }
+      case "Edit": {
+        changes.push(() => {
+          move.edit(world);
+        });
+        break;
+      }
+      default: {
+        const never: never = move;
+        throw new Error(`Not a move: ${String(never)}`);
+      }
+    }
+  }
+  for (const name of drops) {
+    dropName(world, name);
+  }
+  renameDefinitions(world, renames, names);
+  for (const { definition, field } of fieldDrops) {
+    dropField(world, definition, field, names);
+  }
+  renameKeys(world, keyRenames, names);
+  for (const change of changes) {
+    change();
   }
 };

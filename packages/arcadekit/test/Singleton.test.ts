@@ -27,7 +27,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { JsonValue } from "../src/index.ts";
-import { makeMoves } from "../src/MigrateMoves.ts";
+import { Names, makeMoves } from "../src/MigrateMoves.ts";
 import { renamedIn } from "./renamed.ts";
 
 const Turn = Singleton.define(
@@ -564,16 +564,20 @@ describe("a singleton in a snapshot", () => {
       { lap: Field.f64, speed: Field.f32 },
       { lap: 0, speed: 1 }
     );
-    makeMoves(contents, [
-      Migrate.rename(Clock, "sg/Turn"),
-      Migrate.rename(Clock, { lap: "round" }),
-      Migrate.to(Clock, {
-        insert: { speed: 2 },
-        map: { lap: (lap: number) => lap / 8 },
-      }),
-      Migrate.drop(Clock, "player"),
-      Migrate.drop("sg/Everything"),
-    ]);
+    makeMoves(
+      contents,
+      [
+        Migrate.rename(Clock, "sg/Turn"),
+        Migrate.rename(Clock, { lap: "round" }),
+        Migrate.to(Clock, {
+          insert: { speed: 2 },
+          map: { lap: (lap: number) => lap / 8 },
+        }),
+        Migrate.drop(Clock, "player"),
+        Migrate.drop("sg/Everything"),
+      ],
+      Names.now
+    );
     const copy = new EcsWorld();
     copy.load(writeSnapshot(contents), [Body, Clock.component]);
     expect({ ...copy.singleton(Clock) }).toEqual({ lap: 1.5, speed: 2 });
