@@ -203,6 +203,7 @@ const assemble = <
       time,
       start.hashEvery ?? 60,
       save === undefined ? { seed: seed ?? 0 } : { save },
+      yield* Random.Random,
       given
     );
     world._attach(log);
@@ -345,15 +346,13 @@ const assemble = <
       undrawn,
       locals,
       save: () =>
-        // Named from Effect's Random as the caller has it: between ticks, it
-        // is never the game's generator, which a system is given as Effect's.
-        Effect.withFiber((fiber) => {
+        Effect.suspend(() => {
           runner.whileIdle(
             (busy) =>
               `Save.make() was called during a ${busy}. A game is saved between ticks.`
           );
           return Exit.map(takeSave(world, commands, versions), (taken) =>
-            log.saved(taken, fiber.getRef(Random.Random))
+            log.saved(taken)
           );
         }),
       load: (loading) =>

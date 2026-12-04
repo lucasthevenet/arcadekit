@@ -1,13 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import {
-  Cause,
-  Effect,
-  Random as EffectRandom,
-  Exit,
-  Fiber,
-  Layer,
-  Schema,
-} from "effect";
+import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
 import { entityOf } from "../src/Ecs/component.ts";
@@ -1754,26 +1746,6 @@ describe("a recording", () => {
           const replayed = yield* (yield* replayWalking(tail)).read(World);
           expect(replayed.hash()).toBe(world.hash());
         }
-      })
-  );
-
-  it.effect(
-    "draws an app's token from Effect's Random as the first save's caller has it",
-    () =>
-      Effect.gen(function* () {
-        const first = Effect.fnUntraced(function* () {
-          const app = yield* walking;
-          yield* app.tick(1 / 60);
-          return unwrap(
-            yield* Effect.exit(
-              Save.make(app).pipe(EffectRandom.withSeed("a token"))
-            )
-          ).id;
-        });
-        // Each app was made under no seed, and took its first save under one.
-        const id = yield* first();
-        expect(yield* first()).toBe(id);
-        expect(id).toMatch(/^[0-9a-f]{16}-1$/);
       })
   );
 

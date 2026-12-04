@@ -190,11 +190,14 @@ export const Kit = App.define({ plugins: [Rules] });
 
 /**
  * A save of the kit's game taken with actions queued and events waiting to be
- * read. It is taken under a seeded `Random` of Effect's, which the app draws
- * the save's id from, so that every run takes the same bytes.
+ * read. Its app is made under a seed of Effect's `Random`, which the app
+ * draws the token of its saves' ids from, so that every run takes the same
+ * bytes.
  */
 export const played = Effect.gen(function* () {
-  const app = yield* App.make(Kit, { seed: 1 });
+  const app = yield* App.make(Kit, { seed: 1 }).pipe(
+    EffectRandom.withSeed("kit")
+  );
   yield* app.enqueue(Input.Report, {
     down: ["Space"],
     axes: { PointerX: 0.25 },
@@ -211,5 +214,5 @@ export const played = Effect.gen(function* () {
   yield* app.dispatch(Nudge);
   yield* app.dispatch(Timeline.Undo);
   yield* app.enqueue(Input.Report, { up: ["Space"] });
-  return yield* Save.make(app).pipe(EffectRandom.withSeed("kit"));
+  return yield* Save.make(app);
 });

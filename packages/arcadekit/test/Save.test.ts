@@ -2,11 +2,13 @@ import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import {
   Cause,
   Effect,
+  Random as EffectRandom,
   Exit,
   Fiber,
   Layer,
   Logger,
   Option,
+  Queue,
   Result,
   Scheduler,
   Schema,
@@ -743,6 +745,116 @@ describe("a save's id", () => {
           expect(yield* thrown(Replay.record(app, { ...bare }))).toThrow(
             /was given a save with no id that is not the save the app began from/
           );
+        }
+      })
+  );
+
+  /** What each id of an app's saves begins with. */
+  const tokenOf = ({ id }: Save.Save): string =>
+    id!.slice(0, id!.lastIndexOf("-"));
+
+  it.effect(
+    "begins with a token the app draws when it is made, from Effect's Random as the caller of App.make has it",
+    () =>
+      Effect.gen(function* () {
+        // Each save under a seed of Effect's Random that the app wasn't made
+        // under.
+        const saved = Effect.fnUntraced(function* (
+          seed: number,
+          under?: string
+        ) {
+          const making = App.make(Then, { seed, hashEvery: 1 });
+          const app = yield* under === undefined
+            ? making
+            : making.pipe(EffectRandom.withSeed(under));
+          const saves: Save.Save[] = [];
+          for (const other of ["other", "another"]) {
+            yield* app.tick(1 / 60);
+            saves.push(
+              unwrap(
+                yield* Effect.exit(
+                  Save.make(app).pipe(EffectRandom.withSeed(other))
+                )
+              )
+            );
+          }
+          return { app, saves };
+        });
+        const { app, saves } = yield* saved(1, "a token");
+        const token = tokenOf(saves[0]!);
+        expect(token).toMatch(/^[0-9a-f]{16}$/);
+        expect(saves.map((save) => save.id)).toEqual([
+          `${token}-1`,
+          `${token}-2`,
+        ]);
+        // The game's generator has no part in it.
+        expect((yield* saved(2, "a token")).saves.map(tokenOf)).toEqual([
+          token,
+          token,
+        ]);
+        // Nor has the caller of Save.make.
+        expect(tokenOf((yield* saved(1, "other")).saves[0]!)).not.toBe(token);
+        // Two apps of one game made under no seed have two tokens.
+        expect(tokenOf((yield* saved(1)).saves[0]!)).not.toBe(
+          tokenOf((yield* saved(1)).saves[0]!)
+        );
+
+        // The app keeps its token through a load.
+        yield* Save.load(app, saves[0]!);
+        expect(unwrap(yield* Effect.exit(Save.make(app))).id).toBe(
+          `${token}-3`
+        );
+      })
+  );
+
+  it.effect(
+    "changes neither the game nor its hash when a fiber that a plugin's layer forked takes it",
+    () =>
+      Effect.gen(function* () {
+        const handed = yield* Queue.unbounded<App.Any>();
+        const taken = yield* Queue.unbounded<Save.Save>();
+        // Its fiber keeps what the layer was built with, where Effect's
+        // Random is the game's generator.
+        const Saving = Plugin.make("sv/Saving", {
+          layer: Layer.effectDiscard(
+            Effect.forkScoped(
+              Effect.gen(function* () {
+                const app = yield* Queue.take(handed);
+                yield* Queue.offer(
+                  taken,
+                  unwrap(yield* Effect.exit(Save.make(app)))
+                );
+              })
+            )
+          ),
+        });
+        const Saved = App.define({ plugins: [Game, Saving] });
+        const played = Effect.fnUntraced(function* (saving: boolean) {
+          const app = yield* App.make(Saved, start);
+          const world = yield* app.read(World);
+          const hashes: number[] = [];
+          for (let tick = 0; tick < 30; tick++) {
+            yield* move(app, tick);
+            if (saving && tick === 3) {
+              yield* Queue.offer(handed, app);
+              expect((yield* Queue.take(taken)).id).toEqual(expect.any(String));
+            }
+            yield* app.tick(1 / 60);
+            hashes.push(world.hash());
+          }
+          return { app, hashes };
+        });
+        const saving = yield* played(true);
+        const not = yield* played(false);
+        expect(saving.hashes).toEqual(not.hashes);
+        const again = yield* Replay.verify(
+          yield* Replay.record(saving.app),
+          Saved,
+          { hashEvery: 1 }
+        );
+        expect(again.time.tick).toBe(30);
+        for (const app of [saving.app, not.app, again]) {
+          yield* app.close;
         }
       })
   );

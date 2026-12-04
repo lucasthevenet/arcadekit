@@ -28,7 +28,9 @@ const fighter = Effect.fnUntraced(function* (app: App.Any, name: string) {
 });
 
 const played = Effect.gen(function* () {
-  const app = yield* App.make(Duel, { seed: 1 });
+  // Made under a seed of Effect's Random, which the app draws the token of
+  // its saves' ids from: every run takes the same bytes.
+  const app = yield* App.make(Duel, { seed: 1 }).pipe(Random.withSeed("duel"));
   const knight = yield* fighter(app, "Knight");
   const rogue = yield* fighter(app, "Rogue");
   yield* app.dispatch(Strike, { attacker: knight, target: rogue });
@@ -37,8 +39,7 @@ const played = Effect.gen(function* () {
   yield* app.tick(1);
   yield* app.dispatch(Strike, { attacker: rogue, target: knight });
   yield* app.enqueue(Pass, { player: 2 });
-  // Under a seed: the save's id, and so its bytes, are the same on every run.
-  return yield* Save.make(app).pipe(Random.withSeed("duel"));
+  return yield* Save.make(app);
 });
 
 describe("each save of the duel that a build wrote", () => {

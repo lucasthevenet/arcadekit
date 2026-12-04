@@ -18,8 +18,7 @@ export const tickOf = (save: Save.Save): number => {
   return typeof tick === "number" ? tick : 0;
 };
 
-/** 32 random bits, as 8 hex digits. */
-const word = (random: Random.Random): string =>
+const eightRandomHexDigits = (random: Random.Random): string =>
   Math.floor(random.nextDoubleUnsafe() * 0x1_0000_0000)
     .toString(16)
     .padStart(8, "0");
@@ -84,11 +83,10 @@ export interface Since {
  * doesn't cover it. It is a store of the app's world all the same, for one
  * thing: a rewind takes it back to the length it had, with the world.
  *
- * It names each save the app takes: a token of the app's own, drawn from
- * Effect's `Random` as the caller of its first save has it, then a count of
- * the saves it has taken. The game's generator draws nothing for it, so a
- * save changes neither the game nor its hash, and no byte of a save is
- * hashed to name it or to find it.
+ * It names each save the app takes: a token of the app's own, drawn when the
+ * app is made from Effect's `Random` as the caller of `App.make` has it, then
+ * a count. Taking a save draws nothing, so it changes neither the game nor
+ * its hash, and no byte of a save is hashed to name it or to find it.
  *
  * @internal
  */
@@ -119,22 +117,27 @@ export class Log implements Store<Since> {
    * loaded, and fitted: the very objects, and no copy of them.
    */
   private withNoId = new WeakMap<Save.Save, Since>();
-  /** What the id of each save the app takes begins with, drawn at its first. */
-  private token: string | undefined;
+  /** What the id of each save the app takes begins with. */
+  private readonly token: string;
   /** How many saves the app has taken, through every load. */
-  private taken = 0;
+  private count = 0;
   /**
    * How many saves the app has loaded in place. A moment of its game holds
    * it: one taken before a load is of a game the log no longer follows.
    */
   loads = 0;
 
-  /** `given` is the save the app was made from, before its migrations. */
+  /**
+   * `random` is Effect's `Random` as the caller of `App.make` has it, which
+   * the app's token is drawn from. `given` is the save the app was made from,
+   * before its migrations.
+   */
   constructor(
     world: World,
     time: { readonly tick: number },
     hashEvery: number,
     origin: Origin,
+    random: Random.Random,
     given?: Save.Save
   ) {
     if (!Number.isSafeInteger(hashEvery) || hashEvery < 0) {
@@ -142,6 +145,7 @@ export class Log implements Store<Since> {
         `hashEvery must be a whole number of ticks, 0 for none, and this one is ${hashEvery}.`
       );
     }
+    this.token = eightRandomHexDigits(random) + eightRandomHexDigits(random);
     this.world = world;
     this.time = time;
     this.began = time.tick;
@@ -182,14 +186,9 @@ export class Log implements Store<Since> {
     this.loads++;
   }
 
-  /**
-   * Names a save of its game taken here, and holds that it was. `random` is
-   * Effect's `Random` as the caller of `Save.make` has it, which the app's
-   * token is drawn from at its first save.
-   */
-  saved(save: Omit<Save.Save, "id">, random: Random.Random): Save.Save {
-    this.token ??= word(random) + word(random);
-    const id = `${this.token}-${++this.taken}`;
+  /** Names a save of its game taken here, and holds that it was. */
+  saved(save: Omit<Save.Save, "id">): Save.Save {
+    const id = `${this.token}-${++this.count}`;
     this.saves.set(id, this.capture());
     return { ...save, id };
   }

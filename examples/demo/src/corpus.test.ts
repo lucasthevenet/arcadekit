@@ -23,7 +23,9 @@ const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
 };
 
 const played = Effect.gen(function* () {
-  const app = yield* App.make(Game, { seed: 7 });
+  // Made under a seed of Effect's Random, which the app draws the token of
+  // its saves' ids from: every run takes the same bytes.
+  const app = yield* App.make(Game, { seed: 7 }).pipe(Random.withSeed("demo"));
   for (let tick = 0; tick < 60; tick++) {
     if (tick === 30) {
       yield* app.enqueue(Thaw);
@@ -31,8 +33,7 @@ const played = Effect.gen(function* () {
     yield* app.tick(1 / 60);
   }
   yield* app.enqueue(Launch, { speed: 30 });
-  // Under a seed: the save's id, and so its bytes, are the same on every run.
-  return yield* Save.make(app).pipe(Random.withSeed("demo"));
+  return yield* Save.make(app);
 });
 
 describe("each save of the demo that a build wrote", () => {
