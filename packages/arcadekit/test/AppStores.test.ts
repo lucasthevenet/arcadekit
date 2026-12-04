@@ -399,7 +399,7 @@ const resting = Effect.fnUntraced(function* () {
 });
 
 /** An app after two ticks. */
-const ticked = Effect.fnUntraced(function* (app: App.Any) {
+const ticked = Effect.fnUntraced(function* (app: App.Any<never>) {
   yield* app.tick(1);
   yield* app.tick(1);
   return app;
@@ -563,7 +563,7 @@ describe("what app.inspect() shows of the stores", () => {
     () =>
       Effect.gen(function* () {
         const shown = Effect.fnUntraced(function* (
-          app: App.Any,
+          app: App.Any<never>,
           store: string
         ) {
           yield* ticked(app);
