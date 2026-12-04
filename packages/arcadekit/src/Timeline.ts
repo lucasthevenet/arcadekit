@@ -29,6 +29,7 @@ import { said } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { moved, partsOf } from "./App/Parts.ts";
 import { GameTime, READER } from "./App/stage.ts";
+import { placesOf } from "./Ecs/changes.ts";
 import type { SavedChanges } from "./Ecs/changes.ts";
 import type { World, Moment as WorldMoment } from "./Ecs/World.ts";
 import * as Event from "./Event.ts";
@@ -36,7 +37,7 @@ import type { Told } from "./EventOutbox.ts";
 import * as Plugin from "./Plugin.ts";
 import type { Log, Since } from "./ReplayLog.ts";
 import * as Save from "./Save.ts";
-import { taking } from "./SaveWorld.ts";
+import { taking, visitsIn } from "./SaveWorld.ts";
 
 /**
  * A game at one moment, held in memory, which `Timeline.capture` returns and
@@ -68,7 +69,7 @@ class Held implements Moment {
     readonly world: WorldMoment,
     /** Where the game was in what the stages between ticks were told. */
     readonly told: Told,
-    readonly changes: SavedChanges[],
+    readonly changes: readonly SavedChanges[],
     /** Whether `changes` holds the frame and input stages' places too. */
     readonly stages: boolean,
     /** Where the game was in its log, which goes back with it. */
@@ -123,10 +124,11 @@ const held = (app: Game, stages: boolean): Exit.Exit<Held, Save.Refused> => {
         of,
         events.mark(),
         // What runs between ticks has everything still to draw, unless it
-        // is to draw nothing before the game comes back here.
-        world.saveChanges(
-          stages ? undefined : (reader) => !reader.startsWith(READER)
-        ),
+        // is to draw nothing before the game comes back here. The moment
+        // holds every reader's place: the capture asked the world once.
+        stages
+          ? visitsIn(of)
+          : placesOf(visitsIn(of), (reader) => !reader.startsWith(READER)),
         stages,
         log.capture()
       )

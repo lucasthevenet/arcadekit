@@ -2739,20 +2739,26 @@ export class World {
     for (let i = 0; i < freeList.length; i++) {
       freedGens[i] = gens[freeList[i]!]!;
     }
+    const tables = this.tables.map((table) => table.keep(at));
+    const sets = this.sparseList.map((set) => set.keep(at));
+    const singles = this.writtenSingles().map(
+      (single) => [single, keptRow(single, at)] as const
+    );
+    // The logs move on to the moment first: a store of where readers had
+    // got to captures them as the moment leaves them.
+    const trail = this.follow();
     const moment: Moment = {
       at,
-      tables: this.tables.map((table) => table.keep(at)),
-      sets: this.sparseList.map((set) => set.keep(at)),
-      singles: this.writtenSingles().map(
-        (single) => [single, keptRow(single, at)] as const
-      ),
+      tables,
+      sets,
+      singles,
       slots: this.nextIndex,
       alive: this.alive,
       freed: freeList.slice(),
       freedGens,
       random: this.random.state.slice(),
       stores: this.stores.map((store) => [store, store.capture()] as const),
-      trail: this.follow(),
+      trail,
     };
     this.moments.add(moment);
     return moment;
