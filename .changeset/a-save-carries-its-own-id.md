@@ -10,7 +10,7 @@ The id is the app's token, then a count, as `"9f3a61c204b7e85d-3"`. The app draw
 import { Effect, Random } from "effect";
 
 Effect.gen(function* () {
-  const app = yield* App.make(Game, { seed: 1 }).pipe(Random.withSeed("game"));
+  const app = yield* App.make(Game).pipe(Random.withSeed("game"));
   return yield* Save.make(app);
 });
 ```

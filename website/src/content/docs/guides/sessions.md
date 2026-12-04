@@ -48,6 +48,7 @@ Pass each message from another peer to `session.receive(message)`. Usually a [tr
 
 - A game begins with its peers agreeing on who plays, a seed and its settings, in a [lobby](lobbies.md): `Session.make(Duel, { ...start, hz: 60 })` with what `lobby.start` succeeds with.
 - Make every peer alike: the same game, the same seed or save, the same `alike`, the same `hz` and the same peer names. A peer made with another game, `alike`, `hz`, names or starting tick stops every peer with `Drift.Unlike`. A different seed shows as `Drift.Drifted`. See [detecting drift](detecting-drift.md).
+- A session given neither a seed nor a save begins from seed 0, where `App.make` draws one: the peers must begin from one seed, and they can't share a draw.
 - A session begins at whatever tick its app does, so a game can start from a save that every peer loaded.
 - Give each peer its own name as `me`, and every other peer's name in `others`, in any order. A name given twice, as `me` and in `others` or twice in `others`, doesn't compile when the compiler knows the names. When it knows them only as strings, `Session.make` throws.
 - Every peer sends one message per tick, usually empty, which tells the others it has nothing more for that tick.

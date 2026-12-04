@@ -12,6 +12,8 @@ description: "A tick produces the same result from the same inputs, on every mac
 - **Online play.** Peers exchange only the actions their players issue. Each peer runs the same simulation, so each ends on the same world.
 - **Reproducible tests.** A failing test fails the same way every time, and a bug report is a seed and a log.
 
+An app given no seed draws one from Effect's `Random` as the caller of `App.make` has it, so a game given no seed is another game on every run. Its recording holds the seed it drew, and a replay begins from it. `App.make(game).pipe(Random.withSeed("game"))`, with `Random` from `"effect"`, is one game with the same save ids on every run. One seed around a whole program that makes two apps gives them two games, since the sequence goes on. A session's peers and `Test.make` begin from seed 0 when given none: the peers must agree on the seed, and a test is the same on every run.
+
 ## The simulation reads only what a replay has
 
 The table pairs each thing a simulation can't read with what it reads instead.
@@ -28,7 +30,7 @@ The table pairs each thing a simulation can't read with what it reads instead.
 | Drawing during a tick | A frame-stage system |
 | Changing a field between ticks from outside | An action |
 
-- **Randomness.** `const random = yield* Random` gives the world's generator, whose methods are plain calls, such as `random.next()`. Its state is part of the world, so a replay draws the same numbers. Inside an app, Effect's own `Random` is seeded from it too, at the cost of an Effect per draw. Pass the seed at the entry point, `App.make(game, { seed: Date.now() })`, and everything inside the rules stays reproducible.
+- **Randomness.** `const random = yield* Random` gives the world's generator, whose methods are plain calls, such as `random.next()`. Its state is part of the world, so a replay draws the same numbers. Inside an app, Effect's own `Random` is seeded from it too, at the cost of an Effect per draw. The seed comes from the entry point, given to `App.make` or drawn there, and everything inside the rules stays reproducible.
 - **Waiting.** A timer, a promise, `Effect.sleep` and a `Schedule` all resume outside the tick, at a moment no replay can reproduce. A system that waits throws. Work that takes [many ticks](../guides/systems.md#spread-work-over-many-ticks) keeps its place in the world instead, where a save, a replay and the hash see it.
 - **Fibers.** A fiber a system starts ends with the tick. One started with `Effect.forkChild` is interrupted when the tick's fiber ends. One that would outlive the tick, started with `Effect.forkDetach`, `Effect.forkIn` or into a scope of its own, would change the game at a moment no replay repeats. The tick throws once it is over, naming the system that started the fiber. The same holds for a handler, the frame and input stages, and a plugin's `setup`.
 - **Ordering.** Don't let the simulation depend on the iteration order of a `Map` or `Set` unless you filled it in a fixed order. Systems run stage by stage, and within a stage in the order they are listed, so the same game runs the same way every time. Two systems that touch the same data produce a different game in a different order. List them in the order that matters, or move one to another stage with `System.inStage`. A list in which one system would react a tick late to another's writes doesn't compile. See [order systems](../guides/systems.md#order-systems).

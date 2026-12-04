@@ -258,7 +258,7 @@ describe("each save of an earlier build", () => {
 });
 ```
 
-Write a build's save once, from the game played from a seed, with `Save.encode(yield* Save.make(app))`, and commit it with the change that made it. Make its app under a seed of Effect's `Random`, as `App.make(Game, { seed: 1 }).pipe(Random.withSeed("game"))` with `Random` from `"effect"`: arcadekit's own `Random` has no `withSeed`. The app draws the token of its saves' ids from it, so the save's id, and so its bytes, are the same on every run. A later change that makes a load fit an old save another way fails the test, which shows the changes: state them, or give the game a [migration](migrating-saves.md). A save the load refuses fails it with the load's own message.
+Write a build's save once, from the game played from one seed, with `Save.encode(yield* Save.make(app))`, and commit it with the change that made it. Make its app with no seed of its own under a seed of Effect's `Random`, as `App.make(Game).pipe(Random.withSeed("game"))` with `Random` from `"effect"`: arcadekit's own `Random` has no `withSeed`. The app draws the token of its saves' ids from it, then the game's seed, so the game, the save's id, and so its bytes, are the same on every run. A later change that makes a load fit an old save another way fails the test, which shows the changes: state them, or give the game a [migration](migrating-saves.md). A save the load refuses fails it with the load's own message.
 
 arcadekit keeps its own saves so. [`packages/arcadekit/test/Corpus.test.ts`](../../../../../packages/arcadekit/test/Corpus.test.ts) loads the saves of a game that holds each component, singleton, state and event of the kit, and the duel and the demo of the examples keep theirs beside their `game.ts`.
 

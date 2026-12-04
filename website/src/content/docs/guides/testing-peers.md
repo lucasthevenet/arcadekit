@@ -55,7 +55,7 @@ for (let i = 0; i < 600; i++) {
 }
 ```
 
-A session that runs ahead runs a tick again after a rewind, and a game that keeps something it reads outside the world runs it differently. `Session.syncTest(game, { seed })` finds such a tick with one app and no second peer. It makes the app and steps it, as a session does, and `test.app` is that app.
+A session that runs ahead runs a tick again after a rewind, and a game that keeps something it reads outside the world runs it differently. `Session.syncTest(game, { seed })` finds such a tick with one app and no second peer. It makes the app and steps it, as a session does, and `test.app` is that app. Given neither a seed nor a save, it begins from seed 0, as a session does.
 
 - Each tick is run, rewound and run again from the same moment.
 - The world's hash is compared before the first system and after each one.

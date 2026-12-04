@@ -30,7 +30,7 @@ On each repaint, it runs the ticks that are due at `hz`, then the frame stage. I
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `seed` | `0` | Where the game's random sequence starts, for a new game |
+| `seed` | Drawn | Where the game's random sequence starts, for a new game. Given none, the app draws it from Effect's `Random` as the caller has it, so each run is another game |
 | `save` | None | A save to continue from, in place of a `seed` |
 | `hz` | Required | The ticks per second, whatever the frame rate |
 | `ticks` | `"always"` | `"whenNeeded"` ticks only while the game changes. See [tick only when needed](#tick-only-when-needed) |
