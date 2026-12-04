@@ -50,6 +50,39 @@ Browser.runMain(
 - `events` holds what the last tick's actions, hooks and systems emitted, including an `Action.Rejected` for each refusal and, for a refusal by a handler, the action's own event that `Action.rejected` reads, and what was emitted since the tick before it ended. An event that a refused handler emitted is not there, since a refusal takes it back.
 - `inspect` copies the whole world, so run it when you look rather than every frame. It dies if run from inside a tick or a frame.
 
+## Inspect a tick the game has left
+
+```ts
+import { App, Driver, Plugin, Timeline } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect } from "effect";
+
+const Game = Plugin.make("game/Game", {});
+
+Browser.runMain(
+  Effect.scoped(
+    Effect.gen(function* () {
+      const run = yield* Driver.start(App.define({ plugins: [Game] }), {
+        hz: 60,
+      });
+      const runSync = Effect.runSyncWith(yield* Effect.context());
+      const marks: Timeline.Moment[] = [];
+      Object.assign(globalThis, {
+        mark: () => marks.push(runSync(Timeline.capture(run.app))) - 1,
+        then: (mark: number) => Timeline.contents(marks[mark]!),
+      });
+      return yield* run.join;
+    })
+  ),
+  { target: document.querySelector("canvas")! }
+);
+```
+
+Type `mark()` in the console to capture the game as it is, and `then(0)` later to see what it held at that mark, while it plays on. `Timeline.contents` gives a moment's `tick`, `entities`, `singletons` and `stores`, as `app.inspect()` gave them then, less each `Field.transient` field. It holds no `systems` and no `events`, which a moment doesn't keep. See [capturing and rewinding](capturing-and-rewinding.md#read-a-moment-without-going-back).
+
+- A mark costs what changed since the last capture, not the size of the world. It keeps its copies in memory for as long as `marks` holds it.
+- Reading a mark doesn't move the game: its hash and its next ticks are the same.
+
 ## Trace an app
 
 ```ts

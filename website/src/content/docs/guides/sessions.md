@@ -85,7 +85,7 @@ A session runs ahead with [rollback](../concepts/several-players.md#rollback-pre
 Before each tick it isn't sure of, the session captures the game with [`Timeline.capture`](capturing-and-rewinding.md). It releases the capture once every peer has sent their actions for that tick. `session.stats.kept` is the number of captures it holds, never more than `ahead`. `session.stats` holds what a debug overlay shows beside it: the messages held, those some peer hasn't heard, the hash checks waiting for an answer, the rewinds and the ticks resimulated.
 
 - A tick every peer has already sent actions for isn't captured, so a fast network costs nothing.
-- Each capture is a snapshot of the whole world, and a rewind loads one. A very large world pays that cost on each uncertain tick.
+- A capture copies what changed since the last one, and a rewind copies back what changed since the moment. A world that changes much each tick pays that on each uncertain tick. See [performance](performance.md#hashing-snapshots-and-rewinds).
 - When the game can't be captured, because a field holds a value no snapshot can store, the tick doesn't run, and `session.tick()` fails with `Save.Refused`.
 
 ## Drive a session

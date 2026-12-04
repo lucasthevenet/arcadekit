@@ -232,8 +232,10 @@ export type Contents = Pick<
 /**
  * Returns what a game held at a moment `Timeline.capture` took: its tick,
  * every live entity with its components, its singletons and what its stores
- * held, as `app.inspect()` gave them then, in objects made for the call. A
- * `transient` field is left out, since a moment holds no copy of it.
+ * held, as `app.inspect()` gave them then. It makes its objects for the
+ * call, but for the value of a `json` or `ref` field, which is the one the
+ * moment holds and the game may hold too. A `transient` field is left out,
+ * since a moment holds no copy of it.
  *
  *   const moment = yield* Timeline.capture(app)
  *   yield* app.tick(1 / 60)
