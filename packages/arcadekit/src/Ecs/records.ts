@@ -35,9 +35,23 @@ export interface Single {
   hashedAt: number;
   /** Whether it has a `Field.array`, which is written in place. */
   readonly arrays: boolean;
-  /** The row the last moment kept of it, and the version it was kept at. */
-  kept: Readonly<Record<string, unknown>> | undefined;
+  /** What the last moment kept of it, and the version it was kept at. */
+  kept: KeptSingle | undefined;
   keptAt: number;
+}
+
+/**
+ * A singleton as a moment holds it: a copy of its one row, which is never
+ * written, so a later moment shares it while the singleton is not written,
+ * and whether the world had written it. A field `FIELD_KINDS` keeps no copy
+ * of, a `transient` one, has none.
+ * @internal
+ */
+export interface KeptSingle {
+  readonly single: Single;
+  readonly def: ComponentDef;
+  readonly columns: Readonly<Columns>;
+  readonly written: boolean;
 }
 
 /** What a transaction saved before a write: one row, or whole columns. @internal */

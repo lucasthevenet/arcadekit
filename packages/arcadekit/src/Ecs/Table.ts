@@ -43,6 +43,8 @@ export interface Versions {
  */
 export interface Kept {
   readonly table: Table;
+  /** The table's components, in order of name. */
+  readonly components: readonly ComponentDef[];
   readonly count: number;
   readonly entities: Float64Array;
   /** By component id. A field `FIELD_KINDS` keeps no copy of, a `transient` one, has none. */
@@ -124,16 +126,24 @@ export const writeRow = (
   }
 };
 
-/** Reads one row of a component as an object, a `Field.array` copied. @internal */
+/**
+ * Reads one row of a component as an object, a `Field.array` copied. With
+ * `kept`, it reads a moment's copy, which has only the fields `FIELD_KINDS`
+ * keeps a copy of, and leaves the others out. @internal
+ */
 export const readRow = (
   def: ComponentDef,
-  cols: Columns,
-  row: number
+  cols: Readonly<Columns>,
+  row: number,
+  kept = false
 ): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (let f = 0; f < def.fields.length; f++) {
     const name = def.fields[f];
     const length = def.lengths[f];
+    if (kept && !isKept(def.kinds[f]!)) {
+      continue;
+    }
     out[name!] =
       length === undefined
         ? cols[name!]![row]
@@ -350,7 +360,13 @@ export class Table {
       last !== undefined && this.shaped <= since
         ? last.entities
         : this.entities.slice(0, count);
-    const kept = { table: this, count, entities, columns };
+    const kept = {
+      table: this,
+      components: this.defsByName,
+      count,
+      entities,
+      columns,
+    };
     this.kept = kept;
     this.keptAt = at;
     return kept;
@@ -406,6 +422,7 @@ export class Table {
 /** A sparse set as a moment holds it. @internal */
 export interface KeptSet {
   readonly set: SparseSet;
+  readonly component: ComponentDef;
   readonly count: number;
   readonly members: Uint32Array;
   readonly columns: Readonly<Record<string, Column>>;
@@ -432,6 +449,16 @@ export class SparseSet {
     this.dense = new Uint32Array(capacity);
     this.sparse = new Int32Array(64).fill(-1);
     this.columns = makeColumns(def, capacity);
+  }
+
+  /** Its component: a moment's `KeptSet` names it the same way. */
+  get component(): ComponentDef {
+    return this.def;
+  }
+
+  /** The index of each member, in its first `count` elements. */
+  get members(): Uint32Array {
+    return this.dense;
   }
 
   has(index: number): boolean {
@@ -531,7 +558,13 @@ export class SparseSet {
           );
         }
       }
-      kept = { set: this, count, members: this.dense.slice(0, count), columns };
+      kept = {
+        set: this,
+        component: def,
+        count,
+        members: this.dense.slice(0, count),
+        columns,
+      };
       this.kept = kept;
     }
     this.keptAt = at;
