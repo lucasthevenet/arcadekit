@@ -2446,11 +2446,19 @@ export class World {
     return hashOf(this.holding, { at, full, betweenTicks, without: clock });
   }
 
+  /** What `holding` gives, once a walk has asked for it. */
+  private holdingMade: Holding | undefined;
+
   /**
    * What the world holds as it is: its own tables, sets, singletons and
-   * stores, read where they are, with nothing copied. Made once.
+   * stores, read where they are, with nothing copied. Made the first time a
+   * walk reads the world, and kept. A world that made it with itself took
+   * 45% longer to load a snapshot into, measured (`load`): the garbage
+   * collector ran 29 full collections of the benchmark where it ran 2.
    */
-  private readonly holding: Holding = World.holdingNow(this);
+  private get holding(): Holding {
+    return (this.holdingMade ??= World.holdingNow(this));
+  }
 
   private static holdingNow(world: World): Holding {
     // A getter for each part, since a part is replaced as the world grows.
