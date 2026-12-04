@@ -19,6 +19,7 @@ import {
   Field,
   Plugin,
   Query,
+  Save,
   System,
   Time,
 } from "../src/index.ts";
@@ -679,6 +680,53 @@ describe("a world that holds the app's stores", () => {
   });
 });
 
+/** What the handler of `Push` and the system that hears `Loose` were given. */
+const given: number[] = [];
+const Push = Action.define("as/Push", {
+  payload: Schema.Struct({ by: Schema.Number }),
+});
+// An action from outside whose handler emits a payload that has no codec.
+const Shout = Action.define("as/Shout", {
+  payload: Schema.Struct({ by: Schema.Number }),
+});
+const Noting = App.define({
+  handlers: [
+    Action.handler(Push, function* ({ by }) {
+      given.push(by);
+    }),
+    Action.handler(Shout, function* (payload) {
+      (yield* Event.Emitter(Loose)).emit({ ...payload });
+    }),
+  ],
+  systems: [
+    System.tick("as/Hear", function* () {
+      for (const { by } of (yield* Event.Emitter(Loose)).read()) {
+        given.push(by);
+      }
+    }),
+  ],
+});
+
+/** The payload of the first action queued, as `inspect` shows it. */
+const firstAction = (stores: Readonly<Record<string, unknown>>) =>
+  (stores[Action.INTAKE] as { queued: { payload: { by: number } }[] })
+    .queued[0]!.payload;
+
+/**
+ * Writes to a payload that `app.inspect()` shows, which changes nothing of
+ * the game: its hash stays as it was.
+ */
+const writtenThrough = Effect.fnUntraced(function* (
+  app: App.Any<never>,
+  payloadIn: (stores: Readonly<Record<string, unknown>>) => { by: number }
+) {
+  given.length = 0;
+  const { world } = partsOf(app);
+  const hash = world.hash();
+  payloadIn((yield* app.inspect()).stores).by = 100;
+  expect(world.hash()).toBe(hash);
+});
+
 describe("what app.inspect() shows of the stores", () => {
   it.effect("is what a save holds of each, by the store's name", () =>
     Effect.gen(function* () {
@@ -751,5 +799,42 @@ describe("what app.inspect() shows of the stores", () => {
           queued: [{ name: Thing.name, payload: null }],
         });
       })
+  );
+
+  it.effect("is a copy of an action enqueued by name", () =>
+    Effect.gen(function* () {
+      const app = yield* App.make(Noting, { seed: 7, hashEvery: 0 });
+      yield* app.enqueueByName(Push.name, { by: 6 });
+      yield* writtenThrough(app, firstAction);
+      yield* app.tick(1);
+      expect(given).toEqual([6]);
+    })
+  );
+
+  it.effect("is a copy of an action a save was loaded with", () =>
+    Effect.gen(function* () {
+      const saved = yield* App.make(Noting, { seed: 7, hashEvery: 0 });
+      yield* saved.enqueue(Push, { by: 6 });
+      const save = yield* Save.make(saved);
+      const app = yield* App.make(Noting, { save, hashEvery: 0 });
+      yield* writtenThrough(app, firstAction);
+      yield* app.tick(1);
+      expect(given).toEqual([6]);
+    })
+  );
+
+  it.effect("is a copy of an event whose schema is Schema.Any", () =>
+    Effect.gen(function* () {
+      const app = yield* App.make(Noting, { seed: 7, hashEvery: 0 });
+      yield* app.dispatch(Shout, { by: 6 });
+      yield* writtenThrough(
+        app,
+        (stores) =>
+          (stores[Event.STORE] as { waiting: { by: number }[] }[])[0]!
+            .waiting[0]!
+      );
+      yield* app.tick(1);
+      expect(given).toEqual([6]);
+    })
   );
 });
