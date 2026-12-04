@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
 import { Effect, Schema, SchemaTransformation } from "effect";
 
 import { partsOf } from "../src/App/Parts.ts";
@@ -529,6 +529,28 @@ describe("a store's encoding of a moment", () => {
         expect(encodings, what).toBe(5);
       }
     })
+  );
+});
+
+describe("the hash of an app's world", () => {
+  it.effect(
+    "asks nothing of the visits and the log, which it never covers",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* busy();
+        const { log, world } = partsOf(app);
+        const [visits] = capturedIn(app, VISITS);
+        const asked = [log, visits].flatMap((store) => [
+          vi.spyOn(store, "capture"),
+          vi.spyOn(store, "encode"),
+        ]);
+        world.hash();
+        world._fullHash();
+        world._frameHash(false, GameTime.component);
+        for (const spy of asked) {
+          expect(spy).not.toHaveBeenCalled();
+        }
+      })
   );
 });
 
