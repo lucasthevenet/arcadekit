@@ -1,25 +1,28 @@
 /**
- * Going back in a game: a moment of it, captured in memory, and the rewind
- * that puts the same app back to it.
+ * Going back in a game: a moment of it, captured in memory, what the game
+ * held then, and the rewind that puts the same app back to it.
  *
  *   const moment = yield* Timeline.capture(app)   // fails with Save.Refused
  *   yield* app.tick(1 / 60)
+ *   Timeline.contents(moment)                     // what it held then, from here
  *   yield* Timeline.rewind(app, moment)           // the same app, as it was
  *
  * An undo, a search ahead or a rewind mechanic keeps moments, and a session
- * that runs ahead rewinds to them. A game that never goes back imports none
- * of it. An undo keeps the game's turns with `Timeline.keep`, and goes back
- * one with `Timeline.undo`, or from the game's keys and UI with the action
+ * that runs ahead rewinds to them. A tool that shows a game at a tick it has
+ * left reads them. A game that never goes back imports none of it. An undo
+ * keeps the game's turns with `Timeline.keep`, and goes back one with
+ * `Timeline.undo`, or from the game's keys and UI with the action
  * `Timeline.Undo`:
  *
  *   yield* Timeline.keep(app)                     // in Driver.run's ready
  *   yield* Timeline.undo(app)                     // the game before its last turn
  *
- * A moment holds what a save holds, and no more: the world, with the game's
- * time, the actions queued for the next tick and the events waiting to be
- * read, and what change queries haven't visited yet. It isn't a save. It
- * holds the queued actions and the events as they are, without encoding
- * them, and it belongs to one app in one run of the program.
+ * A moment holds what a save holds: the world, with the game's time, the
+ * actions queued for the next tick and the events waiting to be read, and
+ * what change queries haven't visited yet. It isn't a save. It holds the
+ * queued actions and the events as they are, without encoding them, no copy
+ * of a `transient` field, and it belongs to one app in one run of the
+ * program.
  */
 import { Cause, Effect, Exit, Schema } from "effect";
 import type { Scope } from "effect";
@@ -40,8 +43,10 @@ import * as Save from "./Save.ts";
 import { taking, visitsIn } from "./SaveWorld.ts";
 
 /**
- * A game at one moment, held in memory, which `Timeline.capture` returns and
- * `Timeline.rewind` takes. Only its tick is public.
+ * A game at one moment, held in memory, which `Timeline.capture` returns,
+ * `Timeline.rewind` goes back to and `Timeline.contents` reads. Only its tick
+ * is public. Nothing writes to it, so it holds what the game held then for as
+ * long as it is kept.
  *
  * @category Models
  */
@@ -88,8 +93,11 @@ const between = (app: Game, call: string, rule: string): void => {
 };
 
 /**
- * Captures a game as it is, to return to with `rewind`. Run it between
- * ticks: it dies during a tick, a stage or a handler.
+ * Captures a game as it is, to return to with `rewind`, and to read with
+ * `contents` without going back. Run it between ticks: it dies during a
+ * tick, a stage or a handler. A table, a sparse set or a singleton that did
+ * not change since the last capture is shared with the moment before, not
+ * copied.
  *
  * With `stages`, the moment also holds where the change queries of the frame
  * and input stages had got to, for a rewind that comes before those stages

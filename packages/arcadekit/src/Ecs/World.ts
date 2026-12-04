@@ -142,15 +142,18 @@ const putBackSingle = (single: Single, kept: KeptSingle): void => {
 
 /**
  * @internal
- * A world at one moment, held in memory: what `_capture` returns and `_rewind`
- * takes. What did not change since the moment before is shared with it.
+ * A world at one moment, held in memory: what `_capture` returns, `_rewind`
+ * takes, and `_hashAt`, `_snapshotAt` and `_contentsAt` read while the world
+ * stays as it is. Nothing writes to it. A table's `Kept`, a column and a
+ * set's `KeptSet` that did not change since the moment before are the same
+ * objects as that moment's, and a singleton's `KeptSingle` too.
  */
 export interface Moment {
   /** The world's version when it was captured: what changed since is later. */
   readonly at: number;
   /** Every table there was, in order. */
   readonly tables: readonly Kept[];
-  /** Every sparse set there was. */
+  /** Every sparse set there was, in the order the world made them. */
   readonly sets: readonly KeptSet[];
   /**
    * Every singleton the world had read or written, in order of name, with a
@@ -1041,7 +1044,9 @@ export class World {
    * the store says.
    *
    * It reads every component of every entity, so it is for tools and not for
-   * a system.
+   * a system. It reads the world where it is, as the hash and a snapshot do.
+   * In an app, `Timeline.contents` gives the same of a moment the app
+   * captured, less its `transient` fields, which a moment holds no copy of.
    */
   contents(): {
     readonly entities: readonly {
@@ -1916,6 +1921,9 @@ export class World {
    * world with a spawn that a `CommandBuffer` queued and hasn't applied, and a
    * store that holds what has no saved form, such as an event its schema
    * refuses, with what the store says of it.
+   *
+   * It reads each column where it is, and copies none: the bytes it returns
+   * are all it makes.
    */
   snapshot(): Uint8Array {
     return this.snapshotOf(true);
@@ -2394,7 +2402,8 @@ export class World {
    * again costs about 1.4 ns per 32-bit field per entity, measured, with an
    * entity's id counting as two fields when rows were added or removed: 0.57
    * ms for 100,000 entities whose four float fields were all written. A field
-   * of a sparse component costs about four times as much.
+   * of a sparse component costs about four times as much. It reads each
+   * column where it is, and copies none.
    */
   hash(): number {
     return this.hashing(true, undefined, false);
