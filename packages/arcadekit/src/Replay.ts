@@ -33,8 +33,8 @@ import * as Save from "./Save.ts";
 import * as Timeline from "./Timeline.ts";
 
 /**
- * How a recorded game began: its `seed`, when it was recorded from its start,
- * or the `save` it was recorded since. A save holds where the game's random
+ * How a recorded game began: its `seed`, the one its app was given or drew,
+ * when it was recorded from its start, or the `save` it was recorded since. A save holds where the game's random
  * sequence had got to, so a recording holds one of the two, never both. It
  * has the form `App.make` takes, and `Replay.verify` makes its app from it.
  *

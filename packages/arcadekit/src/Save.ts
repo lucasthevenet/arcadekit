@@ -160,7 +160,8 @@ export interface Save {
  *   save or a copy read back from its bytes. Taking a save hashes none of
  *   its bytes.
  * - Two apps made under one seed of Effect's `Random` draw one token, and
- *   their saves share ids. `Replay.record(app, save)` takes a save of one
+ *   their saves share ids. Given no seed of the game's, they draw one seed
+ *   too, and play one game. `Replay.record(app, save)` takes a save of one
  *   for the other's save of that id when both say the same tick, and
  *   `Replay.verify` is what catches a recording that then doesn't replay.
  *   Seed Effect's `Random` around `App.make` where a save's bytes must be

@@ -664,9 +664,10 @@ describe("a level's assets", () => {
         };
         const seen = yield* App.make(
           App.define({ plugins: [drawnGame.Game] }),
-          { hashEvery: 1 }
+          { seed: 1, hashEvery: 1 }
         ).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))));
         const unseen = yield* App.make(App.define({ plugins: [bare.Game] }), {
+          seed: 1,
           hashEvery: 1,
         }).pipe(Effect.provideService(Assets.Loader, counting));
         for (const to of ["forest", "cave", "menu"] as const) {
@@ -1325,7 +1326,7 @@ describe("levels as data", () => {
     systems: [Assets.during(Levels, level)],
   });
   const LevelGame = App.define({ plugins: [Shown] });
-  const makeLevels = () => App.make(LevelGame, { hashEvery: 1 });
+  const makeLevels = () => App.make(LevelGame, { seed: 1, hashEvery: 1 });
   const files = {
     "/levels/1.json": '{"walls":[]}',
     "/levels/2.json": '{"walls":[4,5]}',

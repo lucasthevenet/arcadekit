@@ -2697,12 +2697,14 @@ describe("an entity drawn between two ticks", () => {
         });
         const drawnGame = yield* start(
           App.make(App.define({ plugins: [Drawn] }), {
+            seed: 1,
             hashEvery: 1,
             verifyFrames: true,
           }),
           makeRenderer()
         );
         const bareApp = yield* App.make(App.define({ plugins: [Rules] }), {
+          seed: 1,
           hashEvery: 1,
         });
         const bare = {

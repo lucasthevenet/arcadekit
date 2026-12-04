@@ -68,6 +68,31 @@ describe("a session", () => {
   );
 
   it.effect(
+    "begins from seed 0 when it is given no seed, as each of its peers does, and a sync test too",
+    () =>
+      Effect.gen(function* () {
+        const ada = yield* Session.make(CoinGame, {
+          me: "ada",
+          others: ["grace"],
+          hz: HZ,
+        });
+        const grace = yield* Session.make(CoinGame, {
+          me: "grace",
+          others: ["ada"],
+          hz: HZ,
+        });
+        const test = yield* Session.syncTest(CoinGame);
+        const zero = yield* (yield* App.make(CoinGame, { seed: 0 })).read(
+          World
+        );
+        for (const app of [ada.app, grace.app, test.app]) {
+          expect((yield* Replay.record(app)).seed).toBe(0);
+          expect((yield* app.read(World)).hash()).toBe(zero.hash());
+        }
+      })
+  );
+
+  it.effect(
     "is told this peer apart from the others, and a name given twice does not compile",
     () =>
       Effect.gen(function* () {

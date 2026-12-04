@@ -22,6 +22,7 @@
 import { Effect, Layer } from "effect";
 
 import * as App from "./App.ts";
+import { fromZero } from "./App/build.ts";
 import * as Assets from "./Assets.ts";
 import * as Input from "./Input.ts";
 import type * as Plugin from "./Plugin.ts";
@@ -88,7 +89,9 @@ export interface Test<E = never, HU = never, U = undefined> {
 /**
  * Makes the app of a game with a stand-in for each thing a page provides, and
  * hands them back beside it. It takes how the app starts as `App.make` does,
- * the files the game loads, and how long a step's tick is.
+ * the files the game loads, and how long a step's tick is. Given neither a
+ * seed nor a save, it begins from seed 0, where `App.make` draws one, so a
+ * test is the same game on every run.
  *
  *   const game = yield* Test.make(Duel, { seed: 1 })
  *   yield* game.app.enqueue(Strike, { damage: 3 })
@@ -139,7 +142,7 @@ export const make = <
       })
     );
     return Effect.map(
-      App.make(game, start).pipe(Effect.provide(standIns)),
+      App.make(game, fromZero<SV>(start)).pipe(Effect.provide(standIns)),
       (app) => {
         const step = Effect.fnUntraced(function* (seconds: number = delta) {
           yield* app.input();

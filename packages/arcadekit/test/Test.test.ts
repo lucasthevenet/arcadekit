@@ -9,13 +9,16 @@ import {
   Field,
   Input,
   Plugin,
+  Replay,
+  Save,
   Singleton,
   Sound,
   System,
   Test,
   View,
+  World,
 } from "../src/index.ts";
-import { thrown } from "./checks.ts";
+import { thrown, unwrap } from "./checks.ts";
 
 const Score = Singleton.define(
   "ts/Score",
@@ -79,6 +82,28 @@ describe("a game under test", () => {
         yield* game.step();
         expect(game.ui.get(Hud)).toEqual({ points: 3 });
         expect(game.app.time.tick).toBe(2);
+      })
+  );
+
+  it.effect(
+    "begins from seed 0 when it is given no seed, so a test is the same game on every run",
+    () =>
+      Effect.gen(function* () {
+        const one = yield* Test.make(Game);
+        const two = yield* Test.make(Game);
+        for (const { app } of [one, two]) {
+          yield* app.tick(1 / 60);
+          expect((yield* Replay.record(app)).seed).toBe(0);
+        }
+        expect((yield* two.app.read(World)).hash()).toBe(
+          (yield* one.app.read(World)).hash()
+        );
+        // Given a seed or a save, it begins there.
+        const seeded = yield* Test.make(Game, { seed: 7 });
+        expect((yield* Replay.record(seeded.app)).seed).toBe(7);
+        const save = unwrap(yield* Effect.exit(Save.make(seeded.app)));
+        const loaded = yield* Test.make(Game, { save });
+        expect((yield* Replay.record(loaded.app)).save).toEqual(save);
       })
   );
 

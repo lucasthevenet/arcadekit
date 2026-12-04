@@ -409,10 +409,12 @@ describe("Transform2d.smooth", () => {
       Effect.gen(function* () {
         const { Camera, Draw } = drawing();
         const drawn = yield* App.make(
-          App.define({ plugins: [Start], systems: [Run, Draw, Camera] })
+          App.define({ plugins: [Start], systems: [Run, Draw, Camera] }),
+          { seed: 1 }
         );
         const bare = yield* App.make(
-          App.define({ plugins: [Start], systems: [Run] })
+          App.define({ plugins: [Start], systems: [Run] }),
+          { seed: 1 }
         );
         const ended = [];
         for (const app of [drawn, bare]) {

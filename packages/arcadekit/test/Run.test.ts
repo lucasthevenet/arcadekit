@@ -4,6 +4,7 @@ import {
   Context,
   Data,
   Effect,
+  Random as EffectRandom,
   Exit,
   Fiber,
   Layer,
@@ -24,6 +25,7 @@ import {
   Input,
   Plugin,
   Query,
+  Replay,
   Save,
   Singleton,
   Sound,
@@ -119,6 +121,32 @@ const played = <
   );
 
 describe("Driver.run", () => {
+  it.effect(
+    "makes its app as App.make does: given no seed, it draws one from Effect's Random as its caller has it",
+    () =>
+      Effect.gen(function* () {
+        const Played = App.define({ plugins: [makeGame().Game] });
+        const display = Driver.makeManualDisplay();
+        let made: App.Any | undefined;
+        const fiber = yield* Effect.forkChild(
+          played(Played, { hz: 60 }, (app) => {
+            made = app;
+          }).pipe(
+            Effect.provideService(Driver.Display, display),
+            EffectRandom.withSeed("driven")
+          ),
+          { startImmediately: true }
+        );
+        const driven = (yield* Replay.record(made!)).seed;
+        yield* Fiber.interrupt(fiber);
+        const app = yield* App.make(Played).pipe(
+          EffectRandom.withSeed("driven")
+        );
+        expect(driven).toBe((yield* Replay.record(app)).seed);
+        expect(driven).not.toBe(0);
+      })
+  );
+
   it.effect(
     "makes the app, follows the display, and leaves nothing running when it is interrupted",
     () =>

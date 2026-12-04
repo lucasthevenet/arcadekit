@@ -123,7 +123,10 @@ const play = Effect.fnUntraced(function* (
   output?: Sound.Speaker
 ) {
   asked = 0;
-  const { app, close } = yield* start(App.make(game, { hashEvery: 1 }), output);
+  const { app, close } = yield* start(
+    App.make(game, { seed: 1, hashEvery: 1 }),
+    output
+  );
   return {
     app,
     close,
@@ -311,7 +314,7 @@ describe("Sound.music", () => {
         );
         // The rules alone: no output, and no system that plays.
         const deaf = yield* start(
-          App.make(App.define({ plugins: [Rules] }), { hashEvery: 1 })
+          App.make(App.define({ plugins: [Rules] }), { seed: 1, hashEvery: 1 })
         );
         for (const app of [heard.app, deaf.app]) {
           yield* app.dispatch(Go, { to: "cave" });

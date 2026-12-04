@@ -637,10 +637,13 @@ const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
  *   })
  *
  * It takes the options of `App.make` beside its own, `seed` or `save` among
- * them, and runs `frames` on the app it makes: once per repaint, the ticks
- * due at `hz`, then the frame stage. It never ends on its own. A program that
- * makes its app itself runs `frames` instead, and closes the app itself. A
- * UI that starts, pauses and stops runs of a game uses `Driver.start`.
+ * them, and makes its app as `App.make` does: given neither, it draws the
+ * seed from Effect's `Random` as its caller has it, so the game is another on
+ * every run. It runs `frames` on the app it makes: once per repaint, the
+ * ticks due at `hz`, then the frame stage. It never ends on its own. A
+ * program that makes its app itself runs `frames` instead, and closes the
+ * app itself. A UI that starts, pauses and stops runs of a game uses
+ * `Driver.start`.
  *
  * Interrupting it stops the loop and closes the app. No frame is left
  * requested, no device is listened to, and everything the plugins' layers

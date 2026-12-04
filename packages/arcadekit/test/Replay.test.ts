@@ -1727,11 +1727,12 @@ describe("a recording", () => {
   );
 
   it.effect(
-    "records no save that another app made under no seed took, though it is of the same game at the same tick",
+    "records no save that another app made under no seed of Effect's Random took, though it is of the same game at the same tick",
     () =>
       Effect.gen(function* () {
-        const app = yield* walking;
-        const other = yield* walking;
+        // One seed of the game's: one game, and two tokens.
+        const app = yield* App.make(Walking, { seed: 1, hashEvery: 1 });
+        const other = yield* App.make(Walking, { seed: 1, hashEvery: 1 });
         for (const each of [app, other]) {
           yield* each.dispatch(Drop, { value: 1 });
           yield* each.tick(1 / 60);
@@ -1924,10 +1925,28 @@ describe("how a recorded game began", () => {
         );
         // @ts-expect-error nor in a variable
         void Replay.verify(recorded.recording, coinGame(), options);
-        // A game made with no seed began with seed 0, and its recording says so.
+        // A game made with no seed began with the seed it drew, and its
+        // recording holds that seed, through bytes and back. A replay of it
+        // and an app made from it begin the same way.
         {
-          const app = yield* App.make(coinGame());
-          expect((yield* Replay.record(app)).seed).toBe(0);
+          const app = yield* App.make(coinGame(), { hashEvery: 1 }).pipe(
+            EffectRandom.withSeed("drawn")
+          );
+          const world = yield* app.read(World);
+          const began = world.hash();
+          yield* drops(app, 10);
+          const recording = yield* Replay.decode(
+            yield* Replay.encode(yield* Replay.record(app))
+          );
+          expect(recording.seed).toEqual(expect.any(Number));
+          expect(recording.seed).not.toBe(0);
+          const again = yield* Effect.orDie(
+            Replay.verify(recording, coinGame(), { hashEvery: 1 })
+          );
+          expect((yield* again.read(World)).hash()).toBe(world.hash());
+          expect((yield* Replay.record(again)).seed).toBe(recording.seed);
+          const made = yield* App.make(coinGame(), { seed: recording.seed! });
+          expect((yield* made.read(World)).hash()).toBe(began);
         }
         // Through bytes and back.
         expect(

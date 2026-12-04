@@ -702,10 +702,18 @@ export const define = <
 export interface StartOptions<SV extends Save.Save | undefined = undefined> {
   /**
    * Where the app's random sequence starts: an integer from 0 to
-   * `Number.MAX_SAFE_INTEGER`. Defaults to 0. Two apps with the same seed draw
-   * the same numbers from `Random`, and a replay needs the seed its game was
-   * played with. It can't be given with `save`, which holds where the
-   * sequence had got to.
+   * `Number.MAX_SAFE_INTEGER`. Two apps with the same seed draw the same
+   * numbers from `Random`, and a replay needs the seed its game was played
+   * with, which its recording holds. It can't be given with `save`, which
+   * holds where the sequence had got to.
+   *
+   * Given neither, `App.make` draws the seed from Effect's `Random` as its
+   * caller has it, after the token of the app's saves' ids, so the game is
+   * another on every run. Made under one seed of Effect's `Random`, as
+   * `App.make(game).pipe(Random.withSeed("game"))`, it is one game with the
+   * same save ids on every run. Two apps made one after the other under that
+   * one seed are two games, since the sequence goes on. `Session.make`,
+   * `Session.syncTest` and `Test.make` begin from 0 when given neither.
    */
   readonly seed?: SV extends Save.Save ? never : number;
   /**
@@ -780,6 +788,10 @@ export class FrameChangedWorld extends Data.TaggedError(
  *
  * **Details**
  *
+ * - Given neither a seed nor a save, it draws the seed from Effect's `Random`
+ *   as its caller has it, so the game is another on every run. Give it a
+ *   seed, or make it under `Random.withSeed` from `"effect"`, for one game on
+ *   every run. See `StartOptions.seed`.
  * - To load a save into an app that is running, with its layers, its stages
  *   and its driver as they are, use `Save.load(app, save)`.
  * - An app made from a save starts with an empty action log. To return to

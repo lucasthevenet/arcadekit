@@ -639,7 +639,8 @@ describe("actions", () => {
       });
       const rolls = Effect.fnUntraced(function* () {
         const app = yield* App.make(
-          App.define({ systems: [], handlers: [roll] })
+          App.define({ systems: [], handlers: [roll] }),
+          { seed: 1 }
         );
         return yield* Effect.forEach([1, 2, 3], () =>
           Effect.exit(app.dispatch(Unhandled))
@@ -647,7 +648,8 @@ describe("actions", () => {
       });
       const rolled = yield* rolls();
       expect(rolled.every(Exit.isSuccess)).toBe(true);
-      // Seeded by the app, so another app of the game rolls the same.
+      // Seeded by the app, so another app of the game and its seed rolls the
+      // same.
       expect(yield* rolls()).toEqual(rolled);
     })
   );

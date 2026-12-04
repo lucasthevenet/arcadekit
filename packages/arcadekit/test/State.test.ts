@@ -806,9 +806,15 @@ describe("hooks", () => {
         const Draw = System.frame("Draw", function* () {
           void (yield* State.Reader(Phase)).value;
         });
-        const looked = yield* App.make(App.define({ systems: [Late] }));
-        const drawn = yield* App.make(App.define({ systems: [Draw] }));
-        const unseen = yield* App.make(App.define({ systems: [] }));
+        const looked = yield* App.make(App.define({ systems: [Late] }), {
+          seed: 1,
+        });
+        const drawn = yield* App.make(App.define({ systems: [Draw] }), {
+          seed: 1,
+        });
+        const unseen = yield* App.make(App.define({ systems: [] }), {
+          seed: 1,
+        });
         const [lookedWorld, drawnWorld, unseenWorld] = [
           yield* looked.read(World),
           yield* drawn.read(World),
@@ -946,10 +952,12 @@ describe("a state in a save", () => {
     () =>
       Effect.gen(function* () {
         const app = yield* App.make(App.define({ plugins: [Rules] }), {
+          seed: 1,
           hashEvery: 1,
         });
         // Before the first tick nothing has been entered or written.
         const fresh = yield* App.make(App.define({ plugins: [Rules] }), {
+          seed: 1,
           hashEvery: 1,
         });
         const world = yield* app.read(World);
@@ -1278,13 +1286,15 @@ describe("an entity scoped to a state", () => {
           commands.spawn(Wall.of({ n: 9 }), playing);
         });
         const auto = yield* App.make(
-          App.define({ systems: [Build, Shuffle, Again], handlers: [go] })
+          App.define({ systems: [Build, Shuffle, Again], handlers: [go] }),
+          { seed: 1 }
         );
         const hand = yield* App.make(
           App.define({
             systems: [Build, Shuffle, Again, ByHand],
             handlers: [go],
-          })
+          }),
+          { seed: 1 }
         );
         for (const app of [auto, hand]) {
           yield* app.dispatch(Go, { to: "playing", refuse: false });

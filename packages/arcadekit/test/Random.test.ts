@@ -13,12 +13,13 @@ import {
   Query,
   Random,
   Replay,
+  Save,
   Singleton,
   System,
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { thrown } from "./checks.ts";
+import { thrown, unwrap } from "./checks.ts";
 
 const draws = (rng: Rng, count: number): number[] =>
   Array.from({ length: count }, () => rng.bits());
@@ -52,7 +53,7 @@ describe("the random number generator", () => {
   it("gives the same numbers for the same seed, and different ones for another", () => {
     expect(draws(new Rng(42), 100)).toEqual(draws(new Rng(42), 100));
     expect(draws(new Rng(42), 100)).not.toEqual(draws(new Rng(43), 100));
-    // No seed is seed 0, so a game is repeatable until it asks not to be.
+    // A generator made with no seed starts from seed 0.
     expect(draws(new Rng(), 10)).toEqual(draws(new Rng(0), 10));
   });
 
@@ -510,9 +511,6 @@ describe("the Random service", () => {
       expect(other.hash).not.toBe(first.hash);
       expect(other.sparks).not.toEqual(first.sparks);
       expect(other.log).not.toEqual(first.log);
-      // Leaving the seed out is seed 0, not a different game each time.
-      expect(yield* play(undefined, 60)).toEqual(yield* play(0, 60));
-      expect(yield* play(undefined, 60)).toEqual(yield* play(undefined, 60));
     })
   );
 
@@ -621,5 +619,139 @@ describe("the Random service", () => {
       expect(ints.some((value) => value < -(2 ** 40))).toBe(true);
       expect(ints.some((value) => Math.abs(value) < 2 ** 50)).toBe(true);
     })
+  );
+});
+
+describe("the seed of an app given neither a seed nor a save", () => {
+  const Plain = App.define({ plugins: [Begin] });
+  /** The first four numbers Effect's Random gives under `seed`. */
+  const firstUnder = (seed: string) =>
+    Effect.all([
+      EffectRandom.next,
+      EffectRandom.next,
+      EffectRandom.next,
+      EffectRandom.next,
+    ]).pipe(EffectRandom.withSeed(seed));
+  /**
+   * An app of `Plain` made as `start` under `seed` of Effect's Random: the
+   * seed its recording holds, the id of its first save, and what the caller's
+   * Random gives next.
+   */
+  const madeUnder = (
+    seed: string,
+    start: App.StartOptions | App.StartOptions<Save.Save>
+  ) =>
+    Effect.gen(function* () {
+      const app = yield* App.make(Plain, start);
+      const next = yield* EffectRandom.next;
+      yield* app.tick(1 / 60);
+      return {
+        seed: (yield* Replay.record(app)).seed,
+        id: unwrap(yield* Effect.exit(Save.make(app))).id!,
+        next,
+      };
+    }).pipe(EffectRandom.withSeed(seed));
+
+  it.effect(
+    "is drawn from Effect's Random as the caller of App.make has it, after the token of the app's saves' ids",
+    () =>
+      Effect.gen(function* () {
+        const [, , third, fourth] = yield* firstUnder("a token");
+        const drawn = yield* madeUnder("a token", {});
+        // The token is the one an app made under this seed had before it drew
+        // a seed, from the first two numbers. The seed is from the third.
+        expect(drawn.id).toBe("53d18b426e546d77-1");
+        expect(drawn.seed).toBe(Math.floor(third! * 2 ** 53));
+        expect(drawn.next).toBe(fourth);
+
+        // An app given a seed draws the token alone, and so does one given a
+        // save.
+        const given = yield* madeUnder("a token", { seed: 5 });
+        expect(given).toEqual({
+          seed: 5,
+          id: "53d18b426e546d77-1",
+          next: third,
+        });
+        const save = unwrap(
+          yield* Effect.exit(Save.make(yield* App.make(Plain, { seed: 5 })))
+        );
+        const loaded = yield* madeUnder("a token", { save });
+        expect(loaded.seed).toBeUndefined();
+        expect(loaded.next).toBe(third);
+      })
+  );
+
+  it.effect(
+    "is a whole number from 0 to Number.MAX_SAFE_INTEGER, whatever Effect's Random gives",
+    () =>
+      Effect.gen(function* () {
+        const seedOf = (double: number) =>
+          Effect.gen(function* () {
+            const app = yield* App.make(Plain);
+            return (yield* Replay.record(app)).seed;
+          }).pipe(
+            Effect.provideService(EffectRandom.Random, {
+              nextDoubleUnsafe: () => double,
+              nextIntUnsafe: () => 0,
+            })
+          );
+        expect(yield* seedOf(0)).toBe(0);
+        expect(yield* seedOf(1 - 2 ** -53)).toBe(Number.MAX_SAFE_INTEGER);
+      })
+  );
+
+  it.effect(
+    "makes another game on every run, and one game under one seed of Effect's Random",
+    () =>
+      Effect.gen(function* () {
+        // Effect's Random as a program has it with no seed of its own.
+        const one = yield* play(undefined, 60);
+        const two = yield* play(undefined, 60);
+        expect(two.recording.seed).not.toBe(one.recording.seed);
+        expect(two.hash).not.toBe(one.hash);
+        expect(two.sparks).not.toEqual(one.sparks);
+
+        // Each app made under a seed of its own: one game, with the same
+        // save ids.
+        const under = (seed: string) =>
+          Effect.gen(function* () {
+            const app = yield* App.make(
+              App.define({
+                plugins: [Begin],
+                systems: [Sparks, Gambler],
+                handlers: [roll],
+              })
+            );
+            for (let i = 0; i < 60; i++) {
+              yield* app.tick(1);
+            }
+            return {
+              ...(yield* snapshot(app)),
+              id: unwrap(yield* Effect.exit(Save.make(app))).id,
+            };
+          }).pipe(EffectRandom.withSeed(seed));
+        const game = yield* under("game");
+        expect(yield* under("game")).toEqual(game);
+        expect(game.sparks.length).toBeGreaterThan(0);
+        expect((yield* under("another game")).hash).not.toBe(game.hash);
+
+        // Two apps made one after the other under one seed: the sequence
+        // goes on, and the second is another game.
+        const [first, second] = yield* Effect.all([
+          madeUnder("game", {}),
+          madeUnder("game", {}),
+        ]);
+        expect(second).toEqual(first);
+        const both = yield* Effect.gen(function* () {
+          const a = yield* App.make(Plain);
+          const b = yield* App.make(Plain);
+          return [
+            (yield* Replay.record(a)).seed,
+            (yield* Replay.record(b)).seed,
+          ];
+        }).pipe(EffectRandom.withSeed("game"));
+        expect(both[0]).toBe(first.seed);
+        expect(both[1]).not.toBe(both[0]);
+      })
   );
 });

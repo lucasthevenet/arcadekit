@@ -162,7 +162,8 @@ describe("a tick that turns with Exact", () => {
             }),
           ],
           systems: [system],
-        })
+        }),
+        { seed: 1 }
       );
       for (let tick = 0; tick < 120; tick++) {
         yield* app.tick(1 / 60);

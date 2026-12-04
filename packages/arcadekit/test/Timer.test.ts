@@ -123,8 +123,8 @@ describe("a cooldown", () => {
 
   it.effect("is hashed, and leaves nothing behind once it runs out", () =>
     Effect.gen(function* () {
-      const long = yield* App.make(Shooter);
-      const short = yield* App.make(Shooter);
+      const long = yield* App.make(Shooter, { seed: 1 });
+      const short = yield* App.make(Shooter, { seed: 1 });
       yield* long.dispatch(Reload, { seconds: 1 });
       yield* short.dispatch(Reload, { seconds: 0.5 });
       yield* run(long, 2);
@@ -378,8 +378,8 @@ describe("timers in the world", () => {
 
   it.effect("go on from a save as they would have", () =>
     Effect.gen(function* () {
-      const whole = yield* played(yield* App.make(Shooter), 0, 30);
-      const app = yield* App.make(Shooter);
+      const whole = yield* played(yield* App.make(Shooter, { seed: 1 }), 0, 30);
+      const app = yield* App.make(Shooter, { seed: 1 });
       // Mid-cooldown and mid-period.
       yield* played(app, 0, 11);
       const loaded = yield* App.make(Shooter, { save: yield* Save.make(app) });

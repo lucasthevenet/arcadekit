@@ -108,10 +108,13 @@ export interface Built<E = never, HU = never> {
 
 /**
  * Makes the app of a game, from a seed or from a save, with the way to take it
- * over. The app has a scope of its own, which its `close` closes. When the
- * making fails, that scope is closed at once. It fails with what a plugin's
- * setup fails with, and with `Save.LoadRefused` only when it is given a save.
- * It throws when it is given both a save and a seed.
+ * over. Given neither, it draws the seed from Effect's `Random` as its caller
+ * has it, after the token of the app's saves' ids, as `App.make` does. A
+ * caller that begins from 0 instead passes its start through `fromZero`. The
+ * app has a scope of its own, which its `close` closes. When the making fails,
+ * that scope is closed at once. It fails with what a plugin's setup fails
+ * with, and with `Save.LoadRefused` only when it is given a save. It throws
+ * when it is given both a save and a seed.
  *
  * `me` is who plays at this machine, by the name its actions are handled
  * with, as the frame and input stages read it with `Me`: a session's `me`,
@@ -140,8 +143,28 @@ export const build = <
     );
   });
 
+/**
+ * How a run starts that begins from seed 0 when it is given neither a seed
+ * nor a save, where `App.make` draws one: a session's peers, which must agree
+ * on it and can't share a draw, and a test, which is the same on every run.
+ */
+export const fromZero = <SV extends Save.Save | undefined>(
+  start: StartOptions<SV>
+): StartOptions<SV> =>
+  start.seed === undefined && start.save === undefined
+    ? ({ ...start, seed: 0 } as StartOptions<SV>)
+    : start;
+
 const warnFitted = (changes: readonly Save.Change[]): Effect.Effect<void> =>
   changes.length === 0 ? Effect.void : Effect.logWarning(described(changes));
+
+/**
+ * Draws the seed of a game given neither a seed nor a save: one number of
+ * `random` times 2^53, rounded down, a whole number from 0 to
+ * `Number.MAX_SAFE_INTEGER`.
+ */
+const drawSeed = (random: Random.Random): number =>
+  Math.floor(random.nextDoubleUnsafe() * 9_007_199_254_740_992);
 
 /** Puts an app together in `scope`, which is the app's. */
 const assemble = <
@@ -160,15 +183,19 @@ const assemble = <
   External<S, H, P>
 > =>
   Effect.gen(function* () {
-    const { save: given, seed } = start;
-    if (given !== undefined && seed !== undefined) {
+    const { save: given } = start;
+    if (given !== undefined && start.seed !== undefined) {
       throw new Error(
-        `App.make was given a save and the seed ${seed}. A save holds where its game's random sequence had got to: give one of the two.`
+        `App.make was given a save and the seed ${start.seed}. A save holds where its game's random sequence had got to: give one of the two.`
       );
     }
-    // Effect's Random as the caller has it, which the token of the app's
-    // saves' ids is drawn from.
-    const token = drawToken(yield* Random.Random);
+    // Effect's Random as the caller has it: the token of the app's saves'
+    // ids is drawn first, then the seed of a game given neither a seed nor a
+    // save.
+    const random = yield* Random.Random;
+    const token = drawToken(random);
+    const seed =
+      given === undefined ? (start.seed ?? drawSeed(random)) : undefined;
     const world = new EcsWorld(seed === undefined ? undefined : { seed });
     world._checkReads = start.verifyFrames === true;
     const commands = new CommandBuffer<Spawned>(world);

@@ -77,7 +77,7 @@
 import { Data, Effect } from "effect";
 
 import type * as App from "../App.ts";
-import { build } from "../App/build.ts";
+import { build, fromZero } from "../App/build.ts";
 import type { Reins } from "../App/build.ts";
 import { partsOf } from "../App/Parts.ts";
 import type { Paced } from "../Driver.ts";
@@ -408,6 +408,10 @@ const simulates = (
  * The session begins at whatever tick its app does, so a game can continue
  * from a save every peer loaded. It fails with what `App.make` fails with.
  *
+ * Given neither a seed nor a save, it begins from seed 0, where `App.make`
+ * draws one: every peer must begin from the same seed, and the peers can't
+ * share a draw. `Lobby` hands every peer one seed.
+ *
  * A name given twice, as `me` and among `others` or twice among `others`,
  * does not compile, and the error says which.
  *
@@ -447,7 +451,7 @@ export const make = <
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
 > =>
-  Effect.flatMap(build(game, options, options.me), ({ app, take }) =>
+  Effect.flatMap(build(game, fromZero(options), options.me), ({ app, take }) =>
     // Options that describe no game throw, and the app made for them goes.
     Effect.onError(
       Effect.sync((): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
@@ -591,7 +595,8 @@ const twice = <E, HU>(
  * The rest of the game sees each tick once. The frame and input stages hear
  * each event once and see each change once, and the action log and the
  * recording hold the tick once. An action enqueued on `test.app` is queued
- * for the next tick, as in an app that isn't a session's.
+ * for the next tick, as in an app that isn't a session's. Given neither a
+ * seed nor a save, it begins from seed 0, as a session does.
  *
  * **When to use**
  *
@@ -615,13 +620,11 @@ export const syncTest = <
   SyncTest<App.TickError<S, P>, App.AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
-> => {
-  const given: App.StartOptions<SV> = start ?? {};
-  return Effect.map(build(game, given), ({ app, take }) => {
+> =>
+  Effect.map(build(game, fromZero(start ?? {})), ({ app, take }) => {
     // What is enqueued from outside is queued for the next tick, as it was.
     const reins: Reins<App.TickError<S, P>> = take((name, payload) => {
       reins.deliver(name, payload);
     });
     return twice(app, reins);
   });
-};

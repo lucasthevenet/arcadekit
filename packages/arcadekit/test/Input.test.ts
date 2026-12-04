@@ -630,9 +630,12 @@ describe("the input stage", () => {
               hear("Hear", heard, "input"),
               hear("Also", also, "input"),
             ],
-          })
+          }),
+          { seed: 1 }
         );
-        const plain = yield* App.make(App.define({ systems: [Land] }));
+        const plain = yield* App.make(App.define({ systems: [Land] }), {
+          seed: 1,
+        });
         for (let i = 0; i < 3; i++) {
           yield* app.input();
           yield* app.tick(1);
@@ -710,7 +713,8 @@ describe("the input stage", () => {
           App.define({
             handlers: [attempt],
             systems: [hear("Hear", "input", heard, refused)],
-          })
+          }),
+          { seed: 1 }
         );
         const together = yield* App.make(
           App.define({
@@ -721,7 +725,9 @@ describe("the input stage", () => {
             ],
           })
         );
-        const bare = yield* App.make(App.define({ handlers: [attempt] }));
+        const bare = yield* App.make(App.define({ handlers: [attempt] }), {
+          seed: 1,
+        });
         // And one with a frame stage and no input stage.
         const onlyDrawn: number[] = [];
         const shown = yield* App.make(
@@ -1394,6 +1400,7 @@ describe("the picture of the devices in the world", () => {
         const source = Input.makeManualSource();
         yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
+            seed: 1,
             hashEvery: 0,
           });
           const Bare = Plugin.make("Bare", {
@@ -1402,6 +1409,7 @@ describe("the picture of the devices in the world", () => {
             }),
           });
           const bare = yield* App.make(App.define({ plugins: [Bare] }), {
+            seed: 1,
             hashEvery: 0,
           });
           for (let i = 0; i < 3; i++) {
@@ -1429,8 +1437,12 @@ describe("the picture of the devices in the world", () => {
     "holds the same data for the same buttons, in whatever order they went down",
     () =>
       Effect.gen(function* () {
-        const one = yield* App.make(App.define({ plugins: [Input.plugin] }));
-        const two = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const one = yield* App.make(App.define({ plugins: [Input.plugin] }), {
+          seed: 1,
+        });
+        const two = yield* App.make(App.define({ plugins: [Input.plugin] }), {
+          seed: 1,
+        });
         yield* one.dispatch(Input.Report, {
           down: ["KeyB", "KeyA"],
           axes: { PointerY: 2, PointerX: 1 },
@@ -1441,7 +1453,9 @@ describe("the picture of the devices in the world", () => {
         });
         expect(yield* hashOf(one)).toBe(yield* hashOf(two));
         // An axis back at 0 is one nobody moved.
-        const still = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const still = yield* App.make(App.define({ plugins: [Input.plugin] }), {
+          seed: 1,
+        });
         yield* still.dispatch(Input.Report, { down: ["KeyA", "KeyB"] });
         yield* one.dispatch(Input.Report, {
           axes: { PointerX: 0, PointerY: 0 },
@@ -1450,7 +1464,10 @@ describe("the picture of the devices in the world", () => {
         // What went up is applied before what went down: a key in both
         // was let go and pressed again, and is held.
         const repressed = yield* App.make(
-          App.define({ plugins: [Input.plugin] })
+          App.define({ plugins: [Input.plugin] }),
+          {
+            seed: 1,
+          }
         );
         yield* repressed.dispatch(Input.Report, { down: ["KeyA"] });
         yield* repressed.tick(1);
@@ -1458,7 +1475,9 @@ describe("the picture of the devices in the world", () => {
           down: ["KeyA"],
           up: ["KeyA"],
         });
-        const held = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const held = yield* App.make(App.define({ plugins: [Input.plugin] }), {
+          seed: 1,
+        });
         yield* held.dispatch(Input.Report, { down: ["KeyA"] });
         yield* held.tick(1);
         expect(yield* hashOf(repressed)).not.toBe(yield* hashOf(held));
@@ -1488,7 +1507,9 @@ describe("the picture of the devices in the world", () => {
         );
         expect(Exit.isSuccess(again)).toBe(true);
         expect(yield* hashOf(one)).toBe(before);
-        const fresh = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const fresh = yield* App.make(App.define({ plugins: [Input.plugin] }), {
+          seed: 1,
+        });
         const empty = yield* hashOf(fresh);
         expect(
           Exit.isSuccess(
@@ -1511,9 +1532,14 @@ describe("the picture of the devices in the world", () => {
     "keeps the ticks a button last went down and up in, after it went up, and changes them only when it goes down again",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const app = yield* App.make(App.define({ plugins: [Input.plugin] }), {
+          seed: 1,
+        });
         const pressedLater = yield* App.make(
-          App.define({ plugins: [Input.plugin] })
+          App.define({ plugins: [Input.plugin] }),
+          {
+            seed: 1,
+          }
         );
         yield* app.dispatch(Input.Report, { down: ["KeyA", "KeyB"] });
         yield* pressedLater.dispatch(Input.Report, { down: ["KeyB"] });
@@ -1551,6 +1577,7 @@ describe("the picture of the devices in the world", () => {
         const source = Input.makeManualSource();
         const { hashes, log } = yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
+            seed: 1,
             hashEvery: 0,
           });
           const step = Driver.fixedStep(app, { hz: 10 });
@@ -1573,6 +1600,7 @@ describe("the picture of the devices in the world", () => {
         // and run by the same driver, which runs its input stage too: as a
         // peer on another machine is, or a recording played back at speed.
         const app = yield* App.make(App.define({ plugins: [Flying] }), {
+          seed: 1,
           hashEvery: 0,
         });
         const step = Driver.fixedStep(app, { hz: 10 });
@@ -2456,10 +2484,10 @@ describe("controls", () => {
         const Plain = App.define({ plugins: [Controls], systems: [Look] });
         const source = Input.makeManualSource();
         const other = Input.makeManualSource();
-        const app = yield* App.make(Game, { hashEvery: 0 }).pipe(
+        const app = yield* App.make(Game, { seed: 1, hashEvery: 0 }).pipe(
           withSource(source)
         );
-        const plain = yield* App.make(Plain, { hashEvery: 0 }).pipe(
+        const plain = yield* App.make(Plain, { seed: 1, hashEvery: 0 }).pipe(
           withSource(other)
         );
         const step = Effect.fnUntraced(function* () {

@@ -1212,10 +1212,12 @@ describe("what a frame or input system keeps", () => {
           App.define({
             plugins: [racked({ x: 0, vx: 1 })],
             systems: [Roll, Camera],
-          })
+          }),
+          { seed: 1 }
         );
         const bare = yield* App.make(
-          App.define({ plugins: [racked({ x: 0, vx: 1 })], systems: [Roll] })
+          App.define({ plugins: [racked({ x: 0, vx: 1 })], systems: [Roll] }),
+          { seed: 1 }
         );
         yield* app.tick(1);
         yield* bare.tick(1);

@@ -231,7 +231,7 @@ describe("a setting", () => {
           ],
         });
         const play = Effect.fnUntraced(function* (kept: Setting.StoreShape) {
-          const app = yield* App.make(Game).pipe(
+          const app = yield* App.make(Game, { seed: 1 }).pipe(
             Effect.provide(Setting.layer(kept))
           );
           for (let i = 0; i < 3; i++) {

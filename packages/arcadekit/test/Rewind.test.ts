@@ -774,8 +774,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       Effect.gen(function* () {
         const one = listening();
         const other = listening();
-        const built = yield* Build.build(one.game, {});
-        const straight = yield* other.make;
+        const built = yield* Build.build(one.game, { seed: 1 });
+        const straight = yield* App.make(other.game, { seed: 1 });
         const session = steered(built);
         const back = session.app;
         yield* session.tick(DELTA);
