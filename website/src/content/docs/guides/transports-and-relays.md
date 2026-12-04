@@ -35,7 +35,7 @@ Every peer that opens `Transport.layerBroadcastChannel(name, me)` with the same 
 ## Connect machines through a relay
 
 ```ts
-import { App, Driver, Plugin } from "arcadekit";
+import { App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Relay, Session, Transport } from "arcadekit/Net";
 import { Effect } from "effect";
@@ -52,11 +52,10 @@ const url = Relay.address("wss://relay.example.com/rooms", {
 const program = Driver.run(
   Effect.gen(function* () {
     const session = yield* Session.make(App.define({ plugins: [Game] }), {
-      seed: 1,
       me: peer,
       others: ["grace"],
       hz: 60,
-    });
+    }).pipe(Seed.withSeed(1));
     return yield* Transport.connect(session);
   })
 ).pipe(Effect.provide(Transport.layerWebSocket(url)));

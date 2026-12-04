@@ -8,7 +8,7 @@ description: "Start a game with Driver.run and your platform's runMain. Learn ho
 ## Run a game in a page
 
 ```ts
-import { App, Driver, Plugin } from "arcadekit";
+import { App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 
 const Game = Plugin.make("game/Game", {});
@@ -16,7 +16,9 @@ const Game = Plugin.make("game/Game", {});
 const canvas = document.querySelector("canvas")!;
 
 Browser.runMain(
-  Driver.run(App.define({ plugins: [Game] }), { seed: Date.now(), hz: 60 }),
+  Driver.run(App.define({ plugins: [Game] }), { hz: 60 }).pipe(
+    Seed.withSeed(1)
+  ),
   { target: canvas, preventDefault: ["Space", "ArrowUp", "ArrowDown"] }
 );
 ```
@@ -24,14 +26,13 @@ Browser.runMain(
 `Driver.run` makes the app from two things:
 
 - The game, which `App.define` makes from its plugins, systems, and handlers. It is the same every time it is played.
-- How this run of it starts: a `seed` for a new game, or a `save` to continue one, among its options as `App.make` takes them.
+- How this run of it starts: `Seed.withSeed` for a new game, or a `save` to continue one, among its options as `App.make` takes them. With neither, the run draws a fresh seed.
 
 On each repaint, it runs the ticks that are due at `hz`, then the frame stage. It never completes on its own. When it is interrupted, or a tick or a frame fails, it closes the app. Its options:
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `seed` | `0` | Where the game's random sequence starts, for a new game |
-| `save` | None | A save to continue from, in place of a `seed` |
+| `save` | None | A save to continue from. A new game takes its seed from `Seed.withSeed` instead |
 | `hz` | Required | The ticks per second, whatever the frame rate |
 | `ticks` | `"always"` | `"whenNeeded"` ticks only while the game changes. See [tick only when needed](#tick-only-when-needed) |
 | `maxStepsPerCall` | `5` | The most ticks that one frame runs after a freeze. The loop drops the ticks still owed |
@@ -98,7 +99,7 @@ Each method of an app returns an Effect, which a program and a test yield. The r
 A title screen starts a run when the player picks Play. A pause menu pauses the run and resumes it, and Quit stops it and goes back to the title, where Play starts another. `Driver.start` starts a run and hands it back, and its `pause`, `resume` and `stop` are Effects:
 
 ```ts
-import { App, Driver, Plugin } from "arcadekit";
+import { App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
@@ -108,7 +109,7 @@ const Catch = App.define({ plugins: [Game] });
 Browser.runMain(
   Effect.scoped(
     Effect.gen(function* () {
-      const run = yield* Driver.start(Catch, { seed: 1, hz: 60 });
+      const run = yield* Driver.start(Catch, { hz: 60 }).pipe(Seed.withSeed(1));
       // A minute in, the game rests for five seconds.
       yield* Effect.sleep("1 minute");
       yield* run.pause;
@@ -147,7 +148,7 @@ A UI built with Effect UI calls none of these itself: [its canvas](ui.md#put-the
 A page can run a second game beside the first, such as a lesson's demo. Start both in one scope:
 
 ```ts
-import { App, Driver, Plugin } from "arcadekit";
+import { App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
 
@@ -159,8 +160,9 @@ const lesson = document.querySelector<HTMLElement>("#lesson")!;
 Browser.runMain(
   Effect.scoped(
     Effect.gen(function* () {
-      const game = yield* Driver.start(Catch, { seed: Date.now(), hz: 60 });
-      const demo = yield* Driver.start(Catch, { seed: 7, hz: 60 }).pipe(
+      const game = yield* Driver.start(Catch, { hz: 60 });
+      const demo = yield* Driver.start(Catch, { hz: 60 }).pipe(
+        Seed.withSeed(7),
         Effect.provide(
           Browser.layer({
             target: lesson.querySelector("canvas")!,

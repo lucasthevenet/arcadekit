@@ -245,7 +245,7 @@ it.effect(
   "steers with a key held, and plays the same game again from its log",
   () =>
     Effect.gen(function* () {
-      const game = yield* Test.make(Catch, { seed: 7 });
+      const game = yield* Test.make(Catch).pipe(Seed.withSeed(7));
       game.input.press("ArrowRight");
       for (let i = 0; i < 30; i++) {
         yield* game.step();
@@ -334,15 +334,14 @@ const Game = Plugin.make("catch/Game", {
 });
 
 Browser.runMain(
-  Driver.run(App.define({ plugins: [Game] }), {
-    seed: Date.now(),
-    hz: 60,
-  }).pipe(Effect.provide(Screen.layer)),
+  Driver.run(App.define({ plugins: [Game] }), { hz: 60 }).pipe(
+    Effect.provide(Screen.layer)
+  ),
   { target: canvas, preventDefault: ["ArrowLeft", "ArrowRight"] }
 );
 ```
 
-An action enqueued from the input stage that its handler refuses changes nothing, so Enter does nothing while the game goes on. `Driver.run` creates the app and runs it at sixty ticks a second, drawing once per repaint, until the page closes. Then `Driver.run` closes the app. `Browser.runMain` starts the game in the page, with the page's keyboard, pointer and gamepads. The seed is picked at the entry point, so the rules themselves stay deterministic.
+An action enqueued from the input stage that its handler refuses changes nothing, so Enter does nothing while the game goes on. `Driver.run` creates the app and runs it at sixty ticks a second, drawing once per repaint, until the page closes. Then `Driver.run` closes the app. `Browser.runMain` starts the game in the page, with the page's keyboard, pointer and gamepads. With no seed, the run draws a fresh one. Pipe `Seed.withSeed` where a run must begin from a seed you choose, so the rules themselves stay deterministic.
 
 Serve `main.ts` with any bundler, such as [Vite](https://vite.dev), from a page with a `<canvas width="480" height="480">`. At that size the whole field fits on the canvas. Coins fall toward the basket, the arrow keys, A and D or a gamepad's stick move it, Enter starts again once the game is over, and the top-left corner counts the coins caught and the lives left.
 

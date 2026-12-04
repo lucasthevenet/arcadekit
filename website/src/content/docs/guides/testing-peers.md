@@ -49,13 +49,13 @@ Compare peers once the game has settled and both are at the same tick. Stop issu
 ## Check that a rewind runs the same
 
 ```ts sketch
-const test = yield * Session.syncTest(Duel, { seed: 1 });
+const test = yield * Session.syncTest(Duel).pipe(Seed.withSeed(1));
 for (let i = 0; i < 600; i++) {
   yield * test.tick(1 / 60);
 }
 ```
 
-A session that runs ahead runs a tick again after a rewind, and a game that keeps something it reads outside the world runs it differently. `Session.syncTest(game, { seed })` finds such a tick with one app and no second peer. It makes the app and steps it, as a session does, and `test.app` is that app.
+A session that runs ahead runs a tick again after a rewind, and a game that keeps something it reads outside the world runs it differently. `Session.syncTest(game)` piped through `Seed.withSeed` finds such a tick with one app and no second peer. It makes the app and steps it, as a session does, and `test.app` is that app.
 
 - Each tick is run, rewound and run again from the same moment.
 - The world's hash is compared before the first system and after each one.

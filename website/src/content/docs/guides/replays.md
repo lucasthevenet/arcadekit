@@ -8,7 +8,7 @@ A **replay** plays a game again from its log. A game that changes only through i
 ## Record a game and play it back
 
 ```ts
-import { Action, App, Field, Plugin, Replay, Singleton } from "arcadekit";
+import { Action, App, Field, Plugin, Replay, Seed, Singleton } from "arcadekit";
 import { Effect, Schema } from "effect";
 
 const Score = Singleton.define(
@@ -29,7 +29,7 @@ const Game = App.define({ plugins: [Rules] });
 
 const program = Effect.gen(function* () {
   const game = yield* Effect.acquireRelease(
-    App.make(Game, { seed: 42, hashEvery: 1 }),
+    App.make(Game, { hashEvery: 1 }).pipe(Seed.withSeed(42)),
     (app) => app.close
   );
   yield* game.enqueue(Add, { points: 3 });
@@ -55,7 +55,7 @@ const program = Effect.gen(function* () {
 
 Each action holds its payload in JSON form and the tick it arrived at. Actions the simulation issues itself, such as a bot's move, aren't in the log, since the replay's own systems issue them again.
 
-`Replay.record(app)` gives a recording: how the game began, that log, the ticks it begins and ends at, the `delta` of every tick in between, kept as runs of ticks that took the same delta, and `endHash`, the world's hash where it ends. How the game began is its `seed`, or the `save` it was recorded since, in the words `App.make` takes. A recording comes only from `Replay.record(app)` or `Replay.decode`: an object written by hand isn't one, and doesn't compile as one. To replay an edited recording, edit its bytes and decode them.
+`Replay.record(app)` gives a recording: how the game began, that log, the ticks it begins and ends at, the `delta` of every tick in between, kept as runs of ticks that took the same delta, and `endHash`, the world's hash where it ends. How the game began is its seed, a number, or the `save` it was recorded since. `Replay.verify` gives that seed back with `Seed.withSeed`. A recording comes only from `Replay.record(app)` or `Replay.decode`: an object written by hand isn't one, and doesn't compile as one. To replay an edited recording, edit its bytes and decode them.
 
 `Replay.verify(recording, game)` makes an app of the game from how the recorded game began, plays the recording in it, and returns the app where the recording ends.
 
