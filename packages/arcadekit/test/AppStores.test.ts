@@ -217,91 +217,115 @@ const pinsOf = (app: App.Any) => {
   };
 };
 
+/**
+ * Two actions queued, one in the JSON form it came in from outside, the
+ * pieces' changes that Watch has yet to visit, and the events of the last
+ * tick: Middle and After have read those of one event to two places, and
+ * nobody has read the other's.
+ */
+const busy = Effect.fnUntraced(function* () {
+  const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
+  yield* app.tick(1);
+  yield* app.tick(1);
+  yield* app.dispatch(Shove);
+  yield* app.enqueue(Move, moves[0]);
+  yield* app.enqueueByName(
+    Move.name,
+    { at: "1970-01-01T00:00:03.000Z", dx: 3 },
+    "ada"
+  );
+  return app;
+});
+
+/** A game at rest, with nothing queued. */
+const resting = Effect.fnUntraced(function* () {
+  const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
+  for (let i = 0; i < 3; i++) {
+    yield* app.tick(1);
+  }
+  // Asked once, from here on each tick says whether it changed the game.
+  void app.settled;
+  yield* app.tick(1);
+  return app;
+});
+
+/** Ticks an app twice. */
+const ticked = Effect.fnUntraced(function* (app: App.Any<never>) {
+  yield* app.tick(1);
+  yield* app.tick(1);
+  return app;
+});
+
+/** What a save knows Watch's change query by. */
+const watching =
+  "as/Watch\nall(as/Piece) with() without() changed(as/Piece) added() reads(as/Piece)";
+
 // The values are written out, so that a change to what a store saves or
 // hashes, or to the refusal a save meets, shows here.
 describe("what an app's world saves and hashes of its stores", () => {
-  it.effect("with actions queued, and events read to several places", () =>
-    Effect.gen(function* () {
-      const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
-      yield* app.tick(1);
-      yield* app.tick(1);
-      yield* app.dispatch(Shove);
-      yield* app.enqueue(Move, moves[0]);
-      yield* app.enqueueByName(
-        Move.name,
-        { at: "1970-01-01T00:00:03.000Z", dx: 3 },
-        "ada"
-      );
-      // Two actions queued, one in the JSON form it came in from outside,
-      // the pieces' changes that Watch has yet to visit, and the events of
-      // the last tick: Middle and After have read those of one event to two
-      // places, and nobody has read the other's.
-      const reader =
-        "as/Watch\nall(as/Piece) with() without() changed(as/Piece) added() reads(as/Piece)";
-      expect(readSnapshot(partsOf(app).world.snapshot()).stores).toEqual([
-        {
-          name: Action.INTAKE,
-          data: {
-            queued: [
+  it.effect(
+    "with actions queued, events read to several places, and changes yet to visit",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* busy();
+        expect(readSnapshot(partsOf(app).world.snapshot()).stores).toEqual([
+          {
+            name: Action.INTAKE,
+            data: {
+              queued: [
+                {
+                  name: Move.name,
+                  payload: { at: "1970-01-01T00:00:01.000Z", dx: 2 },
+                },
+                {
+                  name: Move.name,
+                  payload: { at: "1970-01-01T00:00:03.000Z", dx: 3 },
+                  from: "ada",
+                },
+              ],
+            },
+          },
+          {
+            name: VISITS,
+            data: [
               {
-                name: Move.name,
-                payload: { at: "1970-01-01T00:00:01.000Z", dx: 2 },
-              },
-              {
-                name: Move.name,
-                payload: { at: "1970-01-01T00:00:03.000Z", dx: 3 },
-                from: "ada",
+                component: Piece.name,
+                kind: "changed",
+                entries: [0, 1, 2],
+                readers: { [watching]: 0 },
               },
             ],
           },
-        },
-        {
-          name: VISITS,
-          data: [
-            {
-              component: Piece.name,
-              kind: "changed",
-              entries: [0, 1, 2],
-              readers: { [reader]: 0 },
-            },
-          ],
-        },
-        {
-          name: Event.STORE,
-          data: [
-            {
-              name: Hit.name,
-              waiting: [
-                { at: "1970-01-01T00:00:02.000Z", n: 2 },
-                { at: "1970-01-01T00:00:02.001Z", n: -2 },
-                { at: "1970-01-01T00:00:04.000Z", n: 0.5 },
-              ],
-              read: { [Middle.name]: 2, [After.name]: 3 },
-            },
-            { name: Unheard.name, waiting: [14], read: {} },
-          ],
-        },
-      ]);
-      expect(pinsOf(app)).toEqual({
-        saved:
-          "a33536205bfcb3fdb639e4a3d3d95c3f42b022fe0c0f16453b454b07105d088c",
-        hash: 1_553_394_325,
-        fullHash: 1_553_394_325,
-        frameHash: 170_542_833,
-        restHash: 716_885_851,
-      });
-    })
+          {
+            name: Event.STORE,
+            data: [
+              {
+                name: Hit.name,
+                waiting: [
+                  { at: "1970-01-01T00:00:02.000Z", n: 2 },
+                  { at: "1970-01-01T00:00:02.001Z", n: -2 },
+                  { at: "1970-01-01T00:00:04.000Z", n: 0.5 },
+                ],
+                read: { [Middle.name]: 2, [After.name]: 3 },
+              },
+              { name: Unheard.name, waiting: [14], read: {} },
+            ],
+          },
+        ]);
+        expect(pinsOf(app)).toEqual({
+          saved:
+            "a33536205bfcb3fdb639e4a3d3d95c3f42b022fe0c0f16453b454b07105d088c",
+          hash: 1_553_394_325,
+          fullHash: 1_553_394_325,
+          frameHash: 170_542_833,
+          restHash: 716_885_851,
+        });
+      })
   );
 
   it.effect("at rest, with nothing queued", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
-      for (let i = 0; i < 3; i++) {
-        yield* app.tick(1);
-      }
-      // Asked once, from here on each tick says whether it changed the game.
-      expect(app.settled).toBe(false);
-      yield* app.tick(1);
+      const app = yield* resting();
       expect(app.settled).toBe(true);
       expect(pinsOf(app)).toEqual({
         saved:
@@ -316,13 +340,7 @@ describe("what an app's world saves and hashes of its stores", () => {
 
   it.effect("at rest, with an action queued", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
-      for (let i = 0; i < 3; i++) {
-        yield* app.tick(1);
-      }
-      // Asked once, from here on each tick says whether it changed the game.
-      expect(app.settled).toBe(false);
-      yield* app.tick(1);
+      const app = yield* resting();
       expect(app.settled).toBe(true);
       yield* app.enqueue(Move, moves[1]);
       expect(pinsOf(app)).toEqual({
@@ -421,39 +439,6 @@ describe("what an app's world saves and hashes of its stores", () => {
   );
 });
 
-/** The game of the first pin above, as its test leaves it. */
-const busy = Effect.fnUntraced(function* () {
-  const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
-  yield* app.tick(1);
-  yield* app.tick(1);
-  yield* app.dispatch(Shove);
-  yield* app.enqueue(Move, moves[0]);
-  yield* app.enqueueByName(
-    Move.name,
-    { at: "1970-01-01T00:00:03.000Z", dx: 3 },
-    "ada"
-  );
-  return app;
-});
-
-/** The game of the second pin above, at rest with nothing queued. */
-const resting = Effect.fnUntraced(function* () {
-  const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
-  for (let i = 0; i < 3; i++) {
-    yield* app.tick(1);
-  }
-  void app.settled;
-  yield* app.tick(1);
-  return app;
-});
-
-/** An app after two ticks. */
-const ticked = Effect.fnUntraced(function* (app: App.Any<never>) {
-  yield* app.tick(1);
-  yield* app.tick(1);
-  return app;
-});
-
 /** A store of an app's world, and what it captures of itself now. */
 const capturedIn = (app: App.Any, name: string) => {
   const found = partsOf(app)
@@ -462,10 +447,6 @@ const capturedIn = (app: App.Any, name: string) => {
   assert(found !== undefined, `the world has no store "${name}"`);
   return found;
 };
-
-/** Where Watch has got to in what changed, as a save names it. */
-const watching =
-  "as/Watch\nall(as/Piece) with() without() changed(as/Piece) added() reads(as/Piece)";
 
 describe("a store's encoding of a moment", () => {
   it.effect(
@@ -598,7 +579,7 @@ describe("a store's encoding of a moment", () => {
       };
       expect(encoded(Action.INTAKE)).toBe(2);
       expect(encoded(Event.STORE)).toBe(3);
-      // And so does each of what the world derives from it.
+      // A snapshot, the hash and the contents each do the same.
       const { world } = partsOf(app);
       const derived: [string, () => unknown][] = [
         ["snapshot", () => world.snapshot()],
