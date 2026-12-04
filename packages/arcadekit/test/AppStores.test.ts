@@ -168,6 +168,30 @@ const LooseAction = App.define({
   handlers: [move, thing, shove],
 });
 
+/** The same, whose second tick emits a payload that JSON can't write. */
+const UnwrittenEvent = App.define({
+  plugins: [Board],
+  systems: [
+    ...systems,
+    System.tick("as/Enlarge", function* () {
+      if ((yield* Time).tick === 2) {
+        (yield* Event.Emitter(Loose)).emit({ n: 2, big: 10n });
+      }
+    }),
+  ],
+  handlers: [move, shove],
+});
+
+/** A hash, or the message of what it threw. */
+const hashOf = (hash: () => number): number | string => {
+  try {
+    return hash();
+  } catch (error) {
+    assert(error instanceof Error);
+    return error.message;
+  }
+};
+
 /**
  * What a snapshot and the hashes hold of an app's world: a digest of the
  * snapshot's bytes, or what the snapshot was refused with.
@@ -185,10 +209,10 @@ const pinsOf = (app: App.Any) => {
   }
   return {
     saved,
-    hash: world.hash(),
-    fullHash: world._fullHash(),
-    frameHash: world._frameHash(true),
-    restHash: world._frameHash(false, GameTime.component),
+    hash: hashOf(() => world.hash()),
+    fullHash: hashOf(() => world._fullHash()),
+    frameHash: hashOf(() => world._frameHash(true)),
+    restHash: hashOf(() => world._frameHash(false, GameTime.component)),
   };
 };
 
@@ -355,6 +379,26 @@ describe("what an app's world saves and hashes of its stores", () => {
         fullHash: 295_943_607,
         frameHash: 295_943_607,
         restHash: 1_657_815_919,
+      });
+    })
+  );
+
+  it.effect("with an event whose payload JSON can't write", () =>
+    Effect.gen(function* () {
+      const app = yield* App.make(UnwrittenEvent, { seed: 7, hashEvery: 0 });
+      yield* app.tick(1);
+      yield* app.tick(1);
+      // The engine's own words follow the kit's.
+      const unwritten = expect.stringMatching(
+        /^A json field holds a value that JSON cannot write, so the world cannot be hashed or saved: /
+      );
+      expect(pinsOf(app)).toEqual({
+        saved:
+          'cannot be saved: Can\'t save the "as/Loose" events waiting to be read: its schema did not turn one into plain data.',
+        hash: unwritten,
+        fullHash: unwritten,
+        frameHash: unwritten,
+        restHash: unwritten,
       });
     })
   );
