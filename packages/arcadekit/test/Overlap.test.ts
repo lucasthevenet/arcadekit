@@ -11,6 +11,7 @@ import {
   Overlap,
   Plugin,
   Query,
+  Seed,
   Singleton,
   System,
   Time,
@@ -339,7 +340,7 @@ const shooter = (
       plugins: [scene(enemies, bullets)],
       systems: [Fly, hit],
     })
-  );
+  ).pipe(Seed.withSeed(0));
 
 /** A turret goes with the truck it is mounted on. */
 const MountedOn = Component.relation("ov/MountedOn", {
@@ -460,7 +461,7 @@ describe("a shooter", () => {
       Effect.gen(function* () {
         const app = yield* App.make(
           App.define({ plugins: [Convoy], systems: [Spend] })
-        );
+        ).pipe(Seed.withSeed(0));
         const [truck, turret] = (yield* app.read(
           Query.View(Query.all(Enemy))
         )).entities();

@@ -9,6 +9,7 @@ import {
   Plugin,
   Replay,
   Save,
+  Seed,
   System,
   World,
 } from "../src/index.ts";
@@ -48,9 +49,9 @@ describe("a session", () => {
     Effect.gen(function* () {
       const session = yield* Session.make(CoinGame, {
         ...alone,
-        seed: 5,
+
         hashEvery: 1,
-      });
+      }).pipe(Seed.withSeed(5));
       const { app } = session;
       expect(app.time.tick).toBe(0);
       // The same game, made the same way, is the same world.
@@ -72,11 +73,10 @@ describe("a session", () => {
     () =>
       Effect.gen(function* () {
         const session = yield* Session.make(CoinGame, {
-          seed: 5,
           me: "grace",
           others: ["edsger", "ada"],
           hz: HZ,
-        });
+        }).pipe(Seed.withSeed(5));
         expect(session.me).toBe("grace");
         // Every peer, in the order their actions are applied.
         expect(session.peers).toEqual(["ada", "edsger", "grace"]);
@@ -97,13 +97,13 @@ describe("a session", () => {
         void Session.make(
           CoinGame,
           // @ts-expect-error "ada" is me, and among the others too
-          { seed: 5, me: "ada", others: ["grace", "ada"], hz: HZ }
-        );
+          { me: "ada", others: ["grace", "ada"], hz: HZ }
+        ).pipe(Seed.withSeed(5));
         void Session.make(
           CoinGame,
           // @ts-expect-error "grace" is among the others twice
-          { seed: 5, me: "ada", others: ["grace", "grace"], hz: HZ }
-        );
+          { me: "ada", others: ["grace", "grace"], hz: HZ }
+        ).pipe(Seed.withSeed(5));
       })
   );
 
@@ -125,7 +125,7 @@ describe("a session", () => {
         const session = yield* Session.make(CoinGame, {
           ...alone,
           save: save.save,
-        });
+        }).pipe(Seed.withSeed(0));
         expect(session.app.time.tick).toBe(4);
         expect((yield* session.app.read(World)).hash()).toBe(save.hash);
         expect(yield* session.tick()).toBe(true);
@@ -136,15 +136,16 @@ describe("a session", () => {
           world: save.save.world.slice(0, 20),
         };
         const refused = yield* Effect.exit(
-          Session.make(CoinGame, { ...alone, save: damaged })
+          Session.make(CoinGame, { ...alone, save: damaged }).pipe(
+            Seed.withSeed(0)
+          )
         );
         const typed: Exit.Exit<unknown, Save.LoadRefused> = refused;
         expect(Exit.isFailure(typed)).toBe(true);
         // From a seed there is nothing to refuse.
         const fresh: Effect.Effect<unknown, never> = Session.make(CoinGame, {
           ...alone,
-          seed: 1,
-        });
+        }).pipe(Seed.withSeed(1));
         void fresh;
       })
   );
@@ -153,24 +154,26 @@ describe("a session", () => {
     "runs 8 ticks ahead with no delay unless told, and with a delay of 2 when it runs none ahead",
     () =>
       Effect.gen(function* () {
-        const ahead = yield* Session.make(CoinGame, alone);
+        const ahead = yield* Session.make(CoinGame, alone).pipe(
+          Seed.withSeed(0)
+        );
         expect([ahead.ahead, ahead.delay]).toEqual([8, 0]);
         const lockstep = yield* Session.make(CoinGame, {
           ...alone,
           ahead: 0,
-        });
+        }).pipe(Seed.withSeed(0));
         expect([lockstep.ahead, lockstep.delay]).toEqual([0, 2]);
         const told = yield* Session.make(CoinGame, {
           ...alone,
           ahead: 0,
           delay: 0,
-        });
+        }).pipe(Seed.withSeed(0));
         expect([told.ahead, told.delay]).toEqual([0, 0]);
         const both = yield* Session.make(CoinGame, {
           ...alone,
           ahead: 3,
           delay: 1,
-        });
+        }).pipe(Seed.withSeed(0));
         expect([both.ahead, both.delay]).toEqual([3, 1]);
       })
   );
@@ -189,7 +192,9 @@ describe("a session", () => {
           ),
         });
         const Holding = App.define({ plugins: [Held] });
-        const session = yield* Session.make(Holding, alone);
+        const session = yield* Session.make(Holding, alone).pipe(
+          Seed.withSeed(0)
+        );
         expect(held).toEqual(["acquired"]);
         // Its app is closed with it, and by nothing else.
         // @ts-expect-error a session's app has no close: the session's closes it
@@ -199,13 +204,17 @@ describe("a session", () => {
 
         held.length = 0;
         expect(
-          yield* thrown(Session.make(Holding, { ...alone, delay: 1.5 }))
+          yield* thrown(
+            Session.make(Holding, { ...alone, delay: 1.5 }).pipe(
+              Seed.withSeed(0)
+            )
+          )
         ).toThrow(/A session's delay is a whole number of ticks/u);
         expect(held).toEqual(["acquired", "released"]);
 
         // A sync test's too.
         held.length = 0;
-        const test = yield* Session.syncTest(Holding);
+        const test = yield* Session.syncTest(Holding).pipe(Seed.withSeed(0));
         yield* test.tick(DELTA);
         yield* test.close;
         expect(held).toEqual(["acquired", "released"]);
@@ -218,13 +227,13 @@ describe("taking an app over", () => {
     "is no member of an app: only what builds it hands it over, once",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(CoinGame, { seed: 5 });
+        const app = yield* App.make(CoinGame).pipe(Seed.withSeed(5));
         // @ts-expect-error an app is taken over by what builds it, not by itself
         void app.divert;
         expect("divert" in app).toBe(false);
         expect("take" in app).toBe(false);
 
-        const built = yield* Build.build(CoinGame, { seed: 5 });
+        const built = yield* Build.build(CoinGame, {}).pipe(Seed.withSeed(5));
         const reins = built.take(() => {});
         expect(yield* Effect.exit(reins.tick(DELTA))).toEqual(Exit.void);
         expect(built.app.time.tick).toBe(1);
@@ -236,7 +245,7 @@ describe("taking an app over", () => {
 
   it.effect("is what a sync test does to the app it makes", () =>
     Effect.gen(function* () {
-      const test = yield* Session.syncTest(CoinGame, { seed: 5 });
+      const test = yield* Session.syncTest(CoinGame).pipe(Seed.withSeed(5));
       yield* test.app.enqueue(Drop, { by: "ada", value: 1 });
       for (let i = 0; i < 5; i++) {
         yield* test.tick(DELTA);
@@ -413,17 +422,15 @@ describe("who plays at this machine", () => {
     Effect.gen(function* () {
       seen.length = 0;
       const ada = yield* Session.make(Seat, {
-        seed: 1,
         me: "ada",
         others: ["grace"],
         hz: HZ,
-      });
+      }).pipe(Seed.withSeed(1));
       const grace = yield* Session.make(Seat, {
-        seed: 1,
         me: "grace",
         others: ["ada"],
         hz: HZ,
-      });
+      }).pipe(Seed.withSeed(1));
       for (const peer of [ada, grace]) {
         yield* peer.app.input();
         yield* peer.app.frame();
@@ -442,7 +449,7 @@ describe("who plays at this machine", () => {
     () =>
       Effect.gen(function* () {
         seen.length = 0;
-        const session = yield* Session.make(Seat, alone);
+        const session = yield* Session.make(Seat, alone).pipe(Seed.withSeed(0));
         yield* session.tick();
         yield* session.app.frame();
         expect(seen).toEqual([
@@ -452,7 +459,7 @@ describe("who plays at this machine", () => {
         ]);
 
         seen.length = 0;
-        const app = yield* App.make(Seat);
+        const app = yield* App.make(Seat).pipe(Seed.withSeed(0));
         yield* app.input();
         yield* app.tick(DELTA);
         yield* app.frame();

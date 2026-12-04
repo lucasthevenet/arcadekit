@@ -14,6 +14,7 @@ import {
   Input,
   Query,
   Random,
+  Seed,
   System,
   Test,
   Timeline,
@@ -725,14 +726,16 @@ describe("the hash of an app's world", () => {
     () =>
       Effect.gen(function* () {
         const first = yield* hashes(
-          App.make(App.define({ systems: [Drift] }), { seed: 5 })
+          App.make(App.define({ systems: [Drift] })).pipe(Seed.withSeed(5))
         );
         expect(
-          yield* hashes(App.make(App.define({ systems: [Drift] }), { seed: 5 }))
+          yield* hashes(
+            App.make(App.define({ systems: [Drift] })).pipe(Seed.withSeed(5))
+          )
         ).toEqual(first);
         expect(new Set(first).size).toBe(100);
         const other = yield* hashes(
-          App.make(App.define({ systems: [Drift] }), { seed: 6 })
+          App.make(App.define({ systems: [Drift] })).pipe(Seed.withSeed(6))
         );
         expect(other[0]).not.toBe(first[0]);
       })
@@ -759,10 +762,12 @@ describe("the hash of an app's world", () => {
           }
         });
         const honest = yield* hashes(
-          App.make(App.define({ systems: [Drift] }), { seed: 5 })
+          App.make(App.define({ systems: [Drift] })).pipe(Seed.withSeed(5))
         );
         const faulty = yield* hashes(
-          App.make(App.define({ systems: [Drift, Wrong] }), { seed: 5 })
+          App.make(App.define({ systems: [Drift, Wrong] })).pipe(
+            Seed.withSeed(5)
+          )
         );
         const firstDifference = honest.findIndex(
           (hash, i) => hash !== faulty[i]
@@ -775,7 +780,7 @@ describe("the hash of an app's world", () => {
   it.effect("covers the game's time, which the world holds", () =>
     Effect.gen(function* () {
       const after = Effect.fnUntraced(function* (deltas: readonly number[]) {
-        const app = yield* App.make(App.define({}), { seed: 5 });
+        const app = yield* App.make(App.define({})).pipe(Seed.withSeed(5));
         const world = yield* app.read(World);
         for (const delta of deltas) {
           yield* app.tick(delta);
@@ -801,8 +806,10 @@ describe("the hash of an app's world", () => {
           seed = 5
         ) {
           const app = yield* drifts
-            ? App.make(App.define({ systems: [Drift] }), { seed })
-            : App.make(App.define({}), { seed });
+            ? App.make(App.define({ systems: [Drift] })).pipe(
+                Seed.withSeed(seed)
+              )
+            : App.make(App.define({})).pipe(Seed.withSeed(seed));
           const world = yield* app.read(World);
           for (const delta of deltas) {
             yield* app.tick(delta);
@@ -830,7 +837,7 @@ describe("the hash of an app's world", () => {
         const after = Effect.fnUntraced(function* (
           key: Input.KeyCode | undefined
         ) {
-          const game = yield* Test.make(Game);
+          const game = yield* Test.make(Game).pipe(Seed.withSeed(0));
           if (key !== undefined) {
             game.input.press(key);
           }
@@ -862,9 +869,8 @@ describe("the hash of an app's world", () => {
     });
     const make = () =>
       App.make(App.define({ systems: [Ring, Watch], handlers: [push] }), {
-        seed: 5,
         hashEvery: 0,
-      });
+      }).pipe(Seed.withSeed(5));
     const after = Effect.fnUntraced(function* (
       ring: number | undefined,
       act: (
@@ -947,11 +953,8 @@ describe("the hash of an app's world", () => {
           }
         });
         const app = yield* App.make(
-          App.define({ systems: [Hear, Ring], handlers: [push] }),
-          {
-            seed: 5,
-          }
-        );
+          App.define({ systems: [Hear, Ring], handlers: [push] })
+        ).pipe(Seed.withSeed(5));
         const world = yield* app.read(World);
         yield* app.tick(1 / 60);
         ringing = false;
@@ -972,9 +975,9 @@ describe("the hash of an app's world", () => {
 
   it.effect("is put back with the game's time by a rewind", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(App.define({ systems: [Drift] }), {
-        seed: 5,
-      });
+      const app = yield* App.make(App.define({ systems: [Drift] })).pipe(
+        Seed.withSeed(5)
+      );
       const world = yield* app.read(World);
       yield* app.tick(1 / 60);
       yield* app.tick(1 / 30);

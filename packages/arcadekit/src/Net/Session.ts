@@ -8,11 +8,10 @@
  * them stay in the same game.
  *
  *   const session = yield* Session.make(Duel, {
- *     seed: 1,
  *     me: "ada",
  *     others: ["grace"],
  *     hz: 60,
- *   })
+ *   }).pipe(Seed.withSeed(1))
  *
  *   yield* session.app.enqueue(Move, { dx: 1 })   // applied on every peer
  *
@@ -447,25 +446,27 @@ export const make = <
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
 > =>
-  Effect.flatMap(build(game, options, options.me), ({ app, take }) =>
-    // Options that describe no game throw, and the app made for them goes.
-    Effect.onError(
-      Effect.sync((): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
-        const ahead = options.ahead ?? 8;
-        return buildPeer(app, take, {
-          game: simulates(game, app.systemOrder),
-          alike: options.alike,
-          me: options.me,
-          others: options.others,
-          hz: options.hz,
-          // A session that predicts nothing would wait for the network on
-          // every tick with no delay.
-          delay: options.delay ?? (ahead === 0 ? 2 : 0),
-          ahead,
-        });
-      }),
-      () => app.close
-    )
+  Effect.flatMap(
+    build(game, options, options.me, "Session.make"),
+    ({ app, take }) =>
+      // Options that describe no game throw, and the app made for them goes.
+      Effect.onError(
+        Effect.sync((): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
+          const ahead = options.ahead ?? 8;
+          return buildPeer(app, take, {
+            game: simulates(game, app.systemOrder),
+            alike: options.alike,
+            me: options.me,
+            others: options.others,
+            hz: options.hz,
+            // A session that predicts nothing would wait for the network on
+            // every tick with no delay.
+            delay: options.delay ?? (ahead === 0 ? 2 : 0),
+            ahead,
+          });
+        }),
+        () => app.close
+      )
   );
 
 /**
@@ -585,7 +586,7 @@ const twice = <E, HU>(
  * fails with `RewindDiverged`, naming the first system after which the
  * hashes differ.
  *
- *   const test = yield* Session.syncTest(Duel, { seed: 1 })
+ *   const test = yield* Session.syncTest(Duel).pipe(Seed.withSeed(1))
  *   for (let i = 0; i < 600; i++) yield* test.tick(1 / 60)
  *
  * The rest of the game sees each tick once. The frame and input stages hear
@@ -617,11 +618,14 @@ export const syncTest = <
   App.External<S, H, P>
 > => {
   const given: App.StartOptions<SV> = start ?? {};
-  return Effect.map(build(game, given), ({ app, take }) => {
-    // What is enqueued from outside is queued for the next tick, as it was.
-    const reins: Reins<App.TickError<S, P>> = take((name, payload) => {
-      reins.deliver(name, payload);
-    });
-    return twice(app, reins);
-  });
+  return Effect.map(
+    build(game, given, undefined, "Session.syncTest"),
+    ({ app, take }) => {
+      // What is enqueued from outside is queued for the next tick, as it was.
+      const reins: Reins<App.TickError<S, P>> = take((name, payload) => {
+        reins.deliver(name, payload);
+      });
+      return twice(app, reins);
+    }
+  );
 };

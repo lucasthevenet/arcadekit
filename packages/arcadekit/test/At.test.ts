@@ -18,7 +18,7 @@ import {
   Timeline,
   World,
 } from "../src/index.ts";
-import { Entity } from "../src/index.ts";
+import { Entity, Seed } from "../src/index.ts";
 
 const Spot = Component.define("at/Spot", { x: Field.f64, z: Field.f64 });
 const Health = Component.define("at/Health", { hp: Field.f64 });
@@ -148,7 +148,7 @@ describe("a view's entity by id, in a game", () => {
     "lets a shot write hp on the enemies the index found, in either table, and on no rock",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Shot);
+        const app = yield* App.make(Shot).pipe(Seed.withSeed(0));
         yield* app.tick(1 / 60);
         const hits = (x: number, z: number) =>
           shots.filter(
@@ -191,8 +191,8 @@ describe("a view's entity by id, in a game", () => {
     "hashes, rewinds and loads as world.set's writes do, and loses the dead",
     () =>
       Effect.gen(function* () {
-        const shot = yield* App.make(Shot, { seed: 4 });
-        const bySet = yield* App.make(ShotBySet, { seed: 4 });
+        const shot = yield* App.make(Shot).pipe(Seed.withSeed(4));
+        const bySet = yield* App.make(ShotBySet).pipe(Seed.withSeed(4));
         const hashes: number[] = [];
         for (let i = 0; i < 12; i++) {
           yield* shot.tick(1 / 60);
@@ -204,7 +204,7 @@ describe("a view's entity by id, in a game", () => {
         // Ten hits kill, and the dead were despawned.
         expect((yield* healthOf(shot)).length).toBeLessThan(enemySpots.length);
 
-        const again = yield* App.make(Shot, { seed: 4 });
+        const again = yield* App.make(Shot).pipe(Seed.withSeed(4));
         for (let i = 0; i < 6; i++) {
           yield* again.tick(1 / 60);
         }
@@ -222,7 +222,7 @@ describe("a view's entity by id, in a game", () => {
 
         const loaded = yield* App.make(Shot, {
           save: yield* Save.decode(Save.encode(save)),
-        });
+        }).pipe(Seed.withSeed(0));
         for (let i = 0; i < 6; i++) {
           yield* loaded.tick(1 / 60);
         }
@@ -264,7 +264,7 @@ describe("a view's entity by id, in a game", () => {
       });
       const app = yield* App.make(
         App.define({ plugins: [Field8], systems: [Strike, Watch] })
-      );
+      ).pipe(Seed.withSeed(0));
       plan.push("none", "read", "write", "none");
       for (let i = 0; i < 4; i++) {
         yield* app.tick(1 / 60);
@@ -295,7 +295,7 @@ describe("a view's entity by id, in a game", () => {
       });
       const app = yield* App.make(
         App.define({ plugins: [Field8], systems: [Cull] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(1 / 60);
       yield* app.tick(1 / 60);
       expect(seen).toEqual([10, undefined]);
@@ -318,7 +318,7 @@ describe("a view's entity by id, in a game", () => {
       });
       const app = yield* App.make(
         App.define({ plugins: [Field8], handlers: [hit] })
-      );
+      ).pipe(Seed.withSeed(0));
       const target = (yield* app.read(
         Query.View(Placed.pipe(Query.with(Health)))
       )).entities()[3]!;

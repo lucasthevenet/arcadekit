@@ -10,6 +10,7 @@ import {
   Field,
   Plugin,
   Save,
+  Seed,
   World,
 } from "../src/index.ts";
 
@@ -43,7 +44,7 @@ it.effect("taking a save hashes none of its bytes", () =>
     );
     const app = yield* App.make(App.define({ plugins: [Dots] }), {
       hashEvery: 0,
-    });
+    }).pipe(Seed.withSeed(0));
     yield* app.tick(1 / 60);
     const world = yield* app.read(World);
     for (const spy of spies) {

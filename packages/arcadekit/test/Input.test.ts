@@ -26,6 +26,7 @@ import {
   Random,
   Replay,
   Save,
+  Seed,
   Setting,
   Singleton,
   State,
@@ -177,7 +178,7 @@ describe("the input stage", () => {
             ],
             handlers: [pause],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         expect(app.inputOrder).toEqual(["First", "Second", "Sometimes"]);
         expect(app.systemOrder).toEqual(["Tick"]);
         expect(app.frameOrder).toEqual(["Draw"]);
@@ -201,7 +202,7 @@ describe("the input stage", () => {
         // An app with no input stage is driven as before.
         const plain = yield* App.make(
           App.define({ systems: [note("Other", "update")] })
-        );
+        ).pipe(Seed.withSeed(0));
         expect(plain.inputOrder).toEqual([]);
         yield* plain.input();
       })
@@ -222,7 +223,9 @@ describe("the input stage", () => {
             source.press("KeyZ");
             seen.push(told(yield* Input.Devices));
           });
-          const app = yield* App.make(App.define({ systems: [A, B] }));
+          const app = yield* App.make(App.define({ systems: [A, B] })).pipe(
+            Seed.withSeed(0)
+          );
           source.press("KeyA");
           source.tap("Space");
           source.move(Input.pointerX, 12.5);
@@ -255,7 +258,9 @@ describe("the input stage", () => {
       const A = System.input("A", function* () {
         seen.push(told(yield* Input.Devices));
       });
-      const app = yield* App.make(App.define({ systems: [A] }));
+      const app = yield* App.make(App.define({ systems: [A] })).pipe(
+        Seed.withSeed(0)
+      );
       yield* app.input();
       expect(seen).toEqual([
         { down: [], pressed: [], released: [], axes: {}, moved: [] },
@@ -275,14 +280,18 @@ describe("the input stage", () => {
       };
       yield* Effect.gen(function* () {
         const Tick = System.tick("Tick", function* () {});
-        const app = yield* App.make(App.define({ systems: [Tick] }));
+        const app = yield* App.make(App.define({ systems: [Tick] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.input();
         yield* app.tick(1);
         expect(samples).toBe(0);
         const Listen = System.input("Listen", function* () {
           yield* Input.Devices;
         });
-        const listening = yield* App.make(App.define({ systems: [Listen] }));
+        const listening = yield* App.make(
+          App.define({ systems: [Listen] })
+        ).pipe(Seed.withSeed(0));
         yield* listening.input();
         yield* listening.input();
         expect(samples).toBe(2);
@@ -338,8 +347,8 @@ describe("the input stage", () => {
               handlers: [bump],
               systems: [Vandal],
             }),
-            { hashEvery: 1, seed: 3 }
-          );
+            { hashEvery: 1 }
+          ).pipe(Seed.withSeed(3));
           yield* app.tick(1);
           const before = yield* hashOf(app);
           expect(yield* thrown(app.input()), what).toThrow(what);
@@ -371,7 +380,7 @@ describe("the input stage", () => {
         });
         app = yield* App.make(
           App.define({ handlers: [bump], systems: [Reach] })
-        );
+        ).pipe(Seed.withSeed(0));
         const made = app;
         reach = Effect.orDie(made.dispatch(Bump));
         expect(yield* thrown(made.input())).toThrow(
@@ -403,7 +412,9 @@ describe("the input stage", () => {
             yield* nested.input();
           }
         });
-        nested = yield* App.make(App.define({ systems: [Nested, Reach] }));
+        nested = yield* App.make(App.define({ systems: [Nested, Reach] })).pipe(
+          Seed.withSeed(0)
+        );
         expect(yield* thrown(nested!.tick(1))).toThrow(
           /App\.input was called from inside a tick/
         );
@@ -420,7 +431,7 @@ describe("the input stage", () => {
         const app = yield* App.make(
           App.define({ plugins: [Docked, Kept], systems: [Scribble] }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const exit = yield* Effect.exit(app.input());
         expect(Exit.isFailure(exit)).toBe(true);
         const error = Result.getOrThrow(Exit.findDefect(exit));
@@ -436,7 +447,7 @@ describe("the input stage", () => {
         const drawn = yield* App.make(
           App.define({ plugins: [Docked, Kept], systems: [Smudge] }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const smudged = Result.getOrThrow(
           Exit.findDefect(yield* Effect.exit(drawn.frame(0)))
         );
@@ -463,7 +474,7 @@ describe("the input stage", () => {
         const app = yield* App.make(
           App.define({ plugins: [Docked], systems: [Scribble] }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const before = yield* hashOf(app);
         const exit = yield* Effect.exit(app.input());
         expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toEqual(
@@ -494,7 +505,7 @@ describe("the input stage", () => {
         const app = yield* App.make(
           App.define({ handlers: [bump], systems: [Press, Point] }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const before = yield* hashOf(app);
         expect(Exit.isSuccess(yield* Effect.exit(app.input()))).toBe(true);
         expect(Exit.isSuccess(yield* Effect.exit(app.frame(0)))).toBe(true);
@@ -529,7 +540,7 @@ describe("the input stage", () => {
           const app = yield* App.make(
             App.define({ handlers: [bump], systems: [Press, Look] }),
             { hashEvery: 0 }
-          );
+          ).pipe(Seed.withSeed(0));
           source.press("Enter");
           yield* app.input();
           expect(yield* pointsOf(app)).toBe(0);
@@ -565,7 +576,7 @@ describe("the input stage", () => {
           });
           const app = yield* App.make(
             App.define({ systems: [Listen, Tick, Draw] })
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Driver.fixedStep(app, { hz: 10 });
           // Frames of 40 ms against ticks of 100 ms.
           source.press("KeyA");
@@ -631,8 +642,10 @@ describe("the input stage", () => {
               hear("Also", also, "input"),
             ],
           })
+        ).pipe(Seed.withSeed(0));
+        const plain = yield* App.make(App.define({ systems: [Land] })).pipe(
+          Seed.withSeed(0)
         );
-        const plain = yield* App.make(App.define({ systems: [Land] }));
         for (let i = 0; i < 3; i++) {
           yield* app.input();
           yield* app.tick(1);
@@ -651,7 +664,7 @@ describe("the input stage", () => {
               hear("Draw", drawn, "frame"),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         const step = Driver.fixedStep(both, { hz: 10 });
         yield* step(0.1);
         yield* step(0.3);
@@ -711,7 +724,7 @@ describe("the input stage", () => {
             handlers: [attempt],
             systems: [hear("Hear", "input", heard, refused)],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         const together = yield* App.make(
           App.define({
             handlers: [attempt],
@@ -720,8 +733,10 @@ describe("the input stage", () => {
               hear("Draw", "frame", drawn, drawnRefused),
             ],
           })
+        ).pipe(Seed.withSeed(0));
+        const bare = yield* App.make(App.define({ handlers: [attempt] })).pipe(
+          Seed.withSeed(0)
         );
-        const bare = yield* App.make(App.define({ handlers: [attempt] }));
         // And one with a frame stage and no input stage.
         const onlyDrawn: number[] = [];
         const shown = yield* App.make(
@@ -729,7 +744,7 @@ describe("the input stage", () => {
             handlers: [attempt],
             systems: [hear("Draw", "frame", onlyDrawn, [])],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         for (const by of [1, 9, 3]) {
           for (const app of [alone, together, bare, shown]) {
             // What the action emits, it emits before the tick's systems
@@ -807,7 +822,7 @@ describe("the input stage", () => {
               handlers: [emit],
               systems: [late(stage, () => listening, heard)],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           for (let tick = 1; tick <= 6; tick++) {
             listening = tick === 6;
             yield* app.input();
@@ -839,7 +854,7 @@ describe("the input stage", () => {
         const ticked = function* (ticks: number) {
           const app = yield* App.make(
             App.define({ handlers: [emit], systems: [Hear] })
-          );
+          ).pipe(Seed.withSeed(0));
           for (let i = 0; i < ticks; i++) {
             yield* app.enqueue(Emit);
             yield* app.tick(1);
@@ -874,7 +889,7 @@ describe("the input stage", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
             hashEvery: 0,
-          });
+          }).pipe(Seed.withSeed(0));
           // With no `app.input()`, the key is not heard.
           source.press("ArrowRight");
           yield* app.tick(1);
@@ -924,7 +939,9 @@ describe("the input stage", () => {
         const Tick = System.tick("Tick", function* () {
           ticked++;
         });
-        const app = yield* App.make(App.define({ systems: [Read, Tick] }));
+        const app = yield* App.make(App.define({ systems: [Read, Tick] })).pipe(
+          Seed.withSeed(0)
+        );
         const exit = yield* Effect.exit(app.input());
         expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(
           NoKeyboard
@@ -950,7 +967,7 @@ describe("the input stage", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
             hashEvery: 1,
-          });
+          }).pipe(Seed.withSeed(0));
           source.press("ArrowRight");
           yield* app.input();
           yield* app.tick(1);
@@ -990,7 +1007,7 @@ describe("the input stage", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Fail], handlers: [award] })
-        );
+        ).pipe(Seed.withSeed(0));
         const exit = yield* Effect.exit(app.input());
         expect(Exit.isFailure(exit)).toBe(true);
         expect(
@@ -1008,7 +1025,7 @@ describe("the input stage", () => {
         });
         const waiting = yield* App.make(
           App.define({ systems: [Wait], handlers: [award] })
-        );
+        ).pipe(Seed.withSeed(0));
         expect(yield* thrown(waiting.input())).toThrow(
           /System "Wait" did not finish within the input stage/
         );
@@ -1033,9 +1050,9 @@ describe("the input stage", () => {
         const Jitter = System.input("Jitter", function* () {
           drawn.push((yield* Random).next());
         });
-        const app = yield* App.make(App.define({ systems: [Jitter] }), {
-          seed: 5,
-        });
+        const app = yield* App.make(App.define({ systems: [Jitter] })).pipe(
+          Seed.withSeed(5)
+        );
         const before = yield* hashOf(app);
         yield* app.input();
         yield* app.input();
@@ -1064,18 +1081,22 @@ describe("the picture of the devices in the world", () => {
       (yield* Input.Keyboard).pressed("Space");
     });
     for (const system of reads) {
-      expectTypeOf(App.make(App.define({ systems: [system] }))).not.toExtend<
-        Effect.Effect<unknown, never>
-      >();
       expectTypeOf(
-        App.make(App.define({ plugins: [Input.plugin], systems: [system] }))
+        App.make(App.define({ systems: [system] })).pipe(Seed.withSeed(0))
+      ).not.toExtend<Effect.Effect<unknown, never>>();
+      expectTypeOf(
+        App.make(
+          App.define({ plugins: [Input.plugin], systems: [system] })
+        ).pipe(Seed.withSeed(0))
       ).toExtend<Effect.Effect<unknown, never>>();
     }
-    expectTypeOf(App.make(App.define({ handlers: [press] }))).not.toExtend<
-      Effect.Effect<unknown, never>
-    >();
     expectTypeOf(
-      App.make(App.define({ plugins: [Input.plugin], handlers: [press] }))
+      App.make(App.define({ handlers: [press] })).pipe(Seed.withSeed(0))
+    ).not.toExtend<Effect.Effect<unknown, never>>();
+    expectTypeOf(
+      App.make(App.define({ plugins: [Input.plugin], handlers: [press] })).pipe(
+        Seed.withSeed(0)
+      )
     ).toExtend<Effect.Effect<unknown, never>>();
   });
 
@@ -1098,7 +1119,7 @@ describe("the picture of the devices in the world", () => {
               plugins: [Input.plugin],
               systems: [look("First"), look("Second")],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -1226,7 +1247,7 @@ describe("the picture of the devices in the world", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Input.plugin], systems: [Look] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.input();
         yield* app.tick(1);
         expect(seen).toEqual({
@@ -1311,8 +1332,7 @@ describe("the picture of the devices in the world", () => {
         const { hashes, played, text, ticks } = yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
             hashEvery: 1,
-            seed: 9,
-          });
+          }).pipe(Seed.withSeed(9));
           const step = Driver.fixedStep(app, { hz: 10 });
           const tickHashes: number[] = [];
           const frame = Effect.fnUntraced(function* () {
@@ -1394,7 +1414,7 @@ describe("the picture of the devices in the world", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
             hashEvery: 0,
-          });
+          }).pipe(Seed.withSeed(0));
           const Bare = Plugin.make("Bare", {
             setup: Effect.map(Commands.spawns(Ship), (commands) => {
               commands.spawn(Ship.of({ x: 0, shots: 0 }));
@@ -1402,7 +1422,7 @@ describe("the picture of the devices in the world", () => {
           });
           const bare = yield* App.make(App.define({ plugins: [Bare] }), {
             hashEvery: 0,
-          });
+          }).pipe(Seed.withSeed(0));
           for (let i = 0; i < 3; i++) {
             yield* app.input();
             yield* app.tick(1);
@@ -1428,8 +1448,12 @@ describe("the picture of the devices in the world", () => {
     "holds the same data for the same buttons, in whatever order they went down",
     () =>
       Effect.gen(function* () {
-        const one = yield* App.make(App.define({ plugins: [Input.plugin] }));
-        const two = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const one = yield* App.make(
+          App.define({ plugins: [Input.plugin] })
+        ).pipe(Seed.withSeed(0));
+        const two = yield* App.make(
+          App.define({ plugins: [Input.plugin] })
+        ).pipe(Seed.withSeed(0));
         yield* one.dispatch(Input.Report, {
           down: ["KeyB", "KeyA"],
           axes: { PointerY: 2, PointerX: 1 },
@@ -1440,7 +1464,9 @@ describe("the picture of the devices in the world", () => {
         });
         expect(yield* hashOf(one)).toBe(yield* hashOf(two));
         // An axis back at 0 is one nobody moved.
-        const still = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const still = yield* App.make(
+          App.define({ plugins: [Input.plugin] })
+        ).pipe(Seed.withSeed(0));
         yield* still.dispatch(Input.Report, { down: ["KeyA", "KeyB"] });
         yield* one.dispatch(Input.Report, {
           axes: { PointerX: 0, PointerY: 0 },
@@ -1450,14 +1476,16 @@ describe("the picture of the devices in the world", () => {
         // was let go and pressed again, and is held.
         const repressed = yield* App.make(
           App.define({ plugins: [Input.plugin] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* repressed.dispatch(Input.Report, { down: ["KeyA"] });
         yield* repressed.tick(1);
         yield* repressed.dispatch(Input.Report, {
           down: ["KeyA"],
           up: ["KeyA"],
         });
-        const held = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const held = yield* App.make(
+          App.define({ plugins: [Input.plugin] })
+        ).pipe(Seed.withSeed(0));
         yield* held.dispatch(Input.Report, { down: ["KeyA"] });
         yield* held.tick(1);
         expect(yield* hashOf(repressed)).not.toBe(yield* hashOf(held));
@@ -1468,7 +1496,7 @@ describe("the picture of the devices in the world", () => {
         });
         const looking = yield* App.make(
           App.define({ plugins: [Input.plugin], systems: [Look] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* looking.dispatch(Input.Report, { down: ["KeyA"] });
         yield* looking.tick(1);
         yield* looking.dispatch(Input.Report, { down: ["KeyA"], up: ["KeyA"] });
@@ -1487,7 +1515,9 @@ describe("the picture of the devices in the world", () => {
         );
         expect(Exit.isSuccess(again)).toBe(true);
         expect(yield* hashOf(one)).toBe(before);
-        const fresh = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const fresh = yield* App.make(
+          App.define({ plugins: [Input.plugin] })
+        ).pipe(Seed.withSeed(0));
         const empty = yield* hashOf(fresh);
         expect(
           Exit.isSuccess(
@@ -1510,10 +1540,12 @@ describe("the picture of the devices in the world", () => {
     "keeps the ticks a button last went down and up in, after it went up, and changes them only when it goes down again",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const app = yield* App.make(
+          App.define({ plugins: [Input.plugin] })
+        ).pipe(Seed.withSeed(0));
         const pressedLater = yield* App.make(
           App.define({ plugins: [Input.plugin] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.dispatch(Input.Report, { down: ["KeyA", "KeyB"] });
         yield* pressedLater.dispatch(Input.Report, { down: ["KeyB"] });
         yield* app.tick(1);
@@ -1551,7 +1583,7 @@ describe("the picture of the devices in the world", () => {
         const { hashes, log } = yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
             hashEvery: 0,
-          });
+          }).pipe(Seed.withSeed(0));
           const step = Driver.fixedStep(app, { hz: 10 });
           const seen: number[] = [];
           const moves: (() => void)[] = [
@@ -1573,7 +1605,7 @@ describe("the picture of the devices in the world", () => {
         // peer on another machine is, or a recording played back at speed.
         const app = yield* App.make(App.define({ plugins: [Flying] }), {
           hashEvery: 0,
-        });
+        }).pipe(Seed.withSeed(0));
         const step = Driver.fixedStep(app, { hz: 10 });
         for (let tick = 0; tick < hashes.length; tick++) {
           for (const entry of log.filter((one) => one.tick === tick)) {
@@ -1604,7 +1636,7 @@ describe("the picture of the devices in the world", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
             hashEvery: 0,
-          });
+          }).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -1640,7 +1672,9 @@ describe("the picture of the devices in the world", () => {
     "refuses a report that is not one, as any action's payload is checked",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ plugins: [Input.plugin] }));
+        const app = yield* App.make(
+          App.define({ plugins: [Input.plugin] })
+        ).pipe(Seed.withSeed(0));
         const before = yield* hashOf(app);
         for (const payload of [
           { down: "KeyA" },
@@ -1672,7 +1706,9 @@ describe("the picture of the devices in the world", () => {
       Effect.gen(function* () {
         const source = Input.makeManualSource();
         const save = yield* Effect.gen(function* () {
-          const app = yield* App.make(App.define({ plugins: [Flying] }));
+          const app = yield* App.make(App.define({ plugins: [Flying] })).pipe(
+            Seed.withSeed(0)
+          );
           source.press("ArrowRight");
           source.move(Input.pointerX, 50);
           yield* app.input();
@@ -1685,7 +1721,7 @@ describe("the picture of the devices in the world", () => {
         // Loaded with no devices and never asked to read any: the key is held.
         const app = yield* App.make(App.define({ plugins: [Flying] }), {
           save,
-        });
+        }).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.tick(1);
         expect((yield* ship(app)).x).toBe(30);
@@ -1695,7 +1731,7 @@ describe("the picture of the devices in the world", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
             save,
-          });
+          }).pipe(Seed.withSeed(0));
           yield* app.input();
           yield* app.tick(1);
           expect((yield* ship(app)).x).toBe(10);
@@ -1708,7 +1744,7 @@ describe("the picture of the devices in the world", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Flying] }), {
             save,
-          });
+          }).pipe(Seed.withSeed(0));
           yield* app.input();
           expect(reports(app)).toEqual([
             { up: ["ArrowRight"], axes: { PointerX: 0 } },
@@ -1753,7 +1789,7 @@ describe("the picture of the devices in the world", () => {
               handlers: [probe],
               systems: [Probing, Look],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -1794,9 +1830,11 @@ describe("the picture of the devices in the world", () => {
       const left = Input.makeManualSource();
       const right = Input.makeManualSource();
       const one = yield* App.make(App.define({ plugins: [Flying] })).pipe(
+        Seed.withSeed(0),
         withSource(left)
       );
       const two = yield* App.make(App.define({ plugins: [Flying] })).pipe(
+        Seed.withSeed(0),
         withSource(right)
       );
       left.press("ArrowLeft");
@@ -1838,7 +1876,7 @@ describe("the picture of the devices in the world", () => {
               handlers: [shoot],
               systems: [Draw],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           expect(yield* Effect.exit(app.dispatch(Shoot))).toEqual(
             Exit.fail(NotHeld.make({}))
           );
@@ -1897,7 +1935,7 @@ describe("the picture of the devices in the world", () => {
           });
           const app = yield* App.make(
             App.define({ plugins: [Input.plugin], systems: [Flash] })
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -1968,7 +2006,7 @@ describe("the picture of the devices in the world", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Input.plugin], systems: [Flash] })
-        );
+        ).pipe(Seed.withSeed(0));
         const moment = yield* Timeline.capture(app);
         yield* app.dispatch(Input.Report, { down: ["KeyA"] });
         yield* app.tick(1);
@@ -2001,7 +2039,7 @@ describe("the picture of the devices in the world", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Input.plugin], systems: [Flash] })
-        );
+        ).pipe(Seed.withSeed(0));
         // A game that runs ahead, as a rollback session does: it draws what
         // it predicted, goes back past what it drew, and runs those ticks
         // again with what it now knows.
@@ -2045,13 +2083,13 @@ describe("the picture of the devices in the world", () => {
           }
         });
         const Game = App.define({ plugins: [Input.plugin], systems: [Flash] });
-        const played = yield* App.make(Game);
+        const played = yield* App.make(Game).pipe(Seed.withSeed(0));
         yield* played.tick(1);
         yield* played.dispatch(Input.Report, { down: ["KeyA"] });
         yield* played.tick(1);
         const save = yield* Save.make(played);
         // Another app, which has drawn nothing past its first tick, loads it.
-        const app = yield* App.make(Game);
+        const app = yield* App.make(Game).pipe(Seed.withSeed(0));
         yield* app.frame();
         yield* Save.load(app, save);
         yield* app.frame();
@@ -2094,7 +2132,7 @@ describe("the picture of the devices in the world", () => {
             systems: [Flash],
           }),
           { me: "ada", others: ["grace"], hz: 60, ahead: 8 }
-        ).pipe(withSource(source));
+        ).pipe(Seed.withSeed(0), withSource(source));
         const step = Effect.fnUntraced(function* () {
           expect(yield* ada.tick()).toBe(true);
           yield* ada.frame(0);
@@ -2176,10 +2214,14 @@ describe("controls", () => {
     for (const system of reads) {
       // Input.plugin keeps the devices, and declares no control.
       expectTypeOf(
-        App.make(App.define({ plugins: [Input.plugin], systems: [system] }))
+        App.make(
+          App.define({ plugins: [Input.plugin], systems: [system] })
+        ).pipe(Seed.withSeed(0))
       ).not.toExtend<Effect.Effect<unknown, never>>();
       expectTypeOf(
-        App.make(App.define({ plugins: [Controls], systems: [system] }))
+        App.make(App.define({ plugins: [Controls], systems: [system] })).pipe(
+          Seed.withSeed(0)
+        )
       ).toExtend<Effect.Effect<unknown, never>>();
     }
     const Probe = Action.define("in/ProbeJump");
@@ -2187,10 +2229,14 @@ describe("controls", () => {
       void (yield* Input.Read(Jump)).pressed;
     });
     expectTypeOf(
-      App.make(App.define({ plugins: [Input.plugin], handlers: [probe] }))
+      App.make(App.define({ plugins: [Input.plugin], handlers: [probe] })).pipe(
+        Seed.withSeed(0)
+      )
     ).not.toExtend<Effect.Effect<unknown, never>>();
     expectTypeOf(
-      App.make(App.define({ plugins: [Controls], handlers: [probe] }))
+      App.make(App.define({ plugins: [Controls], handlers: [probe] })).pipe(
+        Seed.withSeed(0)
+      )
     ).toExtend<Effect.Effect<unknown, never>>();
     expectTypeOf(Input.Read(Jump)).toEqualTypeOf<
       Effect.Effect<Input.ButtonState, never, Input.Declared<"in/Jump">>
@@ -2259,7 +2305,7 @@ describe("controls", () => {
           const app = yield* App.make(
             App.define({ plugins: [Controls], systems: [Look] }),
             { hashEvery: 0 }
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -2304,7 +2350,7 @@ describe("controls", () => {
           // A report from elsewhere drives it, with no input stage run.
           const bare = yield* App.make(
             App.define({ plugins: [Controls], systems: [Look] })
-          );
+          ).pipe(Seed.withSeed(0));
           seen.length = 0;
           yield* bare.dispatch(Input.Report, { down: ["in/Jump"] });
           yield* bare.tick(1);
@@ -2326,7 +2372,7 @@ describe("controls", () => {
           });
           const app = yield* App.make(
             App.define({ plugins: [Controls], systems: [Look] })
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -2402,7 +2448,7 @@ describe("controls", () => {
           });
           const app = yield* App.make(
             App.define({ plugins: [Controls], systems: [Look, Hear, Flash] })
-          );
+          ).pipe(Seed.withSeed(0));
           source.press("KeyW");
           source.move(Input.pointerX, 12);
           source.move(Input.pointerY, 34);
@@ -2456,9 +2502,11 @@ describe("controls", () => {
         const source = Input.makeManualSource();
         const other = Input.makeManualSource();
         const app = yield* App.make(Game, { hashEvery: 0 }).pipe(
+          Seed.withSeed(0),
           withSource(source)
         );
         const plain = yield* App.make(Plain, { hashEvery: 0 }).pipe(
+          Seed.withSeed(0),
           withSource(other)
         );
         const step = Effect.fnUntraced(function* () {
@@ -2493,6 +2541,7 @@ describe("controls", () => {
         const taken = yield* Effect.exit(Save.make(app));
         assert(Exit.isSuccess(taken));
         const loaded = yield* App.make(Game, { save: taken.value }).pipe(
+          Seed.withSeed(0),
           withSource(other)
         );
         shown.length = 0;
@@ -2531,7 +2580,7 @@ describe("controls", () => {
           const app = yield* App.make(
             App.define({ plugins: [Controls], systems: [Choose, Hear, Look] }),
             { hashEvery: 0 }
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -2583,7 +2632,7 @@ describe("controls", () => {
           const app = yield* App.make(
             App.define({ plugins: [Controls], systems: [Choose, Hear, Look] }),
             { hashEvery: 0 }
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -2621,7 +2670,7 @@ describe("controls", () => {
           const app = yield* App.make(
             App.define({ plugins: [Controls], systems: [Look] }),
             { hashEvery: 0 }
-          );
+          ).pipe(Seed.withSeed(0));
           const settings = Input.settingsOf(app, Controls);
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
@@ -2677,7 +2726,7 @@ describe("controls", () => {
           const app = yield* App.make(
             App.define({ plugins: [Controls], systems: [Look, Draw] }),
             { hashEvery: 0 }
-          );
+          ).pipe(Seed.withSeed(0));
           const settings = Input.settingsOf(app, Controls);
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
@@ -2731,7 +2780,7 @@ describe("controls", () => {
               App.define({
                 plugins: [Controls, Input.controls("in/More", [Again])],
               })
-            )
+            ).pipe(Seed.withSeed(0))
           )
         ).toThrow(
           'The control "in/Jump" was declared where "in/Jump" already was'
@@ -2743,7 +2792,7 @@ describe("controls", () => {
               App.define({
                 plugins: [Controls, Input.controls("in/Half", [Half])],
               })
-            )
+            ).pipe(Seed.withSeed(0))
           )
         ).toThrow(
           'The control "in/Move.x" was declared where "in/Move" already was'
@@ -2805,12 +2854,11 @@ describe("each player's controls", () => {
         const join = Effect.fnUntraced(function* (me: string, other: string) {
           const source = Input.makeManualSource();
           const session = yield* Session.make(Drawn, {
-            seed: 1,
             me,
             others: [other],
             hz: 30,
             ahead: 8,
-          }).pipe(withSource(source));
+          }).pipe(Seed.withSeed(1), withSource(source));
           return { me, other, source, session };
         });
         const ada = yield* join("ada", "grace");
@@ -2880,7 +2928,7 @@ describe("each player's controls", () => {
           });
           const app = yield* App.make(
             App.define({ plugins: [Duo], systems: [Look] })
-          );
+          ).pipe(Seed.withSeed(0));
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
             yield* app.tick(1);
@@ -2914,7 +2962,7 @@ describe("each player's controls", () => {
           });
           const peeking = yield* App.make(
             App.define({ plugins: [Duo], systems: [Peek] })
-          );
+          ).pipe(Seed.withSeed(0));
           const died = yield* Effect.exit(peeking.input());
           expect(
             Exit.isFailure(died) && Cause.pretty(died.cause).includes("grace")
@@ -2974,7 +3022,7 @@ describe("an input system", () => {
           done.length = 0;
           const app = yield* App.make(App.define({ plugins: [Game] }), {
             hashEvery: 0,
-          });
+          }).pipe(Seed.withSeed(0));
           expect(app.inputOrder).toEqual(["arcadekit/Input.Read", "in/Issue"]);
           const step = Effect.fnUntraced(function* () {
             yield* app.input();
@@ -3021,7 +3069,7 @@ describe("an input system", () => {
           done.length = 0;
           const app = yield* App.make(App.define({ plugins: [Game] }), {
             hashEvery: 1,
-          });
+          }).pipe(Seed.withSeed(0));
           source.press("Space");
           source.move(Input.pointerX, 7);
           yield* app.input();
@@ -3065,7 +3113,7 @@ describe("an input system", () => {
               handlers: [Action.handler(Step, function* () {})],
               systems: [Walk],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           source.move(Input.pointerX, 2);
           yield* app.input();
           source.move(Input.pointerX, 2.5);
@@ -3082,7 +3130,7 @@ describe("an input system", () => {
       yield* Effect.gen(function* () {
         const app = yield* App.make(
           App.define({ plugins: [Keys], systems: [Issue] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.input();
         source.press("Space");
         expect(yield* thrown(app.input())).toThrow(
@@ -3161,7 +3209,7 @@ describe("a platformer", () => {
         const store = Setting.makeMemory();
         // What a page does when its game starts: the keys it kept, applied.
         const start = Effect.fnUntraced(function* () {
-          const game = yield* Test.make(Platformer, { seed: 3 });
+          const game = yield* Test.make(Platformer).pipe(Seed.withSeed(3));
           const settings = Input.settingsOf(game.app, Controls);
           yield* settings.rebind(Jump, yield* Setting.get(JumpKeys));
           return { game, settings };
@@ -3234,7 +3282,7 @@ describe("a platformer", () => {
           ),
         ];
         expect(refused.length).toBe(2);
-        const bare = yield* App.make(App.define({}));
+        const bare = yield* App.make(App.define({})).pipe(Seed.withSeed(0));
         expect(() => Input.settingsOf(bare, Controls)).toThrow(
           'Input.settingsOf was given an app without the plugin "pf/Controls"'
         );
@@ -3246,7 +3294,7 @@ describe("a platformer", () => {
     () =>
       Effect.gen(function* () {
         flashes.length = 0;
-        const game = yield* Test.make(Platformer, { seed: 3 });
+        const game = yield* Test.make(Platformer).pipe(Seed.withSeed(3));
         const hero = Effect.fnUntraced(function* () {
           const { jumps, x, y } = yield* game.app.read(Singleton.Read(Hero));
           return { jumps, x: Math.round(x * 1000) / 1000, y };
@@ -3306,7 +3354,8 @@ describe("a platformer", () => {
       Effect.gen(function* () {
         flashes.length = 0;
         const source = Input.makeManualSource();
-        const test = yield* Session.syncTest(Platformer, { seed: 3 }).pipe(
+        const test = yield* Session.syncTest(Platformer).pipe(
+          Seed.withSeed(3),
           withSource(source)
         );
         const steps = Effect.fnUntraced(function* (count: number) {

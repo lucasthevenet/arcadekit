@@ -17,6 +17,7 @@ import {
   EntityId,
   Plugin,
   Query,
+  Seed,
   State,
   System,
   Transform3d,
@@ -175,7 +176,7 @@ const play = Effect.fnUntraced(function* (
   loader: Layer.Layer<never> = files
 ) {
   const renderer = makeRenderer();
-  const made = App.make(game);
+  const made = App.make(game).pipe(Seed.withSeed(0));
   const app = yield* made.pipe(
     Effect.provide(Layer.mergeAll(renderer.layer, loader, Logger.layer([])))
   );
@@ -734,7 +735,7 @@ describe("instances whose look is made of assets", () => {
               ),
             ],
           })
-        ).pipe(Effect.provide(renderer.layer));
+        ).pipe(Seed.withSeed(0), Effect.provide(renderer.layer));
         yield* app.frame();
         expect(renderer.drew).toEqual(["ta/Plain"]);
         yield* app.close;

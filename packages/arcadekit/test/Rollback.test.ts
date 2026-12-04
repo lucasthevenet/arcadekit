@@ -12,6 +12,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   Singleton,
   System,
   Time,
@@ -399,7 +400,7 @@ describe("a rollback session", () => {
           others: ["grace"],
           hz: HZ,
           ahead: 8,
-        });
+        }).pipe(Seed.withSeed(0));
         expect(yield* ada.tick()).toBe(true);
         yield* ada.frame(0);
         yield* ada.app.enqueue(Ring, {});
@@ -426,12 +427,11 @@ describe("a rollback session", () => {
       // A session of its own each time it is asked for, no tick run yet.
       const counted = Effect.map(
         Session.make(CoinGame, {
-          seed: 5,
           hashEvery: 1,
           me: "ada",
           others: ["grace"],
           hz: HZ,
-        }),
+        }).pipe(Seed.withSeed(5)),
         (session) => session
       );
       // Grace says everything before ada runs: ada is sure of every tick.
@@ -487,12 +487,11 @@ describe("a rollback session", () => {
     () =>
       Effect.gen(function* () {
         const session = yield* Session.make(CoinGame, {
-          seed: 5,
           hashEvery: 1,
           me: "ada",
           others: ["grace"],
           hz: HZ,
-        });
+        }).pipe(Seed.withSeed(5));
         expect(session.ahead).toBe(8);
         expect(session.delay).toBe(0);
         let ran = 0;
@@ -504,13 +503,12 @@ describe("a rollback session", () => {
           expect(
             yield* thrown(
               Session.make(CoinGame, {
-                seed: 5,
                 hashEvery: 1,
                 me: "ada",
                 others: [],
                 hz: HZ,
                 ahead,
-              })
+              }).pipe(Seed.withSeed(5))
             )
           ).toThrow(/runs ahead is a whole number of ticks, 0 or more/u);
         }
@@ -673,7 +671,7 @@ describe("a rollback session", () => {
             others: ["grace"],
             hz: HZ,
           }
-        );
+        ).pipe(Seed.withSeed(0));
         const { app } = session;
         expect(yield* Effect.exit(session.tick())).toEqual(Exit.succeed(true));
         expect(yield* Effect.exit(session.tick())).toEqual(Exit.succeed(true));
@@ -742,7 +740,7 @@ describe("a rollback session", () => {
             handlers: [halt],
           }),
           { me: "ada", others: ["grace"], hz: HZ, ahead: 10 }
-        );
+        ).pipe(Seed.withSeed(0));
         const { app } = session;
         const dots = (yield* app.read(Query.View(Dots))).entities();
         // Ahead of grace, who has said nothing: every tick is a guess.

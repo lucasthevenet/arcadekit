@@ -11,7 +11,7 @@ The examples use [Vitest](https://vitest.dev) with [`@effect/vitest`](https://gi
 
 ```ts title="rules.test.ts"
 import { expect, it } from "@effect/vitest";
-import { Action, App, Field, Plugin, Singleton, Test } from "arcadekit";
+import { Action, App, Field, Plugin, Seed, Singleton, Test } from "arcadekit";
 import { Effect, Schema } from "effect";
 
 const Score = Singleton.define(
@@ -31,7 +31,9 @@ export const Rules = Plugin.make("game/Rules", {
 
 it.effect("adds points", () =>
   Effect.gen(function* () {
-    const game = yield* Test.make(App.define({ plugins: [Rules] }));
+    const game = yield* Test.make(App.define({ plugins: [Rules] })).pipe(
+      Seed.withSeed(1)
+    );
     yield* game.app.enqueue(Add, { points: 3 });
     yield* game.step();
     expect((yield* game.app.read(Singleton.Read(Score))).points).toBe(3);
@@ -39,7 +41,7 @@ it.effect("adds points", () =>
 );
 ```
 
-`Test.make(game, options)` makes the game's app with a stand-in for each thing a page provides, and hands them back beside it: `game.input`, the devices, `game.sound`, what was played, `game.files`, where files come from, and `game.ui`, the bridge of a game with `View.plugin`. It takes how the app starts as `App.make` does, `seed` or `save`, with the `files` the game loads and the `delta` of a tick.
+`Test.make(game, options)` makes the game's app with a stand-in for each thing a page provides, and hands them back beside it: `game.input`, the devices, `game.sound`, what was played, `game.files`, where files come from, and `game.ui`, the bridge of a game with `View.plugin`. It takes how the app starts as `App.make` does, with the `files` the game loads and the `delta` of a tick. A new game needs `Seed.withSeed`, and with no seed and no save it dies. A save is loaded as it is.
 
 - `yield* game.step()` runs one frame of a driver that ticks every frame: the input stage, one tick, then the frame stage, which plays the sound and publishes the views.
 - `yield* game.rest()` steps until the app is settled, as a driver that ticks only when needed would, and succeeds with the number of ticks it ran. It dies after 1000 ticks, or the limit it is given, for a game that never settles.
@@ -76,7 +78,7 @@ it.effect("hears a key and a stick", () =>
         plugins: [Rules, Input.controls("game/Controls", [Coin, Lean])],
         systems: [Count],
       })
-    );
+    ).pipe(Seed.withSeed(1));
     game.input.press("Space");
     game.input.move(Input.padAxis(0, 0), 0.8);
     yield* game.step(); // reads the devices, then ticks
@@ -98,7 +100,7 @@ it.effect("plays nothing when nothing happens", () =>
   Effect.gen(function* () {
     const game = yield* Test.make(
       App.define({ plugins: [Rules, Sound.plugin] })
-    );
+    ).pipe(Seed.withSeed(1));
     yield* game.step();
     expect(game.sound.played).toEqual([]);
   })
@@ -129,7 +131,7 @@ it.effect("starts with the points the level's file says", () =>
         systems: [Assets.during(Level)],
       }),
       { files: { "/level.json": "5" } }
-    );
+    ).pipe(Seed.withSeed(1));
     yield* game.step(); // loads the file in its frame
     yield* game.step(); // hands it to the rules
     expect((yield* game.app.read(Singleton.Read(Score))).points).toBe(5);

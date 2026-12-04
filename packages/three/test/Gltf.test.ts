@@ -8,6 +8,7 @@ import {
   Commands,
   Component,
   Plugin,
+  Seed,
   State,
   System,
   Transform3d,
@@ -750,6 +751,7 @@ describe("a level's models", () => {
             ],
           })
         ).pipe(
+          Seed.withSeed(0),
           Effect.provide(
             Layer.mergeAll(
               renderer,

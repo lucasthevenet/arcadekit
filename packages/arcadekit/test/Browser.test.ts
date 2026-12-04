@@ -36,6 +36,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   Setting,
   Sound,
   System,
@@ -270,7 +271,9 @@ describe("a page's display", () => {
       let app: App.Any<never> | undefined;
       const fiber = yield* Effect.forkChild(
         Effect.gen(function* () {
-          app = yield* App.make(App.define({ systems: [Roll] }));
+          app = yield* App.make(App.define({ systems: [Roll] })).pipe(
+            Seed.withSeed(0)
+          );
           return yield* Driver.frames(app, { hz: 60 });
         }).pipe(Effect.provideService(Driver.Display, Browser.display)),
         { startImmediately: true }
@@ -760,6 +763,7 @@ describe("a page's devices", () => {
         // with it, and heard after it.
         const app = yield* Effect.scoped(
           App.make(App.define({ plugins: [Flying] })).pipe(
+            Seed.withSeed(0),
             Effect.provide(
               Browser.layer({ window: page, gamepads: () => [], sounds: false })
             )
@@ -809,8 +813,12 @@ describe("a page's devices", () => {
       Effect.gen(function* () {
         const page = new Listened();
         const [one, two] = yield* Effect.gen(function* () {
-          const one = yield* App.make(App.define({ plugins: [Flying] }));
-          const two = yield* App.make(App.define({ plugins: [Flying] }));
+          const one = yield* App.make(App.define({ plugins: [Flying] })).pipe(
+            Seed.withSeed(0)
+          );
+          const two = yield* App.make(App.define({ plugins: [Flying] })).pipe(
+            Seed.withSeed(0)
+          );
           expect(page.total).toBe(16);
           page.send("keydown", { code: "Space", repeat: false });
           page.send("keyup", { code: "Space" });
@@ -844,7 +852,9 @@ describe("a page's devices", () => {
       const page = new Listened();
       yield* run(
         Effect.gen(function* () {
-          const app = yield* App.make(App.define({ plugins: [Flying] }));
+          const app = yield* App.make(App.define({ plugins: [Flying] })).pipe(
+            Seed.withSeed(0)
+          );
           const step = Driver.fixedStep(app, { hz: 10 });
           page.send("keydown", { code: "ArrowRight", repeat: false });
           yield* step(0.1);
@@ -1042,7 +1052,7 @@ describe("a page's devices", () => {
           Effect.gen(function* () {
             const app = yield* App.make(
               App.define({ plugins: [Input.plugin], systems: [Look] })
-            );
+            ).pipe(Seed.withSeed(0));
             const at = { clientX: 0, clientY: 0 };
             document.pointerLockElement = page;
             document.send("pointerlockchange");
@@ -1192,7 +1202,7 @@ describe("a page's devices", () => {
           Effect.gen(function* () {
             const app = yield* App.make(
               App.define({ plugins: [Input.plugin], systems: [Steer] })
-            );
+            ).pipe(Seed.withSeed(0));
             const finger = (pointerId: number, clientX: number) => ({
               pointerType: "touch",
               pointerId,
@@ -1344,7 +1354,7 @@ describe("Browser.layer", () => {
               const run = yield* Driver.start(
                 App.define({ plugins: [Flying] }),
                 { hz: 60 }
-              );
+              ).pipe(Seed.withSeed(0));
               made = run.app;
               return yield* run.join;
             })
@@ -1610,7 +1620,7 @@ describe("a page that plays on while it is hidden", () => {
               const run = yield* Driver.start(
                 App.define({ plugins: [Flying] }),
                 { hz: 60 }
-              );
+              ).pipe(Seed.withSeed(0));
               made = run.app;
               display = yield* Driver.Display;
               return yield* Effect.never;
@@ -1668,14 +1678,13 @@ describe("a page that plays on while it is hidden", () => {
               const run = yield* Driver.start(
                 Effect.flatMap(
                   Session.make(App.define({ plugins: [Flying] }), {
-                    seed: 1,
                     me: "ada",
                     others: ["grace"],
                     hz: 60,
-                  }),
+                  }).pipe(Seed.withSeed(1)),
                   Transport.connect
                 )
-              );
+              ).pipe(Seed.withSeed(0));
               online = run.app;
               return yield* Effect.never;
             })
@@ -1770,7 +1779,9 @@ describe("what a page keeps beyond a visit", () => {
         const page = makeStorage();
         vi.stubGlobal("localStorage", page.storage);
         const Volume = Setting.define("br/Volume", Schema.Number, 1);
-        const app = yield* App.make(App.define({ plugins: [Flying] }));
+        const app = yield* App.make(App.define({ plugins: [Flying] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.tick(1 / 60);
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         const hash = (yield* app.read(World)).hash();
@@ -1841,7 +1852,9 @@ describe("what a page keeps beyond a visit", () => {
         vi.stubGlobal("localStorage", page.storage);
         page.fill();
         const Volume = Setting.define("br/Loudness", Schema.Number, 1);
-        const app = yield* App.make(App.define({ plugins: [Flying] }));
+        const app = yield* App.make(App.define({ plugins: [Flying] })).pipe(
+          Seed.withSeed(0)
+        );
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         const written = yield* Effect.flip(
           Save.write("auto", save).pipe(
@@ -2009,7 +2022,7 @@ describe("Browser.runMain", () => {
               const run = yield* Driver.start(
                 App.define({ plugins: [Sound] }),
                 { hz: 60 }
-              );
+              ).pipe(Seed.withSeed(0));
               made = run.app;
               return yield* run.join;
             })
@@ -2081,14 +2094,16 @@ describe("Browser.runMain", () => {
       Driver.run(
         Effect.flatMap(
           Session.make(App.define({ plugins: [Flying] }), {
-            seed: 1,
             me: "ada",
             others: ["grace"],
             hz: 60,
-          }),
+          }).pipe(Seed.withSeed(1)),
           Transport.connect
         )
-      ).pipe(Effect.provide(Transport.layerBroadcastChannel("room", "ada"))),
+      ).pipe(
+        Seed.withSeed(0),
+        Effect.provide(Transport.layerBroadcastChannel("room", "ada"))
+      ),
       { gamepads: () => [], teardown: (_, onExit) => onExit(0) }
     );
     await settle();
@@ -3485,6 +3500,7 @@ describe("a page's sound", () => {
           Effect.forkChild(game, { startImmediately: true });
         const fiber = yield* start(
           Driver.run(Noisy, { hz: 60 }).pipe(
+            Seed.withSeed(0),
             Effect.provide(
               onPage({
                 sounds: [Coins],
@@ -3530,7 +3546,10 @@ describe("a page's sound", () => {
         const plain = yield* start(
           Driver.run(App.define({ plugins: [Sound.plugin], systems: [Ask] }), {
             hz: 60,
-          }).pipe(Effect.provide(onPage({ audio: () => audio })))
+          }).pipe(
+            Seed.withSeed(0),
+            Effect.provide(onPage({ audio: () => audio }))
+          )
         );
         yield* Effect.promise(() => settle());
         expect(page.window.total).toBe(10);
@@ -3544,6 +3563,7 @@ describe("a page's sound", () => {
         audible.length = 0;
         const silent = yield* start(
           Driver.run(Noisy, { hz: 60 }).pipe(
+            Seed.withSeed(0),
             Effect.provide(onPage({ sounds: false }))
           )
         );
@@ -3569,7 +3589,7 @@ describe("a page's sound", () => {
         ],
       }),
       { hz: 60 }
-    );
+    ).pipe(Seed.withSeed(0));
     // What it requires names each sheet, cues and music alike.
     expectTypeOf<Effect.Services<typeof game>>().toEqualTypeOf<
       Sound.Plays<"br/Coins"> | Sound.Plays<"br/Tunes">
@@ -3590,11 +3610,15 @@ describe("a page's sound", () => {
             ],
           }),
           { hz: 60 }
-        ),
+        ).pipe(Seed.withSeed(0)),
         { sounds: [Coins] }
       ));
     void (() =>
-      Browser.runMain(Driver.run(App.define({ plugins: [] }), { hz: 60 })));
+      Browser.runMain(
+        Driver.run(App.define({ plugins: [] }), { hz: 60 }).pipe(
+          Seed.withSeed(0)
+        )
+      ));
     void (() =>
       Browser.runMain(
         game.pipe(Effect.provide(Browser.layer({ sounds: [Coins, Tunes] })))
@@ -3660,6 +3684,7 @@ describe("a page's sound", () => {
         // Made in a scope that has closed by the time the app is used.
         const app = yield* Effect.scoped(
           App.make(Game).pipe(
+            Seed.withSeed(0),
             Effect.provide(
               Browser.layer({
                 gamepads: () => [],
@@ -3705,6 +3730,7 @@ describe("a page's sound", () => {
         // end here.
         const app = yield* Effect.scoped(
           App.make(Clinking).pipe(
+            Seed.withSeed(0),
             Effect.provide(
               Audio.layerSound([Coins], {
                 window: page,
@@ -3767,6 +3793,7 @@ describe("a page's sound", () => {
         );
         const start = Effect.fnUntraced(function* () {
           const app = yield* App.make(Clinking).pipe(
+            Seed.withSeed(0),
             Effect.provideContext(provided)
           );
           return { app, close: app.close };
@@ -3869,6 +3896,7 @@ describe("a page's sound", () => {
         // stays open between them, and the theme plays on throughout.
         for (const run of [1, 2]) {
           const app = yield* App.make(Clinking).pipe(
+            Seed.withSeed(0),
             Effect.provideContext(provided)
           );
           yield* app.frame();
@@ -3897,6 +3925,7 @@ describe("a page's sound", () => {
         const page = new Listened();
         const audio = makeAudio();
         const app = yield* App.make(Menu.Game).pipe(
+          Seed.withSeed(0),
           Effect.provide(
             Audio.layerSound([Menu.Sfx], {
               window: page,

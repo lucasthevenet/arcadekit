@@ -227,7 +227,7 @@ A system that keeps something outside the world up to date, such as music or a v
 `Random` is the only source of randomness in a simulation:
 
 ```ts
-import { App, Component, Field, Query, Random, System } from "arcadekit";
+import { App, Component, Field, Query, Random, Seed, System } from "arcadekit";
 import { Effect } from "effect";
 
 const Spark = Component.define("game/Spark", { x: Field.f32 });
@@ -246,14 +246,14 @@ const Scatter = System.tick("game/Scatter", function* () {
 });
 
 const program = Effect.gen(function* () {
-  const app = yield* App.make(App.define({ systems: [Scatter] }), {
-    seed: 2024,
-  });
+  const app = yield* App.make(App.define({ systems: [Scatter] })).pipe(
+    Seed.withSeed(2024)
+  );
 });
 ```
 
 - Its methods are plain calls, so they are fine inside a loop. A draw costs about 4 ns.
-- The same seed produces the same numbers on every machine and in every JavaScript engine. Without a seed, the seed is 0, so a game stays reproducible until you pass a seed from outside, such as the current time at the entry point.
+- The same seed produces the same numbers on every machine and in every JavaScript engine. Give it with `Seed.withSeed`. A number must be a whole number from 0 up, and a string is hashed to one. With no seed, an app or a driver draws a fresh one, and a session or a test dies.
 - `int` gives every value equal probability, and `shuffle` every permutation. `range` and `chance` each draw one number, as `next` does.
 - The generator's state is four numbers in the world, so it is part of the world's hash and of a save. A replay with the same seed draws the same numbers, and a loaded save resumes the sequence where it was.
 - Inside an app, Effect's own `Random` module is seeded from the same generator, so `Random.next` from `"effect"`, and anything built on it, replays too. It costs an Effect per draw, so don't use it in loops.

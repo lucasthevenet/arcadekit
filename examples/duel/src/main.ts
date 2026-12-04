@@ -18,6 +18,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   System,
   World,
 } from "arcadekit";
@@ -87,7 +88,9 @@ const program = Effect.gen(function* () {
   // costs nothing and lets a replay say exactly where it went another way.
   // Held in the program's scope, which closes it when the program ends.
   const app = yield* Effect.acquireRelease(
-    App.make(App.define({ plugins: [Commentary] }), { hashEvery: 1 }),
+    App.make(App.define({ plugins: [Commentary] }), { hashEvery: 1 }).pipe(
+      Seed.withSeed(0)
+    ),
     (made) => made.close
   );
   const knight = yield* fighter(app, "Knight");
@@ -207,7 +210,9 @@ const program = Effect.gen(function* () {
     const read = Save.decode(file);
     if (Exit.isSuccess(read)) {
       const loaded = yield* Effect.acquireRelease(
-        App.make(App.define({ plugins: [Rules] }), { save: read.value }),
+        App.make(App.define({ plugins: [Rules] }), { save: read.value }).pipe(
+          Seed.withSeed(0)
+        ),
         (made) => made.close
       );
       const held = yield* standing(loaded);

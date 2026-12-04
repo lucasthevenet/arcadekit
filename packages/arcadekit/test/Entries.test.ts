@@ -15,6 +15,7 @@ import * as Net from "../src/Net/index.ts";
 import * as Transport from "../src/Net/Transport.ts";
 import * as Save from "../src/Save.ts";
 import type * as Schemas from "../src/Schemas.ts";
+import * as Seed from "../src/Seed.ts";
 import * as Services from "../src/Services.ts";
 import * as Setting from "../src/Setting.ts";
 import * as Sound from "../src/Sound.ts";
@@ -176,7 +177,7 @@ describe("the package's entries", () => {
     expect(subpaths).toContain("./Net");
     expect(subpaths).toContain("./Net/Session");
     expect(subpaths).toContain("./Ecs");
-    expect(subpaths.length).toBe(46);
+    expect(subpaths.length).toBe(47);
     // Every source file is behind some entry.
     const reached = new Set(entries.flatMap(({ file }) => reach(file).files));
     expect(Object.keys(sources).filter((file) => !reached.has(file))).toEqual(
@@ -270,6 +271,7 @@ describe("the package's entries", () => {
       "Replay",
       "Resource",
       "Save",
+      "Seed",
       "Setting",
       "Singleton",
       "Smooth",
@@ -476,6 +478,7 @@ const byTheApp: readonly unknown[] = [
   Assets.Store,
   View.Port,
   System.Locals,
+  Seed.Seed,
 ];
 
 /**

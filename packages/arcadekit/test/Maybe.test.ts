@@ -13,6 +13,7 @@ import {
   Component,
   Field,
   Query,
+  Seed,
   Timeline,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
@@ -207,7 +208,9 @@ describe("a term an entity may lack", () => {
             }
           );
         });
-        const app = yield* App.make(App.define({ handlers: [turn] }));
+        const app = yield* App.make(App.define({ handlers: [turn] })).pipe(
+          Seed.withSeed(0)
+        );
         const { world } = partsOf(app);
         const placed = world.spawn(Position.of({ x: 0 }));
         const turned = world.spawn(

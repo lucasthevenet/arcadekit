@@ -9,6 +9,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   System,
   Time,
   Timeline,
@@ -57,7 +58,9 @@ describe("Transform3d", () => {
             );
           }),
         });
-        const app = yield* App.make(App.define({ plugins: [Bare] }));
+        const app = yield* App.make(App.define({ plugins: [Bare] })).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* app.read(World);
         const bare = (yield* app.read(Query.View(Query.all(Position, Scale))))
           .entities()
@@ -101,7 +104,7 @@ describe("Transform3d", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Rocks], systems: [Drift] })
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.tick(0.5);
         const moved = spawned.map((id) =>
@@ -166,7 +169,9 @@ describe("Transform3d", () => {
           (yield* Commands.spawns(Rotation)).spawn(Rotation.of(quarter));
         }),
       });
-      const app = yield* App.make(App.define({ plugins: [Turned] }));
+      const app = yield* App.make(App.define({ plugins: [Turned] })).pipe(
+        Seed.withSeed(0)
+      );
       const world = yield* app.read(World);
       const turned = (yield* app.read(Query.View(Query.all(Rotation))))
         .entities()
@@ -274,7 +279,7 @@ describe("Transform3d", () => {
               ]),
           };
         });
-        const app = yield* App.make(Game);
+        const app = yield* App.make(Game).pipe(Seed.withSeed(0));
         const made = yield* app.read(rocks);
         const save = yield* Effect.exit(Save.make(app));
         if (Exit.isFailure(save)) {
@@ -284,7 +289,9 @@ describe("Transform3d", () => {
         if (Exit.isFailure(read)) {
           throw new Error("The save could not be read back");
         }
-        const again = yield* App.make(Game, { save: read.value });
+        const again = yield* App.make(Game, { save: read.value }).pipe(
+          Seed.withSeed(0)
+        );
         const loaded = yield* again.read(rocks);
         expect(loaded).toEqual(made);
         expect(
@@ -327,7 +334,7 @@ describe("Transform3d", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Start], systems: [Walk] })
-        );
+        ).pipe(Seed.withSeed(0));
         for (let i = 0; i < 100; i++) {
           yield* app.tick(1);
         }
@@ -384,7 +391,7 @@ describe("Transform3d", () => {
             return { hash: world.hash(), at: world.get(rock!, Position) };
           });
         const Game = placed(0.1);
-        const app = yield* App.make(Game);
+        const app = yield* App.make(Game).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.tick(1);
         const then = yield* seen(app);
@@ -396,7 +403,7 @@ describe("Transform3d", () => {
         // Two places that 32 bits hold as one hash apart.
         const nearby = 0.1 + 2 ** -40;
         expect(Math.fround(nearby)).toBe(Math.fround(0.1));
-        const other = yield* App.make(placed(nearby));
+        const other = yield* App.make(placed(nearby)).pipe(Seed.withSeed(0));
         yield* other.tick(1);
         yield* other.tick(1);
         expect((yield* seen(other)).hash).not.toBe(then.hash);
@@ -410,7 +417,9 @@ describe("Transform3d", () => {
           throw new Error("The save could not be read back");
         }
         expect(
-          yield* seen(yield* App.make(Game, { save: read.value }))
+          yield* seen(
+            yield* App.make(Game, { save: read.value }).pipe(Seed.withSeed(0))
+          )
         ).toEqual(then);
         // A rewind, from three ticks on.
         const moment = yield* Effect.exit(Timeline.capture(app));

@@ -17,6 +17,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   State,
   World,
 } from "../src/index.ts";
@@ -184,12 +185,12 @@ describe("a name a game used again", () => {
     () =>
       Effect.gen(function* () {
         const saves = [
-          yield* saveOf(App.make(version0())),
-          yield* saveOf(App.make(version1())),
+          yield* saveOf(App.make(version0()).pipe(Seed.withSeed(0))),
+          yield* saveOf(App.make(version1()).pipe(Seed.withSeed(0))),
         ];
         // Of two definitions of a name, a load finds the last.
         const { game, Health, Hp } = version2();
-        saves.push(yield* saveOf(App.make(game)));
+        saves.push(yield* saveOf(App.make(game).pipe(Seed.withSeed(0))));
         expect(saves.map((save) => save.version)).toEqual([0, 1, 2]);
         const loaded = [];
         for (const save of saves) {
@@ -199,7 +200,7 @@ describe("a name a game used again", () => {
           }
           expect(fitted.value.save.version).toBe(2);
           expect(fitted.value.changes).toEqual([]);
-          const app = yield* App.make(game, { save });
+          const app = yield* App.make(game, { save }).pipe(Seed.withSeed(0));
           loaded.push({
             points: yield* valuesOf(app, Health, "points"),
             shields: yield* valuesOf(app, Hp, "shield"),
@@ -423,7 +424,7 @@ describe("a name a game used again", () => {
               }),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.enqueue(Heal, { amount: 3 });
         expect(
           yield* failed(yield* Effect.orDie(Save.make(app)), [
@@ -494,7 +495,7 @@ describe("a name a game used again", () => {
             }),
           ],
         });
-        const played = yield* App.make(Moody);
+        const played = yield* App.make(Moody).pipe(Seed.withSeed(0));
         yield* played.tick(1);
         const old = yield* Effect.orDie(Save.make(played));
         expect(stateIn(old, "vn/Mood")).toEqual({
@@ -515,7 +516,7 @@ describe("a name a game used again", () => {
         });
         const app = yield* App.make(App.define({ version: 2, migrations }), {
           save: old,
-        });
+        }).pipe(Seed.withSeed(0));
         expect((yield* app.read(State.Reader(Mood))).value).toBe("glad");
         expect((yield* app.read(World)).entityCount).toBe(1);
       })
@@ -667,7 +668,7 @@ describe("a name a game used again", () => {
               App.define({
                 plugins: [Plugin.make("pn/Hangar", { version: 1 })],
               })
-            )
+            ).pipe(Seed.withSeed(0))
           ),
         ];
         const Shipyard = Plugin.make("pn/Shipyard", {
@@ -692,7 +693,7 @@ describe("a name a game used again", () => {
                 version: 1,
                 migrations,
               })
-            )
+            ).pipe(Seed.withSeed(0))
           )
         );
         expect(saves.map(({ version, plugins }) => [version, plugins])).toEqual(
@@ -1179,7 +1180,7 @@ describe("the renames of one step", () => {
               }),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* played.tick(1);
         const saved = yield* Effect.orDie(Save.make(played));
         const world = readSnapshot(saved.world);

@@ -6,7 +6,15 @@
  *   bun run --cwd examples/demo start
  */
 import { NodeRuntime } from "@effect/platform-node";
-import { App, Driver, Query, Resource, Singleton, World } from "arcadekit";
+import {
+  App,
+  Driver,
+  Query,
+  Resource,
+  Seed,
+  Singleton,
+  World,
+} from "arcadekit";
 import { Console, Effect } from "effect";
 
 import { Demo, Launch, Named, Spray, Thaw, WAVES } from "./game.ts";
@@ -23,9 +31,8 @@ const program = Effect.gen(function* () {
   yield* Effect.scoped(
     Effect.gen(function* () {
       const run = yield* Driver.start(App.define({ plugins: [Demo] }), {
-        seed: 7,
         hz: 60,
-      });
+      }).pipe(Seed.withSeed(7));
       const { app } = run;
       // Paused, the run ticks nothing of its own.
       yield* run.pause;

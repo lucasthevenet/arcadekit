@@ -13,8 +13,9 @@
  * An app keeps its log as it plays: every action that enters from outside
  * the simulation, a hash check of the world's hash at a regular interval of
  * ticks, and how long each tick was. A recording also holds how its game
- * began, its `seed` or the `save` it was recorded since, as `App.make` takes
- * them. A replay makes an app of the game from that start, applies the log
+ * began, its seed or the `save` it was recorded since. A replay makes an app
+ * of the game from that start, with `Seed.withSeed` when it began from a
+ * seed, applies the log
  * to it, and stops at the first action or hash check that doesn't match, or
  * at its end on a world with another hash than the recorded game ended on.
  */
@@ -30,13 +31,14 @@ import type * as Plugin from "./Plugin.ts";
 import { Layout } from "./ReplayLayout.ts";
 import { recorded, tickOf } from "./ReplayLog.ts";
 import * as Save from "./Save.ts";
+import * as Seed from "./Seed.ts";
 import * as Timeline from "./Timeline.ts";
 
 /**
  * How a recorded game began: its `seed`, when it was recorded from its start,
  * or the `save` it was recorded since. A save holds where the game's random
  * sequence had got to, so a recording holds one of the two, never both. It
- * has the form `App.make` takes, and `Replay.verify` makes its app from it.
+ * has the form a recording stores, and `Replay.verify` makes its app from it.
  *
  * @category Models
  */
@@ -500,7 +502,7 @@ const stepperOf = <E, HU>(
  *
  * @category Options
  */
-export interface Options extends Omit<App.StartOptions, "seed" | "save"> {
+export interface Options extends Omit<App.StartOptions, "save"> {
   /** Not an option of a replay. The recording holds its seed or its save. */
   readonly seed?: never;
   /** Not an option of a replay. The recording holds its seed or its save. */
@@ -516,17 +518,21 @@ const appOf = <
   recording: Recording,
   game: App.Game<S, H, P>,
   options: Options | undefined
-) =>
-  App.make(game, {
+) => {
+  const making = App.make(game, {
     ...options,
-    ...(recording.save === undefined
-      ? { seed: recording.seed }
-      : { save: recording.save }),
-  } as App.StartOptions<Save.Save | undefined>) as Effect.Effect<
+    ...(recording.save === undefined ? {} : { save: recording.save }),
+  } as App.StartOptions<Save.Save | undefined>);
+  return (
+    recording.save === undefined
+      ? making.pipe(Seed.withSeed(recording.seed))
+      : making
+  ) as Effect.Effect<
     App.App<App.TickError<S, P>, App.AllHandlers<H, P>>,
     Plugin.ErrorOf<P[number]> | Save.LoadRefused,
     App.External<S, H, P>
   >;
+};
 
 /**
  * Plays a recording from `Replay.record` again, all of it at once, and
@@ -646,10 +652,10 @@ export const verify = <
  *   records since it.
  * - A save another app took dies, though it holds the same game at the same
  *   tick, unless the app began from it or took a save of the same id at that
- *   tick. Two apps made under one seed of Effect's `Random` draw one token,
- *   and their saves share ids: the app takes the other's save for its own
- *   save of that id when both say the same tick, and `Replay.verify` is what
- *   catches a recording that then doesn't replay.
+ *   tick. Two apps given one `SecureRandom` that repeats its bytes draw one
+ *   token, and their saves share ids: the app takes the other's save for its
+ *   own save of that id when both say the same tick, and `Replay.verify` is
+ *   what catches a recording that then doesn't replay.
  * - A save with no id, made by hand or written by a build before format 6,
  *   is found only as the very save the app began from: the one given to
  *   `App.make` or `Save.load`, or the save they fitted from it, which

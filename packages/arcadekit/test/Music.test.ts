@@ -10,6 +10,7 @@ import {
   Plugin,
   Replay,
   Save,
+  Seed,
   Singleton,
   Sound,
   State,
@@ -123,7 +124,10 @@ const play = Effect.fnUntraced(function* (
   output?: Sound.Speaker
 ) {
   asked = 0;
-  const { app, close } = yield* start(App.make(game, { hashEvery: 1 }), output);
+  const { app, close } = yield* start(
+    App.make(game, { hashEvery: 1 }).pipe(Seed.withSeed(0)),
+    output
+  );
   return {
     app,
     close,
@@ -311,7 +315,9 @@ describe("Sound.music", () => {
         );
         // The rules alone: no output, and no system that plays.
         const deaf = yield* start(
-          App.make(App.define({ plugins: [Rules] }), { hashEvery: 1 })
+          App.make(App.define({ plugins: [Rules] }), { hashEvery: 1 }).pipe(
+            Seed.withSeed(0)
+          )
         );
         for (const app of [heard.app, deaf.app]) {
           yield* app.dispatch(Go, { to: "cave" });
@@ -343,7 +349,7 @@ describe("Sound.music", () => {
           App.make(
             App.define({ plugins: [Rules, Sound.plugin], systems: [Score] }),
             { save: saves[0]! }
-          ),
+          ).pipe(Seed.withSeed(0)),
           again
         );
         expect(again.scored).toEqual([]);
@@ -653,7 +659,9 @@ describe("Sound.music", () => {
       yield* State.Reader(Level);
       return 3;
     });
-    const made = App.make(App.define({ plugins: [Rules], systems: [Score] }));
+    const made = App.make(
+      App.define({ plugins: [Rules], systems: [Score] })
+    ).pipe(Seed.withSeed(0));
     // The app still needs the player, which Sound.plugin gives, and the
     // sheet it plays from, which only where its sound goes has.
     expectTypeOf<Effect.Services<typeof made>>().toEqualTypeOf<
@@ -706,7 +714,9 @@ describe("Sound.Player.music", () => {
           }
         });
         const { app } = yield* start(
-          App.make(App.define({ plugins: [Sound.plugin], systems: [Say] })),
+          App.make(
+            App.define({ plugins: [Sound.plugin], systems: [Say] })
+          ).pipe(Seed.withSeed(0)),
           sound
         );
         const frame = Effect.fnUntraced(function* (...said: typeof says) {
@@ -800,7 +810,7 @@ describe("Sound.Player.music", () => {
         const { app } = yield* start(
           App.make(
             App.define({ plugins: [Sound.plugin], systems: [Say, Fail] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           sound
         );
         expect(yield* thrown(app.frame())).toThrow("broken");
@@ -826,7 +836,9 @@ describe("Sound.Player.music", () => {
           player.music("ui", on ? hum : undefined);
         });
         const { app } = yield* start(
-          App.make(App.define({ plugins: [Sound.plugin], systems: [Both] })),
+          App.make(
+            App.define({ plugins: [Sound.plugin], systems: [Both] })
+          ).pipe(Seed.withSeed(0)),
           sound
         );
         // A cue alone, while the channel has never played.
@@ -869,7 +881,7 @@ describe("Sound.Player.music", () => {
               plugins: [Sound.plugin],
               systems: [Hum],
             })
-          ),
+          ).pipe(Seed.withSeed(0)),
           sound
         );
         const say = Effect.fnUntraced(function* (
@@ -1025,7 +1037,7 @@ describe("a level's cues", () => {
               plugins: [Rules, Sound.plugin, Assets.plugin], // Listed after the cues it is for: it is of an earlier stage.
               systems: [ForestCues, Keep],
             })
-          ).pipe(Effect.provide(files)),
+          ).pipe(Seed.withSeed(0), Effect.provide(files)),
           sound
         );
         const step = Effect.fnUntraced(function* (
@@ -1100,7 +1112,7 @@ describe("a level's cues", () => {
               plugins: [Rules, Sound.plugin, Assets.plugin],
               systems: [Keep, ForestCues],
             })
-          ).pipe(Effect.provide(files)),
+          ).pipe(Seed.withSeed(0), Effect.provide(files)),
           sound
         );
         yield* app.dispatch(Step, { hard: true });
@@ -1144,7 +1156,7 @@ describe("a level's cues", () => {
         const { app } = yield* start(
           App.make(
             App.define({ plugins: [Rules, Sound.plugin], systems: [Plain] })
-          ),
+          ).pipe(Seed.withSeed(0)),
           sound
         );
         yield* app.dispatch(Step, { hard: true });
@@ -1174,7 +1186,7 @@ describe("a level's music", () => {
               plugins: [Rules, Sound.plugin, Assets.plugin],
               systems: [Ambience, Keep],
             })
-          ).pipe(Effect.provide(files)),
+          ).pipe(Seed.withSeed(0), Effect.provide(files)),
           sound
         );
         const go = Effect.fnUntraced(function* (

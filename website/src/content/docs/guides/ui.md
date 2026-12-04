@@ -107,7 +107,7 @@ export class Screen extends Arcade.Canvas<Screen>()("game/Screen", {
 ```
 
 - `args` is what a run starts with. Another value starts another run.
-- `options` makes a run's options from its args: `hz`, `seed`, `save`.
+- `options` makes a run's options from its args: `hz`, `save`, and a `seed` the canvas gives the run with `Seed.withSeed`. With no seed, the run draws a fresh one.
 - `layer(canvas)`, if given, is made once when the canvas mounts and kept until it goes, such as `Three.layerWebGL({ canvas })`. Every run on the canvas shares it, so a new run compiles no shader again.
 - `devices(canvas)` is the devices a run listens to, the canvas by default. A run follows the page's display, loads through its files and plays through its sound, from around the UI.
 - `backdrop`, if given, is a game and its options, which plays on the canvas while no run does, such as a title screen's sky. The UI reads nothing of it.
