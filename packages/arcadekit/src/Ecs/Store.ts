@@ -61,6 +61,12 @@ export interface Store<M = unknown> {
    */
   readonly betweenTicks: boolean;
   /**
+   * Whether the hash covers it. `betweenTicks` leaves a store out of
+   * `World._frameHash` alone, and this leaves it out of every hash, which
+   * then asks it nothing: neither `capture` nor `encode`.
+   */
+  readonly hashed: boolean;
+  /**
    * Takes what `encode` gave a snapshot to hold, in a store that holds
    * nothing. It trusts nothing of it: what it can't take is a `SnapshotError`.
    */

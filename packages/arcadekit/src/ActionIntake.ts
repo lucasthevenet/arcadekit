@@ -105,6 +105,7 @@ export class Intake implements Store<IntakeMoment> {
   readonly name = INTAKE;
   // The stages between ticks are there to issue actions.
   readonly betweenTicks = true;
+  readonly hashed = true;
   queued: QueuedAction[] = [];
   /**
    * Whether the game wants its next tick: its last tick changed more than its

@@ -8,6 +8,7 @@ import type { Encoded, Store } from "../src/Ecs/Store.ts";
 export class Shouts implements Store<readonly string[]> {
   readonly name: string;
   readonly betweenTicks: boolean;
+  readonly hashed = true;
   values: string[] = [];
   private txLength = 0;
 

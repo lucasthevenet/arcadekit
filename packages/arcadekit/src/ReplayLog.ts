@@ -95,6 +95,7 @@ export class Log implements Store<Since> {
   readonly name = "arcadekit/log";
   // What comes from outside is logged as it arrives, between ticks too.
   readonly betweenTicks = true;
+  readonly hashed = false;
   /** What `app.actionLog` is. */
   readonly entries: Action.LogEntry[] = [];
   /** The number of ticks the game had run when its app was made, or last loaded a save. */

@@ -433,8 +433,9 @@ export const VisitsData = Schema.Array(
  */
 export class Visits implements Store<undefined> {
   readonly name = VISITS;
-  // Not hashed, and the world's own logs refuse what a frozen world refuses.
+  // The world's own logs refuse what a frozen world refuses.
   readonly betweenTicks = true;
+  readonly hashed = false;
   private readonly world: World;
   private readonly saved: (reader: string) => boolean;
 

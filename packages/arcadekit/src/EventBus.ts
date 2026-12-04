@@ -168,6 +168,7 @@ const labelOf = (name: string): string =>
 class Waiting implements Store<WaitingMoment> {
   readonly name = STORE;
   readonly betweenTicks = false;
+  readonly hashed = true;
   // Keyed by event definition. The value is the `Channel<P>` of that
   // definition's own `P`, which a Map's type cannot say, so `channel` below
   // is the one place that restores it.

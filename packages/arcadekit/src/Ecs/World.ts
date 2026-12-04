@@ -2669,7 +2669,7 @@ export class World {
     // empty hashes as one that has none.
     let held = 0;
     for (const store of this.stores) {
-      if (!betweenTicks && store.betweenTicks) {
+      if (!store.hashed || (!betweenTicks && store.betweenTicks)) {
         continue;
       }
       const data = store.encode(store.capture())?.hashed;
