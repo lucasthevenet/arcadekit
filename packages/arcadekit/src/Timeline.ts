@@ -108,8 +108,10 @@ const between = (app: Game, call: string, rule: string): void => {
  * their change queries visit everything again after a rewind, unless the
  * rewind is to run the same ticks again.
  *
- * Fails with `Save.Refused` when the world can't be captured: a field
- * holds a value that can't be saved, or commands are queued but not applied.
+ * Fails with `Save.Refused` when the world can't be captured: a field of an
+ * entity's component holds a value that can't be saved, or commands are
+ * queued but not applied. It captures a singleton, a queued action and a
+ * waiting event as they are, even one that no save can hold.
  *
  * @category Running
  */
