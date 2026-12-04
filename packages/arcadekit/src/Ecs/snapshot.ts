@@ -14,7 +14,7 @@ import type { Column } from "./Column.ts";
  * No Effect dependency.
  */
 import type { FieldKind, RefCodec } from "./component.ts";
-import { FIELD_KINDS, widthOf } from "./fieldKinds.ts";
+import { FIELD_KINDS, unhandledRule, widthOf } from "./fieldKinds.ts";
 
 /**
  * Why a snapshot couldn't be taken or loaded, as a `SnapshotError` gives it:
@@ -404,12 +404,6 @@ export class Reader {
   }
 }
 
-/** The kind's snapshot rule could be no other: what a switch over it ends with. */
-const unknownRule = (rule: never): Error =>
-  new Error(
-    `A field is saved as ${String(rule)}, which a snapshot does not know.`
-  );
-
 /**
  * Writes rows `[0, count)` of a column, as `FIELD_KINDS` says a snapshot
  * writes its kind. Returns the first row whose value, or what its codec made
@@ -449,7 +443,7 @@ export const writeColumn = (
       return -1;
     }
     default: {
-      throw unknownRule(saved);
+      throw unhandledRule(saved);
     }
   }
 };
@@ -499,7 +493,7 @@ export const readColumn = (
       return;
     }
     default: {
-      throw unknownRule(saved);
+      throw unhandledRule(saved);
     }
   }
 };
@@ -530,7 +524,7 @@ export const skipRow = (
         break;
       }
       default: {
-        throw unknownRule(saved);
+        throw unhandledRule(saved);
       }
     }
   }

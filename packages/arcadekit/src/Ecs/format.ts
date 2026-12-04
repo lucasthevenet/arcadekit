@@ -15,7 +15,14 @@
  */
 import type { Column } from "./Column.ts";
 import type { FieldKind, RefCodec } from "./component.ts";
-import { FIELD_KINDS, isSaved, kindOfCode, widthOf } from "./fieldKinds.ts";
+import {
+  FIELD_KINDS,
+  isSaved,
+  kindOfCode,
+  unhandledRule,
+  widthOf,
+} from "./fieldKinds.ts";
+import type { SavedAs } from "./fieldKinds.ts";
 import {
   ARRAY,
   END,
@@ -450,6 +457,40 @@ export interface Source<
   readonly sparse: readonly SparseSource<C>[];
 }
 
+/** Why a snapshot refuses a value that is not plain data, and what to do. */
+const notPlainData = (field: string, value: string): string =>
+  `"${field}" holds a value that is not plain data (${value}). A json field holds text, numbers, booleans, bigints, null and undefined, and arrays and objects of text, numbers, booleans and null. Give the field a codec with Field.ref, or make it Field.transient if it is not to be saved.`;
+
+/**
+ * Why a snapshot refuses a value of a field, which it writes as `saved` says,
+ * and through a codec when `coded`.
+ */
+const refusal = (
+  saved: SavedAs,
+  field: string,
+  value: string,
+  coded: boolean
+): string => {
+  switch (saved) {
+    case "encoded": {
+      if (coded) {
+        return `"${field}" holds a value its codec did not turn into plain data (${value}).`;
+      }
+      // Without its codec, a value is written as it is, as plain data.
+      return notPlainData(field, value);
+    }
+    case "data":
+    case "bytes":
+    case "id":
+    case "nothing": {
+      return notPlainData(field, value);
+    }
+    default: {
+      throw unhandledRule(saved);
+    }
+  }
+};
+
 /** Writes rows `[0, count)` of a component's fields, naming the field that can't be. */
 const writeFields = (
   writer: Writer,
@@ -479,11 +520,33 @@ const writeFields = (
     if (row !== -1) {
       throw new SnapshotError(
         "cannot be saved",
-        FIELD_KINDS[kind].saved === "encoded" && codec !== undefined
-          ? `"${shape.name}.${field}" holds a value its codec did not turn into plain data (${describeValue(column[row])}).`
-          : `"${shape.name}.${field}" holds a value that is not plain data (${describeValue(column[row])}). A json field holds text, numbers, booleans, bigints, null and undefined, and arrays and objects of text, numbers, booleans and null. Give the field a codec with Field.ref, or make it Field.transient if it is not to be saved.`,
+        refusal(
+          FIELD_KINDS[kind].saved,
+          `${shape.name}.${field}`,
+          describeValue(column[row]),
+          codec !== undefined
+        ),
         shape.name
       );
+    }
+  }
+};
+
+/** Whether a snapshot writes each value of the kind as plain data, which some values are not. */
+const isSavedAsValues = (kind: FieldKind): boolean => {
+  const { saved } = FIELD_KINDS[kind];
+  switch (saved) {
+    case "data":
+    case "encoded": {
+      return true;
+    }
+    case "bytes":
+    case "id":
+    case "nothing": {
+      return false;
+    }
+    default: {
+      throw unhandledRule(saved);
     }
   }
 };
@@ -500,13 +563,7 @@ export const refuseUnsaved = (
   columns: Columns,
   count: number
 ): void => {
-  if (
-    shape.kinds.some(
-      (kind) =>
-        FIELD_KINDS[kind].saved === "data" ||
-        FIELD_KINDS[kind].saved === "encoded"
-    )
-  ) {
+  if (shape.kinds.some(isSavedAsValues)) {
     writeFields(new Writer(64), shape, columns, count);
   }
 };

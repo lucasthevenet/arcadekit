@@ -5,7 +5,7 @@
  */
 import { makeColumn } from "./Column.ts";
 import type { Column } from "./Column.ts";
-import { FIELD_KINDS } from "./fieldKinds.ts";
+import { FIELD_KINDS, NO_ENTITY, unhandledRule } from "./fieldKinds.ts";
 import type { Frozen, JsonValue } from "./Frozen.ts";
 import type { RelationSchema, RowOf, TargetField } from "./relation.ts";
 import type { Spawned } from "./Spawned.ts";
@@ -66,14 +66,6 @@ const INDEX_RANGE = 1 << INDEX_BITS;
  * slot's last generation is used, the slot is retired.
  */
 export const GENERATIONS = (Number.MAX_SAFE_INTEGER + 1) / INDEX_RANGE;
-/**
- * @internal What a `Field.entity` holds where no entity was given to it, in a
- * component given bare or in a value that leaves it out. It is no id: its
- * generation would be -1, which no slot has, so `isAlive` is false for it and
- * `live` returns undefined. The id 0 is the first entity a world spawns.
- */
-export const NO_ENTITY = -1;
-
 /**
  * The id that names no entity, `Entity.none`.
  *
@@ -175,10 +167,27 @@ export const kindText = (
  * - `ref`: any value, saved and hashed through a codec.
  * - `transient`: neither saved nor hashed.
  *
- * `FIELD_KINDS` says it, as it says the rest of what a kind is.
+ * `FIELD_KINDS` says which: those whose column is `values`.
  */
-export const isBoxed = (kind: FieldKind): boolean =>
-  FIELD_KINDS[kind].column === "values";
+export const isBoxed = (kind: FieldKind): boolean => {
+  const { column } = FIELD_KINDS[kind];
+  switch (column) {
+    case "values": {
+      return true;
+    }
+    case "f32":
+    case "f64":
+    case "i32":
+    case "u32":
+    case "u16":
+    case "u8": {
+      return false;
+    }
+    default: {
+      throw unhandledRule(column);
+    }
+  }
+};
 
 /**
  * Converts the values of a `ref` field to plain data and back. `encode` returns
@@ -1292,11 +1301,9 @@ export const bareField = (fieldDef: FieldDef<unknown, unknown>): unknown =>
     ? fieldDef.initial
     : fieldDef.bool === true
       ? false
-      : fieldDef.kind === "entity"
-        ? entityOf(NO_ENTITY)
-        : fieldDef.length !== undefined
-          ? makeColumn(fieldDef.kind, fieldDef.length)
-          : 0;
+      : fieldDef.length !== undefined
+        ? makeColumn(fieldDef.kind, fieldDef.length)
+        : FIELD_KINDS[fieldDef.kind].blank;
 
 const bareOf = <S extends Schema>(schema: S): ValueOf<S> | undefined => {
   const fieldDefs = Object.entries(schema);

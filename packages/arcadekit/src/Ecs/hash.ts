@@ -12,7 +12,7 @@
  */
 import type { Column } from "./Column.ts";
 import type { FieldKind, NumberColumn, RefCodec } from "./component.ts";
-import { FIELD_KINDS } from "./fieldKinds.ts";
+import { FIELD_KINDS, unhandledRule } from "./fieldKinds.ts";
 
 /** Folds one 32-bit word into a hash state. */
 export const add = (state: number, word: number): number => {
@@ -172,12 +172,6 @@ const addFloat32s = (
   return add(add(add(a, b), c), d);
 };
 
-/** The kind's hash rule could be no other: what a switch over it ends with. */
-const unknownRule = (rule: never): Error =>
-  new Error(
-    `A field is hashed as ${String(rule)}, which the hash does not know.`
-  );
-
 /**
  * Folds rows `[0, count)` of a column into a hash state, in order, as
  * `FIELD_KINDS` says the hash covers its kind. This loop determines what
@@ -267,7 +261,7 @@ export const addColumn = (
       return h;
     }
     default: {
-      throw unknownRule(hashed);
+      throw unhandledRule(hashed);
     }
   }
 };
@@ -342,7 +336,7 @@ export const addColumnPerRow = (
       return;
     }
     default: {
-      throw unknownRule(hashed);
+      throw unhandledRule(hashed);
     }
   }
 };

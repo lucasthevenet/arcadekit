@@ -6,7 +6,7 @@
  * No Effect dependency.
  */
 import type { FieldKind, NumberColumn } from "./component.ts";
-import { FIELD_KINDS } from "./fieldKinds.ts";
+import { FIELD_KINDS, unhandledRule } from "./fieldKinds.ts";
 
 export type Column =
   | Float32Array
@@ -43,8 +43,7 @@ export const makeColumn = (kind: FieldKind, capacity: number): Column => {
       return Array.from({ length: capacity }, () => undefined);
     }
     default: {
-      const never: never = column;
-      throw new Error(`A column is of ${String(never)}, which no array is.`);
+      throw unhandledRule(column);
     }
   }
 };

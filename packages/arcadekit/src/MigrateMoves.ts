@@ -3,21 +3,20 @@ import { Exit, Schema } from "effect";
 import * as Action from "./Action.ts";
 import { makeColumn } from "./Ecs/Column.ts";
 import type { Column } from "./Ecs/Column.ts";
-import { NO_ENTITY, idOf, isEntity } from "./Ecs/component.ts";
+import { idOf, isBoxed, isEntity } from "./Ecs/component.ts";
 import type { ComponentDef, FieldKind, NumberColumn } from "./Ecs/component.ts";
 import type {
   SnapshotComponent,
   SnapshotContents,
   SnapshotTable,
 } from "./Ecs/contents.ts";
-import { isSaved } from "./Ecs/fieldKinds.ts";
+import { NO_ENTITY, isSaved } from "./Ecs/fieldKinds.ts";
+import type { NumberKind } from "./Ecs/fieldKinds.ts";
 import { renameInChanges } from "./Ecs/query.ts";
 import { Event, STORE } from "./Event.ts";
 import type { Component, Definition, Migration, Move } from "./Migrate.ts";
 import { VISITS, VisitsData } from "./SaveWorld.ts";
 import { State } from "./State.ts";
-
-type NumericKind = "f32" | "f64" | "i32" | "u32" | "u16" | "u8" | "entity";
 
 /**
  * Every set of columns the save holds of a component: one per table that has
@@ -60,7 +59,7 @@ const refuseHeldField = (component: SnapshotComponent, field: string): void => {
  * one number below them that points at no entity.
  */
 const rangeOf: Record<
-  NumericKind,
+  NumberKind,
   { readonly whole: boolean; min: number; max: number }
 > = {
   f32: { whole: false, min: -Infinity, max: Infinity },
@@ -72,7 +71,7 @@ const rangeOf: Record<
   entity: { whole: true, min: NO_ENTITY, max: Number.MAX_SAFE_INTEGER },
 };
 
-const isNumeric = (kind: FieldKind): kind is NumericKind => kind in rangeOf;
+const isNumeric = (kind: FieldKind): kind is NumberKind => !isBoxed(kind);
 
 const shown = (value: unknown): string =>
   typeof value === "string" ? JSON.stringify(value) : String(value);
