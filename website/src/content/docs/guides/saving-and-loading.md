@@ -45,6 +45,8 @@ const program = Effect.gen(function* () {
 
 `Save.make(app)` works between two ticks. The save holds the world as a [snapshot](snapshots.md), which holds the game's time, the actions queued for the next tick, the simulation's own among them, the events waiting to be read with each system's place in them, and what change queries haven't visited. Beside the world, it holds the version of what wrote each part of it: the game's `version`, each plugin's by its name in `plugins`, and arcadekit's own in `kit`, which a load reads to [migrate](migrating-saves.md#migrate-a-plugins-part-of-a-save) the parts that changed since.
 
+It also holds an `id`, which names the moment it was taken, and which the app [finds it by](#return-to-the-present-from-a-save). The app draws a token from Effect's `Random` the first time it takes a save, as the caller of `Save.make` has it, and each id is that token and a count of the app's saves. The game's own generator draws nothing for it, so a save changes neither the game nor its hash. Two saves of one game taken at one tick differ by their ids, those of two apps as well: compare `save.world` to compare the games.
+
 `Save.load(app, save)` puts the game the save holds into the app that runs, between two ticks. The app, its plugins' layers, its frame and input stages, its views and its sound stay as they are, and so does the driver that runs it: a page keeps drawing and playing as it was. The app is then the one `App.make(game, { save })` would make, and plays on to the same hashes.
 
 - Its action log starts over, as that app's starts empty, and `Replay.record(app)` records from the save.
@@ -196,7 +198,7 @@ const read = yield * Save.decode(bytes); // fails with Save.LoadRefused
 const again = yield * App.make(Game, { save: read });
 ```
 
-`Save.encode` writes a short header and the versions as a little JSON text, then the snapshot unchanged. `Save.decode` reads the format arcadekit writes now, 5, and formats 3 and 4, which hold the game's version alone. For 100,000 entities with four float fields, a save is 2.8 MB and takes about 0.7 ms.
+`Save.encode` writes a short header, the versions and the id as a little JSON text, then the snapshot unchanged. `Save.decode` reads the format arcadekit writes now, 6, and formats 3 to 5, which hold no id: 5 holds the versions, and 3 and 4 the game's version alone. A save read from bytes of format 6 has the id it was written with. For 100,000 entities with four float fields, a save is 2.8 MB and takes about 0.7 ms.
 
 `App.make(game, { save })` makes a new app that continues the game from a save. Pass the game the save was made with. No plugin's `setup` runs, since the save already holds what each setup spawned. To start a page from a save, give it to `Driver.run`, as in `Driver.run(game, { hz: 60, save })`. A save holds where the game's random sequence had got to, so `App.make` takes `save` or `seed`, not both.
 
@@ -256,7 +258,7 @@ describe("each save of an earlier build", () => {
 });
 ```
 
-Write a build's save once, from the game played from a seed, with `Save.encode(yield* Save.make(app))`, and commit it with the change that made it. A later change that makes a load fit an old save another way fails the test, which shows the changes: state them, or give the game a [migration](migrating-saves.md). A save the load refuses fails it with the load's own message.
+Write a build's save once, from the game played from a seed, with `Save.encode(yield* Save.make(app))`, and commit it with the change that made it. Take it under a seed of Effect's `Random`, as `Save.make(app).pipe(Random.withSeed("game"))` with `Random` from `"effect"`, so that its id, and so its bytes, are the same on every run. A later change that makes a load fit an old save another way fails the test, which shows the changes: state them, or give the game a [migration](migrating-saves.md). A save the load refuses fails it with the load's own message.
 
 arcadekit keeps its own saves so. [`packages/arcadekit/test/Corpus.test.ts`](../../../../../packages/arcadekit/test/Corpus.test.ts) loads the saves of a game that holds each component, singleton, state and event of the kit, and the duel and the demo of the examples keep theirs beside their `game.ts`.
 
@@ -267,11 +269,13 @@ const tail = yield * Replay.record(app, save); // from the save's tick to now
 const present = yield * Replay.verify(tail, Game);
 ```
 
-The app knows where in its action log each save it made was taken. Record what the game played since its last save, and replay only that tail to return to the present. The tail holds the save, so replaying it costs the same however long the game has run.
+The app knows, by a save's id, where in its action log it took the save. Record what the game played since its last save, and replay only that tail to return to the present. The tail holds the save, so replaying it costs the same however long the game has run.
 
-`Replay.record(app, save)` knows a save by what it holds: the one `Save.make` gave, or a copy read back from its bytes, as `Save.read` gives one from a slot. It dies for a save the app didn't make, and for one its log no longer reaches: the app loaded a save since, or the game went back to before the save and came to it again past a move, as a rollback of a session does. A game that undoes a turn back to its save still records since it. An app made from a save starts its own log empty, and a recording of it begins at that save.
+`Replay.record(app, save)` finds a save by its `id`: the one `Save.make` gave, or a copy read back from its bytes, as `Save.read` gives one from a slot. It dies for a save the app didn't make, a save another app took of the same game at the same tick among them, and for one its log no longer reaches: the app loaded a save since, or the game went back to before the save and came to it again past a move, as a rollback of a session does. A game that undoes a turn back to its save still records since it. An app made from a save starts its own log empty, and a recording of it begins at that save.
 
-The [replay](replays.md) checks itself against the tail's hash checks, so a save that didn't restore the game exactly is caught at the next hash check.
+A save with no id, made by hand as `{ version, world }` or read back from the bytes of a format before 6, is found only as the very save the app began from: the one given to `App.make` or `Save.load`, or the save they fitted from it, which `Replay.record(app)` holds. Any other save with no id dies, a copy of that one among them, and `Replay.record(app)` records since the save the app began from.
+
+The [replay](replays.md) checks itself against the tail's hash checks, so a save that didn't restore the game exactly is caught at the next hash check. A save whose bytes were changed after it was taken keeps its id, and `Replay.record` checks only that its world says the tick the save was taken at. `Replay.verify` is what catches a tail that doesn't replay.
 
 ## Read why a load was refused
 
