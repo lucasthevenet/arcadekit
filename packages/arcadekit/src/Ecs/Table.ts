@@ -223,10 +223,11 @@ export class Table {
   readonly addEdges: Map<number, Table> = new Map();
   readonly removeEdges: Map<number, Table> = new Map();
   /**
-   * The table's components in order of name. `defs` is in order of id, which
-   * depends on the order the program happened to define its components in.
+   * The table's components in order of name, as a snapshot and the hash list
+   * them. `defs` is in order of id, which depends on the order the program
+   * happened to define its components in.
    */
-  readonly defsByName: readonly ComponentDef[];
+  readonly components: readonly ComponentDef[];
 
   /** The version when a row was last pushed or removed. */
   shaped = 0;
@@ -241,11 +242,6 @@ export class Table {
   entitiesHash = 0;
   entitiesHashedAt = -1;
 
-  /** Its components as a snapshot lists them, in order of name. */
-  get components(): readonly ComponentDef[] {
-    return this.defsByName;
-  }
-
   constructor(
     readonly index: number,
     readonly defs: readonly ComponentDef[],
@@ -254,7 +250,7 @@ export class Table {
   ) {
     this.capacity = capacity;
     this.entities = new Float64Array(capacity);
-    this.defsByName = defs.toSorted(byName);
+    this.components = defs.toSorted(byName);
     for (const def of defs) {
       this.ids.add(def.id);
       this.columns[def.id] = makeColumns(def, capacity);
@@ -362,7 +358,7 @@ export class Table {
         : this.entities.slice(0, count);
     const kept = {
       table: this,
-      components: this.defsByName,
+      components: this.components,
       count,
       entities,
       columns,
@@ -422,9 +418,10 @@ export class Table {
 /** A sparse set as a moment holds it. @internal */
 export interface KeptSet {
   readonly set: SparseSet;
-  readonly component: ComponentDef;
+  readonly def: ComponentDef;
   readonly count: number;
-  readonly members: Uint32Array;
+  /** A copy of the set's `dense`: the index of each member. */
+  readonly dense: Uint32Array;
   readonly columns: Readonly<Record<string, Column>>;
 }
 
@@ -449,16 +446,6 @@ export class SparseSet {
     this.dense = new Uint32Array(capacity);
     this.sparse = new Int32Array(64).fill(-1);
     this.columns = makeColumns(def, capacity);
-  }
-
-  /** Its component: a moment's `KeptSet` names it the same way. */
-  get component(): ComponentDef {
-    return this.def;
-  }
-
-  /** The index of each member, in its first `count` elements. */
-  get members(): Uint32Array {
-    return this.dense;
   }
 
   has(index: number): boolean {
@@ -514,9 +501,9 @@ export class SparseSet {
     const was = this.count;
     const count = kept?.count ?? 0;
     if (kept !== undefined) {
-      dense.set(kept.members);
+      dense.set(kept.dense);
       for (let i = 0; i < count; i++) {
-        sparse[kept.members[i]!] = i;
+        sparse[kept.dense[i]!] = i;
       }
     }
     for (let f = 0; f < def.fields.length; f++) {
@@ -560,9 +547,9 @@ export class SparseSet {
       }
       kept = {
         set: this,
-        component: def,
+        def,
         count,
-        members: this.dense.slice(0, count),
+        dense: this.dense.slice(0, count),
         columns,
       };
       this.kept = kept;

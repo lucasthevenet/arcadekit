@@ -2549,7 +2549,7 @@ export class World {
         return generations;
       },
       tables: moment.tables,
-      sets: moment.sets.toSorted((a, b) => byName(a.component, b.component)),
+      sets: moment.sets.toSorted((a, b) => byName(a.def, b.def)),
       singles: moment.singles,
       random: moment.random,
       stores: moment.stores.map(([store]) => store),

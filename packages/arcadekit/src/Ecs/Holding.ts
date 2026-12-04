@@ -48,10 +48,10 @@ export interface HeldTable {
  * @internal
  */
 export interface HeldSet {
-  readonly component: ComponentDef;
+  readonly def: ComponentDef;
   readonly count: number;
   /** The index of each member, in its first `count` elements. */
-  readonly members: Uint32Array;
+  readonly dense: Uint32Array;
   readonly columns: Readonly<Columns>;
 }
 
@@ -234,7 +234,7 @@ export const hashOf = (holding: Holding, hashing: Hashing): number => {
   const { sets } = holding;
   for (let s = 0; s < sets.length; s++) {
     const set = sets[s]!;
-    const { component: def, count } = set;
+    const { count, def } = set;
     if (count === 0) {
       continue;
     }
@@ -248,9 +248,9 @@ export const hashOf = (holding: Holding, hashing: Hashing): number => {
       memberStates = new Int32Array(Math.max(count, memberStates.length * 2));
     }
     const states = memberStates;
-    const { members } = set;
+    const { dense } = set;
     for (let i = 0; i < count; i++) {
-      states[i] = add(shape, members[i]!);
+      states[i] = add(shape, dense[i]!);
     }
     for (let f = 0; f < def.fields.length; f++) {
       addColumnPerRow(
@@ -366,7 +366,7 @@ export const snapshotOf = (
     }
   }
   for (const set of sets) {
-    used.add(set.component);
+    used.add(set.def);
   }
   for (const single of singles) {
     used.add(single.def);
@@ -399,7 +399,12 @@ export const snapshotOf = (
     stores,
     tables,
     columns: (table, def) => table.columns[def.id]!,
-    sparse: sets,
+    sparse: sets.map((set) => ({
+      component: set.def,
+      count: set.count,
+      members: set.dense,
+      columns: set.columns,
+    })),
   });
 };
 
@@ -451,9 +456,9 @@ export const contentsOf = (holding: Holding): Contents => {
     }
   }
   for (const set of holding.sets) {
-    const { component: def, count, members } = set;
+    const { count, def, dense } = set;
     for (let i = 0; i < count; i++) {
-      byIndex[members[i]!]![def.name] = readRow(def, set.columns, i, past);
+      byIndex[dense[i]!]![def.name] = readRow(def, set.columns, i, past);
     }
   }
   const entities: { id: Entity; components: Record<string, object> }[] = [];
