@@ -1108,6 +1108,79 @@ describe("Timeline.difference", () => {
       })
   );
 
+  for (const [what, field, anew] of [
+    [
+      "a codec's encode",
+      (ask: () => void) =>
+        Field.ref<Date>(
+          {
+            encode: (value) => {
+              ask();
+              return value.toISOString();
+            },
+            decode: (data) => new Date(data as string),
+          },
+          EPOCH
+        ),
+      () => new Date(EPOCH),
+    ],
+    [
+      "a json value's toJSON",
+      () => Field.json<JsonValue>(null),
+      (ask: () => void) =>
+        ({
+          toJSON: () => {
+            ask();
+            return 1;
+          },
+        }) as unknown as JsonValue,
+    ],
+  ] as const) {
+    it.effect(
+      `gives the difference worked out from Timeline.contents while ${what} asks for another difference`,
+      () =>
+        Effect.gen(function* () {
+          const elsewhere = yield* App.make(Small);
+          const spots = [1, 2, 3].map((x) =>
+            partsOf(elsewhere).world.spawn(Spot.of({ x, y: x }))
+          );
+          const there = [yield* Timeline.capture(elsewhere)];
+          partsOf(elsewhere).world.set(spots[2]!, Spot, { x: 9 });
+          there.push(yield* Timeline.capture(elsewhere));
+          let asked = 0;
+          const ask = () => {
+            asked++;
+            Timeline.difference(there[0]!, there[1]!);
+          };
+          const Asking = Component.define(`td/Asking ${what}`, {
+            n: Field.f64,
+            value: field(ask),
+          });
+
+          const app = yield* App.make(Small);
+          const { world } = partsOf(app);
+          const entities = [0, 1, 2].map((n) =>
+            world.spawn(Asking.of({ n, value: anew(ask) }))
+          );
+          const before = yield* Timeline.capture(app);
+          world.set(entities[0]!, Asking, { n: 50 });
+          for (const entity of entities) {
+            world.set(entity, Asking, { value: anew(ask) });
+          }
+          const after = yield* Timeline.capture(app);
+          const expected = slowDifference(
+            defsOf(app),
+            Timeline.contents(before),
+            Timeline.contents(after)
+          );
+          expect(expected.changed.map(({ id }) => id)).toEqual([entities[0]]);
+          asked = 0;
+          expect(Timeline.difference(before, after)).toStrictEqual(expected);
+          expect(asked).toBeGreaterThan(0);
+        })
+    );
+  }
+
   it.effect("throws for two moments of two apps", () =>
     Effect.gen(function* () {
       const one = yield* App.make(Small);

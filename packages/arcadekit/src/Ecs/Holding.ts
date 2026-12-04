@@ -555,16 +555,12 @@ interface Changed {
   readonly components: Record<string, Sides<object>>;
 }
 
-/** The numbers from 0 up, as rows: each row of a table paired with itself. */
-let ordinal = new Int32Array(0);
-/** Scratch space for the difference: a mark for each pair of rows that differs. */
-let marks = new Uint8Array(64);
 /**
- * Scratch space for the difference: by index, 1 for an entity whose id it
- * seeks in the entities of the tables, and 0 for every other, between calls
- * too.
+ * The numbers from 0 up, as rows: each row of a table paired with itself.
+ * Every difference shares it, since a call writes nothing to it but to grow
+ * it.
  */
-let sought = new Uint8Array(0);
+let ordinal = new Int32Array(0);
 
 /** The numbers from 0 up to `count`, and more. */
 const upTo = (count: number): Int32Array => {
@@ -575,41 +571,6 @@ const upTo = (count: number): Int32Array => {
     }
   }
   return ordinal;
-};
-
-/**
- * Which of `pairs` pairs of rows of a component differ, in a field the hash
- * tells apart, as 1 in the mark of each. The marks are scratch space, which
- * the next call writes over.
- */
-const compareRows = (
-  def: ComponentDef,
-  a: Readonly<Columns>,
-  rowsA: ArrayLike<number>,
-  b: Readonly<Columns>,
-  rowsB: ArrayLike<number>,
-  pairs: number
-): Uint8Array => {
-  if (marks.length < pairs) {
-    marks = new Uint8Array(Math.max(pairs, marks.length * 2));
-  } else {
-    marks.fill(0, 0, pairs);
-  }
-  for (let f = 0; f < def.fields.length; f++) {
-    const name = def.fields[f]!;
-    markDiffering(
-      marks,
-      def.kinds[f]!,
-      a[name]!,
-      rowsA,
-      b[name]!,
-      rowsB,
-      pairs,
-      def.lengths[f],
-      def.codecs[f]
-    );
-  }
-  return marks;
 };
 
 /** The parts of `mine` that `theirs` does not hold too. */
@@ -685,6 +646,12 @@ class Differ {
   private readonly shared: HeldTable[] = [];
   /** By index, the entities of `changed`, once a sparse set asks for one. */
   private byIndex: Map<number, Changed> | undefined;
+  /**
+   * A mark for each pair of rows that differs, which the next comparison
+   * writes over. A codec's `encode` or a value's `toJSON` may ask for
+   * another difference while this one compares, so each has its own.
+   */
+  private marks = new Uint8Array(64);
   /**
    * The sparse components that differ of entities both hold in a table that
    * both hold alike or share, whose id is not known yet.
@@ -764,6 +731,41 @@ class Differ {
   }
 
   /**
+   * Which of `pairs` pairs of rows of a component differ, in a field the
+   * hash tells apart, as 1 in the mark of each.
+   */
+  private compareRows(
+    def: ComponentDef,
+    a: Readonly<Columns>,
+    rowsA: ArrayLike<number>,
+    b: Readonly<Columns>,
+    rowsB: ArrayLike<number>,
+    pairs: number
+  ): Uint8Array {
+    if (this.marks.length < pairs) {
+      this.marks = new Uint8Array(Math.max(pairs, this.marks.length * 2));
+    } else {
+      this.marks.fill(0, 0, pairs);
+    }
+    const { marks } = this;
+    for (let f = 0; f < def.fields.length; f++) {
+      const name = def.fields[f]!;
+      markDiffering(
+        marks,
+        def.kinds[f]!,
+        a[name]!,
+        rowsA,
+        b[name]!,
+        rowsB,
+        pairs,
+        def.lengths[f],
+        def.codecs[f]
+      );
+    }
+    return marks;
+  }
+
+  /**
    * Sorts the tables: shared, held alike, whose components it compares
    * where their columns are not shared, or else listed by row.
    */
@@ -805,7 +807,7 @@ class Differ {
       if (from === to) {
         continue;
       }
-      const differ = compareRows(def, from, rows, to, rows, count);
+      const differ = this.compareRows(def, from, rows, to, rows, count);
       for (let row = 0; row < count; row++) {
         if (differ[row] === 1) {
           records ??= [];
@@ -914,7 +916,7 @@ class Differ {
         } else {
           const a = from.columns[lost.id]!;
           const b = to.columns[gained.id]!;
-          const differ = compareRows(lost, a, rowsA, b, rowsB, ids.length);
+          const differ = this.compareRows(lost, a, rowsA, b, rowsB, ids.length);
           for (let p = 0; p < ids.length; p++) {
             if (differ[p] === 1) {
               recordOf(p).components[lost.name] = {
@@ -978,7 +980,7 @@ class Differ {
       }
     }
     if (indexes.length > 0) {
-      const differ = compareRows(
+      const differ = this.compareRows(
         def,
         a!.columns,
         rowsA,
@@ -1051,37 +1053,27 @@ class Differ {
     if (unnamed.length === 0) {
       return;
     }
-    const slots = Math.max(this.before.slots, this.after.slots);
-    if (sought.length < slots) {
-      sought = new Uint8Array(Math.max(slots, sought.length * 2));
+    // By index, 1 for an entity whose id it seeks: one both moments hold, so
+    // below the slots of either.
+    const sought = new Uint8Array(this.after.slots);
+    let left = 0;
+    for (const { index } of unnamed) {
+      if (sought[index] === 0 && this.changedAt(index) === undefined) {
+        sought[index] = 1;
+        left++;
+      }
     }
     const found = new Map<number, number>();
-    try {
-      let left = 0;
-      for (const { index } of unnamed) {
-        if (sought[index] === 0 && this.changedAt(index) === undefined) {
-          sought[index] = 1;
-          left++;
-        }
-      }
-      for (const tables of [this.alike, this.shared]) {
-        for (let t = 0; t < tables.length && left > 0; t++) {
-          const { count, entities } = tables[t]!;
-          for (let row = 0; row < count && left > 0; row++) {
-            const id = entities[row]!;
-            const index = id & INDEX_MASK;
-            if (sought[index] === 1) {
-              sought[index] = 0;
-              found.set(index, id);
-              left--;
-            }
+    for (const tables of [this.alike, this.shared]) {
+      for (let t = 0; t < tables.length && left > 0; t++) {
+        const { count, entities } = tables[t]!;
+        for (let row = 0; row < count && left > 0; row++) {
+          const id = entities[row]!;
+          if (sought[id & INDEX_MASK] === 1) {
+            found.set(id & INDEX_MASK, id);
+            left--;
           }
         }
-      }
-    } finally {
-      // The marks are 0 again for the next call, whatever happened.
-      for (const { index } of unnamed) {
-        sought[index] = 0;
       }
     }
     for (const { index, name, sides } of unnamed) {
@@ -1108,7 +1100,9 @@ class Differ {
           };
         } else {
           const row = upTo(1);
-          if (compareRows(def, a.columns, row, b.columns, row, 1)[0] === 1) {
+          if (
+            this.compareRows(def, a.columns, row, b.columns, row, 1)[0] === 1
+          ) {
             singletons[def.name] = {
               before: readRow(def, a.columns, 0, past),
               after: readRow(def, b.columns, 0, past),
