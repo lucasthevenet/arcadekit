@@ -1240,14 +1240,12 @@ export class World {
       }
       single = this.single(spec.component);
       single.initial = spec.initial;
-      writeRow(spec.component, single.columns, 0, spec.initial);
+      this.unwrite(single);
     } else if (single.initial === undefined) {
       // Made by a load, which knew its fields and not its initial value.
       single.initial = spec.initial;
       if (!single.written) {
-        writeRow(spec.component, single.columns, 0, spec.initial);
-        // What a moment kept of it is not what it holds now.
-        single.version = this.version.now;
+        this.unwrite(single);
       }
     }
     if (options?.writes === true && single.arrays) {
@@ -1263,6 +1261,16 @@ export class World {
    */
   holds<S extends Schema>(spec: SingletonSpec<S>): boolean {
     return this.singles[spec.component.id]?.written === true;
+  }
+
+  /**
+   * Gives a singleton its initial value, as one never written, and marks it
+   * changed, so that the hash and a moment read it anew.
+   */
+  private unwrite(single: Single): void {
+    single.written = false;
+    single.version = this.version.now;
+    writeRow(single.def, single.columns, 0, single.initial);
   }
 
   /** Returns a singleton's instance, creating it if needed with every field zero. */
@@ -1992,9 +2000,7 @@ export class World {
     // stores the ones that were attached, empty.
     for (const single of this.singles) {
       if (single !== undefined) {
-        single.written = false;
-        single.version = this.version.now;
-        writeRow(single.def, single.columns, 0, single.initial);
+        this.unwrite(single);
       }
     }
     for (const store of this.stores) {
@@ -2888,9 +2894,7 @@ export class World {
     }
     for (const single of this.singles) {
       if (single !== undefined && single.written && !held.has(single)) {
-        single.written = false;
-        single.version = this.version.now;
-        writeRow(single.def, single.columns, 0, single.initial);
+        this.unwrite(single);
       }
     }
     this.random.state.set(moment.random);
