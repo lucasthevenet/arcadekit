@@ -90,7 +90,7 @@ export interface HashCache {
  * @internal
  */
 export interface Holding {
-  /** Whether it is of a moment, whose columns are copies without what `FIELD_KINDS` keeps no copy of. */
+  /** Whether it is of a moment, whose columns are copies, less those of a kind a moment keeps no copy of. */
   readonly past: boolean;
   /** How many slots have ever been used: every index is below it. */
   readonly slots: number;

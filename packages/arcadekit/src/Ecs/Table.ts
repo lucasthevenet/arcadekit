@@ -47,7 +47,7 @@ export interface Kept {
   readonly components: readonly ComponentDef[];
   readonly count: number;
   readonly entities: Float64Array;
-  /** By component id. A field `FIELD_KINDS` keeps no copy of, a `transient` one, has none. */
+  /** By component id. A field of a kind a moment keeps no copy of, a `transient` one, has none. */
   readonly columns: readonly (Readonly<Record<string, Column>> | undefined)[];
 }
 
@@ -81,9 +81,9 @@ export const growColumns = (
 
 /**
  * What a field holds where its value is not given, whether the whole value
- * was left out or the one field, which JavaScript and a cast allow: what
- * `FIELD_KINDS` says. A number is 0: written as it came, an undefined would
- * be NaN in a column of floats. An entity is none, since 0 is the id of the
+ * was left out or the one field, which JavaScript and a cast allow. It is the
+ * kind's `blank` in `FIELD_KINDS`. A number is 0, since an undefined would be
+ * NaN in a column of floats. An entity is none, since 0 is the id of the
  * first entity a world spawns.
  */
 const notGiven = (kind: FieldKind): unknown => FIELD_KINDS[kind].blank;

@@ -8,8 +8,8 @@ import type { Column } from "./Column.ts";
  * as they are in memory, which is the same on every machine JavaScript runs on
  * today. A `json` field's value, or a `ref` field's value once its codec has
  * encoded it, is a tag byte followed by the value; an array or an object is its
- * JSON text. A `transient` field isn't written. `FIELD_KINDS` says which kind
- * is which.
+ * JSON text. A `transient` field isn't written. `FIELD_KINDS` says, under
+ * `saved`, which each kind is.
  *
  * No Effect dependency.
  */

@@ -339,9 +339,9 @@ const ARRAY = 0x41_52_52_59;
 
 /**
  * Returns a component's identity as the hash sees it: its name, and the name
- * and type of each field, in definition order: the type as the word one past
- * its code in `FIELD_KINDS`. A `Field.array`'s type is its numbers' type and
- * its length.
+ * and type of each field, in definition order. A field's type is folded in as
+ * one more than its code in `FIELD_KINDS`. A `Field.array`'s type is its
+ * numbers' type and its length.
  */
 export const shapeOf = (
   name: string,

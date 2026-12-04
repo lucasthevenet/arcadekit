@@ -1,7 +1,8 @@
 /**
  * Stores: state a world holds for someone else, beside its components. An
  * app keeps the events waiting to be read in one, the actions queued for the
- * next tick in another, and its log in a third.
+ * next tick in another, where its change queries had got to in a third, and
+ * its log in a fourth.
  *
  * A store is the one place that knows how its state is kept. The world knows
  * only that it has stores, and asks each of them the same things: what it

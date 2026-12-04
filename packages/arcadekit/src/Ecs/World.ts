@@ -92,8 +92,8 @@ const FREE = -2;
 const SLOTS = INDEX_MASK + 1;
 /**
  * A singleton as a moment keeps it: a copy of its one row without the fields
- * `FIELD_KINDS` keeps no copy of, and whether it was written. A moment shares
- * the last one kept while the singleton is not written since.
+ * of a kind a moment keeps no copy of, and whether it was written. A moment
+ * shares the last one kept while the singleton is not written since.
  */
 const keptSingle = (single: Single, at: number): KeptSingle => {
   if (single.kept !== undefined && single.version <= single.keptAt) {
@@ -1930,8 +1930,7 @@ export class World {
    * store that holds what has no saved form, such as an event its schema
    * refuses, with what the store says of it.
    *
-   * It reads each column where it is, and copies none: the bytes it returns
-   * are all it makes.
+   * It reads each column where it is, and copies none.
    */
   snapshot(): Uint8Array {
     return this.snapshotOf(true);
@@ -2459,15 +2458,17 @@ export class World {
    * What the world holds as it is: its own tables, sets, singletons and
    * stores, read where they are, with nothing copied. Made the first time a
    * walk reads the world, and kept. A world that made it with itself took
-   * 45% longer to load a snapshot into, measured (`load`): the garbage
-   * collector ran 29 full collections of the benchmark where it ran 2.
+   * 27% to 41% longer to load a snapshot into, measured (`load`, the median
+   * and the fastest of 12 runs): the garbage collector ran 28 to 30 full
+   * collections during the benchmark where it ran 2.
    */
   private get holding(): Holding {
     return (this.holdingMade ??= World.holdingNow(this));
   }
 
   private static holdingNow(world: World): Holding {
-    // A getter for each part, since a part is replaced as the world grows.
+    // Getters, so that each walk reads the world as it is then: it replaces
+    // an array as it grows, and its counts change.
     const cache: HashCache = {
       get tables() {
         return world.tables;
@@ -2520,8 +2521,8 @@ export class World {
    * What the world held at a moment it captured, from what the moment kept:
    * the ids to come, the tables, the sets and the singletons as they were,
    * and each store's moment. The generation of each slot is worked out from
-   * the entities and the freed slots the moment holds, the first time a walk
-   * reads it.
+   * the entities and the freed slots the moment holds, once in each read of
+   * the moment that asks for it.
    */
   private holdingAt(moment: Moment, call: string): Holding {
     if (!this.moments.has(moment)) {
@@ -2591,8 +2592,8 @@ export class World {
   /**
    * @internal
    * `contents()` as it was when the world captured `moment`, from the moment
-   * alone, but for a field `FIELD_KINDS` keeps no copy of, a `transient` one,
-   * which it leaves out: the moment has none. The world stays as it is.
+   * alone, but for a field of a kind a moment keeps no copy of, a `transient`
+   * one, which it leaves out. The world stays as it is.
    */
   _contentsAt(moment: Moment): Contents {
     return contentsOf(this.holdingAt(moment, "_contentsAt"));
@@ -2625,10 +2626,13 @@ export class World {
 
   /**
    * @internal
-   * The world as it is, in memory: copies of what `snapshot()` would save of
-   * it, sharing with the last moment those that did not change since, and
-   * what each store captures of itself, so that capturing puts nothing
-   * through a codec. Fails as `snapshot()` does.
+   * The world as it is, in memory: a copy of each table, sparse set and
+   * singleton, one only read too, sharing with the last moment those that did
+   * not change since, and what each store captures of itself, so that
+   * capturing puts nothing through a codec. A `transient` field has no copy.
+   * It throws as `snapshot()` does for a spawn not applied and for a value in
+   * a table or a sparse set that has no saved form. It takes each singleton
+   * and each store as it is, even what no snapshot can hold.
    */
   _capture(): Moment {
     this.refuseUnplaced();

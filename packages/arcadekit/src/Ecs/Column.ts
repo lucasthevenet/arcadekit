@@ -17,7 +17,6 @@ export type Column =
   | Uint8Array
   | unknown[];
 
-/** A column of `capacity` values of a kind, the array `FIELD_KINDS` says. */
 export const makeColumn = (kind: FieldKind, capacity: number): Column => {
   const { column } = FIELD_KINDS[kind];
   switch (column) {

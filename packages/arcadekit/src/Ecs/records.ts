@@ -43,8 +43,8 @@ export interface Single {
 /**
  * A singleton as a moment holds it: a copy of its one row, which is never
  * written, so a later moment shares it while the singleton is not written,
- * and whether the world had written it. A field `FIELD_KINDS` keeps no copy
- * of, a `transient` one, has none.
+ * and whether the world had written it. A field of a kind a moment keeps no
+ * copy of, a `transient` one, has none.
  * @internal
  */
 export interface KeptSingle {
