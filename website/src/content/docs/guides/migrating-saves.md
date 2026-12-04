@@ -128,7 +128,7 @@ The game's version scopes the rename, as it scopes every other. A load reads eac
 - A refusal of the plugin's version or of its steps names the plugin by both names, as `the plugin "hangar/Shipyard" listed as "hangar/Hangar"`.
 - The step that renames the plugin raises the game's version, so a build of the game from before the rename refuses a save written after it with `"newer version"`.
 - `Migrate.migrate` to a version before the last lists each plugin under its name in that version.
-- A step of a plugin's own `migrations`, or of arcadekit's, renames no plugin, as only the game's version says which name a save lists a plugin under. A plugin's step that renames a plugin doesn't compile, and `Plugin.make` throws on one.
+- A step of a plugin's own `migrations`, or of arcadekit's, renames no plugin, as only the game's version says which name a save lists a plugin under. `Plugin.make` throws on a step of the plugin's that renames a plugin.
 
 The rename is each game's to write. A plugin of a library that changes its name needs each game that installs it to write the step, and a game that doesn't write it skips that plugin's steps with no error, as it reads the plugin as added since. A library keeps its plugin's name.
 

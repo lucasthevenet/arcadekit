@@ -1,15 +1,14 @@
-import type { Migration, Move, WorldMove } from "./Migrate.ts";
+import type { Migration } from "./Migrate.ts";
 
 /**
  * What brings its own part of a save up to date: the kit, a plugin or a game,
  * with the version of what it saves and its steps from each version before.
- * The kit's and a plugin's steps rename no plugin.
  *
  * @internal
  */
-export interface Owner<M extends Move = Move> {
+export interface Owner {
   readonly version: number;
-  readonly migrations: readonly Migration<M>[];
+  readonly migrations: readonly Migration[];
 }
 
 /**
@@ -21,7 +20,7 @@ export interface Owner<M extends Move = Move> {
  *
  * @internal
  */
-export const KIT: Owner<WorldMove> = { version: 0, migrations: [] };
+export const KIT: Owner = { version: 0, migrations: [] };
 
 /**
  * The version a game or a plugin is made with: a whole number from 0 up, and

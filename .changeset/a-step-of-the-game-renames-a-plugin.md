@@ -19,10 +19,9 @@ A save lists each plugin's version by the plugin's name. A load reads it under t
 - Two steps that give two plugins one name in one version refuse every save they both run on with `"migration failed"`, and the message names both plugins, the name and the version.
 - A load that ran a step lists each plugin under its name now. `Migrate.migrate` to a version before the last lists each under its name in that version.
 - A refusal of the plugin's version or of its steps names it by both names: `the plugin "mp/Shipyard" listed as "mp/Hangar"`.
-- Only the game's version scopes a rename. A step that renames a plugin doesn't compile in a plugin's `migrations`, and `Plugin.make` throws on one.
+- Only the game's version scopes a plugin's rename. `Plugin.make` throws on a step of the plugin's own `migrations` that renames a plugin.
 - A plugin of a library that changes its name needs each game that installs it to write the step, and a game that doesn't skips the plugin's steps with no error. A library keeps its plugin's name.
 
 **Breaking**
 
-- `Migrate.Move` has a tag more, `RenamePlugin`, which a switch over its tags handles.
-- `Migrate.Migration` takes the type of its moves, and `Migrate.step` returns `Migrate.Migration` of the moves it is given. A plugin's `migrations` are `Migrate.Migration<Migrate.WorldMove>`, every move but a plugin's rename, and `Migrate.to`, `Migrate.drop`, `Migrate.edit` and `Migrate.rename` of a definition return `Migrate.WorldMove`. A step made from a list typed `Migrate.Move[]` no longer compiles in a plugin's `migrations`: type the list `Migrate.WorldMove[]`.
+- `Migrate.Move` has one more tag, `RenamePlugin`, and an exhaustive switch over its tags needs a case for it.

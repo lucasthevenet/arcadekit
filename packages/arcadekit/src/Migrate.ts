@@ -174,15 +174,6 @@ export type Move =
       readonly edit: (world: SnapshotContents) => void;
     };
 
-/**
- * A move of what the save's world holds: any move but the rename of a
- * plugin. A step of the kit's or of a plugin's makes these alone, since only
- * the game's version says which name a save lists a plugin under.
- *
- * @category Models
- */
-export type WorldMove = Exclude<Move, { readonly _tag: "RenamePlugin" }>;
-
 /** What `rename` takes an object of: a state's values, or a component's fields. */
 type KeysOf<D> =
   D extends State.State<infer V>
@@ -239,8 +230,8 @@ interface FieldChanges<S extends Fields> {
  *   Migrate.rename(Shipyard, "mp/Hangar")
  *
  * A step of the kit's or of a plugin's renames no plugin: only the game's
- * version says which name a save lists a plugin under. Such a step doesn't
- * compile in a plugin's `migrations`, and `Plugin.make` throws on one. Two
+ * version says which name a save lists a plugin under. `Plugin.make` throws
+ * on such a step in a plugin's `migrations`. Two
  * steps of the game's that give two plugins one name in one version refuse
  * every save they both run on.
  *
@@ -258,23 +249,23 @@ export function rename<D extends Definition>(
   old: [KeysOf<D>] extends [never]
     ? string
     : string | { readonly [K in KeysOf<D>]?: string }
-): WorldMove;
+): Move;
 export function rename(
   definition: Definition | Plugin.Any,
   old: string | Readonly<Record<string, string | undefined>>
 ): Move {
-  // The signatures above take a name alone for a plugin, and an object for
-  // a component or a state alone, which gives each of its keys a name.
-  if ("migrations" in definition) {
-    return { _tag: "RenamePlugin", plugin: definition, old: old as string };
+  if (typeof old === "string") {
+    return "migrations" in definition
+      ? { _tag: "RenamePlugin", plugin: definition, old }
+      : { _tag: "Rename", definition, old };
   }
-  return typeof old === "string"
-    ? { _tag: "Rename", definition, old }
-    : {
-        _tag: "RenameKeys",
-        definition: definition as Component | State.State<string>,
-        old: old as Readonly<Record<string, string>>,
-      };
+  // The signatures above take an object for a component or a state alone,
+  // and give each of its keys a name.
+  return {
+    _tag: "RenameKeys",
+    definition: definition as Component | State.State<string>,
+    old: old as Readonly<Record<string, string>>,
+  };
 }
 
 /**
@@ -314,15 +305,15 @@ export function to<C extends Component>(
   change: [ChangedFieldsOf<C>] extends [never]
     ? never
     : FieldChanges<ChangedFieldsOf<C>>
-): WorldMove;
+): Move;
 export function to<P>(
   definition: Event.Event<P> | Action.Action<string, P>,
   change: { readonly payload: Mapper<P> }
-): WorldMove;
+): Move;
 export function to(
   definition: Definition,
   change: FieldChanges<Fields> | { readonly payload: Mapper<unknown> }
-): WorldMove {
+): Move {
   // The signatures above take a payload for an event or an action alone, and
   // fields for a component.
   return "payload" in change
@@ -358,11 +349,11 @@ export function to(
  *
  * @category Moves
  */
-export function drop(name: string): WorldMove;
-export function drop(component: Component, field: string): WorldMove;
+export function drop(name: string): Move;
+export function drop(component: Component, field: string): Move;
 export function drop(
   ...args: readonly [name: string] | readonly [Component, string]
-): WorldMove {
+): Move {
   return args.length === 1
     ? { _tag: "Drop", name: args[0] }
     : { _tag: "DropField", definition: args[0], field: args[1] };
@@ -382,7 +373,7 @@ export function drop(
  *
  * @category Moves
  */
-export const edit = (edit: (world: SnapshotContents) => void): WorldMove => ({
+export const edit = (edit: (world: SnapshotContents) => void): Move => ({
   _tag: "Edit",
   edit,
 });
@@ -404,25 +395,21 @@ export const edit = (edit: (world: SnapshotContents) => void): WorldMove => ({
  *
  * @category Models
  */
-export interface Migration<M extends Move = Move> {
+export interface Migration {
   readonly from: number;
-  readonly moves: readonly M[];
+  readonly moves: readonly Move[];
 }
 
 /**
  * Makes the step of a game's or a plugin's migrations from version `from` of
  * its saves to version `from + 1`, which makes its moves on the save. A step
- * that renames a plugin is a step of the game's alone, and a plugin's
- * `migrations` don't take it.
+ * that renames a plugin is a step of the game's.
  *
  *   Migrate.step(1, [Migrate.rename(Health, "game/Hp")])
  *
  * @category Constructors
  */
-export const step = <M extends Move>(
-  from: number,
-  moves: readonly M[]
-): Migration<M> => ({
+export const step = (from: number, moves: readonly Move[]): Migration => ({
   from,
   moves,
 });

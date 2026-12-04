@@ -31,7 +31,6 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { KIT } from "../src/SaveVersions.ts";
 import { into, storesOf } from "../src/SaveWorld.ts";
 import { placedIn } from "./placed.ts";
 import { renamedIn } from "./renamed.ts";
@@ -1840,8 +1839,12 @@ describe("a save from another version of a plugin", () => {
       migrations: [Migrate.step(0, [])],
     });
     expectTypeOf(Typed.migrations).toEqualTypeOf<
-      readonly Migrate.Migration<Migrate.WorldMove>[]
+      readonly Migrate.Migration[]
     >();
+    expectTypeOf(Migrate.step(0, [])).toEqualTypeOf<Migrate.Migration>();
+    const moves: Migrate.Move[] = [];
+    const steps: Migrate.Migration[] = [Migrate.step(0, moves)];
+    Plugin.make("mp/Listed", { version: 1, migrations: steps });
     expectTypeOf(Typed.version).toEqualTypeOf<number>();
     Plugin.make("mp/Untyped", {
       // @ts-expect-error a step is from a version, a number, as Migrate.step makes it
@@ -1857,17 +1860,10 @@ describe("a save from another version of a plugin", () => {
       ]),
     ];
     expect(() =>
-      Plugin.make("mp/Yard", {
-        version: 1,
-        // @ts-expect-error a step of the game renames a plugin
-        migrations: steps,
-      })
+      Plugin.make("mp/Yard", { version: 1, migrations: steps })
     ).toThrow(
       'The step from version 0 of the plugin "mp/Yard" renames the plugin "mp/Hangar" from "mp/Shed". Only the game\'s version says which name a save lists a plugin under: rename it in a step of the game.'
     );
-    expectTypeOf(KIT.migrations).toEqualTypeOf<
-      readonly Migrate.Migration<Migrate.WorldMove>[]
-    >();
     expect(
       App.define({ plugins: [Hangar2], version: 1, migrations: steps })
         .migrations

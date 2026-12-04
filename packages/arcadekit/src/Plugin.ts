@@ -89,7 +89,7 @@ export interface Plugin<
   /** The version of what the plugin saves, 0 when it was given none. */
   readonly version: number;
   /** The steps that bring what an older version of the plugin saved up to this one. */
-  readonly migrations: readonly Migrate.Migration<Migrate.WorldMove>[];
+  readonly migrations: readonly Migrate.Migration[];
   /** @internal Holds no value. It carries the plugin's types. */
   readonly [Types]?: {
     readonly TickE: TickE;
@@ -369,15 +369,11 @@ export type Clashes<
   | System.Duplicated<readonly [...Gathered<P>, ...S]>
   | System.Duplicated<NamedOf<readonly [...GatheredHands<P>, ...H]>, "handler">;
 
-/**
- * A plugin's steps, which it throws on when one renames a plugin: only the
- * game's version says which name a save lists a plugin under.
- */
-const ownSteps = (
+const refusePluginRenames = (
   name: string,
-  migrations: readonly Migrate.Migration<Migrate.WorldMove>[]
-): readonly Migrate.Migration<Migrate.WorldMove>[] => {
-  for (const { from, moves } of migrations as readonly Migrate.Migration[]) {
+  migrations: readonly Migrate.Migration[]
+): void => {
+  for (const { from, moves } of migrations) {
     for (const move of moves) {
       if (move._tag === "RenamePlugin") {
         throw new Error(
@@ -386,7 +382,6 @@ const ownSteps = (
       }
     }
   }
-  return migrations;
 };
 
 /**
@@ -468,10 +463,10 @@ export const make = <
      * one step per version, each from `from` to `from + 1`, made with
      * `Migrate.step` as a game's are. A step's moves reach the whole save. A
      * load runs every plugin's steps after the kit's, with a plugin's
-     * dependencies ahead of it, and before the game's. A step that renames a
-     * plugin doesn't compile here, as only a step of the game renames one.
+     * dependencies ahead of it, and before the game's. `Plugin.make` throws
+     * on a step that renames a plugin, as a step of the game renames one.
      */
-    readonly migrations?: readonly Migrate.Migration<Migrate.WorldMove>[];
+    readonly migrations?: readonly Migrate.Migration[];
   } & Checked<P, S, H>
 ): Plugin<
   SystemError<S[number]> | TickErrorOf<P[number]>,
@@ -489,13 +484,18 @@ export const make = <
   P,
   S,
   H
-> => ({
-  name,
-  systems: options.systems ?? [],
-  handlers: options.handlers ?? [],
-  layer: options.layer,
-  setup: options.setup as Effect.Effect<void, unknown, unknown> | undefined,
-  plugins: options.plugins ?? [],
-  version: versionOf(options.version, `The plugin "${name}"`),
-  migrations: ownSteps(name, options.migrations ?? []),
-});
+> => {
+  const version = versionOf(options.version, `The plugin "${name}"`);
+  const migrations = options.migrations ?? [];
+  refusePluginRenames(name, migrations);
+  return {
+    name,
+    systems: options.systems ?? [],
+    handlers: options.handlers ?? [],
+    layer: options.layer,
+    setup: options.setup as Effect.Effect<void, unknown, unknown> | undefined,
+    plugins: options.plugins ?? [],
+    version,
+    migrations,
+  };
+};
