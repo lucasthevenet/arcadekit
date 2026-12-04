@@ -12,7 +12,7 @@ import type {
 } from "./Ecs/contents.ts";
 import { renameInChanges } from "./Ecs/query.ts";
 import { Event, STORE } from "./Event.ts";
-import type { Component, Definition, Move } from "./Migrate.ts";
+import type { Component, Definition, Migration, Move } from "./Migrate.ts";
 import { VISITS, VisitsData } from "./SaveWorld.ts";
 import { State } from "./State.ts";
 
@@ -442,9 +442,10 @@ const nameNow = (definition: Definition): string =>
 /**
  * The list of a save that holds a definition's name: `world.components`
  * holds a component's, a relation's, a tag's, a singleton's and a state's.
- * A save tells definitions apart by the list and the name.
+ * A save tells definitions apart by the list and the name, and lists the
+ * plugins' versions apart from its world.
  */
-type List = "components" | "events" | "actions";
+type List = "components" | "events" | "actions" | "plugins";
 
 const listOf = (definition: Definition): List =>
   "rejected" in definition
@@ -455,7 +456,8 @@ const listOf = (definition: Definition): List =>
 
 /**
  * A rename a step makes, from the name `old` to the name `now`: of a
- * definition, or of a field or a value of the definition named `holder` now.
+ * definition or a plugin, or of a field or a value of the definition named
+ * `holder` now.
  */
 interface Rename {
   readonly list: List;
@@ -475,14 +477,23 @@ const renamesIn = (moves: readonly Move[]): Rename[] =>
             old: move.old,
           },
         ]
-      : move._tag === "RenameKeys"
-        ? Object.entries(move.old).map(([now, old]) => ({
-            list: listOf(move.definition),
-            holder: nameNow(move.definition),
-            now,
-            old,
-          }))
-        : []
+      : move._tag === "RenamePlugin"
+        ? [
+            {
+              list: "plugins",
+              holder: undefined,
+              now: move.plugin.name,
+              old: move.old,
+            },
+          ]
+        : move._tag === "RenameKeys"
+          ? Object.entries(move.old).map(([now, old]) => ({
+              list: listOf(move.definition),
+              holder: nameNow(move.definition),
+              now,
+              old,
+            }))
+          : []
   );
 
 /** The key of a name among the definitions of a list, or the fields or values of one. */
@@ -490,25 +501,26 @@ const slotOf = (list: List, holder: string | undefined, name: string) =>
   JSON.stringify([list, holder, name]);
 
 /**
- * @internal Throws for a step that renames one definition, field or value
- * from two names, or two of them from one name, as a save holds one name of
- * each before the step.
+ * @internal Throws for a step that renames one definition, field, value or
+ * plugin from two names, or two of them from one name, as a save holds one
+ * name of each before the step.
  */
 export const refuseTwoNames = (moves: readonly Move[]): void => {
   const oldOf = new Map<string, string>();
   const nowOf = new Map<string, string>();
   for (const { list, holder, now, old } of renamesIn(moves)) {
+    const what = list === "plugins" ? "the plugin " : "";
     const whose = holder === undefined ? "" : ` of "${holder}"`;
     const from = oldOf.get(slotOf(list, holder, now));
     if (from !== undefined && from !== old) {
       throw new Error(
-        `It renames "${now}"${whose} from two names, "${from}" and "${old}".`
+        `It renames ${what}"${now}"${whose} from two names, "${from}" and "${old}".`
       );
     }
     const to = nowOf.get(slotOf(list, holder, old));
     if (to !== undefined && to !== now) {
       throw new Error(
-        `It renames "${old}"${whose} to two names, "${to}" and "${now}".`
+        `It renames ${what}"${old}"${whose} to two names, "${to}" and "${now}".`
       );
     }
     oldOf.set(slotOf(list, holder, now), old);
@@ -517,37 +529,109 @@ export const refuseTwoNames = (moves: readonly Move[]): void => {
 };
 
 /**
- * @internal The names a save holds just after a step, of each definition
- * and of each field or state's value of one, found by their names now.
+ * A step that renames the plugin `renamed` from `shared`, the name a plugin
+ * it doesn't rename has just after it.
+ */
+interface RenamingStep {
+  readonly from: number;
+  readonly renamed: string;
+  readonly shared: string;
+}
+
+/**
+ * @internal The names a save holds just after a step, of each definition,
+ * of each field or state's value of one, and of each plugin, found by their
+ * names now. A plugin that a step doesn't rename, and that has just after the
+ * step the name the step renames another plugin from, was added after the
+ * step, and has no name before it.
  */
 export class Names {
-  static readonly now = new Names(new Map());
+  static readonly now = new Names(new Map(), new Map(), new Map());
 
-  private readonly saved: ReadonlyMap<string, string>;
+  private readonly justAfter: ReadonlyMap<string, string>;
+  private readonly pluginsJustAfter: ReadonlyMap<string, string>;
+  private readonly addedAfterLaterStep: ReadonlyMap<string, RenamingStep>;
 
-  private constructor(saved: ReadonlyMap<string, string>) {
-    this.saved = saved;
+  private constructor(
+    justAfter: ReadonlyMap<string, string>,
+    pluginsJustAfter: ReadonlyMap<string, string>,
+    addedAfterLaterStep: ReadonlyMap<string, RenamingStep>
+  ) {
+    this.justAfter = justAfter;
+    this.pluginsJustAfter = pluginsJustAfter;
+    this.addedAfterLaterStep = addedAfterLaterStep;
   }
 
   of(definition: Definition): string {
     const now = nameNow(definition);
-    return this.saved.get(slotOf(listOf(definition), undefined, now)) ?? now;
+    return (
+      this.justAfter.get(slotOf(listOf(definition), undefined, now)) ?? now
+    );
   }
 
   key(definition: Component | State<string>, key: string): string {
     return (
-      this.saved.get(slotOf(listOf(definition), nameNow(definition), key)) ??
-      key
+      this.justAfter.get(
+        slotOf(listOf(definition), nameNow(definition), key)
+      ) ?? key
     );
   }
 
-  /** The names just before a step: these, with the step's renames undone. */
-  undo(moves: readonly Move[]): Names {
-    const saved = new Map(this.saved);
-    for (const { list, holder, now, old } of renamesIn(moves)) {
-      saved.set(slotOf(list, holder, now), old);
+  plugin(name: string): string {
+    return this.pluginsJustAfter.get(name) ?? name;
+  }
+
+  pluginUnlessAddedAfterLaterStep(name: string): string | undefined {
+    return this.addedAfterLaterStep.has(name) ? undefined : this.plugin(name);
+  }
+
+  /**
+   * A plugin that a step renames was there before the step, so a later step
+   * that renames another plugin from the name it has then gives both one
+   * name in one version.
+   */
+  refuseRenamesOfAddedAfterLaterStep(moves: readonly Move[]): void {
+    for (const { list, now, old } of renamesIn(moves)) {
+      const later =
+        list === "plugins" ? this.addedAfterLaterStep.get(now) : undefined;
+      if (later !== undefined) {
+        throw new Error(
+          `It renames the plugin "${now}" from "${old}", and the step from version ${later.from} renames the plugin "${later.renamed}" from "${later.shared}", so the steps name both plugins "${later.shared}" in version ${later.from}. The rename of a plugin that the game no longer has goes when the plugin goes.`
+        );
+      }
     }
-    return new Names(saved);
+  }
+
+  /** The names just before a step: these, with the step's renames undone. */
+  undo({ from, moves }: Migration): Names {
+    const justAfter = new Map(this.justAfter);
+    const pluginsJustAfter = new Map(this.pluginsJustAfter);
+    const addedAfterLaterStep = new Map(this.addedAfterLaterStep);
+    const renames = renamesIn(moves);
+    const renamed = new Set(
+      renames.filter(({ list }) => list === "plugins").map(({ now }) => now)
+    );
+    for (const { list, holder, now, old } of renames) {
+      if (list !== "plugins") {
+        justAfter.set(slotOf(list, holder, now), old);
+        continue;
+      }
+      for (const named of this.pluginsNamedJustAfter(old)) {
+        if (!renamed.has(named) && !addedAfterLaterStep.has(named)) {
+          addedAfterLaterStep.set(named, { from, renamed: now, shared: old });
+        }
+      }
+      pluginsJustAfter.set(now, old);
+    }
+    return new Names(justAfter, pluginsJustAfter, addedAfterLaterStep);
+  }
+
+  /** By their names now, which may be no plugin of the game's. */
+  private pluginsNamedJustAfter(name: string): string[] {
+    const renamed = [...this.pluginsJustAfter]
+      .filter(([, then]) => then === name)
+      .map(([now]) => now);
+    return this.pluginsJustAfter.has(name) ? renamed : [...renamed, name];
   }
 }
 
@@ -682,6 +766,38 @@ const renameDefinitions = (
   renames.forEach(({ definition }, at) => {
     renameDefinition(world, definition, aside(at), names.of(definition));
   });
+};
+
+/**
+ * All at once, so two plugins can swap names. Just after the step no other
+ * plugin has a renamed plugin's name, so nothing the save listed under that
+ * name before is kept.
+ */
+const renamePlugins = (
+  listed: Record<string, number> | undefined,
+  renames: readonly MoveOf<"RenamePlugin">[],
+  names: Names
+): void => {
+  if (listed === undefined) {
+    return;
+  }
+  const versions = renames.map(
+    ({ plugin, old }) =>
+      [
+        names.plugin(plugin.name),
+        Object.hasOwn(listed, old) ? listed[old] : undefined,
+      ] as const
+  );
+  for (const { old } of renames) {
+    delete listed[old];
+  }
+  for (const [name, version] of versions) {
+    if (version === undefined) {
+      delete listed[name];
+    } else {
+      listed[name] = version;
+    }
+  }
 };
 
 /**
@@ -841,16 +957,19 @@ const dropField = (
 };
 
 /**
- * @internal Makes a step's moves on a save's world, each finding what it
- * names under the name `names` gives it.
+ * @internal Makes a step's moves on a save's world, and on the versions it
+ * lists of plugins, when it lists them, each finding what it names under the
+ * name `names` gives it.
  */
 export const makeMoves = (
   world: SnapshotContents,
   moves: readonly Move[],
-  names: Names
+  names: Names,
+  plugins?: Record<string, number>
 ): void => {
   const drops: string[] = [];
   const renames: MoveOf<"Rename">[] = [];
+  const pluginRenames: MoveOf<"RenamePlugin">[] = [];
   const fieldDrops: MoveOf<"DropField">[] = [];
   const keyRenames: MoveOf<"RenameKeys">[] = [];
   const changes: (() => void)[] = [];
@@ -862,6 +981,10 @@ export const makeMoves = (
       }
       case "Rename": {
         renames.push(move);
+        break;
+      }
+      case "RenamePlugin": {
+        pluginRenames.push(move);
         break;
       }
       case "DropField": {
@@ -900,6 +1023,7 @@ export const makeMoves = (
     dropName(world, name);
   }
   renameDefinitions(world, renames, names);
+  renamePlugins(plugins, pluginRenames, names);
   for (const { definition, field } of fieldDrops) {
     dropField(world, definition, field, names);
   }

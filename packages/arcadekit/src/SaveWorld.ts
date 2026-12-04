@@ -161,38 +161,70 @@ const runsOf = (
   for (const step of [...steps, ...pending].toReversed()) {
     try {
       refuseTwoNames(step.migration.moves);
+      names.refuseRenamesOfAddedAfterLaterStep(step.migration.moves);
     } catch (error) {
       return failed(step, error);
     }
     runs.unshift({ step, names });
-    names = names.undo(step.migration.moves);
+    names = names.undo(step.migration);
   }
   return Exit.succeed(runs.slice(0, steps.length));
 };
 
+/**
+ * The tracks of a load, in the order it runs them: the kit's, each plugin's
+ * that the save lists, under the name it had in the save's version of the
+ * game, and the game's. A save that the game's steps can't bring up to date
+ * has no plugin's track, so the load refuses it for the game, after the kit.
+ * A plugin that a step renames and that a later step finds added after it is
+ * read as added since, and the load is refused only when the save is old
+ * enough to run the step that renames it.
+ */
 const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
+  const ofKit: Track = {
+    owner: "the kit",
+    from: save.kit ?? 0,
+    to: kit.version,
+    migrations: kit.migrations,
+  };
+  const ofGame: Track = {
+    owner: "the game",
+    from: save.version,
+    to: game.version,
+    migrations: game.migrations,
+  };
+  const gameSteps = stepsOf(ofGame);
+  if (Exit.isFailure(gameSteps)) {
+    return [ofKit, ofGame];
+  }
+  const names = gameSteps.value.reduceRight(
+    (after, { migration }) => after.undo(migration),
+    Names.now
+  );
   const listed = save.plugins;
   return [
-    {
-      owner: "the kit",
-      from: save.kit ?? 0,
-      to: kit.version,
-      migrations: kit.migrations,
-    },
-    ...flatten(game.plugins)
-      .filter(({ name }) => listed === undefined || Object.hasOwn(listed, name))
-      .map(({ name, version, migrations }) => ({
-        owner: `the plugin "${name}"`,
-        from: listed?.[name] ?? 0,
-        to: version,
-        migrations,
-      })),
-    {
-      owner: "the game",
-      from: save.version,
-      to: game.version,
-      migrations: game.migrations,
-    },
+    ofKit,
+    ...flatten(game.plugins).flatMap(
+      ({ name, version, migrations }): Track[] => {
+        const owner = `the plugin "${name}"`;
+        if (listed === undefined) {
+          return [{ owner, from: 0, to: version, migrations }];
+        }
+        const as = names.pluginUnlessAddedAfterLaterStep(name);
+        if (as === undefined || !Object.hasOwn(listed, as)) {
+          return [];
+        }
+        return [
+          {
+            owner: as === name ? owner : `${owner} listed as "${as}"`,
+            from: listed[as]!,
+            to: version,
+            migrations,
+          },
+        ];
+      }
+    ),
+    ofGame,
   ];
 };
 
@@ -245,9 +277,10 @@ const stepped = (
   if (Exit.isFailure(runs)) {
     return Exit.failCause(runs.cause);
   }
+  const plugins = save.plugins === undefined ? undefined : { ...save.plugins };
   for (const { step, names } of runs.value) {
     try {
-      makeMoves(contents, step.migration.moves, names);
+      makeMoves(contents, step.migration.moves, names, plugins);
     } catch (error) {
       return failed(step, error);
     }
@@ -255,6 +288,7 @@ const stepped = (
   try {
     return Exit.succeed({
       ...save,
+      ...(plugins === undefined ? {} : { plugins }),
       ...reached,
       world: writeSnapshot(contents),
     });
@@ -277,7 +311,8 @@ const stepped = (
 
 /**
  * `Migrate.migrate` as an `Exit`: a save brought up to a version of the game
- * by the game's steps alone, with the names of that version.
+ * by the game's steps alone, with the names of that version, its plugins'
+ * among them.
  *
  * @internal
  */

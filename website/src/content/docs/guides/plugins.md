@@ -73,6 +73,10 @@ Components, events and actions are plain values, exported from the plugin's modu
 
 A plugin migrates what it saves itself. Increment its `version` whenever a save it wrote before needs a step to load as the plugin means it, and give that step in its `migrations`. A load runs a plugin's steps after those of the plugins it depends on, and before the game's, so a game that installs the new version of the plugin loads its old saves with no migration of its own. [Migrating a plugin's part of a save](migrating-saves.md#migrate-a-plugins-part-of-a-save) shows one.
 
+## Rename a plugin
+
+A save records a plugin's version by the plugin's name. A plugin renamed once games have saves is renamed by a step of the game, with `Migrate.rename(Shipyard, "hangar/Hangar")`, as a component is, and a step of the plugin's own `migrations` renames no plugin. A plugin of a library keeps its name, since each game that installs it would write that step. [Renaming a plugin](migrating-saves.md#rename-a-plugin) shows one.
+
 ## Provide a service
 
 A service is how your game's code reaches the outside world, such as sound, storage or the network. A system asks for the service and never imports the module that does the work, so a test can swap it.

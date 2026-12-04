@@ -7,9 +7,10 @@
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
  * kit has its own for what arcadekit defines. A save records the version of
- * each. A load runs the kit's steps, then each plugin's, a plugin's
- * dependencies ahead of it, then the game's, each from the version the save
- * holds of it, and then fits what they leave to the game.
+ * each, a plugin's by its name. A load runs the kit's steps, then each
+ * plugin's, a plugin's dependencies ahead of it, then the game's, each from
+ * the version the save holds of it, and then fits what they leave to the
+ * game. A step of the game renames a plugin.
  *
  *   const Hangar = Plugin.make("hangar/Hangar", {
  *     version: 1,
@@ -21,10 +22,11 @@
  *   })
  *
  *   const Duel = App.define({
- *     plugins: [Game],
+ *     plugins: [Game, Hangar],
  *     version: 2,
  *     migrations: [
  *       Migrate.step(1, [                         // from version 1 to version 2
+ *         Migrate.rename(Hangar, "hangar/Shed"),  // a plugin, in a step of the game's
  *         Migrate.rename(Health, "game/Hp"),
  *         Migrate.rename(Health, { points: "hp" }), // a field's name now, and the name it had
  *         Migrate.to(Health, { insert: { max: 10 } }), // a field of Health's, its kind Health's
@@ -51,12 +53,14 @@
  * `Migrate.drop` takes a name as the save holds it when the step starts.
  * Drops run before the step's renames, so a step can drop a name and rename
  * something else onto it. The renames of definitions happen together, and so
- * do the renames of fields and of states' values, so two can swap names. The
- * step's `to` and `edit` moves come last, in the order it lists them.
+ * do the renames of plugins, and those of fields and of states' values, so
+ * two can swap names. The step's `to` and `edit` moves come last, in the
+ * order it lists them.
  *
- * A step renames each definition, field or value from one name, and each old
- * name to one of them. A step that does otherwise refuses every save it runs
- * on.
+ * A step renames each definition, field, value or plugin from one name, and
+ * each old name to one of them. A step that does otherwise refuses every
+ * save it runs on. Two steps that give two plugins one name in one version
+ * refuse every save they both run on.
  *
  * A move that throws fails the load with `"migration failed"`, and the
  * message says what in the save stopped it. A message about the save's
@@ -75,6 +79,7 @@ import type {
 } from "./Ecs/component.ts";
 import type { SnapshotContents } from "./Ecs/contents.ts";
 import type * as Event from "./Event.ts";
+import type * as Plugin from "./Plugin.ts";
 import type { LoadRefused, Save } from "./Save.ts";
 import { migrated } from "./SaveWorld.ts";
 import type * as State from "./State.ts";
@@ -124,6 +129,12 @@ export type Move =
       /** `rename(definition, old)`. */
       readonly _tag: "Rename";
       readonly definition: Definition;
+      readonly old: string;
+    }
+  | {
+      /** `rename(plugin, old)`, which a step of the game's alone makes. */
+      readonly _tag: "RenamePlugin";
+      readonly plugin: Plugin.Any;
       readonly old: string;
     }
   | {
@@ -207,14 +218,35 @@ interface FieldChanges<S extends Fields> {
  *   Migrate.rename(Health, { points: "hp" })
  *   Migrate.rename(Phase, { playing: "play" })
  *
- * A save that holds nothing under the name it had is left as it is, and so
- * is a component with no field of the name it had, and a state the save
- * holds nowhere at the value it had. A rename onto a name the save holds
- * that no drop or rename of the same step frees, of a definition, a field or
- * a state's value, throws.
+ * A save that holds nothing under the name a definition had is left as it
+ * is, and so is a component with no field of the name it had, and a state
+ * the save holds nowhere at the value it had. A rename onto a name the save
+ * holds that no drop or rename of the same step frees, of a definition, a
+ * field or a state's value, throws.
+ *
+ * Given a plugin, in a step of the game's, it lists under the plugin's name
+ * in the version the step migrates to the version the save lists under the
+ * name `old`, or nothing when the save lists none there. In that version no
+ * other plugin has the name, so the step replaces or removes what the save
+ * lists under it that no rename of the step moves away. A load reads the
+ * plugin's version under the name it had in the save's version of the game,
+ * runs its steps from there, and lists each plugin under its name now.
+ *
+ *   Migrate.rename(Shipyard, "mp/Hangar")
+ *
+ * A step of the kit's or of a plugin's renames no plugin: only the game's
+ * version says which name a save lists a plugin under. `Plugin.make` throws
+ * on such a step in a plugin's `migrations`.
+ *
+ * Two steps of the game's that give two plugins one name in one version
+ * refuse every save they both run on. A rename of a plugin counts whether or
+ * not the game still has the plugin, so one left for a removed plugin whose
+ * name a later plugin was given refuses the saves old enough to run it.
+ * Remove the rename of a plugin when the game removes the plugin.
  *
  * @category Moves
  */
+export function rename(plugin: Plugin.Any, old: string): Move;
 export function rename<D extends Definition>(
   definition: D,
   old: [KeysOf<D>] extends [never]
@@ -222,18 +254,20 @@ export function rename<D extends Definition>(
     : string | { readonly [K in KeysOf<D>]?: string }
 ): Move;
 export function rename(
-  definition: Definition,
+  definition: Definition | Plugin.Any,
   old: string | Readonly<Record<string, string | undefined>>
 ): Move {
-  // The signature above takes an object for a component or a state alone,
-  // and gives each of its keys a name.
-  return typeof old === "string"
-    ? { _tag: "Rename", definition, old }
-    : {
-        _tag: "RenameKeys",
-        definition: definition as Component | State.State<string>,
-        old: old as Readonly<Record<string, string>>,
-      };
+  if (typeof old === "string") {
+    return "migrations" in definition
+      ? { _tag: "RenamePlugin", plugin: definition, old }
+      : { _tag: "Rename", definition, old };
+  }
+  // The overloads take an object of names for a component or a state alone.
+  return {
+    _tag: "RenameKeys",
+    definition: definition as Component | State.State<string>,
+    old: old as Readonly<Record<string, string>>,
+  };
 }
 
 /**
@@ -370,7 +404,8 @@ export interface Migration {
 
 /**
  * Makes the step of a game's or a plugin's migrations from version `from` of
- * its saves to version `from + 1`, which makes its moves on the save.
+ * its saves to version `from + 1`, which makes its moves on the save. A step
+ * that renames a plugin is a step of the game's.
  *
  *   Migrate.step(1, [Migrate.rename(Health, "game/Hp")])
  *
@@ -383,22 +418,24 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
 
 /**
  * Migrates a save to a version of the game, one step at a time, as a game's
- * `migrations` do when it loads the save. It runs these steps alone, and
- * leaves the versions the save holds of the kit and of the plugins as they
- * are. A save already at that version is returned unchanged. `Save.fit` runs
- * the kit's, each plugin's and the game's.
+ * `migrations` do when it loads the save. It runs these steps alone. It
+ * leaves the version the save holds of the kit as it is, and those it lists
+ * of the plugins, but for what a step's rename of a plugin moves or removes,
+ * as `rename` says. A save already at that version is returned unchanged.
+ * `Save.fit` runs the kit's, each plugin's and the game's.
  *
  * Migrated to a version before the last step, the save holds the names of
- * that version. The steps from that version on don't run, but their renames
- * still tell the steps that run what to name, and they can refuse the save
- * as a load of the game would.
+ * that version, and lists its plugins under their names in that version.
+ * The steps from that version on don't run, but their renames still tell
+ * the steps that run what to name, and they can refuse the save as a load
+ * of the game would.
  *
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later
  * version, `"no migration"` when a step is missing from the save's version to
  * the last step, `"migration failed"` when a step throws, leaves a value that
- * can't be saved, or renames a name from two or two from one, and a
- * snapshot's own problems when the save's world can't be read or written
- * back.
+ * can't be saved, or renames a name from two or two from one, or when two
+ * steps give two plugins one name in one version, and a snapshot's own
+ * problems when the save's world can't be read or written back.
  *
  * @category Migrations
  */

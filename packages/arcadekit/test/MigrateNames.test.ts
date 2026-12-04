@@ -72,6 +72,46 @@ const refusedBy = (save: Save.Save, moves: readonly Migrate.Move[]) =>
 const saveOf = <E>(made: Effect.Effect<App.Any, E>) =>
   Effect.flatMap(made, (app) => Effect.orDie(Save.make(app)));
 
+const listing = (
+  version: number,
+  plugins: Readonly<Record<string, number>>
+): Save.Save => ({ ...savedWith(version), plugins });
+
+const recording = (ran: string[], who: string, version: number) =>
+  Array.from({ length: version }, (_, from) =>
+    Migrate.step(from, [
+      Migrate.edit(() => {
+        ran.push(`${who} ${from}`);
+      }),
+    ])
+  );
+
+const loadedBy = (
+  ran: string[],
+  game: Parameters<typeof Save.fit>[0],
+  save: Save.Save
+) =>
+  Effect.map(Save.fit(game, save), ({ save: { plugins } }) => {
+    const steps = [...ran];
+    ran.length = 0;
+    return { steps, plugins };
+  });
+
+const expectSameStepsMigratedFirst = (
+  ran: string[],
+  game: Parameters<typeof Save.fit>[0],
+  save: Save.Save
+) =>
+  Effect.gen(function* () {
+    const alone = yield* loadedBy(ran, game, save);
+    for (let to = save.version; to <= game.version; to++) {
+      const migrated = yield* Migrate.migrate(save, to, game.migrations);
+      const { steps } = yield* loadedBy(ran, game, migrated);
+      expect({ to, steps }).toEqual({ to, steps: alone.steps });
+    }
+    return alone;
+  });
+
 const valuesOf = (
   app: Pick<App.Any, "read">,
   component: ComponentDef,
@@ -615,6 +655,448 @@ describe("a name a game used again", () => {
         ).toEqual({ "vn/Cog": { teeth: [12] } });
       })
   );
+
+  it.effect(
+    "loads the saves of each version of a plugin's name, the old name the renamed plugin's and the new one the new plugin's",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const saves = [
+          yield* saveOf(
+            App.make(
+              App.define({
+                plugins: [Plugin.make("pn/Hangar", { version: 1 })],
+              })
+            )
+          ),
+        ];
+        const Shipyard = Plugin.make("pn/Shipyard", {
+          version: 2,
+          migrations: recording(ran, "pn/Shipyard", 2),
+        });
+        const Hangar = Plugin.make("pn/Hangar", {
+          version: 2,
+          migrations: recording(ran, "pn/Hangar", 2),
+        });
+        const migrations = [
+          Migrate.step(0, [Migrate.rename(Shipyard, "pn/Hangar")]),
+        ];
+        saves.push(
+          yield* saveOf(
+            App.make(
+              App.define({
+                plugins: [
+                  Plugin.make("pn/Shipyard", { version: 1 }),
+                  Plugin.make("pn/Hangar", {}),
+                ],
+                version: 1,
+                migrations,
+              })
+            )
+          )
+        );
+        expect(saves.map(({ version, plugins }) => [version, plugins])).toEqual(
+          [
+            [0, { "pn/Hangar": 1 }],
+            [1, { "pn/Shipyard": 1, "pn/Hangar": 0 }],
+          ]
+        );
+        const game = App.define({
+          plugins: [Shipyard, Hangar],
+          version: 1,
+          migrations,
+        });
+        const loaded = [];
+        for (const save of saves) {
+          loaded.push(yield* loadedBy(ran, game, save));
+        }
+        expect(loaded).toEqual([
+          {
+            steps: ["pn/Shipyard 1"],
+            plugins: { "pn/Shipyard": 2, "pn/Hangar": 2 },
+          },
+          {
+            steps: ["pn/Shipyard 1", "pn/Hangar 0", "pn/Hangar 1"],
+            plugins: { "pn/Shipyard": 2, "pn/Hangar": 2 },
+          },
+        ]);
+      })
+  );
+});
+
+describe("a plugin a step of the game renames", () => {
+  it.effect(
+    "is read under the name it had in the save's version, renamed in two versions, from a save of each",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const Dock = Plugin.make("pn/Dock", {
+          version: 3,
+          migrations: recording(ran, "pn/Dock", 3),
+        });
+        const game = App.define({
+          plugins: [Dock],
+          version: 2,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Dock, "pn/Bay")]),
+            Migrate.step(1, [Migrate.rename(Dock, "pn/Pier")]),
+          ],
+        });
+        const now = { "pn/Dock": 3 };
+        expect(yield* loadedBy(ran, game, listing(0, { "pn/Bay": 1 }))).toEqual(
+          { steps: ["pn/Dock 1", "pn/Dock 2"], plugins: now }
+        );
+        expect(
+          yield* loadedBy(ran, game, listing(1, { "pn/Pier": 2 }))
+        ).toEqual({ steps: ["pn/Dock 2"], plugins: now });
+        expect(
+          yield* loadedBy(ran, game, listing(2, { "pn/Dock": 0 }))
+        ).toEqual({
+          steps: ["pn/Dock 0", "pn/Dock 1", "pn/Dock 2"],
+          plugins: now,
+        });
+      })
+  );
+
+  it.effect(
+    "runs no step of the plugin in a save that lists none of it under the name it had in the save's version",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const Dock = Plugin.make("pn/Dock", {
+          version: 1,
+          migrations: recording(ran, "pn/Dock", 1),
+        });
+        const game = App.define({
+          plugins: [Dock],
+          version: 2,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Dock, "pn/Bay")]),
+            Migrate.step(1, [Migrate.rename(Dock, "pn/Pier")]),
+          ],
+        });
+        for (const save of [
+          listing(0, { "pn/Dock": 0 }),
+          listing(0, { "pn/Pier": 0 }),
+          listing(1, { "pn/Bay": 0, "pn/Dock": 0 }),
+          listing(2, { "pn/Bay": 0, "pn/Pier": 0 }),
+        ]) {
+          expect((yield* loadedBy(ran, game, save)).steps).toEqual([]);
+        }
+        expect((yield* loadedBy(ran, game, { ...savedWith(0) })).steps).toEqual(
+          ["pn/Dock 0"]
+        );
+      })
+  );
+
+  it.effect(
+    "is listed under the name of the version a save is migrated to, and a plugin the save does not list under the name it had is not",
+    () =>
+      Effect.gen(function* () {
+        const Dock = Plugin.make("pn/Dock", {});
+        const migrations = [
+          Migrate.step(0, [Migrate.rename(Dock, "pn/Bay")]),
+          Migrate.step(1, [Migrate.rename(Dock, "pn/Pier")]),
+        ];
+        const old = listing(0, { "pn/Keep": 1, "pn/Bay": 4 });
+        expect((yield* Migrate.migrate(old, 1, migrations)).plugins).toEqual({
+          "pn/Keep": 1,
+          "pn/Pier": 4,
+        });
+        expect((yield* Migrate.migrate(old, 2, migrations)).plugins).toEqual({
+          "pn/Keep": 1,
+          "pn/Dock": 4,
+        });
+        const unlisted = listing(0, { "pn/Keep": 1 });
+        expect(
+          (yield* Migrate.migrate(unlisted, 2, migrations)).plugins
+        ).toEqual({ "pn/Keep": 1 });
+        const none = yield* Migrate.migrate(savedWith(0), 2, migrations);
+        expect(Object.keys(none)).toEqual(["version", "world"]);
+      })
+  );
+
+  it.effect(
+    "is listed under its new name with the version the save lists under the name it had, or with none, in place of what the save lists under the new name",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const Slip = Plugin.make("pn/Slip", {
+          version: 3,
+          migrations: recording(ran, "pn/Slip", 3),
+        });
+        const migrations = [Migrate.step(0, [Migrate.rename(Slip, "pn/Ramp")])];
+        const game = App.define({ plugins: [Slip], version: 1, migrations });
+        const both = listing(0, { "pn/Ramp": 1, "pn/Slip": 7 });
+        expect((yield* Migrate.migrate(both, 1, migrations)).plugins).toEqual({
+          "pn/Slip": 1,
+        });
+        expect(yield* loadedBy(ran, game, both)).toEqual({
+          steps: ["pn/Slip 1", "pn/Slip 2"],
+          plugins: { "pn/Slip": 3 },
+        });
+        const removed = listing(0, { "pn/Slip": 7 });
+        expect(
+          (yield* Migrate.migrate(removed, 1, migrations)).plugins
+        ).toEqual({});
+        expect(yield* loadedBy(ran, game, removed)).toEqual({
+          steps: [],
+          plugins: { "pn/Slip": 3 },
+        });
+      })
+  );
+
+  it.effect(
+    "runs the same steps of each plugin from the same versions in a save loaded as it is and migrated first to each version",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const Zed = Plugin.make("pn/Zed", {
+          version: 9,
+          migrations: recording(ran, "pn/Zed", 9),
+        });
+        const renamedTwice = App.define({
+          plugins: [Zed],
+          version: 2,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Zed, "pn/Yew")]),
+            Migrate.step(1, [Migrate.rename(Zed, "pn/Ex")]),
+          ],
+        });
+        expect(
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            renamedTwice,
+            listing(0, { "pn/Ex": 7 })
+          )
+        ).toEqual({ steps: [], plugins: { "pn/Zed": 9 } });
+        expect(
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            renamedTwice,
+            listing(0, { "pn/Yew": 7, "pn/Ex": 8 })
+          )
+        ).toEqual({
+          steps: ["pn/Zed 7", "pn/Zed 8"],
+          plugins: { "pn/Zed": 9 },
+        });
+        expect(
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            renamedTwice,
+            listing(1, { "pn/Zed": 8 })
+          )
+        ).toEqual({ steps: [], plugins: { "pn/Zed": 9 } });
+        const Shipyard = Plugin.make("pn/Shipyard", {
+          version: 2,
+          migrations: recording(ran, "pn/Shipyard", 2),
+        });
+        const Hangar = Plugin.make("pn/Hangar", {
+          version: 2,
+          migrations: recording(ran, "pn/Hangar", 2),
+        });
+        const nameUsedAgain = App.define({
+          plugins: [Shipyard, Hangar],
+          version: 1,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Shipyard, "pn/Hangar")]),
+          ],
+        });
+        expect(
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            nameUsedAgain,
+            listing(0, { "pn/Hangar": 1 })
+          )
+        ).toEqual({
+          steps: ["pn/Shipyard 1"],
+          plugins: { "pn/Shipyard": 2, "pn/Hangar": 2 },
+        });
+        expect(
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            nameUsedAgain,
+            listing(1, { "pn/Shipyard": 1, "pn/Hangar": 0 })
+          )
+        ).toEqual({
+          steps: ["pn/Shipyard 1", "pn/Hangar 0", "pn/Hangar 1"],
+          plugins: { "pn/Shipyard": 2, "pn/Hangar": 2 },
+        });
+      })
+  );
+
+  it.effect(
+    'refuses with "migration failed", in a load and in a migration, a save old enough to run steps that give two plugins one name in one version, and names both, the name and the version',
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const Ex = Plugin.make("pn/Ex", {
+          version: 2,
+          migrations: recording(ran, "pn/Ex", 2),
+        });
+        const Bee = Plugin.make("pn/Bee", {
+          version: 2,
+          migrations: recording(ran, "pn/Bee", 2),
+        });
+        const migrations = [
+          ...[0, 1, 2].map((from) => Migrate.step(from, [])),
+          Migrate.step(3, [Migrate.rename(Ex, "pn/Cue")]),
+          Migrate.step(4, [Migrate.rename(Bee, "pn/Ex")]),
+        ];
+        const game = App.define({ plugins: [Ex, Bee], version: 5, migrations });
+        const refusal = {
+          problem: "migration failed",
+          message:
+            'The migration of the game from version 3 to version 4 failed: It renames the plugin "pn/Ex" from "pn/Cue", and the step from version 4 renames the plugin "pn/Bee" from "pn/Ex", so the steps name both plugins "pn/Ex" in version 4. The rename of a plugin that the game no longer has goes when the plugin goes.',
+        };
+        for (const version of [0, 1, 2, 3]) {
+          for (const save of [
+            listing(version, { "pn/Cue": 1, "pn/Ex": 2 }),
+            savedWith(version),
+          ]) {
+            expect(yield* Effect.flip(Save.fit(game, save))).toMatchObject(
+              refusal
+            );
+            for (let to = version + 1; to <= game.version; to++) {
+              expect(
+                yield* Effect.flip(Migrate.migrate(save, to, migrations))
+              ).toMatchObject(refusal);
+            }
+          }
+        }
+        yield* Save.fit(game, listing(4, { "pn/Ex": 2 }));
+        yield* Save.fit(game, listing(5, { "pn/Ex": 1, "pn/Bee": 2 }));
+        yield* Migrate.migrate(listing(4, { "pn/Ex": 2 }), 5, migrations);
+      })
+  );
+
+  it.effect(
+    "counts a rename of a plugin the game no longer has, so a save old enough to run it is refused once a later step gives the plugin's name to another, and loads once the rename goes with the plugin",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const Gone = Plugin.make("pn/X", {});
+        const Que = Plugin.make("pn/Q2", {
+          version: 2,
+          migrations: recording(ran, "pn/Q2", 2),
+        });
+        const later = [
+          Migrate.step(1, []),
+          Migrate.step(2, []),
+          Migrate.step(3, [Migrate.rename(Que, "pn/X")]),
+        ];
+        const save = listing(0, { "pn/R0": 1 });
+        const kept = App.define({
+          plugins: [Que],
+          version: 4,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Gone, "pn/R0")]),
+            ...later,
+          ],
+        });
+        expect(yield* Effect.flip(Save.fit(kept, save))).toMatchObject({
+          problem: "migration failed",
+          message:
+            'The migration of the game from version 0 to version 1 failed: It renames the plugin "pn/X" from "pn/R0", and the step from version 3 renames the plugin "pn/Q2" from "pn/X", so the steps name both plugins "pn/X" in version 3. The rename of a plugin that the game no longer has goes when the plugin goes.',
+        });
+        const removed = App.define({
+          plugins: [Que],
+          version: 4,
+          migrations: [Migrate.step(0, []), ...later],
+        });
+        expect(yield* loadedBy(ran, removed, save)).toEqual({
+          steps: [],
+          plugins: { "pn/Q2": 2 },
+        });
+      })
+  );
+
+  it.effect(
+    "loads a save of each version of a game that renames a plugin from a name it then gives a new plugin, and later renames the new plugin from it",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const Shipyard = Plugin.make("mp/Shipyard", {
+          version: 2,
+          migrations: recording(ran, "mp/Shipyard", 2),
+        });
+        const Depot = Plugin.make("mp/Depot", {
+          version: 2,
+          migrations: recording(ran, "mp/Depot", 2),
+        });
+        const game = App.define({
+          plugins: [Shipyard, Depot],
+          version: 6,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Shipyard, "mp/Hangar")]),
+            ...[1, 2, 3, 4].map((from) => Migrate.step(from, [])),
+            Migrate.step(5, [Migrate.rename(Depot, "mp/Hangar")]),
+          ],
+        });
+        const now = { "mp/Shipyard": 2, "mp/Depot": 2 };
+        expect(
+          yield* expectSameStepsMigratedFirst(
+            ran,
+            game,
+            listing(0, { "mp/Hangar": 0 })
+          )
+        ).toEqual({ steps: ["mp/Shipyard 0", "mp/Shipyard 1"], plugins: now });
+        for (const save of [
+          ...[1, 2, 3, 4, 5].map((version) =>
+            listing(version, { "mp/Shipyard": 0, "mp/Hangar": 1 })
+          ),
+          listing(6, { "mp/Shipyard": 0, "mp/Depot": 1 }),
+        ]) {
+          expect(yield* expectSameStepsMigratedFirst(ran, game, save)).toEqual({
+            steps: ["mp/Shipyard 0", "mp/Shipyard 1", "mp/Depot 1"],
+            plugins: now,
+          });
+        }
+      })
+  );
+
+  it.effect(
+    "is not read in a save that the game's steps can't bring up to date, which the load refuses for the game, after the kit",
+    () =>
+      Effect.gen(function* () {
+        const Shipyard = Plugin.make("pn/Shipyard", {
+          version: 2,
+          migrations: recording([], "pn/Shipyard", 2),
+        });
+        const game = App.define({
+          plugins: [Shipyard, Plugin.make("pn/Hangar", {})],
+          version: 2,
+          migrations: [
+            Migrate.step(0, [Migrate.rename(Shipyard, "pn/Hangar")]),
+          ],
+        });
+        const refused = (save: Save.Save) =>
+          Effect.map(
+            Effect.flip(Save.fit(game, save)),
+            ({ problem, message }) => ({
+              problem,
+              message,
+            })
+          );
+        expect(yield* refused(listing(0, { "pn/Hangar": 1 }))).toEqual({
+          problem: "no migration",
+          message:
+            "The save was written by version 0 of the game, and this is version 2. There is no migration from version 1 to version 2.",
+        });
+        expect(yield* refused(listing(3, { "pn/Hangar": 1 }))).toEqual({
+          problem: "newer version",
+          message:
+            "The save was written by version 3 of the game, and this is version 2. An earlier version cannot read what a later one wrote.",
+        });
+        expect(
+          yield* refused({ ...listing(0, { "pn/Hangar": 1 }), kit: 1 })
+        ).toEqual({
+          problem: "newer version",
+          message:
+            "The save was written by version 1 of the kit, and this is version 0. An earlier version cannot read what a later one wrote.",
+        });
+      })
+  );
 });
 
 describe("the renames of one step", () => {
@@ -813,8 +1295,9 @@ describe("the renames of one step", () => {
     Effect.gen(function* () {
       const Vim = Component.define("sw/Vim", { p: Field.u8 });
       const Vigor = Component.define("sw/Vigor", { x: Field.u8 });
+      const Mill = Plugin.make("sw/Mill", {});
       const twice = yield* Migrate.migrate(
-        savedWith(0, [Vim.of({ p: 1 })]),
+        { ...savedWith(0, [Vim.of({ p: 1 })]), plugins: { "sw/Wheel": 2 } },
         1,
         [
           Migrate.step(0, [
@@ -822,11 +1305,112 @@ describe("the renames of one step", () => {
             Migrate.rename(Vigor, "sw/Vim"),
             Migrate.rename(Vigor, { x: "p" }),
             Migrate.rename(Vigor, { x: "p" }),
+            Migrate.rename(Mill, "sw/Wheel"),
+            Migrate.rename(Mill, "sw/Wheel"),
           ]),
         ]
       );
       expect(heldIn(twice)).toEqual({ "sw/Vigor": { x: [1] } });
+      expect(twice.plugins).toEqual({ "sw/Mill": 2 });
     })
+  );
+
+  it.effect(
+    "swap the names of two plugins, in a migrated save and in a load, and list a plugin under its new name with the version it had, in place of the version the save lists there",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[] = [];
+        const PlugA = Plugin.make("sw/A", {
+          version: 3,
+          migrations: recording(ran, "sw/A", 3),
+        });
+        const PlugB = Plugin.make("sw/B", {
+          version: 3,
+          migrations: recording(ran, "sw/B", 3),
+        });
+        const old = listing(0, { "sw/A": 1, "sw/B": 2 });
+        const swap = [
+          Migrate.step(0, [
+            Migrate.rename(PlugA, "sw/B"),
+            Migrate.rename(PlugB, "sw/A"),
+          ]),
+        ];
+        expect((yield* Migrate.migrate(old, 1, swap)).plugins).toEqual({
+          "sw/A": 2,
+          "sw/B": 1,
+        });
+        expect(
+          yield* loadedBy(
+            ran,
+            App.define({
+              plugins: [PlugA, PlugB],
+              version: 1,
+              migrations: swap,
+            }),
+            old
+          )
+        ).toEqual({
+          steps: ["sw/A 2", "sw/B 1", "sw/B 2"],
+          plugins: { "sw/A": 3, "sw/B": 3 },
+        });
+        const onto = [Migrate.step(0, [Migrate.rename(PlugA, "sw/B")])];
+        expect((yield* Migrate.migrate(old, 1, onto)).plugins).toEqual({
+          "sw/A": 2,
+        });
+        expect(
+          yield* loadedBy(
+            ran,
+            App.define({
+              plugins: [PlugA, PlugB],
+              version: 1,
+              migrations: onto,
+            }),
+            old
+          )
+        ).toEqual({
+          steps: ["sw/A 2"],
+          plugins: { "sw/A": 3, "sw/B": 3 },
+        });
+        expect(
+          (yield* Migrate.migrate(listing(0, { "sw/B": 2 }), 1, swap)).plugins
+        ).toEqual({ "sw/A": 2 });
+      })
+  );
+
+  it.effect(
+    "refuse a step that renames one plugin from two names, or two from one name",
+    () =>
+      Effect.gen(function* () {
+        const old = listing(0, { "sw/X": 1 });
+        const PlugA = Plugin.make("sw/A", {});
+        const PlugB = Plugin.make("sw/B", {});
+        const failed =
+          "The migration of the game from version 0 to version 1 failed:";
+        expect(
+          yield* refusedBy(old, [
+            Migrate.rename(PlugA, "sw/X"),
+            Migrate.rename(PlugA, "sw/Y"),
+          ])
+        ).toBe(
+          `${failed} It renames the plugin "sw/A" from two names, "sw/X" and "sw/Y".`
+        );
+        expect(
+          yield* refusedBy(old, [
+            Migrate.rename(PlugA, "sw/X"),
+            Migrate.rename(PlugB, "sw/X"),
+          ])
+        ).toBe(
+          `${failed} It renames the plugin "sw/X" to two names, "sw/A" and "sw/B".`
+        );
+        expect(
+          (yield* Migrate.migrate(old, 1, [
+            Migrate.step(0, [
+              Migrate.rename(PlugA, "sw/X"),
+              Migrate.rename(OldA, "sw/X"),
+            ]),
+          ])).plugins
+        ).toEqual({ "sw/A": 1 });
+      })
   );
 });
 
