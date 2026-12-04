@@ -389,8 +389,8 @@ export interface Any<E = unknown> {
    */
   readonly actionLog: readonly Action.LogEntry[];
   /**
-   * Copies what the game holds and what it did last as plain data, to read in
-   * a debugger or the console, or to show in a game's own UI. The copy, an
+   * Gives what the game holds and what it did last, to read in a debugger or
+   * the console, or to show in a game's own UI. What it gives, an
    * `Inspection`, holds the entities and their components, the singletons,
    * what its stores hold as a save holds it, the systems with how long each
    * took, and the events of the last tick.

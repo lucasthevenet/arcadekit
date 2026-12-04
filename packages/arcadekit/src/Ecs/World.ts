@@ -1104,7 +1104,8 @@ export class World {
     for (const store of this.stores) {
       const saved = store.encode(store.capture())?.saved;
       if (saved !== undefined) {
-        // A copy, as a snapshot holds it: `saved` may hold a store's own payloads.
+        // A copy, as a snapshot holds it: `saved` may hold a store's own
+        // payloads.
         stores[store.name] =
           typeof saved === "object" && saved !== null
             ? JSON.parse(JSON.stringify(saved))
