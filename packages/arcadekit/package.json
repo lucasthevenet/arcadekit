@@ -182,6 +182,11 @@
       "types": "./dist/Schemas.d.ts",
       "default": "./dist/Schemas.js"
     },
+    "./Seed": {
+      "source": "./src/Seed.ts",
+      "types": "./dist/Seed.d.ts",
+      "default": "./dist/Seed.js"
+    },
     "./Services": {
       "source": "./src/Services.ts",
       "types": "./dist/Services.d.ts",
