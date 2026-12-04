@@ -45,7 +45,7 @@ An export that can fail returns an `Effect`, or an `Exit` if called where no Eff
 | `bun run test` | Run all tests with Vitest, in a random order that the run prints as its seed |
 | `bun run test --sequence.seed <seed>` | Run them again in the order of that seed |
 | `bun run test <file>` | Run one test file |
-| `bun run saves` | Run the tests of the corpus of saves, and write a save of each of its games for today where none of that name exists |
+| `bun run saves` | Run the tests of the corpus of saves, and write today's save of each of its games whose save no kept save holds |
 | `bun run test:times` | Write the times of `main`'s last CI run into `tooling/build/test-times.json`, which splits the test shards |
 | `bun run build` | Type-check, build the packages, and build the docs site |
 | `bun run build:packages` | Build `arcadekit` and `@arcadekit/three` into `dist/` |
@@ -80,11 +80,11 @@ A change to the kit or to a game that stops an old save from loading fails CI. E
 - `packages/arcadekit/test/saves/`, of `test/kitGame.ts`, a game that holds each component, singleton, state and event of the kit that a save can hold. `test/Corpus.test.ts` loads them.
 - `examples/duel/src/saves/` and `examples/demo/src/saves/`, of the example's `game.ts`. Its `corpus.test.ts` loads them.
 
-A save is named for the kit's version and the day it was written, `<version>-<date>.save`, and is never rewritten. The kit's save of 2026-12-01 was written by a checkout of `4769563`, the commit before a transform's position became 64-bit floats. The test states, in `CHANGES_ON_LOAD`, what a load of each save changes. It decodes the save, fits it with `Save.fit` to those changes, and plays a few ticks of an app made from it. A save that the load refuses fails with the load's own message.
+A save is named for the kit's version and the day it was written, `<version>-<date>.save`, with `.2` before `.save` for a second of that day, and is never rewritten. The kit's save of 2026-12-01 was written by a checkout of `4769563`, the commit before a transform's position became 64-bit floats. The test states, in `CHANGES_ON_LOAD`, what a load of each save changes. It decodes the save, fits it with `Save.fit` to those changes, and plays a few ticks of an app made from it. A save that the load refuses fails with the load's own message.
 
-To write one, run `bun run saves`. It plays each game from its seed and writes its save, and refuses to write over a save that exists. State in the test that a load of it changes nothing, and commit the save.
+To write one, run `bun run saves`. It plays each game from its seed and writes its save, unless a kept save of the game holds the same bytes, and it never writes over a save. State in the test that a load of it changes nothing, and commit the save.
 
-Add one when the kit changes what a save holds or how, such as a component, a field, a singleton, a state, an event or the snapshot's format, and when a game of the corpus changes what it saves. A change that makes a load fit an old save in another way states the new changes, or gives the game a migration. It never rewrites or removes a save. Give the kit's game each component, singleton, state or event the kit adds, and a game new to the corpus a `saves/` folder and a test, named in `READS` of `tooling/build/select.ts`.
+Add one when the kit changes what a save holds or how, such as a component, a field, a singleton, a state, an event or the snapshot's format, and when a game of the corpus changes what it saves. A change that makes a load fit an old save in another way states the new changes, or gives the game a migration. A change to what the kit saves that a load can't fit alone increments the kit's version, `KIT` in `packages/arcadekit/src/SaveVersions.ts`, and adds its step there, so no game writes that migration. It never rewrites or removes a save. Give the kit's game each component, singleton, state or event the kit adds, and a game new to the corpus a `saves/` folder and a test, named in `READS` of `tooling/build/select.ts`.
 
 ## Git hooks
 

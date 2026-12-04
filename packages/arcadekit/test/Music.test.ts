@@ -329,7 +329,11 @@ describe("Sound.music", () => {
           yield* Effect.exit(Save.make(deaf.app)),
         ].map((save) => (Exit.isSuccess(save) ? save.value : undefined));
         expect(saves[0]).toBeDefined();
-        expect(saves[0]).toEqual(saves[1]);
+        // A save lists the game's plugins, and the two games' differ.
+        expect({ ...saves[0], plugins: undefined }).toEqual({
+          ...saves[1],
+          plugins: undefined,
+        });
 
         // Loaded elsewhere, it is in the cave and hushed, and sounds like it.
         const again = Sound.makeRecorder();

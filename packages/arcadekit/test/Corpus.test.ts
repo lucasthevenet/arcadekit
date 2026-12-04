@@ -24,6 +24,7 @@ const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
     widenedToF64("arcadekit/Transform3d.Position", "y"),
     widenedToF64("arcadekit/Transform3d.Position", "z"),
   ],
+  "0.7.0-2026-12-03.2.save": [],
   "0.7.0-2026-12-03.save": [],
 };
 

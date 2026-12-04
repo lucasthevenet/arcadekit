@@ -29,6 +29,8 @@
 import type { Effect, Layer } from "effect";
 
 import type * as Action from "./Action.ts";
+import type * as Migrate from "./Migrate.ts";
+import { versionOf } from "./SaveVersions.ts";
 import type { BuiltIn, Sim } from "./Services.ts";
 import type * as System from "./System.ts";
 
@@ -84,6 +86,10 @@ export interface Plugin<
   readonly setup: Effect.Effect<void, unknown, unknown> | undefined;
   /** The plugins this one depends on. */
   readonly plugins: readonly Any[];
+  /** The version of what the plugin saves, 0 when it was given none. */
+  readonly version: number;
+  /** The steps that bring what an older version of the plugin saved up to this one. */
+  readonly migrations: readonly Migrate.Migration[];
   /** @internal Holds no value. It carries the plugin's types. */
   readonly [Types]?: {
     readonly TickE: TickE;
@@ -424,6 +430,23 @@ export const make = <
     readonly setup?:
       | System.TickEffect<SU>
       | Effect.Effect<void, EffectError<SU>, SR>;
+    /**
+     * The version of what the plugin saves, an integer you increment when a
+     * save that the version before wrote needs a migration to load as the
+     * plugin means it. Defaults to 0. A save records it by the plugin's name,
+     * and a load runs the plugin's `migrations` from the version the save
+     * holds, as a game's run from its own. A change that a load fits alone,
+     * as `App.Options.version` says, needs no new version.
+     */
+    readonly version?: number;
+    /**
+     * How a save of an older version of the plugin becomes one of the next:
+     * one step per version, each from `from` to `from + 1`, made with
+     * `Migrate.step` as a game's are. A step is given the whole save. A load
+     * runs every plugin's steps after the kit's, with a plugin's dependencies
+     * ahead of it, and before the game's.
+     */
+    readonly migrations?: readonly Migrate.Migration[];
   } & Checked<P, S, H>
 ): Plugin<
   SystemError<S[number]> | TickErrorOf<P[number]>,
@@ -448,4 +471,6 @@ export const make = <
   layer: options.layer,
   setup: options.setup as Effect.Effect<void, unknown, unknown> | undefined,
   plugins: options.plugins ?? [],
+  version: versionOf(options.version, `The plugin "${name}"`),
+  migrations: options.migrations ?? [],
 });

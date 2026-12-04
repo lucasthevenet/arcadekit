@@ -42,22 +42,31 @@ const versionAndDay = (): string => {
 
 /**
  * In a run of `bun run saves`, which sets `SAVES=write`, writes a save's bytes
- * in `folder` as today's. It refuses to write over a save that exists.
+ * in `folder` as today's, unless a save kept there holds the same bytes. A
+ * second save of a day is `<version>-<date>.2.save`, and it never writes over
+ * a save.
  */
 export const keepWhenWriting = (folder: URL, bytes: Uint8Array): void => {
   if (env.SAVES !== "write") {
     return;
   }
-  const file = new URL(`${versionAndDay()}.save`, folder);
-  const shown = fileURLToPath(file);
-  if (existsSync(file)) {
-    throw new Error(
-      `${shown} exists, and a save of the corpus is never rewritten.`
+  const held = kept(folder);
+  const same = held.find((save) => Buffer.from(save.bytes).equals(bytes));
+  if (same !== undefined) {
+    console.log(
+      `${fileURLToPath(new URL(same.name, folder))} already holds this save.`
     );
+    return;
+  }
+  const names = new Set(held.map(({ name }) => name));
+  const stem = versionAndDay();
+  let name = `${stem}.save`;
+  for (let nth = 2; names.has(name); nth++) {
+    name = `${stem}.${nth}.save`;
   }
   mkdirSync(folder, { recursive: true });
-  writeFileSync(file, bytes);
+  writeFileSync(new URL(name, folder), bytes, { flag: "wx" });
   console.log(
-    `Wrote ${shown}. State what a load of it changes beside the others, in its test: none.`
+    `Wrote ${fileURLToPath(new URL(name, folder))}. State what a load of it changes beside the others, in its test: none.`
   );
 };

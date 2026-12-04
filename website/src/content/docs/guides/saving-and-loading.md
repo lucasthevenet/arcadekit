@@ -43,7 +43,7 @@ const program = Effect.gen(function* () {
 }).pipe(Effect.scoped);
 ```
 
-`Save.make(app)` works between two ticks. The save holds the world as a [snapshot](snapshots.md), which holds the game's time, the actions queued for the next tick, the simulation's own among them, the events waiting to be read with each system's place in them, and what change queries haven't visited.
+`Save.make(app)` works between two ticks. The save holds the world as a [snapshot](snapshots.md), which holds the game's time, the actions queued for the next tick, the simulation's own among them, the events waiting to be read with each system's place in them, and what change queries haven't visited. Beside the world, it holds the version of what wrote each part of it: the game's `version`, each plugin's by its name in `plugins`, and arcadekit's own in `kit`, which a load reads to [migrate](migrating-saves.md#migrate-a-plugins-part-of-a-save) the parts that changed since.
 
 `Save.load(app, save)` puts the game the save holds into the app that runs, between two ticks. The app, its plugins' layers, its frame and input stages, its views and its sound stay as they are, and so does the driver that runs it: a page keeps drawing and playing as it was. The app is then the one `App.make(game, { save })` would make, and plays on to the same hashes.
 
@@ -196,7 +196,7 @@ const read = yield * Save.decode(bytes); // fails with Save.LoadRefused
 const again = yield * App.make(Game, { save: read });
 ```
 
-`Save.encode` writes a short header and a little JSON text, then the snapshot unchanged. For 100,000 entities with four float fields, a save is 2.8 MB and takes about 0.7 ms.
+`Save.encode` writes a short header and the versions as a little JSON text, then the snapshot unchanged. `Save.decode` reads the format arcadekit writes now, 5, and formats 3 and 4, which hold the game's version alone. For 100,000 entities with four float fields, a save is 2.8 MB and takes about 0.7 ms.
 
 `App.make(game, { save })` makes a new app that continues the game from a save. Pass the game the save was made with. No plugin's `setup` runs, since the save already holds what each setup spawned. To start a page from a save, give it to `Driver.run`, as in `Driver.run(game, { hz: 60, save })`. A save holds where the game's random sequence had got to, so `App.make` takes `save` or `seed`, not both.
 
@@ -283,9 +283,9 @@ The [replay](replays.md) checks itself against the tail's hash checks, so a save
 | `"truncated"`, `"corrupt"` | Is incomplete or damaged |
 | `"older format"` | Was written by an earlier version of arcadekit, in a format this one doesn't read |
 | `"newer format"` | Was written by a later version of arcadekit |
-| `"newer version"` | Was written by a later version of the game |
-| `"no migration"` | Is older, and there is no migration from its version, or from a version on the way |
-| `"migration failed"` | Is older, and a migration threw. The message says which migration, and what it threw |
+| `"newer version"` | Was written by a later version of the game, of one of its plugins or of arcadekit. The message says whose |
+| `"no migration"` | Is older, and there is no migration from its version, or from a version on the way. The message says whose version it is |
+| `"migration failed"` | Is older, and a migration threw. The message says whose migration, from which version, and what it threw |
 | `"unknown component"` | Holds a component this program doesn't define, or no longer by that name |
 | `"store changed"` | Holds actions queued for the next tick that are not in the form an app saves them in |
 | `"unknown store"` | Holds what the world it was loaded into has no store for, such as queued actions in a world with no app |

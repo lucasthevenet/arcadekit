@@ -545,7 +545,7 @@ describe("Sound.Player", () => {
 
 describe("a game with sound", () => {
   it.effect(
-    "is the same game as one with none: the same hash, log and save, tick for tick",
+    "is the same game as one with none: the same hash, log and saved world, tick for tick",
     () =>
       Effect.gen(function* () {
         const sound = Sound.makeRecorder();
@@ -577,7 +577,11 @@ describe("a game with sound", () => {
           yield* Effect.exit(Save.make(deaf)),
         ].map((save) => (Exit.isSuccess(save) ? save.value : undefined));
         expect(saves[0]).toBeDefined();
-        expect(saves[0]).toEqual(saves[1]);
+        // A save lists the game's plugins, and the two games' differ.
+        expect({ ...saves[0], plugins: undefined }).toEqual({
+          ...saves[1],
+          plugins: undefined,
+        });
         // And it was heard: every bounce that was fast enough.
         expect(
           (yield* heard.read(Singleton.Read(Bounces))).count

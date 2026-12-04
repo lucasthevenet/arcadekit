@@ -29,7 +29,7 @@ import { flatten } from "../PluginOrder.ts";
 import { Log } from "../ReplayLog.ts";
 import * as Save from "../Save.ts";
 import { described } from "../SaveConform.ts";
-import { into, storesOf, takeSave } from "../SaveWorld.ts";
+import { into, storesOf, takeSave, versionsOf } from "../SaveWorld.ts";
 import { Time, World } from "../Services.ts";
 import type { TimeState } from "../Services.ts";
 import { reading } from "../ServicesHanded.ts";
@@ -166,11 +166,11 @@ const assemble = <
 
     // Dependencies first, each plugin once, then the app's own systems.
     const plugins = flatten(game.plugins);
-    const { version } = game;
+    const versions = versionsOf(game);
     let save: Save.Save | undefined;
     if (given !== undefined) {
       // Before anything else can touch the world: a load fills an empty one.
-      const loaded = into(world, events, given, version, game.migrations);
+      const loaded = into(world, events, given, game);
       if (Exit.isFailure(loaded)) {
         return yield* loaded;
       }
@@ -341,7 +341,7 @@ const assemble = <
             (busy) =>
               `Save.make() was called during a ${busy}. A game is saved between ticks.`
           );
-          return Exit.map(takeSave(world, commands, version), (taken) => {
+          return Exit.map(takeSave(world, commands, versions), (taken) => {
             log.saved(taken);
             return taken;
           });

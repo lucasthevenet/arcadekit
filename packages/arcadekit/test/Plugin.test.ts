@@ -169,7 +169,14 @@ describe("plugins", () => {
 
   it("keep their types under a key no game can name, and beside what a game adds to one", () => {
     expectTypeOf<Exclude<keyof typeof Combat, symbol>>().toEqualTypeOf<
-      "name" | "systems" | "handlers" | "layer" | "setup" | "plugins"
+      | "name"
+      | "systems"
+      | "handlers"
+      | "layer"
+      | "setup"
+      | "plugins"
+      | "version"
+      | "migrations"
     >();
     class Units extends Context.Service<Units, { readonly scale: number }>()(
       "pl/Units"
