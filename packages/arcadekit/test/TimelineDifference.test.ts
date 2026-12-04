@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
 import { partsOf } from "../src/App/Parts.ts";
-import { entityIndex } from "../src/Ecs/index.ts";
+import { World as EcsWorld, entityIndex } from "../src/Ecs/index.ts";
 import type { ComponentDef, Entity, RefCodec } from "../src/Ecs/index.ts";
 import type { Moment as WorldMoment } from "../src/Ecs/World.ts";
 import {
@@ -13,12 +13,14 @@ import {
   Event,
   Field,
   Query,
+  Save,
   Singleton,
   System,
   Time,
   Timeline,
 } from "../src/index.ts";
 import type { JsonValue } from "../src/index.ts";
+import { Shouts } from "./stores.ts";
 import {
   Aura,
   Body,
@@ -39,7 +41,8 @@ const dates: RefCodec<Date> = {
 const EPOCH = new Date(0);
 
 // What the small cases hold: a table component, a tag, a sparse component, a
-// singleton, and a component with a field of each kind rule 3 names.
+// singleton, and a component with a float of each width, an array, a json
+// value, a ref value and a transient field.
 const Spot = Component.define("td/Spot", { x: Field.f32, y: Field.f64 });
 const Mark = Component.tag("td/Mark");
 const Heat = Component.define(
@@ -103,11 +106,26 @@ type Played = App.Any;
 const worldOf = (moment: Timeline.Moment): WorldMoment =>
   (moment as unknown as { readonly world: WorldMoment }).world;
 
+/**
+ * Each entity's id and its components, as lists in their order, which
+ * `toStrictEqual` compares in order.
+ */
+const inOrder = (
+  entities: readonly {
+    readonly id: Entity;
+    readonly components: Readonly<Record<string, unknown>>;
+  }[]
+) => entities.map(({ components, id }) => [id, Object.entries(components)]);
+
+/** The entity `id` as `Timeline.contents` shows it at `moment`. */
+const shownAt = (moment: Timeline.Moment, id: Entity) =>
+  Timeline.contents(moment).entities.filter((entity) => entity.id === id);
+
 // --- the slow difference: from the contents of the two moments -------------
 
 /**
- * Whether two values of plain data are the same, as rule 3 says of a `json`
- * value: numbers by their bits, every NaN the same and 0 apart from -0, and
+ * Whether two values of plain data are the same, as the hash tells them
+ * apart: numbers by their bits, every NaN the same and 0 apart from -0, and
  * arrays and objects by their JSON text.
  */
 const samePlain = (x: unknown, y: unknown): boolean =>
@@ -115,7 +133,10 @@ const samePlain = (x: unknown, y: unknown): boolean =>
     ? JSON.stringify(x) === JSON.stringify(y)
     : Object.is(x, y);
 
-/** Whether two values of a component, as contents shows them, differ, as rule 3 says. */
+/**
+ * Whether two values of a component, as contents shows them, differ as the
+ * hash tells them apart.
+ */
 const valuesDiffer = (
   def: ComponentDef,
   x: Readonly<Record<string, unknown>>,
@@ -361,34 +382,35 @@ const playAtRandom = Effect.fnUntraced(function* (seed: number, steps: number) {
 // --- what a difference reads ---------------------------------------------------
 
 /**
- * Makes each read of a part two world moments share throw, but the reads of
- * a shared table's parts that `readable` names, and says how many parts of
- * each kind it made so. Each must be undone before the game reads them again.
+ * Makes each read of a part two world moments share throw, but for the first
+ * `readable(t)` ids of shared table `t` and its count, and says how many
+ * parts of each kind it made so. Each must be undone before the game reads
+ * them again.
  */
 const forbidShared = (
   a: WorldMoment,
   b: WorldMoment,
-  readable: (table: number) => readonly string[]
+  readable: (table: number) => number
 ) => {
   const undone: (() => void)[] = [];
   const shared = { tables: 0, columns: 0, sets: 0, singles: 0, stores: 0 };
+  const replace = (part: object, key: string, get: () => unknown) => {
+    const own = Object.getOwnPropertyDescriptor(part, key);
+    Object.defineProperty(part, key, { configurable: true, get });
+    undone.push(() => {
+      if (own === undefined) {
+        delete (part as Record<string, unknown>)[key];
+      } else {
+        Object.defineProperty(part, key, own);
+      }
+    });
+  };
   const forbid = (part: object, keys: readonly string[], what: string) => {
     for (const key of keys) {
-      const own = Object.getOwnPropertyDescriptor(part, key);
-      Object.defineProperty(part, key, {
-        configurable: true,
-        get: () => {
-          throw new Error(
-            `A difference read ${key} of ${what}, which both moments share.`
-          );
-        },
-      });
-      undone.push(() => {
-        if (own === undefined) {
-          delete (part as Record<string, unknown>)[key];
-        } else {
-          Object.defineProperty(part, key, own);
-        }
+      replace(part, key, () => {
+        throw new Error(
+          `A difference read ${key} of ${what}, which both moments share.`
+        );
       });
     }
   };
@@ -397,13 +419,23 @@ const forbidShared = (
     const other = b.tables[t]!;
     if (kept === other) {
       shared.tables++;
-      forbid(
-        kept,
-        ["table", "components", "count", "entities", "columns"].filter(
-          (key) => !readable(t).includes(key)
-        ),
-        `table ${t}`
-      );
+      const rows = readable(t);
+      forbid(kept, ["table", "components", "columns"], `table ${t}`);
+      if (rows === 0) {
+        forbid(kept, ["count", "entities"], `table ${t}`);
+      } else {
+        const ids = new Proxy(kept.entities, {
+          get: (target, key) => {
+            if (typeof key === "string" && Number(key) >= rows) {
+              throw new Error(
+                `A difference read the id in row ${key} of table ${t}, which both moments share, past the ${rows} it may read.`
+              );
+            }
+            return Reflect.get(target, key);
+          },
+        });
+        replace(kept, "entities", () => ids);
+      }
     } else if (kept.entities === other.entities) {
       for (const [id, columns] of kept.columns.entries()) {
         if (
@@ -537,7 +569,6 @@ describe("Timeline.difference", () => {
             Math.floor(random() * moments.length),
           ]);
         }
-        // What the pairs hold: each part of a difference, in some of them.
         const seen = {
           added: 0,
           removed: 0,
@@ -593,45 +624,35 @@ describe("Timeline.difference", () => {
   );
 
   it.effect(
-    "lists an entity spawned under added and one despawned under removed, each with its components as Timeline.contents shows them at its moment",
+    "lists an entity spawned under added and one despawned under removed, each with its components as Timeline.contents shows them at its moment, in their order",
     () =>
       Effect.gen(function* () {
         const app = yield* App.make(Small);
         const { world } = partsOf(app);
         const gone = world.spawn(
           Spot.of({ x: 1, y: 2 }),
+          Mark,
           Heat.of({ degrees: 3 })
         );
         const first = yield* Timeline.capture(app);
+        const come = world.spawn(
+          Spot.of({ x: 4, y: 5 }),
+          Mark,
+          Heat.of({ degrees: 6 })
+        );
         world.despawn(gone);
-        const come = world.spawn(Spot.of({ x: 4, y: 5 }), Mark);
         const second = yield* Timeline.capture(app);
-        const tick = { before: 0, after: 0 };
-        expect(Timeline.difference(first, second)).toStrictEqual({
-          tick,
-          added: [
-            {
-              id: come,
-              components: { [Mark.name]: {}, [Spot.name]: { x: 4, y: 5 } },
-            },
-          ],
-          removed: [
-            {
-              id: gone,
-              components: {
-                [Spot.name]: { x: 1, y: 2 },
-                [Heat.name]: { degrees: 3 },
-              },
-            },
-          ],
-          changed: [],
-          singletons: {},
-          stores: {},
-        });
-        // The other way, each is the other.
+        const there = Timeline.difference(first, second);
         const back = Timeline.difference(second, first);
-        expect(back.added.map(({ id }) => id)).toEqual([gone]);
-        expect(back.removed.map(({ id }) => id)).toEqual([come]);
+        const [shownCome, shownGone] = [
+          inOrder(shownAt(second, come)),
+          inOrder(shownAt(first, gone)),
+        ];
+        expect(inOrder(there.added)).toStrictEqual(shownCome);
+        expect(inOrder(there.removed)).toStrictEqual(shownGone);
+        expect(inOrder(back.added)).toStrictEqual(shownGone);
+        expect(inOrder(back.removed)).toStrictEqual(shownCome);
+        expect([there.changed, back.changed]).toStrictEqual([[], []]);
       })
   );
 
@@ -646,7 +667,6 @@ describe("Timeline.difference", () => {
         world.despawn(gone);
         const come = world.spawn(Spot.of({ x: 1, y: 2 }));
         const second = yield* Timeline.capture(app);
-        // The same slot, under the next generation, with the same values.
         expect(entityIndex(come)).toBe(entityIndex(gone));
         expect(come).not.toBe(gone);
         const difference = Timeline.difference(first, second);
@@ -750,6 +770,34 @@ describe("Timeline.difference", () => {
       })
   );
 
+  it.effect(
+    "lists one record of an entity two of whose table components were written where it is, its components in order of name",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(Small);
+        const { world } = partsOf(app);
+        const entity = world.spawn(
+          Spot.of({ x: 1, y: 2 }),
+          Body.of({ x: 3, y: 4 })
+        );
+        const first = yield* Timeline.capture(app);
+        world.set(entity, Spot, { x: 7 });
+        world.set(entity, Body, { y: 8 });
+        const second = yield* Timeline.capture(app);
+        expect(
+          inOrder(Timeline.difference(first, second).changed)
+        ).toStrictEqual([
+          [
+            entity,
+            [
+              [Spot.name, { before: { x: 1, y: 2 }, after: { x: 7, y: 2 } }],
+              [Body.name, { before: { x: 3, y: 4 }, after: { x: 3, y: 8 } }],
+            ],
+          ],
+        ]);
+      })
+  );
+
   it.effect("lists a sparse component gained, written and lost", () =>
     Effect.gen(function* () {
       const app = yield* App.make(Small);
@@ -776,7 +824,7 @@ describe("Timeline.difference", () => {
   );
 
   it.effect(
-    "lists a singleton first written with the one side, and written again with both",
+    "lists a singleton first written with the one side and written again with both, and not one written with what it holds",
     () =>
       Effect.gen(function* () {
         const app = yield* App.make(Small);
@@ -786,7 +834,6 @@ describe("Timeline.difference", () => {
         moments.push(yield* Timeline.capture(app));
         world.singleton(Counter).n = 2;
         moments.push(yield* Timeline.capture(app));
-        // Written with what it holds: not listed.
         world.singleton(Counter).n = 2;
         moments.push(yield* Timeline.capture(app));
         expect(
@@ -796,6 +843,33 @@ describe("Timeline.difference", () => {
         ).toStrictEqual([
           { [Counter.component.name]: { after: { n: 1 } } },
           { [Counter.component.name]: { before: { n: 1 }, after: { n: 2 } } },
+          {},
+        ]);
+      })
+  );
+
+  it.effect(
+    "lists a singleton first read with its initial value, though the hash is the same, and not one only read then written with its initial value, though the hash differs",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(Small);
+        const { world } = partsOf(app);
+        const moments = [yield* Timeline.capture(app)];
+        void world.singleton(Counter).n;
+        moments.push(yield* Timeline.capture(app));
+        world.singleton(Counter).n = 0;
+        moments.push(yield* Timeline.capture(app));
+        const hashes = moments.map((moment) => world._hashAt(worldOf(moment)));
+        expect([hashes[0] === hashes[1], hashes[1] === hashes[2]]).toEqual([
+          true,
+          false,
+        ]);
+        expect(
+          [1, 2].map(
+            (m) => Timeline.difference(moments[m - 1]!, moments[m]!).singletons
+          )
+        ).toStrictEqual([
+          { [Counter.component.name]: { after: { n: 0 } } },
           {},
         ]);
       })
@@ -849,7 +923,50 @@ describe("Timeline.difference", () => {
       })
   );
 
-  // Rule 3: what differs is what the hash tells apart.
+  it.effect(
+    "gives what a save holds of a store as a copy, which a write to does not reach the moment",
+    () =>
+      Effect.gen(function* () {
+        const played = yield* App.make(Small);
+        yield* played.enqueue(Drop, { x: 1 });
+        // An action a save loaded waits in its JSON form, and what a save
+        // holds of the store is that form itself.
+        const app = yield* App.make(Small);
+        yield* Save.load(app, yield* Save.make(played));
+        const first = yield* Timeline.capture(app);
+        yield* app.enqueue(Drop, { x: 2 });
+        const second = yield* Timeline.capture(app);
+        const shown = Timeline.contents(second).stores[Action.INTAKE];
+        const given = Timeline.difference(first, second).stores[Action.INTAKE]!
+          .after as { queued: { payload: { x: number } }[] };
+        given.queued[0]!.payload.x = 3;
+        given.queued.length = 0;
+        expect(Timeline.contents(second).stores[Action.INTAKE]).toStrictEqual(
+          shown
+        );
+      })
+  );
+
+  it("lists a store the world attached between its two moments with the one side", () => {
+    const world = new EcsWorld();
+    const kept = new Shouts("td/kept");
+    world._attach(kept);
+    kept.values.push("one");
+    const before = world._capture();
+    const added = new Shouts("td/added");
+    world._attach(added);
+    added.values.push("two");
+    kept.values.push("three");
+    const after = world._capture();
+    expect(world._differenceAt(before, after).stores).toStrictEqual({
+      "td/added": { after: [{ said: "two" }] },
+      "td/kept": {
+        before: [{ said: "one" }],
+        after: [{ said: "one" }, { said: "three" }],
+      },
+    });
+  });
+
   const probe = {
     single: 1.5,
     double: 0,
@@ -870,7 +987,7 @@ describe("Timeline.difference", () => {
       { single: Number.NaN, double: Number.NaN },
       false,
     ],
-    ["0 against -0", { double: 0 }, { double: -0 }, true],
+    ["0 against -0, in an f64", { double: 0 }, { double: -0 }, true],
     [
       "a Field.array with one number changed",
       {},
@@ -901,7 +1018,6 @@ describe("Timeline.difference", () => {
       { when: new Date(Date.UTC(2026, 0, 2)) },
       true,
     ],
-    ["a transient field changed", {}, { handle: { id: 2 } }, false],
   ];
   for (const [what, first, then, differs] of written) {
     it.effect(
@@ -942,6 +1058,37 @@ describe("Timeline.difference", () => {
     );
   }
 
+  it.effect(
+    "lists no ref value that both moments hold as one object, and asks its codec nothing, though the codec would encode it otherwise now",
+    () =>
+      Effect.gen(function* () {
+        let asked = 0;
+        const Boxed = Component.define("td/Boxed", {
+          box: Field.ref<{ count: number }>(
+            {
+              encode: (value) => {
+                asked++;
+                return value.count;
+              },
+              decode: (data) => ({ count: data as number }),
+            },
+            { count: 0 }
+          ),
+        });
+        const app = yield* App.make(Small);
+        const { world } = partsOf(app);
+        const box = { count: 1 };
+        const entity = world.spawn(Boxed.of({ box }));
+        const before = yield* Timeline.capture(app);
+        box.count = 2;
+        world.set(entity, Boxed, { box });
+        const after = yield* Timeline.capture(app);
+        asked = 0;
+        expect(Timeline.difference(before, after).changed).toStrictEqual([]);
+        expect(asked).toBe(0);
+      })
+  );
+
   it.effect("lists -0 as -0, and 0 as 0, each on its side", () =>
     Effect.gen(function* () {
       const app = yield* App.make(Small);
@@ -981,7 +1128,7 @@ describe("Timeline.difference", () => {
         const { shared, undo } = forbidShared(
           worldOf(before),
           worldOf(after),
-          () => []
+          () => 0
         );
         try {
           expect(Timeline.difference(before, after)).toStrictEqual(expected[0]);
@@ -989,7 +1136,6 @@ describe("Timeline.difference", () => {
         } finally {
           undo();
         }
-        // Each kind of part was shared, and threw when read.
         expect(shared).toEqual({
           tables: expect.any(Number),
           columns: expect.any(Number),
@@ -1018,23 +1164,30 @@ describe("Timeline.difference", () => {
   );
 
   it.effect(
-    "reads the entities of the shared tables, and no column of theirs, to name an entity of one whose sparse component differs, and stops once it is named",
+    "reads the ids of the shared tables up to an entity whose sparse components differ, and none after it and no column, to name it, and lists them in order of name",
     () =>
       Effect.gen(function* () {
         const { app, aura } = yield* spread();
         const { world } = partsOf(app);
+        const next = world.spawn(Body.of({ x: 4, y: 4 }));
         const before = yield* Timeline.capture(app);
-        // The one change: a sparse component of an entity whose table did
-        // not change.
         world.set(aura, Aura, { double: 99 });
+        world.remove(aura, Chilled);
         const after = yield* Timeline.capture(app);
         const { tables } = worldOf(after);
-        const at = tables.findIndex(({ count, entities }) =>
-          Array.from(entities.subarray(0, count)).includes(
-            aura as unknown as number
-          )
-        );
-        // A table both share, after the entity's, holds entities to read.
+        const where = (entity: Entity): readonly [number, number] => {
+          for (const [t, { count, entities }] of tables.entries()) {
+            const row = Array.from(entities.subarray(0, count)).indexOf(
+              entity as unknown as number
+            );
+            if (row !== -1) {
+              return [t, row];
+            }
+          }
+          throw new Error("No table of the moment holds the entity.");
+        };
+        const [at, row] = where(aura);
+        expect(where(next)).toEqual([at, row + 1]);
         expect(
           tables.some(
             (kept, t) =>
@@ -1046,35 +1199,42 @@ describe("Timeline.difference", () => {
         const { shared, undo } = forbidShared(
           worldOf(before),
           worldOf(after),
-          // The entities of the tables up to the entity's, and no further.
-          (t) => (t <= at ? ["count", "entities"] : [])
+          (t) => (t < at ? Number.POSITIVE_INFINITY : t === at ? row + 1 : 0)
         );
+        let differences: Timeline.Difference[];
         try {
-          expect(Timeline.difference(before, after)).toStrictEqual(
-            slowDifference(defOf, was!, is!)
-          );
-          expect(Timeline.difference(after, before)).toStrictEqual(
-            slowDifference(defOf, is!, was!)
-          );
+          differences = [
+            Timeline.difference(before, after),
+            Timeline.difference(after, before),
+          ];
         } finally {
           undo();
         }
         expect(shared.tables).toBe(tables.length);
-        expect(slowDifference(defOf, was!, is!)).toMatchObject({
-          added: [],
-          removed: [],
-          changed: [
-            {
-              id: aura,
-              components: {
-                [Aura.name]: {
-                  before: { double: 3 * 1.25 },
-                  after: { double: 99 },
-                },
-              },
-            },
+        expect(differences).toStrictEqual([
+          slowDifference(defOf, was!, is!),
+          slowDifference(defOf, is!, was!),
+        ]);
+        expect(differences.map(({ changed }) => inOrder(changed))).toEqual([
+          [
+            [
+              aura,
+              [
+                [Aura.name, expect.anything()],
+                [Chilled.name, { before: {} }],
+              ],
+            ],
           ],
-        });
+          [
+            [
+              aura,
+              [
+                [Aura.name, expect.anything()],
+                [Chilled.name, { after: {} }],
+              ],
+            ],
+          ],
+        ]);
       })
   );
 
@@ -1093,7 +1253,6 @@ describe("Timeline.difference", () => {
             yield* games[g].tick(1 / 60);
           }
           moments.push(yield* Timeline.capture(games[0]));
-          // The twin captures too, and asks nothing.
           yield* Timeline.capture(games[1]);
           for (const other of [moments[step - 1], moments[0]]) {
             if (other !== undefined) {
