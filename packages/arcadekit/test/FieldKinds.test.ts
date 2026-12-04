@@ -86,7 +86,7 @@ const holding = (kind: FieldKind) => {
 };
 
 describe("the table of field kinds", () => {
-  it("has a field of every kind, and nothing else", () => {
+  it("gives each kind a code of its own, and this test a field of each", () => {
     expect(kinds.toSorted()).toEqual(Object.keys(fields).toSorted());
     expect(new Set(kinds.map((kind) => FIELD_KINDS[kind].code)).size).toBe(
       kinds.length

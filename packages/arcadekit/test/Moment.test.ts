@@ -221,7 +221,7 @@ describe("a moment the world has left", () => {
     }
   });
 
-  it("is read only by the world that captured it", () => {
+  it("is read by no world but the one that captured it", () => {
     const { world } = wholeWorld();
     const moment = wholeWorld().world._capture();
     expect(() => world._hashAt(moment)).toThrow(

@@ -173,7 +173,7 @@ const now = Effect.fnUntraced(function* (app: App.Any) {
 describe("Timeline.contents", () => {
   for (const stages of [false, true]) {
     it.effect(
-      `gives what app.inspect() gave at the tick of a moment captured ${stages ? "with" : "without"} stages, while the game plays on as one that read nothing`,
+      `gives the tick, entities, singletons and stores app.inspect() gave, less transient fields, at the tick of a moment captured ${stages ? "with" : "without"} stages, while the game plays on as one that read nothing`,
       () =>
         Effect.gen(function* () {
           const app = yield* game();
