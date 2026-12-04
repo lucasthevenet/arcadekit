@@ -44,7 +44,7 @@
  * no world. The game publishes to whoever is listening. When no one is, on a
  * server or in a replay, it publishes and computes nothing. Given the same
  * actions, a game with a UI and the same game without one have the same hash,
- * log and save.
+ * log and saved world.
  */
 import { Context, Effect, Equal, Exit, Layer, Queue, Stream } from "effect";
 

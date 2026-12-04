@@ -3,7 +3,7 @@ title: "Drawing with Three.js"
 description: "arcadekit draws nothing itself. @arcadekit/three is a plugin, in its own package, that renders your game with Three.js."
 ---
 
-**[`@arcadekit/three`](/reference/three)** is the plugin, in a package of its own, that draws a game with [Three.js](https://threejs.org). arcadekit draws nothing itself. A game that draws with something else leaves this plugin out, and the game's rules can't tell whether it is there. The plugin runs in the frame stage, between ticks, and reads the world without changing it. A drawn game has the same hash, log, and save as one that isn't drawn.
+**[`@arcadekit/three`](/reference/three)** is the plugin, in a package of its own, that draws a game with [Three.js](https://threejs.org). arcadekit draws nothing itself. A game that draws with something else leaves this plugin out, and the game's rules can't tell whether it is there. The plugin runs in the frame stage, between ticks, and reads the world without changing it. A drawn game has the same hash, log, and saved world as one that isn't drawn.
 
 ```sh
 pnpm add arcadekit @arcadekit/three effect three

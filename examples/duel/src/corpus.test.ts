@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { App, Query, Save, World } from "arcadekit";
-import { Effect } from "effect";
+import { Effect, Random } from "effect";
 
 import { keepWhenWriting, kept } from "../../../tooling/build/saves.ts";
 import { Name, Pass, Rules, Standing, Strike } from "./game.ts";
@@ -13,6 +13,7 @@ const saves = kept(SAVES);
 const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   "0.7.0-2026-12-03.2.save": [],
   "0.7.0-2026-12-03.save": [],
+  "0.7.0-2026-12-04.save": [],
 };
 
 const fighter = Effect.fnUntraced(function* (app: App.Any, name: string) {
@@ -27,7 +28,9 @@ const fighter = Effect.fnUntraced(function* (app: App.Any, name: string) {
 });
 
 const played = Effect.gen(function* () {
-  const app = yield* App.make(Duel, { seed: 1 });
+  // Made under a seed of Effect's Random, which the app draws the token of
+  // its saves' ids from: every run takes the same bytes.
+  const app = yield* App.make(Duel, { seed: 1 }).pipe(Random.withSeed("duel"));
   const knight = yield* fighter(app, "Knight");
   const rogue = yield* fighter(app, "Rogue");
   yield* app.dispatch(Strike, { attacker: knight, target: rogue });
@@ -72,6 +75,9 @@ it.effect(
       expect(fitted.save).toBe(save);
       const bytes = Save.encode(save);
       expect(yield* Save.decode(bytes)).toEqual(save);
+      // Played again, the same bytes: a second run of `bun run saves` writes
+      // nothing.
+      expect(Save.encode(yield* played)).toEqual(bytes);
       keepWhenWriting(SAVES, bytes);
     })
 );

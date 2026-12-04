@@ -26,6 +26,7 @@ const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   ],
   "0.7.0-2026-12-03.2.save": [],
   "0.7.0-2026-12-03.save": [],
+  "0.7.0-2026-12-04.save": [],
 };
 
 describe("each save of the kit's game that a build wrote", () => {
@@ -60,6 +61,9 @@ it.effect(
       expect(fitted.save).toBe(save);
       const bytes = Save.encode(save);
       expect(yield* Save.decode(bytes)).toEqual(save);
+      // Played again, the same bytes: a second run of `bun run saves` writes
+      // nothing.
+      expect(Save.encode(yield* played)).toEqual(bytes);
       keepWhenWriting(SAVES, bytes);
     })
 );

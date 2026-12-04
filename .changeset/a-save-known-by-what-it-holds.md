@@ -2,7 +2,7 @@
 "arcadekit": minor
 ---
 
-`Replay.record(app, save)` knows a save by what it holds, so a copy read back from its bytes, as `Save.read` gives one from a slot, starts a recording.
+`Replay.record(app, save)` finds a save its app took also as a copy read back from its bytes, as `Save.read` gives one from a slot, and starts a recording at it.
 
 ```ts
 Effect.gen(function* () {

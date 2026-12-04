@@ -9,7 +9,8 @@
  * value `Frame.alpha` of the way from the value it had a tick ago to the value
  * it has now. The app keeps those values outside the world, in the store that
  * `Transform2d.smooth`, `Transform3d.smooth` and `Color.smooth` read, so a
- * game drawn this way has the same hash, log and save as one that isn't.
+ * game drawn this way has the same hash, log and saved world as one that
+ * isn't.
  */
 import type { Effect } from "effect";
 

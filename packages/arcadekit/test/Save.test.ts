@@ -2,11 +2,13 @@ import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import {
   Cause,
   Effect,
+  Random as EffectRandom,
   Exit,
   Fiber,
   Layer,
   Logger,
   Option,
+  Queue,
   Result,
   Scheduler,
   Schema,
@@ -597,13 +599,13 @@ describe("a saved game", () => {
 
         const bytes = Save.encode(save);
         const view = new DataView(bytes.buffer);
-        expect(view.getUint32(4, true)).toBe(5);
+        expect(view.getUint32(4, true)).toBe(6);
         expect(
           new TextDecoder().decode(
             bytes.subarray(12, 12 + view.getUint32(8, true))
           )
         ).toBe(
-          '{"version":2,"kit":0,"plugins":{"sv/Base":3,"sv/Top":0,"sv/Game":0}}'
+          `{"version":2,"kit":0,"plugins":{"sv/Base":3,"sv/Top":0,"sv/Game":0},"id":"${save.id}"}`
         );
         const decoded = unwrap(Save.decode(bytes));
         expect(decoded).toEqual(save);
@@ -613,6 +615,291 @@ describe("a saved game", () => {
 
         const handMade: Save.Save = { version: 2, world: save.world };
         expect(unwrap(Save.decode(Save.encode(handMade)))).toEqual(handMade);
+      })
+  );
+
+  it.effect("keeps its id through bytes, in format 6", () =>
+    Effect.gen(function* () {
+      const { save } = yield* record(3, 1);
+      const named: Save.Save = { ...save, id: "9f3a61c204b7e85d-3" };
+      const bytes = Save.encode(named);
+      const view = new DataView(bytes.buffer);
+      expect(view.getUint32(4, true)).toBe(6);
+      expect(
+        JSON.parse(
+          new TextDecoder().decode(
+            bytes.subarray(12, 12 + view.getUint32(8, true))
+          )
+        )
+      ).toMatchObject({ id: "9f3a61c204b7e85d-3" });
+      const read = unwrap(Save.decode(bytes));
+      expect(read.id).toBe("9f3a61c204b7e85d-3");
+      expect(read).toEqual(named);
+      const { id: _, ...unnamed } = named;
+      const again = unwrap(Save.decode(Save.encode(unnamed)));
+      expect(Object.hasOwn(again, "id")).toBe(false);
+      const header = '{"version":0,"id":7}';
+      const json = new TextEncoder().encode(header);
+      const wrong = new Uint8Array(12 + json.length);
+      wrong.set(bytes.subarray(0, 12));
+      new DataView(wrong.buffer).setUint32(8, json.length, true);
+      wrong.set(json, 12);
+      expect(refusal(Save.decode(wrong)).problem).toBe("corrupt");
+    })
+  );
+
+  it.effect(
+    "changes neither the game nor its hash: a game that takes saves hashes, tick after tick, as one that takes none",
+    () =>
+      Effect.gen(function* () {
+        const hashes = Effect.fnUntraced(function* (saving: boolean) {
+          const app = yield* App.make(Played, start);
+          const world = yield* app.read(World);
+          const seen: number[] = [];
+          for (let tick = 0; tick < 30; tick++) {
+            yield* move(app, tick);
+            if (saving) {
+              unwrap(yield* Effect.exit(Save.make(app)));
+              unwrap(yield* Effect.exit(Save.make(app)));
+            }
+            yield* app.tick(1 / 60);
+            seen.push(world.hash());
+          }
+          return seen;
+        });
+        expect(yield* hashes(true)).toEqual(yield* hashes(false));
+      })
+  );
+});
+
+describe("a save's id", () => {
+  // The game as it was, and as a later build that migrates its saves.
+  const Then = App.define({ plugins: [Game] });
+  const Now = App.define({
+    plugins: [Game],
+    version: 1,
+    migrations: [Migrate.step(0, [Migrate.edit(() => {})])],
+  });
+  const taken = Effect.gen(function* () {
+    const app = yield* App.make(Then, start);
+    yield* app.tick(1 / 60);
+    return unwrap(yield* Effect.exit(Save.make(app)));
+  });
+
+  it.effect(
+    "is kept by what brings a save up to date: Save.fit, Migrate.migrate, App.make and Save.load",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* taken;
+        expect(save.id).toMatch(/^[0-9a-f]{16}-1$/);
+        const fitted = unwrap(Save.fit(Now, save)).save;
+        expect(fitted).not.toBe(save);
+        expect(fitted.version).toBe(1);
+        expect(fitted.id).toBe(save.id);
+        const migrated = yield* Migrate.migrate(save, 1, Now.migrations);
+        expect(migrated).not.toBe(save);
+        expect(migrated.id).toBe(save.id);
+
+        // The save an app plays from, made from it or loading it.
+        const made = yield* App.make(Now, { save, hashEvery: 1 });
+        const loading = yield* App.make(Now, start);
+        yield* Save.load(loading, save);
+        for (const app of [made, loading]) {
+          yield* app.tick(1 / 60);
+          const began = (yield* Replay.record(app)).save;
+          expect(began).not.toBe(save);
+          expect(began?.version).toBe(1);
+          expect(began?.id).toBe(save.id);
+          for (const since of [
+            save,
+            began!,
+            unwrap(Save.decode(Save.encode(save))),
+          ]) {
+            expect((yield* Replay.record(app, since)).start).toBe(1);
+          }
+        }
+      })
+  );
+
+  it.effect(
+    "is none on a save made by hand, which is found as the save given and as the save fitted from it",
+    () =>
+      Effect.gen(function* () {
+        const { id: _, ...bare } = yield* taken;
+        for (const app of [
+          yield* App.make(Now, { save: bare, hashEvery: 1 }),
+          yield* App.make(Now, start),
+        ]) {
+          if (app.time.tick === 0) {
+            yield* Save.load(app, bare);
+          }
+          yield* app.tick(1 / 60);
+          const fitted = (yield* Replay.record(app)).save!;
+          expect(fitted).not.toBe(bare);
+          expect(Object.hasOwn(fitted, "id")).toBe(false);
+          expect((yield* Replay.record(app, bare)).start).toBe(1);
+          expect((yield* Replay.record(app, fitted)).start).toBe(1);
+          expect(yield* thrown(Replay.record(app, { ...bare }))).toThrow(
+            /was given a save with no id that is not the very save the app began from/
+          );
+        }
+      })
+  );
+
+  /** What each id of an app's saves begins with. */
+  const tokenOf = ({ id }: Save.Save): string =>
+    id!.slice(0, id!.lastIndexOf("-"));
+
+  it.effect(
+    "begins with a token the app draws when it is made, from Effect's Random as the caller of App.make has it",
+    () =>
+      Effect.gen(function* () {
+        // Each save under a seed of Effect's Random that the app wasn't made
+        // under.
+        const saved = Effect.fnUntraced(function* (
+          seed: number,
+          under?: string
+        ) {
+          const making = App.make(Then, { seed, hashEvery: 1 });
+          const app = yield* under === undefined
+            ? making
+            : making.pipe(EffectRandom.withSeed(under));
+          const saves: Save.Save[] = [];
+          for (const other of ["other", "another"]) {
+            yield* app.tick(1 / 60);
+            saves.push(
+              unwrap(
+                yield* Effect.exit(
+                  Save.make(app).pipe(EffectRandom.withSeed(other))
+                )
+              )
+            );
+          }
+          return { app, saves };
+        });
+        const { app, saves } = yield* saved(1, "a token");
+        const token = tokenOf(saves[0]!);
+        expect(token).toMatch(/^[0-9a-f]{16}$/);
+        expect(saves.map((save) => save.id)).toEqual([
+          `${token}-1`,
+          `${token}-2`,
+        ]);
+        // The game's generator has no part in it.
+        expect((yield* saved(2, "a token")).saves.map(tokenOf)).toEqual([
+          token,
+          token,
+        ]);
+        // Nor has the caller of Save.make.
+        expect(tokenOf((yield* saved(1, "other")).saves[0]!)).not.toBe(token);
+        // Two apps of one game made under no seed have two tokens.
+        expect(tokenOf((yield* saved(1)).saves[0]!)).not.toBe(
+          tokenOf((yield* saved(1)).saves[0]!)
+        );
+
+        // The app keeps its token through a load.
+        yield* Save.load(app, saves[0]!);
+        expect(unwrap(yield* Effect.exit(Save.make(app))).id).toBe(
+          `${token}-3`
+        );
+      })
+  );
+
+  it.effect(
+    "changes neither the game nor its hash when a fiber that a plugin's layer forked takes it",
+    () =>
+      Effect.gen(function* () {
+        const handed = yield* Queue.unbounded<App.Any>();
+        const taken = yield* Queue.unbounded<Save.Save>();
+        // Its fiber keeps what the layer was built with, where Effect's
+        // Random is the game's generator.
+        const Saving = Plugin.make("sv/Saving", {
+          layer: Layer.effectDiscard(
+            Effect.forkScoped(
+              Effect.gen(function* () {
+                const app = yield* Queue.take(handed);
+                yield* Queue.offer(
+                  taken,
+                  unwrap(yield* Effect.exit(Save.make(app)))
+                );
+              })
+            )
+          ),
+        });
+        const Saved = App.define({ plugins: [Game, Saving] });
+        const played = Effect.fnUntraced(function* (saving: boolean) {
+          const app = yield* App.make(Saved, start);
+          const world = yield* app.read(World);
+          const hashes: number[] = [];
+          for (let tick = 0; tick < 30; tick++) {
+            yield* move(app, tick);
+            if (saving && tick === 3) {
+              yield* Queue.offer(handed, app);
+              expect((yield* Queue.take(taken)).id).toEqual(expect.any(String));
+            }
+            yield* app.tick(1 / 60);
+            hashes.push(world.hash());
+          }
+          return { app, hashes };
+        });
+        const saving = yield* played(true);
+        const not = yield* played(false);
+        expect(saving.hashes).toEqual(not.hashes);
+        const again = yield* Replay.verify(
+          yield* Replay.record(saving.app),
+          Saved,
+          { hashEvery: 1 }
+        );
+        expect(again.time.tick).toBe(30);
+        for (const app of [saving.app, not.app, again]) {
+          yield* app.close;
+        }
+      })
+  );
+
+  it.effect(
+    "is never the id of the save its app began from, which another app made under the same seed of Effect's Random took",
+    () =>
+      Effect.gen(function* () {
+        // Each app is made, played and saved under one seed: one token.
+        const token = EffectRandom.withSeed("a token");
+        const began = yield* token(
+          Effect.gen(function* () {
+            const app = yield* App.make(Then, start);
+            yield* app.tick(1 / 60);
+            unwrap(yield* Effect.exit(Save.make(app)));
+            yield* app.tick(1 / 60);
+            return unwrap(yield* Effect.exit(Save.make(app)));
+          })
+        );
+        expect(began.id).toBe(`${tokenOf(began)}-2`);
+        for (const loading of [false, true]) {
+          yield* token(
+            Effect.gen(function* () {
+              const app = yield* App.make(
+                Then,
+                loading ? start : { save: began, hashEvery: 1 }
+              );
+              if (loading) {
+                yield* Save.load(app, began);
+              }
+              const saves: Save.Save[] = [];
+              for (let i = 0; i < 3; i++) {
+                yield* app.tick(1 / 60);
+                saves.push(unwrap(yield* Effect.exit(Save.make(app))));
+              }
+              const ids = saves.map((save) => save.id);
+              expect(saves.map(tokenOf)).toEqual(
+                saves.map(() => tokenOf(began))
+              );
+              expect(ids).not.toContain(began.id);
+              expect(new Set(ids).size).toBe(ids.length);
+              expect((yield* Replay.record(app, began)).start).toBe(2);
+              for (const save of saves) {
+                expect((yield* Replay.record(app, save)).save).toBe(save);
+              }
+            })
+          );
+        }
       })
   );
 });
@@ -794,14 +1081,21 @@ describe("a save that cannot be loaded", () => {
           return made;
         };
         // Format 3 held the length of the log that made it, which is read past,
-        // and formats 3 and 4 held the game's version alone.
-        for (const [text, format] of [
-          ['{"version":0,"logLength":4}', 3],
-          ['{"version":0}', 4],
+        // and formats 3 and 4 held the game's version alone. No build wrote an
+        // id in a format before 6, so a save read from one as a build wrote it
+        // has none.
+        for (const [text, format, read] of [
+          ['{"version":0,"logLength":4}', 3, { version: 0 }],
+          ['{"version":0}', 4, { version: 0 }],
+          [
+            '{"version":0,"kit":0,"plugins":{"sv/Game":0}}',
+            5,
+            { version: 0, kit: 0, plugins: { "sv/Game": 0 } },
+          ],
         ] as const) {
-          expect(Save.decode(headed(text, format))).toEqual(
-            Exit.succeed({ version: 0, world: decoded.world })
-          );
+          const old = unwrap(Save.decode(headed(text, format)));
+          expect(old).toEqual({ ...read, world: decoded.world });
+          expect(Object.hasOwn(old, "id")).toBe(false);
         }
         for (const text of [
           '{"version":0,"kit":-1,"plugins":{}}',
@@ -820,7 +1114,9 @@ describe("a save that cannot be loaded", () => {
         expect(problem(broken)).toBe("corrupt");
         const negative = Uint8Array.from(bytes);
         const text = new TextDecoder().decode(bytes.subarray(12, 12 + length));
-        expect(text).toBe('{"version":0,"kit":0,"plugins":{"sv/Game":0}}');
+        expect(text).toBe(
+          `{"version":0,"kit":0,"plugins":{"sv/Game":0},"id":"${decoded.id}"}`
+        );
         negative.set(
           new TextEncoder().encode(text.replace('"version":0', '"version":-1')),
           12

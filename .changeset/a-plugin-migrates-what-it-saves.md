@@ -26,5 +26,5 @@ A save records the game's `version`, each plugin's by its name in `plugins`, and
 **Breaking**
 
 - `Save.fit(game, save)` takes the game's `plugins` with its `version` and `migrations`. A game made with `App.define` passes as it did, and an object of its own gives `plugins: []` when it has none.
-- Two saves of the same world by games of other plugins differ in `plugins`, so a test that compares them whole compares them without it.
+- Two saves of the same world by games of other plugins differ in `plugins`, so a test that compares them whole compares them without it, and without their `id`.
 - The messages of a save from another version name whose it is: "A game cannot read what a later version of itself wrote" is "An earlier version cannot read what a later one wrote", after the owner whose version it is, and "The migration from version 0 to version 1 failed" is "The migration of the game from version 0 to version 1 failed".

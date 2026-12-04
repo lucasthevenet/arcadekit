@@ -22,6 +22,7 @@ import {
 } from "../src/index.ts";
 import { Session } from "../src/Net/index.ts";
 import * as Entry from "../src/Transform2d.ts";
+import { gameIn } from "./checks.ts";
 import { placedIn } from "./placed.ts";
 
 const { Position, Rotation, Scale, Teleports } = Transform2d;
@@ -403,7 +404,7 @@ describe("Transform2d.smooth", () => {
   );
 
   it.effect(
-    "keeps nothing in the world: a game drawn smoothly hashes and saves as one not drawn",
+    "keeps nothing in the world: a game drawn smoothly has the hash and the saved world of one not drawn",
     () =>
       Effect.gen(function* () {
         const { Camera, Draw } = drawing();
@@ -421,7 +422,7 @@ describe("Transform2d.smooth", () => {
           }
           ended.push({
             hash: (yield* app.read(World)).hash(),
-            save: Save.encode(yield* Save.make(app)),
+            save: Save.encode(gameIn(yield* Save.make(app))),
           });
         }
         expect(ended[0]).toEqual(ended[1]);

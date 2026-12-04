@@ -23,7 +23,7 @@ import {
 } from "../src/index.ts";
 import type { Mount } from "../src/ViewServices.ts";
 import { Ui } from "../src/ViewServices.ts";
-import { thrown } from "./checks.ts";
+import { gameIn, thrown } from "./checks.ts";
 
 /**
  * Hands each app made under it a UI, as `Driver.start` and `Test.make` do:
@@ -1478,7 +1478,9 @@ describe("the bridge", () => {
         const saves = [
           yield* Effect.exit(Save.make(watched)),
           yield* Effect.exit(Save.make(alone)),
-        ].map((save) => (Exit.isSuccess(save) ? save.value : undefined));
+        ].map((save) =>
+          Exit.isSuccess(save) ? gameIn(save.value) : undefined
+        );
         expect(saves[0]).toBeDefined();
         expect(saves[0]).toEqual(saves[1]);
         expect(ui.get(Hud)).toEqual({ gold: 90, coins: 1 });

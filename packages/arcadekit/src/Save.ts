@@ -1,7 +1,8 @@
 /**
  * A save is a game captured between two ticks, to continue later: its world
  * as a snapshot, which holds everything that decides what the next tick does,
- * and the versions of the kit, of each plugin and of the game that wrote it.
+ * the versions of the kit, of each plugin and of the game that wrote it, and
+ * an id, by which the app that took it finds where it took it.
  *
  *   const save = yield* Save.make(app)            // fails with Save.Refused
  *   yield* Save.load(app, save)                   // the same app, where it was
@@ -60,9 +61,10 @@ export type { Change } from "./SaveConform.ts";
 
 /**
  * A game captured between two ticks, which `Save.make(app)` makes: its world
- * as a snapshot, and the versions of whoever defined what the world holds,
- * the kit, each plugin and the game. `Save.encode` turns it into bytes,
- * `Save.load` puts it back into an app, and `App.make` makes an app from it.
+ * as a snapshot, the versions of whoever defined what the world holds, the
+ * kit, each plugin and the game, and its `id`. `Save.encode` turns it into
+ * bytes, `Save.load` puts it back into an app, and `App.make` makes an app
+ * from it.
  *
  * A load brings each part of the save up to date with its owner's steps: the
  * kit's first, then each plugin's, dependencies first, then the game's, each
@@ -110,6 +112,20 @@ export interface Save {
    */
   readonly plugins?: Readonly<Record<string, number>>;
   /**
+   * The save's id, by which the app that took it finds where in its log it
+   * took it, as `Replay.record(app, save)` does: the app's token, then a
+   * count. `Save.make` gives one, `Save.encode` writes it, and `Save.fit`,
+   * `Save.load`, `App.make` and `Migrate.migrate` keep it in the save they
+   * bring up to date. A save made by hand as `{ version, world }` has none,
+   * and so has one that a build wrote in a format before 6.
+   *
+   * Two saves of one game at one tick differ by their ids when one app took
+   * both, or two apps made under no seed of Effect's `Random`: compare their
+   * worlds to compare the games. Two apps made under one seed of it share
+   * ids, as `Save.make` says.
+   */
+  readonly id?: string;
+  /**
    * The world, as `world.snapshot()` writes it. Beside the entities, it holds
    * the game's time, the actions queued for the next tick, the events waiting
    * to be read, and what change queries haven't visited yet.
@@ -133,9 +149,25 @@ export interface Save {
  *
  * **Details**
  *
- * The app knows where in its log each save it made was taken, by what the
- * save holds, so that `Replay.record(app, save)` records what it played
- * since, given the save or a copy read back from its bytes.
+ * - Each save has an `id`: the app's token, then a count, as
+ *   `"9f3a61c204b7e85d-3"`. The app draws its token when it is made, from
+ *   Effect's `Random` as the caller of `App.make` has it. Taking a save
+ *   draws nothing, so it changes neither the game nor its hash. An app never
+ *   gives one id twice, nor the id of the save it plays from, the one it was
+ *   made from or last loaded.
+ * - The app knows where in its log it took each save, by the save's id, so
+ *   that `Replay.record(app, save)` records what it played since, given the
+ *   save or a copy read back from its bytes. Taking a save hashes none of
+ *   its bytes.
+ * - Two apps made under one seed of Effect's `Random` draw one token, and
+ *   their saves share ids. `Replay.record(app, save)` takes a save of one
+ *   for the other's save of that id when both say the same tick, and
+ *   `Replay.verify` is what catches a recording that then doesn't replay.
+ *   Seed Effect's `Random` around `App.make` where a save's bytes must be
+ *   the same on every run, as a test or a corpus does, and nowhere else.
+ * - Two saves of one game at one tick differ by their ids when one app took
+ *   both, or two apps made under no seed of Effect's `Random`. Compare their
+ *   worlds to compare the games.
  *
  * @category Constructors
  */
@@ -288,8 +320,9 @@ const MAGIC = 0x56534b41;
 // world, not beside it. 3: so is where each system had read the events to,
 // and what its change queries had yet to visit. 4: no length of the log that
 // made it, which format 3 held and which a save of 3 is read without. 5: the
-// kit's version and each plugin's.
-const FORMAT = 5;
+// kit's version and each plugin's. 6: the save's id, which no build wrote in
+// an earlier format.
+const FORMAT = 6;
 /** The oldest format this version reads. */
 const OLDEST = 3;
 
@@ -299,6 +332,7 @@ const Header = Schema.fromJsonString(
     version: Count,
     kit: Schema.optionalKey(Count),
     plugins: Schema.optionalKey(Schema.Record(Schema.String, Count)),
+    id: Schema.optionalKey(Schema.String),
   })
 );
 
@@ -306,15 +340,19 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
- * Encodes a save as bytes: a short header, everything but the world as JSON
- * text, its versions `{ version, kit, plugins }`, then the world's snapshot
- * unchanged.
+ * Encodes a save as bytes, in format 6: a short header, everything but the
+ * world as JSON text, its versions and its id `{ version, kit, plugins, id }`,
+ * then the world's snapshot unchanged. A copy that `Save.decode` reads back
+ * has the save's id, by which `Replay.record(app, save)` finds it as it finds
+ * the save. A save with no id writes none.
  *
  * @category Codecs
  */
 export const encode = (save: Save): Uint8Array => {
-  const { version, kit, plugins, world } = save;
-  const json = textEncoder.encode(JSON.stringify({ version, kit, plugins }));
+  const { version, kit, plugins, id, world } = save;
+  const json = textEncoder.encode(
+    JSON.stringify({ version, kit, plugins, id })
+  );
   const bytes = new Uint8Array(12 + json.length + world.length);
   const view = new DataView(bytes.buffer);
   view.setUint32(0, MAGIC, true);
@@ -333,7 +371,9 @@ const refuse = (
 
 /**
  * Decodes a save from bytes. It checks the save's own structure. The world
- * inside is checked when the save is loaded.
+ * inside is checked when the save is loaded. It reads formats 3 to 6. A save
+ * read back has the id its header holds, if any: format 6 writes one, and no
+ * build wrote one in an earlier format.
  *
  * Fails with `LoadRefused`: `"not a save"`, `"older format"` or
  * `"newer format"` for a save written by an earlier or a later version of
@@ -722,9 +762,9 @@ export const Status = (
  * **Details**
  *
  * - The status says what `Save.autosave` did. `Save.write` doesn't change it.
- * - It is outside the world, as a setting is: the game's hash, log and save
- *   are the same whatever the store did, and a load or a rewind leaves it as
- *   it is. Each app has its own.
+ * - It is outside the world, as a setting is: the game's hash, log and saved
+ *   world are the same whatever the store did, and a load or a rewind leaves
+ *   it as it is. Each app has its own.
  * - A system of the tick, an action's handler and a plugin's setup that yield
  *   it don't compile, since a replay has no store.
  *

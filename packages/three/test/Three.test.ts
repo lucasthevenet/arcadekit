@@ -2732,10 +2732,13 @@ describe("an entity drawn between two ticks", () => {
           yield* Effect.exit(Save.make(bare.app)),
         ].map((save) => (Exit.isSuccess(save) ? save.value : undefined));
         expect(saves[0]).toBeDefined();
-        // A save lists the game's plugins, and the two games' differ.
-        expect({ ...saves[0], plugins: undefined }).toEqual({
+        // A save lists the game's plugins, and the two games' differ. The two
+        // apps were made under no seed of Effect's Random, so the ids of
+        // their saves differ too.
+        expect({ ...saves[0], plugins: undefined, id: undefined }).toEqual({
           ...saves[1],
           plugins: undefined,
+          id: undefined,
         });
       })
   );

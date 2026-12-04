@@ -4,7 +4,16 @@
  * continues from, and makes the app's services, runner, inbox and loop.
  * `App.make` makes its app here.
  */
-import { Context, Effect, Exit, Layer, Metric, Option, Scope } from "effect";
+import {
+  Context,
+  Effect,
+  Exit,
+  Layer,
+  Metric,
+  Option,
+  Random,
+  Scope,
+} from "effect";
 import * as Scheduler from "effect/Scheduler";
 
 import * as Action from "../Action.ts";
@@ -194,6 +203,7 @@ const assemble = <
       time,
       start.hashEvery ?? 60,
       save === undefined ? { seed: seed ?? 0 } : { save },
+      yield* Random.Random,
       given
     );
     world._attach(log);
@@ -341,10 +351,9 @@ const assemble = <
             (busy) =>
               `Save.make() was called during a ${busy}. A game is saved between ticks.`
           );
-          return Exit.map(takeSave(world, commands, versions), (taken) => {
-            log.saved(taken);
-            return taken;
-          });
+          return Exit.map(takeSave(world, commands, versions), (taken) =>
+            log.saved(taken)
+          );
         }),
       load: (loading) =>
         Effect.suspend((): Effect.Effect<void, Save.LoadRefused> => {

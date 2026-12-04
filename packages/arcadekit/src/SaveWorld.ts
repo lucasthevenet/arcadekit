@@ -68,12 +68,12 @@ export const taking = <A>(
 };
 
 /**
- * What a save holds beside its world: the game's version, the kit's, and
- * each plugin's by name.
+ * What a save holds beside its world and its id: the game's version, the
+ * kit's, and each plugin's by name.
  *
  * @internal
  */
-export type Versions = Omit<Required<Save>, "world">;
+export type Versions = Omit<Required<Save>, "world" | "id">;
 
 /**
  * A game as the owners of what its saves hold: its own version and steps,
@@ -101,8 +101,8 @@ export const versionsOf = (game: Owners, kit: Owner = KIT): Versions => ({
 });
 
 /**
- * `Save.make(app)`: a save of a world, with the versions of the game that
- * took it.
+ * A save of a world, with the versions of the game that took it and no id:
+ * `Save.make(app)` takes it here, then the app's log gives it its id.
  *
  * @internal
  */

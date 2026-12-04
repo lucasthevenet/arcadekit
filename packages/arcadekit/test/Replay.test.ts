@@ -1,9 +1,16 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect";
+import {
+  Cause,
+  Effect,
+  Random as EffectRandom,
+  Exit,
+  Fiber,
+  Layer,
+  Schema,
+} from "effect";
 import { SchemaBinary } from "effect/encoding";
 
 import { entityOf } from "../src/Ecs/component.ts";
-import { finish, add as fold } from "../src/Ecs/hash.ts";
 import {
   World as EcsWorld,
   readSnapshot,
@@ -1428,62 +1435,23 @@ describe("a game whose simulation issues actions itself", () => {
   );
 });
 
-// --- bytes of a save changed so that they hash the same ------------------------------
+// --- the bytes of a save changed, with its id kept -----------------------------------
 
-const wordsOf = (bytes: Uint8Array): number[] => {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return Array.from({ length: bytes.length >>> 2 }, (_, i) =>
-    view.getInt32(i * 4, true)
-  );
-};
-
-/** A save's bytes hashed a 32-bit word at a time, as the app tells saves apart. */
-const hashOf = (bytes: Uint8Array): number =>
-  finish(
-    bytes
-      .subarray(bytes.length & ~3)
-      .reduce(fold, wordsOf(bytes).reduce(fold, 0))
-  );
-
-/** What `fold` makes of a word before it folds it in. */
-const scramble = (word: number): number => {
-  const k = Math.imul(word, 0xcc9e2d51);
-  return Math.imul((k << 15) | (k >>> 17), 0x1b873593);
-};
-
-/** The number whose product with `odd` is 1, in 32 bits. */
-const inverse = (odd: number): number => {
-  let x = odd;
-  for (let i = 0; i < 4; i++) {
-    x = Math.imul(x, 2 - Math.imul(odd, x));
-  }
-  return x;
-};
-
-const unscramble = (k: number): number => {
-  const r = Math.imul(k, inverse(0x1b873593));
-  return Math.imul((r >>> 15) | (r << 17), inverse(0xcc9e2d51));
-};
-
-/**
- * A copy of a save whose world says another tick, with its last word changed
- * so that `fold` gives the same state from its words as from the save's.
- */
+/** A copy of a save, with its id, whose world says another tick. */
 const sayingTick = (save: Save.Save, tick: number): Save.Save => {
   const contents = readSnapshot(save.world);
   const time = contents.singletons.find(
     ({ component }) => component === "arcadekit/Time"
   );
   time!.columns["tick"]![0] = tick;
-  const world = writeSnapshot(contents);
-  const was = wordsOf(save.world);
-  const last = was.length - 1;
-  const before = (words: number[]) => words.slice(0, last).reduce(fold, 0);
-  const word = unscramble(
-    before(wordsOf(world)) ^ before(was) ^ scramble(was[last]!)
-  );
-  new DataView(world.buffer, world.byteOffset).setInt32(last * 4, word, true);
-  return { version: save.version, world };
+  return { ...save, world: writeSnapshot(contents) };
+};
+
+/** A copy of a save's bytes that says they are of `format`. */
+const inFormat = (bytes: Uint8Array, format: number): Uint8Array => {
+  const copy = Uint8Array.from(bytes);
+  new DataView(copy.buffer).setUint32(4, format, true);
+  return copy;
 };
 
 describe("a recording", () => {
@@ -1592,7 +1560,7 @@ describe("a recording", () => {
     })
   );
 
-  it.effect("records only a save of its own app", () =>
+  it.effect("records no save of an id its log doesn't hold", () =>
     Effect.gen(function* () {
       const app = yield* walking;
       yield* app.tick(1 / 60);
@@ -1604,7 +1572,7 @@ describe("a recording", () => {
       const ahead = yield* Effect.exit(Save.make(other));
       assert(Exit.isSuccess(ahead));
       expect(yield* thrown(Replay.record(app, ahead.value))).toThrow(
-        /Replay\.record\(\) was given a save that this app didn't make/
+        /Replay\.record\(\) was given a save that this app didn't take or begin from/
       );
     })
   );
@@ -1620,6 +1588,8 @@ describe("a recording", () => {
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         const copy = yield* Save.decode(Save.encode(save));
         expect(copy).not.toBe(save);
+        expect(save.id).toEqual(expect.any(String));
+        expect(copy.id).toBe(save.id);
         yield* app.tick(1 / 30);
         yield* app.dispatch(Drop, { value: 2 });
         yield* app.tick(1 / 60);
@@ -1648,7 +1618,7 @@ describe("a recording", () => {
           yield* app.tick(1 / 60);
         });
         const unreached =
-          /Replay\.record\(\) was given a save that this app didn't make, or that its log no longer reaches/;
+          /Replay\.record\(\) was given a save that this app didn't take or begin from, or that its log no longer reaches/;
         yield* app.tick(1 / 60);
         const before = unwrap(yield* Effect.exit(Save.make(app)));
         const moment = unwrap(yield* Effect.exit(Timeline.capture(app)));
@@ -1729,7 +1699,7 @@ describe("a recording", () => {
   );
 
   it.effect(
-    "records no save whose bytes were changed to say another tick, though they hash the same",
+    "records no save whose bytes were changed to say another tick: one that keeps its id, or the very save with no id the app began from",
     () =>
       Effect.gen(function* () {
         const app = yield* walking;
@@ -1739,10 +1709,140 @@ describe("a recording", () => {
         yield* app.tick(1 / 60);
         const forged = sayingTick(save, 1000);
         expect(forged.world).not.toEqual(save.world);
-        expect(hashOf(forged.world)).toBe(hashOf(save.world));
-        expect(yield* thrown(Replay.record(app, forged))).toThrow(
-          /Replay\.record\(\) was given a save that this app didn't make/
+        expect(forged.id).toBe(save.id);
+        const changed =
+          /Replay\.record\(\) was given a save whose world says tick 1000, and the app's log has that save at tick 2\. Its bytes were changed after it was taken, or it is another app's save of the same id/;
+        expect(yield* thrown(Replay.record(app, forged))).toThrow(changed);
+        expect((yield* Replay.record(app, save)).start).toBe(2);
+
+        const bare: Save.Save = {
+          version: save.version,
+          world: Uint8Array.from(save.world),
+        };
+        const began = yield* App.make(Walking, { save: bare, hashEvery: 1 });
+        yield* began.tick(1 / 60);
+        bare.world.set(sayingTick(bare, 1000).world);
+        expect(yield* thrown(Replay.record(began, bare))).toThrow(changed);
+      })
+  );
+
+  it.effect(
+    "records no save that another app made under no seed took, though it is of the same game at the same tick",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* walking;
+        const other = yield* walking;
+        for (const each of [app, other]) {
+          yield* each.dispatch(Drop, { value: 1 });
+          yield* each.tick(1 / 60);
+        }
+        const mine = unwrap(yield* Effect.exit(Save.make(app)));
+        const theirs = unwrap(yield* Effect.exit(Save.make(other)));
+        expect(theirs.world).toEqual(mine.world);
+        expect(theirs.id).not.toBe(mine.id);
+        expect(yield* thrown(Replay.record(app, theirs))).toThrow(
+          /Replay\.record\(\) was given a save that this app didn't take or begin from/
         );
+        expect((yield* Replay.record(app, mine)).start).toBe(1);
+        expect((yield* Replay.record(other, theirs)).start).toBe(1);
+      })
+  );
+
+  it.effect(
+    "takes a save of another app made under the same seed of Effect's Random for its own save of that id, when both say the same tick",
+    () =>
+      Effect.gen(function* () {
+        const seeded = App.make(Walking, { hashEvery: 1 }).pipe(
+          EffectRandom.withSeed("one token")
+        );
+        const app = yield* seeded;
+        const other = yield* seeded;
+        const late = yield* seeded;
+        yield* app.dispatch(Drop, { value: 1 });
+        yield* other.dispatch(Drop, { value: 2 });
+        for (const each of [app, other, late]) {
+          yield* each.tick(1 / 60);
+        }
+        yield* late.tick(1 / 60);
+        const [mine, theirs, later] = [
+          unwrap(yield* Effect.exit(Save.make(app))),
+          unwrap(yield* Effect.exit(Save.make(other))),
+          unwrap(yield* Effect.exit(Save.make(late))),
+        ];
+        expect([theirs.id, later.id]).toEqual([mine.id, mine.id]);
+        expect(theirs.world).not.toEqual(mine.world);
+        yield* app.tick(1 / 60);
+
+        // The other's game is not this one's: the replay of it is caught.
+        const tail = yield* Replay.record(app, theirs);
+        expect(tail).toMatchObject({ save: theirs, start: 1, end: 2 });
+        expect(
+          Exit.isFailure(
+            yield* Effect.exit(Replay.verify(tail, Walking, { hashEvery: 1 }))
+          )
+        ).toBe(true);
+        expect(yield* thrown(Replay.record(app, later))).toThrow(
+          /was given a save whose world says tick 2, and the app's log has that save at tick 1\. Its bytes were changed after it was taken, or it is another app's save of the same id/
+        );
+      })
+  );
+
+  it.effect(
+    "gives two saves taken at one moment two ids, and records since each",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* walking;
+        const world = yield* app.read(World);
+        yield* app.tick(1 / 60);
+        const first = unwrap(yield* Effect.exit(Save.make(app)));
+        const second = unwrap(yield* Effect.exit(Save.make(app)));
+        expect(second.world).toEqual(first.world);
+        expect(first.id).toMatch(/^[0-9a-f]{16}-1$/);
+        expect(second.id).toBe(`${first.id!.slice(0, 16)}-2`);
+        yield* app.dispatch(Drop, { value: 4 });
+        yield* app.tick(1 / 60);
+        for (const save of [first, second]) {
+          const tail = yield* Replay.record(app, save);
+          expect(tail.save).toBe(save);
+          expect(tail).toMatchObject({ start: 1, end: 2 });
+          const replayed = yield* (yield* replayWalking(tail)).read(World);
+          expect(replayed.hash()).toBe(world.hash());
+        }
+      })
+  );
+
+  it.effect(
+    "records since a save with no id only when it is the very save the app began from",
+    () =>
+      Effect.gen(function* () {
+        const source = yield* walking;
+        yield* source.dispatch(Drop, { value: 1 });
+        yield* source.tick(1 / 60);
+        const { id: _, ...bare } = unwrap(
+          yield* Effect.exit(Save.make(source))
+        );
+        // As a build that wrote format 5 wrote it.
+        const bytes = inFormat(Save.encode(bare), 5);
+        const old = yield* Save.decode(bytes);
+        expect(Object.hasOwn(old, "id")).toBe(false);
+        const noId =
+          /Replay\.record\(\) was given a save with no id that is not the very save the app began from\. A save with no id is found only as that object: the one given to App\.make or Save\.load, or the one Replay\.record\(app\) holds\. A copy of it is not found/;
+
+        const app = yield* App.make(Walking, { save: old, hashEvery: 1 });
+        yield* app.dispatch(Drop, { value: 2 });
+        yield* app.tick(1 / 60);
+        const tail = yield* Replay.record(app, old);
+        expect(tail.save).toBe(old);
+        expect(tail).toMatchObject({ start: 1, end: 2 });
+        expect(
+          yield* thrown(Replay.record(app, yield* Save.decode(bytes)))
+        ).toThrow(noId);
+        expect(yield* thrown(Replay.record(app, { ...old }))).toThrow(noId);
+
+        yield* Save.load(app, bare);
+        yield* app.tick(1 / 60);
+        expect((yield* Replay.record(app, bare)).start).toBe(1);
+        expect(yield* thrown(Replay.record(app, old))).toThrow(noId);
       })
   );
 });
@@ -1860,9 +1960,12 @@ describe("how a recorded game began", () => {
         expect(played.whole.seed).toBe(3);
         expect(played.whole.save).toBeUndefined();
 
-        // In bytes, the recording holds the save, and reads back as it was.
+        // In bytes, the recording holds the save, and reads back as it was,
+        // with the save's id.
         const read = yield* Replay.decode(yield* Replay.encode(tail));
         expect(read).toEqual(tail);
+        expect(save.id).toEqual(expect.any(String));
+        expect(read.save?.id).toBe(save.id);
         const present = yield* withApp(
           Effect.orDie(Replay.verify(read, coinGame(), { hashEvery: 1 })),
           (app, world) =>

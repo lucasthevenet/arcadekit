@@ -72,7 +72,7 @@ The world is read-only during the frame stage. A frame system reads queries, sin
 
 `Frame` holds real-time values, so a system of the tick or the input stage cannot require it. A system of the tick reads `Time`.
 
-Everything else depends on one rule: **drawing never changes the game.** A game that is drawn has the same hash, log and save as one that isn't. A replay or a server therefore runs no frame stage at all, and ends on the same world. The frame stage is kept apart from the simulation in four more ways:
+Everything else depends on one rule: **drawing never changes the game.** A game that is drawn has the same hash, log and saved world as one that isn't. A replay or a server therefore runs no frame stage at all, and ends on the same world. The frame stage is kept apart from the simulation in four more ways:
 
 - It tracks events and change queries apart from the tick. Events are kept until the frame stage has run, so it sees each event once, however many ticks ran since the last frame. After 600 ticks without a frame, the app takes the frame stage to be gone and stops keeping events for it. A save doesn't hold this tracking, so a loaded game redraws everything.
 - Its random numbers come from a separate generator, seeded like the world's but not part of it. Visual effects can be random without changing the game.

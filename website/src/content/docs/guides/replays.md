@@ -66,7 +66,7 @@ Each action holds its payload in JSON form and the tick it arrived at. Actions t
 - It runs no frame or input stage, so it reads no device and draws nothing. What the devices said is in the log.
 - In the recorded game, a frame or input stage that wrote through a raw column changed the game with no error, unless the app was made with `verifyFrames`, which refuses the write. The replay runs neither stage, so it diverges. See [testing](testing-by-hand.md#run-the-frame-stage-by-hand).
 
-`Replay.encode` turns a recording into bytes, and `Replay.decode` turns the bytes back. `Replay.decode` refuses a recording that doesn't say how its game began, one whose save doesn't read or is of another tick than the recording begins at, and one whose log or runs of deltas are out of order or outside it. It refuses a recording that an earlier version of arcadekit wrote as text. A recording made since a save holds the save, as the bytes `Save.encode` writes, which are most of it.
+`Replay.encode` turns a recording into bytes, and `Replay.decode` turns the bytes back. `Replay.decode` refuses a recording that doesn't say how its game began, one whose save doesn't read or is of another tick than the recording begins at, and one whose log or runs of deltas are out of order or outside it. It refuses a recording that an earlier version of arcadekit wrote as text. A recording made since a save holds the save with its id, as the bytes `Save.encode` writes, which are most of it.
 
 ## Watch a recording
 
