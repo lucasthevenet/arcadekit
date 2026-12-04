@@ -19,13 +19,18 @@ const saves = kept(SAVES);
 const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   "0.7.0-2026-12-03.2.save": [],
   "0.7.0-2026-12-03.save": [],
+  "0.7.0-2026-12-04.2.save": [],
   "0.7.0-2026-12-04.save": [],
 };
 
+/** The newest save of the corpus: the one the demo as it is writes. */
+const NEWEST = "0.7.0-2026-12-04.2.save";
+
 const played = Effect.gen(function* () {
-  // Made under a seed of Effect's Random, which the app draws the token of
-  // its saves' ids from: every run takes the same bytes.
-  const app = yield* App.make(Game, { seed: 7 }).pipe(Random.withSeed("demo"));
+  // Given no seed and made under a seed of Effect's Random, which the app
+  // draws the token of its saves' ids and the game's seed from: every run
+  // takes the same bytes.
+  const app = yield* App.make(Game).pipe(Random.withSeed("demo"));
   for (let tick = 0; tick < 60; tick++) {
     if (tick === 30) {
       yield* app.enqueue(Thaw);
@@ -72,5 +77,8 @@ it.effect(
       // nothing.
       expect(Save.encode(yield* played)).toEqual(bytes);
       keepWhenWriting(SAVES, bytes);
+      // A game that saves otherwise fails here, once `bun run saves` has
+      // written its save, until NEWEST names that save.
+      expect(saves.find(({ name }) => name === NEWEST)?.bytes).toEqual(bytes);
     }).pipe(Effect.provide(runs))
 );

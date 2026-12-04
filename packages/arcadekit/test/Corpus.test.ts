@@ -26,8 +26,12 @@ const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   ],
   "0.7.0-2026-12-03.2.save": [],
   "0.7.0-2026-12-03.save": [],
+  "0.7.0-2026-12-04.2.save": [],
   "0.7.0-2026-12-04.save": [],
 };
+
+/** The newest save of the corpus: the one the kit's game as it is writes. */
+const NEWEST = "0.7.0-2026-12-04.2.save";
 
 describe("each save of the kit's game that a build wrote", () => {
   it("is listed with what a load of it changes", () => {
@@ -65,5 +69,8 @@ it.effect(
       // nothing.
       expect(Save.encode(yield* played)).toEqual(bytes);
       keepWhenWriting(SAVES, bytes);
+      // A game that saves otherwise fails here, once `bun run saves` has
+      // written its save, until NEWEST names that save.
+      expect(saves.find(({ name }) => name === NEWEST)?.bytes).toEqual(bytes);
     })
 );
