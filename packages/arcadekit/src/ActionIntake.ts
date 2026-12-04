@@ -176,11 +176,12 @@ export class Intake implements Store<IntakeMoment> {
   }
 
   /**
-   * A save holds each action with its payload in its JSON form, and `rests`
-   * when the game was at rest. The hash covers the actions alone. A payload
-   * that has no saved form refuses the save, and a save holds it as null: one
-   * its action's schema refuses, which the hash covers as null too, and one
-   * whose JSON form is not plain data, which the hash covers as it is.
+   * The hash covers the actions alone. A payload that has no saved form
+   * refuses the save, and `saved` holds null in its place, for
+   * `World.contents` to show: one its action's schema refuses, which the hash
+   * covers as null too, and one whose JSON form is not plain data, which the
+   * hash covers as `JSON.stringify` writes it, throwing when JSON can't write
+   * it.
    */
   encode({ queued, wanted }: IntakeMoment): Encoded | undefined {
     if (queued.length === 0) {

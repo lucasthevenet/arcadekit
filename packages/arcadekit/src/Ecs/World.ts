@@ -2482,11 +2482,14 @@ export class World {
    *   includes the game's time, `arcadekit/Time`, which every tick writes, so
    *   two games that differ only in how many ticks they ran hash differently
    * - the state of the random number generator
-   * - what each store attached to the world says a simulation can tell apart
-   *   of what it holds. In an app's world, that is the actions queued for the
-   *   next tick and the events the simulation has yet to read, and not how far
-   *   anyone has read. A payload that has no saved form counts as its store
-   *   says, and the hash doesn't throw for it.
+   * - what each store attached to the world that the hash covers says a
+   *   simulation can tell apart of what it holds. In an app's world, that is
+   *   the actions queued for the next tick and the events the simulation has
+   *   yet to read, and not how far anyone has read. A payload its schema
+   *   refuses counts as null, and one whose JSON form is not plain data as
+   *   `JSON.stringify` writes it: a function is null among the events and
+   *   left out of an action. The hash throws for a payload JSON can't write,
+   *   such as a big integer.
    *
    * Two worlds built by the same operations in the same order hash equal, on
    * any machine. Changing one field of one entity always changes the hash. Two

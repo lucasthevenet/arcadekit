@@ -329,11 +329,11 @@ class Waiting implements Store<WaitingMoment> {
     return emitted;
   }
 
-  // --- what the world asks of a store ----------------------------------------
-
   eventNamed(name: string): Event<unknown> | undefined {
     return this.names.get(name) ?? defined.get(name);
   }
+
+  // --- what the world asks of a store ----------------------------------------
 
   load(data: unknown): void {
     const saved = savedChannels(data);
@@ -389,13 +389,13 @@ class Waiting implements Store<WaitingMoment> {
   }
 
   /**
-   * A save holds, for each event that has any waiting, in order of name,
-   * their payloads in JSON form and how many of them each reader has read.
    * The hash covers the payloads alone. A payload that has no saved form
-   * refuses the save, and a save holds it as null: one its event's schema
-   * refuses, which the hash covers as null too, on every machine alike since
-   * nothing checks what is emitted, and one whose JSON form is not plain
-   * data, which the hash covers as it is.
+   * refuses the save, and `saved` holds null in its place, for
+   * `World.contents` to show: one its event's schema refuses, which the hash
+   * covers as null too, since nothing checks what is emitted and the hash
+   * must not fail for it, and one whose JSON form is not plain data, which
+   * the hash covers as `JSON.stringify` writes it, throwing when JSON can't
+   * write it.
    */
   encode({ channels }: WaitingMoment): Encoded | undefined {
     const held = channels.filter(({ values }) => values.length > 0);

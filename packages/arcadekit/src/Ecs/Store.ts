@@ -5,28 +5,29 @@
  *
  * A store is the one place that knows how its state is kept. The world knows
  * only that it has stores, and asks each of them the same things: what it
- * holds at this moment, how to go back to that, what that moment holds as
- * plain data, and how to take back what an action's handler did. A snapshot,
- * the hash and `World.contents` each take their part of that plain data, which
- * one walk of the moment makes, so the three agree on every payload. So state
- * that is added to a game is added in one place, its store, and `snapshot`,
- * `load`, `restore`, `hash`, `contents`, a capture, a rewind and a transaction
- * cover it without being told.
+ * holds at this moment and how to go back to that, what a snapshot holds of
+ * it and what the hash covers, how to take what a snapshot held, how to empty
+ * it, and how to take back what an action's handler did. Each asks afresh: a
+ * snapshot and `World.contents` ask every store for its encoding, and the
+ * hash asks the stores it covers. One walk makes every part of an encoding.
+ * State that is added to a game is added in one place, its store, and
+ * `snapshot`, `load`, `restore`, `hash`, `contents`, a capture, a rewind and a
+ * transaction cover it without being told.
  *
  * No Effect dependency.
  */
 
 /**
- * What a moment of a store holds, as plain data: what `Store.encode` gives.
- * A snapshot writes `saved`, and the hash covers `hashed`.
+ * What `Store.encode` gives: what a snapshot holds of a store, what the hash
+ * covers of it, and, when no snapshot can hold it, why.
  *
  * @internal
  */
 export interface Encoded {
   /**
-   * What a snapshot holds of it, or undefined when it saves nothing: a store
-   * that saves nothing saves as one that was never attached. It is what
-   * `World.contents` shows of the store, `refused` or not.
+   * What a snapshot holds of it, as plain data, or undefined when it saves
+   * nothing: a store that saves nothing saves as one that was never attached.
+   * It is what `World.contents` shows of the store, `refused` or not.
    */
   readonly saved: unknown;
   /**
