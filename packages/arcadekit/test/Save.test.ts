@@ -597,13 +597,13 @@ describe("a saved game", () => {
 
         const bytes = Save.encode(save);
         const view = new DataView(bytes.buffer);
-        expect(view.getUint32(4, true)).toBe(5);
+        expect(view.getUint32(4, true)).toBe(6);
         expect(
           new TextDecoder().decode(
             bytes.subarray(12, 12 + view.getUint32(8, true))
           )
         ).toBe(
-          '{"version":2,"kit":0,"plugins":{"sv/Base":3,"sv/Top":0,"sv/Game":0}}'
+          `{"version":2,"kit":0,"plugins":{"sv/Base":3,"sv/Top":0,"sv/Game":0},"id":"${save.id}"}`
         );
         const decoded = unwrap(Save.decode(bytes));
         expect(decoded).toEqual(save);
@@ -613,6 +613,137 @@ describe("a saved game", () => {
 
         const handMade: Save.Save = { version: 2, world: save.world };
         expect(unwrap(Save.decode(Save.encode(handMade)))).toEqual(handMade);
+      })
+  );
+
+  it.effect("keeps its id through bytes, in format 6", () =>
+    Effect.gen(function* () {
+      const { save } = yield* record(3, 1);
+      const named: Save.Save = { ...save, id: "9f3a61c204b7e85d-3" };
+      const bytes = Save.encode(named);
+      const view = new DataView(bytes.buffer);
+      expect(view.getUint32(4, true)).toBe(6);
+      expect(
+        JSON.parse(
+          new TextDecoder().decode(
+            bytes.subarray(12, 12 + view.getUint32(8, true))
+          )
+        )
+      ).toMatchObject({ id: "9f3a61c204b7e85d-3" });
+      const read = unwrap(Save.decode(bytes));
+      expect(read.id).toBe("9f3a61c204b7e85d-3");
+      expect(read).toEqual(named);
+      // A save with no id writes none, and reads back with none.
+      const { id: _, ...unnamed } = named;
+      const again = unwrap(Save.decode(Save.encode(unnamed)));
+      expect(Object.hasOwn(again, "id")).toBe(false);
+      // An id is text.
+      const header = '{"version":0,"id":7}';
+      const json = new TextEncoder().encode(header);
+      const wrong = new Uint8Array(12 + json.length);
+      wrong.set(bytes.subarray(0, 12));
+      new DataView(wrong.buffer).setUint32(8, json.length, true);
+      wrong.set(json, 12);
+      expect(refusal(Save.decode(wrong)).problem).toBe("corrupt");
+    })
+  );
+
+  it.effect(
+    "changes neither the game nor its hash: a game that takes saves hashes, tick after tick, as one that takes none",
+    () =>
+      Effect.gen(function* () {
+        const hashes = Effect.fnUntraced(function* (saving: boolean) {
+          const app = yield* App.make(Played, start);
+          const world = yield* app.read(World);
+          const seen: number[] = [];
+          for (let tick = 0; tick < 30; tick++) {
+            yield* move(app, tick);
+            if (saving) {
+              unwrap(yield* Effect.exit(Save.make(app)));
+              unwrap(yield* Effect.exit(Save.make(app)));
+            }
+            yield* app.tick(1 / 60);
+            seen.push(world.hash());
+          }
+          return seen;
+        });
+        expect(yield* hashes(true)).toEqual(yield* hashes(false));
+      })
+  );
+});
+
+describe("a save's id", () => {
+  // The game as it was, and as a later build that migrates its saves.
+  const Then = App.define({ plugins: [Game] });
+  const Now = App.define({
+    plugins: [Game],
+    version: 1,
+    migrations: [Migrate.step(0, [Migrate.edit(() => {})])],
+  });
+  const taken = Effect.gen(function* () {
+    const app = yield* App.make(Then, start);
+    yield* app.tick(1 / 60);
+    return unwrap(yield* Effect.exit(Save.make(app)));
+  });
+
+  it.effect(
+    "is kept by what brings a save up to date: Save.fit, Migrate.migrate, App.make and Save.load",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* taken;
+        expect(save.id).toMatch(/^[0-9a-f]{16}-1$/);
+        const fitted = unwrap(Save.fit(Now, save)).save;
+        expect(fitted).not.toBe(save);
+        expect(fitted.version).toBe(1);
+        expect(fitted.id).toBe(save.id);
+        const migrated = yield* Migrate.migrate(save, 1, Now.migrations);
+        expect(migrated).not.toBe(save);
+        expect(migrated.id).toBe(save.id);
+
+        // The save an app plays from, made from it or loading it.
+        const made = yield* App.make(Now, { save, hashEvery: 1 });
+        const loading = yield* App.make(Now, start);
+        yield* Save.load(loading, save);
+        for (const app of [made, loading]) {
+          yield* app.tick(1 / 60);
+          const began = (yield* Replay.record(app)).save;
+          expect(began).not.toBe(save);
+          expect(began?.version).toBe(1);
+          expect(began?.id).toBe(save.id);
+          // Found by its id: as given, as it was fitted, and read back.
+          for (const since of [
+            save,
+            began!,
+            unwrap(Save.decode(Save.encode(save))),
+          ]) {
+            expect((yield* Replay.record(app, since)).start).toBe(1);
+          }
+        }
+      })
+  );
+
+  it.effect(
+    "is none on a save made by hand, which is found as the save given and as the save fitted from it",
+    () =>
+      Effect.gen(function* () {
+        const { id: _, ...bare } = yield* taken;
+        for (const app of [
+          yield* App.make(Now, { save: bare, hashEvery: 1 }),
+          yield* App.make(Now, start),
+        ]) {
+          if (app.time.tick === 0) {
+            yield* Save.load(app, bare);
+          }
+          yield* app.tick(1 / 60);
+          const fitted = (yield* Replay.record(app)).save!;
+          expect(fitted).not.toBe(bare);
+          expect(Object.hasOwn(fitted, "id")).toBe(false);
+          expect((yield* Replay.record(app, bare)).start).toBe(1);
+          expect((yield* Replay.record(app, fitted)).start).toBe(1);
+          expect(yield* thrown(Replay.record(app, { ...bare }))).toThrow(
+            /was given a save with no id that is not the save the app began from/
+          );
+        }
       })
   );
 });
@@ -794,14 +925,20 @@ describe("a save that cannot be loaded", () => {
           return made;
         };
         // Format 3 held the length of the log that made it, which is read past,
-        // and formats 3 and 4 held the game's version alone.
-        for (const [text, format] of [
-          ['{"version":0,"logLength":4}', 3],
-          ['{"version":0}', 4],
+        // and formats 3 and 4 held the game's version alone. No format before
+        // 6 held an id, so a save read from one has none.
+        for (const [text, format, read] of [
+          ['{"version":0,"logLength":4}', 3, { version: 0 }],
+          ['{"version":0}', 4, { version: 0 }],
+          [
+            '{"version":0,"kit":0,"plugins":{"sv/Game":0}}',
+            5,
+            { version: 0, kit: 0, plugins: { "sv/Game": 0 } },
+          ],
         ] as const) {
-          expect(Save.decode(headed(text, format))).toEqual(
-            Exit.succeed({ version: 0, world: decoded.world })
-          );
+          const old = unwrap(Save.decode(headed(text, format)));
+          expect(old).toEqual({ ...read, world: decoded.world });
+          expect(Object.hasOwn(old, "id")).toBe(false);
         }
         for (const text of [
           '{"version":0,"kit":-1,"plugins":{}}',
@@ -820,7 +957,9 @@ describe("a save that cannot be loaded", () => {
         expect(problem(broken)).toBe("corrupt");
         const negative = Uint8Array.from(bytes);
         const text = new TextDecoder().decode(bytes.subarray(12, 12 + length));
-        expect(text).toBe('{"version":0,"kit":0,"plugins":{"sv/Game":0}}');
+        expect(text).toBe(
+          `{"version":0,"kit":0,"plugins":{"sv/Game":0},"id":"${decoded.id}"}`
+        );
         negative.set(
           new TextEncoder().encode(text.replace('"version":0', '"version":-1')),
           12

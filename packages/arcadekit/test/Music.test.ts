@@ -17,7 +17,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { BuiltIn } from "../src/Services.ts";
-import { thrown } from "./checks.ts";
+import { gameIn, thrown } from "./checks.ts";
 
 // --- a game of levels, which knows nothing of sound ---------------------------------
 const Level = State.define("mu/Level", ["menu", "forest", "cave"]);
@@ -327,7 +327,9 @@ describe("Sound.music", () => {
         const saves = [
           yield* Effect.exit(Save.make(heard.app)),
           yield* Effect.exit(Save.make(deaf.app)),
-        ].map((save) => (Exit.isSuccess(save) ? save.value : undefined));
+        ].map((save) =>
+          Exit.isSuccess(save) ? gameIn(save.value) : undefined
+        );
         expect(saves[0]).toBeDefined();
         // A save lists the game's plugins, and the two games' differ.
         expect({ ...saves[0], plugins: undefined }).toEqual({

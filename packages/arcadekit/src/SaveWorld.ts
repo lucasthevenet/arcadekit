@@ -68,12 +68,12 @@ export const taking = <A>(
 };
 
 /**
- * What a save holds beside its world: the game's version, the kit's, and
- * each plugin's by name.
+ * What a save holds beside its world and its id: the game's version, the
+ * kit's, and each plugin's by name.
  *
  * @internal
  */
-export type Versions = Omit<Required<Save>, "world">;
+export type Versions = Omit<Required<Save>, "world" | "id">;
 
 /**
  * A game as the owners of what its saves hold: its own version and steps,

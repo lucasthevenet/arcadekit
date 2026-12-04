@@ -4,7 +4,16 @@
  * continues from, and makes the app's services, runner, inbox and loop.
  * `App.make` makes its app here.
  */
-import { Context, Effect, Exit, Layer, Metric, Option, Scope } from "effect";
+import {
+  Context,
+  Effect,
+  Exit,
+  Layer,
+  Metric,
+  Option,
+  Random,
+  Scope,
+} from "effect";
 import * as Scheduler from "effect/Scheduler";
 
 import * as Action from "../Action.ts";
@@ -336,15 +345,16 @@ const assemble = <
       undrawn,
       locals,
       save: () =>
-        Effect.suspend(() => {
+        // Named from Effect's Random as the caller has it: between ticks, it
+        // is never the game's generator, which a system is given as Effect's.
+        Effect.withFiber((fiber) => {
           runner.whileIdle(
             (busy) =>
               `Save.make() was called during a ${busy}. A game is saved between ticks.`
           );
-          return Exit.map(takeSave(world, commands, versions), (taken) => {
-            log.saved(taken);
-            return taken;
-          });
+          return Exit.map(takeSave(world, commands, versions), (taken) =>
+            log.saved(taken, fiber.getRef(Random.Random))
+          );
         }),
       load: (loading) =>
         Effect.suspend((): Effect.Effect<void, Save.LoadRefused> => {

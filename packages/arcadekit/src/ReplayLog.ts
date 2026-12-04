@@ -1,8 +1,8 @@
 import { Brand } from "effect";
+import type { Random } from "effect";
 
 import type * as Action from "./Action.ts";
 import { GameTime } from "./App/stage.ts";
-import { add, finish } from "./Ecs/hash.ts";
 import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import type { Origin, Recording } from "./Replay.ts";
@@ -18,22 +18,11 @@ export const tickOf = (save: Save.Save): number => {
   return typeof tick === "number" ? tick : 0;
 };
 
-/**
- * A save as what it holds: its version, and its world's length and hash. A
- * copy read back from its bytes is the same save.
- */
-const keyOf = ({ version, world }: Save.Save): string => {
-  const view = new DataView(world.buffer, world.byteOffset, world.byteLength);
-  const words = world.length >>> 2;
-  let hash = 0;
-  for (let i = 0; i < words; i++) {
-    hash = add(hash, view.getInt32(i * 4, true));
-  }
-  for (let i = words * 4; i < world.length; i++) {
-    hash = add(hash, world[i]!);
-  }
-  return `${version} ${world.length} ${finish(hash)}`;
-};
+/** 32 random bits, as 8 hex digits. */
+const word = (random: Random.Random): string =>
+  Math.floor(random.nextDoubleUnsafe() * 0x1_0000_0000)
+    .toString(16)
+    .padStart(8, "0");
 
 /** An entry of the log, with what became of it once it was applied. */
 interface Fated {
@@ -90,10 +79,16 @@ export interface Since {
 /**
  * The log an app keeps of its game: what entered it from outside, the
  * hash checks of its world's hash, how long each tick was, and where each
- * save of the game was taken, to record what came since. It is about
- * the run and not the game, so no snapshot holds it and the hash doesn't
- * cover it. It is a store of the app's world all the same, for one thing: a
- * rewind takes it back to the length it had, with the world.
+ * save of the game was taken, by the save's id, to record what came since.
+ * It is about the run and not the game, so no snapshot holds it and the hash
+ * doesn't cover it. It is a store of the app's world all the same, for one
+ * thing: a rewind takes it back to the length it had, with the world.
+ *
+ * It names each save the app takes: a token of the app's own, drawn from
+ * Effect's `Random` as the caller of its first save has it, then a count of
+ * the saves it has taken. The game's generator draws nothing for it, so a
+ * save changes neither the game nor its hash, and no byte of a save is
+ * hashed to name it or to find it.
  *
  * @internal
  */
@@ -115,10 +110,19 @@ export class Log implements Store<Since> {
   /** How the game began when its app was made, or last loaded a save. */
   private origin: Origin;
   /**
-   * Where each save of its game was taken, by `keyOf` the save: a place for
-   * each way the game came to it.
+   * Where each save of its game was taken, by its id: each save the app took,
+   * and the one it began from, given or loaded, and fitted.
    */
-  private readonly saves = new Map<string, Since[]>();
+  private readonly saves = new Map<string, Since>();
+  /**
+   * Where the log began, by the save with no id it began from, given or
+   * loaded, and fitted: the very objects, and no copy of them.
+   */
+  private withNoId = new WeakMap<Save.Save, Since>();
+  /** What the id of each save the app takes begins with, drawn at its first. */
+  private token: string | undefined;
+  /** How many saves the app has taken, through every load. */
+  private taken = 0;
   /**
    * How many saves the app has loaded in place. A moment of its game holds
    * it: one taken before a load is of a game the log no longer follows.
@@ -147,12 +151,19 @@ export class Log implements Store<Since> {
     this.startsFrom(given);
   }
 
-  /** Holds that the log begins at the save it began from, given or loaded. */
+  /**
+   * Holds that the log begins at the save it began from, given or loaded, and
+   * fitted: by its id, or by itself when it has none.
+   */
   private startsFrom(given: Save.Save | undefined): void {
     this.saves.clear();
+    this.withNoId = new WeakMap();
+    const place = this.capture();
     for (const save of [given, this.origin.save]) {
-      if (save !== undefined) {
-        this.saved(save);
+      if (save?.id !== undefined) {
+        this.saves.set(save.id, place);
+      } else if (save !== undefined) {
+        this.withNoId.set(save, place);
       }
     }
   }
@@ -171,14 +182,16 @@ export class Log implements Store<Since> {
     this.loads++;
   }
 
-  /** Holds that a save of its game was taken here. */
-  saved(save: Save.Save): void {
-    const key = keyOf(save);
-    const places = this.saves.get(key) ?? [];
-    if (!places.some((place) => this.reaches(place))) {
-      places.push(this.capture());
-      this.saves.set(key, places);
-    }
+  /**
+   * Names a save of its game taken here, and holds that it was. `random` is
+   * Effect's `Random` as the caller of `Save.make` has it, which the app's
+   * token is drawn from at its first save.
+   */
+  saved(save: Omit<Save.Save, "id">, random: Random.Random): Save.Save {
+    this.token ??= word(random) + word(random);
+    const id = `${this.token}-${++this.taken}`;
+    this.saves.set(id, this.capture());
+    return { ...save, id };
   }
 
   /**
@@ -424,18 +437,29 @@ export class Log implements Store<Since> {
   }
 
   /**
-   * Where the game took a save it stands at or after. A save's bytes come
-   * from outside, and its key is a hash of 32 bits, so the tick its world
-   * holds is checked as well: bytes changed to give the same key can say
-   * another tick.
+   * Where the game took a save it stands at or after, found by the save's
+   * id, or as the very save the log began from when it has none. A save's
+   * bytes come from outside, and bytes changed after it was taken keep its
+   * id, so the tick its world holds is checked as well.
    */
   private placeOf(save: Save.Save): Since {
-    const place = this.saves
-      .get(keyOf(save))
-      ?.find((place) => this.reaches(place));
-    if (place === undefined || tickOf(save) !== place.tick) {
+    const { id } = save;
+    const place =
+      id === undefined ? this.withNoId.get(save) : this.saves.get(id);
+    if (place === undefined && id === undefined) {
       throw new Error(
-        "Replay.record() was given a save that this app didn't make, or that its log no longer reaches: the app loaded a save since, or the game went back to before the save and came to it again past a move, as a session's rollback does. Record since a save it made or began from, as Save.make gave it or read back from its bytes, or record all of it."
+        "Replay.record() was given a save with no id that is not the save the app began from. A save with no id is found only as the save the app began from, and Replay.record(app) records since that save. Save.make gives each save an id, which a copy read back from the bytes Save.encode wrote keeps. A save made by hand has none, and so has one read back from the bytes of a format before 6."
+      );
+    }
+    if (place === undefined || !this.reaches(place)) {
+      throw new Error(
+        "Replay.record() was given a save that this app didn't make, or that its log no longer reaches: the app loaded a save since, or the game went back to before the save and came to it again past a move, as a session's rollback does. Record since a save it made or began from, as Save.make gave it or a copy read back from its bytes, or record all of it."
+      );
+    }
+    const tick = tickOf(save);
+    if (tick !== place.tick) {
+      throw new Error(
+        `Replay.record() was given a save whose world says tick ${tick}, and the app's log has the save of its id at tick ${place.tick}: its bytes were changed after it was taken. Record since the save as it was taken, or record all of it.`
       );
     }
     return place;

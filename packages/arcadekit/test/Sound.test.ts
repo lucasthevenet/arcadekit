@@ -22,7 +22,7 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { thrown } from "./checks.ts";
+import { gameIn, thrown } from "./checks.ts";
 import { steered } from "./peers.ts";
 import * as Menu from "./volumeMenu.ts";
 
@@ -575,7 +575,9 @@ describe("a game with sound", () => {
         const saves = [
           yield* Effect.exit(Save.make(heard)),
           yield* Effect.exit(Save.make(deaf)),
-        ].map((save) => (Exit.isSuccess(save) ? save.value : undefined));
+        ].map((save) =>
+          Exit.isSuccess(save) ? gameIn(save.value) : undefined
+        );
         expect(saves[0]).toBeDefined();
         // A save lists the game's plugins, and the two games' differ.
         expect({ ...saves[0], plugins: undefined }).toEqual({

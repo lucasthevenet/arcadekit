@@ -32,7 +32,7 @@ import {
 } from "../src/index.ts";
 import type { Entity, JsonValue } from "../src/index.ts";
 import { Session } from "../src/Net/index.ts";
-import { thrown, unwrap } from "./checks.ts";
+import { gameIn, thrown, unwrap } from "./checks.ts";
 import {
   CoinGame,
   DELTA,
@@ -98,7 +98,7 @@ describe("a game that is put back to a moment", () => {
         const moment = yield* captured(app);
         expect(moment.tick).toBe(40);
         const then = {
-          save: yield* Effect.exit(Save.make(app)),
+          save: yield* Effect.exit(Effect.map(Save.make(app), gameIn)),
           log: structuredClone(app.actionLog),
           time: { ...app.time },
           settled: app.settled,
@@ -111,7 +111,7 @@ describe("a game that is put back to a moment", () => {
         expect(world.hash()).not.toBe(first.at(-1));
         yield* Timeline.rewind(app, moment);
         expect({
-          save: yield* Effect.exit(Save.make(app)),
+          save: yield* Effect.exit(Effect.map(Save.make(app), gameIn)),
           log: app.actionLog,
           time: { ...app.time },
           settled: app.settled,
@@ -793,8 +793,8 @@ describe("what the stages between ticks hear across a rewind", () => {
         expect((yield* back.read(World)).hash()).toBe(
           (yield* straight.read(World)).hash()
         );
-        expect(yield* Effect.exit(Save.make(back))).toEqual(
-          yield* Effect.exit(Save.make(straight))
+        expect(yield* Effect.exit(Effect.map(Save.make(back), gameIn))).toEqual(
+          yield* Effect.exit(Effect.map(Save.make(straight), gameIn))
         );
         expect(one.heard.frame).toEqual(other.heard.frame);
       })

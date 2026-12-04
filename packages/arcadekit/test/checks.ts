@@ -3,10 +3,13 @@
  * An expect in a branch passes on every turn the branch is not taken, so a
  * test whose branch is never taken checks nothing.
  *
- * And what an effect fails or dies with, as a call that throws it.
+ * And what an effect fails or dies with, as a call that throws it, and what a
+ * save holds of its game.
  */
 import { expect } from "@effect/vitest";
 import { Cause, Effect, Exit } from "effect";
+
+import type { Save } from "../src/index.ts";
 
 export interface Checks {
   /** Holds what was seen and what was wanted, for `expectChecked`. */
@@ -60,3 +63,9 @@ export const unwrap = <A, E>(exit: Exit.Exit<A, E>): A => {
   }
   return exit.value;
 };
+
+/**
+ * What a save holds of its game: all of it but its id, which names the moment
+ * it was taken. Two saves of one game differ by their ids alone.
+ */
+export const gameIn = ({ id: _, ...game }: Save.Save): Save.Save => game;

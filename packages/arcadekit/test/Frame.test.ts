@@ -41,7 +41,7 @@ import {
 import type { Entity, Rng } from "../src/index.ts";
 import { VISITS } from "../src/SaveWorld.ts";
 import type { BuiltIn } from "../src/Services.ts";
-import { thrown } from "./checks.ts";
+import { gameIn, thrown } from "./checks.ts";
 
 const Ball = Component.define("fr/Ball", { x: Field.f32, vx: Field.f32 });
 const Glow = Component.define(
@@ -1031,7 +1031,7 @@ describe("what the frame stage reads", () => {
           yield* Effect.exit(Save.make(drawn)),
           yield* Effect.exit(Save.make(undrawn)),
         ].map((save) =>
-          Exit.isSuccess(save) ? Save.encode(save.value) : undefined
+          Exit.isSuccess(save) ? Save.encode(gameIn(save.value)) : undefined
         );
         expect(saved[0]).toEqual(saved[1]);
       })
@@ -1231,8 +1231,8 @@ describe("what a frame or input system keeps", () => {
         expect((yield* app.read(World)).hash()).toBe(
           (yield* bare.read(World)).hash()
         );
-        expect(Save.encode(yield* Save.make(app))).toEqual(
-          Save.encode(yield* Save.make(bare))
+        expect(Save.encode(gameIn(yield* Save.make(app)))).toEqual(
+          Save.encode(gameIn(yield* Save.make(bare)))
         );
       })
   );
