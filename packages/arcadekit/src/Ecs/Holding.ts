@@ -965,12 +965,11 @@ class Differ {
       kept[i] = 1;
       const ka = this.a.at.get(index);
       const kb = this.b.at.get(index);
-      if (
+      const slotUsedAgain =
         ka !== undefined &&
         kb !== undefined &&
-        this.a.ids[ka] !== this.b.ids[kb]
-      ) {
-        // One entity gone from the slot, and another come.
+        this.a.ids[ka] !== this.b.ids[kb];
+      if (slotUsedAgain) {
         this.a.alone[ka]!.components[name] = readRow(def, a!.columns, i, past);
         this.b.alone[kb]!.components[name] = readRow(def, b!.columns, j, past);
       } else {
@@ -1016,22 +1015,16 @@ class Differ {
   /**
    * Lists a sparse component that differs of the entity both hold at
    * `index`: now, where a row listed by id gives its id, and once `name`
-   * has found it otherwise.
+   * has found it otherwise. Both list the row of an entity both hold, or
+   * neither does, so the second's rows alone tell.
    */
   private sparse(index: number, name: string, sides: Sides<object>): void {
     const kb = this.b.at.get(index);
-    const ka = this.a.at.get(index);
-    const id =
-      kb === undefined
-        ? ka === undefined
-          ? undefined
-          : this.a.ids[ka]
-        : this.b.ids[kb];
-    if (id === undefined) {
+    if (kb === undefined) {
       this.unnamed.push({ index, name, sides });
       return;
     }
-    const record = this.changedAt(index) ?? this.record(id);
+    const record = this.changedAt(index) ?? this.record(this.b.ids[kb]!);
     record.components[name] = sides;
   }
 
@@ -1058,7 +1051,7 @@ class Differ {
     const sought = new Uint8Array(this.after.slots);
     let left = 0;
     for (const { index } of unnamed) {
-      if (sought[index] === 0 && this.changedAt(index) === undefined) {
+      if (sought[index] === 0) {
         sought[index] = 1;
         left++;
       }
