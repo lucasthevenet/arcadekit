@@ -23,6 +23,15 @@ const eightRandomHexDigits = (random: Random.Random): string =>
     .toString(16)
     .padStart(8, "0");
 
+/**
+ * Draws what the id of each save an app takes begins with, from Effect's
+ * `Random` as the caller of `App.make` has it: two of its numbers.
+ *
+ * @internal
+ */
+export const drawToken = (random: Random.Random): string =>
+  eightRandomHexDigits(random) + eightRandomHexDigits(random);
+
 /** An entry of the log, with what became of it once it was applied. */
 interface Fated {
   refused?: string;
@@ -133,16 +142,15 @@ export class Log implements Store<Since> {
   loads = 0;
 
   /**
-   * `random` is Effect's `Random` as the caller of `App.make` has it, which
-   * the app's token is drawn from. `given` is the save the app was made from,
-   * before its migrations.
+   * `token` is what `drawToken` drew when the app was made. `given` is the
+   * save the app was made from, before its migrations.
    */
   constructor(
     world: World,
     time: { readonly tick: number },
     hashEvery: number,
     origin: Origin,
-    random: Random.Random,
+    token: string,
     given?: Save.Save
   ) {
     if (!Number.isSafeInteger(hashEvery) || hashEvery < 0) {
@@ -150,7 +158,7 @@ export class Log implements Store<Since> {
         `hashEvery must be a whole number of ticks, 0 for none, and this one is ${hashEvery}.`
       );
     }
-    this.token = eightRandomHexDigits(random) + eightRandomHexDigits(random);
+    this.token = token;
     this.world = world;
     this.time = time;
     this.began = time.tick;

@@ -35,7 +35,7 @@ import * as Input from "../Input.ts";
 import { Local, Undrawn } from "../InputControls.ts";
 import * as Plugin from "../Plugin.ts";
 import { flatten } from "../PluginOrder.ts";
-import { Log } from "../ReplayLog.ts";
+import { Log, drawToken } from "../ReplayLog.ts";
 import * as Save from "../Save.ts";
 import { described } from "../SaveConform.ts";
 import { into, storesOf, takeSave, versionsOf } from "../SaveWorld.ts";
@@ -166,6 +166,9 @@ const assemble = <
         `App.make was given a save and the seed ${seed}. A save holds where its game's random sequence had got to: give one of the two.`
       );
     }
+    // Effect's Random as the caller has it, which the token of the app's
+    // saves' ids is drawn from.
+    const token = drawToken(yield* Random.Random);
     const world = new EcsWorld(seed === undefined ? undefined : { seed });
     world._checkReads = start.verifyFrames === true;
     const commands = new CommandBuffer<Spawned>(world);
@@ -203,7 +206,7 @@ const assemble = <
       time,
       start.hashEvery ?? 60,
       save === undefined ? { seed: seed ?? 0 } : { save },
-      yield* Random.Random,
+      token,
       given
     );
     world._attach(log);
