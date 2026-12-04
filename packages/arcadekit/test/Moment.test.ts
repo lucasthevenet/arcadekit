@@ -9,7 +9,7 @@ import {
   Field,
   readSnapshot,
 } from "../src/Ecs/index.ts";
-import { App, Query, Singleton, System, Timeline } from "../src/index.ts";
+import { App, Query, Seed, Singleton, System, Timeline } from "../src/index.ts";
 import {
   Aura,
   Body,
@@ -329,7 +329,9 @@ describe("a moment's singleton", () => {
       });
       return counting((made) =>
         Effect.gen(function* () {
-          const app = yield* App.make(App.define({ systems: [Count] }));
+          const app = yield* App.make(App.define({ systems: [Count] })).pipe(
+            Seed.withSeed(0)
+          );
           yield* app.tick(1 / 60);
           const before = made();
           const moment = yield* Timeline.capture(app);
