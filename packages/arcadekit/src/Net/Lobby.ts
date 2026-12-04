@@ -12,7 +12,10 @@
  *   yield* lobby.pick({ hero: "knight" })
  *   yield* lobby.ready()                      // or lobby.begin(), at once
  *   const start = yield* lobby.start          // { me, others, seed, settings, picks }
- *   const session = yield* Session.make(Duel, { ...start, hz: 60 })
+ *   const { seed, ...peers } = start
+ *   const session = yield* Session.make(Duel, { ...peers, hz: 60 }).pipe(
+ *     Seed.withSeed(seed)
+ *   )
  *   return yield* lobby.connect(session)
  *
  * A lobby listens on the program's `Transport`, and says what it has to say
@@ -151,7 +154,8 @@ export interface Options<
 
 /**
  * What a lobby agreed on, the same on every player's peer, in the words
- * `Session.make` takes: `Session.make(Duel, { ...start, hz: 60 })`.
+ * `Session.make` takes, once the seed is piped with `Seed.withSeed`:
+ * `Session.make(Duel, { ...peers, hz: 60 })`.
  *
  * @typeParam A The settings.
  * @typeParam P A player's pick.

@@ -12,6 +12,7 @@ import {
   Frame,
   Plugin,
   Query,
+  Seed,
   Singleton,
   System,
   Time,
@@ -83,7 +84,7 @@ const started = Effect.fnUntraced(function* (
   const app = yield* Effect.acquireRelease(
     App.make(
       App.define({ plugins: [rolling(...speeds)], systems: [Roll, Draw] })
-    ),
+    ).pipe(Seed.withSeed(0)),
     (made) => made.close
   );
   const fiber = yield* Effect.forkScoped(
@@ -153,7 +154,9 @@ describe("the frame loop", () => {
         });
         const fiber = yield* Effect.forkChild(
           Effect.gen(function* () {
-            const app = yield* App.make(App.define({ systems: [Draw] }));
+            const app = yield* App.make(App.define({ systems: [Draw] })).pipe(
+              Seed.withSeed(0)
+            );
             return yield* Driver.frames(app, { hz: 60 });
           }).pipe(withDisplay(display)),
           { startImmediately: true }
@@ -267,7 +270,9 @@ describe("the frame loop", () => {
       let app: App.Any<never> | undefined;
       const fiber = yield* Effect.forkChild(
         Effect.gen(function* () {
-          app = yield* App.make(App.define({ systems: [Roll] }));
+          app = yield* App.make(App.define({ systems: [Roll] })).pipe(
+            Seed.withSeed(0)
+          );
           return yield* Driver.frames(app, { hz: 60 });
         }).pipe(withDisplay(display)),
         { startImmediately: true }
@@ -315,7 +320,9 @@ describe("the frame loop", () => {
         let app: App.Any<never> | undefined;
         const fiber = yield* Effect.forkChild(
           Effect.gen(function* () {
-            app = yield* App.make(App.define({ systems: [Roll] }));
+            app = yield* App.make(App.define({ systems: [Roll] })).pipe(
+              Seed.withSeed(0)
+            );
             return yield* Driver.frames(app, { hz: 60 });
           }).pipe(withDisplay(display)),
           { startImmediately: true }
@@ -357,7 +364,9 @@ describe("the frame loop", () => {
         const { app, fiber } = yield* Scope.provide(
           Effect.gen(function* () {
             const made = yield* Effect.acquireRelease(
-              App.make(App.define({ plugins: [Engine] })),
+              App.make(App.define({ plugins: [Engine] })).pipe(
+                Seed.withSeed(0)
+              ),
               (app) => app.close
             );
             const loop = yield* Effect.forkScoped(
@@ -407,7 +416,9 @@ describe("the frame loop", () => {
         const display = Driver.makeManualDisplay();
         const fiber = yield* Effect.forkChild(
           Effect.gen(function* () {
-            const app = yield* App.make(App.define({ systems: [Jam] }));
+            const app = yield* App.make(App.define({ systems: [Jam] })).pipe(
+              Seed.withSeed(0)
+            );
             return yield* Driver.frames(app, { hz: 60 });
           }).pipe(withDisplay(display)),
           { startImmediately: true }
@@ -434,7 +445,9 @@ describe("the frame loop", () => {
       const display = Driver.makeManualDisplay();
       const fiber = yield* Effect.forkChild(
         Effect.gen(function* () {
-          const app = yield* App.make(App.define({ systems: [Smear] }));
+          const app = yield* App.make(App.define({ systems: [Smear] })).pipe(
+            Seed.withSeed(0)
+          );
           return yield* Driver.frames(app, { hz: 60 });
         }).pipe(withDisplay(display)),
         { startImmediately: true }
@@ -456,7 +469,9 @@ describe("the frame loop", () => {
       let app: App.Any<never> | undefined;
       const fiber = yield* Effect.forkChild(
         Effect.gen(function* () {
-          app = yield* App.make(App.define({ systems: [Roll] }));
+          app = yield* App.make(App.define({ systems: [Roll] })).pipe(
+            Seed.withSeed(0)
+          );
           return yield* Driver.frames(app, { hz: 60, maxStepsPerCall: 3 });
         }).pipe(withDisplay(display)),
         { startImmediately: true }
@@ -498,7 +513,9 @@ describe("the display when none is provided", () => {
       let app: App.Any<never> | undefined;
       const fiber = yield* Effect.forkChild(
         Effect.gen(function* () {
-          app = yield* App.make(App.define({ systems: [Roll] }));
+          app = yield* App.make(App.define({ systems: [Roll] })).pipe(
+            Seed.withSeed(0)
+          );
           return yield* Driver.frames(app, { hz: 200 });
         }),
         { startImmediately: true }
@@ -534,7 +551,7 @@ describe("the timer", () => {
         Effect.gen(function* () {
           const app = yield* App.make(
             App.define({ plugins: [rolling(1)], systems: [Roll] })
-          );
+          ).pipe(Seed.withSeed(0));
           // A beat every eighth of a second, which a float holds exactly.
           const fiber = yield* Effect.forkScoped(
             Driver.interval(app, { hz: 8 })
@@ -565,7 +582,9 @@ describe("the timer", () => {
       });
       const exit = yield* Effect.scoped(
         Effect.gen(function* () {
-          const app = yield* App.make(App.define({ systems: [Jam] }));
+          const app = yield* App.make(App.define({ systems: [Jam] })).pipe(
+            Seed.withSeed(0)
+          );
           const fiber = yield* Effect.forkScoped(
             Driver.interval(app, { hz: 8 })
           );
@@ -745,7 +764,7 @@ describe("ticking when needed", () => {
             systems: [Roll, Burn, Draw],
             handlers: [light],
           })
-        ).pipe(Scope.provide(scope));
+        ).pipe(Seed.withSeed(0), Scope.provide(scope));
         const fiber = yield* Effect.forkChild(
           Driver.frames(app, { hz: 60, ticks: "whenNeeded" }).pipe(
             withDisplay(display)

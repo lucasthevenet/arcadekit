@@ -15,6 +15,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   Singleton,
   State,
   System,
@@ -94,7 +95,9 @@ describe("app.settled", () => {
     "is true of a game with nothing waiting, once it has ticked, and stays so however it is ticked",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({}), { hashEvery: 0 });
+        const app = yield* App.make(App.define({}), { hashEvery: 0 }).pipe(
+          Seed.withSeed(0)
+        );
         // A game that has not ticked yet has not been asked whether it has
         // anything to do.
         expect(app.settled).toBe(false);
@@ -115,7 +118,9 @@ describe("app.settled", () => {
     () =>
       Effect.gen(function* () {
         entered.length = 0;
-        const app = yield* App.make(App.define({ plugins: [Rules] }));
+        const app = yield* App.make(App.define({ plugins: [Rules] })).pipe(
+          Seed.withSeed(0)
+        );
         // The state it starts in is entered by its first tick, which changes
         // the game: the next finds nothing to do.
         expect(app.settled).toBe(false);
@@ -136,7 +141,9 @@ describe("app.settled", () => {
 
   it.effect("is false while an action waits to be applied", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(App.define({ plugins: [Rules] }));
+      const app = yield* App.make(App.define({ plugins: [Rules] })).pipe(
+        Seed.withSeed(0)
+      );
       expect(app.settled).toBe(false);
       yield* app.tick(1);
       entered.length = 0;
@@ -157,7 +164,9 @@ describe("app.settled", () => {
     "is false while an event waits that a system has not had its chance at, and no longer",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ plugins: [Rules] }));
+        const app = yield* App.make(App.define({ plugins: [Rules] })).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* worldOf(app);
         expect(app.settled).toBe(false);
         yield* app.dispatch(Begin);
@@ -209,7 +218,7 @@ describe("app.settled", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Rules], systems: [Watch] })
-        );
+        ).pipe(Seed.withSeed(0));
         expect(app.settled).toBe(false);
         yield* app.dispatch(Begin);
         yield* app.tick(1);
@@ -233,7 +242,9 @@ describe("app.settled", () => {
       const Keep = System.tick("st/Keep", function* () {
         kept.push((yield* Scheduler.Scheduler).makeDispatcher());
       });
-      const app = yield* App.make(App.define({ systems: [Keep] }));
+      const app = yield* App.make(App.define({ systems: [Keep] })).pipe(
+        Seed.withSeed(0)
+      );
       expect(app.settled).toBe(false);
       yield* app.tick(1);
       expect(app.settled).toBe(true);
@@ -256,7 +267,7 @@ describe("app.settled", () => {
     Effect.gen(function* () {
       const app = yield* App.make(App.define({ plugins: [Rules] }), {
         hashEvery: 1,
-      });
+      }).pipe(Seed.withSeed(0));
       const world = yield* worldOf(app);
       const before = world.hash();
       for (let i = 0; i < 3; i++) {
@@ -305,7 +316,7 @@ describe("a game that ticks when its player moves", () => {
       app,
       input: source,
       ui,
-    } = yield* Test.make(Played, { hashEvery: 1, seed: 5 });
+    } = yield* Test.make(Played, { hashEvery: 1 }).pipe(Seed.withSeed(5));
     View.listen(ui, Shown, () => {});
     const advance = Driver.fixedStep(app, { hz: 60, ticks: "whenNeeded" });
     /** Frames at the screen's rate, sixty a second. */
@@ -431,7 +442,7 @@ describe("a game that changes", () => {
       Effect.gen(function* () {
         const app = yield* App.make(
           App.define({ ...options, systems: [RunDown] })
-        );
+        ).pipe(Seed.withSeed(0));
         // Asked once, the app watches from then on.
         expect(app.settled).toBe(false);
         yield* app.tick(1);
@@ -464,7 +475,7 @@ describe("a game that changes", () => {
         ran = 0;
         const app = yield* App.make(
           App.define({ ...options, systems: [RunDown] })
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* worldOf(app);
         const advance = Driver.fixedStep(app, { hz: 10, ticks: "whenNeeded" });
         const frames = Effect.fnUntraced(function* (count: number) {
@@ -493,7 +504,9 @@ describe("a game that changes", () => {
     "is not settled after an action dispatched between ticks, for the tick that follows it up",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ ...options, systems: [] }));
+        const app = yield* App.make(
+          App.define({ ...options, systems: [] })
+        ).pipe(Seed.withSeed(0));
         expect(app.settled).toBe(false);
         yield* app.tick(1);
         yield* app.tick(1);
@@ -520,7 +533,9 @@ describe("a game that changes", () => {
             return yield* Refused.make({});
           }
         });
-        const app = yield* App.make(App.define({ handlers: [ask] }));
+        const app = yield* App.make(App.define({ handlers: [ask] })).pipe(
+          Seed.withSeed(0)
+        );
         expect(app.settled).toBe(false);
         yield* app.tick(1);
         yield* app.tick(1);
@@ -538,7 +553,9 @@ describe("a game that changes", () => {
     "runs the first tick of a game that was loaded, and goes on while it changes",
     () =>
       Effect.gen(function* () {
-        const made = App.make(App.define({ ...options, systems: [RunDown] }));
+        const made = App.make(
+          App.define({ ...options, systems: [RunDown] })
+        ).pipe(Seed.withSeed(0));
         const app = yield* made;
         yield* app.enqueue(Wind, { ticks: 6 });
         yield* app.tick(1);
@@ -554,7 +571,7 @@ describe("a game that changes", () => {
           {
             save: save.value,
           }
-        );
+        ).pipe(Seed.withSeed(0));
         expect(loaded.settled).toBe(false);
         const advance = Driver.fixedStep(loaded, {
           hz: 10,
@@ -573,7 +590,7 @@ describe("a game that changes", () => {
     () =>
       Effect.gen(function* () {
         const Game = App.define({ plugins: [Rules] });
-        const game = yield* Test.make(Game);
+        const game = yield* Test.make(Game).pipe(Seed.withSeed(0));
         yield* game.app.enqueue(Begin);
         yield* game.rest();
         yield* game.app.enqueue(Move, { by: 2 });
@@ -582,8 +599,8 @@ describe("a game that changes", () => {
         const save = yield* Save.make(game.app);
         // Made from the save, and loaded into an app at rest that had played
         // a game of its own, with a tick more than the saved one.
-        const made = yield* Test.make(Game, { save });
-        const loadedInto = yield* Test.make(Game);
+        const made = yield* Test.make(Game, { save }).pipe(Seed.withSeed(0));
+        const loadedInto = yield* Test.make(Game).pipe(Seed.withSeed(0));
         yield* loadedInto.app.enqueue(Begin);
         yield* loadedInto.rest();
         yield* loadedInto.app.enqueue(Move, { by: 5 });
@@ -614,11 +631,13 @@ describe("a game that changes", () => {
         }
         // A save of a game that was not asked whether it rests holds no rest,
         // and a game made from it or loaded with it rests after as many ticks.
-        const busy = yield* App.make(Game);
+        const busy = yield* App.make(Game).pipe(Seed.withSeed(0));
         yield* busy.tick(1);
         yield* busy.tick(1);
         const unrested = yield* Save.make(busy);
-        const again = yield* Test.make(Game, { save: unrested });
+        const again = yield* Test.make(Game, { save: unrested }).pipe(
+          Seed.withSeed(0)
+        );
         yield* Save.load(loadedInto.app, unrested);
         expect([again.app.settled, loadedInto.app.settled]).toEqual([
           false,

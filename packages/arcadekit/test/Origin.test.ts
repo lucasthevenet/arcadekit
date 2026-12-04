@@ -9,6 +9,7 @@ import {
   Event,
   Replay,
   Save,
+  Seed,
   Singleton,
   System,
   Time,
@@ -79,7 +80,7 @@ describe("who issued an action", () => {
       {
         const app = yield* App.make(
           App.define({ systems: [Bot], handlers: [poke] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(DELTA);
         yield* app.tick(DELTA);
         expect(told).toEqual([undefined]);
@@ -216,7 +217,7 @@ describe("who issued an action", () => {
           const app = yield* App.make(CoinGame, {
             save: read.value,
             hashEvery: 1,
-          });
+          }).pipe(Seed.withSeed(0));
           yield* app.tick(DELTA);
           const { ada, grace } = yield* app.read(Singleton.Read(Purse));
           expect({ ada, grace }).toEqual({ ada: 0, grace: 6 });
@@ -241,7 +242,7 @@ describe("who issued an action", () => {
       });
       const app = yield* App.make(
         App.define({ systems: [Hear], handlers: [never] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.enqueueByName("or/Never", { n: 1 }, "ada");
       yield* app.enqueue(Never, { n: 2 });
       yield* app.enqueueByName("or/Nobody", {}, "grace");

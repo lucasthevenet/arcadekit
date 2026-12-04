@@ -16,6 +16,7 @@ import {
   Query,
   Random,
   Replay,
+  Seed,
   System,
   Time,
   World,
@@ -687,7 +688,7 @@ const Game = App.define({
 /** The game, its world, its bodies, and the entities it began with. */
 const game = (hashEvery = 1) =>
   Effect.gen(function* () {
-    const app = yield* App.make(Game, { seed: 9, hashEvery });
+    const app = yield* App.make(Game, { hashEvery }).pipe(Seed.withSeed(9));
     const world = yield* app.read(World);
     const bodies = yield* app.read(Query.View(Query.all(Body)));
     // In the order they were spawned in: each begins at an x of its own.
@@ -1081,7 +1082,7 @@ describe("an action that is accepted", () => {
       const { ids, plugin } = bodiesAt({ x: 1, y: 5 }, { x: 1, y: 5 });
       const app = yield* App.make(
         App.define({ plugins: [plugin], handlers: [twice] })
-      );
+      ).pipe(Seed.withSeed(0));
       const world = yield* app.read(World);
       const [id] = ids;
       assert(id !== undefined);
@@ -1110,7 +1111,7 @@ describe("an action that is accepted", () => {
         const { ids, plugin } = bodiesAt({ x: 1, y: 1 });
         const app = yield* App.make(
           App.define({ plugins: [plugin], handlers: [direct] })
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         const [id] = ids;
         assert(id !== undefined);
@@ -1139,7 +1140,7 @@ describe("an action that is accepted", () => {
         const { ids, plugin } = bodiesAt({ x: 1, y: 1 });
         const made = yield* App.make(
           App.define({ plugins: [plugin], handlers: [outer, echo] })
-        );
+        ).pipe(Seed.withSeed(0));
         app = made;
         const world = yield* made.read(World);
         const [id] = ids;

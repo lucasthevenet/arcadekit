@@ -6,6 +6,7 @@ import {
   App,
   Field,
   Plugin,
+  Seed,
   Setting,
   Singleton,
   System,
@@ -232,6 +233,7 @@ describe("a setting", () => {
         });
         const play = Effect.fnUntraced(function* (kept: Setting.StoreShape) {
           const app = yield* App.make(Game).pipe(
+            Seed.withSeed(0),
             Effect.provide(Setting.layer(kept))
           );
           for (let i = 0; i < 3; i++) {

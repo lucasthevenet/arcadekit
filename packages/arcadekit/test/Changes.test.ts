@@ -22,6 +22,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   System,
   Time,
   World,
@@ -1399,7 +1400,8 @@ const game = (
 ): Effect.Effect<
   App.App<never, typeof push | typeof spawn | typeof cull>,
   never
-> => App.make(Game, { hashEvery: options.hashEvery ?? 1 });
+> =>
+  App.make(Game, { hashEvery: options.hashEvery ?? 1 }).pipe(Seed.withSeed(0));
 
 /** A game with a move every tick, some of them refused. */
 const play = (
@@ -1468,7 +1470,7 @@ describe("change queries in an app", () => {
       });
       const quiet = yield* App.make(
         App.define({ plugins: [One], systems: [Count], handlers: [push] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* quiet.tick(1);
       expect((yield* tallyOf(quiet)).moved).toBe(1);
       expect(
@@ -1505,7 +1507,7 @@ describe("change queries in an app", () => {
           systems: [Watch],
           handlers: [inspect, push],
         })
-      );
+      ).pipe(Seed.withSeed(0));
       expect(yield* Effect.exit(app.dispatch(Inspect))).toEqual(
         Exit.succeed(3)
       );
@@ -1635,7 +1637,7 @@ describe("change queries in an app", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Four], handlers: [before, hit] })
-        );
+        ).pipe(Seed.withSeed(0));
         const [, second] = made;
         assert(second !== undefined);
         expect(yield* Effect.exit(app.dispatch(Look))).toEqual(
@@ -1664,7 +1666,7 @@ describe("change queries in an app", () => {
             ],
           }),
           { save: save.value }
-        );
+        ).pipe(Seed.withSeed(0));
         // Only the entity hit since the last look counts as changed, and
         // none as added.
         expect(yield* Effect.exit(loaded.dispatch(Look))).toEqual(
@@ -1698,7 +1700,7 @@ describe("change queries in an app", () => {
           },
         ]);
         const exit = yield* Effect.exit(
-          App.make(App.define({}), { save: damaged })
+          App.make(App.define({}), { save: damaged }).pipe(Seed.withSeed(0))
         );
         expect(
           Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
@@ -1711,7 +1713,9 @@ describe("change queries in an app", () => {
         });
         // And changes that are not of the right shape are not loaded either.
         const misshapen = yield* Effect.exit(
-          App.make(App.define({}), { save: withVisits([{ component: 1 }]) })
+          App.make(App.define({}), {
+            save: withVisits([{ component: 1 }]),
+          }).pipe(Seed.withSeed(0))
         );
         expect(
           Exit.isFailure(misshapen) ? Cause.squash(misshapen.cause) : undefined

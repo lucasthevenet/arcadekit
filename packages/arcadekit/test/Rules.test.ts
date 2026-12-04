@@ -72,7 +72,9 @@ describe("events", () => {
           }
         });
         const systems = [reader("Before"), Emitter, reader("After")] as const;
-        const app = yield* App.make(App.define({ systems }));
+        const app = yield* App.make(App.define({ systems })).pipe(
+          Seed.withSeed(0)
+        );
         for (let i = 0; i < 4; i++) {
           yield* app.tick(1);
         }
@@ -99,7 +101,9 @@ describe("events", () => {
           shots.emit({ shot: commands.spawn(Health.of({ hp: tick })) });
           heard.push(shots.read().map(({ shot }) => world.get(shot, Health)));
         });
-        const app = yield* App.make(App.define({ systems: [Shoot] }));
+        const app = yield* App.make(App.define({ systems: [Shoot] })).pipe(
+          Seed.withSeed(0)
+        );
         for (let i = 0; i < 3; i++) {
           yield* app.tick(1);
         }
@@ -142,7 +146,7 @@ describe("events", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Two], systems: [Hit, Report] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect(log).toEqual(wounded.map((entity) => `${idOf(entity)}:3`));
         expect(wounded).toHaveLength(2);
@@ -160,7 +164,7 @@ describe("events", () => {
       });
       const app = yield* App.make(
         App.define({ systems: [Sometimes], handlers: [say] })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(1); // creates the reader
       yield* app.dispatch(Say, { n: 1 });
       yield* app.tick(1);
@@ -189,7 +193,7 @@ describe("events", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Keeper], handlers: [say] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect(yield* waiting(app)).toEqual({ "ru/Ping": [7] });
         const refused =
@@ -302,7 +306,7 @@ const summon = Action.handler(Summon, function* ({ hp, player }) {
 import { idOf } from "../src/Ecs/component.ts";
 import { EventBus } from "../src/EventBus.ts";
 // The World service, imported under another name so `world` reads naturally above.
-import { World as App_World } from "../src/index.ts";
+import { World as App_World, Seed } from "../src/index.ts";
 import { thrown } from "./checks.ts";
 
 const Death = System.tick("Death", function* () {
@@ -379,7 +383,7 @@ const duel = (
     typeof Duel.handlers,
     typeof Duel.plugins
   > = Duel
-) => begin(App.make(game));
+) => begin(App.make(game).pipe(Seed.withSeed(0)));
 
 const Turns = Query.all(Turn);
 const look = Effect.gen(function* () {
@@ -523,7 +527,7 @@ describe("actions", () => {
               systems: [Watch],
               handlers: [attack, endTurn],
             })
-          )
+          ).pipe(Seed.withSeed(0))
         );
         const { app, world, one, two } = yield* make;
         yield* app.enqueue(Attack, { attacker: one, target: two });
@@ -566,7 +570,7 @@ describe("actions", () => {
         });
         const make = App.make(
           App.define({ plugins: [Board], systems: [Bot], handlers: [endTurn] })
-        );
+        ).pipe(Seed.withSeed(0));
         const app = yield* make;
         yield* app.dispatch(EndTurn, { player: 1 });
         yield* app.tick(1); // the bot sees it is its turn and queues EndTurn
@@ -611,7 +615,7 @@ describe("actions", () => {
       {
         const app = yield* App.make(
           App.define({ systems: [], handlers: [waits] })
-        );
+        ).pipe(Seed.withSeed(0));
         expect(yield* thrown(app.dispatch(EndTurn, { player: 1 }))).toThrow(
           /did not finish synchronously/
         );
@@ -640,7 +644,7 @@ describe("actions", () => {
       const rolls = Effect.fnUntraced(function* () {
         const app = yield* App.make(
           App.define({ systems: [], handlers: [roll] })
-        );
+        ).pipe(Seed.withSeed(0));
         return yield* Effect.forEach([1, 2, 3], () =>
           Effect.exit(app.dispatch(Unhandled))
         );
@@ -713,7 +717,7 @@ describe("actions", () => {
         {
           const app = yield* App.make(
             App.define({ systems: [], handlers: [kick] })
-          );
+          ).pipe(Seed.withSeed(0));
           expect(yield* Effect.exit(app.dispatch(Kick, { by: 3 }))).toEqual(
             Exit.fail({ _tag: "ru/Offside", by: 3 })
           );
@@ -749,7 +753,7 @@ describe("actions", () => {
               systems: [Watch],
               handlers: [crash, endTurn],
             })
-          )
+          ).pipe(Seed.withSeed(0))
         );
         const { app } = yield* make;
         const before = yield* snapshot(app);
@@ -771,7 +775,7 @@ describe("actions", () => {
       });
       const made = yield* App.make(
         App.define({ systems: [Sneaky], handlers: [endTurn] })
-      );
+      ).pipe(Seed.withSeed(0));
       app = made;
       expect(yield* thrown(made.tick(1))).toThrow(/Use enqueue/);
     })
@@ -891,7 +895,7 @@ describe("a rule function's types", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [staged(stage)], systems: [Strike] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.tick(1);
         expect(left).toEqual([[7], [4]]);

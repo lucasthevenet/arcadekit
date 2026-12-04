@@ -11,6 +11,7 @@ import {
   Field,
   Plugin,
   Query,
+  Seed,
   State,
   System,
   Time,
@@ -86,7 +87,7 @@ describe("the order of systems", () => {
         yield* play(
           yield* App.make(
             App.define({ plugins: [One], systems: [Move, trail(seen)] })
-          )
+          ).pipe(Seed.withSeed(0))
         );
         expect(seen).toEqual([1, 1, 0]);
 
@@ -107,7 +108,7 @@ describe("the order of systems", () => {
           // @ts-expect-error a watcher listed ahead of what it watches
           { plugins: [One], systems: [trail(late), Move] }
         );
-        yield* play(yield* App.make(refused));
+        yield* play(yield* App.make(refused).pipe(Seed.withSeed(0)));
         expect(late).toEqual([1, 0, 1]);
       })
   );
@@ -338,7 +339,9 @@ describe("what a system spawns and sets", () => {
             Dot
           );
         });
-        const app = yield* App.make(App.define({ systems: [Shoot, Reap] }));
+        const app = yield* App.make(
+          App.define({ systems: [Shoot, Reap] })
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.tick(1);
         assert(spawned !== undefined);
@@ -354,7 +357,9 @@ describe("what a system spawns and sets", () => {
       Effect.gen(function* () {
         const seen: number[] = [];
         yield* tick3(
-          yield* App.make(App.define({ systems: [Grow, count(seen)] }))
+          yield* App.make(App.define({ systems: [Grow, count(seen)] })).pipe(
+            Seed.withSeed(0)
+          )
         );
         expect(seen).toEqual([1, 1, 1]);
 
@@ -371,7 +376,7 @@ describe("what a system spawns and sets", () => {
           // @ts-expect-error a watcher of what is added, listed ahead of what spawns it
           { systems: [count(late), Grow] }
         );
-        yield* tick3(yield* App.make(refused));
+        yield* tick3(yield* App.make(refused).pipe(Seed.withSeed(0)));
         expect(late).toEqual([0, 1, 1]);
 
         // A component an entity gains counts as written, so Query.changed
@@ -430,7 +435,7 @@ describe("what a system spawns and sets", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Patient], systems: [Heal] })
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.tick(1);
         assert(target !== undefined);
@@ -486,7 +491,7 @@ describe("what a spawn fills in", () => {
         const seen: number[] = [];
         const app = yield* App.make(
           App.define({ systems: [Quarry, watches(seen)] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect(seen).toEqual([1]);
         App.define(
@@ -520,7 +525,7 @@ describe("what a spawn fills in", () => {
         const seen: number[] = [];
         const app = yield* App.make(
           App.define({ systems: [Scoped, watches(seen), WatchPlay] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect([seen, inPlay]).toEqual([[1], [1]]);
         App.define(

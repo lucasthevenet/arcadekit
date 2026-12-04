@@ -14,6 +14,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   Singleton,
   Sound,
   State,
@@ -134,7 +135,8 @@ const play = Effect.fnUntraced(function* (
   seed = 1
 ) {
   asked = 0;
-  return yield* App.make(Noisy, { seed, hashEvery: 1 }).pipe(
+  return yield* App.make(Noisy, { hashEvery: 1 }).pipe(
+    Seed.withSeed(seed),
     Effect.provide(
       output === undefined ? Sound.layerNowhere : Sound.layer(output)
     )
@@ -156,9 +158,8 @@ describe("Sound.cues", () => {
       Effect.gen(function* () {
         const sound = Sound.makeRecorder();
         const built = yield* Build.build(Noisy, {
-          seed: 1,
           hashEvery: 1,
-        }).pipe(Effect.provide(Sound.layer(sound)));
+        }).pipe(Seed.withSeed(1), Effect.provide(Sound.layer(sound)));
         const session = steered(built);
         const { app } = session;
         yield* session.tick(0.1);
@@ -315,7 +316,7 @@ describe("Sound.cues", () => {
         const sound = Sound.makeRecorder();
         const app = yield* App.make(
           App.define({ plugins: [Rules, Sound.plugin], systems: [Quiet] })
-        ).pipe(Effect.provide(Sound.layer(sound)));
+        ).pipe(Seed.withSeed(0), Effect.provide(Sound.layer(sound)));
         yield* app.dispatch(Mute, { on: true });
         yield* app.tick(0.1);
         yield* app.dispatch(Drop, { height: 1 });
@@ -414,7 +415,7 @@ describe("Sound.Player", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Sound.plugin], systems: [Click] })
-        ).pipe(Effect.provide(Sound.layer(sound)));
+        ).pipe(Seed.withSeed(0), Effect.provide(Sound.layer(sound)));
         const frame = Effect.fnUntraced(function* (
           ...asked: (Sound.PlayOptions | undefined)[]
         ) {
@@ -473,7 +474,7 @@ describe("Sound.Player", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Game], systems: [Theirs, Mine] })
-        ).pipe(Effect.provide(Sound.layer(sound)));
+        ).pipe(Seed.withSeed(0), Effect.provide(Sound.layer(sound)));
         yield* about(app, 5);
         yield* app.dispatch(Drop, { height: 50 });
         yield* app.tick(0.1);
@@ -503,7 +504,7 @@ describe("Sound.Player", () => {
       });
       const app = yield* App.make(
         App.define({ plugins: [Sound.plugin], systems: [Click] })
-      ).pipe(Effect.provide(Sound.layer(sound)));
+      ).pipe(Seed.withSeed(0), Effect.provide(Sound.layer(sound)));
       expect(yield* thrown(app.frame())).toThrow("broken");
       failing = false;
       yield* app.frame();
@@ -521,9 +522,11 @@ describe("Sound.Player", () => {
       });
       const Asking = App.define({ plugins: [Sound.plugin], systems: [Ask] });
       yield* (yield* App.make(Asking).pipe(
+        Seed.withSeed(0),
         Effect.provide(Sound.layerNowhere)
       )).frame();
       yield* (yield* App.make(Asking).pipe(
+        Seed.withSeed(0),
         Effect.provide(Sound.layer(Sound.makeRecorder()))
       )).frame();
       expect(seen).toEqual([false, true]);
@@ -533,10 +536,13 @@ describe("Sound.Player", () => {
   it("is what a plugin's systems need: a game with cues that leaves out Sound.plugin does not compile", () => {
     // Sound.Player is still needed: Sound.plugin provides it.
     expectTypeOf(
-      App.make(App.define({ plugins: [Rules], systems: [Cues] }))
+      App.make(App.define({ plugins: [Rules], systems: [Cues] })).pipe(
+        Seed.withSeed(0)
+      )
     ).not.toExtend<Effect.Effect<unknown, never>>();
     expectTypeOf(
       App.make(App.define({ plugins: [Game] })).pipe(
+        Seed.withSeed(0),
         Effect.provide(Sound.layerNowhere)
       )
     ).toExtend<Effect.Effect<unknown, never>>();
@@ -550,15 +556,13 @@ describe("a game with sound", () => {
       Effect.gen(function* () {
         const sound = Sound.makeRecorder();
         const heard = yield* App.make(App.define({ plugins: [Game] }), {
-          seed: 9,
           hashEvery: 1,
           verifyFrames: true,
-        }).pipe(Effect.provide(Sound.layer(sound)));
+        }).pipe(Seed.withSeed(9), Effect.provide(Sound.layer(sound)));
         // No output, and no system that plays: the rules alone.
         const deaf = yield* App.make(App.define({ plugins: [Rules] }), {
-          seed: 9,
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(9));
         for (const app of [heard, deaf]) {
           yield* app.dispatch(Drop, { height: 2 });
           yield* app.dispatch(Drop, { height: 0.5 });
@@ -687,24 +691,29 @@ describe("a cue sheet", () => {
     });
     const Tuned = App.define({ plugins: [Game], systems: [Theme] });
     // Of every sheet the game plays from, cues and music alike.
-    expectTypeOf(App.make(Tuned)).toExtend<
+    expectTypeOf(App.make(Tuned).pipe(Seed.withSeed(0))).toExtend<
       Effect.Effect<
         unknown,
         never,
         Sound.Plays<"sd/Sfx"> | Sound.Plays<"sd/Tunes">
       >
     >();
-    expectTypeOf(App.make(Tuned)).not.toExtend<
+    expectTypeOf(App.make(Tuned).pipe(Seed.withSeed(0))).not.toExtend<
       Effect.Effect<unknown, never, Sound.Plays<"sd/Sfx">>
     >();
     // A speaker of one's own has them all, and so has nowhere.
     expectTypeOf(
-      App.make(Tuned).pipe(Effect.provide(Sound.layer(Sound.makeRecorder())))
+      App.make(Tuned).pipe(
+        Seed.withSeed(0),
+        Effect.provide(Sound.layer(Sound.makeRecorder()))
+      )
     ).toExtend<Effect.Effect<unknown, never>>();
     expectTypeOf(
-      App.make(Tuned).pipe(Effect.provide(Sound.layerNowhere))
+      App.make(Tuned).pipe(Seed.withSeed(0), Effect.provide(Sound.layerNowhere))
     ).toExtend<Effect.Effect<unknown, never>>();
-    expectTypeOf(Test.make(Tuned)).toExtend<Effect.Effect<unknown, never>>();
+    expectTypeOf(Test.make(Tuned).pipe(Seed.withSeed(0))).toExtend<
+      Effect.Effect<unknown, never>
+    >();
   });
 
   it.effect(
@@ -757,8 +766,8 @@ describe("a paced sound", () => {
     });
     const app = yield* App.make(
       App.define({ plugins: [Sound.plugin], systems: [Hit] }),
-      { seed, verifyFrames: true }
-    ).pipe(Effect.provide(Sound.layer(sound)));
+      { verifyFrames: true }
+    ).pipe(Seed.withSeed(seed), Effect.provide(Sound.layer(sound)));
     return { app, sound, plays };
   });
 
@@ -879,7 +888,7 @@ describe("a bus", () => {
     "is set by a frame system from the game's settings: the music at half and the effects silent while both play, and back",
     () =>
       Effect.gen(function* () {
-        const game = yield* Test.make(Menu.Game);
+        const game = yield* Test.make(Menu.Game).pipe(Seed.withSeed(0));
         yield* game.app.dispatch(Menu.Catch);
         yield* game.step();
         expect(game.sound.played).toEqual([
@@ -947,7 +956,7 @@ describe("a bus", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Sound.plugin], systems: [Loud] })
-        ).pipe(Effect.provide(Sound.layer(sound)));
+        ).pipe(Seed.withSeed(0), Effect.provide(Sound.layer(sound)));
         yield* app.frame();
         expect(sound.played).toEqual([
           { cue: "click", volume: 0.2, rate: 1 },
@@ -994,7 +1003,10 @@ describe("a bus", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Sound.plugin], systems: [Wrong] })
-        ).pipe(Effect.provide(Sound.layer(Sound.makeRecorder())));
+        ).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Sound.layer(Sound.makeRecorder()))
+        );
         expect(yield* thrown(app.frame())).toThrow(
           `The bus "music" was given the volume ${volume}.`
         );
@@ -1079,6 +1091,7 @@ describe("Sound.openPlayer", () => {
         player.music("menu", a);
         for (const _run of [1, 2]) {
           const app = yield* App.make(Menu.Game).pipe(
+            Seed.withSeed(0),
             Effect.provide(Sound.layer(sound))
           );
           yield* app.frame();

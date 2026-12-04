@@ -3,7 +3,7 @@
  *
  *   import { Session, Transport } from "arcadekit/Net"
  *
- *   const session = yield* Session.make(Duel, { seed, me, others, hz: 60 })
+ *   const session = yield* Session.make(Duel, { me, others, hz: 60 }).pipe(Seed.withSeed(seed))
  *   yield* Driver.frames(yield* Transport.connect(session))
  *
  * Each module is also an entry of its own, such as `arcadekit/Net/Session`,

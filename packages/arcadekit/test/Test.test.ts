@@ -9,6 +9,7 @@ import {
   Field,
   Input,
   Plugin,
+  Seed,
   Singleton,
   Sound,
   System,
@@ -62,7 +63,7 @@ describe("a game under test", () => {
     "hears a key, ticks, and plays and publishes what the tick did, in one step",
     () =>
       Effect.gen(function* () {
-        const game = yield* Test.make(Game, { seed: 7 });
+        const game = yield* Test.make(Game).pipe(Seed.withSeed(7));
         const seen: { readonly points: number }[] = [];
         View.listen(game.ui, Hud, (hud) => seen.push(hud));
         game.input.press("KeyW");
@@ -84,7 +85,7 @@ describe("a game under test", () => {
 
   it.effect("makes stand-ins of its own each time it runs", () =>
     Effect.gen(function* () {
-      const making = Test.make(Game);
+      const making = Test.make(Game).pipe(Seed.withSeed(0));
       const one = yield* making;
       const two = yield* making;
       one.input.press("KeyW");
@@ -100,7 +101,7 @@ describe("a game under test", () => {
     "rests: it steps until the app is settled, and says how many ticks that took",
     () =>
       Effect.gen(function* () {
-        const game = yield* Test.make(Game);
+        const game = yield* Test.make(Game).pipe(Seed.withSeed(0));
         // A new app has not settled.
         expect(yield* game.rest()).toBe(1);
         expect(yield* game.rest()).toBe(0);
@@ -121,7 +122,9 @@ describe("a game under test", () => {
       const Count = System.tick("ts/Count", function* () {
         (yield* Singleton.Write(Clock)).ticks += 1;
       });
-      const game = yield* Test.make(App.define({ systems: [Count] }));
+      const game = yield* Test.make(App.define({ systems: [Count] })).pipe(
+        Seed.withSeed(0)
+      );
       expect(yield* thrown(game.rest(5))).toThrow(
         "The game did not settle in 5 ticks: some system writes the world every tick, or an action, a state's transition or an event is always waiting. Step it a number of times with game.step(), or give rest a larger limit."
       );
@@ -135,7 +138,7 @@ describe("a game under test", () => {
       Effect.gen(function* () {
         const game = yield* Test.make(App.define({ plugins: [Rules] }), {
           files: { "/level.json": '{"rocks":3}' },
-        });
+        }).pipe(Seed.withSeed(0));
         expect(
           new TextDecoder().decode(yield* game.files.bytes("/level.json"))
         ).toBe('{"rocks":3}');
@@ -152,7 +155,9 @@ describe("a game under test", () => {
 
   it.effect("has no bridge for a game without View.plugin", () =>
     Effect.gen(function* () {
-      const game = yield* Test.make(App.define({ plugins: [Rules] }));
+      const game = yield* Test.make(App.define({ plugins: [Rules] })).pipe(
+        Seed.withSeed(0)
+      );
       expect(game.ui).toBeUndefined();
       // @ts-expect-error a game without View.plugin hands out no bridge
       void (() => game.ui.get(Hud));

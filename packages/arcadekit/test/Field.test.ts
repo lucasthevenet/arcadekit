@@ -25,6 +25,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   Singleton,
   System,
   Timeline,
@@ -1493,12 +1494,12 @@ describe("an array field in an app", () => {
     () =>
       Effect.gen(function* () {
         seen.length = 0;
-        const app = yield* App.make(Game, { seed: 5 });
+        const app = yield* App.make(Game).pipe(Seed.withSeed(5));
         yield* run(app, 30);
         // The change reader saw every line once, then the one written, at
         // each tick.
         expect(seen).toEqual([1, 2, 3, ...Array.from({ length: 29 }, () => 2)]);
-        const other = yield* App.make(Game, { seed: 5 });
+        const other = yield* App.make(Game).pipe(Seed.withSeed(5));
         yield* run(other, 30);
         const at30 = yield* state(app);
         expect(at30.under).toBe(slope[SIDE * 50 + 50]! - 30 * 0.125);
@@ -1520,7 +1521,9 @@ describe("an array field in an app", () => {
         if (Exit.isFailure(save)) {
           throw new Error("the save was refused");
         }
-        const loaded = yield* App.make(Game, { save: save.value });
+        const loaded = yield* App.make(Game, { save: save.value }).pipe(
+          Seed.withSeed(0)
+        );
         expect(yield* state(loaded)).toEqual(at30);
 
         // A rewind puts back what the ticks since wrote in place.

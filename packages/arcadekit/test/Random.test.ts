@@ -13,6 +13,7 @@ import {
   Query,
   Random,
   Replay,
+  Seed,
   Singleton,
   System,
   World,
@@ -380,14 +381,16 @@ const play = Effect.fnUntraced(function* (
   seed: number | undefined,
   ticks: number
 ) {
-  const app = yield* App.make(
+  const making = App.make(
     App.define({
       plugins: [Begin],
       systems: [Sparks, Gambler],
       handlers: [roll],
-    }),
-    seed === undefined ? {} : { seed }
+    })
   );
+  const app = yield* seed === undefined
+    ? making
+    : making.pipe(Seed.withSeed(seed));
   for (let i = 0; i < ticks; i++) {
     if (i % 7 === 3) {
       yield* app.dispatch(Roll, { sides: 6 });
@@ -435,9 +438,9 @@ describe("the Random service", () => {
       });
       const hashAfterATick = Effect.fnUntraced(function* (draws: boolean) {
         drawing = draws;
-        const app = yield* App.make(App.define({ systems: [Probe] }), {
-          seed: 5,
-        });
+        const app = yield* App.make(App.define({ systems: [Probe] })).pipe(
+          Seed.withSeed(5)
+        );
         yield* app.tick(1);
         return (yield* app.read(World)).hash();
       });
@@ -482,9 +485,9 @@ describe("the Random service", () => {
           builds: boolean
         ) {
           building = builds;
-          const app = yield* App.make(App.define({ systems: [Terrain] }), {
-            seed: 5,
-          });
+          const app = yield* App.make(App.define({ systems: [Terrain] })).pipe(
+            Seed.withSeed(5)
+          );
           yield* app.tick(2);
           return (yield* app.read(World)).hash();
         });
@@ -510,9 +513,12 @@ describe("the Random service", () => {
       expect(other.hash).not.toBe(first.hash);
       expect(other.sparks).not.toEqual(first.sparks);
       expect(other.log).not.toEqual(first.log);
-      // Leaving the seed out is seed 0, not a different game each time.
-      expect(yield* play(undefined, 60)).toEqual(yield* play(0, 60));
-      expect(yield* play(undefined, 60)).toEqual(yield* play(undefined, 60));
+      // Leaving the seed out draws a fresh one, so two runs differ.
+      const fresh = yield* play(undefined, 60);
+      const again = yield* play(undefined, 60);
+      expect(fresh.recording.seed).not.toBe(again.recording.seed);
+      expect(fresh.hash).not.toBe(again.hash);
+      expect(yield* play(0, 60)).toEqual(yield* play(0, 60));
     })
   );
 
@@ -527,7 +533,7 @@ describe("the Random service", () => {
         handlers: [roll],
       });
       const record = Effect.fnUntraced(function* (seed: number) {
-        const app = yield* App.make(Game, { seed });
+        const app = yield* App.make(Game).pipe(Seed.withSeed(seed));
         const other = new Rng(seed + 1000);
         for (let i = 0; i < 150; i++) {
           if (other.int(1, 4) === 1) {
@@ -564,7 +570,9 @@ describe("the Random service", () => {
   it.effect("refuses a bad seed when the app is made", () =>
     Effect.gen(function* () {
       expect(
-        yield* thrown(Effect.as(App.make(App.define({}), { seed: 1.5 }), 0))
+        yield* thrown(
+          Effect.as(App.make(App.define({})).pipe(Seed.withSeed(1.5)), 0)
+        )
       ).toThrow(/random seed must be a whole number/);
     })
   );
@@ -584,7 +592,9 @@ describe("the Random service", () => {
           // The two are one generator: this continues the same sequence.
           out.push(random.bits());
         });
-        const app = yield* App.make(App.define({ systems: [Draw] }), { seed });
+        const app = yield* App.make(App.define({ systems: [Draw] })).pipe(
+          Seed.withSeed(seed)
+        );
         const before = Array.from(new Rng(seed).state);
         yield* app.tick(1);
         // Effect's draws were from the world's generator, not from one of
@@ -608,7 +618,9 @@ describe("the Random service", () => {
           ints.push(yield* EffectRandom.nextInt);
         }
       });
-      const app = yield* App.make(App.define({ systems: [Many] }), { seed: 3 });
+      const app = yield* App.make(App.define({ systems: [Many] })).pipe(
+        Seed.withSeed(3)
+      );
       yield* app.tick(1);
       expect(floats.every((value) => value >= 0 && value < 1)).toBe(true);
       expect(floats.some((value) => (value * 2 ** 32) % 1 !== 0)).toBe(true);

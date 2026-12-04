@@ -11,7 +11,7 @@ import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 import { WebSocketServer } from "ws";
 
-import { Driver, Input, World } from "../src/index.ts";
+import { Driver, Input, Seed, World } from "../src/index.ts";
 import { Message, Relay, Session, Transport } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
 import { CoinGame, HZ, moves, players, purseOf } from "./peers.ts";
@@ -48,12 +48,11 @@ const seatAt = (url: string, name: string) =>
   Effect.gen(function* () {
     const source = Input.makeManualSource();
     const session = yield* Session.make(CoinGame, {
-      seed: 5,
       hashEvery: 1,
       me: name,
       others: ["ada", "grace"].filter((other) => other !== name),
       hz: HZ,
-    }).pipe(Effect.provide(Input.layer(source)));
+    }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
     const connected = yield* Effect.acquireRelease(
       Transport.connect(session).pipe(
         Effect.provide(
@@ -902,12 +901,11 @@ describe("the transport between machines, a WebSocket to a relay", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const session = yield* Session.make(CoinGame, {
-              seed: 5,
               me: "ada",
               others: ["grace"],
               hz: HZ,
               ahead: 0,
-            });
+            }).pipe(Seed.withSeed(5));
             const connected = yield* Effect.acquireRelease(
               Transport.connect(session).pipe(
                 Effect.provide(
@@ -1080,11 +1078,10 @@ describe("the transport between machines, a WebSocket to a relay", () => {
         stop = served.stop;
         const url = Relay.address(served.url, ada);
         const session = yield* Session.make(CoinGame, {
-          seed: 5,
           me: "ada",
           others: ["grace"],
           hz: HZ,
-        });
+        }).pipe(Seed.withSeed(5));
         const connected = yield* Transport.connect(session).pipe(
           Effect.provide(Transport.layerWebSocket(url))
         );
@@ -1375,14 +1372,14 @@ describe("the transport between machines, when its socket drops", () => {
           const online = Driver.run(
             Effect.flatMap(
               Session.make(CoinGame, {
-                seed: 5,
                 me: "ada",
                 others: ["grace"],
                 hz: HZ,
-              }),
+              }).pipe(Seed.withSeed(5)),
               (session) => Transport.connect(session)
             )
           ).pipe(
+            Seed.withSeed(0),
             Effect.catchTag("TransportClosed", (closed) =>
               Effect.succeed(closed)
             ),

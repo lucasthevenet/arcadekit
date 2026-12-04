@@ -29,6 +29,7 @@ import {
   Random,
   Replay,
   Save,
+  Seed,
   Singleton,
   State,
   System,
@@ -399,7 +400,7 @@ describe("a level's assets", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const app = yield* Effect.acquireRelease(
-              App.make(App.define({ plugins: [Game] })),
+              App.make(App.define({ plugins: [Game] })).pipe(Seed.withSeed(0)),
               (made) => made.close
             );
             const frame = Effect.fnUntraced(function* () {
@@ -494,7 +495,7 @@ describe("a level's assets", () => {
               systems: [Draw, Keep],
               handlers: [visit],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           expect(app.frameOrder).toEqual(["Assets.during(as/Ordered)", "Draw"]);
           const go = (to: "menu" | "forest") =>
             Effect.gen(function* () {
@@ -518,7 +519,9 @@ describe("a level's assets", () => {
         const { Game, Go, drawn, log } = makeGame();
         const slow = makeSlowLoader();
         yield* Effect.gen(function* () {
-          const app = yield* App.make(App.define({ plugins: [Game] }));
+          const app = yield* App.make(App.define({ plugins: [Game] })).pipe(
+            Seed.withSeed(0)
+          );
           const frame = Effect.fnUntraced(function* () {
             yield* app.frame();
             return drawn.at(-1)!;
@@ -581,7 +584,7 @@ describe("a level's assets", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(
             App.define({ plugins: [Game], systems: [Peek] })
-          );
+          ).pipe(Seed.withSeed(0));
           const frame = Effect.fnUntraced(function* () {
             yield* app.frame();
             return drawn.at(-1)!;
@@ -633,6 +636,7 @@ describe("a level's assets", () => {
       const { Game, Go, log } = makeGame();
       const slow = makeSlowLoader();
       const app = yield* App.make(App.define({ plugins: [Game] })).pipe(
+        Seed.withSeed(0),
         Effect.provideService(Assets.Loader, slow.loader)
       );
       yield* app.dispatch(Go, { to: "forest" });
@@ -665,10 +669,16 @@ describe("a level's assets", () => {
         const seen = yield* App.make(
           App.define({ plugins: [drawnGame.Game] }),
           { hashEvery: 1 }
-        ).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))));
+        ).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Assets.layer(Assets.makeMemory(files)))
+        );
         const unseen = yield* App.make(App.define({ plugins: [bare.Game] }), {
           hashEvery: 1,
-        }).pipe(Effect.provideService(Assets.Loader, counting));
+        }).pipe(
+          Seed.withSeed(0),
+          Effect.provideService(Assets.Loader, counting)
+        );
         for (const to of ["forest", "cave", "menu"] as const) {
           yield* seen.dispatch(drawnGame.Go, { to });
           yield* unseen.dispatch(bare.Go, { to });
@@ -734,12 +744,11 @@ describe("a level's assets", () => {
         };
         yield* Effect.gen(function* () {
           const seen = yield* App.make(
-            App.define({ plugins: [drawnGame.Game] }),
-            { seed: 3 }
-          );
-          const unseen = yield* App.make(App.define({ plugins: [bare.Game] }), {
-            seed: 3,
-          });
+            App.define({ plugins: [drawnGame.Game] })
+          ).pipe(Seed.withSeed(3));
+          const unseen = yield* App.make(
+            App.define({ plugins: [bare.Game] })
+          ).pipe(Seed.withSeed(3));
           for (const app of [seen, unseen]) {
             yield* app.dispatch(app === seen ? drawnGame.Go : bare.Go, {
               to: "forest",
@@ -818,7 +827,7 @@ describe("a level's assets", () => {
           });
           const asking = yield* App.make(
             App.define({ plugins: [Game], systems: [Ask] })
-          );
+          ).pipe(Seed.withSeed(0));
           yield* asking.input();
           expect(status).toBe("Absent");
         }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))));
@@ -877,7 +886,7 @@ describe("a level's assets", () => {
         const { hash, recording } = yield* Effect.gen(function* () {
           const app = yield* App.make(App.define({ plugins: [Shown] }), {
             hashEvery: 1,
-          });
+          }).pipe(Seed.withSeed(0));
           const step = Driver.fixedStep(app, { hz: 10 });
           yield* step(0.1);
           yield* app.dispatch(Enter);
@@ -931,7 +940,9 @@ describe("a level's assets", () => {
     Effect.gen(function* () {
       const { Game, Go, drawn, log } = makeGame();
       yield* Effect.gen(function* () {
-        const app = yield* App.make(App.define({ plugins: [Game] }));
+        const app = yield* App.make(App.define({ plugins: [Game] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.dispatch(Go, { to: "forest" });
         yield* app.tick(1);
         yield* app.frame();
@@ -939,7 +950,7 @@ describe("a level's assets", () => {
         assert(Exit.isSuccess(save));
         const loaded = yield* App.make(App.define({ plugins: [Game] }), {
           save: save.value,
-        });
+        }).pipe(Seed.withSeed(0));
         drawn.length = 0;
         yield* loaded.frame();
         expect(drawn).toEqual([
@@ -968,7 +979,7 @@ describe("a level's assets", () => {
                   ),
                 ],
               })
-            )
+            ).pipe(Seed.withSeed(0))
           );
           expect(Exit.isFailure(twice)).toBe(true);
           const duplicate = Result.getOrThrow(Exit.findDefect(twice));
@@ -990,7 +1001,7 @@ describe("a level's assets", () => {
                 ),
               ],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           for (const to of ["forest", "cave", "forest"] as const) {
             yield* app.dispatch(Go, { to });
             yield* app.tick(1);
@@ -1023,7 +1034,7 @@ describe("a level's assets", () => {
         yield* Effect.gen(function* () {
           const app = yield* App.make(
             App.define({ plugins: [Game], systems: [Keep] })
-          );
+          ).pipe(Seed.withSeed(0));
           const frame = Effect.fnUntraced(function* () {
             yield* app.frame();
             return drawn.at(-1)!;
@@ -1099,7 +1110,7 @@ describe("a level's assets", () => {
               Look,
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.dispatch(Enter);
         yield* app.tick(1);
         yield* app.frame();
@@ -1133,7 +1144,9 @@ describe("a level's assets", () => {
             }),
         };
         yield* Effect.gen(function* () {
-          const app = yield* App.make(App.define({ plugins: [Game] }));
+          const app = yield* App.make(App.define({ plugins: [Game] })).pipe(
+            Seed.withSeed(0)
+          );
           const frame = Effect.fnUntraced(function* () {
             yield* app.frame();
             return drawn.at(-1)!;
@@ -1184,7 +1197,10 @@ describe("a level's assets", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Assets.plugin], systems: [Keep] })
-        ).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))));
+        ).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Assets.layer(Assets.makeMemory(files)))
+        );
         yield* app.frame();
         expect(log).toEqual(["open /forest.png"]);
         held.forest = false;
@@ -1219,7 +1235,7 @@ describe("a level's assets", () => {
                 Look,
               ],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           yield* app.frame();
           expect(status?._tag).toBe("Failed");
           expectFailed((status as { error: unknown }).error, "", "boom");
@@ -1247,6 +1263,7 @@ describe("a level's assets", () => {
           layer: Layer.effect(Fonts, Assets.load(Common)),
         });
         const app = yield* App.make(App.define({ plugins: [Ui] })).pipe(
+          Seed.withSeed(0),
           Effect.provide(Assets.layer(Assets.makeMemory(files)))
         );
         expect(log).toEqual(["open /forest.png"]);
@@ -1325,7 +1342,8 @@ describe("levels as data", () => {
     systems: [Assets.during(Levels, level)],
   });
   const LevelGame = App.define({ plugins: [Shown] });
-  const makeLevels = () => App.make(LevelGame, { hashEvery: 1 });
+  const makeLevels = () =>
+    App.make(LevelGame, { hashEvery: 1 }).pipe(Seed.withSeed(0));
   const files = {
     "/levels/1.json": '{"walls":[]}',
     "/levels/2.json": '{"walls":[4,5]}',
@@ -1434,7 +1452,7 @@ describe("levels as data", () => {
         const loaded = yield* App.make(LevelGame, {
           hashEvery: 1,
           save: yield* Save.make(one),
-        });
+        }).pipe(Seed.withSeed(0));
         // Its bundle loads again, and the world has what it holds already.
         yield* play(loaded);
         yield* play(one);
@@ -1487,7 +1505,9 @@ describe("levels as data", () => {
           ],
           systems: [Assets.during(Sky)],
         });
-        const app = yield* App.make(App.define({ plugins: [Runs] }));
+        const app = yield* App.make(App.define({ plugins: [Runs] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* play(app);
         expect(yield* buildsOf(app)).toBe(1);
         yield* app.dispatch(Again, undefined);
@@ -1505,7 +1525,8 @@ describe("levels as data", () => {
           others: readonly string[],
           given: Readonly<Record<string, string>>
         ) =>
-          Session.make(LevelGame, { seed: 1, me, others, hz: 1 }).pipe(
+          Session.make(LevelGame, { me, others, hz: 1 }).pipe(
+            Seed.withSeed(1),
             Effect.provide(
               Layer.merge(Assets.layer(Assets.makeMemory(given)), quiet)
             )

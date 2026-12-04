@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { keepWhenWriting, kept } from "../../../tooling/build/saves.ts";
-import { App, Save } from "../src/index.ts";
+import { App, Save, Seed } from "../src/index.ts";
 import { Kit, played } from "./kitGame.ts";
 
 const SAVES = new URL("saves/", import.meta.url);
@@ -26,6 +26,7 @@ const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   ],
   "0.7.0-2026-12-03.2.save": [],
   "0.7.0-2026-12-03.save": [],
+  "0.7.0-2026-12-04.2.save": [],
   "0.7.0-2026-12-04.save": [],
 };
 
@@ -42,7 +43,7 @@ describe("each save of the kit's game that a build wrote", () => {
         const save = yield* Save.decode(bytes);
         const fitted = yield* Save.fit(Kit, save);
         expect(fitted.changes).toEqual(CHANGES_ON_LOAD[name]);
-        const app = yield* App.make(Kit, { save });
+        const app = yield* App.make(Kit, { save }).pipe(Seed.withSeed(0));
         for (let tick = 0; tick < 3; tick++) {
           yield* app.tick(1 / 60);
         }

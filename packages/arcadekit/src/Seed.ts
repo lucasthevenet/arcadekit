@@ -4,9 +4,13 @@
  *   yield* App.make(Duel).pipe(Seed.withSeed(42))
  *   yield* App.make(Duel).pipe(Seed.withSeed("dungeon"))
  *
- * `Seed.withSeed` resolves a number or a string and provides it here. A
- * number must be a whole number from 0 to `Number.MAX_SAFE_INTEGER`. A
- * string is hashed to one, the same number on every machine.
+ * `Seed.withSeed` is how a program fixes the seed. `App.make` and `Driver`
+ * draw a fresh one when none was given. `Session.make`, `Session.syncTest`
+ * and `Test.make` die instead, unless they are given a save. A save holds
+ * where the random sequence had got to, and the seed is ignored.
+ *
+ * A recording stores the number the game began with. `Replay.verify` and
+ * `Replay.play` give that number back with `Seed.withSeed`.
  */
 import { Context, Effect, Option } from "effect";
 

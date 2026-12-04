@@ -42,6 +42,7 @@ import {
   Random,
   Replay,
   Save,
+  Seed,
   Singleton,
   Sound,
   State,
@@ -56,7 +57,7 @@ import {
 import type { JsonValue, RefCodec } from "../src/index.ts";
 import { conform } from "../src/SaveConform.ts";
 import { Visits } from "../src/SaveWorld.ts";
-import { thrown } from "./checks.ts";
+import { thrown, withRepeatingRandom } from "./checks.ts";
 
 /** What one store of a save's world held. */
 const stored = (save: Save.Save, name: string): unknown =>
@@ -237,7 +238,7 @@ const Game = Plugin.make("sv/Game", {
   }),
 });
 const Played = App.define({ plugins: [Game] });
-const start = { seed: 21, hashEvery: 1 } as const;
+const start = { hashEvery: 1 } as const;
 
 /** Each tally of a game, read from outside it. */
 const talliesOf = (app: Pick<App.Any, "read">) =>
@@ -288,7 +289,7 @@ const refusal = <E>(exit: Exit.Exit<unknown, E>): E => {
 
 /** Plays `ticks` ticks, saving after tick `saveAt`. */
 const record = Effect.fnUntraced(function* (ticks: number, saveAt: number) {
-  const app = yield* App.make(Played, start);
+  const app = yield* App.make(Played, start).pipe(Seed.withSeed(21));
   const world = yield* app.read(World);
   let save: Save.Save | undefined;
   let saved: { tick: number; elapsed: number; delta: number } | undefined;
@@ -324,7 +325,9 @@ describe("a saved game", () => {
         expect(saved.tick).toBe(saveAt);
         expect(saved.delta).toBe(saveAt === 0 ? 0 : 1 / 60);
         {
-          const app = yield* App.make(Played, { save, hashEvery: 1 });
+          const app = yield* App.make(Played, { save, hashEvery: 1 }).pipe(
+            Seed.withSeed(0)
+          );
           // The world holds the game's time, so the save brings it back.
           expect(app.time).toEqual(saved);
           // The log starts again.
@@ -359,18 +362,21 @@ describe("a saved game", () => {
   );
 
   it.effect(
-    "is not given a seed as well: it holds where the random sequence had got to",
+    "ignores a seed when it is given a save, which holds where the random sequence had got to",
     () =>
       Effect.gen(function* () {
-        const { save } = yield* record(3, 1);
-        expect(
-          yield* thrown(
-            // @ts-expect-error a save and a seed are not given together
-            App.make(Played, { save, seed: 4 })
-          )
-        ).toThrow(
-          /App\.make was given a save and the seed 4\..* give one of the two/
+        const { save, saved } = yield* record(3, 1);
+        // @ts-expect-error a seed is not an option of App.make
+        void App.make(Played, { save, seed: 4 });
+        const loaded = yield* App.make(Played, { save }).pipe(Seed.withSeed(4));
+        const fresh = yield* App.make(Played).pipe(Seed.withSeed(4));
+        expect(loaded.time.tick).toBe(saved.tick);
+        expect(fresh.time.tick).toBe(0);
+        expect((yield* loaded.read(World)).hash()).not.toBe(
+          (yield* fresh.read(World)).hash()
         );
+        yield* loaded.close;
+        yield* fresh.close;
       })
   );
 
@@ -380,12 +386,12 @@ describe("a saved game", () => {
       Effect.gen(function* () {
         const { save, saved } = yield* record(3, 1);
         const start = (from: Save.Save | undefined) =>
-          from === undefined ? { seed: 4 } : { save: from };
-        const loaded = App.make(Played, start(save));
+          from === undefined ? {} : { save: from };
+        const loaded = App.make(Played, start(save)).pipe(Seed.withSeed(0));
         expectTypeOf<
           Effect.Error<typeof loaded>
         >().toEqualTypeOf<Save.LoadRefused>();
-        const fresh = App.make(Played, { seed: 4 });
+        const fresh = App.make(Played).pipe(Seed.withSeed(4));
         expectTypeOf<Effect.Error<typeof fresh>>().toEqualTypeOf<never>();
         const [again, seeded] = [yield* loaded, yield* fresh];
         expect([again.time, seeded.time.tick]).toEqual([saved, 0]);
@@ -398,7 +404,9 @@ describe("a saved game", () => {
     "holds the actions that were waiting, the simulation's own among them, and applies them in order",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Played, { seed: 21, hashEvery: 0 });
+        const app = yield* App.make(Played, { hashEvery: 0 }).pipe(
+          Seed.withSeed(21)
+        );
         const world = yield* app.read(World);
         for (let i = 0; i < 12; i++) {
           yield* app.tick(1);
@@ -416,7 +424,9 @@ describe("a saved game", () => {
         ]);
         yield* app.tick(1);
         const expected = world.hash();
-        const other = yield* App.make(Played, { save, hashEvery: 1 });
+        const other = yield* App.make(Played, { save, hashEvery: 1 }).pipe(
+          Seed.withSeed(0)
+        );
         const itsWorld = yield* other.read(World);
         yield* other.tick(1);
         const loaded = itsWorld.hash();
@@ -442,7 +452,7 @@ describe("a saved game", () => {
           });
         });
         const Stamped = App.define({ systems: [Issue], handlers: [stamp] });
-        const app = yield* App.make(Stamped);
+        const app = yield* App.make(Stamped).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         const taken = unwrap(yield* Effect.exit(Save.make(app)));
         expect(queuedIn(taken)).toEqual([
@@ -454,7 +464,7 @@ describe("a saved game", () => {
         const save = taken;
         stamps.length = 0;
         {
-          const app = yield* App.make(Stamped, { save });
+          const app = yield* App.make(Stamped, { save }).pipe(Seed.withSeed(0));
           yield* app.tick(1);
         }
         expect(stamps).toEqual([[86_400_000, "bigint", 5n]]);
@@ -465,7 +475,9 @@ describe("a saved game", () => {
     "holds the events that were waiting, and how far each system had read them",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Played, { seed: 21, hashEvery: 0 });
+        const app = yield* App.make(Played, { hashEvery: 0 }).pipe(
+          Seed.withSeed(21)
+        );
         const world = yield* app.read(World);
         for (let i = 0; i < 4; i++) {
           yield* app.tick(1);
@@ -489,7 +501,9 @@ describe("a saved game", () => {
         const expected = yield* heard(app);
         expect(expected).toEqual([1 + 2 + 3 + 4 + 5]);
         // Loaded, Listen hears tick 4 once, on the next tick, and no more.
-        const other = yield* App.make(Played, { save, hashEvery: 1 });
+        const other = yield* App.make(Played, { save, hashEvery: 1 }).pipe(
+          Seed.withSeed(0)
+        );
         const itsWorld = yield* other.read(World);
         expect((yield* other.inspect()).stores[Event.STORE]).toEqual({
           "sv/Sounded": [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
@@ -505,12 +519,14 @@ describe("a saved game", () => {
   it.effect("does not run setup again, and the game goes on", () =>
     Effect.gen(function* () {
       setups = 0;
-      const app = yield* App.make(Played, start);
+      const app = yield* App.make(Played, start).pipe(Seed.withSeed(21));
       expect(setups).toBe(1);
       yield* app.tick(1);
       const save = unwrap(yield* Effect.exit(Save.make(app)));
       {
-        const app = yield* App.make(Played, { save, hashEvery: 1 });
+        const app = yield* App.make(Played, { save, hashEvery: 1 }).pipe(
+          Seed.withSeed(0)
+        );
         expect(setups).toBe(1);
         // One tally and whatever motes the game had: none spawned twice.
         expect(yield* talliesOf(app)).toHaveLength(1);
@@ -585,7 +601,7 @@ describe("a saved game", () => {
         const Base = Plugin.make("sv/Base", { version: 3 });
         const Top = Plugin.make("sv/Top", { plugins: [Base] });
         const Versioned = App.define({ plugins: [Top, Game], version: 2 });
-        const app = yield* App.make(Versioned, start);
+        const app = yield* App.make(Versioned, start).pipe(Seed.withSeed(21));
         for (let tick = 0; tick < 3; tick++) {
           yield* move(app, tick);
           yield* app.tick(1 / 60);
@@ -653,7 +669,7 @@ describe("a saved game", () => {
     () =>
       Effect.gen(function* () {
         const hashes = Effect.fnUntraced(function* (saving: boolean) {
-          const app = yield* App.make(Played, start);
+          const app = yield* App.make(Played, start).pipe(Seed.withSeed(21));
           const world = yield* app.read(World);
           const seen: number[] = [];
           for (let tick = 0; tick < 30; tick++) {
@@ -681,7 +697,7 @@ describe("a save's id", () => {
     migrations: [Migrate.step(0, [Migrate.edit(() => {})])],
   });
   const taken = Effect.gen(function* () {
-    const app = yield* App.make(Then, start);
+    const app = yield* App.make(Then, start).pipe(Seed.withSeed(21));
     yield* app.tick(1 / 60);
     return unwrap(yield* Effect.exit(Save.make(app)));
   });
@@ -701,8 +717,10 @@ describe("a save's id", () => {
         expect(migrated.id).toBe(save.id);
 
         // The save an app plays from, made from it or loading it.
-        const made = yield* App.make(Now, { save, hashEvery: 1 });
-        const loading = yield* App.make(Now, start);
+        const made = yield* App.make(Now, { save, hashEvery: 1 }).pipe(
+          Seed.withSeed(0)
+        );
+        const loading = yield* App.make(Now, start).pipe(Seed.withSeed(21));
         yield* Save.load(loading, save);
         for (const app of [made, loading]) {
           yield* app.tick(1 / 60);
@@ -727,8 +745,10 @@ describe("a save's id", () => {
       Effect.gen(function* () {
         const { id: _, ...bare } = yield* taken;
         for (const app of [
-          yield* App.make(Now, { save: bare, hashEvery: 1 }),
-          yield* App.make(Now, start),
+          yield* App.make(Now, { save: bare, hashEvery: 1 }).pipe(
+            Seed.withSeed(0)
+          ),
+          yield* App.make(Now, start).pipe(Seed.withSeed(21)),
         ]) {
           if (app.time.tick === 0) {
             yield* Save.load(app, bare);
@@ -751,19 +771,21 @@ describe("a save's id", () => {
     id!.slice(0, id!.lastIndexOf("-"));
 
   it.effect(
-    "begins with a token the app draws when it is made, from Effect's Random as the caller of App.make has it",
+    "begins with a token the app draws when it is made, from SecureRandom",
     () =>
       Effect.gen(function* () {
-        // Each save under a seed of Effect's Random that the app wasn't made
-        // under.
+        // `under` is the bytes the app's SecureRandom repeats. With none,
+        // each app draws its own token.
         const saved = Effect.fnUntraced(function* (
           seed: number,
           under?: string
         ) {
-          const making = App.make(Then, { seed, hashEvery: 1 });
+          const making = App.make(Then, { hashEvery: 1 }).pipe(
+            Seed.withSeed(seed)
+          );
           const app = yield* under === undefined
             ? making
-            : making.pipe(EffectRandom.withSeed(under));
+            : withRepeatingRandom(making, under);
           const saves: Save.Save[] = [];
           for (const other of ["other", "another"]) {
             yield* app.tick(1 / 60);
@@ -791,7 +813,7 @@ describe("a save's id", () => {
         ]);
         // Nor has the caller of Save.make.
         expect(tokenOf((yield* saved(1, "other")).saves[0]!)).not.toBe(token);
-        // Two apps of one game made under no seed have two tokens.
+        // Two apps given no repeating SecureRandom have two tokens.
         expect(tokenOf((yield* saved(1)).saves[0]!)).not.toBe(
           tokenOf((yield* saved(1)).saves[0]!)
         );
@@ -827,7 +849,7 @@ describe("a save's id", () => {
         });
         const Saved = App.define({ plugins: [Game, Saving] });
         const played = Effect.fnUntraced(function* (saving: boolean) {
-          const app = yield* App.make(Saved, start);
+          const app = yield* App.make(Saved, start).pipe(Seed.withSeed(21));
           const world = yield* app.read(World);
           const hashes: number[] = [];
           for (let tick = 0; tick < 30; tick++) {
@@ -857,14 +879,15 @@ describe("a save's id", () => {
   );
 
   it.effect(
-    "is never the id of the save its app began from, which another app made under the same seed of Effect's Random took",
+    "is never the id of the save its app began from, which another app given the same SecureRandom took",
     () =>
       Effect.gen(function* () {
-        // Each app is made, played and saved under one seed: one token.
-        const token = EffectRandom.withSeed("a token");
-        const began = yield* token(
+        // Each app is made under one repeating SecureRandom: one token.
+        const sameTokens = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          withRepeatingRandom(effect, "a token");
+        const began = yield* sameTokens(
           Effect.gen(function* () {
-            const app = yield* App.make(Then, start);
+            const app = yield* App.make(Then, start).pipe(Seed.withSeed(21));
             yield* app.tick(1 / 60);
             unwrap(yield* Effect.exit(Save.make(app)));
             yield* app.tick(1 / 60);
@@ -873,12 +896,12 @@ describe("a save's id", () => {
         );
         expect(began.id).toBe(`${tokenOf(began)}-2`);
         for (const loading of [false, true]) {
-          yield* token(
+          yield* sameTokens(
             Effect.gen(function* () {
               const app = yield* App.make(
                 Then,
                 loading ? start : { save: began, hashEvery: 1 }
-              );
+              ).pipe(Seed.withSeed(21));
               if (loading) {
                 yield* Save.load(app, began);
               }
@@ -922,7 +945,7 @@ describe("a game that cannot be saved as it stands", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Issue], handlers: [small] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect(refusal(yield* Effect.exit(Save.make(app))).message).toMatch(
           /^Can't save the actions queued for the next tick: the action "sv\/Small" has a payload its schema does not take/
@@ -949,7 +972,7 @@ describe("a game that cannot be saved as it stands", () => {
       });
       const app = yield* App.make(
         App.define({ plugins: [Spill], handlers: [mend] })
-      );
+      ).pipe(Seed.withSeed(0));
       expect(refusal(yield* Effect.exit(Save.make(app))).message).toContain(
         '"sv/Blob.v"'
       );
@@ -966,7 +989,9 @@ describe("a game that cannot be saved as it stands", () => {
         const saved = yield* Effect.exit(Save.make(app!));
         thrown = Exit.isFailure(saved) ? Cause.squash(saved.cause) : undefined;
       });
-      const made = yield* App.make(App.define({ systems: [Greedy] }));
+      const made = yield* App.make(App.define({ systems: [Greedy] })).pipe(
+        Seed.withSeed(0)
+      );
       app = made;
       yield* made.tick(1);
       expect(String(thrown)).toMatch(/Save\.make\(\) was called during a tick/);
@@ -976,7 +1001,11 @@ describe("a game that cannot be saved as it stands", () => {
 
 describe("a save that cannot be loaded", () => {
   const load = (save: Save.Save, game: object = Played) =>
-    Effect.exit(App.make(game as typeof Played, { save, hashEvery: 1 }));
+    Effect.exit(
+      App.make(game as typeof Played, { save, hashEvery: 1 }).pipe(
+        Seed.withSeed(0)
+      )
+    );
 
   it.effect(
     "says how a component has changed since the save was taken, where a load can't fit it",
@@ -989,7 +1018,9 @@ describe("a save that cannot be loaded", () => {
             commands.spawn(Before.of({ x: 1.5 }));
           }),
         });
-        const app = yield* App.make(App.define({ plugins: [Then] }));
+        const app = yield* App.make(App.define({ plugins: [Then] })).pipe(
+          Seed.withSeed(0)
+        );
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         // Widened, it loads, with its value as it was.
         const Wider = Component.define("sv/Shifting", { x: Field.f64 });
@@ -1021,7 +1052,9 @@ describe("a save that cannot be loaded", () => {
             commands.spawn(Count.of({ lit: 3 }));
           }),
         });
-        const app = yield* App.make(App.define({ plugins: [Then] }));
+        const app = yield* App.make(App.define({ plugins: [Then] })).pipe(
+          Seed.withSeed(0)
+        );
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         Component.define("sv/Lamp", { lit: Field.bool });
         const error = refusal(yield* load(save, App.define({})));
@@ -1223,13 +1256,15 @@ const savedBy = <R extends System.TickServices>(
   setup: Effect.Effect<void, never, R>
 ) =>
   Effect.flatMap(
-    App.make(App.define({ plugins: [Plugin.make("sv/Earlier", { setup })] })),
+    App.make(
+      App.define({ plugins: [Plugin.make("sv/Earlier", { setup })] })
+    ).pipe(Seed.withSeed(0)),
     (app) => Effect.orDie(Save.make(app))
   );
 
 /** A game of no plugins made from a save, or why it was refused. */
 const loadedBy = (save: Save.Save) =>
-  Effect.exit(App.make(App.define({}), { save }));
+  Effect.exit(App.make(App.define({}), { save }).pipe(Seed.withSeed(0)));
 
 /** A date, saved as its milliseconds. */
 const dates: RefCodec<Date> = {
@@ -1531,7 +1566,7 @@ describe("a save written by another build of the game", () => {
     "is loaded as the very bytes it was given when its components and waiting events are the game's, and hashes as the saved game did",
     () =>
       Effect.gen(function* () {
-        const playing = yield* App.make(Played, start);
+        const playing = yield* App.make(Played, start).pipe(Seed.withSeed(21));
         for (let tick = 0; tick < 6; tick++) {
           yield* move(playing, tick);
           yield* playing.tick(1 / 60);
@@ -1541,7 +1576,9 @@ describe("a save written by another build of the game", () => {
         expect(stored(save, Event.STORE)).toMatchObject([
           { name: "sv/Sounded", read: { Echo: 1 } },
         ]);
-        const app = yield* App.make(Played, { save, hashEvery: 1 });
+        const app = yield* App.make(Played, { save, hashEvery: 1 }).pipe(
+          Seed.withSeed(0)
+        );
         // The log starts from the save as the world read it: the one given.
         expect((yield* Replay.record(app)).save?.world).toBe(save.world);
         expect((yield* app.read(World)).hash()).toBe(
@@ -1575,7 +1612,10 @@ describe("a save written by another build of the game", () => {
         });
         const logged: string[] = [];
         const logging = loggingTo(logged);
-        const app = yield* App.make(App.define({}), { save }).pipe(logging);
+        const app = yield* App.make(App.define({}), { save }).pipe(
+          Seed.withSeed(0),
+          logging
+        );
         const warning =
           'The save differs from the game, and the load fitted it: "sv/Kit.gone" was dropped, with its values; "sv/Kit.a" was widened from u8 to u16; "sv/Kit.fresh" was added, as a component given bare holds it; the fields of "sv/Kit" were put in the game\'s order.';
         expect(logged).toEqual([warning]);
@@ -1583,7 +1623,10 @@ describe("a save written by another build of the game", () => {
         expect(logged).toEqual([warning, warning]);
         const now = unwrap(yield* Effect.exit(Save.make(app)));
         yield* Save.load(app, now).pipe(logging);
-        yield* App.make(App.define({}), { save: now }).pipe(logging);
+        yield* App.make(App.define({}), { save: now }).pipe(
+          Seed.withSeed(0),
+          logging
+        );
         expect(logged).toEqual([warning, warning]);
       })
   );
@@ -1671,7 +1714,7 @@ describe("a save written by another build of the game", () => {
               }),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* playing.tick(1 / 60);
         const save = unwrap(yield* Effect.exit(Save.make(playing)));
         expect(stored(save, Event.STORE)).toEqual([
@@ -1702,11 +1745,14 @@ describe("a save written by another build of the game", () => {
           ],
         });
         const logged: string[] = [];
-        const app = yield* App.make(Later, { save }).pipe(loggingTo(logged));
+        const app = yield* App.make(Later, { save }).pipe(
+          Seed.withSeed(0),
+          loggingTo(logged)
+        );
         yield* app.tick(1 / 60);
         expect(heard).toEqual({ "sv/Early": [2, 4], "sv/Mid": [4] });
         // Loaded in place, into a game that has met the event.
-        const fresh = yield* App.make(Later);
+        const fresh = yield* App.make(Later).pipe(Seed.withSeed(0));
         yield* fresh.tick(1 / 60);
         delete heard["sv/Early"];
         delete heard["sv/Mid"];
@@ -1801,8 +1847,12 @@ describe("what a load reads of a save, which Save.fit returns", () => {
         expect(fitted.save.version).toBe(save.version);
 
         const logged: string[] = [];
-        const given = yield* App.make(Game, { save }).pipe(loggingTo(logged));
+        const given = yield* App.make(Game, { save }).pipe(
+          Seed.withSeed(0),
+          loggingTo(logged)
+        );
         const read = yield* App.make(Game, { save: fitted.save }).pipe(
+          Seed.withSeed(0),
           loggingTo(logged)
         );
         expect(logged).toHaveLength(1);
@@ -1819,7 +1869,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
     "is the very save given, with no change, for a save of the game as it is",
     () =>
       Effect.gen(function* () {
-        const playing = yield* App.make(Played, start);
+        const playing = yield* App.make(Played, start).pipe(Seed.withSeed(21));
         for (let tick = 0; tick < 4; tick++) {
           yield* move(playing, tick);
           yield* playing.tick(1 / 60);
@@ -1879,11 +1929,15 @@ describe("what a load reads of a save, which Save.fit returns", () => {
       );
       Component.define("sv/Dial", { x: Field.f32, z: Field.f32 });
       const Game = App.define({});
-      const app = yield* App.make(Game);
+      const app = yield* App.make(Game).pipe(Seed.withSeed(0));
       for (const given of [save, { ...save, version: 1 }]) {
         const refused = refusal(Save.fit(Game, given));
         expect(
-          refusal(yield* Effect.exit(App.make(Game, { save: given })))
+          refusal(
+            yield* Effect.exit(
+              App.make(Game, { save: given }).pipe(Seed.withSeed(0))
+            )
+          )
         ).toEqual(refused);
         expect(refusal(yield* Effect.exit(Save.load(app, given)))).toEqual(
           refused
@@ -1917,7 +1971,7 @@ describe("a save loaded in place", () => {
     () =>
       Effect.gen(function* () {
         for (const saveAt of [0, 7, 30]) {
-          const app = yield* App.make(Played, start);
+          const app = yield* App.make(Played, start).pipe(Seed.withSeed(21));
           const world = yield* app.read(World);
           yield* played(app, 0, saveAt);
           // Some of what was asked for is waiting when it is saved.
@@ -1932,7 +1986,9 @@ describe("a save loaded in place", () => {
           expect(app.time).toEqual(then.time);
           // Its log starts again, as an app made from the save starts.
           expect(app.actionLog).toEqual([]);
-          const fresh = yield* App.make(Played, { save, hashEvery: 1 });
+          const fresh = yield* App.make(Played, { save, hashEvery: 1 }).pipe(
+            Seed.withSeed(0)
+          );
           const freshWorld = yield* fresh.read(World);
           expect(freshWorld.hash()).toBe(then.hash);
           for (let tick = 100; tick < 140; tick++) {
@@ -1972,15 +2028,17 @@ describe("a save loaded in place", () => {
           ],
         });
         // Saved with the move to "playing" asked for, and not made yet.
-        const app = yield* App.make(Phased);
+        const app = yield* App.make(Phased).pipe(Seed.withSeed(0));
         yield* app.dispatch(Begin);
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         {
-          const app = yield* App.make(Phased);
+          const app = yield* App.make(Phased).pipe(Seed.withSeed(0));
           const world = yield* app.read(World);
           yield* app.tick(1 / 60);
           yield* Save.load(app, save);
-          const fresh = yield* App.make(Phased, { save });
+          const fresh = yield* App.make(Phased, { save }).pipe(
+            Seed.withSeed(0)
+          );
           const freshWorld = yield* fresh.read(World);
           yield* app.tick(1 / 60);
           yield* fresh.tick(1 / 60);
@@ -2016,7 +2074,7 @@ describe("a save loaded in place", () => {
             }),
           ],
         });
-        const app = yield* App.make(Rings);
+        const app = yield* App.make(Rings).pipe(Seed.withSeed(0));
         yield* app.enqueue(Ring, { n: 1 });
         yield* app.tick(1 / 60);
         yield* app.frame();
@@ -2051,9 +2109,9 @@ describe("a save loaded in place", () => {
           { ...save, world: writeSnapshot(contents) },
           { ...save, version: 3 },
         ];
-        const twin = yield* App.make(Played, start);
+        const twin = yield* App.make(Played, start).pipe(Seed.withSeed(21));
         const twinWorld = yield* twin.read(World);
-        const app = yield* App.make(Played, start);
+        const app = yield* App.make(Played, start).pipe(Seed.withSeed(21));
         const world = yield* app.read(World);
         yield* played(app, 0, 20);
         yield* played(twin, 0, 20);
@@ -2097,19 +2155,23 @@ describe("a save loaded in place", () => {
             ? Cause.squash(loaded.cause)
             : undefined;
         });
-        const made = yield* App.make(App.define({ systems: [Greedy] }));
+        const made = yield* App.make(App.define({ systems: [Greedy] })).pipe(
+          Seed.withSeed(0)
+        );
         app = made;
         yield* made.tick(1);
         expect(String(inTick)).toMatch(/load\(\) was called during a tick/);
 
-        const steered = yield* Build.build(Played, start);
+        const steered = yield* Build.build(Played, start).pipe(
+          Seed.withSeed(21)
+        );
         steered.take(() => {});
         expect(yield* thrown(Save.load(steered.app, save))).toThrow(
           /load\(\) was called on an app that a session has taken over/
         );
 
         {
-          const made = yield* App.make(Played, start);
+          const made = yield* App.make(Played, start).pipe(Seed.withSeed(21));
           const before = unwrap(yield* Effect.exit(Timeline.capture(made)));
           yield* made.tick(1 / 60);
           yield* Save.load(made, save);
@@ -2196,7 +2258,8 @@ describe("a game saved to a slot", () => {
         let made:
           | Effect.Success<ReturnType<typeof App.make<[], [], [typeof Rolled]>>>
           | undefined;
-        const run = yield* Driver.start(Rolls, { hz: 60, seed: 1 }).pipe(
+        const run = yield* Driver.start(Rolls, { hz: 60 }).pipe(
+          Seed.withSeed(1),
           Effect.provide(
             Layer.mergeAll(Driver.layer(display), Sound.layer(sound))
           )
@@ -2324,7 +2387,7 @@ describe("a save the rules ask for", () => {
     () => {
       const slots = Save.makeMemory();
       return Effect.gen(function* () {
-        const app = yield* App.make(Levels);
+        const app = yield* App.make(Levels).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* Save.autosave(app);
         const hashes: number[] = [];
@@ -2336,7 +2399,9 @@ describe("a save the rules ask for", () => {
         }
         // The game as the tick that asked left it.
         const level = Option.getOrThrow(yield* Save.read("level"));
-        const loaded = yield* App.make(Levels, { save: level });
+        const loaded = yield* App.make(Levels, { save: level }).pipe(
+          Seed.withSeed(0)
+        );
         expect((yield* loaded.read(World)).hash()).toBe(hashes[2]);
         // A handler that a dispatch runs asks as well, and the save is of
         // the game as the dispatch left it.
@@ -2363,7 +2428,7 @@ describe("a save the rules ask for", () => {
                 const run = yield* Driver.start(Levels, {
                   hz: 60,
                   ...(save === undefined ? {} : { save }),
-                });
+                }).pipe(Seed.withSeed(0));
                 made = run.app;
                 yield* Save.autosave(run.app);
                 return yield* run.join;
@@ -2391,7 +2456,9 @@ describe("a save the rules ask for", () => {
         const kept = Option.getOrThrow(
           yield* Save.read("auto").pipe(Effect.provide(Save.layer(slots)))
         );
-        const at = yield* App.make(Levels, { save: kept });
+        const at = yield* App.make(Levels, { save: kept }).pipe(
+          Seed.withSeed(0)
+        );
         expect(at.time.tick).toBe(120);
         const keptHash = (yield* at.read(World)).hash();
         expect(world.hash()).not.toBe(keptHash);
@@ -2428,8 +2495,8 @@ describe("a save the rules ask for", () => {
               Effect.map(() => steps)
             );
           });
-        const plain = yield* App.make(Levels);
-        const saved = yield* App.make(Levels);
+        const plain = yield* App.make(Levels).pipe(Seed.withSeed(0));
+        const saved = yield* App.make(Levels).pipe(Seed.withSeed(0));
         yield* Save.autosave(saved);
         expect(yield* stepsOf(saved.tick(1 / 60))).toBe(
           yield* stepsOf(plain.tick(1 / 60))
@@ -2452,7 +2519,7 @@ describe("a save the rules ask for", () => {
             Effect.fail(new Save.StoreFailed({ slot, message: "It is full." })),
         };
         yield* Effect.gen(function* () {
-          const app = yield* App.make(Levels);
+          const app = yield* App.make(Levels).pipe(Seed.withSeed(0));
           yield* Save.autosave(app);
           yield* app.dispatch(Finish);
           yield* app.tick(1 / 60);
@@ -2480,7 +2547,7 @@ describe("a save the rules ask for", () => {
       `is recorded from, read from its slot, once the turn after it is undone, with ${first} asked first`,
       () =>
         Effect.gen(function* () {
-          const app = yield* App.make(Levels);
+          const app = yield* App.make(Levels).pipe(Seed.withSeed(0));
           const world = yield* app.read(World);
           yield* Effect.gen(function* () {
             const keep = Timeline.keep(app);
@@ -2524,7 +2591,7 @@ describe("a save the rules ask for", () => {
             : slots.set(slot, bytes),
       };
       return Effect.gen(function* () {
-        const game = yield* Test.make(Told);
+        const game = yield* Test.make(Told).pipe(Seed.withSeed(0));
         const told: Save.SlotStatus[] = [];
         View.listen(game.ui, Status, (status) => {
           told.push(status);
@@ -2566,7 +2633,7 @@ describe("a save the rules ask for", () => {
   it.effect("that can't be taken is told as Save.Refused", () => {
     const slots = Save.makeMemory();
     return Effect.gen(function* () {
-      const game = yield* Test.make(Told);
+      const game = yield* Test.make(Told).pipe(Seed.withSeed(0));
       const told: Save.SlotStatus[] = [];
       View.listen(game.ui, Status, (status) => {
         told.push(status);
@@ -2597,7 +2664,9 @@ describe("a save the rules ask for", () => {
         const running = yield* Effect.forkScoped(
           Effect.scoped(
             Effect.gen(function* () {
-              const run = yield* Driver.start(Levels, { hz: 60 });
+              const run = yield* Driver.start(Levels, { hz: 60 }).pipe(
+                Seed.withSeed(0)
+              );
               yield* Save.autosave(run.app);
               return yield* run.join;
             })
