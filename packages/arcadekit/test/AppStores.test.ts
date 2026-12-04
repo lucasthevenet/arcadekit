@@ -659,6 +659,18 @@ describe("a world that holds the app's stores", () => {
     events.handle(Unheard).emit(1);
     expect(() => world.load(empty)).toThrow(refusal);
   });
+
+  it("holds the events it loaded, though the load asked first what it held", () => {
+    const from = bare();
+    from.events.reader = "as/Say";
+    from.events.handle(Unheard).emit(1);
+    const { events, world } = bare();
+    events.handle(Unheard);
+    world.load(from.world.snapshot());
+    expect(world.contents().stores[Event.STORE]).toEqual([
+      { name: Unheard.name, waiting: [1], read: {} },
+    ]);
+  });
 });
 
 /** What the handler of `Push` and the system that hears `Loose` were given. */
