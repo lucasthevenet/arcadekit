@@ -119,6 +119,36 @@ export const addData = (state: number, value: unknown): number => {
 };
 
 /**
+ * Whether two values of plain data are the same to `addData`: of one type,
+ * two numbers whose bits are the same, every NaN the same and 0 apart from
+ * -0, and two arrays or objects of the same JSON text. It throws where
+ * `addData` throws, for a value JSON cannot write.
+ */
+export const sameData = (x: unknown, y: unknown): boolean => {
+  switch (typeof x) {
+    case "number": {
+      return typeof y === "number" && Object.is(x, y);
+    }
+    case "undefined":
+    case "boolean":
+    case "string":
+    case "bigint": {
+      return x === y;
+    }
+    default: {
+      if (x === null || y === null) {
+        return x === y;
+      }
+      const other = typeof y;
+      return (
+        (other === "object" || other === "function" || other === "symbol") &&
+        (x === y || jsonText(x) === jsonText(y))
+      );
+    }
+  }
+};
+
+/**
  * Folds `count` 32-bit words into a hash state, in order.
  *
  * Four states each take every fourth word, and are folded together at the end.
@@ -326,6 +356,82 @@ export const addColumnPerRow = (
       for (let i = 0; i < count; i++) {
         states[i] = add(states[i]!, values[i]!);
       }
+      return;
+    }
+    default: {
+      throw unhandledRule(hashed);
+    }
+  }
+};
+
+/**
+ * Marks in `differs` each pair of rows whose values of one field the hash
+ * tells apart, as `FIELD_KINDS` says it covers the kind: pair `p` is row
+ * `rowsA[p]` of column `a` and row `rowsB[p]` of column `b`, and a row of a
+ * `Field.array` is its `length` numbers. Two numbers differ when their bits
+ * do, with every NaN the same and 0 apart from -0. Two values of plain data
+ * differ when `sameData` says so, and two values a codec encodes when they
+ * are not the same object and their encodings differ. A field of a kind the
+ * hash covers nothing of never differs, and its columns are not read.
+ *
+ * It reads the kind's rule once, and goes over the pairs in one loop.
+ */
+export const markDiffering = (
+  differs: Uint8Array,
+  kind: FieldKind,
+  a: Column,
+  rowsA: ArrayLike<number>,
+  b: Column,
+  rowsB: ArrayLike<number>,
+  pairs: number,
+  length: number | undefined,
+  codec: RefCodec<unknown> | undefined
+): void => {
+  const { hashed } = FIELD_KINDS[kind];
+  switch (hashed) {
+    case "float32":
+    case "float64":
+    case "words":
+    case "small":
+    case "id": {
+      const x = a as NumberColumn;
+      const y = b as NumberColumn;
+      const n = length ?? 1;
+      for (let p = 0; p < pairs; p++) {
+        const i = rowsA[p]! * n;
+        const j = rowsB[p]! * n;
+        for (let k = 0; k < n; k++) {
+          if (!Object.is(x[i + k], y[j + k])) {
+            differs[p] = 1;
+            break;
+          }
+        }
+      }
+      return;
+    }
+    case "data": {
+      const x = a as unknown[];
+      const y = b as unknown[];
+      for (let p = 0; p < pairs; p++) {
+        if (!sameData(x[rowsA[p]!], y[rowsB[p]!])) {
+          differs[p] = 1;
+        }
+      }
+      return;
+    }
+    case "encoded": {
+      const x = a as unknown[];
+      const y = b as unknown[];
+      for (let p = 0; p < pairs; p++) {
+        const v = x[rowsA[p]!];
+        const w = y[rowsB[p]!];
+        if (v !== w && !sameData(codec!.encode(v), codec!.encode(w))) {
+          differs[p] = 1;
+        }
+      }
+      return;
+    }
+    case "nothing": {
       return;
     }
     default: {
