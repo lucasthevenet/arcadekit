@@ -12,6 +12,7 @@
  */
 import type { Column } from "./Column.ts";
 import type { FieldKind, NumberColumn, RefCodec } from "./component.ts";
+import { FIELD_KINDS } from "./fieldKinds.ts";
 
 /** Folds one 32-bit word into a hash state. */
 export const add = (state: number, word: number): number => {
@@ -171,9 +172,16 @@ const addFloat32s = (
   return add(add(add(a, b), c), d);
 };
 
+/** The kind's hash rule could be no other: what a switch over it ends with. */
+const unknownRule = (rule: never): Error =>
+  new Error(
+    `A field is hashed as ${String(rule)}, which the hash does not know.`
+  );
+
 /**
- * Folds rows `[0, count)` of a column into a hash state, in order. This loop
- * determines what hashing a large world costs.
+ * Folds rows `[0, count)` of a column into a hash state, in order, as
+ * `FIELD_KINDS` says the hash covers its kind. This loop determines what
+ * hashing a large world costs.
  */
 export const addColumn = (
   state: number,
@@ -183,34 +191,32 @@ export const addColumn = (
   codec?: RefCodec<unknown>
 ): number => {
   let h = state;
-  switch (kind) {
-    case "f32": {
+  const { hashed } = FIELD_KINDS[kind];
+  switch (hashed) {
+    case "float32": {
       const { buffer, byteOffset } = column as Float32Array;
       return addFloat32s(h, new Uint32Array(buffer, byteOffset, count), count);
     }
-    case "i32": {
+    case "words": {
       // The same bits, read as unsigned so that one loop serves both.
-      const { buffer, byteOffset } = column as Int32Array;
+      const { buffer, byteOffset } = column as Int32Array | Uint32Array;
       return addWords(h, new Uint32Array(buffer, byteOffset, count), count);
     }
-    case "u32": {
-      return addWords(h, column as Uint32Array, count);
-    }
-    case "u16": {
+    case "small": {
+      // A loop for each type of array, so that each reads one.
+      if (column instanceof Uint8Array) {
+        for (let i = 0; i < count; i++) {
+          h = add(h, column[i]!);
+        }
+        return h;
+      }
       const values = column as Uint16Array;
       for (let i = 0; i < count; i++) {
         h = add(h, values[i]!);
       }
       return h;
     }
-    case "u8": {
-      const values = column as Uint8Array;
-      for (let i = 0; i < count; i++) {
-        h = add(h, values[i]!);
-      }
-      return h;
-    }
-    case "entity": {
+    case "id": {
       // An entity's id is a whole number kept as a 64-bit float, and never
       // NaN: its two words as they are, low word first, in the loop that
       // takes words four at a time. Going through the loop for floats,
@@ -230,7 +236,7 @@ export const addColumn = (
       }
       return addWords(h, ordered, count * 2);
     }
-    case "f64": {
+    case "float64": {
       const { buffer, byteOffset } = column as Float64Array;
       const words = new Uint32Array(buffer, byteOffset, count * 2);
       for (let i = 0; i < count; i++) {
@@ -242,23 +248,26 @@ export const addColumn = (
       }
       return h;
     }
-    case "json": {
+    case "data": {
       const values = column as unknown[];
       for (let i = 0; i < count; i++) {
         h = addData(h, values[i]);
       }
       return h;
     }
-    case "ref": {
+    case "encoded": {
       const values = column as unknown[];
       for (let i = 0; i < count; i++) {
         h = addData(h, codec!.encode(values[i]));
       }
       return h;
     }
-    case "transient": {
+    case "nothing": {
       // Not part of the game's state: not saved, so not hashed.
       return h;
+    }
+    default: {
+      throw unknownRule(hashed);
     }
   }
 };
@@ -288,8 +297,9 @@ export const addColumnPerRow = (
     }
     return;
   }
-  switch (kind) {
-    case "f32": {
+  const { hashed } = FIELD_KINDS[kind];
+  switch (hashed) {
+    case "float32": {
       const { buffer, byteOffset } = column as Float32Array;
       const words = new Uint32Array(buffer, byteOffset, count);
       for (let i = 0; i < count; i++) {
@@ -298,51 +308,43 @@ export const addColumnPerRow = (
       }
       return;
     }
-    case "entity":
-    case "f64": {
+    case "id":
+    case "float64": {
       const values = column as Float64Array;
       for (let i = 0; i < count; i++) {
         states[i] = addFloat64(states[i]!, values[i]!);
       }
       return;
     }
-    case "json": {
+    case "data": {
       const values = column as unknown[];
       for (let i = 0; i < count; i++) {
         states[i] = addData(states[i]!, values[i]);
       }
       return;
     }
-    case "ref": {
+    case "encoded": {
       const values = column as unknown[];
       for (let i = 0; i < count; i++) {
         states[i] = addData(states[i]!, codec!.encode(values[i]));
       }
       return;
     }
-    case "transient": {
+    case "nothing": {
       return;
     }
-    default: {
+    case "words":
+    case "small": {
       const values = column as Uint32Array;
       for (let i = 0; i < count; i++) {
         states[i] = add(states[i]!, values[i]!);
       }
+      return;
+    }
+    default: {
+      throw unknownRule(hashed);
     }
   }
-};
-
-const KIND_CODE: Record<FieldKind, number> = {
-  f32: 1,
-  f64: 2,
-  i32: 3,
-  u32: 4,
-  u16: 5,
-  u8: 6,
-  entity: 7,
-  json: 8,
-  ref: 9,
-  transient: 10,
 };
 
 /** What a `Field.array`'s type is folded in with, before its length. */
@@ -350,8 +352,9 @@ const ARRAY = 0x41_52_52_59;
 
 /**
  * Returns a component's identity as the hash sees it: its name, and the name
- * and type of each field, in definition order. A `Field.array`'s type is its
- * numbers' type and its length.
+ * and type of each field, in definition order: the type as the word one past
+ * its code in `FIELD_KINDS`. A `Field.array`'s type is its numbers' type and
+ * its length.
  */
 export const shapeOf = (
   name: string,
@@ -362,7 +365,7 @@ export const shapeOf = (
   let h = addString(0, name);
   h = add(h, fields.length);
   for (let f = 0; f < fields.length; f++) {
-    h = add(addString(h, fields[f]!), KIND_CODE[kinds[f]!]);
+    h = add(addString(h, fields[f]!), FIELD_KINDS[kinds[f]!].code + 1);
     const length = lengths[f];
     if (length !== undefined) {
       h = add(add(h, ARRAY), length);

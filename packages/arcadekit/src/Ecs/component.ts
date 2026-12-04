@@ -5,6 +5,7 @@
  */
 import { makeColumn } from "./Column.ts";
 import type { Column } from "./Column.ts";
+import { FIELD_KINDS } from "./fieldKinds.ts";
 import type { Frozen, JsonValue } from "./Frozen.ts";
 import type { RelationSchema, RowOf, TargetField } from "./relation.ts";
 import type { Spawned } from "./Spawned.ts";
@@ -173,9 +174,11 @@ export const kindText = (
  * - `json`: plain data, saved and hashed as is.
  * - `ref`: any value, saved and hashed through a codec.
  * - `transient`: neither saved nor hashed.
+ *
+ * `FIELD_KINDS` says it, as it says the rest of what a kind is.
  */
 export const isBoxed = (kind: FieldKind): boolean =>
-  kind === "json" || kind === "ref" || kind === "transient";
+  FIELD_KINDS[kind].column === "values";
 
 /**
  * Converts the values of a `ref` field to plain data and back. `encode` returns
@@ -262,16 +265,6 @@ export interface ArrayFieldDef<C extends NumberColumn> extends FieldDef<C, C> {
 
 const field = <T, C>(kind: FieldKind): FieldDef<T, C> => ({ kind });
 
-/** @internal The kinds of the number fields, which `Field.array` takes. */
-export const NUMBER_KINDS: readonly (FieldKind | undefined)[] = [
-  "f32",
-  "f64",
-  "i32",
-  "u32",
-  "u16",
-  "u8",
-];
-
 const bool: FieldDef<boolean, Uint8Array> = { kind: "u8", bool: true };
 
 /**
@@ -310,7 +303,7 @@ export const Field = {
     of: FieldDef<number, C>,
     length: number
   ): ArrayFieldDef<C> => {
-    if (!NUMBER_KINDS.includes(of.kind) || of.bool === true) {
+    if (!FIELD_KINDS[of.kind].arrays || of.bool === true) {
       throw new Error(
         `Field.array takes one of the number field types, Field.f32, f64, i32, u32, u16 or u8, and was given a field of kind "${of.bool === true ? "bool" : of.kind}".`
       );

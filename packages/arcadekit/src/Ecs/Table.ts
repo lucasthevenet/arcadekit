@@ -8,7 +8,6 @@
 import { growColumn, makeColumn, moveRow } from "./Column.ts";
 import type { Column } from "./Column.ts";
 import {
-  NO_ENTITY,
   entityIndex,
   entityOf,
   idOf,
@@ -21,6 +20,7 @@ import type {
   FieldKind,
   NumberColumn,
 } from "./component.ts";
+import { FIELD_KINDS, isKept } from "./fieldKinds.ts";
 import { refuseUnsaved } from "./format.ts";
 
 /** A component's columns, by field. @internal */
@@ -45,7 +45,7 @@ export interface Kept {
   readonly table: Table;
   readonly count: number;
   readonly entities: Float64Array;
-  /** By component id. A `transient` field has no copy. */
+  /** By component id. A field `FIELD_KINDS` keeps no copy of, a `transient` one, has none. */
   readonly columns: readonly (Readonly<Record<string, Column>> | undefined)[];
 }
 
@@ -79,12 +79,12 @@ export const growColumns = (
 
 /**
  * What a field holds where its value is not given, whether the whole value
- * was left out or the one field, which JavaScript and a cast allow. A number
- * is 0: written as it came, an undefined would be NaN in a column of floats.
- * An entity is none, since 0 is the id of the first entity a world spawns.
+ * was left out or the one field, which JavaScript and a cast allow: what
+ * `FIELD_KINDS` says. A number is 0: written as it came, an undefined would
+ * be NaN in a column of floats. An entity is none, since 0 is the id of the
+ * first entity a world spawns.
  */
-const notGiven = (kind: FieldKind): unknown =>
-  isBoxed(kind) ? undefined : kind === "entity" ? NO_ENTITY : 0;
+const notGiven = (kind: FieldKind): unknown => FIELD_KINDS[kind].blank;
 
 /**
  * Writes one row of a component, a number that isn't given as 0 and an entity
@@ -262,9 +262,9 @@ export class Table {
 
   /**
    * Puts back the columns of a moment that changed since `since`, so that it
-   * holds the moment's rows again. A `transient` field of a component that is
-   * put back is left `undefined`, and one of a component that is not keeps
-   * its values.
+   * holds the moment's rows again. A field the moment keeps no copy of, a
+   * `transient` one, is left `undefined` in a component that is put back, and
+   * keeps its values in one that is not.
    */
   putBack(kept: Kept, since: number): void {
     const now = this.version.now;
@@ -284,7 +284,7 @@ export class Table {
         if (!restore) {
           continue;
         }
-        if (kind === "transient") {
+        if (!isKept(kind)) {
           (col as unknown[]).fill(undefined, 0, Math.max(was, count));
         } else {
           const from = kept.columns[id]![def.fields[f]!]!;
@@ -339,7 +339,7 @@ export class Table {
       refuseUnsaved(def, cols, count);
       const copy: Record<string, Column> = {};
       for (let f = 0; f < def.fields.length; f++) {
-        if (def.kinds[f] !== "transient") {
+        if (isKept(def.kinds[f]!)) {
           const name = def.fields[f]!;
           copy[name] = cols[name]!.slice(0, count * (def.lengths[f] ?? 1));
         }
@@ -476,7 +476,8 @@ export class SparseSet {
 
   /**
    * Puts back what a moment kept of it, or empties it when the moment had
-   * none. Its `transient` fields are left `undefined`.
+   * none. A field the moment keeps no copy of, a `transient` one, is left
+   * `undefined`.
    */
   putBack(kept: KeptSet | undefined): void {
     const { def, dense, sparse } = this;
@@ -495,7 +496,7 @@ export class SparseSet {
       const kind = def.kinds[f]!;
       const name = def.fields[f]!;
       const col = this.columns[name]!;
-      if (kind === "transient") {
+      if (!isKept(kind)) {
         (col as unknown[]).fill(undefined, 0, Math.max(was, count));
       } else if (isBoxed(kind)) {
         const to = col as unknown[];
@@ -522,7 +523,7 @@ export class SparseSet {
       refuseUnsaved(def, this.columns, count);
       const columns: Record<string, Column> = {};
       for (let f = 0; f < def.fields.length; f++) {
-        if (def.kinds[f] !== "transient") {
+        if (isKept(def.kinds[f]!)) {
           const name = def.fields[f]!;
           columns[name] = this.columns[name]!.slice(
             0,

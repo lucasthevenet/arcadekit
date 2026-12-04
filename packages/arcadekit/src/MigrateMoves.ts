@@ -10,6 +10,7 @@ import type {
   SnapshotContents,
   SnapshotTable,
 } from "./Ecs/contents.ts";
+import { isSaved } from "./Ecs/fieldKinds.ts";
 import { renameInChanges } from "./Ecs/query.ts";
 import { Event, STORE } from "./Event.ts";
 import type { Component, Definition, Migration, Move } from "./Migrate.ts";
@@ -304,7 +305,7 @@ export const addField = (
     0,
     length === undefined ? { name: saved, kind } : { name: saved, kind, length }
   );
-  if (kind === "transient") {
+  if (!isSaved(kind)) {
     return;
   }
   const stored = storedOf(def, field, value);
@@ -374,7 +375,7 @@ export const mapField = (
   }
   for (const { columns, count } of columnSetsOf(world, component.name)) {
     const old = columns[saved];
-    if (kind === "transient") {
+    if (!isSaved(kind)) {
       delete columns[saved];
       continue;
     }
@@ -388,7 +389,7 @@ export const mapField = (
           def,
           field,
           map(
-            was === "transient"
+            !isSaved(was)
               ? undefined
               : wasLength === undefined
                 ? old?.[row]

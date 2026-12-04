@@ -6,6 +6,7 @@
  * No Effect dependency.
  */
 import type { FieldKind, NumberColumn } from "./component.ts";
+import { FIELD_KINDS } from "./fieldKinds.ts";
 
 export type Column =
   | Float32Array
@@ -16,8 +17,10 @@ export type Column =
   | Uint8Array
   | unknown[];
 
+/** A column of `capacity` values of a kind, the array `FIELD_KINDS` says. */
 export const makeColumn = (kind: FieldKind, capacity: number): Column => {
-  switch (kind) {
+  const { column } = FIELD_KINDS[kind];
+  switch (column) {
     case "f32": {
       return new Float32Array(capacity);
     }
@@ -30,20 +33,18 @@ export const makeColumn = (kind: FieldKind, capacity: number): Column => {
     case "u32": {
       return new Uint32Array(capacity);
     }
-    case "entity": {
-      // An id is a whole number below 2^53, which a 64-bit float holds.
-      return new Float64Array(capacity);
-    }
     case "u16": {
       return new Uint16Array(capacity);
     }
     case "u8": {
       return new Uint8Array(capacity);
     }
-    case "json":
-    case "ref":
-    case "transient": {
+    case "values": {
       return Array.from({ length: capacity }, () => undefined);
+    }
+    default: {
+      const never: never = column;
+      throw new Error(`A column is of ${String(never)}, which no array is.`);
     }
   }
 };

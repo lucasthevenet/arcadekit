@@ -4,6 +4,7 @@ import { bareField, kindText } from "./Ecs/component.ts";
 import type { ComponentDef, FieldKind } from "./Ecs/component.ts";
 import { readSnapshot, readToStores, writeSnapshot } from "./Ecs/contents.ts";
 import type { SnapshotComponent, SnapshotContents } from "./Ecs/contents.ts";
+import { isSaved } from "./Ecs/fieldKinds.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import { STORE } from "./Event.ts";
 import type { Event } from "./Event.ts";
@@ -87,7 +88,7 @@ const refuseRenamed = (
   added: readonly string[]
 ): void => {
   const component = def.name;
-  for (const gone of dropped.filter(({ kind }) => kind !== "transient")) {
+  for (const gone of dropped.filter(({ kind }) => isSaved(kind))) {
     const twin = added.find((field) => {
       const at = def.fields.indexOf(field);
       return def.kinds[at] === gone.kind && def.lengths[at] === gone.length;
@@ -112,10 +113,7 @@ const changesOf = (
   for (const was of saved.fields) {
     const at = def.fields.indexOf(was.name);
     const kind = def.kinds[at];
-    if (
-      kind === undefined ||
-      (kind === "transient") !== (was.kind === "transient")
-    ) {
+    if (kind === undefined || isSaved(kind) !== isSaved(was.kind)) {
       dropped.push(was);
       continue;
     }

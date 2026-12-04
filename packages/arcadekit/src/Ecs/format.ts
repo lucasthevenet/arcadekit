@@ -14,20 +14,19 @@
  * No Effect dependency.
  */
 import type { Column } from "./Column.ts";
-import { NUMBER_KINDS } from "./component.ts";
 import type { FieldKind, RefCodec } from "./component.ts";
+import { FIELD_KINDS, isSaved, kindOfCode, widthOf } from "./fieldKinds.ts";
 import {
   ARRAY,
   END,
   FORMAT,
-  KIND_CODES,
   MAGIC,
   Reader,
   SnapshotError,
-  WIDTH,
   Writer,
   corrupt,
   readColumn,
+  skipRow,
   writeColumn,
 } from "./snapshot.ts";
 import { describeValue } from "./Store.ts";
@@ -173,7 +172,7 @@ const readFields = (
   const { codecs, fields, kinds, lengths } = shape;
   for (let f = 0; f < fields.length; f++) {
     const kind = kinds[f]!;
-    if (kind === "transient") {
+    if (!isSaved(kind)) {
       continue;
     }
     const field = fields[f]!;
@@ -181,8 +180,7 @@ const readFields = (
     try {
       readColumn(
         reader,
-        // Without its codec, a ref field stays in its encoded form.
-        kind === "ref" && codec === undefined ? "json" : kind,
+        kind,
         columns[field]!,
         count * (lengths[f] ?? 1),
         codec,
@@ -220,7 +218,7 @@ const arrayBytes = (shapes: readonly Shape[]): number => {
     for (let f = 0; f < kinds.length; f++) {
       const length = lengths[f];
       if (length !== undefined) {
-        bytes += WIDTH[kinds[f] as "f32"] * length;
+        bytes += widthOf(kinds[f]!) * length;
       }
     }
   }
@@ -292,11 +290,11 @@ export const read = <C extends Shape>(
       const code = reader.u8();
       // Format 5 sets a bit in a `Field.array`'s byte and writes its length.
       const array = format >= 5 && (code & ARRAY) !== 0;
-      const kind = KIND_CODES[array ? code & ~ARRAY : code];
+      const kind = kindOfCode[array ? code & ~ARRAY : code];
       const length = array ? reader.u32() : undefined;
       if (
         length !== undefined &&
-        (length < 1 || !NUMBER_KINDS.includes(kind))
+        (length < 1 || kind === undefined || !FIELD_KINDS[kind].arrays)
       ) {
         throw corrupt("it holds an array field that no world could have");
       }
@@ -324,13 +322,7 @@ export const read = <C extends Shape>(
   const skipSingletons = (): void => {
     for (let s = reader.count(4); s > 0; s--) {
       const { kinds, lengths } = componentAt();
-      for (const [f, kind] of kinds.entries()) {
-        if (kind === "json" || kind === "ref") {
-          reader.skipValue();
-        } else if (kind !== "transient") {
-          reader.skip(WIDTH[kind] * (lengths[f] ?? 1));
-        }
-      }
+      skipRow(reader, kinds, lengths);
     }
   };
   // Format 4 holds the singletons and the stores before the tables, so that
@@ -470,20 +462,13 @@ const writeFields = (
     const kind = kinds[f]!;
     const field = fields[f]!;
     const codec = codecs?.[f];
-    if (kind === "transient") {
+    if (!isSaved(kind)) {
       continue;
     }
     const column = columns[field]!;
     let row: number;
     try {
-      row = writeColumn(
-        writer,
-        // Without its codec, a ref field is in its encoded form already.
-        kind === "ref" && codec === undefined ? "json" : kind,
-        column,
-        count * (lengths[f] ?? 1),
-        codec
-      );
+      row = writeColumn(writer, kind, column, count * (lengths[f] ?? 1), codec);
     } catch (error) {
       throw new SnapshotError(
         "cannot be saved",
@@ -494,7 +479,7 @@ const writeFields = (
     if (row !== -1) {
       throw new SnapshotError(
         "cannot be saved",
-        kind === "ref" && codec !== undefined
+        FIELD_KINDS[kind].saved === "encoded" && codec !== undefined
           ? `"${shape.name}.${field}" holds a value its codec did not turn into plain data (${describeValue(column[row])}).`
           : `"${shape.name}.${field}" holds a value that is not plain data (${describeValue(column[row])}). A json field holds text, numbers, booleans, bigints, null and undefined, and arrays and objects of text, numbers, booleans and null. Give the field a codec with Field.ref, or make it Field.transient if it is not to be saved.`,
         shape.name
@@ -515,7 +500,13 @@ export const refuseUnsaved = (
   columns: Columns,
   count: number
 ): void => {
-  if (shape.kinds.some((kind) => kind === "json" || kind === "ref")) {
+  if (
+    shape.kinds.some(
+      (kind) =>
+        FIELD_KINDS[kind].saved === "data" ||
+        FIELD_KINDS[kind].saved === "encoded"
+    )
+  ) {
     writeFields(new Writer(64), shape, columns, count);
   }
 };
@@ -570,7 +561,7 @@ export const write = <C extends Shape, T extends TableSource<C>>(
     writer.u32(component.fields.length);
     for (let f = 0; f < component.fields.length; f++) {
       writer.text(component.fields[f]!);
-      const code = KIND_CODES.indexOf(component.kinds[f]!);
+      const { code } = FIELD_KINDS[component.kinds[f]!];
       const length = component.lengths[f];
       if (length === undefined) {
         writer.u8(code);

@@ -59,6 +59,7 @@ import type {
   SingletonValue,
   ValueOf,
 } from "./component.ts";
+import { isKept, widthOf } from "./fieldKinds.ts";
 import { read, write } from "./format.ts";
 import type { SnapshotStore } from "./format.ts";
 import {
@@ -76,7 +77,7 @@ import { Rng } from "./random.ts";
 import { NOT_PLACED, WHOLE } from "./records.ts";
 import type { Saved, Single } from "./records.ts";
 import type { PatchOf, RelationDef, Targeted } from "./relation.ts";
-import { STORAGES, SnapshotError, WIDTH, corrupt } from "./snapshot.ts";
+import { STORAGES, SnapshotError, corrupt } from "./snapshot.ts";
 import type { Spawned } from "./Spawned.ts";
 import type { Store } from "./Store.ts";
 import type { Columns, Kept, KeptSet, Versions } from "./Table.ts";
@@ -110,7 +111,7 @@ const keptRow = (single: Single, at: number): Record<string, unknown> => {
   const { def } = single;
   const row: Record<string, unknown> = {};
   for (let f = 0; f < def.fields.length; f++) {
-    if (def.kinds[f] !== "transient") {
+    if (isKept(def.kinds[f]!)) {
       const column = single.columns[def.fields[f]!]!;
       row[def.fields[f]!] =
         def.lengths[f] === undefined
@@ -1993,7 +1994,7 @@ export class World {
           const kind = def.kinds[f]!;
           estimate +=
             table.count *
-            (isBoxed(kind) ? 8 : WIDTH[kind as "f32"] * (def.lengths[f] ?? 1));
+            (isBoxed(kind) ? 8 : widthOf(kind) * (def.lengths[f] ?? 1));
         }
       }
     }

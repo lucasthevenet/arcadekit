@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Schema } from "effect";
 
 import { idOf } from "../src/Ecs/component.ts";
+import { FIELD_KINDS } from "../src/Ecs/fieldKinds.ts";
 import {
   CommandBuffer,
   World as EcsWorld,
@@ -10,7 +11,7 @@ import {
   writeSnapshot,
 } from "../src/Ecs/index.ts";
 import { Component } from "../src/Ecs/index.ts";
-import { END, KIND_CODES, MAGIC, Writer } from "../src/Ecs/snapshot.ts";
+import { END, MAGIC, Writer } from "../src/Ecs/snapshot.ts";
 import {
   Action,
   App,
@@ -484,8 +485,7 @@ describe("a singleton in a snapshot", () => {
     world.singleton(Turn).round = 12;
     // This world as the build that wrote format 3 wrote it: ids of eight
     // bytes, no stores, and the singletons last.
-    const kind = (name: "f32" | "u8" | "u32"): number =>
-      KIND_CODES.indexOf(name);
+    const kind = (name: "f32" | "u8" | "u32"): number => FIELD_KINDS[name].code;
     const writer = new Writer(64);
     writer.u32(MAGIC);
     writer.u32(3);
