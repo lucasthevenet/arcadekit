@@ -38,7 +38,7 @@ A number field, an `array`, a `bool`, an `entity` and a `transient` field hold n
 
 A singleton lives in the world, so it is saved, hashed, and restored when an action is refused.
 
-- Until it is first written, it holds its initial value and is neither saved nor hashed. Reading it changes nothing, so a plugin that only reads a singleton doesn't change the hash of the game it observes.
+- Until it is first written, it holds its initial value and is neither saved nor hashed. Reading it changes neither the hash nor a save, so a plugin that only reads a singleton doesn't change the hash of the game it observes. `Timeline.contents` and `Timeline.difference` show it from its first read.
 - Loading a save in which a singleton was never written gives it the initial value of the build that loads it.
 - Its name is one of the world's component names, and a save finds it by that name. To rename it, give a [migration](migrating-saves.md#change-a-save) a `Migrate.rename` of it, as for a component. A field added, removed, reordered or widened loads with no migration, as a component's does.
 - No entity can have it, and no query visits it. Spawning or adding it throws.

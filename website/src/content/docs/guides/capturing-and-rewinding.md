@@ -126,9 +126,10 @@ const program = Effect.gen(function* () {
 - The game's time is a singleton, `arcadekit/Time`, so a difference across a tick lists it.
 - Either moment may be the earlier, and the two may be of two futures of the game, one of which a rewind gave up.
 - An entity is its id, its generation with it. A slot freed and used again is one entity removed and another added.
-- Two values differ where the game's hash tells them apart. Every NaN is the same, 0 is apart from -0, a `json` value differs when its plain data does, and a `ref` value when it is another object that its codec encodes otherwise. A `Field.transient` field is never part of it.
-- A singleton is compared by its values alone. One that the game only read, then wrote with its initial value, isn't listed, although the hash tells the two apart.
-- It costs what changed between the two moments, not the size of the game. It reads nothing of a table, a sparse set, a singleton or a store that the two share. See [performance](performance.md#hashing-snapshots-and-rewinds).
+- A difference is of what `Timeline.contents` shows of each moment, and two values differ where the game's hash tells them apart. Every NaN is the same, 0 is apart from -0, a `json` value differs when its plain data does, and a `ref` value when it is another object that its codec encodes otherwise. A `Field.transient` field is never part of it.
+- The hash covers what a difference doesn't list: the random generator's state, the ids to come, and whether a singleton was written. A singleton that the game only read, then wrote with its initial value, isn't listed.
+- A difference lists what the hash doesn't tell apart in two cases. A singleton that one moment holds and the other doesn't has one side, so the game's first read of it lists its initial value. A store differs when what a save holds of it does, even one the hash leaves out, such as the places of the change queries, `arcadekit/changes`.
+- It costs what changed between the two moments. It reads nothing of a component's columns, a sparse set, a singleton or a store that the two share, and of a table they share only its ids, up to one pass over the ids of the game, when a sparse component differs of an entity in one. See [performance](performance.md#hashing-snapshots-and-rewinds).
 - It reads the two moments alone. The game stays where it is and plays on as it would have, with the same hash, contents and next ticks.
 - It throws for a moment that `Timeline.capture` didn't take, and for moments of two apps.
 
