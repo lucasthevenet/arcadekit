@@ -1,5 +1,5 @@
-import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { describe, expect, it, vi } from "@effect/vitest";
+import { Effect, Exit, Schema } from "effect";
 
 import { partsOf } from "../src/App/Parts.ts";
 import {
@@ -10,6 +10,7 @@ import {
   Event,
   Field,
   Query,
+  Save,
   Singleton,
   System,
   Time,
@@ -96,6 +97,53 @@ const play = Effect.fnUntraced(function* (app: Played, ticks: number) {
     yield* app.tick(1 / 60);
     yield* app.frame();
   }
+});
+
+// A game whose moment holds what no save can: an event its schema refuses,
+// and an action queued with a payload that is no plain data.
+const Odd = Event.define("tc/Odd", Schema.Struct({ n: Schema.Number }));
+const Thing = Action.define("tc/Thing", { payload: Schema.Any });
+const thing = Action.handler(Thing, function* () {});
+const HearOdd = System.tick("tc/HearOdd", function* () {
+  (yield* Event.Reader(Odd)).read();
+});
+const Unsaved = System.tick("tc/Unsaved", function* () {
+  (yield* Event.Emitter(Odd)).emit({ n: "two" } as never);
+  (yield* Action.Actions).enqueue(Thing, () => 3);
+});
+const UnsavedGame = App.define({
+  systems: [HearOdd, Unsaved],
+  handlers: [thing],
+});
+
+// A game whose entity has a number, a `Field.array` and a `json` value.
+const Shape = Component.define("tc/Shape", {
+  x: Field.f32,
+  heights: Field.array(Field.f32, 3),
+  note: Field.json<{ readonly text: string } | null>(null),
+});
+const Shapes = Query.all(Shape).pipe(Query.writes(Shape));
+const Place = Action.define("tc/Place", {
+  payload: Schema.Struct({ x: Schema.Number }),
+});
+const place = Action.handler(Place, function* ({ x }) {
+  (yield* Commands.spawns(Shape)).spawn(
+    Shape.of({
+      x,
+      heights: new Float32Array([1, 2, 3]),
+      note: { text: `placed at ${x}` },
+    })
+  );
+});
+const Slide = System.tick("tc/Slide", function* () {
+  (yield* Query.View(Shapes)).each((shape) => {
+    shape.x += 1;
+  });
+  (yield* Event.Emitter(Bumped)).emit({ n: (yield* Time).tick });
+});
+const ShapeGame = App.define({
+  systems: [Hear, Slide],
+  handlers: [place, thing],
 });
 
 /** What `Timeline.contents` gives of `app.inspect()`. */
@@ -227,4 +275,116 @@ describe("Timeline.contents", () => {
       "Timeline.contents() was given a moment that Timeline.capture did not take."
     );
   });
+
+  it.effect(
+    "of a moment captured before a load, gives what the game held then, while a rewind refuses it",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* game();
+        yield* play(app, 3);
+        const save = yield* Save.make(app);
+        yield* play(app, 2);
+        const moment = yield* Timeline.capture(app);
+        const atMoment = contentsOf(yield* app.inspect());
+        yield* Save.load(app, save);
+        expect((yield* app.inspect()).tick).toBe(3);
+        expect(Timeline.contents(moment)).toEqual(lessTransient(atMoment));
+        yield* play(app, 2);
+        expect(Timeline.contents(moment)).toEqual(lessTransient(atMoment));
+        expect(yield* thrown(Timeline.rewind(app, moment))).toThrow(
+          /captured before the app loaded a save/
+        );
+      })
+  );
+
+  it.effect(
+    "of a moment that holds an event its schema refuses and an action whose payload is no plain data, gives null for each payload, as app.inspect() did",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(UnsavedGame);
+        yield* app.tick(1 / 60);
+        const inspected = yield* app.inspect();
+        const moment = yield* Timeline.capture(app);
+        // No save holds them.
+        expect(Exit.isFailure(yield* Effect.exit(Save.make(app)))).toBe(true);
+        yield* app.tick(1 / 60);
+        const { stores } = Timeline.contents(moment);
+        expect(stores).toEqual(inspected.stores);
+        expect(stores[Event.STORE]).toEqual([
+          { name: Odd.name, waiting: [null], read: {} },
+        ]);
+        expect(stores[Action.INTAKE]).toEqual({
+          queued: [{ name: Thing.name, payload: null }],
+        });
+      })
+  );
+
+  it.effect(
+    "gives values a write to which changes nothing of the moment, of a later read, of a rewind to it or of the game, but for a json value, which is the moment's own",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* App.make(ShapeGame);
+        yield* app.enqueue(Place, { x: 1 });
+        yield* app.tick(1 / 60);
+        // Queued for the next tick, beside the event that waits: one whose
+        // schema makes its payload anew, and one whose schema takes it as it
+        // is.
+        yield* app.enqueue(Place, { x: 7 });
+        yield* app.enqueue(Thing, { x: 8 });
+        const moment = yield* Timeline.capture(app);
+        // Copies, which share no value with what a read gives.
+        const atMoment = structuredClone(contentsOf(yield* app.inspect()));
+        yield* app.tick(1 / 60);
+        const before = structuredClone(yield* now(app));
+
+        const read = Timeline.contents(moment);
+        const shape = read.entities[0]!.components[Shape.name] as {
+          x: number;
+          heights: Float32Array;
+          note: { readonly text: string };
+        };
+        shape.x = 999;
+        shape.heights[0] = 999;
+        const [bumped] = read.stores[Event.STORE] as [
+          { readonly waiting: { n: number }[] },
+        ];
+        bumped.waiting[0]!.n = 999;
+        const { queued } = read.stores[Action.INTAKE] as {
+          readonly queued: { readonly payload: { x: number } }[];
+        };
+        for (const { payload } of queued) {
+          payload.x = 999;
+        }
+
+        const again = Timeline.contents(moment);
+        expect(again).toEqual(atMoment);
+        expect(yield* now(app)).toEqual(before);
+        // The json value is the one the moment holds, in each read.
+        expect(
+          (again.entities[0]!.components[Shape.name] as typeof shape).note
+        ).toBe(shape.note);
+        yield* Timeline.rewind(app, moment);
+        expect(contentsOf(yield* app.inspect())).toEqual(atMoment);
+      })
+  );
+
+  it.effect(
+    "asks the world where its readers are once for each capture, with stages and without, and never for a hash or a read of a moment",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* game();
+        yield* play(app, 3);
+        const { world } = partsOf(app);
+        const asked = vi.spyOn(world, "saveChanges");
+        const moment = yield* Timeline.capture(app);
+        expect(asked).toHaveBeenCalledTimes(1);
+        yield* Timeline.capture(app, { stages: true });
+        expect(asked).toHaveBeenCalledTimes(2);
+        world.hash();
+        world._fullHash();
+        Timeline.contents(moment);
+        expect(asked).toHaveBeenCalledTimes(2);
+        asked.mockRestore();
+      })
+  );
 });
