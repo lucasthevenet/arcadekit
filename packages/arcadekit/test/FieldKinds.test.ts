@@ -42,6 +42,24 @@ const fields: {
 
 const kinds = Object.keys(FIELD_KINDS) as FieldKind[];
 
+/**
+ * What a field of each kind holds where no value is given to it, written out,
+ * so that a change to a kind's `blank` shows here.
+ */
+const blanks: { readonly [K in FieldKind]: unknown } = {
+  f32: 0,
+  f64: 0,
+  i32: 0,
+  u32: 0,
+  u16: 0,
+  u8: 0,
+  // No entity: 0 is the id of the first entity a world spawns.
+  entity: -1,
+  json: undefined,
+  ref: undefined,
+  transient: undefined,
+};
+
 /** A component of each storage with the one field, and a world that holds each. */
 const holding = (kind: FieldKind) => {
   const [field, first] = fields[kind];
@@ -74,6 +92,27 @@ describe("the table of field kinds", () => {
       kinds.length
     );
   });
+
+  it.each(kinds)(
+    "holds 0, no entity or undefined in a field of kind %s given no value, in a table and a sparse set",
+    (kind) => {
+      const [field, first] = fields[kind];
+      const schema = { value: field };
+      const Table = Component.define(`fk/${kind}/BlankTable`, schema);
+      const Sparse = Component.define(`fk/${kind}/BlankSparse`, schema, {
+        storage: "sparse",
+      });
+      const world = new EcsWorld();
+      // A row that held a value, so that nothing holds its blank by luck.
+      world.despawn(
+        world.spawn(Table.of({ value: first }), Sparse.of({ value: first }))
+      );
+      // Past the compiler, as JavaScript or a cast gets there.
+      const entity = world.spawn(Table.of({} as never), Sparse.of({} as never));
+      expect(world.get(entity, Table)).toStrictEqual({ value: blanks[kind] });
+      expect(world.get(entity, Sparse)).toStrictEqual({ value: blanks[kind] });
+    }
+  );
 
   it.each(kinds)(
     "is what each walk does with a field of kind %s, in a table, a sparse set and a singleton",

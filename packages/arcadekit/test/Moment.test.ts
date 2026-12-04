@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { readSnapshot } from "../src/Ecs/index.ts";
+import {
+  Component,
+  World as EcsWorld,
+  Field,
+  readSnapshot,
+} from "../src/Ecs/index.ts";
 import { Query } from "../src/index.ts";
 import {
   Aura,
@@ -17,15 +22,35 @@ import {
   wholeWorld,
 } from "./wholeWorld.ts";
 
-/** What a snapshot and the hashes hold of a world: a digest of the snapshot's bytes. */
-const pinsOf = (world: ReturnType<typeof wholeWorld>["world"]) => ({
+/** What a world saves and hashes: a digest of its snapshot's bytes, its hash and its full hash. */
+const pinsOf = (world: EcsWorld) => ({
   saved: createHash("sha256").update(world.snapshot()).digest("hex"),
   hash: world.hash(),
   fullHash: world._fullHash(),
 });
 
+const bits = { word: Field.u32, single: Field.f32, double: Field.f64 };
+const Bits = Component.define("nan/Bits", bits);
+const SparseBits = Component.define("nan/SparseBits", bits, {
+  storage: "sparse",
+});
+
+/**
+ * A world of numbers a hash could take for others: a `u32` of 4,294,967,295,
+ * whose bits are a NaN's as a 32-bit float, and NaN in an `f32` and an `f64`,
+ * of a live entity in a table and in a sparse set.
+ */
+const nanWorld = () => {
+  const world = new EcsWorld({ seed: 5 });
+  const value = { word: 4_294_967_295, single: Number.NaN, double: Number.NaN };
+  world.spawn(Bits.of({ word: 1, single: 1.5, double: 2.5 }));
+  const entity = world.spawn(Bits.of(value), SparseBits.of(value));
+  return { world, entity };
+};
+
 // The values are written out, so that a change to what a world saves or
-// hashes of any part of it shows here.
+// hashes of a table, a sparse set, a singleton, the ids to come or the random
+// state shows here. `AppStores.test.ts` holds the same of the stores.
 describe("what a world saves and hashes", () => {
   it("of a field of every kind, in tables, sparse sets and singletons", () => {
     const { world } = wholeWorld();
@@ -51,7 +76,7 @@ describe("what a world saves and hashes", () => {
     });
   });
 
-  it("of the same world once a hash is cached and one table is written", () => {
+  it("of the same world once a hash is cached, a table is written and an entity despawned", () => {
     const { auras, sheets, world } = wholeWorld();
     world.hash();
     world.set(sheets[0]!, Body, { x: -0, y: Number.NaN });
@@ -60,6 +85,24 @@ describe("what a world saves and hashes", () => {
       saved: "551a079cd2178f56293ebc8f7d0f2820d50725a21b8cb7d911a38e0dc0363a96",
       hash: 1_101_135_198,
       fullHash: 1_101_135_198,
+    });
+  });
+
+  it("of a u32 whose bits are a NaN's as a 32-bit float, and an f32 and an f64 that are NaN, in a table and a sparse set", () => {
+    const { entity, world } = nanWorld();
+    // The world holds what the pins are of.
+    for (const def of [Bits, SparseBits]) {
+      expect(world.get(entity, def)).toEqual({
+        word: 4_294_967_295,
+        single: Number.NaN,
+        double: Number.NaN,
+      });
+    }
+    // Taken on 1821e1d, before the table of field kinds.
+    expect(pinsOf(world)).toEqual({
+      saved: "cb5a3065d4826c346a17ae8a4320d8af874da68ec537ffc208ccda2312f741b4",
+      hash: 3_404_757_410,
+      fullHash: 3_404_757_410,
     });
   });
 });
