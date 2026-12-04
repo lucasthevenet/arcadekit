@@ -104,7 +104,9 @@ export interface Save {
    * save's version of the game, which a step of the game's gives with
    * `Migrate.rename(plugin, old)`. A plugin the game has that isn't listed
    * under that name was added since, and its steps don't run. A plugin
-   * listed that the game no longer has is ignored. None is every plugin at 0.
+   * listed that the game no longer has is ignored, unless a plugin of the
+   * game had its name in the save's version, which is then read at the
+   * version listed. None is every plugin at 0.
    */
   readonly plugins?: Readonly<Record<string, number>>;
   /**

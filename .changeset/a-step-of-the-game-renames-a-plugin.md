@@ -16,7 +16,7 @@ A save lists each plugin's version by the plugin's name. A load reads it under t
 
 - The renames of plugins in a step happen together, so two can swap names. A step that renames a plugin from two names, or two plugins from one, refuses the save with `"migration failed"`.
 - In the version a step migrates to, the plugin it renames has its new name, and no other plugin has it. So the step lists under that name the version the save lists under the old name, or nothing when the save lists none there, and replaces or removes what the save lists under it that no rename of the step moves away.
-- Two steps that give two plugins one name in one version refuse every save they both run on with `"migration failed"`, and the message names both plugins, the name and the version.
+- Two steps that give two plugins one name in one version refuse every save they both run on with `"migration failed"`, and the message names both plugins, the name and the version. A rename of a plugin counts whether or not the game still has the plugin, so one left for a removed plugin whose name a later plugin was given refuses the saves old enough to run it. Remove the rename of a plugin when the game removes the plugin.
 - A load that ran a step lists each plugin under its name now. `Migrate.migrate` to a version before the last lists each under its name in that version.
 - A refusal of the plugin's version or of its steps names it by both names: `the plugin "mp/Shipyard" listed as "mp/Hangar"`.
 - Only the game's version scopes a plugin's rename. `Plugin.make` throws on a step of the plugin's own `migrations` that renames a plugin.

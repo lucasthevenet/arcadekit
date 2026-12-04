@@ -463,8 +463,9 @@ export const make = <
      * one step per version, each from `from` to `from + 1`, made with
      * `Migrate.step` as a game's are. A step's moves reach the whole save. A
      * load runs every plugin's steps after the kit's, with a plugin's
-     * dependencies ahead of it, and before the game's. `Plugin.make` throws
-     * on a step that renames a plugin, as a step of the game renames one.
+     * dependencies ahead of it, and before the game's. A step of the game
+     * renames a plugin, and `Plugin.make` throws on a step here that renames
+     * one.
      */
     readonly migrations?: readonly Migrate.Migration[];
   } & Checked<P, S, H>
