@@ -57,7 +57,7 @@ const program = Effect.gen(function* () {
   yield* app.tick(1 / 60);
   const then = Timeline.contents(moment);
   console.log(then.tick, then.singletons["game/Score"]); // 1 { points: 1 }
-  console.log((yield* app.inspect()).tick); // 2: the game is where it was
+  console.log((yield* app.inspect()).tick); // 2: the read moved nothing
 }).pipe(Effect.scoped);
 ```
 

@@ -78,7 +78,7 @@ Browser.runMain(
 );
 ```
 
-Type `mark()` in the console to capture the game as it is, and `held(0)` later to see what it held at that mark, while it plays on. `Timeline.contents` gives a moment's `tick`, `entities`, `singletons` and `stores`, as `app.inspect()` gave them then, less each `Field.transient` field. It holds no `systems` and no `events`, which a moment doesn't keep. See [capturing and rewinding](capturing-and-rewinding.md#read-a-moment-without-going-back).
+Type `mark()` in the console to capture the game as it is, and `held(0)` later to see what it held at that mark, while it plays on. `Timeline.contents` gives a moment's `tick`, `entities`, `singletons` and `stores`, as `app.inspect()` gave them then, less each `Field.transient` field. It holds no `systems` and no `events`, which tell what the last tick ran and emitted. The events still waiting to be read are under `stores`. See [capturing and rewinding](capturing-and-rewinding.md#read-a-moment-without-going-back).
 
 - A mark costs what changed since the last capture, not the size of the world. It keeps its copies in memory for as long as `marks` holds it.
 - Reading a mark doesn't move the game: its hash and its next ticks are the same.
