@@ -12,6 +12,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   Singleton,
   System,
   Time,
@@ -60,7 +61,9 @@ describe("Transform2d", () => {
             );
           }),
         });
-        const app = yield* App.make(App.define({ plugins: [Bare] }));
+        const app = yield* App.make(App.define({ plugins: [Bare] })).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* app.read(World);
         const bare = (yield* app.read(Query.View(Query.all(Position, Scale))))
           .entities()
@@ -118,7 +121,7 @@ describe("Transform2d", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Both], handlers: [slide, lift] })
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         const placed = spawned.map((id) => placedIn(world, id));
         const flat = yield* app.read(Query.View(Query.all(Position)));
@@ -178,7 +181,7 @@ describe("Transform2d", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Deal], systems: [Drift] })
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.tick(0.5);
         const moved = spawned
@@ -220,7 +223,7 @@ describe("Transform2d", () => {
           }),
         });
         const Flat = App.define({ plugins: [Deal] });
-        const app = yield* App.make(Flat);
+        const app = yield* App.make(Flat).pipe(Seed.withSeed(0));
         const made = (yield* app.read(World)).hash();
         const save = yield* Effect.exit(Save.make(app));
         if (Exit.isFailure(save)) {
@@ -230,7 +233,9 @@ describe("Transform2d", () => {
         if (Exit.isFailure(read)) {
           throw new Error("The save could not be read back");
         }
-        const again = yield* App.make(Flat, { save: read.value });
+        const again = yield* App.make(Flat, { save: read.value }).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* again.read(World);
         const loaded = {
           hash: world.hash(),
@@ -290,7 +295,7 @@ describe("Transform2d", () => {
             const [card] = (yield* app.read(Query.View(Cards))).entities();
             return { hash: world.hash(), at: world.get(card!, Position) };
           });
-        const app = yield* App.make(Game);
+        const app = yield* App.make(Game).pipe(Seed.withSeed(0));
         for (let i = 0; i < 100; i++) {
           yield* app.tick(1);
         }
@@ -314,7 +319,9 @@ describe("Transform2d", () => {
           throw new Error("The save could not be read back");
         }
         expect(
-          yield* seen(yield* App.make(Game, { save: read.value }))
+          yield* seen(
+            yield* App.make(Game, { save: read.value }).pipe(Seed.withSeed(0))
+          )
         ).toEqual(then);
         // A rewind, from three ticks on.
         const moment = yield* Effect.exit(Timeline.capture(app));
@@ -386,7 +393,7 @@ describe("Transform2d.smooth", () => {
             systems: [Run, Draw, Camera],
             handlers: [teleport],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         // The first frame has nothing to come from: where the tick left it.
         yield* app.frame(0.5);
@@ -410,10 +417,10 @@ describe("Transform2d.smooth", () => {
         const { Camera, Draw } = drawing();
         const drawn = yield* App.make(
           App.define({ plugins: [Start], systems: [Run, Draw, Camera] })
-        );
+        ).pipe(Seed.withSeed(0));
         const bare = yield* App.make(
           App.define({ plugins: [Start], systems: [Run] })
-        );
+        ).pipe(Seed.withSeed(0));
         const ended = [];
         for (const app of [drawn, bare]) {
           for (let i = 0; i < 3; i++) {
@@ -433,8 +440,8 @@ describe("Transform2d.smooth", () => {
     Effect.gen(function* () {
       const { Draw, drawn } = drawing();
       const Game = App.define({ plugins: [Start], systems: [Run, Draw] });
-      const one = yield* App.make(Game);
-      const two = yield* App.make(Game);
+      const one = yield* App.make(Game).pipe(Seed.withSeed(0));
+      const two = yield* App.make(Game).pipe(Seed.withSeed(0));
       yield* one.tick(1);
       yield* one.frame(1);
       yield* two.tick(1);
@@ -481,7 +488,7 @@ describe("Transform2d.smooth", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [Spun], systems: [Spin, Draw] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.frame(1);
         yield* app.tick(1);
         yield* app.frame(0.5);
@@ -556,7 +563,7 @@ describe("Transform2d.smooth", () => {
               systems: [Walk, Draw, Camera],
               handlers: [hop],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           yield* app.tick(1);
           yield* app.frame(0.5);
           yield* app.tick(1);
@@ -583,7 +590,7 @@ describe("Transform2d.smooth", () => {
               systems: [Walk, Draw],
               handlers: [hop],
             })
-          );
+          ).pipe(Seed.withSeed(0));
           yield* app.tick(1);
           yield* app.frame(0.5);
           yield* app.enqueue(Hop, { x: 500 });
@@ -635,7 +642,7 @@ describe("Transform2d.smooth", () => {
             others: ["grace"],
             hz: 30,
             ahead: 10,
-          });
+          }).pipe(Seed.withSeed(0));
           const { app } = session;
           const heard = (
             from: number,

@@ -17,6 +17,7 @@ import {
   Input,
   Query,
   Random,
+  Seed,
   Singleton,
   System,
   Time,
@@ -214,7 +215,7 @@ export const CoinGame = App.define({
   handlers: [drop, take, tip, fire, mint, whisper] as const,
 });
 export const game = (seed = 5, hashEvery = 1) =>
-  App.make(CoinGame, { seed, hashEvery });
+  App.make(CoinGame, { hashEvery }).pipe(Seed.withSeed(seed));
 export type Game = Effect.Success<ReturnType<typeof game>>;
 
 /** What each of the two players has in the purse. */
@@ -266,7 +267,6 @@ export const withPeers = <A, E = never>(
       const source = Input.makeManualSource();
       const others = names.filter((other) => other !== name);
       const session = yield* Session.make(CoinGame, {
-        seed: setup.seeds?.[name] ?? 5,
         hashEvery: setup.hashEvery?.[name] ?? 1,
         me: name,
         others:
@@ -276,7 +276,10 @@ export const withPeers = <A, E = never>(
         hz: HZ,
         ...(setup.delay === undefined ? {} : { delay: setup.delay }),
         ahead: setup.ahead ?? 0,
-      }).pipe(Effect.provide(Input.layer(source)));
+      }).pipe(
+        Seed.withSeed(setup.seeds?.[name] ?? 5),
+        Effect.provide(Input.layer(source))
+      );
       const { app } = session;
       peers.push({
         name,

@@ -13,6 +13,7 @@ import {
   Query,
   Resource,
   Save,
+  Seed,
   System,
   Time,
   World,
@@ -199,7 +200,7 @@ describe("plugins", () => {
       Effect.gen(function* () {
         const app = yield* App.make(
           App.define({ plugins: [Combat], handlers: [wound] })
-        );
+        ).pipe(Seed.withSeed(0));
         expect(app.plugins).toEqual(["Physics", "Combat"]);
         expect(app.systemOrder).toEqual(["Movement", "Walls", "BumpDamage"]);
         // Physics' setup spawned the ball.
@@ -249,7 +250,7 @@ describe("plugins", () => {
             systems: [Watch],
             handlers: [ping],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect(seen).toEqual([1]);
         expect(yield* Effect.exit(app.dispatch(Ping))).toEqual(
@@ -306,7 +307,9 @@ describe("plugins", () => {
           ...own("Top"),
         });
 
-        const app = yield* App.make(App.define({ plugins: [Top, Core] }));
+        const app = yield* App.make(App.define({ plugins: [Top, Core] })).pipe(
+          Seed.withSeed(0)
+        );
         expect(app.plugins).toEqual(["Core", "Left", "Right", "Top"]);
         expect(built).toBe(1);
         expect(order).toEqual([
@@ -370,7 +373,7 @@ describe("plugins", () => {
         });
         const app = yield* App.make(
           App.define({ plugins: [ArenaPlugin], systems: [Look] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.frame();
         expect(seen).toEqual(["wall 10 of 10, 0 built"]);
@@ -422,14 +425,16 @@ describe("plugins", () => {
           Effect.service(World),
           (w) => w.entityCount
         );
-        const app = yield* App.make(game);
+        const app = yield* App.make(game).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         expect(yield* app.read(entities)).toBe(1);
         const save = yield* Effect.exit(Save.make(app));
         yield* app.close;
         assert(Exit.isSuccess(save));
         {
-          const app = yield* App.make(game, { save: save.value });
+          const app = yield* App.make(game, { save: save.value }).pipe(
+            Seed.withSeed(0)
+          );
           expect(yield* app.read(entities)).toBe(1);
           yield* app.close;
         }
@@ -455,6 +460,7 @@ describe("plugins", () => {
         ],
       });
       const provided = App.make(App.define({ plugins: [Sfx] })).pipe(
+        Seed.withSeed(0),
         Effect.provideService(Audio, {
           play: (sound) => void played.push(sound),
         })
@@ -469,7 +475,7 @@ describe("plugins", () => {
         yield* thrown(
           withApp(
             // @ts-expect-error nothing provides Audio
-            App.make(App.define({ plugins: [Sfx] })),
+            App.make(App.define({ plugins: [Sfx] })).pipe(Seed.withSeed(0)),
             (app) =>
               Effect.gen(function* () {
                 yield* app.tick(1);
@@ -506,7 +512,9 @@ describe("plugins", () => {
         layer: speedFromUnits,
         systems: [ReadSpeed],
       });
-      const app = yield* App.make(App.define({ plugins: [Declared] }));
+      const app = yield* App.make(App.define({ plugins: [Declared] })).pipe(
+        Seed.withSeed(0)
+      );
       yield* app.frame();
       yield* app.close;
       expect(limits).toEqual([20]);
@@ -522,13 +530,16 @@ describe("plugins", () => {
         yield* thrown(
           withApp(
             // @ts-expect-error Units is needed by Undeclared's layer and not declared
-            App.make(App.define({ plugins: [Undeclared, Metric] })),
+            App.make(App.define({ plugins: [Undeclared, Metric] })).pipe(
+              Seed.withSeed(0)
+            ),
             (app) => app.frame()
           )
         )
       ).toThrow(/Service not found: .*Units/);
       {
         const app = yield* App.make(App.define({ plugins: [Undeclared] })).pipe(
+          Seed.withSeed(0),
           Effect.provideService(Units, { scale: 3 })
         );
         yield* app.frame();
@@ -572,7 +583,7 @@ describe("plugins", () => {
         });
         const needs: Effect.Effect<App.App, never, Audio> = App.make(
           App.define({ systems: [Play] })
-        );
+        ).pipe(Seed.withSeed(0));
         const played: string[] = [];
         const app = yield* needs.pipe(
           Effect.provideService(Audio, {
@@ -601,10 +612,12 @@ describe("plugins", () => {
             seen = (yield* Query.View(Query.all(Health))).entities().length;
           }),
         });
-        yield* withApp(App.make(App.define({ plugins: [Second] })), () =>
-          Effect.gen(function* () {
-            expect(seen).toBe(1);
-          })
+        yield* withApp(
+          App.make(App.define({ plugins: [Second] })).pipe(Seed.withSeed(0)),
+          () =>
+            Effect.gen(function* () {
+              expect(seen).toBe(1);
+            })
         );
       })
   );
@@ -626,17 +639,19 @@ describe("plugins", () => {
 
         const make: Effect.Effect<unknown, NoSaveFile | BadConfig> = App.make(
           App.define({ plugins: [Loader, Config] })
-        );
+        ).pipe(Seed.withSeed(0));
         expect(yield* Effect.exit(make)).toEqual(Exit.fail(new BadConfig()));
         expect(
-          yield* Effect.exit(App.make(App.define({ plugins: [Loader] })))
+          yield* Effect.exit(
+            App.make(App.define({ plugins: [Loader] })).pipe(Seed.withSeed(0))
+          )
         ).toEqual(Exit.fail(new NoSaveFile({ path: "slot1" })));
 
         const Slow = Plugin.make("Slow", {
           setup: Effect.sleep("1 second"),
         });
         const exit = yield* Effect.exit(
-          App.make(App.define({ plugins: [Slow] }))
+          App.make(App.define({ plugins: [Slow] })).pipe(Seed.withSeed(0))
         );
         expect(Exit.isFailure(exit)).toBe(true);
         expect(String(exit)).toMatch(
@@ -651,7 +666,7 @@ describe("plugins", () => {
       Effect.gen(function* () {
         // @ts-expect-error a plugin has no scripts
         void Plugin.make("Scripted", { scripts: [] });
-        const app = yield* App.make(App.define({}));
+        const app = yield* App.make(App.define({})).pipe(Seed.withSeed(0));
         expect("spawnScript" in app).toBe(false);
       })
   );
@@ -667,14 +682,14 @@ describe("plugins", () => {
               // @ts-expect-error two plugins named Twin
               { plugins: [one, two] }
             )
-          )
+          ).pipe(Seed.withSeed(0))
         )
       ).toThrow(/both named "Twin"/);
       const again = App.define(
         // @ts-expect-error the same plugin twice in one list, installed once
         { plugins: [one, one] }
       );
-      const app = yield* App.make(again);
+      const app = yield* App.make(again).pipe(Seed.withSeed(0));
       expect(app.plugins).toEqual(["Twin"]);
       yield* app.close;
 

@@ -7,7 +7,9 @@
  *
  *   const program = Driver.run(
  *     Effect.gen(function* () {
- *       const session = yield* Session.make(Duel, { seed, me, others, hz: 60 })
+ *       const session = yield* Session.make(Duel, { me, others, hz: 60 }).pipe(
+ *         Seed.withSeed(seed)
+ *       )
  *       return yield* Transport.connect(session)
  *     })
  *   ).pipe(Effect.provide(Transport.layerBroadcastChannel("game/room-7", me)))

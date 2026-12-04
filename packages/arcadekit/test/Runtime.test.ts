@@ -16,6 +16,7 @@ import {
   Query,
   Random,
   Resource,
+  Seed,
   System,
   Time,
   World,
@@ -69,7 +70,7 @@ describe("systems", () => {
   it.effect("run with yieldable queries and game time", () =>
     Effect.gen(function* () {
       const spawned: Spawned[] = [];
-      const Seed = Plugin.make("rt/Seed", {
+      const planted = Plugin.make("rt/Seed", {
         setup: Effect.gen(function* () {
           const commands = yield* Commands.spawns(Position, Velocity, Stunned);
           spawned.push(
@@ -85,8 +86,8 @@ describe("systems", () => {
           );
         }),
       });
-      const game = App.define({ plugins: [Seed], systems: [Movement] });
-      const app = yield* App.make(game);
+      const game = App.define({ plugins: [planted], systems: [Movement] });
+      const app = yield* App.make(game).pipe(Seed.withSeed(0));
       const world = yield* app.read(World);
       const [a, b] = spawned.map((id) => placedIn(world, id));
       assert(a !== undefined && b !== undefined);
@@ -112,7 +113,9 @@ describe("systems", () => {
         sys("input").pipe(System.inStage("preUpdate")),
         sys("c"),
       ] as const;
-      const app = yield* App.make(App.define({ systems }));
+      const app = yield* App.make(App.define({ systems })).pipe(
+        Seed.withSeed(0)
+      );
       expect(app.systemOrder).toEqual(["input", "b", "a", "c", "render"]);
       yield* app.tick(1);
       expect(log).toEqual(["input", "b", "a", "c", "render"]);
@@ -153,7 +156,9 @@ describe("systems", () => {
           });
         });
 
-        const app = yield* App.make(App.define({ systems: [Spawner, Reaper] }));
+        const app = yield* App.make(
+          App.define({ systems: [Spawner, Reaper] })
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.tick(0.5);
         expect(world.entityCount).toBe(1);
@@ -203,7 +208,7 @@ describe("systems", () => {
         });
 
         const spawned: Spawned[] = [];
-        const Seed = Plugin.make("rt/Seed", {
+        const planted = Plugin.make("rt/Seed", {
           setup: Effect.gen(function* () {
             const commands = yield* Commands.spawns(Health, Burning);
             spawned.push(
@@ -216,10 +221,10 @@ describe("systems", () => {
           }),
         });
         const game = App.define({
-          plugins: [Seed],
+          plugins: [planted],
           systems: [Burn, Extinguish],
         });
-        const app = yield* App.make(game);
+        const app = yield* App.make(game).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         const [torch, rock] = spawned.map((id) => placedIn(world, id));
         assert(torch !== undefined && rock !== undefined);
@@ -239,12 +244,14 @@ describe("systems", () => {
       const ReadGravity = System.tick("ReadGravity", function* () {
         seen.push(yield* Gravity);
       });
-      const app = yield* App.make(App.define({ systems: [ReadGravity] }));
+      const app = yield* App.make(App.define({ systems: [ReadGravity] })).pipe(
+        Seed.withSeed(0)
+      );
       yield* app.tick(1);
       {
         const app = yield* App.make(
           App.define({ systems: [ReadGravity] })
-        ).pipe(Effect.provide(Resource.layer(Gravity, 1.62)));
+        ).pipe(Seed.withSeed(0), Effect.provide(Resource.layer(Gravity, 1.62)));
         yield* app.tick(1);
       }
       expect(seen).toEqual([9.81, 1.62]);
@@ -270,20 +277,25 @@ describe("systems", () => {
           config.levels[0]!.name = "end";
         });
         for (const system of [Harden, Rename]) {
-          const app = yield* App.make(App.define({ systems: [system] }));
+          const app = yield* App.make(App.define({ systems: [system] })).pipe(
+            Seed.withSeed(0)
+          );
           expect(yield* thrown(app.tick(1))).toThrow(TypeError);
         }
         const seen: unknown[] = [];
         const Read = System.tick("rt/Read", function* () {
           seen.push(yield* Config);
         });
-        const app = yield* App.make(App.define({ systems: [Read] }));
+        const app = yield* App.make(App.define({ systems: [Read] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.tick(1);
         expect(seen).toEqual([{ difficulty: 1, levels: [{ name: "start" }] }]);
         // A layer's value is frozen too.
         const given = { difficulty: 3, levels: [] };
         {
           const app = yield* App.make(App.define({ systems: [Harden] })).pipe(
+            Seed.withSeed(0),
             Effect.provide(Resource.layer(Config, given))
           );
           expect(yield* thrown(app.tick(1))).toThrow(TypeError);
@@ -313,7 +325,7 @@ describe("systems", () => {
           const things = yield* Query.View(Query.all(Position));
           audio.play(`beep x${things.count()}`);
         });
-        const Seed = Plugin.make("rt/Seed", {
+        const planted = Plugin.make("rt/Seed", {
           setup: Effect.gen(function* () {
             (yield* Commands.spawns(Position)).spawn(
               Position.of({ x: 1, y: 1 })
@@ -321,8 +333,9 @@ describe("systems", () => {
           }),
         });
         const make = App.make(
-          App.define({ plugins: [Seed], systems: [Beep] })
+          App.define({ plugins: [planted], systems: [Beep] })
         ).pipe(
+          Seed.withSeed(0),
           Effect.provideService(Audio, {
             play: (sound) => void played.push(sound),
           })
@@ -336,7 +349,7 @@ describe("systems", () => {
           yield* thrown(
             withApp(
               // @ts-expect-error Audio is not provided
-              App.make(App.define({ systems: [Beep] })),
+              App.make(App.define({ systems: [Beep] })).pipe(Seed.withSeed(0)),
               (app) => app.frame()
             )
           )
@@ -368,7 +381,7 @@ describe("systems", () => {
           (yield* Commands.spawns(Position)).spawn(Position.of({ x, y: 0 }));
         });
         const game = App.define({ systems: [Bounds], handlers: [place] });
-        const app = yield* App.make(game);
+        const app = yield* App.make(game).pipe(Seed.withSeed(0));
         yield* app.dispatch(Place, { x: 5 });
         expect(Exit.isSuccess(yield* Effect.exit(app.tick(1)))).toBe(true);
         yield* app.dispatch(Place, { x: 500 });
@@ -384,7 +397,9 @@ describe("systems", () => {
       const Lazy = System.tick("Lazy", function* () {
         yield* Effect.sleep("1 second");
       });
-      const app = yield* App.make(App.define({ systems: [Lazy] }));
+      const app = yield* App.make(App.define({ systems: [Lazy] })).pipe(
+        Seed.withSeed(0)
+      );
       // The message says where work that takes longer goes instead.
       expect(yield* thrown(app.tick(1))).toThrow(
         /"Lazy" did not finish within the tick\. Systems must be synchronous: what takes longer than a tick keeps its place in the world/
@@ -425,6 +440,7 @@ describe("the built-in services", () => {
         );
       });
       const app = yield* App.make(App.define({ systems: [Probe] })).pipe(
+        Seed.withSeed(0),
         Effect.provide(Resource.layer(GameWorld, { size: 7 }))
       );
       const world = yield* app.read(World);
@@ -450,7 +466,9 @@ describe("a fiber the game starts", () => {
           // A child of the tick's fiber, interrupted when the tick ends.
           yield* Effect.forkChild(Effect.never);
         });
-        const app = yield* App.make(App.define({ systems: [Busy] }));
+        const app = yield* App.make(App.define({ systems: [Busy] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.tick(1);
         yield* app.tick(1);
         expect(ran).toBe(2);
@@ -464,7 +482,9 @@ describe("a fiber the game starts", () => {
         const Leaky = System.tick("Leaky", function* () {
           yield* leave;
         });
-        const app = yield* App.make(App.define({ systems: [Leaky] }));
+        const app = yield* App.make(App.define({ systems: [Leaky] })).pipe(
+          Seed.withSeed(0)
+        );
         expect(yield* thrown(app.tick(1))).toThrow(
           /Tick 1 left a fiber running \(started while "Leaky" ran\), with Effect\.forkDetach.*keep work that takes longer than a tick in the world/
         );
@@ -474,7 +494,9 @@ describe("a fiber the game starts", () => {
           yield* leave;
         });
         {
-          const app = yield* App.make(App.define({ handlers: [ping] }));
+          const app = yield* App.make(App.define({ handlers: [ping] })).pipe(
+            Seed.withSeed(0)
+          );
           const world = yield* app.read(World);
           expect(yield* thrown(app.dispatch(Ping))).toThrow(
             /The handler for "rt\/Ping" left a fiber running/
@@ -487,7 +509,9 @@ describe("a fiber the game starts", () => {
           yield* leave;
         });
         {
-          const app = yield* App.make(App.define({ systems: [Look] }));
+          const app = yield* App.make(App.define({ systems: [Look] })).pipe(
+            Seed.withSeed(0)
+          );
           expect(yield* thrown(app.frame())).toThrow(
             /The frame left a fiber running \(started while "Look" ran\)/
           );
@@ -496,7 +520,10 @@ describe("a fiber the game starts", () => {
         const Setup = Plugin.make("rt/Setup", { setup: leave });
         expect(
           yield* thrown(
-            Effect.as(App.make(App.define({ plugins: [Setup] })), 0)
+            Effect.as(
+              App.make(App.define({ plugins: [Setup] })).pipe(Seed.withSeed(0)),
+              0
+            )
           )
         ).toThrow(/The setup of plugin "rt\/Setup" left a fiber running/);
       })
@@ -510,6 +537,7 @@ describe("a fiber the game starts", () => {
         yield* Effect.forkChild(Effect.void);
       });
       const app = yield* App.make(App.define({ systems: [Busy] })).pipe(
+        Seed.withSeed(0),
         Effect.provideService(Metric.FiberRuntimeMetrics, {
           recordFiberStart: () => void started++,
           recordFiberEnd: () => undefined,
@@ -554,7 +582,9 @@ describe("the tick scheduler", () => {
       const Heavy = System.tick("Heavy", function* () {
         total = yield* busy;
       });
-      const app = yield* App.make(App.define({ systems: [Heavy] }));
+      const app = yield* App.make(App.define({ systems: [Heavy] })).pipe(
+        Seed.withSeed(0)
+      );
       yield* app.tick(1);
       expect(total).toBe(10_000);
     })
@@ -615,7 +645,7 @@ describe("determinism", () => {
             );
           }
         });
-        const Seed = Plugin.make("rt/Seed", {
+        const planted = Plugin.make("rt/Seed", {
           setup: Effect.gen(function* () {
             const commands = yield* Commands.spawns(Position, Velocity);
             for (let i = 0; i < 50; i++) {
@@ -628,10 +658,10 @@ describe("determinism", () => {
         });
         const app = yield* App.make(
           App.define({
-            plugins: [Seed],
+            plugins: [planted],
             systems: [Movement, Bounce, Spawner],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         const step = Driver.fixedStep(app, {
           hz: 60,
@@ -656,7 +686,9 @@ describe("the fixed-step driver", () => {
     "runs exactly hz ticks per second of input, however the time is sliced",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ systems: [] }));
+        const app = yield* App.make(App.define({ systems: [] })).pipe(
+          Seed.withSeed(0)
+        );
         const step = Driver.fixedStep(app, {
           hz: 60,
           maxStepsPerCall: 1000,
@@ -674,7 +706,9 @@ describe("the fixed-step driver", () => {
 
   it.effect("drops the backlog after a stall instead of spiralling", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(App.define({ systems: [] }));
+      const app = yield* App.make(App.define({ systems: [] })).pipe(
+        Seed.withSeed(0)
+      );
       const step = Driver.fixedStep(app, { hz: 60 });
       expect(yield* step(10)).toBe(5);
       expect(yield* step(1 / 60)).toBe(1);

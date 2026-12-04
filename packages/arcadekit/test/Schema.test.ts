@@ -15,6 +15,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   System,
   World,
 } from "../src/index.ts";
@@ -85,7 +86,7 @@ const begin = <A extends App.Any, E>(make: Effect.Effect<A, E>) =>
     return { app, world: yield* app.read(World), target };
   });
 
-const game = begin(App.make(Game));
+const game = begin(App.make(Game).pipe(Seed.withSeed(0)));
 
 /** The applied actions of a log, without the hash checks recorded among them. */
 const moves = (log: readonly Action.LogEntry[]): Action.Logged[] =>
@@ -252,7 +253,7 @@ describe("actions with a schema", () => {
               systems: [Watch],
               handlers: [damage],
             })
-          )
+          ).pipe(Seed.withSeed(0))
         );
         const { app, world, target } = yield* make;
         yield* app.enqueueByName("Damage", {
@@ -491,7 +492,9 @@ describe("events with a schema", () => {
             seen.push(hit.amount);
           }
         });
-        const app = yield* App.make(App.define({ systems: [Emit, Read] }));
+        const app = yield* App.make(App.define({ systems: [Emit, Read] })).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.tick(1);
         expect(seen).toEqual([3, "three", 500]);
         expect((yield* app.inspect()).events["sc/Hit"]).toHaveLength(3);
@@ -567,7 +570,9 @@ describe("events with a schema", () => {
           });
           (yield* Event.Emitter(Twin)).emit(1);
         });
-        const app = yield* App.make(App.define({ systems: [Both] }));
+        const app = yield* App.make(App.define({ systems: [Both] })).pipe(
+          Seed.withSeed(0)
+        );
         expect(yield* thrown(app.tick(1))).toThrow(
           /Two different events are both named "sc\/Hit"/
         );
@@ -580,7 +585,9 @@ describe("events with a schema", () => {
           heard.push(...(yield* Event.Reader(Twin)).read());
         });
         {
-          const app = yield* App.make(App.define({ systems: [Alone, Hear] }));
+          const app = yield* App.make(
+            App.define({ systems: [Alone, Hear] })
+          ).pipe(Seed.withSeed(0));
           yield* app.tick(1);
           expect(heard).toEqual([2]);
         }
@@ -594,7 +601,9 @@ describe("events with a schema", () => {
           });
         });
         {
-          const app = yield* App.make(App.define({ systems: [Shout, Hear] }));
+          const app = yield* App.make(
+            App.define({ systems: [Shout, Hear] })
+          ).pipe(Seed.withSeed(0));
           expect(yield* thrown(app.tick(1))).toThrow(/both named/);
         }
       })

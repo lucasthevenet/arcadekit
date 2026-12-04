@@ -31,6 +31,7 @@ import {
   Random,
   Replay,
   Save,
+  Seed,
   Singleton,
   State,
   System,
@@ -312,7 +313,7 @@ describe("the frame stage", () => {
             ],
             handlers: [pause],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         expect(app.systemOrder).toEqual(["Tick"]);
         expect(app.frameOrder).toEqual(["Clear", "Draw", "Hud"]);
         yield* app.frame();
@@ -362,7 +363,7 @@ describe("the frame stage", () => {
               }),
             ],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         // The stage first, then as listed.
         expect(app.frameOrder).toEqual([
           "Load",
@@ -431,7 +432,7 @@ describe("the frame stage", () => {
           plugins: [racked({ x: 0, vx: 10 })],
           systems: [Roll, Draw],
         })
-      );
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(0.5);
       yield* app.frame(0, 0.016);
       yield* app.frame(0.5, 0.008);
@@ -454,7 +455,9 @@ describe("the frame stage", () => {
         const Draw = System.frame("Draw", function* () {
           alphas.push(Math.round((yield* Frame).alpha * 100) / 100);
         });
-        const app = yield* App.make(App.define({ systems: [Roll, Draw] }));
+        const app = yield* App.make(App.define({ systems: [Roll, Draw] })).pipe(
+          Seed.withSeed(0)
+        );
         const step = Driver.fixedStep(app, { hz: 10 });
         // Frames of 40 ms against ticks of 100 ms.
         const ticks = yield* Effect.forEach([0, 1, 2, 3, 4, 5, 6], () =>
@@ -468,7 +471,9 @@ describe("the frame stage", () => {
         expect(alphas.at(-1)).toBe(0.1);
         expect(alphas.length).toBe(8);
         // An app with no frame stage is driven as before.
-        const plain = yield* App.make(App.define({ systems: [Roll] }));
+        const plain = yield* App.make(App.define({ systems: [Roll] })).pipe(
+          Seed.withSeed(0)
+        );
         expect(yield* Driver.fixedStep(plain, { hz: 10 })(0.25)).toBe(2);
         expect(plain.frameOrder).toEqual([]);
         yield* plain.frame(0.5);
@@ -544,9 +549,9 @@ describe("the frame stage", () => {
         const Sparkle = System.frame("Sparkle", function* () {
           drawn.push((yield* Random).next(), yield* EffectRandom.next);
         });
-        const app = yield* App.make(App.define({ systems: [Sparkle, Roll] }), {
-          seed: 5,
-        });
+        const app = yield* App.make(
+          App.define({ systems: [Sparkle, Roll] })
+        ).pipe(Seed.withSeed(5));
         const world = yield* app.read(World);
         const before = world.hash();
         yield* app.frame();
@@ -556,18 +561,16 @@ describe("the frame stage", () => {
         expect(world.hash()).toBe(before);
         // Seeded, so the same game sparkles the same way.
         const again = yield* App.make(
-          App.define({ systems: [Sparkle, Roll] }),
-          { seed: 5 }
-        );
+          App.define({ systems: [Sparkle, Roll] })
+        ).pipe(Seed.withSeed(5));
         drawn.length = 0;
         yield* again.frame();
         yield* again.frame();
         const first = [...drawn];
         drawn.length = 0;
         const third = yield* App.make(
-          App.define({ systems: [Sparkle, Roll] }),
-          { seed: 5 }
-        );
+          App.define({ systems: [Sparkle, Roll] })
+        ).pipe(Seed.withSeed(5));
         yield* third.frame();
         yield* third.frame();
         expect(drawn).toEqual(first);
@@ -593,9 +596,8 @@ describe("the frame stage", () => {
           App.define({
             plugins: [racked({ x: 1, vx: 1 }), Kept],
             systems: [Cheat, After, Roll],
-          }),
-          { seed: 5 }
-        );
+          })
+        ).pipe(Seed.withSeed(5));
         const world = yield* app.read(World);
         yield* app.tick(1);
         const before = world.hash();
@@ -648,7 +650,7 @@ describe("the frame stage", () => {
             handlers: [kick],
           }),
           { hashEvery: 1 }
-        );
+        ).pipe(Seed.withSeed(0));
         for (let n = 0; n < 5; n++) {
           yield* app.tick(1);
           yield* app.frame();
@@ -683,7 +685,7 @@ describe("the frame stage", () => {
             handlers: [kick],
           }),
           { hashEvery: 1 }
-        );
+        ).pipe(Seed.withSeed(0));
         own = hasty;
         expect(yield* thrown(hasty.frame())).toThrow(
           /dispatch\("fr\/Kick"\) was called during the frame stage.*Actions\.enqueue/
@@ -711,7 +713,7 @@ describe("the frame stage", () => {
         });
         const app: App.Any<never> = yield* App.make(
           App.define({ systems: [Reenter, InTick] })
-        );
+        ).pipe(Seed.withSeed(0));
         inFrame = app.tick(1);
         expect(yield* thrown(app.frame())).toThrow(
           /App\.tick was called from inside a frame/
@@ -777,7 +779,7 @@ describe("what the frame stage reads", () => {
         });
         const app = yield* App.make(
           App.define({ systems: [Late, Emit, Listen] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* app.frame();
         expect(heard).toEqual([1]);
@@ -792,7 +794,9 @@ describe("what the frame stage reads", () => {
         // The simulation cannot tell that anything was kept for the frame
         // stage: a system that first reads on tick 4 hears what it would
         // have heard with no frame stage at all.
-        const headless = yield* App.make(App.define({ systems: [Late, Emit] }));
+        const headless = yield* App.make(
+          App.define({ systems: [Late, Emit] })
+        ).pipe(Seed.withSeed(0));
         const without: number[] = [];
         late.length = 0;
         for (let n = 0; n < 5; n++) {
@@ -803,7 +807,7 @@ describe("what the frame stage reads", () => {
         late.length = 0;
         const again = yield* App.make(
           App.define({ systems: [Late, Emit, Listen] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* again.tick(1);
         yield* again.frame();
         for (let n = 0; n < 4; n++) {
@@ -833,9 +837,13 @@ describe("what the frame stage reads", () => {
           return [...sat];
         });
         const all = App.define({ systems: [Sometimes, Emit, Listen] });
-        expect(yield* run(yield* App.make(all))).toEqual([5]);
+        expect(yield* run(yield* App.make(all).pipe(Seed.withSeed(0)))).toEqual(
+          [5]
+        );
         const unheard = App.define({ systems: [Sometimes, Emit] });
-        expect(yield* run(yield* App.make(unheard))).toEqual([5]);
+        expect(
+          yield* run(yield* App.make(unheard).pipe(Seed.withSeed(0)))
+        ).toEqual([5]);
         // Nor can a save: it holds what the simulation has yet to read, and
         // nothing that was only kept for the frame stage, or of its readers.
         const saves = yield* Effect.forEach([again, headless], (each) =>
@@ -862,7 +870,9 @@ describe("what the frame stage reads", () => {
         const Emit = System.tick("Emit", function* () {
           (yield* Event.Emitter(Bounced)).emit({ at: (yield* Time).tick });
         });
-        const app = yield* App.make(App.define({ systems: [Emit, Listen] }));
+        const app = yield* App.make(
+          App.define({ systems: [Emit, Listen] })
+        ).pipe(Seed.withSeed(0));
         // A frame stage that keeps running is kept for, however long.
         for (let n = 0; n < 700; n++) {
           yield* app.tick(1);
@@ -921,7 +931,9 @@ describe("what the frame stage reads", () => {
           plugins: [racked({ x: 0, vx: 0 }, { x: 1, vx: 0 }, { x: 2, vx: 0 })],
           systems: [Nudge, Count, Draw],
         });
-        const app = yield* App.make(BallGame, { hashEvery: 1 });
+        const app = yield* App.make(BallGame, { hashEvery: 1 }).pipe(
+          Seed.withSeed(0)
+        );
         yield* app.frame();
         yield* app.tick(1);
         yield* app.tick(1);
@@ -953,7 +965,7 @@ describe("what the frame stage reads", () => {
         const loaded = yield* App.make(BallGame, {
           save: read.value,
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(0));
         drawn.length = 0;
         counted.length = 0;
         yield* loaded.frame();
@@ -1007,9 +1019,9 @@ describe("what the frame stage reads", () => {
           Effect.gen(function* () {
             const app = yield* App.make(game, {
               hashEvery: 1,
-              seed: 3,
+
               verifyFrames: true,
-            });
+            }).pipe(Seed.withSeed(3));
             return { app, world: yield* app.read(World) };
           });
         const { app: drawn, world: drawnWorld } = yield* make(
@@ -1071,7 +1083,7 @@ describe("a frame stage that is checked", () => {
             systems: [Idle],
           }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const exit = yield* Effect.exit(app.frame(0));
         const error = Exit.isFailure(exit)
           ? Cause.squash(exit.cause)
@@ -1091,7 +1103,7 @@ describe("a frame stage that is checked", () => {
             systems: [Honest, Sneak("random"), Roll],
           }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.tick(1);
         const exit = yield* Effect.exit(app.frame(0.5));
@@ -1121,7 +1133,7 @@ describe("a frame stage that is checked", () => {
             systems: [Honest, Sneak("raw"), Roll],
           }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         yield* app.tick(1);
         const before = world.hash();
@@ -1145,7 +1157,7 @@ describe("a frame stage that is checked", () => {
             systems: [Honest, Sneak("none"), Roll],
           }),
           { verifyFrames: true }
-        );
+        ).pipe(Seed.withSeed(0));
         yield* checked.tick(1);
         yield* checked.frame();
         // The world a frame is held to is the one it found, not the last one.
@@ -1157,7 +1169,7 @@ describe("a frame stage that is checked", () => {
             plugins: [racked({ x: 1, vx: 1 }), Kept],
             systems: [Sneak("raw"), Roll],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* unchecked.frame();
         expect(yield* ballsOf(unchecked)).toEqual([{ x: 2, vx: 1 }]);
       })
@@ -1189,8 +1201,8 @@ describe("what a frame or input system keeps", () => {
       Effect.gen(function* () {
         const { Camera, released, seen } = orbiting();
         const Game = App.define({ systems: [Roll, Camera] });
-        const one = yield* App.make(Game);
-        const two = yield* App.make(Game);
+        const one = yield* App.make(Game).pipe(Seed.withSeed(0));
+        const two = yield* App.make(Game).pipe(Seed.withSeed(0));
         yield* one.frame(1, 1);
         yield* one.frame(1, 1);
         yield* two.frame(1, 5);
@@ -1213,10 +1225,10 @@ describe("what a frame or input system keeps", () => {
             plugins: [racked({ x: 0, vx: 1 })],
             systems: [Roll, Camera],
           })
-        );
+        ).pipe(Seed.withSeed(0));
         const bare = yield* App.make(
           App.define({ plugins: [racked({ x: 0, vx: 1 })], systems: [Roll] })
-        );
+        ).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         yield* bare.tick(1);
         const moment = yield* Timeline.capture(app);
@@ -1250,7 +1262,9 @@ describe("what a frame or input system keeps", () => {
         const Draw = System.frame("fr/DrawDeck", function* () {
           drawn.push((yield* System.Kept(Shown)).deck);
         });
-        const app = yield* App.make(App.define({ systems: [Toggle, Draw] }));
+        const app = yield* App.make(
+          App.define({ systems: [Toggle, Draw] })
+        ).pipe(Seed.withSeed(0));
         yield* app.frame();
         yield* app.input();
         yield* app.frame();

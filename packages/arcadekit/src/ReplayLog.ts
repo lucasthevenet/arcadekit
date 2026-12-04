@@ -1,5 +1,4 @@
 import { Brand } from "effect";
-import type { Random } from "effect";
 
 import type * as Action from "./Action.ts";
 import { GameTime } from "./App/stage.ts";
@@ -17,11 +16,6 @@ export const tickOf = (save: Save.Save): number => {
   const tick = singleton(save, GameTime.component.name, "tick");
   return typeof tick === "number" ? tick : 0;
 };
-
-const eightRandomHexDigits = (random: Random.Random): string =>
-  Math.floor(random.nextDoubleUnsafe() * 0x1_0000_0000)
-    .toString(16)
-    .padStart(8, "0");
 
 /** An entry of the log, with what became of it once it was applied. */
 interface Fated {
@@ -84,10 +78,10 @@ export interface Since {
  * thing: a rewind takes it back to the length it had, with the world.
  *
  * It names each save the app takes: the app's token, then a count. The token
- * is drawn when the app is made, from Effect's `Random` as the caller of
- * `App.make` has it, and two apps made under one seed of it draw one. Taking
- * a save draws nothing, so it changes neither the game nor its hash, and no
- * byte of a save is hashed to name it or to find it.
+ * is drawn when the app is made, from `SecureRandom`, and taking a save
+ * draws nothing, so it changes neither the game nor its hash, and no byte of
+ * a save is hashed to name it or to find it. Two apps given one `SecureRandom`
+ * that repeats its bytes draw one token.
  *
  * @internal
  */
@@ -133,16 +127,16 @@ export class Log implements Store<Since> {
   loads = 0;
 
   /**
-   * `random` is Effect's `Random` as the caller of `App.make` has it, which
-   * the app's token is drawn from. `given` is the save the app was made from,
-   * before its migrations.
+   * `token` is what the id of each save the app takes begins with, drawn
+   * when the app is made. `given` is the save the app was made from, before
+   * its migrations.
    */
   constructor(
     world: World,
     time: { readonly tick: number },
     hashEvery: number,
     origin: Origin,
-    random: Random.Random,
+    token: string,
     given?: Save.Save
   ) {
     if (!Number.isSafeInteger(hashEvery) || hashEvery < 0) {
@@ -150,7 +144,7 @@ export class Log implements Store<Since> {
         `hashEvery must be a whole number of ticks, 0 for none, and this one is ${hashEvery}.`
       );
     }
-    this.token = eightRandomHexDigits(random) + eightRandomHexDigits(random);
+    this.token = token;
     this.world = world;
     this.time = time;
     this.began = time.tick;
@@ -193,9 +187,9 @@ export class Log implements Store<Since> {
 
   /**
    * Names a save of its game taken here, and holds that it was. Its id is the
-   * app's next one that the log doesn't hold already: an app made under the
-   * same seed of Effect's `Random` as another has its token, and can have
-   * begun from a save the other took.
+   * app's next one that the log doesn't hold already: an app given the same
+   * `SecureRandom` as another has its token, and can have begun from a save
+   * the other took.
    */
   saved(save: Omit<Save.Save, "id">): Save.Save {
     let id: string;
@@ -452,8 +446,8 @@ export class Log implements Store<Since> {
    * Where the game took a save it stands at or after, found by the save's
    * id, or as the very save the log began from when it has none. A save's
    * bytes come from outside: bytes changed after it was taken keep its id,
-   * and another app made under the same seed of Effect's `Random` gives its
-   * saves the same ids. So the tick its world holds is checked as well.
+   * and another app given the same `SecureRandom` gives its saves the same
+   * ids. So the tick its world holds is checked as well.
    */
   private placeOf(save: Save.Save): Since {
     const { id } = save;
@@ -472,7 +466,7 @@ export class Log implements Store<Since> {
     const tick = tickOf(save);
     if (tick !== place.tick) {
       throw new Error(
-        `Replay.record() was given a save whose world says tick ${tick}, and the app's log has that save at tick ${place.tick}. Its bytes were changed after it was taken, or it is another app's save of the same id: apps made under one seed of Effect's Random give their saves the same ids. Record since the save as the app took it or began from it, or record all of it.`
+        `Replay.record() was given a save whose world says tick ${tick}, and the app's log has that save at tick ${place.tick}. Its bytes were changed after it was taken, or it is another app's save of the same id: apps given one SecureRandom that repeats its bytes give their saves the same ids. Record since the save as the app took it or began from it, or record all of it.`
       );
     }
     return place;

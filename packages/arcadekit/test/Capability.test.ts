@@ -7,6 +7,7 @@ import {
   Event,
   Field,
   Query,
+  Seed,
   Singleton,
   State,
   System,
@@ -44,7 +45,9 @@ describe("a capability", () => {
             (yield* Effect.map(System.Kept(Orbit), (orbit) => orbit))
         );
       });
-      const app = yield* App.make(App.define({ systems: [Tick, Draw] }));
+      const app = yield* App.make(App.define({ systems: [Tick, Draw] })).pipe(
+        Seed.withSeed(0)
+      );
       yield* app.tick(1 / 60);
       yield* app.frame(0);
       expect(same).toEqual([true, true, true, true]);
@@ -64,7 +67,9 @@ describe("a capability", () => {
       const Two = System.tick("cp/Two", function* () {
         heard.push((yield* reader).read().length);
       });
-      const app = yield* App.make(App.define({ systems: [Emit, One, Two] }));
+      const app = yield* App.make(
+        App.define({ systems: [Emit, One, Two] })
+      ).pipe(Seed.withSeed(0));
       yield* app.tick(1 / 60);
       // One capability kept in a constant, and each system reads from a place of its own.
       expect(heard).toEqual([1, 1]);
@@ -79,7 +84,9 @@ describe("a capability", () => {
           // A frame system that emits doesn't compile. The cast is how one gets here.
           yield* Event.Emitter(Hit) as unknown as Effect.Effect<void>;
         });
-        const app = yield* App.make(App.define({ systems: [Draw] }));
+        const app = yield* App.make(App.define({ systems: [Draw] })).pipe(
+          Seed.withSeed(0)
+        );
         const exit = yield* Effect.exit(app.frame(0));
         const error = Exit.isFailure(exit)
           ? Cause.squash(exit.cause)

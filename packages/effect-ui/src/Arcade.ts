@@ -32,6 +32,7 @@ import type * as Event from "arcadekit/Event";
 import * as Input from "arcadekit/Input";
 import type * as Plugin from "arcadekit/Plugin";
 import type * as Save from "arcadekit/Save";
+import * as Seed from "arcadekit/Seed";
 import type * as View from "arcadekit/View";
 import {
   Cause,
@@ -97,7 +98,14 @@ type NeedsOf<G> =
     : never;
 
 /** How a run starts: its driver's options and its app's. */
-type RunOptions = Driver.StepOptions & App.StartOptions<Save.Save | undefined>;
+type RunOptions = Driver.StepOptions &
+  App.StartOptions<Save.Save | undefined> & {
+    /**
+     * The run's seed, given to it with `Seed.withSeed`. With none, the run
+     * draws a fresh seed.
+     */
+    readonly seed?: string | number;
+  };
 
 /**
  * What a canvas plays, and what it gives each run on it.
@@ -125,7 +133,10 @@ export interface Definition<
    * one. A run that must start again with the same value is given a count.
    */
   readonly args: A;
-  /** A run's options, from what it is started with: `hz`, `seed`, `save`. */
+  /**
+   * A run's options, from what it is started with: `hz`, `save`, and a
+   * `seed` that the canvas gives the run with `Seed.withSeed`.
+   */
   readonly options: (args: A["Type"]) => RunOptions;
   /**
    * What the canvas gives every run on it, made once when the canvas mounts
@@ -434,8 +445,13 @@ export const Canvas =
             ): Stream.Stream<Cause.Cause<Save.LoadRefused>> =>
               Stream.unwrap(
                 Effect.gen(function* () {
+                  const { seed, ...start } = options;
+                  const making = Driver.start(game as App.Game, start);
                   const started = yield* Effect.exit(
-                    Driver.start(game as App.Game, options).pipe(
+                    (seed === undefined
+                      ? making
+                      : making.pipe(Seed.withSeed(seed))
+                    ).pipe(
                       Effect.provide(context as Context.Context<never>),
                       Effect.provideService(Input.Source, source)
                     )

@@ -11,6 +11,7 @@ import {
   Field,
   Plugin,
   Query,
+  Seed,
   Singleton,
   State,
   System,
@@ -91,7 +92,7 @@ const handlers = [
 
 const game = App.make(
   App.define({ systems: [Draw, Read, Move, Scorer, Asleep, Opening], handlers })
-);
+).pipe(Seed.withSeed(0));
 
 const worldOf = (app: Pick<App.Any, "read">) => app.read(World);
 
@@ -101,7 +102,7 @@ describe("app.inspect", () => {
     () =>
       Effect.gen(function* () {
         const ids: Spawned[] = [];
-        const Seed = Plugin.make("in/Seed", {
+        const planted = Plugin.make("in/Seed", {
           setup: Effect.gen(function* () {
             const commands = yield* Commands.spawns(
               Position,
@@ -126,7 +127,9 @@ describe("app.inspect", () => {
             ids.push(parent, child, bare);
           }),
         });
-        const app = yield* App.make(App.define({ plugins: [Seed] }));
+        const app = yield* App.make(App.define({ plugins: [planted] })).pipe(
+          Seed.withSeed(0)
+        );
         const world = yield* worldOf(app);
         const [parent, child, bare] = ids.map((id) => placedIn(world, id));
 
@@ -196,7 +199,7 @@ describe("app.inspect", () => {
     "hands out copies, which change nothing of the game when written",
     () =>
       Effect.gen(function* () {
-        const Seed = Plugin.make("in/Seed", {
+        const planted = Plugin.make("in/Seed", {
           setup: Effect.gen(function* () {
             (yield* Commands.spawns(Position)).spawn(
               Position.of({ x: 1, y: 2 })
@@ -204,8 +207,8 @@ describe("app.inspect", () => {
           }),
         });
         const app = yield* App.make(
-          App.define({ plugins: [Seed], systems: [Scorer], handlers })
-        );
+          App.define({ plugins: [planted], systems: [Scorer], handlers })
+        ).pipe(Seed.withSeed(0));
         yield* app.enqueue(Strike, { by: 3 });
         yield* app.tick(1 / 60);
         const world = yield* worldOf(app);
@@ -283,7 +286,7 @@ describe("app.inspect", () => {
       });
       const app = yield* App.make(
         App.define({ systems: [Move, Asleep, Look] })
-      ).pipe(Effect.provideService(Tracer.Tracer, tracer));
+      ).pipe(Seed.withSeed(0), Effect.provideService(Tracer.Tracer, tracer));
       yield* app.tick(1 / 60);
       expect(traced).toBe(true);
       expect(
@@ -304,7 +307,9 @@ describe("app.inspect", () => {
           // Busy, for the clock to see.
         }
       });
-      const app = yield* App.make(App.define({ systems: [Slow] }));
+      const app = yield* App.make(App.define({ systems: [Slow] })).pipe(
+        Seed.withSeed(0)
+      );
       yield* app.tick(1 / 60);
       const [slow] = (yield* app.inspect()).systems;
       expect(slow!.ms).toBeGreaterThanOrEqual(5);
@@ -390,7 +395,9 @@ describe("app.inspect", () => {
         yield* World;
         yield* app!.inspect();
       });
-      app = yield* App.make(App.define({ systems: [Peek] }));
+      app = yield* App.make(App.define({ systems: [Peek] })).pipe(
+        Seed.withSeed(0)
+      );
       expect(yield* thrown(app.tick(1 / 60))).toThrow(/between ticks/);
     })
   );
@@ -400,7 +407,9 @@ describe("app.inspect", () => {
       const Spawner = System.tick("in/Spawner", function* () {
         (yield* Commands.spawns(Position)).spawn(Position.of({ x: 5, y: 5 }));
       });
-      const app = yield* App.make(App.define({ systems: [Spawner] }));
+      const app = yield* App.make(App.define({ systems: [Spawner] })).pipe(
+        Seed.withSeed(0)
+      );
       yield* app.tick(1 / 60);
       expect((yield* app.inspect()).entities.map((e) => e.components)).toEqual([
         { "in/Position": { x: 5, y: 5 } },

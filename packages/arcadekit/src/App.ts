@@ -658,7 +658,7 @@ export interface Game<
  *
  *   const Duel = App.define({ plugins: [Game], version: 3 })
  *
- *   const app = yield* App.make(Duel, { seed: 1 })
+ *   const app = yield* App.make(Duel).pipe(Seed.withSeed(1))
  *
  * **Details**
  *
@@ -693,21 +693,14 @@ export const define = <
  *
  * **Details**
  *
- * A recording says where its game started with the same `seed` or `save`.
+ * A recording says where its game started with the same seed or `save`.
  * `Replay.verify` makes its app from that, and takes the rest of these
- * options as its `Replay.Options`.
+ * options as its `Replay.Options`. Give a new game its seed with
+ * `Seed.withSeed`, not here.
  *
  * @category Options
  */
 export interface StartOptions<SV extends Save.Save | undefined = undefined> {
-  /**
-   * Where the app's random sequence starts: an integer from 0 to
-   * `Number.MAX_SAFE_INTEGER`. Defaults to 0. Two apps with the same seed draw
-   * the same numbers from `Random`, and a replay needs the seed its game was
-   * played with. It can't be given with `save`, which holds where the
-   * sequence had got to.
-   */
-  readonly seed?: SV extends Save.Save ? never : number;
   /**
    * A save to continue from, in place of a fresh start: its world, its time,
    * the actions queued for the next tick and the events waiting to be read.
@@ -771,12 +764,16 @@ export class FrameChangedWorld extends Data.TaggedError(
  * Makes an app that runs a game. A fresh app runs every plugin's `setup`, and
  * one made with `save` continues from that save instead.
  *
- *   const app = yield* App.make(Duel, { seed: 1 })
+ *   const app = yield* App.make(Duel).pipe(Seed.withSeed(1))
  *   const again = yield* App.make(Duel, { save })
- *   const either = yield* App.make(Duel, save === undefined ? { seed: 1 } : { save })
+ *   const making = App.make(Duel, save === undefined ? {} : { save })
+ *   const either = yield* save === undefined ? making.pipe(Seed.withSeed(1)) : making
  *
- * Made from a seed, it fails only as its plugins do. Given a save, or a start
- * that may be one, it may fail as a load does too, with `Save.LoadRefused`.
+ * With no seed and no save, it draws a fresh seed. Made that way, or from a
+ * seed, it fails only as its plugins do. Given a save, or a start that may
+ * be one, it may fail as a load does too, with `Save.LoadRefused`. A save
+ * holds where the random sequence had got to, and a seed given with it is
+ * ignored.
  *
  * **Details**
  *
@@ -828,8 +825,8 @@ export function make<
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   External<S, H, P>
 >;
-// A start that is a seed or a save, as a host that loads a save if it has
-// one gives it: it may load, and so may fail as a load does.
+// A start that may be a save, as a host that loads a save if it has one
+// gives it: it may load, and so may fail as a load does.
 export function make<
   S extends Systems = readonly [],
   H extends Handlers = readonly [],

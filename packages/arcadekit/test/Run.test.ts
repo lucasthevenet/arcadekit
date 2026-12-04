@@ -25,6 +25,7 @@ import {
   Plugin,
   Query,
   Save,
+  Seed,
   Singleton,
   Sound,
   System,
@@ -112,7 +113,7 @@ const played = <
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const run = yield* Driver.start(game, options);
+      const run = yield* Driver.start(game, options).pipe(Seed.withSeed(0));
       made(run.app);
       return yield* run.join;
     })
@@ -161,7 +162,7 @@ describe("Driver.run", () => {
     // that needs nothing still fails with nothing and needs nothing.
     const game = Driver.run(App.define({ plugins: [Game] }), {
       hz: 60,
-    }) satisfies Effect.Effect<never, Lost, Menu>;
+    }).pipe(Seed.withSeed(0)) satisfies Effect.Effect<never, Lost, Menu>;
     expectTypeOf(game).toEqualTypeOf<Effect.Effect<never>>();
     // Nor does a session.
     const session: Driver.Paced & Driver.Closes = {
@@ -170,11 +171,9 @@ describe("Driver.run", () => {
       frame: () => Effect.void,
       close: Effect.void,
     };
-    const online = Driver.run(Effect.succeed(session)) satisfies Effect.Effect<
-      never,
-      Lost,
-      Menu
-    >;
+    const online = Driver.run(Effect.succeed(session)).pipe(
+      Seed.withSeed(0)
+    ) satisfies Effect.Effect<never, Lost, Menu>;
     expectTypeOf(online).toEqualTypeOf<Effect.Effect<never>>();
   });
 
@@ -190,7 +189,9 @@ describe("Driver.run", () => {
           layer: Layer.effectDiscard(Effect.fail(new NoSound())),
         });
         const exit = yield* Effect.exit(
-          Driver.run(App.define({ plugins: [Silent] }), { hz: 60 })
+          Driver.run(App.define({ plugins: [Silent] }), { hz: 60 }).pipe(
+            Seed.withSeed(0)
+          )
         ).pipe(Effect.provideService(Driver.Display, display));
         // Typed: what making the app can fail with, and nothing else.
         const typed: Exit.Exit<never, NoSound> = exit;
@@ -205,10 +206,11 @@ describe("Driver.run", () => {
         void Driver.run(
           // @ts-expect-error it takes the game, and makes the app itself
           App.make(App.define({ plugins: [Game] })).pipe(
+            Seed.withSeed(0),
             Effect.tap(() => Effect.fail(new NoCanvas()))
           ),
           { hz: 60 }
-        );
+        ).pipe(Seed.withSeed(0));
       })
   );
 
@@ -256,7 +258,7 @@ describe("Driver.run", () => {
           Driver.run(App.define({ systems: [] }), {
             save: { ...save, world: new Uint8Array([1, 2, 3]) },
             hz: 60,
-          })
+          }).pipe(Seed.withSeed(0))
         ).pipe(Effect.provideService(Driver.Display, display));
         const typed: Exit.Exit<never, Save.LoadRefused> = exit;
         expect(Exit.isFailure(typed)).toBe(true);
@@ -268,7 +270,7 @@ describe("Driver.run", () => {
         const fresh: Effect.Effect<never, never> = Driver.run(
           App.define({ systems: [] }),
           { hz: 60 }
-        );
+        ).pipe(Seed.withSeed(0));
         void fresh;
       })
   );
@@ -289,6 +291,7 @@ describe("Driver.run", () => {
           Driver.run(App.define({ plugins: [Game], systems: [Jam] }), {
             hz: 60,
           }).pipe(
+            Seed.withSeed(0),
             Effect.provideService(Driver.Display, display),
             Effect.catchTag("Jammed", (jammed) => Effect.succeed(jammed))
           ),
@@ -408,6 +411,7 @@ describe("Driver.run", () => {
               hz: 60,
             }
           ).pipe(
+            Seed.withSeed(0),
             // The page's devices, and a display turned by hand in place of the
             // page's: what is provided nearer the game is the one it gets.
             Effect.provideService(Driver.Display, display),
@@ -465,6 +469,7 @@ describe("Driver.start", () => {
         const scope = Scope.makeUnsafe();
         const run = yield* Scope.provide(
           Driver.start(App.define({ plugins: [Game] }), { hz: 60 }).pipe(
+            Seed.withSeed(0),
             Effect.provideService(Driver.Display, display)
           ),
           scope
@@ -505,6 +510,7 @@ describe("Driver.start", () => {
         const scope = Scope.makeUnsafe();
         const run = yield* Scope.provide(
           Driver.start(App.define({ systems: [Draw, Read] }), { hz: 60 }).pipe(
+            Seed.withSeed(0),
             Effect.provideService(Driver.Display, display)
           ),
           scope
@@ -579,6 +585,7 @@ describe("Driver.start", () => {
         });
         const display = Driver.makeManualDisplay();
         const run = yield* Driver.start(Shown, { hz: 60 }).pipe(
+          Seed.withSeed(0),
           Effect.provideService(Driver.Display, display)
         );
         expectTypeOf(run.ui).not.toEqualTypeOf<undefined>();
@@ -602,7 +609,10 @@ describe("Driver.start", () => {
 
         const plain = yield* Driver.start(App.define({ handlers: [add] }), {
           hz: 60,
-        }).pipe(Effect.provideService(Driver.Display, display));
+        }).pipe(
+          Seed.withSeed(0),
+          Effect.provideService(Driver.Display, display)
+        );
         expectTypeOf(plain.ui).toEqualTypeOf<undefined>();
         expect(plain.ui).toBeUndefined();
       }).pipe(Effect.scoped)
@@ -615,6 +625,7 @@ describe("Driver.start", () => {
       const scope = Scope.makeUnsafe();
       const run = yield* Scope.provide(
         Driver.start(App.define({ plugins: [Game] }), { hz: 60 }).pipe(
+          Seed.withSeed(0),
           Effect.provideService(Driver.Display, display)
         ),
         scope
@@ -654,7 +665,10 @@ describe("Driver.start", () => {
         const run = yield* Driver.start(
           App.define({ plugins: [Game], systems: [Jam] }),
           { hz: 60 }
-        ).pipe(Effect.provideService(Driver.Display, display));
+        ).pipe(
+          Seed.withSeed(0),
+          Effect.provideService(Driver.Display, display)
+        );
         expectTypeOf(run.join).toEqualTypeOf<Effect.Effect<never, Jammed>>();
         const joined = yield* Effect.forkChild(run.join, {
           startImmediately: true,
@@ -678,7 +692,9 @@ describe("Driver.start", () => {
         const display = Driver.makeManualDisplay();
         const exit = yield* Effect.exit(
           Effect.scoped(
-            Driver.start(App.define({ plugins: [Silent] }), { hz: 60 })
+            Driver.start(App.define({ plugins: [Silent] }), { hz: 60 }).pipe(
+              Seed.withSeed(0)
+            )
           )
         ).pipe(Effect.provideService(Driver.Display, display));
         assert(Exit.isFailure(exit));
@@ -710,6 +726,7 @@ describe("Driver.start", () => {
         const starting = yield* Effect.forkChild(
           Scope.provide(
             Driver.start(App.define({ plugins: [Slow] }), { hz: 60 }).pipe(
+              Seed.withSeed(0),
               Effect.provideService(Driver.Display, display)
             ),
             scope
@@ -728,6 +745,7 @@ describe("Driver.start", () => {
         const exit = yield* Effect.exit(
           Scope.provide(
             Driver.start(App.define({ plugins: [Slow] }), { hz: 60 }).pipe(
+              Seed.withSeed(0),
               Effect.provideService(Driver.Display, display)
             ),
             scope
@@ -757,6 +775,7 @@ describe("Driver.start", () => {
       };
       const display = Driver.makeManualDisplay();
       const run = yield* Driver.start(Effect.succeed(session)).pipe(
+        Seed.withSeed(0),
         Effect.provideService(Driver.Display, display)
       );
       expect(run.app).toBe(session);
@@ -777,8 +796,12 @@ describe("Driver.start", () => {
         const scope = Scope.makeUnsafe();
         const [played, shown] = yield* Scope.provide(
           Effect.all([
-            Driver.start(App.define({ plugins: [game.Game] }), { hz: 60 }),
-            Driver.start(App.define({ plugins: [demo.Game] }), { hz: 30 }),
+            Driver.start(App.define({ plugins: [game.Game] }), { hz: 60 }).pipe(
+              Seed.withSeed(0)
+            ),
+            Driver.start(App.define({ plugins: [demo.Game] }), { hz: 30 }).pipe(
+              Seed.withSeed(0)
+            ),
           ]).pipe(Effect.provideService(Driver.Display, display)),
           scope
         );
@@ -850,8 +873,12 @@ describe("Driver.start", () => {
         const scope = Scope.makeUnsafe();
         const [, shown] = yield* Scope.provide(
           Effect.all([
-            Driver.start(watching(game), { hz: 60 }).pipe(turned),
+            Driver.start(watching(game), { hz: 60 }).pipe(
+              Seed.withSeed(0),
+              turned
+            ),
             Driver.start(watching(demo), { hz: 60 }).pipe(
+              Seed.withSeed(0),
               turned,
               Effect.provide(
                 Browser.layer({

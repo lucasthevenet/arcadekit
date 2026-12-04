@@ -9,6 +9,7 @@ import {
   Field,
   Plugin,
   Query,
+  Seed,
   System,
   Vec2,
   World,
@@ -163,7 +164,7 @@ describe("a tick that turns with Exact", () => {
           ],
           systems: [system],
         })
-      );
+      ).pipe(Seed.withSeed(0));
       for (let tick = 0; tick < 120; tick++) {
         yield* app.tick(1 / 60);
       }

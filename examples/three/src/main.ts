@@ -29,6 +29,7 @@ import {
   Plugin,
   Query,
   Random,
+  Seed,
   System,
   Time,
   Transform2d,
@@ -346,7 +347,8 @@ const Look = Plugin.make("page/Look", {
 // --- the entry point -------------------------------------------------------------
 const canvas = document.querySelector("#game") as HTMLCanvasElement;
 Browser.runMain(
-  Driver.run(App.define({ plugins: [Look] }), { seed: 7, hz: 60 }).pipe(
+  Driver.run(App.define({ plugins: [Look] }), { hz: 60 }).pipe(
+    Seed.withSeed(7),
     Effect.provide(
       Layer.mergeAll(
         Three.layerWebGL({ canvas, antialias: true }),

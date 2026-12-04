@@ -21,6 +21,7 @@ import {
   Query,
   Replay,
   Save,
+  Seed,
   Singleton,
   System,
   Timeline,
@@ -107,7 +108,9 @@ describe("a singleton", () => {
     "is read as the world's own object, whose fields and spread are plain data",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(App.define({ plugins: [] }));
+        const app = yield* App.make(App.define({ plugins: [] })).pipe(
+          Seed.withSeed(0)
+        );
         const turn = yield* app.read(Singleton.Read(Turn));
         expectTypeOf(turn).toEqualTypeOf<
           Singleton.Read<typeof Turn.component.schema>
@@ -681,7 +684,7 @@ describe("a singleton in an app", () => {
         const app = yield* App.make(
           App.define({ plugins: [Rules], systems: [Watch] }),
           { hashEvery: 1 }
-        );
+        ).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         expect(
           yield* Effect.exit(app.dispatch(EndTurn, { player: 2 }))
@@ -712,7 +715,9 @@ describe("a singleton in an app", () => {
   it.effect("is as it was after a refused action, and the game replays", () =>
     Effect.gen(function* () {
       const game = App.define({ plugins: [Rules] });
-      const app = yield* App.make(game, { hashEvery: 1 });
+      const app = yield* App.make(game, { hashEvery: 1 }).pipe(
+        Seed.withSeed(0)
+      );
       const world = yield* app.read(World);
       const before = world.hash();
       expect(yield* Effect.exit(app.dispatch(Cheat))).toEqual(
@@ -747,7 +752,7 @@ describe("a singleton in an app", () => {
       Effect.gen(function* () {
         const app = yield* App.make(App.define({ plugins: [Rules] }), {
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(0));
         const world = yield* app.read(World);
         for (let move = 0; move < 5; move++) {
           yield* app.dispatch(EndTurn, { player: (move % 2) + 1 });
@@ -765,7 +770,7 @@ describe("a singleton in an app", () => {
         const loaded = yield* App.make(App.define({ plugins: [Rules] }), {
           save: read.value,
           hashEvery: 1,
-        });
+        }).pipe(Seed.withSeed(0));
         const loadedWorld = yield* loaded.read(World);
         expect(loadedWorld.hash()).toBe(world.hash());
         expect({ ...loadedWorld.singleton(Turn) }).toEqual({
@@ -786,7 +791,7 @@ describe("a singleton in an app", () => {
         const bare = yield* App.make(
           App.define({ handlers: [endTurn], systems: [Reward] }),
           { save: read.value }
-        );
+        ).pipe(Seed.withSeed(0));
         expect((yield* bare.read(World)).hash()).toBe(savedHash);
       })
   );
@@ -842,7 +847,7 @@ describe("a cache rebuilt from the world, kept in a transient field of a singlet
     () =>
       Effect.gen(function* () {
         built = 0;
-        const app = yield* App.make(Game);
+        const app = yield* App.make(Game).pipe(Seed.withSeed(0));
         const byX = () =>
           Effect.map(app.read(Singleton.Read(Index)), (index) => index.byX);
         yield* app.tick(1);
@@ -864,7 +869,9 @@ describe("a cache rebuilt from the world, kept in a transient field of a singlet
         if (Exit.isFailure(save) || Exit.isFailure(moment)) {
           return;
         }
-        const loaded = yield* App.make(Game, { save: save.value });
+        const loaded = yield* App.make(Game, { save: save.value }).pipe(
+          Seed.withSeed(0)
+        );
         expect((yield* loaded.read(Singleton.Read(Index))).byX).toBeUndefined();
         yield* loaded.tick(1);
         expect(built).toBe(2);

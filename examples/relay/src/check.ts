@@ -12,7 +12,7 @@
  * `examples/relay-cloudflare` with `/rooms` after it, or one of your own.
  */
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
-import { Action, App, Field, Singleton, World } from "arcadekit";
+import { Action, App, Field, Seed, Singleton, World } from "arcadekit";
 import { Lobby, Message, Relay, Session, Transport } from "arcadekit/Net";
 import { Console, Effect, Fiber, Random, Result, Schema } from "effect";
 
@@ -77,7 +77,7 @@ const check = Effect.gen(function* () {
       me: peer,
       others: [peer === "ada" ? "grace" : "ada"],
       hz: 30,
-    });
+    }).pipe(Seed.withSeed(0));
     // Held in the check's scope, which closes each when the check ends.
     const connected = yield* Effect.acquireRelease(
       Transport.connect(session).pipe(
@@ -188,11 +188,13 @@ const check = Effect.gen(function* () {
   }
   const played = [];
   for (const [at, lobby] of met.entries()) {
+    const { seed, ...agreed } = starts[at]!;
     const session = yield* Session.make(App.define({ handlers: [tip] }), {
-      ...starts[at]!,
+      me: agreed.me,
+      others: agreed.others,
       hashEvery: 1,
       hz: 30,
-    });
+    }).pipe(Seed.withSeed(seed));
     played.push({
       session,
       connected: yield* Effect.acquireRelease(

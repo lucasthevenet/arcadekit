@@ -13,6 +13,7 @@ import {
   Query,
   Random,
   Save,
+  Seed,
   Singleton,
   System,
   Timeline,
@@ -198,7 +199,7 @@ describe("who is on a tile", () => {
   it.effect("is where the world says, as monsters move and die", () =>
     Effect.gen(function* () {
       for (const seed of [1, 2, 3]) {
-        const app = yield* App.make(Rogue, { seed });
+        const app = yield* App.make(Rogue).pipe(Seed.withSeed(seed));
         let stacked = 0;
         for (let i = 0; i < 200; i++) {
           yield* app.tick(1);
@@ -217,7 +218,7 @@ describe("who is on a tile", () => {
 
   it.effect("is true again after a refused action moved someone", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Rogue, { seed: 4 });
+      const app = yield* App.make(Rogue).pipe(Seed.withSeed(4));
       const before = yield* occupantsOf(app);
       // Into the wall above: moved, then refused.
       const refused = yield* Effect.exit(app.dispatch(Step, { dx: 0, dy: -1 }));
@@ -234,7 +235,7 @@ describe("who is on a tile", () => {
 
   it.effect("is true after a rewind and after a load", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Rogue, { seed: 5 });
+      const app = yield* App.make(Rogue).pipe(Seed.withSeed(5));
       for (let i = 0; i < 30; i++) {
         yield* app.tick(1);
       }
@@ -247,7 +248,7 @@ describe("who is on a tile", () => {
       expect(yield* occupantsOf(app)).not.toEqual(then);
       yield* Timeline.rewind(app, moment);
       expect(yield* occupantsOf(app)).toEqual(then);
-      const loaded = yield* App.make(Rogue, { save });
+      const loaded = yield* App.make(Rogue, { save }).pipe(Seed.withSeed(0));
       expect(yield* occupantsOf(loaded)).toEqual(then);
     })
   );
@@ -273,7 +274,7 @@ describe("who is on a tile", () => {
 describe("a map in the world", () => {
   it.effect("is saved, hashed, and put back by a refused action", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Rogue, { seed: 6 });
+      const app = yield* App.make(Rogue).pipe(Seed.withSeed(6));
       const world = yield* app.read(World);
       const before = world.hash();
       expect(
@@ -289,7 +290,7 @@ describe("a map in the world", () => {
       const bytes = Save.encode(save);
       const loaded = yield* App.make(Rogue, {
         save: yield* Save.decode(bytes),
-      });
+      }).pipe(Seed.withSeed(0));
       expect((yield* loaded.read(Singleton.Read(Floor))).tiles.at(0, 0)).toBe(
         FLOOR
       );
@@ -308,7 +309,9 @@ describe("a map in the world", () => {
       const wrong = Action.handler(Wrong, function* () {
         (yield* Singleton.Write(Small)).tiles = Grid.fill(3, 3);
       });
-      const app = yield* App.make(App.define({ handlers: [wrong] }));
+      const app = yield* App.make(App.define({ handlers: [wrong] })).pipe(
+        Seed.withSeed(0)
+      );
       yield* app.dispatch(Wrong);
       expect(yield* Effect.exit(Save.make(app))).toEqual(
         Exit.fail(

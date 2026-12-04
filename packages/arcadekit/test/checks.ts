@@ -8,6 +8,7 @@
  */
 import { expect } from "@effect/vitest";
 import { Cause, Effect, Exit } from "effect";
+import { SecureRandom } from "effect/crypto";
 
 import type { Save } from "../src/index.ts";
 
@@ -56,6 +57,32 @@ export const thrown = <A, E, R>(
     }
   });
 
+/**
+ * A `SecureRandom` that repeats `bytes`, so the token of an app's save ids
+ * stays the same on every run.
+ */
+export const repeatingRandom = (
+  bytes: Uint8Array
+): SecureRandom.SecureRandom["Service"] =>
+  SecureRandom.make((size) => {
+    const out = new Uint8Array(size);
+    for (let i = 0; i < size; i++) {
+      out[i] = bytes[i % bytes.length]!;
+    }
+    return out;
+  });
+
+/** Provides `repeatingRandom` of the bytes of `text` to `effect`. */
+export const withRepeatingRandom = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  text: string
+): Effect.Effect<A, E, R> =>
+  Effect.provideService(
+    effect,
+    SecureRandom.SecureRandom,
+    repeatingRandom(new TextEncoder().encode(text))
+  );
+
 /** The value of an `Exit` that succeeded, or what it failed or died with, thrown. */
 export const unwrap = <A, E>(exit: Exit.Exit<A, E>): A => {
   if (Exit.isFailure(exit)) {
@@ -67,7 +94,6 @@ export const unwrap = <A, E>(exit: Exit.Exit<A, E>): A => {
 /**
  * What a save holds of its game: all of it but its id, by which the app that
  * took it finds where it took it. Two saves of one game at one tick, taken by
- * one app or by two apps made under no seed of Effect's `Random`, differ by
- * their ids alone.
+ * one app or by two apps that drew two tokens, differ by their ids alone.
  */
 export const gameIn = ({ id: _, ...game }: Save.Save): Save.Save => game;
