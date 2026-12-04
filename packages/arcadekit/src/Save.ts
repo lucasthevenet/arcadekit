@@ -51,6 +51,7 @@ import { partsOf } from "./App/Parts.ts";
 import type { SnapshotProblem } from "./Ecs/snapshot.ts";
 import { World } from "./Ecs/World.ts";
 import * as Event from "./Event.ts";
+import { slotKey } from "./Save/slotKey.ts";
 import type { Change } from "./SaveConform.ts";
 import { into, storesOf } from "./SaveWorld.ts";
 import * as System from "./System.ts";
@@ -514,7 +515,7 @@ export const write = Effect.fn("Save.write")(function* (
   save: Save
 ) {
   const store = yield* Store;
-  yield* store.set(slot, encode(save));
+  yield* store.set(slotKey(slot), encode(save));
 });
 
 /**
