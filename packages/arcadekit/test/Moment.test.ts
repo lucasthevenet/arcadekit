@@ -3,7 +3,19 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { readSnapshot } from "../src/Ecs/index.ts";
-import { Body, Rules, Score, wholeWorld } from "./wholeWorld.ts";
+import { Query } from "../src/index.ts";
+import {
+  Aura,
+  Body,
+  Chilled,
+  Marked,
+  Rules,
+  Score,
+  Sheet,
+  lessTransient,
+  sheetOf,
+  wholeWorld,
+} from "./wholeWorld.ts";
 
 /** What a snapshot and the hashes hold of a world: a digest of the snapshot's bytes. */
 const pinsOf = (world: ReturnType<typeof wholeWorld>["world"]) => ({
@@ -49,5 +61,130 @@ describe("what a world saves and hashes", () => {
       hash: 1_101_135_198,
       fullHash: 1_101_135_198,
     });
+  });
+});
+
+type Whole = ReturnType<typeof wholeWorld>;
+
+/** A change query of the world's own reader, which looks at what moved. */
+const Moved = Query.all(Body).pipe(Query.changed(Body));
+
+const looks = ({ world }: Whole): number => {
+  world.reader = "ww/watcher";
+  let seen = 0;
+  world.view(Moved).each(() => {
+    seen++;
+  });
+  return seen;
+};
+
+/**
+ * The world plays on: a table gains a row, entities are spawned and
+ * despawned, a table, a sparse set and a singleton are written, a sparse set
+ * loses a member, a singleton only read until now is written, a random
+ * number is drawn, and a change query looks.
+ */
+const playOn = (whole: Whole): number => {
+  const { auras, hub, sheets, world } = whole;
+  world.spawn(Sheet.of(sheetOf(9, hub)), Body.of({ x: 9, y: 9 }));
+  world.despawn(sheets[0]!);
+  world.set(sheets[2]!, Sheet, {
+    single: 42,
+    note: "written",
+    heights: new Float32Array([7, 7, 7]),
+    handle: { id: 42 },
+  });
+  world.remove(auras[0]!, Chilled);
+  world.set(auras[2]!, Aura, { double: 99, handle: { id: 99 } });
+  world.spawn(Marked);
+  Object.assign(world.singleton(Score), { signed: 77, handle: { id: 77 } });
+  world.singleton(Rules).speed = 5;
+  world.random.next();
+  return looks(whole);
+};
+
+/** What `_fullHash`, `snapshot` and `contents` give of a world now. */
+const readNow = (whole: Whole) => ({
+  fullHash: whole.world._fullHash(),
+  saved: whole.world.snapshot(),
+  contents: whole.world.contents(),
+});
+
+describe("a moment the world has left", () => {
+  it("gives the hash, the snapshot and the contents the world had when it captured it, less transient fields, and the world plays on as one that read nothing", () => {
+    const reading = wholeWorld();
+    const twin = wholeWorld();
+    const both = [reading, twin];
+    for (const whole of both) {
+      looks(whole);
+    }
+    // An earlier moment, which the later shares what did not change with.
+    const earlier = both.map(({ world }) => world._capture());
+    const atEarlier = readNow(reading);
+    for (const { sheets, world } of both) {
+      world.set(sheets[3]!, Body, { x: -1 });
+    }
+    const atMoment = readNow(reading);
+    const moments = both.map(({ world }) => world._capture());
+    const looked = both.map(playOn);
+    expect(looked[0]).toBeGreaterThan(0);
+    expect(reading.world._fullHash()).not.toBe(atMoment.fullHash);
+
+    const { world } = reading;
+    for (const [moment, then] of [
+      [moments[0]!, atMoment],
+      [earlier[0]!, atEarlier],
+    ] as const) {
+      expect(world._hashAt(moment)).toBe(then.fullHash);
+      expect(world._snapshotAt(moment)).toEqual(then.saved);
+      expect(world._contentsAt(moment)).toEqual(lessTransient(then.contents));
+    }
+
+    // The world is where it was, and goes on as the one that read nothing.
+    expect(readNow(reading)).toEqual(readNow(twin));
+    expect(world.hash()).toBe(twin.world.hash());
+    for (let turn = 0; turn < 3; turn++) {
+      expect(looks(reading)).toBe(looks(twin));
+      world.spawn(Body.of({ x: turn, y: world.random.next() }));
+      twin.world.spawn(Body.of({ x: turn, y: twin.world.random.next() }));
+      expect(world.hash()).toBe(twin.world.hash());
+      expect(readNow(reading)).toEqual(readNow(twin));
+    }
+  });
+
+  it("leaves a transient field out of its contents, which the world shows as it is", () => {
+    const { auras, sheets, world } = wholeWorld();
+    const moment = world._capture();
+    const handleOf = (
+      contents: ReturnType<typeof world.contents>,
+      name: string,
+      of?: unknown
+    ) =>
+      of === undefined
+        ? (contents.singletons[name] as Record<string, unknown>)
+        : (contents.entities.find((entity) => entity.id === of)!.components[
+            name
+          ] as Record<string, unknown>);
+    const live = world.contents();
+    const past = world._contentsAt(moment);
+    for (const [name, of] of [
+      [Sheet.name, sheets[0]],
+      [Aura.name, auras[0]],
+      [Score.component.name, undefined],
+    ] as const) {
+      expect(handleOf(live, name, of)).toHaveProperty("handle");
+      expect(handleOf(past, name, of)).not.toHaveProperty("handle");
+      expect(handleOf(past, name, of)).toHaveProperty("note");
+    }
+  });
+
+  it("is read only by the world that captured it", () => {
+    const { world } = wholeWorld();
+    const moment = wholeWorld().world._capture();
+    expect(() => world._hashAt(moment)).toThrow(
+      "World._hashAt() was given a moment that this world did not capture."
+    );
+    expect(() => world._snapshotAt(moment)).toThrow(/did not capture/);
+    expect(() => world._contentsAt(moment)).toThrow(/did not capture/);
   });
 });

@@ -83,6 +83,39 @@ export function sheetOf(n: number, other: Entity | undefined) {
   };
 }
 
+/**
+ * Contents less the value of each field named `handle`, the one name a
+ * `transient` field has in the tests of what a moment shows: what a moment's
+ * contents show of contents taken when it was captured.
+ */
+export const lessTransient = <
+  C extends {
+    readonly entities: readonly {
+      readonly id: unknown;
+      readonly components: Readonly<Record<string, object>>;
+    }[];
+    readonly singletons: Readonly<Record<string, object>>;
+  },
+>(
+  contents: C
+): C => {
+  const less = (rows: Readonly<Record<string, object>>) =>
+    Object.fromEntries(
+      Object.entries(rows).map(([name, row]) => {
+        const { handle: _, ...rest } = row as Record<string, unknown>;
+        return [name, rest];
+      })
+    );
+  return {
+    ...contents,
+    entities: contents.entities.map(({ components, id }) => ({
+      id,
+      components: less(components),
+    })),
+    singletons: less(contents.singletons),
+  };
+};
+
 /** The world, made the same way every time, and the entities it holds. */
 export const wholeWorld = () => {
   const world = new EcsWorld({ seed: 11 });
