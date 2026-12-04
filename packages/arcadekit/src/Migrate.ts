@@ -262,8 +262,7 @@ export function rename(
       ? { _tag: "RenamePlugin", plugin: definition, old }
       : { _tag: "Rename", definition, old };
   }
-  // The signatures above take an object for a component or a state alone,
-  // and give each of its keys a name.
+  // The overloads take an object of names for a component or a state alone.
   return {
     _tag: "RenameKeys",
     definition: definition as Component | State.State<string>,
