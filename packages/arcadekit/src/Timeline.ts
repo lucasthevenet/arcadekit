@@ -4,7 +4,7 @@
  *
  *   const moment = yield* Timeline.capture(app)   // fails with Save.Refused
  *   yield* app.tick(1 / 60)
- *   Timeline.contents(moment)                     // what it held then, from here
+ *   Timeline.contents(moment)                     // what it held then, read without going back
  *   yield* Timeline.rewind(app, moment)           // the same app, as it was
  *
  * An undo, a search ahead or a rewind mechanic keeps moments, and a session
@@ -19,10 +19,12 @@
  *
  * A moment holds what a save holds: the world, with the game's time, the
  * actions queued for the next tick and the events waiting to be read, and
- * what change queries haven't visited yet. It isn't a save. It holds the
- * queued actions and the events as they are, without encoding them, no copy
- * of a `transient` field, and it belongs to one app in one run of the
- * program.
+ * what change queries haven't visited yet. It holds more: each singleton the
+ * game only read, and, with `stages`, where the frame and input stages'
+ * change queries had got to. It isn't a save. It holds the queued actions and
+ * the events as they are, without encoding them, and it belongs to one app in
+ * one run of the program. As a save does, it holds nothing of a `transient`
+ * field.
  */
 import { Cause, Effect, Exit, Schema } from "effect";
 import type { Scope } from "effect";
@@ -45,8 +47,9 @@ import { taking, visitsIn } from "./SaveWorld.ts";
 /**
  * A game at one moment, held in memory, which `Timeline.capture` returns,
  * `Timeline.rewind` goes back to and `Timeline.contents` reads. Only its tick
- * is public. Nothing writes to it, so it holds what the game held then for as
- * long as it is kept.
+ * is public. The kit never writes to it, so it holds what the game held then
+ * for as long as it is kept, but for the value of a `json` or `ref` field and
+ * each payload, which it holds by reference.
  *
  * @category Models
  */
