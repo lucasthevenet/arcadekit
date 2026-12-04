@@ -228,7 +228,7 @@ Under these, a run's **bridge** connects it to its UI. `Driver.start` hands it b
 
 A bridge sends the actions of the game it was made for, and no other: one that the game has no handler for doesn't compile. Once `send` has taken an action, the UI isn't told its outcome. A refusal by the handler is an event, which a frame system reads with `Action.rejected(action)`, typed, and publishes as a view. See [read the refusals of an action](events-and-actions.md#read-the-refusals-of-an-action). A bridge refuses two different views with the same name.
 
-A game without `View.plugin` has no bridge: its `run.ui` is `undefined`, and its type says so. Without a UI, as on a server, in a replay, and in most tests, nothing is published and no view is computed. Given the same actions, a game with a UI and the same game without one have the same hash, log, and save.
+A game without `View.plugin` has no bridge: its `run.ui` is `undefined`, and its type says so. Without a UI, as on a server, in a replay, and in most tests, nothing is published and no view is computed. Given the same actions, a game with a UI and the same game without one have the same hash, log, and saved world.
 
 ## Hear the game's events
 

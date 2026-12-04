@@ -754,9 +754,9 @@ export const Status = (
  * **Details**
  *
  * - The status says what `Save.autosave` did. `Save.write` doesn't change it.
- * - It is outside the world, as a setting is: the game's hash, log and save
- *   are the same whatever the store did, and a load or a rewind leaves it as
- *   it is. Each app has its own.
+ * - It is outside the world, as a setting is: the game's hash, log and saved
+ *   world are the same whatever the store did, and a load or a rewind leaves
+ *   it as it is. Each app has its own.
  * - A system of the tick, an action's handler and a plugin's setup that yield
  *   it don't compile, since a replay has no store.
  *

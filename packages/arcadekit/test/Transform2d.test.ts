@@ -404,7 +404,7 @@ describe("Transform2d.smooth", () => {
   );
 
   it.effect(
-    "keeps nothing in the world: a game drawn smoothly hashes and saves as one not drawn",
+    "keeps nothing in the world: a game drawn smoothly has the hash and the saved world of one not drawn",
     () =>
       Effect.gen(function* () {
         const { Camera, Draw } = drawing();

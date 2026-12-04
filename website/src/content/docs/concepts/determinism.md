@@ -92,7 +92,7 @@ A refused action isn't in the log, so a replay never runs it. Anything the actio
 
 ## Rendering can't break determinism
 
-The frame stage draws and plays sound while the world is read-only. A drawn game has the same hash, log and save as one that isn't drawn, so a replay or a server runs it without rendering anything.
+The frame stage draws and plays sound while the world is read-only. A drawn game has the same hash, log and saved world as one that isn't drawn, so a replay or a server runs it without rendering anything.
 
 ## Some breaks are not caught by default
 

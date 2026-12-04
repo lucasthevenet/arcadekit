@@ -166,7 +166,7 @@ The menu's UI sends `Choose` with what the player picked, `{ music: 0.5, effects
 
 ## Choose where sound goes
 
-Sound follows real time and isn't part of the game. A game with sound has the same hash, log, and save as one without. A replay or a server runs no frame stage, so it plays nothing.
+Sound follows real time and isn't part of the game. A game with sound has the same hash, log, and saved world as one without. A replay or a server runs no frame stage, so it plays nothing.
 
 `Sound.Output` is where sound goes: how to open a speaker. It is a `Context.Reference` whose default goes nowhere, and then the cue system reads nothing. `Sound.plugin` opens the output when the app is made, and lets go of the speaker when the app is closed. `Sound.openPlayer` opens it for a program outside any app, as a title screen needs, and returns a player that plays at once: see [playing sound outside an app](sound-in-a-page.md#play-sound-outside-an-app). `Sound.layer(speaker)` provides a speaker made by hand, open already. A test provides `Sound.makeRecorder()`, which plays nothing and records what it was asked. It records the cues in `played`, what each channel was told in `scored`, and what each channel plays now in `playing`. Its cues play until its `end()`, so a sound with `maxVoices` starts again in a test only after it. See [testing](testing.md#record-the-sound).
 

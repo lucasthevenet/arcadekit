@@ -273,8 +273,8 @@ const row = new Row();
  * - It requires `Frame`, so only a frame system can yield it.
  * - The app records an entity's value when a frame first reads it, and nothing
  *   before: a game that reads nothing smoothly keeps nothing. What it keeps is
- *   not in the world, so the game's hash, log and save are the same with it or
- *   without.
+ *   not in the world, so the game's hash, log and saved world are the same
+ *   with it or without.
  * - The store holds 32-bit floats, as an instance's matrix does, so a
  *   position far from the origin comes back rounded to 32 bits. Read the
  *   column where a rule needs the place the tick computed.

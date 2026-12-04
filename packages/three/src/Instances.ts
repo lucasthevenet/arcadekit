@@ -95,7 +95,8 @@ import type { HandleNeeds, KindOptions, Needs, TransformOf } from "./Three.ts";
  *   in the previous frame. A position changed without a tick becomes the new
  *   end of that move, which keeps its start.
  * - What interpolation keeps, each component's value a tick ago, is the app's,
- *   and isn't part of the world. The game's hash, log and save are the same with it or without.
+ *   and isn't part of the world. The game's hash, log and saved world are the
+ *   same with it or without.
  *
  * **Gotchas**
  *

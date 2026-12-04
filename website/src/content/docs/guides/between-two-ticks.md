@@ -43,7 +43,7 @@ A real-time game wants interpolation. It is off by default because the picture i
 
 ## Check what interpolation stores and costs
 
-The app stores the previous value of each component per entity, outside the world, from the first frame that draws the entity smoothly. A game that draws nothing smoothly stores nothing. A game drawn this way has the same hash, log, and save as one that isn't drawn at all.
+The app stores the previous value of each component per entity, outside the world, from the first frame that draws the entity smoothly. A game that draws nothing smoothly stores nothing. A game drawn this way has the same hash, log, and saved world as one that isn't drawn at all.
 
 Interpolation costs about 17 ns more per entity per frame for a position, and 54 ns more for a position, a rotation, and a scale.
 
