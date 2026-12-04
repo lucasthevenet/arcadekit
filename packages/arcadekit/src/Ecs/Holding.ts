@@ -233,6 +233,7 @@ export const hashOf = (holding: Holding, hashing: Hashing): number => {
   // not something a query shows, so each member is hashed on its own and
   // the results are added up. A set nobody is in is as good as absent.
   const { sets } = holding;
+  const setsCached = cache?.sets;
   for (let s = 0; s < sets.length; s++) {
     const set = sets[s]!;
     const { count, def } = set;
@@ -240,7 +241,7 @@ export const hashOf = (holding: Holding, hashing: Hashing): number => {
       continue;
     }
     const shape = shapes[def.id]!;
-    const cached = cache?.sets[s];
+    const cached = setsCached?.[s];
     if (cached !== undefined && cached.changed <= cached.hashedAt) {
       h = add(add(add(h, shape), count), cached.hash);
       continue;

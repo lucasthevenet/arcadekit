@@ -2471,59 +2471,55 @@ export class World {
    * collections during the benchmark where it ran 2.
    */
   private get holding(): Holding {
-    return (this.holdingMade ??= World.holdingNow(this));
+    return (this.holdingMade ??= new World.HoldingNow(this));
   }
 
-  private static holdingNow(world: World): Holding {
-    // Getters, so that each walk reads the world as it is then: it replaces
-    // an array as it grows, and its counts change.
-    const cache: HashCache = {
-      get tables() {
-        return world.tables;
-      },
-      get sets() {
-        return world.sparseSetsByName();
-      },
-      get singles() {
-        return world.singlesInOrder();
-      },
-    };
-    return {
-      past: false,
-      get slots() {
-        return world.nextIndex;
-      },
-      get alive() {
-        return world.alive;
-      },
-      get freed() {
-        return world.freeList;
-      },
-      get generations() {
-        return world.gens;
-      },
-      get tables() {
-        return world.tables;
-      },
-      get sets() {
-        return world.sparseSetsByName();
-      },
-      get singles() {
-        return world.singlesInOrder();
-      },
-      get random() {
-        return world.random.state;
-      },
-      get stores() {
-        return world.stores;
-      },
-      heldBy: (s) => world.stores[s]!.capture(),
-      get shapes() {
-        return world.shapes;
-      },
-      cache,
-    };
-  }
+  /**
+   * The holding of a world as it is, and its hash cache, the same parts: a
+   * getter for each part, so that each walk reads the world as it is then.
+   * It replaces an array as it grows, and its counts change. A class, so
+   * that a walk reads its getters as it reads a field: V8 keeps an object
+   * literal of getters as a dictionary, and with one a hash of a world of 100
+   * tables, none written since the last, measured 6.0 µs against 5.1 µs.
+   */
+  private static readonly HoldingNow = class implements Holding, HashCache {
+    readonly past = false;
+    readonly cache: HashCache = this;
+    constructor(private readonly world: World) {}
+    get slots() {
+      return this.world.nextIndex;
+    }
+    get alive() {
+      return this.world.alive;
+    }
+    get freed() {
+      return this.world.freeList;
+    }
+    get generations() {
+      return this.world.gens;
+    }
+    get tables() {
+      return this.world.tables;
+    }
+    get sets() {
+      return this.world.sparseSetsByName();
+    }
+    get singles() {
+      return this.world.singlesInOrder();
+    }
+    get random() {
+      return this.world.random.state;
+    }
+    get stores() {
+      return this.world.stores;
+    }
+    heldBy(s: number): unknown {
+      return this.world.stores[s]!.capture();
+    }
+    get shapes() {
+      return this.world.shapes;
+    }
+  };
 
   /**
    * What the world held at a moment it captured, from what the moment kept:
