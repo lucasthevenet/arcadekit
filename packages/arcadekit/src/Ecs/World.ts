@@ -68,8 +68,8 @@ import type { Contents, HashCache, Holding } from "./Holding.ts";
 import { QueryView, describeSpec, retract } from "./query.ts";
 import type { Loop, QuerySpec, Terms } from "./query.ts";
 import { Rng } from "./random.ts";
-import { NOT_PLACED, WHOLE } from "./records.ts";
-import type { KeptSingle, Saved, Single } from "./records.ts";
+import { KeptSingle, NOT_PLACED, WHOLE } from "./records.ts";
+import type { Saved, Single } from "./records.ts";
 import type { PatchOf, RelationDef, Targeted } from "./relation.ts";
 import { STORAGES, SnapshotError, corrupt } from "./snapshot.ts";
 import type { Spawned } from "./Spawned.ts";
@@ -91,24 +91,31 @@ const FREE = -2;
 /** The number of slots: what an id's generation is multiplied by. */
 const SLOTS = INDEX_MASK + 1;
 /**
- * A singleton as a moment keeps it: a copy of its one row without the fields
- * of a kind a moment keeps no copy of, and whether it was written. A moment
- * shares the last one kept while the singleton is not written since.
+ * A singleton as a moment keeps it: its row of values, with a copy of each
+ * `Field.array`, and without a field of a kind a moment keeps no copy of. A
+ * moment shares the last one kept while the singleton is not written since.
+ * It makes no column: with a typed array made for each field, a capture of
+ * 100 singletons, each written since the last, measured 15.9 µs against
+ * 6.5 µs (`captureSingles`).
  */
 const keptSingle = (single: Single, at: number): KeptSingle => {
   if (single.kept !== undefined && single.version <= single.keptAt) {
     single.keptAt = at;
     return single.kept;
   }
-  const { def } = single;
-  const columns: Columns = {};
+  const { columns, def } = single;
+  const row: Record<string, unknown> = {};
   for (let f = 0; f < def.fields.length; f++) {
     if (isKept(def.kinds[f]!)) {
       const name = def.fields[f]!;
-      columns[name] = single.columns[name]!.slice();
+      const column = columns[name]!;
+      row[name] =
+        def.lengths[f] === undefined
+          ? column[0]
+          : (column as NumberColumn).slice();
     }
   }
-  const kept = { single, def, columns, written: single.written };
+  const kept = new KeptSingle(single, row, single.written);
   single.kept = kept;
   single.keptAt = at;
   return kept;
@@ -121,6 +128,7 @@ const keptSingle = (single: Single, at: number): KeptSingle => {
  */
 const putBackSingle = (single: Single, kept: KeptSingle): void => {
   const { def } = single;
+  const { row } = kept;
   for (let f = 0; f < def.fields.length; f++) {
     const kind = def.kinds[f]!;
     const name = def.fields[f]!;
@@ -128,10 +136,10 @@ const putBackSingle = (single: Single, kept: KeptSingle): void => {
     if (!isKept(kind)) {
       const initial = single.initial?.[name];
       to[0] = initial === undefined ? FIELD_KINDS[kind].blank : initial;
-    } else if (isBoxed(kind)) {
-      to[0] = kept.columns[name]![0];
+    } else if (def.lengths[f] === undefined) {
+      to[0] = row[name];
     } else {
-      (to as NumberColumn).set(kept.columns[name] as NumberColumn);
+      (to as NumberColumn).set(row[name] as NumberColumn);
     }
   }
 };
@@ -2522,7 +2530,8 @@ export class World {
    * the ids to come, the tables, the sets and the singletons as they were,
    * and each store's moment. The generation of each slot is worked out from
    * the entities and the freed slots the moment holds, once in each read of
-   * the moment that asks for it.
+   * the moment that asks for it. A singleton's columns are made once, by the
+   * first read of any moment that holds its `KeptSingle` and asks for them.
    */
   private holdingAt(moment: Moment, call: string): Holding {
     if (!this.moments.has(moment)) {

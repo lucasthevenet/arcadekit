@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect } from "effect";
 
 import {
   Component,
@@ -8,7 +9,7 @@ import {
   Field,
   readSnapshot,
 } from "../src/Ecs/index.ts";
-import { Query } from "../src/index.ts";
+import { App, Query, Singleton, System, Timeline } from "../src/index.ts";
 import {
   Aura,
   Body,
@@ -229,5 +230,158 @@ describe("a moment the world has left", () => {
     );
     expect(() => world._snapshotAt(moment)).toThrow(/did not capture/);
     expect(() => world._contentsAt(moment)).toThrow(/did not capture/);
+  });
+});
+
+/**
+ * Runs `body` while `Int32Array` and `Uint16Array` are kinds of themselves
+ * that count each array made of them, by `new` and by a copy, `slice`,
+ * which makes one of the kind of the array it copies. `body` is given the
+ * count so far.
+ */
+const counting = <A, E, R>(
+  body: (made: () => number) => Effect.Effect<A, E, R>
+): Effect.Effect<A, E, R> => {
+  let made = 0;
+  const real = {
+    Int32Array: globalThis.Int32Array,
+    Uint16Array: globalThis.Uint16Array,
+  };
+  class Int32 extends real.Int32Array {
+    constructor(length: number) {
+      super(length);
+      made++;
+    }
+  }
+  class Uint16 extends real.Uint16Array {
+    constructor(length: number) {
+      super(length);
+      made++;
+    }
+  }
+  return Effect.acquireUseRelease(
+    Effect.sync(() => {
+      Object.assign(globalThis, { Int32Array: Int32, Uint16Array: Uint16 });
+    }),
+    () => body(() => made),
+    () =>
+      Effect.sync(() => {
+        Object.assign(globalThis, real);
+      })
+  );
+};
+
+describe("a moment's singleton", () => {
+  // Its fields are of two kinds no other part of a capture, a rewind or a
+  // read makes an array of, so the count is of the singleton's columns
+  // alone: the world's two, made before the count starts, and a moment's.
+  const Clock = Component.singleton(
+    "moment/Clock",
+    { ticks: Field.i32, lives: Field.u16 },
+    { ticks: 0, lives: 3 }
+  );
+
+  it.effect(
+    "is made into columns by the first read of a moment that holds it, once, and by no capture or rewind",
+    () =>
+      counting((made) =>
+        Effect.sync(() => {
+          const world = new EcsWorld({ seed: 3 });
+          world.singleton(Clock).ticks = 1;
+          const before = made();
+          const first = world._capture();
+          world.singleton(Clock).ticks = 2;
+          const second = world._capture();
+          // Not written since: the same row as the moment before.
+          const third = world._capture();
+          world.singleton(Clock).lives = 2;
+          world._rewind(first, []);
+          world._rewind(third, []);
+          expect(made() - before).toBe(0);
+
+          // The first read makes its two columns, and the others read them.
+          const hash = world._hashAt(second);
+          expect(made() - before).toBe(2);
+          const saved = world._snapshotAt(second);
+          const contents = world._contentsAt(second);
+          expect(world._hashAt(third)).toBe(hash);
+          expect(world._snapshotAt(third)).toEqual(saved);
+          expect(world._contentsAt(third)).toEqual(contents);
+          expect(made() - before).toBe(2);
+          expect(contents.singletons[Clock.component.name]).toEqual({
+            ticks: 2,
+            lives: 3,
+          });
+        })
+      )
+  );
+
+  it.effect(
+    "is made into columns by the first Timeline.contents of a moment, once, and by no Timeline.capture",
+    () => {
+      const Ticks = Singleton.define(
+        "moment/Ticks",
+        { ticks: Field.i32 },
+        { ticks: 0 }
+      );
+      const Count = System.tick("moment/Count", function* () {
+        (yield* Singleton.Write(Ticks)).ticks++;
+      });
+      return counting((made) =>
+        Effect.gen(function* () {
+          const app = yield* App.make(App.define({ systems: [Count] }));
+          yield* app.tick(1 / 60);
+          const before = made();
+          const moment = yield* Timeline.capture(app);
+          yield* app.tick(1 / 60);
+          expect(made() - before).toBe(0);
+          const first = Timeline.contents(moment);
+          expect(made() - before).toBe(1);
+          expect(Timeline.contents(moment)).toEqual(first);
+          expect(made() - before).toBe(1);
+          expect(first.singletons[Ticks.component.name]).toEqual({ ticks: 1 });
+        })
+      );
+    }
+  );
+
+  it("puts back a field of every kind, and reads as it did after the rewind and after a write to the world's Field.array", () => {
+    const whole = wholeWorld();
+    const { followers, hub, world } = whole;
+    const atMoment = readNow(whole);
+    const moment = world._capture();
+    const readMoment = () => ({
+      hash: world._hashAt(moment),
+      saved: world._snapshotAt(moment),
+      contents: world._contentsAt(moment),
+    });
+    const then = readMoment();
+    expect(then).toEqual({
+      hash: atMoment.fullHash,
+      saved: atMoment.saved,
+      contents: lessTransient(atMoment.contents),
+    });
+
+    Object.assign(world.singleton(Score), sheetOf(8, hub));
+    world._rewind(moment, []);
+    // Back as it was, less the transient field, which takes the
+    // singleton's initial value.
+    const back = readNow(whole);
+    expect(back.fullHash).toBe(atMoment.fullHash);
+    expect(back.saved).toEqual(atMoment.saved);
+    expect(lessTransient(back.contents)).toEqual(
+      lessTransient(atMoment.contents)
+    );
+    expect(world.singleton(Score)).toMatchObject({
+      ...sheetOf(7, followers[0]),
+      handle: sheetOf(0, undefined).handle,
+    });
+    expect(readMoment()).toEqual(then);
+
+    // A Field.array is written where it is: the moment holds a copy.
+    world.singleton(Score, { writes: true }).heights[0] = 99;
+    world.singleton(Score, { writes: true }).counts[1] = 1;
+    expect(world.singleton(Score).heights[0]).toBe(99);
+    expect(readMoment()).toEqual(then);
   });
 });

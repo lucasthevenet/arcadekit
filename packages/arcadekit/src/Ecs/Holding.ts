@@ -56,9 +56,10 @@ export interface HeldSet {
 }
 
 /**
- * A singleton as a holding describes it: its one row, and whether the world
- * had written it. A world's `Single` is one, and a moment's `KeptSingle`
- * another.
+ * A singleton as a holding describes it: its one row, as columns, and
+ * whether the world had written it. A world's `Single` is one, and a
+ * moment's `KeptSingle` another, which makes its columns the first time a
+ * walk reads them. A walk reads them only of a singleton whose row it reads.
  *
  * @internal
  */
@@ -277,16 +278,17 @@ export const hashOf = (holding: Holding, hashing: Hashing): number => {
   // only been read holds its initial value, which no simulation can tell
   // from its not being there.
   const { singles } = holding;
+  const singlesCached = cache?.singles;
   for (let g = 0; g < singles.length; g++) {
     const single = singles[g]!;
-    const { columns, def } = single;
+    const { def } = single;
     if (!single.written || def === without) {
       continue;
     }
     h = add(add(h, SINGLETON), shapes[def.id]!);
-    const cached = cache?.singles[g];
+    const cached = singlesCached?.[g];
     if (cached === undefined || cached.version > cached.hashedAt) {
-      const sub = rowsHash(def, columns, 1);
+      const sub = rowsHash(def, single.columns, 1);
       if (cached !== undefined) {
         cached.hash = sub;
         cached.hashedAt = at;
