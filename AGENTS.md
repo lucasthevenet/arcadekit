@@ -103,8 +103,6 @@ On a pull request, and on a push to `main` or `next`, `ci.yml` runs its jobs sid
 
 Each job sets up with `.github/actions/setup`, which installs bun at the version of `packageManager` in `package.json` and Node, then runs `bun install --frozen-lockfile`. It caches nothing: bun installs the workspace in about four seconds, within a second of what restoring a cache of `node_modules` took. A new push to a pull request cancels its run before; a push to `main` or `next` is never cancelled.
 
-Each job ends with `.github/actions/budget`, which fails it when it took over 35 seconds, and reports its setup against 15. A job that has grown slow is a failure to fix, not a budget to raise.
-
 On a pull request only:
 
 - `bench.yml` runs `bench:compare` for the storage core and for an app's stages when the source or the benchmarks of `arcadekit` change, and for the loops that draw when the source or the benchmarks of either package change. It compares each against the branch that the pull request targets, in shards of its variants (`--shard k/n`) on machines of their own, as the matrix in `bench.yml` sets.

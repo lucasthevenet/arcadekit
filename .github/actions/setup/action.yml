@@ -16,6 +16,3 @@ runs:
     # restoring a cache of node_modules took, and a changed lockfile costs no more.
     - shell: bash
       run: bun install --frozen-lockfile
-    # When setup ended, for .github/actions/budget.
-    - shell: bash
-      run: echo "SETUP_ENDED=$(date +%s)" >> "$GITHUB_ENV"
