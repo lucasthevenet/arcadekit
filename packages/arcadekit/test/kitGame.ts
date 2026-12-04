@@ -4,7 +4,7 @@
  * save can hold, in fields of every kind, so that a change to the kit that
  * stops a save of an earlier build from loading fails its test.
  */
-import { Effect, Schema } from "effect";
+import { Effect, Random as EffectRandom, Schema } from "effect";
 
 import {
   Action,
@@ -190,7 +190,8 @@ export const Kit = App.define({ plugins: [Rules] });
 
 /**
  * A save of the kit's game taken with actions queued and events waiting to be
- * read.
+ * read. It is taken under a seeded `Random` of Effect's, which the app draws
+ * the save's id from, so that every run takes the same bytes.
  */
 export const played = Effect.gen(function* () {
   const app = yield* App.make(Kit, { seed: 1 });
@@ -210,5 +211,5 @@ export const played = Effect.gen(function* () {
   yield* app.dispatch(Nudge);
   yield* app.dispatch(Timeline.Undo);
   yield* app.enqueue(Input.Report, { up: ["Space"] });
-  return yield* Save.make(app);
+  return yield* Save.make(app).pipe(EffectRandom.withSeed("kit"));
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { App, Resource, Save } from "arcadekit";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Random } from "effect";
 
 import { keepWhenWriting, kept } from "../../../tooling/build/saves.ts";
 import { Demo, Launch, Thaw } from "./game.ts";
@@ -19,6 +19,7 @@ const saves = kept(SAVES);
 const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   "0.7.0-2026-12-03.2.save": [],
   "0.7.0-2026-12-03.save": [],
+  "0.7.0-2026-12-04.save": [],
 };
 
 const played = Effect.gen(function* () {
@@ -30,7 +31,8 @@ const played = Effect.gen(function* () {
     yield* app.tick(1 / 60);
   }
   yield* app.enqueue(Launch, { speed: 30 });
-  return yield* Save.make(app);
+  // Under a seed: the save's id, and so its bytes, are the same on every run.
+  return yield* Save.make(app).pipe(Random.withSeed("demo"));
 });
 
 describe("each save of the demo that a build wrote", () => {
@@ -65,6 +67,9 @@ it.effect(
       expect(fitted.save).toBe(save);
       const bytes = Save.encode(save);
       expect(yield* Save.decode(bytes)).toEqual(save);
+      // Played again, the same bytes: a second run of `bun run saves` writes
+      // nothing.
+      expect(Save.encode(yield* played)).toEqual(bytes);
       keepWhenWriting(SAVES, bytes);
     }).pipe(Effect.provide(runs))
 );
