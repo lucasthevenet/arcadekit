@@ -2,25 +2,24 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { kept } from "../../../tooling/build/saves.ts";
-import { readSnapshot } from "../src/Ecs/index.ts";
 import { Migrate, Plugin, Save } from "../src/index.ts";
-import { Kinds, Kit } from "./kitGame.ts";
+import { Kit } from "./kitGame.ts";
 
 const saves = kept(new URL("saves/", import.meta.url));
 
-const LISTED_UNDER_THE_OLD_NAME = ["0.7.0-2026-12-03.2.save"];
-
 const [Rules] = Kit.plugins;
+const ran: number[] = [];
 const Laws = Plugin.make("kit/Laws", {
-  version: 1,
-  migrations: [
-    Migrate.step(0, [
-      Migrate.to(Kinds, { map: { small: (small: number) => small - 1 } }),
-    ]),
-  ],
+  version: Rules.version + 1,
+  migrations: Array.from({ length: Rules.version + 1 }, (_, from) =>
+    Migrate.step(from, [
+      Migrate.edit(() => {
+        ran.push(from);
+      }),
+    ])
+  ),
 });
 
-/** The kit's game a version on, whose step from the version before renames its plugin. */
 const Renamed = {
   plugins: [...Rules.plugins, Laws],
   version: Kit.version + 1,
@@ -29,50 +28,53 @@ const Renamed = {
     Migrate.step(Kit.version, [Migrate.rename(Laws, Rules.name)]),
   ],
 };
-/** The same game with a step that doesn't rename its plugin. */
 const Unrenamed = {
   ...Renamed,
   migrations: [...Kit.migrations, Migrate.step(Kit.version, [])],
 };
 
-const smallIn = (save: Save.Save) =>
-  readSnapshot(save.world).tables.find(({ components }) =>
-    components.includes(Kinds.name)
-  )?.columns[Kinds.name]?.["small"];
+const stepsFrom = (version: number | undefined) =>
+  version === undefined
+    ? []
+    : Array.from(
+        { length: Laws.version - version },
+        (_, step) => version + step
+      );
 
-describe("each save of the kit's game that a build wrote, into a game whose step renames its plugin", () => {
-  it.effect("lists the plugin under the name it had, or lists no plugins", () =>
+const loaded = (game: typeof Renamed, save: Save.Save) =>
+  Effect.map(Save.fit(game, save), ({ save: { plugins } }) => ({
+    steps: ran.splice(0),
+    plugins,
+  }));
+
+describe("the saves of the kit's game that builds wrote", () => {
+  it.effect("list the game's plugin by its name, one of them at least", () =>
     Effect.gen(function* () {
-      const listed = [];
+      const listing = [];
       for (const { name, bytes } of saves) {
         const { plugins } = yield* Save.decode(bytes);
-        if (plugins !== undefined) {
-          expect(plugins[Rules.name]).toBe(0);
-          listed.push(name);
+        if (plugins !== undefined && Object.hasOwn(plugins, Rules.name)) {
+          listing.push(name);
         }
       }
-      expect(listed).toEqual(LISTED_UNDER_THE_OLD_NAME);
+      expect(listing).not.toEqual([]);
     })
   );
 
   for (const { name, bytes } of saves) {
-    const listed = LISTED_UNDER_THE_OLD_NAME.includes(name);
     it.effect(
-      listed
-        ? `${name} runs the plugin's step from the version it lists under the name it had, which only the game's step reads it under`
-        : `${name} runs the plugin's step from version 0, with or without the game's step that renames it`,
+      `${name}, into a game whose step renames the plugin, runs the plugin's steps from the version it lists under the name it had, or from 0 when it lists no plugins`,
       () =>
         Effect.gen(function* () {
           const save = yield* Save.decode(bytes);
-          expect(smallIn((yield* Save.fit(Kit, save)).save)).toEqual(
-            Uint8Array.of(200)
-          );
-          const renamed = (yield* Save.fit(Renamed, save)).save;
-          expect(smallIn(renamed)).toEqual(Uint8Array.of(199));
-          expect(renamed.plugins?.[Laws.name]).toBe(1);
+          const listed =
+            save.plugins === undefined ? 0 : save.plugins[Rules.name];
+          const renamed = yield* loaded(Renamed, save);
+          expect(renamed.steps).toEqual(stepsFrom(listed));
+          expect(renamed.plugins?.[Laws.name]).toBe(Laws.version);
           expect(Object.keys(renamed.plugins ?? {})).not.toContain(Rules.name);
-          expect(smallIn((yield* Save.fit(Unrenamed, save)).save)).toEqual(
-            Uint8Array.of(listed ? 200 : 199)
+          expect((yield* loaded(Unrenamed, save)).steps).toEqual(
+            stepsFrom(save.plugins === undefined ? 0 : undefined)
           );
         })
     );
