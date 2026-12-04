@@ -210,6 +210,49 @@ const putBack = (app: Game, moment: Moment, again: boolean): void => {
   commands.apply();
 };
 
+/**
+ * What a game held at a moment: its tick, and its entities, its singletons
+ * and its stores, as `app.inspect()` gives them.
+ *
+ * @category Models
+ */
+export type Contents = Pick<
+  App.Inspection,
+  "tick" | "entities" | "singletons" | "stores"
+>;
+
+/**
+ * Returns what a game held at a moment `Timeline.capture` took: its tick,
+ * every live entity with its components, its singletons and what its stores
+ * held, as `app.inspect()` gave them then, in objects made for the call. A
+ * `transient` field is left out, since a moment holds no copy of it.
+ *
+ *   const moment = yield* Timeline.capture(app)
+ *   yield* app.tick(1 / 60)
+ *   Timeline.contents(moment).entities         // as they were before the tick
+ *
+ * It reads the moment alone. The game stays where it is, and plays on as it
+ * would have: its hash, its contents and its next ticks are the same. It
+ * reads a moment of any app of this program, at any time, even one of a
+ * future that a rewind gave up. It throws for a moment that
+ * `Timeline.capture` did not take.
+ *
+ * **When to use**
+ *
+ * Use to show a game at a tick it has left, as a time machine for a game
+ * does, without going back to it.
+ *
+ * @category Running
+ */
+export const contents = (moment: Moment): Contents => {
+  if (!(moment instanceof Held)) {
+    throw new Error(
+      "Timeline.contents() was given a moment that Timeline.capture did not take. A moment is of one app, in one run of the program."
+    );
+  }
+  return { tick: moment.tick, ...moment.of._contentsAt(moment.world) };
+};
+
 // --- turns: what an undo goes back to, and a redo forward to ------------------------
 
 /**
