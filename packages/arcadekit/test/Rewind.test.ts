@@ -657,9 +657,9 @@ describe("what the stages between ticks hear across a rewind", () => {
             yield* session.tick(DELTA);
             yield* app.frame();
           }
-          expect((yield* app.inspect()).stores[Event.STORE]).toEqual({
-            "rw/Rang": [{ n: 5 }, { n: 5 }],
-          });
+          expect((yield* app.inspect()).stores[Event.STORE]).toEqual([
+            { name: "rw/Rang", waiting: [{ n: 5 }, { n: 5 }], read: {} },
+          ]);
           heard.frame.length = 0;
           yield* session.rewind(back);
           for (let i = 0; i < 4; i++) {

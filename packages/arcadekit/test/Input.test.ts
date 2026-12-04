@@ -765,10 +765,9 @@ describe("the input stage", () => {
           yield* alone.input();
           yield* alone.tick(1);
         }
-        expect((yield* alone.inspect()).stores).not.toHaveProperty([
-          Event.STORE,
-          Done.name,
-        ]);
+        expect(
+          (yield* alone.inspect()).stores[Event.STORE] ?? []
+        ).not.toContainEqual(expect.objectContaining({ name: Done.name }));
         expect(heard).toEqual([1, 3]);
       })
   );

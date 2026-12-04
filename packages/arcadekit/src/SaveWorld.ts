@@ -9,7 +9,7 @@ import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
 import type { SnapshotContents } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
-import type { Store } from "./Ecs/Store.ts";
+import type { Encoded, Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { EventBus } from "./EventBus.ts";
 import type { Migration } from "./Migrate.ts";
@@ -444,11 +444,6 @@ export class Visits implements Store<undefined> {
     this.saved = saved;
   }
 
-  save(): unknown {
-    const saved = this.world.saveChanges(this.saved);
-    return saved.length === 0 ? undefined : saved;
-  }
-
   load(data: unknown): void {
     const saved = Schema.decodeUnknownExit(VisitsData)(data);
     if (Exit.isFailure(saved)) {
@@ -460,13 +455,19 @@ export class Visits implements Store<undefined> {
     this.world.restoreChanges(saved.value);
   }
 
-  hashed(): unknown {
-    return undefined;
-  }
-
   // A moment's are kept by whoever captures it, who says whose it holds.
   capture(): undefined {
     return undefined;
+  }
+
+  /**
+   * What the world's logs hold now, of the readers whose place a snapshot
+   * holds, whatever the moment: its moment holds none of it. The hash
+   * doesn't cover it.
+   */
+  encode(): Encoded | undefined {
+    const saved = this.world.saveChanges(this.saved);
+    return saved.length === 0 ? undefined : { saved, hashed: undefined };
   }
 
   rewind(): void {}
@@ -479,10 +480,6 @@ export class Visits implements Store<undefined> {
   rollback(): void {}
 
   commit(): void {}
-
-  contents(): unknown {
-    return undefined;
-  }
 }
 
 /**

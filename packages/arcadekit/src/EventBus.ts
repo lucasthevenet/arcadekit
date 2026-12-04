@@ -3,7 +3,7 @@ import { Cause, Exit, Schema } from "effect";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { isPlain } from "./Ecs/Store.ts";
-import type { Store } from "./Ecs/Store.ts";
+import type { Encoded, Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { STORE, decode, encode } from "./Event.ts";
 import type {
@@ -103,7 +103,7 @@ interface WaitingMoment {
 }
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-/** What a snapshot holds of the waiting events: `Waiting.save`. */
+/** What a snapshot holds of the waiting events: what `Waiting.encode` saves. */
 const SavedWaiting = Schema.Array(
   Schema.Struct({
     name: Schema.String,
@@ -114,7 +114,7 @@ const SavedWaiting = Schema.Array(
 
 /**
  * What a snapshot holds of one event's payloads waiting to be read: an entry
- * of `Waiting.save`.
+ * of what `Waiting.encode` saves.
  *
  * @internal
  */
@@ -309,45 +309,6 @@ class Waiting implements Store<WaitingMoment> {
 
   // --- what the world asks of a store ----------------------------------------
 
-  /** The channels that hold anything, in order of name. */
-  private held(): Channel<unknown>[] {
-    return this.order
-      .filter((channel) => channel.values.length > 0)
-      .toSorted((a, b) =>
-        a.def.name < b.def.name ? -1 : a.def.name > b.def.name ? 1 : 0
-      );
-  }
-
-  save(): unknown {
-    const out: (typeof SavedWaiting.Type)[number][] = [];
-    for (const { base, def, readers, values } of this.held()) {
-      const waiting = values.map((payload) => {
-        const data = encode(def, payload);
-        if (Exit.isFailure(data)) {
-          throw new SnapshotError(
-            "cannot be saved",
-            `Can't save ${labelOf(def.name)}: ${describeFailure(data.cause)}`
-          );
-        }
-        if (!isPlain(data.value)) {
-          throw new SnapshotError(
-            "cannot be saved",
-            `Can't save ${labelOf(def.name)}: its schema did not turn one into plain data.`
-          );
-        }
-        return data.value;
-      });
-      const read: Record<string, number> = {};
-      for (const [reader, at] of readers) {
-        if (at > base) {
-          read[reader] = Math.min(at - base, values.length);
-        }
-      }
-      out.push({ name: def.name, waiting, read });
-    }
-    return out.length === 0 ? undefined : out;
-  }
-
   eventNamed(name: string): Event<unknown> | undefined {
     return this.names.get(name) ?? defined.get(name);
   }
@@ -389,22 +350,6 @@ class Waiting implements Store<WaitingMoment> {
     }
   }
 
-  hashed(): unknown {
-    const held = this.held();
-    if (held.length === 0) {
-      return undefined;
-    }
-    return held.map(({ def, values }) => [
-      def.name,
-      values.map((payload) => {
-        // A payload its schema refuses counts as null, on every machine
-        // alike: nothing checks what is emitted, and a hash doesn't fail.
-        const data = encode(def, payload);
-        return Exit.isFailure(data) ? null : data.value;
-      }),
-    ]);
-  }
-
   capture(): WaitingMoment {
     return {
       channels: this.order.map((channel) => ({
@@ -415,6 +360,61 @@ class Waiting implements Store<WaitingMoment> {
       })),
       emitted: this.emitted.slice(),
     };
+  }
+
+  /**
+   * A save holds, for each event that has any waiting, in order of name,
+   * their payloads in JSON form and how many of them each reader has read.
+   * The hash covers the payloads alone. A payload that has no saved form
+   * refuses the save, and a save holds it as null: one its event's schema
+   * refuses, which the hash covers as null too, on every machine alike since
+   * nothing checks what is emitted, and one whose JSON form is not plain
+   * data, which the hash covers as it is.
+   */
+  encode({ channels }: WaitingMoment): Encoded | undefined {
+    const held = channels
+      .filter(({ values }) => values.length > 0)
+      .toSorted(({ channel: a }, { channel: b }) =>
+        a.def.name < b.def.name ? -1 : a.def.name > b.def.name ? 1 : 0
+      );
+    if (held.length === 0) {
+      return undefined;
+    }
+    let refused: string | undefined;
+    const saved: SavedChannel[] = [];
+    const hashed: [string, unknown[]][] = [];
+    for (const { base, channel, readers, values } of held) {
+      const { def } = channel;
+      const waiting: unknown[] = [];
+      const covered: unknown[] = [];
+      for (const payload of values) {
+        const data = encode(def, payload);
+        let json: unknown = null;
+        let problem: string | undefined;
+        if (Exit.isSuccess(data)) {
+          json = data.value;
+          if (!isPlain(json)) {
+            problem = "its schema did not turn one into plain data.";
+          }
+        } else {
+          problem = describeFailure(data.cause);
+        }
+        if (problem !== undefined) {
+          refused ??= `Can't save ${labelOf(def.name)}: ${problem}`;
+        }
+        waiting.push(problem === undefined ? json : null);
+        covered.push(json);
+      }
+      const read: Record<string, number> = {};
+      for (const [reader, at] of readers) {
+        if (at > base) {
+          read[reader] = Math.min(at - base, values.length);
+        }
+      }
+      saved.push({ name: def.name, waiting, read });
+      hashed.push([def.name, covered]);
+    }
+    return { saved, hashed, ...(refused === undefined ? {} : { refused }) };
   }
 
   rewind(moment: WaitingMoment): void {
@@ -467,11 +467,6 @@ class Waiting implements Store<WaitingMoment> {
   commit(): void {
     this.recording = false;
     this.moved.length = 0;
-  }
-
-  contents(): unknown {
-    const held = this.hashed() as [string, unknown[]][] | undefined;
-    return held === undefined ? undefined : Object.fromEntries(held);
   }
 }
 

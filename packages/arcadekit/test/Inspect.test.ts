@@ -177,14 +177,14 @@ describe("app.inspect", () => {
         const { stores } = yield* app.inspect();
         expect(stores).toEqual({
           [Action.INTAKE]: {
-            queued: [{ name: "in/Strike", payload: { by: 6 }, from: null }],
+            queued: [{ name: "in/Strike", payload: { by: 6 } }],
           },
-          [Event.STORE]: { "in/Hit": [{ by: 5 }] },
+          [Event.STORE]: [{ name: "in/Hit", waiting: [{ by: 5 }], read: {} }],
         });
         // Copies: writing them changes nothing of the game.
-        (stores[Event.STORE] as Record<string, { by: number }[]>)[
-          "in/Hit"
-        ]![0]!.by = 100;
+        (
+          stores[Event.STORE] as { waiting: { by: number }[] }[]
+        )[0]!.waiting[0]!.by = 100;
         expect(world.hash()).toBe(hash);
         yield* app.tick(1 / 60);
         yield* app.tick(1 / 60);

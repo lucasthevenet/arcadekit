@@ -324,15 +324,7 @@ export class Log implements Store<Since> {
 
   // --- what the world asks of a store: only to go back with it -----------------
 
-  save(): unknown {
-    return undefined;
-  }
-
   load(): void {}
-
-  hashed(): unknown {
-    return undefined;
-  }
 
   capture(): Since {
     return {
@@ -351,6 +343,11 @@ export class Log implements Store<Since> {
     return since.loads === this.loads
       ? undefined
       : "captured before the app loaded a save, of the game the load replaced. To go back there, save that game and load the save.";
+  }
+
+  // No snapshot holds it, and the hash doesn't cover it.
+  encode(): undefined {
+    return undefined;
   }
 
   /**
@@ -416,10 +413,6 @@ export class Log implements Store<Since> {
   rollback(): void {}
 
   commit(): void {}
-
-  contents(): unknown {
-    return undefined;
-  }
 
   /** The game as it was played: all of it, or what came since a save of it. */
   record(since: Save.Save | undefined): Recording {

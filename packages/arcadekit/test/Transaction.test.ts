@@ -4,6 +4,7 @@ import { Cause, Effect, Exit, Schema } from "effect";
 import { entityOf } from "../src/Ecs/component.ts";
 import { CommandBuffer, World as EcsWorld } from "../src/Ecs/index.ts";
 import { Component } from "../src/Ecs/index.ts";
+import { savedChannels } from "../src/EventBus.ts";
 import type { JsonValue, Spawned } from "../src/index.ts";
 import {
   Action,
@@ -707,7 +708,9 @@ const untouched = Effect.fnUntraced(function* (ticks: number) {
 
 /** The names of the events waiting to be read, as `app.inspect()` has them. */
 const waiting = Effect.fnUntraced(function* (app: App.Any) {
-  return Object.keys((yield* app.inspect()).stores[Event.STORE] ?? {});
+  const saved = savedChannels((yield* app.inspect()).stores[Event.STORE] ?? []);
+  assert(saved !== undefined);
+  return saved.map(({ name }) => name);
 });
 
 /** A game that begins with a body at each place, and the ids they are given. */
