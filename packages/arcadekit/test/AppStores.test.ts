@@ -591,6 +591,48 @@ describe("the hash of an app's world", () => {
   );
 });
 
+describe("a world that holds the app's stores", () => {
+  /** A world with the stores an app keeps in its world, and nothing else. */
+  const bare = () => {
+    const world = new EcsWorld({ seed: 1 });
+    return { world, ...storesOf(world) };
+  };
+  const empty = bare().world.snapshot();
+
+  it("loads a snapshot while its intake rests with nothing queued", () => {
+    const { intake, world } = bare();
+    intake.wanted = false;
+    world.load(empty);
+    expect(world.snapshot()).toEqual(empty);
+  });
+
+  it("loads a snapshot once a change query has looked, with nothing to visit", () => {
+    const { world } = bare();
+    world.view(Moved, "as/Watch").entities();
+    world.load(empty);
+    expect(world.snapshot()).toEqual(empty);
+  });
+
+  it("refuses a snapshot while an action is queued", () => {
+    const { intake, world } = bare();
+    intake.queued.push({
+      name: Move.name,
+      payload: { at: "1970-01-01T00:00:01.000Z", dx: 2 },
+      codec: undefined,
+      entry: undefined,
+      from: undefined,
+    });
+    expect(() => world.load(empty)).toThrow(/fills an empty world/);
+  });
+
+  it("refuses a snapshot while an event waits", () => {
+    const { events, world } = bare();
+    events.reader = "as/Say";
+    events.handle(Unheard).emit(1);
+    expect(() => world.load(empty)).toThrow(/fills an empty world/);
+  });
+});
+
 describe("what app.inspect() shows of the stores", () => {
   it.effect("is what a save holds of each, by the store's name", () =>
     Effect.gen(function* () {
