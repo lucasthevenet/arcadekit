@@ -14,6 +14,7 @@ import {
   Field,
   Query,
   Save,
+  Seed,
   Singleton,
   System,
   Time,
@@ -354,7 +355,7 @@ const churn = (app: Played, random: () => number, spawned: Entity[]): void => {
 
 /** The game played at random from a seed, capturing a moment at each step and rewinding now and then. */
 const playAtRandom = Effect.fnUntraced(function* (seed: number, steps: number) {
-  const app = yield* App.make(Game);
+  const app = yield* App.make(Game).pipe(Seed.withSeed(0));
   const random = seeded(seed);
   const spawned: Entity[] = [];
   const moments: Timeline.Moment[] = [];
@@ -499,7 +500,7 @@ const forbidShared = (
  * singleton written and one only read, and an event that waits.
  */
 const spread = Effect.fnUntraced(function* () {
-  const app = yield* App.make(Game);
+  const app = yield* App.make(Game).pipe(Seed.withSeed(0));
   const { world } = partsOf(app);
   const sheet = world.spawn(
     Sheet.of(sheetOf(1, undefined)),
@@ -605,7 +606,7 @@ describe("Timeline.difference", () => {
 
   it.effect("is empty for two moments with nothing between them", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Game);
+      const app = yield* App.make(Game).pipe(Seed.withSeed(0));
       const { world } = partsOf(app);
       world.spawn(Spot.of({ x: 1, y: 2 }), Heat.of({ degrees: 3 }));
       yield* app.tick(1 / 60);
@@ -627,7 +628,7 @@ describe("Timeline.difference", () => {
     "lists an entity spawned under added and one despawned under removed, each with its components as Timeline.contents shows them at its moment, in their order",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const { world } = partsOf(app);
         const gone = world.spawn(
           Spot.of({ x: 1, y: 2 }),
@@ -660,7 +661,7 @@ describe("Timeline.difference", () => {
     "takes a slot freed and used again for one entity removed and another added",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const { world } = partsOf(app);
         const gone = world.spawn(Spot.of({ x: 1, y: 2 }));
         const first = yield* Timeline.capture(app);
@@ -684,7 +685,7 @@ describe("Timeline.difference", () => {
     "lists a component gained, lost and written of an entity both hold, with one side where the entity lacks it, its table's components in order of name, then its sparse ones",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const { world } = partsOf(app);
         const spot = world.spawn(
           Spot.of({ x: 1, y: 2 }),
@@ -751,7 +752,7 @@ describe("Timeline.difference", () => {
     "lists no component that an entity took unchanged to another table, but the one it gained",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const { world } = partsOf(app);
         const others = [1, 2, 3].map((x) => world.spawn(Spot.of({ x, y: x })));
         const spot = others[1]!;
@@ -774,7 +775,7 @@ describe("Timeline.difference", () => {
     "lists one record of an entity two of whose table components were written where it is, its components in order of name",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const { world } = partsOf(app);
         const entity = world.spawn(
           Spot.of({ x: 1, y: 2 }),
@@ -800,7 +801,7 @@ describe("Timeline.difference", () => {
 
   it.effect("lists a sparse component gained, written and lost", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Small);
+      const app = yield* App.make(Small).pipe(Seed.withSeed(0));
       const { world } = partsOf(app);
       const spot = world.spawn(Spot.of({ x: 1, y: 2 }));
       const moments = [yield* Timeline.capture(app)];
@@ -827,7 +828,7 @@ describe("Timeline.difference", () => {
     "lists a singleton first written with the one side and written again with both, and not one written with what it holds",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const { world } = partsOf(app);
         const moments = [yield* Timeline.capture(app)];
         world.singleton(Counter).n = 1;
@@ -852,7 +853,7 @@ describe("Timeline.difference", () => {
     "lists a singleton first read with its initial value, though the hash is the same, and not one only read then written with its initial value, though the hash differs",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const { world } = partsOf(app);
         const moments = [yield* Timeline.capture(app)];
         void world.singleton(Counter).n;
@@ -879,7 +880,7 @@ describe("Timeline.difference", () => {
     "lists the actions queued under their store, as Timeline.contents shows them",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         yield* app.tick(1 / 60);
         const first = yield* Timeline.capture(app);
         yield* app.enqueue(Drop, { x: 1 });
@@ -901,7 +902,7 @@ describe("Timeline.difference", () => {
     "lists an event waiting to be read, and then read, under their store, as Timeline.contents shows them",
     () =>
       Effect.gen(function* () {
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const moments = [yield* Timeline.capture(app)];
         // Emitted, and waiting.
         yield* app.tick(1 / 60);
@@ -927,11 +928,11 @@ describe("Timeline.difference", () => {
     "gives what a save holds of a store as a copy, which a write to does not reach the moment",
     () =>
       Effect.gen(function* () {
-        const played = yield* App.make(Small);
+        const played = yield* App.make(Small).pipe(Seed.withSeed(0));
         yield* played.enqueue(Drop, { x: 1 });
         // An action a save loaded waits in its JSON form, and what a save
         // holds of the store is that form itself.
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         yield* Save.load(app, yield* Save.make(played));
         const first = yield* Timeline.capture(app);
         yield* app.enqueue(Drop, { x: 2 });
@@ -1024,7 +1025,7 @@ describe("Timeline.difference", () => {
       `${differs ? "lists" : "does not list"} ${what}, as the hash ${differs ? "tells them apart" : "takes them for the same"}`,
       () =>
         Effect.gen(function* () {
-          const app = yield* App.make(Small);
+          const app = yield* App.make(Small).pipe(Seed.withSeed(0));
           const { world } = partsOf(app);
           const entity = world.spawn(Probe.of({ ...probe, ...first }));
           const before = yield* Timeline.capture(app);
@@ -1075,7 +1076,7 @@ describe("Timeline.difference", () => {
             { count: 0 }
           ),
         });
-        const app = yield* App.make(Small);
+        const app = yield* App.make(Small).pipe(Seed.withSeed(0));
         const { world } = partsOf(app);
         const box = { count: 1 };
         const entity = world.spawn(Boxed.of({ box }));
@@ -1091,7 +1092,7 @@ describe("Timeline.difference", () => {
 
   it.effect("lists -0 as -0, and 0 as 0, each on its side", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Small);
+      const app = yield* App.make(Small).pipe(Seed.withSeed(0));
       const { world } = partsOf(app);
       const entity = world.spawn(Probe.of({ ...probe, double: 0 }));
       const before = yield* Timeline.capture(app);
@@ -1242,7 +1243,10 @@ describe("Timeline.difference", () => {
     "leaves the game as one that asked for no difference: its hash, its contents and its next ticks are the same",
     () =>
       Effect.gen(function* () {
-        const games = [yield* App.make(Game), yield* App.make(Game)] as const;
+        const games = [
+          yield* App.make(Game).pipe(Seed.withSeed(0)),
+          yield* App.make(Game).pipe(Seed.withSeed(0)),
+        ] as const;
         const randoms = [seeded(9), seeded(9)];
         const spawned: [Entity[], Entity[]] = [[], []];
         const moments: Timeline.Moment[] = [];
@@ -1299,7 +1303,7 @@ describe("Timeline.difference", () => {
       `gives the difference worked out from Timeline.contents while ${what} asks for another difference`,
       () =>
         Effect.gen(function* () {
-          const elsewhere = yield* App.make(Small);
+          const elsewhere = yield* App.make(Small).pipe(Seed.withSeed(0));
           const spots = [1, 2, 3].map((x) =>
             partsOf(elsewhere).world.spawn(Spot.of({ x, y: x }))
           );
@@ -1316,7 +1320,7 @@ describe("Timeline.difference", () => {
             value: field(ask),
           });
 
-          const app = yield* App.make(Small);
+          const app = yield* App.make(Small).pipe(Seed.withSeed(0));
           const { world } = partsOf(app);
           const entities = [0, 1, 2].map((n) =>
             world.spawn(Asking.of({ n, value: anew(ask) }))
@@ -1342,8 +1346,8 @@ describe("Timeline.difference", () => {
 
   it.effect("throws for two moments of two apps", () =>
     Effect.gen(function* () {
-      const one = yield* App.make(Small);
-      const other = yield* App.make(Small);
+      const one = yield* App.make(Small).pipe(Seed.withSeed(0));
+      const other = yield* App.make(Small).pipe(Seed.withSeed(0));
       const moment = yield* Timeline.capture(one);
       const theirs = yield* Timeline.capture(other);
       expect(() => Timeline.difference(moment, theirs)).toThrow(
@@ -1357,7 +1361,7 @@ describe("Timeline.difference", () => {
 
   it.effect("throws for a moment Timeline.capture did not take", () =>
     Effect.gen(function* () {
-      const app = yield* App.make(Small);
+      const app = yield* App.make(Small).pipe(Seed.withSeed(0));
       const moment = yield* Timeline.capture(app);
       expect(() => Timeline.difference(moment, { tick: 0 })).toThrow(
         "Timeline.difference() was given a moment that Timeline.capture did not take."
