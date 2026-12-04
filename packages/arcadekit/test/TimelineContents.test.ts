@@ -160,7 +160,7 @@ const contentsOf = ({
 });
 
 /** What a game holds now, and what its world hashes. */
-const now = Effect.fnUntraced(function* (app: Played) {
+const now = Effect.fnUntraced(function* (app: App.Any) {
   const { world } = partsOf(app);
   return {
     hash: world.hash(),
