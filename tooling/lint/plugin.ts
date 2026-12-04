@@ -2296,17 +2296,20 @@ const exportsType = (program: NodeOf<"Program">, name: string): boolean =>
   );
 
 /**
- * The layout of the packages' source, as AGENTS.md says it: no folder named internal and no file
- * internal.ts, every folder of src/ PascalCase, and a file in one of them PascalCase when it
- * exports a type or a class of its own name, camelCase when it exports none. An entry is a
- * module, and PascalCase whatever it exports, as src/Net/Relay.ts is.
+ * The layout of the packages' source: no folder named internal and no file
+ * internal.ts, every folder of src/ PascalCase, Util/ flat, a companion folder
+ * (App/ beside App.ts) has no index.ts unless that index is an entry, a file in
+ * such a companion folder does not repeat the folder's name as a prefix, and a
+ * file in a folder of src/ is PascalCase when it exports a type or class of its
+ * own name, camelCase when it exports none. An entry is a module, and PascalCase
+ * whatever it exports, as src/Net/Relay.ts is.
  */
 const layout: Rule = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "No source is in a folder named internal or named internal.ts, every folder of src/ is PascalCase, and a file in one is named after a type or a class it exports exactly when it exports one.",
+        "No source is in a folder named internal or named internal.ts, every folder of src/ is PascalCase, Util/ is flat, a companion folder has no non-entry index.ts and no folder-name prefix on its files, and a file in a folder is named after a type or a class it exports exactly when it exports one.",
     },
   },
   create: (context) => {
@@ -2324,9 +2327,11 @@ const layout: Rule = {
       ? `${file} is in a folder named internal.`
       : name === "internal"
         ? `${file} is named internal.ts.`
-        : unlike === undefined
-          ? undefined
-          : `${file} is in ${unlike}/, a folder of src/ whose name is not PascalCase, as Util/ and App/ are.`;
+        : folders[0] === "Util" && folders.length > 1
+          ? `${file} is under Util/${folders[1]}/, but Util/ is flat: every file with no subject of its own sits directly in Util/.`
+          : unlike === undefined
+            ? undefined
+            : `${file} is in ${unlike}/, a folder of src/ whose name is not PascalCase, as Util/ and App/ are.`;
     return {
       Program: (node) => {
         if (problem !== undefined) {
@@ -2334,10 +2339,57 @@ const layout: Rule = {
           return;
         }
         const filename = resolvePath(context.cwd, context.filename);
+        const workspaces = workspacesOf(context.cwd);
+        const isEntry = workspaces.some(({ entries }) => entries.has(filename));
         if (
-          folders.length === 0 ||
-          workspacesOf(context.cwd).some(({ entries }) => entries.has(filename))
+          name === "index" &&
+          folders.length === 1 &&
+          !isEntry &&
+          existsSync(
+            resolvePath(
+              context.cwd,
+              dirname(filename),
+              "..",
+              `${folders[0]}.ts`
+            )
+          )
         ) {
+          context.report({
+            node,
+            message: `${file} is index.ts of ${folders[0]}/, a companion folder beside ${folders[0]}.ts, but that index is not an entry of the package's exports. A companion folder has no index.ts; only an entry folder such as Net/ or Browser/ does. ${goesBy}`,
+          });
+          return;
+        }
+        if (folders.length === 1 && name !== "index") {
+          const folder = folders[0]!;
+          const companion = resolvePath(
+            context.cwd,
+            dirname(filename),
+            "..",
+            `${folder}.ts`
+          );
+          const folderIndex = resolvePath(
+            context.cwd,
+            dirname(filename),
+            "index.ts"
+          );
+          const folderIsEntry = workspaces.some(({ entries }) =>
+            entries.has(folderIndex)
+          );
+          if (
+            existsSync(companion) &&
+            !folderIsEntry &&
+            name.startsWith(folder) &&
+            name.length > folder.length
+          ) {
+            context.report({
+              node,
+              message: `${file} repeats ${folder}, the companion folder it sits in. A file there carries no ${folder} prefix: name it for what it is, as App/Loop.ts is, not App/AppLoop.ts. ${goesBy}`,
+            });
+            return;
+          }
+        }
+        if (folders.length === 0 || isEntry) {
           return;
         }
         const own = name.charAt(0).toUpperCase() + name.slice(1);

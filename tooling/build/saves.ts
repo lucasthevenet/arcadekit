@@ -18,16 +18,33 @@ export interface Kept {
   readonly bytes: Uint8Array;
 }
 
+/**
+ * A corpus save's name: `<package-version>-<YYYY-MM-DD>.save`, with
+ * `.<n>` before `.save` for a second of that day. Never rewrite a save.
+ */
+export const SAVE_NAME =
+  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-\d{4}-\d{2}-\d{2}(?:\.\d+)?\.save$/u;
+
+/** Whether `name` is a corpus save name this tooling will keep. */
+export const isSaveName = (name: string): boolean => SAVE_NAME.test(name);
+
 /** The saves of the corpus in `folder`, in order of name. */
 export const kept = (folder: URL): Kept[] =>
   existsSync(folder)
     ? readdirSync(folder)
         .filter((name) => name.endsWith(".save"))
         .toSorted()
-        .map((name) => ({
-          name,
-          bytes: new Uint8Array(readFileSync(new URL(name, folder))),
-        }))
+        .map((name) => {
+          if (!isSaveName(name)) {
+            throw new Error(
+              `${fileURLToPath(new URL(name, folder))} is not a corpus save name (<version>-<YYYY-MM-DD>.save).`
+            );
+          }
+          return {
+            name,
+            bytes: new Uint8Array(readFileSync(new URL(name, folder))),
+          };
+        })
     : [];
 
 const versionAndDay = (): string => {

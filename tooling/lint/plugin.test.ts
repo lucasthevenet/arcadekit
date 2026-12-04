@@ -1372,6 +1372,27 @@ const laidOut = (name: string, file: string, code: string) =>
 
 const planted = "export const planted = 1;\n";
 
+/** A workspace that also has App.ts beside App/, so companion-folder rules apply. */
+const companionLaid = (name: string, file: string, code: string) =>
+  linting(
+    name,
+    {
+      "packages/arcadekit/package.json": JSON.stringify({
+        name: "arcadekit",
+        exports: {
+          ".": { source: "./src/index.ts" },
+          "./App": { source: "./src/App.ts" },
+          "./Net": { source: "./src/Net/index.ts" },
+          "./Net/Relay": { source: "./src/Net/Relay.ts" },
+        },
+      }),
+      [arcadekit("App.ts")]: "export const App = 0;\n",
+      [arcadekit("Net/index.ts")]: "export const Net = 0;\n",
+      [arcadekit(file)]: code,
+    },
+    arcadekit(file)
+  );
+
 new RuleTester().run("layout", plugin.rules.layout, {
   valid: [
     laidOut(
@@ -1399,6 +1420,16 @@ new RuleTester().run("layout", plugin.rules.layout, {
       "ReplayLayout.ts",
       "export const Layout = 0;\n"
     ),
+    companionLaid(
+      "an entry folder may have index.ts",
+      "Net/index.ts",
+      "export const Net = 0;\n"
+    ),
+    companionLaid(
+      "a file of a companion folder may share a short name with no prefix",
+      "App/Loop.ts",
+      "export interface Loop {}\n"
+    ),
   ],
   invalid: (
     [
@@ -1424,6 +1455,10 @@ new RuleTester().run("layout", plugin.rules.layout, {
         /^src\/App\/net\/planted\.ts is in net\/, a folder of src\/ whose name is not PascalCase/u,
       ],
       [
+        "Util/Nested/planted.ts",
+        /^src\/Util\/Nested\/planted\.ts is under Util\/Nested\/, but Util\/ is flat/u,
+      ],
+      [
         "App/loop.ts",
         /^src\/App\/loop\.ts exports Loop, a type or a class of its own name, so it is named after it: Loop\.ts/u,
         "export interface Loop {}\n",
@@ -1433,8 +1468,37 @@ new RuleTester().run("layout", plugin.rules.layout, {
         /^src\/App\/Build\.ts exports no type or class named Build, so its name is camelCase: build\.ts/u,
       ],
     ] as const
-  ).map(([file, message, code = planted]) => ({
-    ...laidOut(file, file, code),
-    errors: [{ message }],
-  })),
+  )
+    .map(([file, message, code = planted]) => ({
+      ...laidOut(file, file, code),
+      errors: [{ message }],
+    }))
+    .concat([
+      {
+        ...companionLaid(
+          "a companion folder has no index.ts",
+          "App/index.ts",
+          "export const planted = 1;\n"
+        ),
+        errors: [
+          {
+            message:
+              /^src\/App\/index\.ts is index\.ts of App\/, a companion folder beside App\.ts, but that index is not an entry/u,
+          },
+        ],
+      },
+      {
+        ...companionLaid(
+          "a file of a companion folder carries no folder prefix",
+          "App/AppLoop.ts",
+          "export interface AppLoop {}\n"
+        ),
+        errors: [
+          {
+            message:
+              /^src\/App\/AppLoop\.ts repeats App, the companion folder it sits in/u,
+          },
+        ],
+      },
+    ]),
 });
