@@ -10,7 +10,7 @@ Whether the input stage has run since the last tick is saved and goes back with 
 
 A refused action that called `Ticks.more()` has not asked for a tick: the app is as settled as it was.
 
-`app.inspect()` has `stores`: the actions queued for the next tick and the events waiting to be read, as plain data.
+`app.inspect()` has `stores`: what a save holds of each store, as plain data.
 
 **Breaking**
 

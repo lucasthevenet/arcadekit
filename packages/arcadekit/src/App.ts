@@ -392,7 +392,8 @@ export interface Any<E = unknown> {
    * Copies what the game holds and what it did last as plain data, to read in
    * a debugger or the console, or to show in a game's own UI. The copy, an
    * `Inspection`, holds the entities and their components, the singletons,
-   * the systems with how long each took, and the events of the last tick.
+   * what its stores hold as a save holds it, the systems with how long each
+   * took, and the events of the last tick.
    * Calling it doesn't change the game.
    *
    * **Gotchas**
@@ -429,19 +430,14 @@ export interface Inspection {
    * What the game holds beside its entities and singletons, as a save holds
    * it, by the name of the store that holds it:
    *
-   * - under `Action.INTAKE`, the actions queued for the next tick, as
-   *   `{ queued }`, each `{ name, payload, from? }` with its payload in its
-   *   JSON form. `rests: true` is there when the game is at rest: its last
-   *   tick, once `settled` was read, changed nothing but its time, and no
-   *   action was dispatched since.
-   * - under `Event.STORE`, the events waiting to be read, as one
-   *   `{ name, waiting, read }` for each event, in order of name: their
-   *   payloads in JSON form, and how many of them each system and handler
-   *   has read.
-   * - under `"arcadekit/changes"`, what the change queries of the tick's
-   *   systems and of the handlers have yet to visit, as one
-   *   `{ component, kind, entries, readers }` for each component and kind of
-   *   change.
+   * - under `Action.INTAKE`, the actions queued for the next tick, and
+   *   `rests: true` when the game asks for no tick, as its doc says.
+   * - under `Event.STORE`, the events waiting to be read, for each event that
+   *   has any waiting, as its doc says.
+   * - under `"arcadekit/changes"`, a name with no constant, what the change
+   *   queries of the tick's systems and of the handlers have yet to visit, as
+   *   one `{ component, kind, entries, readers }` for each component and kind
+   *   of change.
    *
    * A store that holds nothing isn't listed. A payload that no save can
    * hold, such as one its schema refuses, shows as null, and a save of the
