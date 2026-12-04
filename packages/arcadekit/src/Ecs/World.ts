@@ -2167,7 +2167,8 @@ export class World {
 
   /**
    * Fills this world from a snapshot. The world must be empty: it has never
-   * held an entity or written a singleton, and its stores hold nothing.
+   * held an entity or written a singleton, and its stores hold nothing the
+   * hash covers.
    *
    * A snapshot names its components, and the world finds each definition by
    * its name: the one this world has met with that name, or else the one this
@@ -2188,11 +2189,14 @@ export class World {
       this.tables.length > 0 ||
       this._recording ||
       this.singles.some((single) => single?.written === true) ||
-      this.stores.some((store) => store.encode(store.capture()) !== undefined)
+      this.stores.some(
+        (store) =>
+          store.hashed && store.encode(store.capture())?.hashed !== undefined
+      )
     ) {
       throw new SnapshotError(
         "world not empty",
-        "World.load() fills an empty world, and this one has held entities, has written a singleton or has a store that holds something. Load into a new World."
+        "World.load() fills an empty world, and this one has held entities, has written a singleton or has a store that holds what the hash covers. Load into a new World."
       );
     }
     for (const def of components) {

@@ -63,7 +63,8 @@ export interface Store<M = unknown> {
   /**
    * Whether the hash covers it. `betweenTicks` leaves a store out of
    * `World._frameHash` alone, and this leaves it out of every hash, which
-   * then asks it nothing: neither `capture` nor `encode`.
+   * then asks it nothing: neither `capture` nor `encode`. Nor does
+   * `World.load`, to which a world is empty whatever such a store holds.
    */
   readonly hashed: boolean;
   /**

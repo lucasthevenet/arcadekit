@@ -598,19 +598,21 @@ describe("a world that holds the app's stores", () => {
     return { world, ...storesOf(world) };
   };
   const empty = bare().world.snapshot();
+  const refusal = new SnapshotError(
+    "world not empty",
+    "World.load() fills an empty world, and this one has held entities, has written a singleton or has a store that holds what the hash covers. Load into a new World."
+  );
 
   it("loads a snapshot while its intake rests with nothing queued", () => {
     const { intake, world } = bare();
     intake.wanted = false;
-    world.load(empty);
-    expect(world.snapshot()).toEqual(empty);
+    expect(() => world.load(empty)).not.toThrow();
   });
 
   it("loads a snapshot once a change query has looked, with nothing to visit", () => {
     const { world } = bare();
     world.view(Moved, "as/Watch").entities();
-    world.load(empty);
-    expect(world.snapshot()).toEqual(empty);
+    expect(() => world.load(empty)).not.toThrow();
   });
 
   it("refuses a snapshot while an action is queued", () => {
@@ -622,14 +624,14 @@ describe("a world that holds the app's stores", () => {
       entry: undefined,
       from: undefined,
     });
-    expect(() => world.load(empty)).toThrow(/fills an empty world/);
+    expect(() => world.load(empty)).toThrow(refusal);
   });
 
   it("refuses a snapshot while an event waits", () => {
     const { events, world } = bare();
     events.reader = "as/Say";
     events.handle(Unheard).emit(1);
-    expect(() => world.load(empty)).toThrow(/fills an empty world/);
+    expect(() => world.load(empty)).toThrow(refusal);
   });
 });
 

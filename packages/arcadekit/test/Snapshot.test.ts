@@ -852,7 +852,7 @@ describe("the stores a world holds", () => {
     expect(changed.message).toBe("Can't load the shouts: a shout is a string");
   });
 
-  it("make a world in which one holds anything no world to load into", () => {
+  it("make a world in which one holds what the hash covers no world to load into", () => {
     const source = held();
     source.shouts.values.push("hey");
     const { asks, world } = held();
