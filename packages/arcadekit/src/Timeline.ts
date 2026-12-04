@@ -125,21 +125,22 @@ const held = (app: Game, stages: boolean): Exit.Exit<Held, Save.Refused> => {
   const { commands, events, log, world } = partsOf(app);
   return Exit.map(
     taking(commands, "capture", () => world._capture()),
-    (of) =>
-      new Held(
+    (of) => {
+      const places = visitsIn(of);
+      return new Held(
         time.tick,
         world,
         of,
         events.mark(),
         // What runs between ticks has everything still to draw, unless it
-        // is to draw nothing before the game comes back here. The moment
-        // holds every reader's place: the capture asked the world once.
+        // is to draw nothing before the game comes back here.
         stages
-          ? visitsIn(of)
-          : placesOf(visitsIn(of), (reader) => !reader.startsWith(READER)),
+          ? places
+          : placesOf(places, (reader) => !reader.startsWith(READER)),
         stages,
         log.capture()
-      )
+      );
+    }
   );
 };
 
