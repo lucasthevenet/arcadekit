@@ -2340,15 +2340,18 @@ const layout: Rule = {
         }
         const filename = resolvePath(context.cwd, context.filename);
         const workspaces = workspacesOf(context.cwd);
-        const isEntry = workspaces.some(({ entries }) =>
-          entries.has(filename)
-        );
+        const isEntry = workspaces.some(({ entries }) => entries.has(filename));
         if (
           name === "index" &&
           folders.length === 1 &&
           !isEntry &&
           existsSync(
-            resolvePath(context.cwd, dirname(filename), "..", `${folders[0]}.ts`)
+            resolvePath(
+              context.cwd,
+              dirname(filename),
+              "..",
+              `${folders[0]}.ts`
+            )
           )
         ) {
           context.report({
