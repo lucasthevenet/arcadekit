@@ -95,8 +95,8 @@ export interface HashCache {
 /**
  * What a world holds at one moment: the ids to come, the tables in order with
  * their rows and columns, the sparse sets, the singletons, the random state,
- * and each store with its moment. The hash, a snapshot and the contents read
- * this and nothing else.
+ * and each store with its moment. The hash, a snapshot, the contents and a
+ * difference read this and nothing else.
  *
  * @internal
  */
@@ -1035,11 +1035,11 @@ class Differ {
    * one not listed yet is in the entities of one of them. It reads those of
    * the tables held alike first, then those of the tables shared, and
    * stops once each index is named, so a difference reads the entities of
-   * a shared table only for a sparse component that differs of an entity in
-   * it. Each index sought is marked in `sought`, so a row costs a read of a
-   * typed array: a pass over 100,000 ids measured 0.28 ms, against 1.9 ms
-   * with a `Map` of the indexes sought, the median of five runs of
-   * `differenceSparse` each.
+   * shared tables only for a sparse component that differs of an entity in
+   * one of them, and of none after the last it names. Each index sought is
+   * marked in `sought`, so a row costs a read of a typed array: the pass of
+   * `differenceSparse`, over 99,001 ids, measured 0.25 to 0.29 ms, against
+   * 1.4 to 1.6 ms with a `Set` of the indexes sought, in fifteen runs each.
    */
   private name(): void {
     const { unnamed } = this;
@@ -1154,22 +1154,26 @@ class Differ {
  * absent where that holding holds none of it. An entity is its id, its
  * generation with it.
  *
- * Two parts differ where `markDiffering` and `sameData` say so: where the
- * hash tells them apart. A singleton is compared by its values alone, and
- * not whether it was written, so it is the one part where a difference is
- * coarser than the hash: one only read, then written with its initial
- * value, is not listed.
+ * Two values of a part differ where the hash tells them apart, as
+ * `markDiffering` and `sameData` say. A `Field.bool` that a loop gave 2
+ * differs from one that holds 1, though both show as true. The hash covers
+ * what a difference does not list: the random state, the ids to come, and
+ * whether a singleton was written, so one only read, then written with its
+ * initial value, is not listed. A difference lists what the hash does not
+ * tell apart in two cases: a singleton that one holding lists and the other
+ * does not has one side, so a first read lists it with its initial value,
+ * and a store the hash leaves out is listed where its encodings differ.
  *
- * It costs what changed between the two. It reads nothing of a part both
- * share, one object in each: a table's rows and columns, a component's
- * columns in a table whose rows both hold alike, a sparse set, a singleton
- * and a store's moment, which it does not encode. What they do not share it
- * compares row by row, by entity id, so an entity that moved from one table
- * to another with a component unchanged does not list it. One case costs
- * more: a set holds each member's index and no generation, so a sparse
- * component that differs of an entity in a table both share has the walk
- * read the entities of shared tables, and no column of theirs, to name it,
- * as `name` says.
+ * It costs what changed between the two. Of a part both share, one object
+ * in each, it reads nothing: a component's columns in a table whose rows
+ * both hold alike, a sparse set, a singleton and a store's moment, which it
+ * does not encode. Of a table both share it reads no column, and its
+ * entities in one case alone, which costs more: a set holds each member's
+ * index and no generation, so a sparse component that differs of an entity
+ * in a table both share has the walk read the entities of shared tables to
+ * name it, as `name` says. What the two do not share it compares row by
+ * row, by entity id, so an entity that moved from one table to another with
+ * a component unchanged does not list it.
  *
  * @internal
  */

@@ -121,8 +121,9 @@ export const addData = (state: number, value: unknown): number => {
 /**
  * Whether two values of plain data are the same to `addData`: of one type,
  * two numbers whose bits are the same, every NaN the same and 0 apart from
- * -0, and two arrays or objects of the same JSON text. It throws where
- * `addData` throws, for a value JSON cannot write.
+ * -0, and two arrays or objects of the same JSON text. One object is the same
+ * as itself, and is not written. It throws for two arrays or objects, not one
+ * object, of which JSON cannot write one.
  */
 export const sameData = (x: unknown, y: unknown): boolean => {
   switch (typeof x) {
@@ -370,9 +371,10 @@ export const addColumnPerRow = (
  * `rowsA[p]` of column `a` and row `rowsB[p]` of column `b`, and a row of a
  * `Field.array` is its `length` numbers. Two numbers differ when their bits
  * do, with every NaN the same and 0 apart from -0. Two values of plain data
- * differ when `sameData` says so, and two values a codec encodes when they
- * are not the same object and their encodings differ. A field of a kind the
- * hash covers nothing of never differs, and its columns are not read.
+ * differ unless `sameData` says they are the same, and two values a codec
+ * encodes when they are not the same object and their encodings differ. A
+ * field of a kind the hash covers nothing of never differs, and its columns
+ * are not read.
  *
  * It reads the kind's rule once, and goes over the pairs in one loop.
  */

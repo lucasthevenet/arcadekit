@@ -9,11 +9,12 @@
  * holds at this moment and how to go back to that, what a snapshot holds of
  * it and what the hash covers, how to take what a snapshot held, how to empty
  * it, and how to take back what an action's handler did. Each asks afresh: a
- * snapshot and `World.contents` ask every store for its encoding, and the
- * hash asks the stores it covers. One walk makes every part of an encoding.
+ * snapshot and `World.contents` ask every store for its encoding, the hash
+ * asks the stores it covers, and a difference asks each store whose moment
+ * its two moments do not share. One walk makes every part of an encoding.
  * State that is added to a game is added in one place, its store, and
- * `snapshot`, `load`, `restore`, `hash`, `contents`, a capture, a rewind and a
- * transaction cover it without being told.
+ * `snapshot`, `load`, `restore`, `hash`, `contents`, a capture, a rewind, a
+ * difference and a transaction cover it without being told.
  *
  * No Effect dependency.
  */

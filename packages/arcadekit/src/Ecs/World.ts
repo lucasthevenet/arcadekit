@@ -161,7 +161,8 @@ const putBackSingle = (single: Single, kept: KeptSingle): void => {
  * read while the world stays as it is. Nothing writes to it. A table's
  * `Kept`, a column, a set's `KeptSet` and a singleton's `KeptSingle` that
  * did not change since the moment before are the same objects as that
- * moment's. `_differenceAt` reads nothing of what two moments share.
+ * moment's. `_differenceAt` reads of what two moments share only the
+ * entities of shared tables, as `differenceOf` says.
  */
 export interface Moment {
   /** The world's version when it was captured: what changed since is later. */
@@ -2614,9 +2615,9 @@ export class World {
   /**
    * @internal
    * What the world held at `after` that it did not hold at `before`, and the
-   * other way, from the two moments alone, as `_contentsAt` shows each. It
-   * reads nothing of what the two share, as `differenceOf` says. The world
-   * stays as it is.
+   * other way, from the two moments alone, as `_contentsAt` shows each. Of
+   * what the two share, it reads only the entities of shared tables, as
+   * `differenceOf` says. The world stays as it is.
    */
   _differenceAt(before: Moment, after: Moment): Difference {
     return differenceOf(

@@ -50,9 +50,10 @@ import { taking, visitsIn } from "./SaveWorld.ts";
 /**
  * A game at one moment, held in memory, which `Timeline.capture` returns,
  * `Timeline.rewind` goes back to, `Timeline.contents` reads and
- * `Timeline.difference` compares with another. Only its tick is public. The kit never writes to it, so it holds what the game held then
- * for as long as it is kept, but for the value of a `json` or `ref` field and
- * each payload, which it holds by reference.
+ * `Timeline.difference` compares with another. Only its tick is public. The
+ * kit never writes to it, so it holds what the game held then for as long as
+ * it is kept, but for the value of a `json` or `ref` field and each payload,
+ * which it holds by reference.
  *
  * @category Models
  */
@@ -322,9 +323,9 @@ export interface Difference {
    */
   readonly singletons: Readonly<Record<string, Change<object>>>;
   /**
-   * The stores that differ, by store name: what a save held of each at
-   * `before` and holds at `after`. One that holds nothing at a moment has no
-   * side there.
+   * The stores that differ, by store name: what a save holds of each at
+   * `before` and at `after`. One that holds nothing at a moment has no side
+   * there.
    */
   readonly stores: Readonly<Record<string, Change<unknown>>>;
 }
@@ -347,26 +348,35 @@ export interface Difference {
  *
  * - An entity is its id, its generation with it: a slot freed and used
  *   again is one entity removed and another added.
- * - Two values differ where the hash tells them apart: two numbers when
- *   their bits do, with every NaN the same and 0 apart from -0, a
+ * - A difference is of what `Timeline.contents` shows of each moment: the
+ *   entities with their components, the singletons and the stores. Two
+ *   values of a part differ where the hash tells them apart: two numbers
+ *   when their bits do, with every NaN the same and 0 apart from -0, a
  *   `Field.array` when one of its numbers does, a `json` value when its
  *   plain data does, and a `ref` value when it is another object that its
  *   codec encodes otherwise. A `transient` field is never part of it, since
- *   a moment holds no copy of it. A store differs when what a save holds of
- *   it does.
- * - A singleton is compared by its values alone, the one place where a
- *   difference is coarser than the hash: one only read, then written with
- *   its initial value, is not listed.
+ *   a moment holds no copy of it.
+ * - The hash covers what a difference does not list: the random
+ *   generator's state, the ids to come, and whether a singleton was written.
+ *   A singleton only read, then written with its initial value, is not
+ *   listed.
+ * - A difference lists what the hash does not tell apart in two cases. A
+ *   singleton that one moment lists and the other does not has one side, so
+ *   a first read lists it with its initial value. A store differs when what
+ *   a save holds of it does, even one the hash leaves out, such as the
+ *   places of the change queries, `arcadekit/changes`.
  * - It costs what changed between the two moments, as a capture costs what
- *   changed since the last: it reads nothing of a table, a component's
- *   columns, a sparse set, a singleton or a store that the two moments
- *   share. A sparse component that differs of an entity in a table they
- *   share costs up to a pass over the ids of the game, to name the entity.
+ *   changed since the last. It reads nothing of a component's columns, a
+ *   sparse set, a singleton or a store that the two moments share, and of a
+ *   table they share only its ids, up to one pass over the ids of the game,
+ *   when a sparse component differs of an entity in one.
  *
  * It reads the two moments alone. The game stays where it is, and plays on
  * as it would have: its hash, its contents and its next ticks are the same.
  * It throws for a moment that `Timeline.capture` did not take, and for two
- * moments of two apps.
+ * moments of two apps. A `json` value that the game wrote into after the
+ * capture, so that JSON cannot write it, throws where the difference
+ * compares it with another.
  *
  * **When to use**
  *

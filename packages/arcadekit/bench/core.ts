@@ -942,11 +942,8 @@ export const variants: Record<string, Variant> = {
   },
 
   differenceSparse: {
-    // One entity of `spread`'s last table, the last the world made, has a
-    // sparse component, and only it is written between the two moments. The
-    // two share every table, and a sparse set holds no generation, so the
-    // difference reads the ids of the tables it shares, and no column, until
-    // it finds the entity's: here, every id of the world.
+    // The entity is the first of the last of the 100 tables: the difference
+    // reads the ids of the 99 tables before it, and the first of its own.
     label:
       "difference: a sparse component of 1 entity in a shared table written",
     run: () => {
