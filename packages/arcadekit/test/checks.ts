@@ -65,7 +65,9 @@ export const unwrap = <A, E>(exit: Exit.Exit<A, E>): A => {
 };
 
 /**
- * What a save holds of its game: all of it but its id, which names the moment
- * it was taken. Two saves of one game differ by their ids alone.
+ * What a save holds of its game: all of it but its id, by which the app that
+ * took it finds where it took it. Two saves of one game at one tick, taken by
+ * one app or by two apps made under no seed of Effect's `Random`, differ by
+ * their ids alone.
  */
 export const gameIn = ({ id: _, ...game }: Save.Save): Save.Save => game;

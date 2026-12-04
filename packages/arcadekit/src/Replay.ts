@@ -625,7 +625,7 @@ export const verify = <
  * watch with `Replay.play`: how it began, the action log, the delta of every
  * tick, the ticks it begins and ends at, and the world's hash where it ends.
  * The recording begins where the app began, from its seed or from the save it
- * was made or last loaded from. With `since`, a save the app made or began
+ * was made or last loaded from. With `since`, a save the app took or began
  * from, it begins at that save and holds it, and replaying it returns to the
  * present from that save. The app finds a save by its `id`, so a copy read
  * back from its bytes, as `Save.read` gives one, is the same save. Run it
@@ -636,24 +636,30 @@ export const verify = <
  *
  * **Gotchas**
  *
- * - It dies for a save the app didn't make or begin from, and for one its
+ * - It dies for a save the app didn't take or begin from, and for one its
  *   log no longer reaches: one taken before the app last loaded a save, or
  *   one the game went back to before, with `Timeline.rewind` or
- *   `Timeline.undo`, and came to again past a move or a tick of another
- *   length. The same moves played again are moves of their own, and the
- *   save dies all the same. A game that goes back to the save itself, or to
- *   before it and ticks on alike with nothing logged, records since it.
- * - A save of another app dies, though it holds the same game at the same
- *   tick: its id is the other app's.
- * - A save with no id, made by hand or read back from the bytes of a format
- *   before 6, is found only as the very save the app began from: the one
- *   given to `App.make` or `Save.load`, or the save they fitted from it,
- *   which `Replay.record(app)` holds. Any other save with no id dies, a copy
- *   of that one among them.
- * - It checks that the world of a save it finds says the tick the save was
- *   taken at, and dies for one that says another. A save whose bytes were
- *   changed but kept its id and its tick is found all the same, and
- *   `Replay.verify` is what catches a recording that does not replay.
+ *   `Timeline.undo`, and hasn't come to again, or came to again past a move
+ *   or a tick of another length. The same moves played again are moves of
+ *   their own, and the save dies all the same. A game that goes back to the
+ *   save itself, or to before it and ticks on alike with nothing logged,
+ *   records since it.
+ * - A save another app took dies, though it holds the same game at the same
+ *   tick, unless the app began from it or took a save of the same id at that
+ *   tick. Two apps made under one seed of Effect's `Random` draw one token,
+ *   and their saves share ids: the app takes the other's save for its own
+ *   save of that id when both say the same tick, and `Replay.verify` is what
+ *   catches a recording that then doesn't replay.
+ * - A save with no id, made by hand or written by a build before format 6,
+ *   is found only as the very save the app began from: the one given to
+ *   `App.make` or `Save.load`, or the save they fitted from it, which
+ *   `Replay.record(app)` holds. Any other save with no id dies, a copy of
+ *   that one among them.
+ * - It checks that the world of a save it finds says the tick its log has
+ *   the save at, and dies for one that says another: bytes changed after
+ *   the save was taken, or another app's save of the same id. A save whose
+ *   bytes were changed but kept its id and its tick is found all the same,
+ *   and `Replay.verify` is what catches a recording that does not replay.
  * - In a session that runs ahead, a save of a tick that wasn't final dies
  *   once a late move rolls the game back past it, even when the game comes
  *   to the same save again. Record since a save taken at a tick no later

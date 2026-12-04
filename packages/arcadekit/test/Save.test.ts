@@ -635,11 +635,9 @@ describe("a saved game", () => {
       const read = unwrap(Save.decode(bytes));
       expect(read.id).toBe("9f3a61c204b7e85d-3");
       expect(read).toEqual(named);
-      // A save with no id writes none, and reads back with none.
       const { id: _, ...unnamed } = named;
       const again = unwrap(Save.decode(Save.encode(unnamed)));
       expect(Object.hasOwn(again, "id")).toBe(false);
-      // An id is text.
       const header = '{"version":0,"id":7}';
       const json = new TextEncoder().encode(header);
       const wrong = new Uint8Array(12 + json.length);
@@ -712,7 +710,6 @@ describe("a save's id", () => {
           expect(began).not.toBe(save);
           expect(began?.version).toBe(1);
           expect(began?.id).toBe(save.id);
-          // Found by its id: as given, as it was fitted, and read back.
           for (const since of [
             save,
             began!,
@@ -1084,8 +1081,9 @@ describe("a save that cannot be loaded", () => {
           return made;
         };
         // Format 3 held the length of the log that made it, which is read past,
-        // and formats 3 and 4 held the game's version alone. No format before
-        // 6 held an id, so a save read from one has none.
+        // and formats 3 and 4 held the game's version alone. No build wrote an
+        // id in a format before 6, so a save read from one as a build wrote it
+        // has none.
         for (const [text, format, read] of [
           ['{"version":0,"logLength":4}', 3, { version: 0 }],
           ['{"version":0}', 4, { version: 0 }],

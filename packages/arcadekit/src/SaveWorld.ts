@@ -101,8 +101,8 @@ export const versionsOf = (game: Owners, kit: Owner = KIT): Versions => ({
 });
 
 /**
- * `Save.make(app)`: a save of a world, with the versions of the game that
- * took it.
+ * A save of a world, with the versions of the game that took it and no id:
+ * `Save.make(app)` takes it here, then the app's log gives it its id.
  *
  * @internal
  */

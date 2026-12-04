@@ -83,10 +83,11 @@ export interface Since {
  * doesn't cover it. It is a store of the app's world all the same, for one
  * thing: a rewind takes it back to the length it had, with the world.
  *
- * It names each save the app takes: a token of the app's own, drawn when the
- * app is made from Effect's `Random` as the caller of `App.make` has it, then
- * a count. Taking a save draws nothing, so it changes neither the game nor
- * its hash, and no byte of a save is hashed to name it or to find it.
+ * It names each save the app takes: the app's token, then a count. The token
+ * is drawn when the app is made, from Effect's `Random` as the caller of
+ * `App.make` has it, and two apps made under one seed of it draw one. Taking
+ * a save draws nothing, so it changes neither the game nor its hash, and no
+ * byte of a save is hashed to name it or to find it.
  *
  * @internal
  */
@@ -108,16 +109,20 @@ export class Log implements Store<Since> {
   /** How the game began when its app was made, or last loaded a save. */
   private origin: Origin;
   /**
-   * Where each save of its game was taken, by its id: each save the app took,
-   * and the one it began from, given or loaded, and fitted.
+   * Where each save of its game was taken, by its id: each save the app took
+   * since it began or last loaded a save, and the save it began from or
+   * loaded, as given and as fitted.
    */
   private readonly saves = new Map<string, Since>();
   /**
-   * Where the log began, by the save with no id it began from, given or
-   * loaded, and fitted: the very objects, and no copy of them.
+   * Where the log began, by the save with no id that the app began from or
+   * loaded, as given and as fitted: the very objects, and no copy of them.
    */
   private withNoId = new WeakMap<Save.Save, Since>();
-  /** What the id of each save the app takes begins with. */
+  /**
+   * What the id of each save the app takes begins with, drawn when the app is
+   * made.
+   */
   private readonly token: string;
   /** The count in the last id the app gave a save, through every load. */
   private count = 0;
@@ -156,8 +161,8 @@ export class Log implements Store<Since> {
   }
 
   /**
-   * Holds that the log begins at the save it began from, given or loaded, and
-   * fitted: by its id, or by itself when it has none.
+   * Holds that the log begins at the save the app began from or loaded, as
+   * given and as fitted: by its id, or as the very object when it has none.
    */
   private startsFrom(given: Save.Save | undefined): void {
     this.saves.clear();
@@ -446,8 +451,9 @@ export class Log implements Store<Since> {
   /**
    * Where the game took a save it stands at or after, found by the save's
    * id, or as the very save the log began from when it has none. A save's
-   * bytes come from outside, and bytes changed after it was taken keep its
-   * id, so the tick its world holds is checked as well.
+   * bytes come from outside: bytes changed after it was taken keep its id,
+   * and another app made under the same seed of Effect's `Random` gives its
+   * saves the same ids. So the tick its world holds is checked as well.
    */
   private placeOf(save: Save.Save): Since {
     const { id } = save;

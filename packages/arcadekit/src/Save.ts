@@ -2,7 +2,7 @@
  * A save is a game captured between two ticks, to continue later: its world
  * as a snapshot, which holds everything that decides what the next tick does,
  * the versions of the kit, of each plugin and of the game that wrote it, and
- * an id that names the moment it was taken.
+ * an id, by which the app that took it finds where it took it.
  *
  *   const save = yield* Save.make(app)            // fails with Save.Refused
  *   yield* Save.load(app, save)                   // the same app, where it was
@@ -112,15 +112,17 @@ export interface Save {
    */
   readonly plugins?: Readonly<Record<string, number>>;
   /**
-   * Names the moment the save was taken, which `Replay.record(app, save)`
-   * finds it by. `Save.make` gives each save an id of its own, `Save.encode`
-   * writes it, and `Save.fit`, `Save.load`, `App.make` and `Migrate.migrate`
-   * keep it in the save they bring up to date. A save made by hand as
-   * `{ version, world }` has none, and so has one read back from the bytes of
-   * a format before 6.
+   * The save's id, by which the app that took it finds where in its log it
+   * took it, as `Replay.record(app, save)` does: the app's token, then a
+   * count. `Save.make` gives one, `Save.encode` writes it, and `Save.fit`,
+   * `Save.load`, `App.make` and `Migrate.migrate` keep it in the save they
+   * bring up to date. A save made by hand as `{ version, world }` has none,
+   * and so has one that a build wrote in a format before 6.
    *
-   * Two saves of one game taken at one tick differ by their ids: compare
-   * their worlds to compare the games.
+   * Two saves of one game at one tick differ by their ids when one app took
+   * both, or two apps made under no seed of Effect's `Random`: compare their
+   * worlds to compare the games. Two apps made under one seed of it share
+   * ids, as `Save.make` says.
    */
   readonly id?: string;
   /**
@@ -147,19 +149,25 @@ export interface Save {
  *
  * **Details**
  *
- * - Each save has an `id` of its own, which names the moment it was taken:
- *   a token of the app's, then a count of the saves the app has taken, as
- *   `"9f3a61c204b7e85d-3"`. The app draws its token from Effect's `Random`
- *   the first time it takes a save, as the caller has it then, so the ids
- *   are the same on every run under Effect's `Random.withSeed`. The game's
- *   own generator draws nothing for it, and a save changes neither the game
- *   nor its hash.
- * - The app knows where in its log each save it took was taken, by its id,
- *   so that `Replay.record(app, save)` records what it played since, given
- *   the save or a copy read back from its bytes. Taking a save hashes none
- *   of its bytes.
- * - Two saves of one game taken at one tick differ by their ids, those of
- *   two apps as well. Compare their worlds to compare the games.
+ * - Each save has an `id`: the app's token, then a count, as
+ *   `"9f3a61c204b7e85d-3"`. The app draws its token when it is made, from
+ *   Effect's `Random` as the caller of `App.make` has it. Taking a save
+ *   draws nothing, so it changes neither the game nor its hash. An app never
+ *   gives one id twice, nor the id of the save it plays from, the one it was
+ *   made from or last loaded.
+ * - The app knows where in its log it took each save, by the save's id, so
+ *   that `Replay.record(app, save)` records what it played since, given the
+ *   save or a copy read back from its bytes. Taking a save hashes none of
+ *   its bytes.
+ * - Two apps made under one seed of Effect's `Random` draw one token, and
+ *   their saves share ids. `Replay.record(app, save)` takes a save of one
+ *   for the other's save of that id when both say the same tick, and
+ *   `Replay.verify` is what catches a recording that then doesn't replay.
+ *   Seed Effect's `Random` around `App.make` where a save's bytes must be
+ *   the same on every run, as a test or a corpus does, and nowhere else.
+ * - Two saves of one game at one tick differ by their ids when one app took
+ *   both, or two apps made under no seed of Effect's `Random`. Compare their
+ *   worlds to compare the games.
  *
  * @category Constructors
  */
@@ -312,8 +320,8 @@ const MAGIC = 0x56534b41;
 // world, not beside it. 3: so is where each system had read the events to,
 // and what its change queries had yet to visit. 4: no length of the log that
 // made it, which format 3 held and which a save of 3 is read without. 5: the
-// kit's version and each plugin's. 6: the save's id, which a save of an
-// earlier format is read without.
+// kit's version and each plugin's. 6: the save's id, which no build wrote in
+// an earlier format.
 const FORMAT = 6;
 /** The oldest format this version reads. */
 const OLDEST = 3;
@@ -335,8 +343,8 @@ const textDecoder = new TextDecoder("utf-8", { fatal: true });
  * Encodes a save as bytes, in format 6: a short header, everything but the
  * world as JSON text, its versions and its id `{ version, kit, plugins, id }`,
  * then the world's snapshot unchanged. A copy that `Save.decode` reads back
- * has the save's id, and `Replay.record(app, save)` finds it as it finds the
- * save.
+ * has the save's id, by which `Replay.record(app, save)` finds it as it finds
+ * the save. A save with no id writes none.
  *
  * @category Codecs
  */
@@ -364,8 +372,8 @@ const refuse = (
 /**
  * Decodes a save from bytes. It checks the save's own structure. The world
  * inside is checked when the save is loaded. It reads formats 3 to 6. A save
- * of format 6 has the id it was written with, and one of an earlier format
- * has none.
+ * read back has the id its header holds, if any: format 6 writes one, and no
+ * build wrote one in an earlier format.
  *
  * Fails with `LoadRefused`: `"not a save"`, `"older format"` or
  * `"newer format"` for a save written by an earlier or a later version of
