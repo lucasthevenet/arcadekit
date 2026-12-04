@@ -858,6 +858,53 @@ describe("a save's id", () => {
         }
       })
   );
+
+  it.effect(
+    "is never the id of the save its app began from, which another app made under the same seed of Effect's Random took",
+    () =>
+      Effect.gen(function* () {
+        // Each app is made, played and saved under one seed: one token.
+        const token = EffectRandom.withSeed("a token");
+        const began = yield* token(
+          Effect.gen(function* () {
+            const app = yield* App.make(Then, start);
+            yield* app.tick(1 / 60);
+            unwrap(yield* Effect.exit(Save.make(app)));
+            yield* app.tick(1 / 60);
+            return unwrap(yield* Effect.exit(Save.make(app)));
+          })
+        );
+        expect(began.id).toBe(`${tokenOf(began)}-2`);
+        for (const loading of [false, true]) {
+          yield* token(
+            Effect.gen(function* () {
+              const app = yield* App.make(
+                Then,
+                loading ? start : { save: began, hashEvery: 1 }
+              );
+              if (loading) {
+                yield* Save.load(app, began);
+              }
+              const saves: Save.Save[] = [];
+              for (let i = 0; i < 3; i++) {
+                yield* app.tick(1 / 60);
+                saves.push(unwrap(yield* Effect.exit(Save.make(app))));
+              }
+              const ids = saves.map((save) => save.id);
+              expect(saves.map(tokenOf)).toEqual(
+                saves.map(() => tokenOf(began))
+              );
+              expect(ids).not.toContain(began.id);
+              expect(new Set(ids).size).toBe(ids.length);
+              expect((yield* Replay.record(app, began)).start).toBe(2);
+              for (const save of saves) {
+                expect((yield* Replay.record(app, save)).save).toBe(save);
+              }
+            })
+          );
+        }
+      })
+  );
 });
 
 describe("a game that cannot be saved as it stands", () => {

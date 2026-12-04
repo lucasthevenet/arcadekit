@@ -119,7 +119,7 @@ export class Log implements Store<Since> {
   private withNoId = new WeakMap<Save.Save, Since>();
   /** What the id of each save the app takes begins with. */
   private readonly token: string;
-  /** How many saves the app has taken, through every load. */
+  /** The count in the last id the app gave a save, through every load. */
   private count = 0;
   /**
    * How many saves the app has loaded in place. A moment of its game holds
@@ -186,9 +186,17 @@ export class Log implements Store<Since> {
     this.loads++;
   }
 
-  /** Names a save of its game taken here, and holds that it was. */
+  /**
+   * Names a save of its game taken here, and holds that it was. Its id is the
+   * app's next one that the log doesn't hold already: an app made under the
+   * same seed of Effect's `Random` as another has its token, and can have
+   * begun from a save the other took.
+   */
   saved(save: Omit<Save.Save, "id">): Save.Save {
-    const id = `${this.token}-${++this.count}`;
+    let id: string;
+    do {
+      id = `${this.token}-${++this.count}`;
+    } while (this.saves.has(id));
     this.saves.set(id, this.capture());
     return { ...save, id };
   }
