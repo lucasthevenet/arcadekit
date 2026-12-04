@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { Effect, Schema, SchemaTransformation } from "effect";
 
 import { partsOf } from "../src/App/Parts.ts";
 import { GameTime } from "../src/App/stage.ts";
@@ -369,5 +369,240 @@ describe("what an app's world saves and hashes of its stores", () => {
         restHash: 3_389_203_847,
       });
     })
+  );
+});
+
+/** The game of the first pin above, as its test leaves it. */
+const busy = Effect.fnUntraced(function* () {
+  const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
+  yield* app.tick(1);
+  yield* app.tick(1);
+  yield* app.dispatch(Shove);
+  yield* app.enqueue(Move, moves[0]);
+  yield* app.enqueueByName(
+    Move.name,
+    { at: "1970-01-01T00:00:03.000Z", dx: 3 },
+    "ada"
+  );
+  return app;
+});
+
+/** The game of the second pin above, at rest with nothing queued. */
+const resting = Effect.fnUntraced(function* () {
+  const app = yield* App.make(Played, { seed: 7, hashEvery: 0 });
+  for (let i = 0; i < 3; i++) {
+    yield* app.tick(1);
+  }
+  void app.settled;
+  yield* app.tick(1);
+  return app;
+});
+
+/** An app after two ticks. */
+const ticked = Effect.fnUntraced(function* (app: App.Any) {
+  yield* app.tick(1);
+  yield* app.tick(1);
+  return app;
+});
+
+/** A store of an app's world, and what it captures of itself now. */
+const capturedIn = (app: App.Any, name: string) => {
+  const found = partsOf(app)
+    .world._capture()
+    .stores.find(([store]) => store.name === name);
+  assert(found !== undefined, `the world has no store "${name}"`);
+  return found;
+};
+
+/** Where Watch has got to in what changed, as a save names it. */
+const watching =
+  "as/Watch\nall(as/Piece) with() without() changed(as/Piece) added() reads(as/Piece)";
+
+describe("a store's encoding of a moment", () => {
+  it.effect(
+    "of the actions queued is what was queued then, whatever came since",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* resting();
+        yield* app.enqueue(Move, moves[0]);
+        const [intake, held] = capturedIn(app, Action.INTAKE);
+        // Since: another action, and a move that wants a tick.
+        yield* app.enqueue(Move, moves[1]);
+        yield* app.dispatch(Shove);
+        const first = { at: "1970-01-01T00:00:01.000Z", dx: 2 };
+        const second = { at: "1970-01-01T00:00:04.000Z", dx: 4 };
+        expect(intake.encode(intake.capture())?.saved).toEqual({
+          queued: [
+            { name: Move.name, payload: first },
+            { name: Move.name, payload: second },
+          ],
+        });
+        expect(intake.encode(held)).toEqual({
+          saved: { queued: [{ name: Move.name, payload: first }], rests: true },
+          hashed: [{ name: Move.name, payload: first, from: null }],
+        });
+      })
+  );
+
+  it.effect(
+    "of the events waiting is what waited then, and where each reader was",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* busy();
+        const [waiting, held] = capturedIn(app, Event.STORE);
+        // The next tick reads them all, and drops them.
+        yield* app.tick(1);
+        expect(waiting.encode(waiting.capture())).toBeUndefined();
+        const hits = [
+          { at: "1970-01-01T00:00:02.000Z", n: 2 },
+          { at: "1970-01-01T00:00:02.001Z", n: -2 },
+          { at: "1970-01-01T00:00:04.000Z", n: 0.5 },
+        ];
+        expect(waiting.encode(held)).toEqual({
+          saved: [
+            {
+              name: Hit.name,
+              waiting: hits,
+              read: { [Middle.name]: 2, [After.name]: 3 },
+            },
+            { name: Unheard.name, waiting: [14], read: {} },
+          ],
+          hashed: [
+            [Hit.name, hits],
+            [Unheard.name, [14]],
+          ],
+        });
+      })
+  );
+
+  it.effect("puts each payload through its codec once", () =>
+    Effect.gen(function* () {
+      let encodings = 0;
+      const Counted = Schema.Number.pipe(
+        Schema.decodeTo(
+          Schema.Number,
+          SchemaTransformation.transform({
+            decode: (n: number) => n,
+            encode: (n: number) => {
+              encodings++;
+              return n;
+            },
+          })
+        )
+      );
+      const Tallied = Event.define("as/Tallied", Counted);
+      const Tally = Action.define("as/Tally", { payload: Counted });
+      const Count = System.tick("as/Count", function* () {
+        const tallied = yield* Event.Emitter(Tallied);
+        tallied.emit(1);
+        tallied.emit(2);
+        tallied.emit(3);
+      });
+      const app = yield* App.make(
+        App.define({
+          systems: [Count],
+          handlers: [Action.handler(Tally, function* () {})],
+        }),
+        { seed: 7, hashEvery: 0 }
+      );
+      yield* app.tick(1);
+      yield* app.enqueue(Tally, 4);
+      yield* app.enqueue(Tally, 5);
+      const encoded = (name: string): number => {
+        const [store, held] = capturedIn(app, name);
+        encodings = 0;
+        store.encode(held);
+        return encodings;
+      };
+      expect(encoded(Action.INTAKE)).toBe(2);
+      expect(encoded(Event.STORE)).toBe(3);
+      // And so does each of what the world derives from it.
+      const { world } = partsOf(app);
+      const derived: [string, () => unknown][] = [
+        ["snapshot", () => world.snapshot()],
+        ["hash", () => world.hash()],
+        ["contents", () => world.contents()],
+      ];
+      for (const [what, derive] of derived) {
+        encodings = 0;
+        derive();
+        expect(encodings, what).toBe(5);
+      }
+    })
+  );
+});
+
+describe("what app.inspect() shows of the stores", () => {
+  it.effect("is what a save holds of each, by the store's name", () =>
+    Effect.gen(function* () {
+      const app = yield* busy();
+      const saved = readSnapshot(partsOf(app).world.snapshot()).stores;
+      const { stores } = yield* app.inspect();
+      expect(Object.keys(stores)).toEqual([Action.INTAKE, VISITS, Event.STORE]);
+      expect(stores).toEqual(
+        Object.fromEntries(saved.map(({ data, name }) => [name, data]))
+      );
+      // At rest, with nothing queued, the actions say so.
+      const rest = yield* resting();
+      expect((yield* rest.inspect()).stores).toEqual({
+        [Action.INTAKE]: { queued: [], rests: true },
+        [VISITS]: [
+          {
+            component: Piece.name,
+            kind: "changed",
+            entries: [],
+            readers: { [watching]: 0 },
+          },
+        ],
+      });
+    })
+  );
+
+  it.effect(
+    "shows as null a payload that has no saved form, which no save holds",
+    () =>
+      Effect.gen(function* () {
+        const shown = Effect.fnUntraced(function* (
+          app: App.Any,
+          store: string
+        ) {
+          yield* ticked(app);
+          expect(() => partsOf(app).world.snapshot()).toThrow(SnapshotError);
+          return (yield* app.inspect()).stores[store];
+        });
+        const options = { seed: 7, hashEvery: 0 };
+        // An event and an action whose schemas refuse their payloads.
+        expect(
+          yield* shown(yield* App.make(RefusedEvent, options), Event.STORE)
+        ).toContainEqual({
+          name: Odd.name,
+          waiting: [null],
+          read: {},
+        });
+        expect(
+          yield* shown(yield* App.make(RefusedAction, options), Action.INTAKE)
+        ).toEqual({
+          queued: [
+            {
+              name: Move.name,
+              payload: { at: "1970-01-01T00:00:00.005Z", dx: 1 },
+            },
+            { name: Move.name, payload: null },
+          ],
+        });
+        // An event and an action whose payloads' JSON forms are no plain data.
+        expect(
+          yield* shown(yield* App.make(LooseEvent, options), Event.STORE)
+        ).toContainEqual({
+          name: Loose.name,
+          waiting: [null],
+          read: {},
+        });
+        expect(
+          yield* shown(yield* App.make(LooseAction, options), Action.INTAKE)
+        ).toEqual({
+          queued: [{ name: Thing.name, payload: null }],
+        });
+      })
   );
 });
