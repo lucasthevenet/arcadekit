@@ -148,6 +148,7 @@ import {
   Field,
   Plugin,
   Query,
+  Seed,
   State,
   System,
   Test,
@@ -180,7 +181,9 @@ const Rules = Plugin.make("game/Rules", {
 
 it.effect("stands still while paused", () =>
   Effect.gen(function* () {
-    const game = yield* Test.make(App.define({ plugins: [Rules] }));
+    const game = yield* Test.make(App.define({ plugins: [Rules] })).pipe(
+      Seed.withSeed(1)
+    );
     yield* game.app.enqueue(Pause);
     yield* game.step();
     const world = yield* game.app.read(World);

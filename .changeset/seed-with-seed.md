@@ -6,9 +6,9 @@
 A new game takes its seed from `Seed.withSeed`, not from a `seed` option.
 
 ```ts
-const app = yield* App.make(Duel).pipe(Seed.withSeed(42));
-const game = yield* Test.make(Duel).pipe(Seed.withSeed(7));
-const session = yield* Session.make(Duel, peers).pipe(Seed.withSeed(seed));
+const app = yield * App.make(Duel).pipe(Seed.withSeed(42));
+const game = yield * Test.make(Duel).pipe(Seed.withSeed(7));
+const session = yield * Session.make(Duel, peers).pipe(Seed.withSeed(seed));
 ```
 
 A number must be a whole number from 0 to `Number.MAX_SAFE_INTEGER`. A string is hashed to one, and a recording stores that number. `Replay.verify` and `Replay.play` pipe `Seed.withSeed` from the recording.

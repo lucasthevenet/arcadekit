@@ -185,6 +185,7 @@ import {
   Commands,
   Plugin,
   Replay,
+  Seed,
   Singleton,
   Test,
   World,
