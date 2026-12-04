@@ -16,6 +16,12 @@ const widenedToF64 = (component: string, field: string): Save.Change => ({
   to: "f64",
 });
 
+const bonusAdded: Save.Change = {
+  _tag: "FieldAdded",
+  component: "kit/Score",
+  field: "bonus",
+};
+
 const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   "0.7.0-2026-12-01.save": [
     widenedToF64("arcadekit/Transform2d.Position", "x"),
@@ -23,11 +29,12 @@ const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
     widenedToF64("arcadekit/Transform3d.Position", "x"),
     widenedToF64("arcadekit/Transform3d.Position", "y"),
     widenedToF64("arcadekit/Transform3d.Position", "z"),
+    bonusAdded,
   ],
-  "0.7.0-2026-12-03.2.save": [],
-  "0.7.0-2026-12-03.save": [],
-  "0.7.0-2026-12-04.2.save": [],
-  "0.7.0-2026-12-04.save": [],
+  "0.7.0-2026-12-03.2.save": [bonusAdded],
+  "0.7.0-2026-12-03.save": [bonusAdded],
+  "0.7.0-2026-12-04.2.save": [bonusAdded],
+  "0.7.0-2026-12-04.save": [bonusAdded],
 };
 
 describe("each save of the kit's game that a build wrote", () => {

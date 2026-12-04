@@ -52,6 +52,7 @@ import type { SnapshotProblem } from "./Ecs/snapshot.ts";
 import { World } from "./Ecs/World.ts";
 import * as Event from "./Event.ts";
 import type { Change } from "./SaveConform.ts";
+import { slotKey } from "./SaveSlot.ts";
 import { into, storesOf } from "./SaveWorld.ts";
 import * as System from "./System.ts";
 import { lookup, service } from "./Util/lookup.ts";
@@ -770,4 +771,4 @@ export const Status = (
  *
  * @category Constructors
  */
-export const slot = (name: string): Slot => new Slot(name);
+export const slot = (name: string): Slot => new Slot(slotKey(name));

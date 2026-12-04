@@ -57,8 +57,13 @@ const Spark = Component.tag("kit/Spark");
 
 const Score = Singleton.define(
   "kit/Score",
-  { tally: Field.u32, seen: Field.u32, sky: Field.u32 },
-  { tally: 0, seen: 0, sky: 0 }
+  {
+    tally: Field.u32,
+    seen: Field.u32,
+    sky: Field.u32,
+    bonus: Field.u32,
+  },
+  { tally: 0, seen: 0, sky: 0, bonus: 0 }
 );
 
 const Ping = Event.define("kit/Ping", Schema.Struct({ tick: Schema.Int }));
