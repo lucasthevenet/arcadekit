@@ -77,6 +77,11 @@ class Channel<P> {
   emittedIn = -1;
   /** Where it ended when that run first emitted to it: what the run reads up to. */
   endBefore = 0;
+  /**
+   * The last copy a moment took of it, which the next moment shares until a
+   * change to its values, its base or its readers drops it.
+   */
+  kept: ChannelMoment | undefined = undefined;
 
   constructor(def: Event<P>) {
     this.def = def;
@@ -180,6 +185,11 @@ class Waiting implements Store<WaitingMoment> {
    * are told of once the code that emitted them has ended.
    */
   private emitted: Emitted[] = [];
+  /**
+   * The last moment captured of it, which the next one is until a change to
+   * a channel or to what was emitted drops it.
+   */
+  private kept: WaitingMoment | undefined = undefined;
   private recording = false;
   private emittedMark = 0;
   /**
@@ -217,7 +227,14 @@ class Waiting implements Store<WaitingMoment> {
     const channel = new Channel<P>(def);
     this.channels.set(def, channel as Channel<unknown>);
     this.order.push(channel as Channel<unknown>);
+    this.kept = undefined;
     return channel;
+  }
+
+  /** Notes a change to a channel, which no moment captured before holds. */
+  private changed<P>(channel: Channel<P>): void {
+    channel.kept = undefined;
+    this.kept = undefined;
   }
 
   emit<P>(channel: Channel<P>, payload: P): void {
@@ -231,6 +248,7 @@ class Waiting implements Store<WaitingMoment> {
       channel.endBefore = channel.end;
     }
     channel.values.push(payload);
+    this.changed(channel);
     this.emitted.push({ def: channel.def, payload });
   }
 
@@ -257,6 +275,7 @@ class Waiting implements Store<WaitingMoment> {
       this.moved.push({ channel: channel as Channel<unknown>, reader, at });
     }
     readers.set(reader, end);
+    this.changed(channel);
     // No further back than what is kept: what was dropped since it last read
     // is gone, and so is what a refused action emitted.
     const from = at === undefined || at < base ? base : Math.min(at, end);
@@ -284,6 +303,7 @@ class Waiting implements Store<WaitingMoment> {
       if (count > 0) {
         channel.values.splice(0, count);
         channel.base = channel.mark;
+        this.changed(channel);
       }
     }
   }
@@ -305,6 +325,7 @@ class Waiting implements Store<WaitingMoment> {
       return EMPTY;
     }
     this.emitted = [];
+    this.kept = undefined;
     return emitted;
   }
 
@@ -348,19 +369,23 @@ class Waiting implements Store<WaitingMoment> {
           channel.base + Math.min(count, channel.values.length)
         );
       }
+      this.changed(channel);
     }
   }
 
   capture(): WaitingMoment {
-    return {
-      channels: this.order.map((channel) => ({
-        channel,
-        values: channel.values.slice(),
-        base: channel.base,
-        readers: new Map(channel.readers),
-      })),
+    return (this.kept ??= {
+      channels: this.order.map(
+        (channel) =>
+          (channel.kept ??= {
+            channel,
+            values: channel.values.slice(),
+            base: channel.base,
+            readers: new Map(channel.readers),
+          })
+      ),
       emitted: this.emitted.slice(),
-    };
+    });
   }
 
   /**
@@ -373,14 +398,13 @@ class Waiting implements Store<WaitingMoment> {
    * data, which the hash covers as it is.
    */
   encode({ channels }: WaitingMoment): Encoded | undefined {
-    const held = channels
-      .filter(({ values }) => values.length > 0)
-      .toSorted(({ channel: a }, { channel: b }) =>
-        a.def.name < b.def.name ? -1 : a.def.name > b.def.name ? 1 : 0
-      );
+    const held = channels.filter(({ values }) => values.length > 0);
     if (held.length === 0) {
       return undefined;
     }
+    held.sort(({ channel: a }, { channel: b }) =>
+      a.def.name < b.def.name ? -1 : a.def.name > b.def.name ? 1 : 0
+    );
     let refused: string | undefined;
     const saved: SavedChannel[] = [];
     const hashed: [string, unknown[]][] = [];
@@ -425,8 +449,10 @@ class Waiting implements Store<WaitingMoment> {
       for (const [reader, at] of readers) {
         channel.readers.set(reader, at);
       }
+      this.changed(channel);
     }
     this.emitted = moment.emitted.slice();
+    this.kept = undefined;
   }
 
   clear(): void {
@@ -434,8 +460,10 @@ class Waiting implements Store<WaitingMoment> {
       channel.values = [];
       channel.base = 0;
       channel.readers.clear();
+      this.changed(channel);
     }
     this.emitted = [];
+    this.kept = undefined;
   }
 
   begin(): void {
@@ -449,7 +477,11 @@ class Waiting implements Store<WaitingMoment> {
   rollback(): void {
     for (const channel of this.order) {
       // A channel first used in the transaction held nothing before it.
-      channel.values.length = Math.max(0, channel.txEnd - channel.base);
+      const length = Math.max(0, channel.txEnd - channel.base);
+      if (channel.values.length !== length) {
+        channel.values.length = length;
+        this.changed(channel);
+      }
     }
     // Newest first, so that a reader that read twice ends where it began.
     const { moved } = this;
@@ -460,8 +492,12 @@ class Waiting implements Store<WaitingMoment> {
       } else {
         channel.readers.set(reader, at);
       }
+      this.changed(channel);
     }
-    this.emitted.length = this.emittedMark;
+    if (this.emitted.length !== this.emittedMark) {
+      this.emitted.length = this.emittedMark;
+      this.kept = undefined;
+    }
     this.commit();
   }
 

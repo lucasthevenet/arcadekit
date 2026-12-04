@@ -5,7 +5,11 @@ import { Effect, Schema, SchemaTransformation } from "effect";
 
 import { partsOf } from "../src/App/Parts.ts";
 import { GameTime } from "../src/App/stage.ts";
-import { SnapshotError, readSnapshot } from "../src/Ecs/index.ts";
+import {
+  World as EcsWorld,
+  SnapshotError,
+  readSnapshot,
+} from "../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -18,7 +22,7 @@ import {
   System,
   Time,
 } from "../src/index.ts";
-import { VISITS } from "../src/SaveWorld.ts";
+import { VISITS, storesOf } from "../src/SaveWorld.ts";
 
 const Piece = Component.define("as/Piece", { x: Field.f32 });
 const Moved = Query.all(Piece).pipe(Query.changed(Piece));
@@ -474,6 +478,39 @@ describe("a store's encoding of a moment", () => {
         });
       })
   );
+
+  it("of the events waiting holds each change made since the last", () => {
+    const world = new EcsWorld({ seed: 1 });
+    const { events } = storesOf(world);
+    const found = world
+      ._capture()
+      .stores.find(([store]) => store.name === Event.STORE);
+    assert(found !== undefined, "the world has no waiting events");
+    const [waiting] = found;
+    const saved = () => waiting.encode(waiting.capture())?.saved;
+    const heard = (read: Record<string, number>, ...waits: number[]) => [
+      { name: Unheard.name, waiting: [1, ...waits], read },
+    ];
+    events.reader = "as/Say";
+    events.handle(Unheard).emit(1);
+    expect(saved()).toEqual(heard({}));
+    events.reader = "as/Hear";
+    events.handle(Unheard).read();
+    expect(saved()).toEqual(heard({ "as/Hear": 1 }));
+    // A read and an event that a rollback takes back.
+    world.begin();
+    events.reader = "as/Late";
+    events.handle(Unheard).read();
+    expect(saved()).toEqual(heard({ "as/Hear": 1, "as/Late": 1 }));
+    world.rollback();
+    expect(saved()).toEqual(heard({ "as/Hear": 1 }));
+    world.begin();
+    events.reader = "as/Say";
+    events.handle(Unheard).emit(2);
+    expect(saved()).toEqual(heard({ "as/Hear": 1 }, 2));
+    world.rollback();
+    expect(saved()).toEqual(heard({ "as/Hear": 1 }));
+  });
 
   it.effect("puts each payload through its codec once", () =>
     Effect.gen(function* () {

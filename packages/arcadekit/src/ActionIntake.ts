@@ -133,6 +133,8 @@ export class Intake implements Store<IntakeMoment> {
 
   private txLength = 0;
   private txWanted = true;
+  /** The last moment captured with nothing queued, which the next can share. */
+  private idle: IntakeMoment | undefined = undefined;
 
   /** Takes every queued action, for the tick that applies them. */
   take(): QueuedAction[] {
@@ -161,11 +163,16 @@ export class Intake implements Store<IntakeMoment> {
   }
 
   capture(): IntakeMoment {
-    return {
-      queued: this.queued.slice(),
-      wanted: this.wanted,
-      rest: this.rest,
-    };
+    const { idle, queued, rest, wanted } = this;
+    // With nothing queued, a moment is its `wanted` and its `rest` alone.
+    if (queued.length === 0 && idle?.wanted === wanted && idle.rest === rest) {
+      return idle;
+    }
+    const moment = { queued: queued.slice(), wanted, rest };
+    if (queued.length === 0) {
+      this.idle = moment;
+    }
+    return moment;
   }
 
   /**
