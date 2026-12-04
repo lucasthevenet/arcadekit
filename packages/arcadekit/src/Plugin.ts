@@ -89,7 +89,7 @@ export interface Plugin<
   /** The version of what the plugin saves, 0 when it was given none. */
   readonly version: number;
   /** The steps that bring what an older version of the plugin saved up to this one. */
-  readonly migrations: readonly Migrate.Migration[];
+  readonly migrations: readonly Migrate.Migration<Migrate.WorldMove>[];
   /** @internal Holds no value. It carries the plugin's types. */
   readonly [Types]?: {
     readonly TickE: TickE;
@@ -370,6 +370,26 @@ export type Clashes<
   | System.Duplicated<NamedOf<readonly [...GatheredHands<P>, ...H]>, "handler">;
 
 /**
+ * A plugin's steps, which it throws on when one renames a plugin: only the
+ * game's version says which name a save lists a plugin under.
+ */
+const ownSteps = (
+  name: string,
+  migrations: readonly Migrate.Migration<Migrate.WorldMove>[]
+): readonly Migrate.Migration<Migrate.WorldMove>[] => {
+  for (const { from, moves } of migrations as readonly Migrate.Migration[]) {
+    for (const move of moves) {
+      if (move._tag === "RenamePlugin") {
+        throw new Error(
+          `The step from version ${from} of the plugin "${name}" renames the plugin "${move.plugin.name}" from "${move.old}". Only the game's version says which name a save lists a plugin under: rename it in a step of the game.`
+        );
+      }
+    }
+  }
+  return migrations;
+};
+
+/**
  * Makes a plugin: a feature of a game, with the plugins it depends on, its
  * systems and action handlers, the services its layer provides, and what it
  * does at startup.
@@ -384,6 +404,10 @@ export type Clashes<
  *
  * - A plugin that two others depend on is installed once. Two different
  *   plugins with the same name are refused when the app is made.
+ * - A save lists the plugin's version by its name. A step of the game
+ *   renames a plugin, with `Migrate.rename(plugin, "old/Name")`, and
+ *   `Plugin.make` throws on a step of the plugin's own `migrations` that
+ *   renames one.
  * - If a layer or a setup fails, `App.make` fails with that error.
  * - Its systems run in the order they are listed, after those of the plugins
  *   it depends on. A list in which a system watches a component ahead of one
@@ -444,9 +468,10 @@ export const make = <
      * one step per version, each from `from` to `from + 1`, made with
      * `Migrate.step` as a game's are. A step's moves reach the whole save. A
      * load runs every plugin's steps after the kit's, with a plugin's
-     * dependencies ahead of it, and before the game's.
+     * dependencies ahead of it, and before the game's. A step that renames a
+     * plugin doesn't compile here, as only a step of the game renames one.
      */
-    readonly migrations?: readonly Migrate.Migration[];
+    readonly migrations?: readonly Migrate.Migration<Migrate.WorldMove>[];
   } & Checked<P, S, H>
 ): Plugin<
   SystemError<S[number]> | TickErrorOf<P[number]>,
@@ -472,5 +497,5 @@ export const make = <
   setup: options.setup as Effect.Effect<void, unknown, unknown> | undefined,
   plugins: options.plugins ?? [],
   version: versionOf(options.version, `The plugin "${name}"`),
-  migrations: options.migrations ?? [],
+  migrations: ownSteps(name, options.migrations ?? []),
 });

@@ -13,7 +13,12 @@ import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { EventBus } from "./EventBus.ts";
 import type { Migration } from "./Migrate.ts";
-import { Names, makeMoves, refuseTwoNames } from "./MigrateMoves.ts";
+import {
+  Names,
+  listedNames,
+  makeMoves,
+  refuseTwoNames,
+} from "./MigrateMoves.ts";
 import { flatten } from "./PluginOrder.ts";
 import { LoadRefused, Refused } from "./Save.ts";
 import type { Fitted, Save } from "./Save.ts";
@@ -170,7 +175,27 @@ const runsOf = (
   return Exit.succeed(runs.slice(0, steps.length));
 };
 
+/**
+ * The tracks of a load, in the order it runs them: the kit's, each plugin's
+ * that the save lists, under the name it had in the save's version of the
+ * game, and the game's. A save that the game's own version refuses is read
+ * under the plugins' names now, and refused at the game's track.
+ */
 const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
+  const ofGame: Track = {
+    owner: "the game",
+    from: save.version,
+    to: game.version,
+    migrations: game.migrations,
+  };
+  const gameSteps = stepsOf(ofGame);
+  const plugins = flatten(game.plugins);
+  const listedAs = listedNames(
+    plugins.map(({ name }) => name),
+    Exit.isSuccess(gameSteps)
+      ? gameSteps.value.map(({ migration }) => migration.moves)
+      : []
+  );
   const listed = save.plugins;
   return [
     {
@@ -179,20 +204,25 @@ const tracksOf = (save: Save, game: Owners, kit: Owner): Track[] => {
       to: kit.version,
       migrations: kit.migrations,
     },
-    ...flatten(game.plugins)
-      .filter(({ name }) => listed === undefined || Object.hasOwn(listed, name))
-      .map(({ name, version, migrations }) => ({
-        owner: `the plugin "${name}"`,
-        from: listed?.[name] ?? 0,
-        to: version,
-        migrations,
-      })),
-    {
-      owner: "the game",
-      from: save.version,
-      to: game.version,
-      migrations: game.migrations,
-    },
+    ...plugins.flatMap(({ name, version, migrations }): Track[] => {
+      const owner = `the plugin "${name}"`;
+      if (listed === undefined) {
+        return [{ owner, from: 0, to: version, migrations }];
+      }
+      const as = listedAs.get(name);
+      if (as === undefined || !Object.hasOwn(listed, as)) {
+        return [];
+      }
+      return [
+        {
+          owner: as === name ? owner : `${owner} listed as "${as}"`,
+          from: listed[as]!,
+          to: version,
+          migrations,
+        },
+      ];
+    }),
+    ofGame,
   ];
 };
 
@@ -245,9 +275,10 @@ const stepped = (
   if (Exit.isFailure(runs)) {
     return Exit.failCause(runs.cause);
   }
+  const plugins = save.plugins === undefined ? undefined : { ...save.plugins };
   for (const { step, names } of runs.value) {
     try {
-      makeMoves(contents, step.migration.moves, names);
+      makeMoves(contents, step.migration.moves, names, plugins);
     } catch (error) {
       return failed(step, error);
     }
@@ -255,6 +286,7 @@ const stepped = (
   try {
     return Exit.succeed({
       ...save,
+      ...(plugins === undefined ? {} : { plugins }),
       ...reached,
       world: writeSnapshot(contents),
     });
@@ -277,7 +309,8 @@ const stepped = (
 
 /**
  * `Migrate.migrate` as an `Exit`: a save brought up to a version of the game
- * by the game's steps alone, with the names of that version.
+ * by the game's steps alone, with the names of that version, its plugins'
+ * among them.
  *
  * @internal
  */

@@ -7,9 +7,11 @@
  * Whoever defines what a save holds migrates it. A plugin has a version and
  * migrations of its own, given to `Plugin.make`, for what it saves, and the
  * kit has its own for what arcadekit defines. A save records the version of
- * each. A load runs the kit's steps, then each plugin's, a plugin's
- * dependencies ahead of it, then the game's, each from the version the save
- * holds of it, and then fits what they leave to the game.
+ * each, a plugin's by its name. A load runs the kit's steps, then each
+ * plugin's, a plugin's dependencies ahead of it, then the game's, each from
+ * the version the save holds of it, and then fits what they leave to the
+ * game. A step of the game renames a plugin, since the game's version says
+ * which name a save lists the plugin under.
  *
  *   const Hangar = Plugin.make("hangar/Hangar", {
  *     version: 1,
@@ -21,10 +23,11 @@
  *   })
  *
  *   const Duel = App.define({
- *     plugins: [Game],
+ *     plugins: [Game, Hangar],
  *     version: 2,
  *     migrations: [
  *       Migrate.step(1, [                         // from version 1 to version 2
+ *         Migrate.rename(Hangar, "hangar/Shed"),  // a plugin, in a step of the game's
  *         Migrate.rename(Health, "game/Hp"),
  *         Migrate.rename(Health, { points: "hp" }), // a field's name now, and the name it had
  *         Migrate.to(Health, { insert: { max: 10 } }), // a field of Health's, its kind Health's
@@ -51,12 +54,13 @@
  * `Migrate.drop` takes a name as the save holds it when the step starts.
  * Drops run before the step's renames, so a step can drop a name and rename
  * something else onto it. The renames of definitions happen together, and so
- * do the renames of fields and of states' values, so two can swap names. The
- * step's `to` and `edit` moves come last, in the order it lists them.
+ * do the renames of plugins, and those of fields and of states' values, so
+ * two can swap names. The step's `to` and `edit` moves come last, in the
+ * order it lists them.
  *
- * A step renames each definition, field or value from one name, and each old
- * name to one of them. A step that does otherwise refuses every save it runs
- * on.
+ * A step renames each definition, field, value or plugin from one name, and
+ * each old name to one of them. A step that does otherwise refuses every
+ * save it runs on.
  *
  * A move that throws fails the load with `"migration failed"`, and the
  * message says what in the save stopped it. A message about the save's
@@ -75,6 +79,7 @@ import type {
 } from "./Ecs/component.ts";
 import type { SnapshotContents } from "./Ecs/contents.ts";
 import type * as Event from "./Event.ts";
+import type * as Plugin from "./Plugin.ts";
 import type { LoadRefused, Save } from "./Save.ts";
 import { migrated } from "./SaveWorld.ts";
 import type * as State from "./State.ts";
@@ -127,6 +132,12 @@ export type Move =
       readonly old: string;
     }
   | {
+      /** `rename(plugin, old)`, which a step of the game's alone makes. */
+      readonly _tag: "RenamePlugin";
+      readonly plugin: Plugin.Any;
+      readonly old: string;
+    }
+  | {
       /** `rename(definition, { now: "old" })`, of fields or of a state's values. */
       readonly _tag: "RenameKeys";
       readonly definition: Component | State.State<string>;
@@ -161,6 +172,15 @@ export type Move =
       readonly _tag: "Edit";
       readonly edit: (world: SnapshotContents) => void;
     };
+
+/**
+ * A move of what the save's world holds: any move but the rename of a
+ * plugin. A step of the kit's or of a plugin's makes these alone, since only
+ * the game's version says which name a save lists a plugin under.
+ *
+ * @category Models
+ */
+export type WorldMove = Exclude<Move, { readonly _tag: "RenamePlugin" }>;
 
 /** What `rename` takes an object of: a state's values, or a component's fields. */
 type KeysOf<D> =
@@ -207,26 +227,43 @@ interface FieldChanges<S extends Fields> {
  *   Migrate.rename(Health, { points: "hp" })
  *   Migrate.rename(Phase, { playing: "play" })
  *
+ * Given a plugin, in a step of the game's, it renames the version the save
+ * lists under the name `old` to the plugin's name in the version the step
+ * migrates to. A load reads the plugin's version under the name it had in
+ * the save's version of the game, and runs its steps from there.
+ *
+ *   Migrate.rename(Shipyard, "mp/Hangar")
+ *
+ * A step of the kit's or of a plugin's renames no plugin: only the game's
+ * version says which name a save lists a plugin under. Such a step doesn't
+ * compile in a plugin's `migrations`, and `Plugin.make` throws on one.
+ *
  * A save that holds nothing under the name it had is left as it is, and so
- * is a component with no field of the name it had, and a state the save
- * holds nowhere at the value it had. A rename onto a name the save holds
- * that no drop or rename of the same step frees, of a definition, a field or
- * a state's value, throws.
+ * is a component with no field of the name it had, a state the save holds
+ * nowhere at the value it had, and a save that lists no plugin of the name
+ * it had. A rename onto a name the save holds that no drop or rename of the
+ * same step frees, of a definition, a field or a state's value, throws, and
+ * so does a rename of a plugin onto a name the save lists that no rename of
+ * the same step frees.
  *
  * @category Moves
  */
+export function rename(plugin: Plugin.Any, old: string): Move;
 export function rename<D extends Definition>(
   definition: D,
   old: [KeysOf<D>] extends [never]
     ? string
     : string | { readonly [K in KeysOf<D>]?: string }
-): Move;
+): WorldMove;
 export function rename(
-  definition: Definition,
+  definition: Definition | Plugin.Any,
   old: string | Readonly<Record<string, string | undefined>>
 ): Move {
-  // The signature above takes an object for a component or a state alone,
-  // and gives each of its keys a name.
+  // The signatures above take a name alone for a plugin, and an object for
+  // a component or a state alone, which gives each of its keys a name.
+  if ("migrations" in definition) {
+    return { _tag: "RenamePlugin", plugin: definition, old: old as string };
+  }
   return typeof old === "string"
     ? { _tag: "Rename", definition, old }
     : {
@@ -273,15 +310,15 @@ export function to<C extends Component>(
   change: [ChangedFieldsOf<C>] extends [never]
     ? never
     : FieldChanges<ChangedFieldsOf<C>>
-): Move;
+): WorldMove;
 export function to<P>(
   definition: Event.Event<P> | Action.Action<string, P>,
   change: { readonly payload: Mapper<P> }
-): Move;
+): WorldMove;
 export function to(
   definition: Definition,
   change: FieldChanges<Fields> | { readonly payload: Mapper<unknown> }
-): Move {
+): WorldMove {
   // The signatures above take a payload for an event or an action alone, and
   // fields for a component.
   return "payload" in change
@@ -317,11 +354,11 @@ export function to(
  *
  * @category Moves
  */
-export function drop(name: string): Move;
-export function drop(component: Component, field: string): Move;
+export function drop(name: string): WorldMove;
+export function drop(component: Component, field: string): WorldMove;
 export function drop(
   ...args: readonly [name: string] | readonly [Component, string]
-): Move {
+): WorldMove {
   return args.length === 1
     ? { _tag: "Drop", name: args[0] }
     : { _tag: "DropField", definition: args[0], field: args[1] };
@@ -341,7 +378,7 @@ export function drop(
  *
  * @category Moves
  */
-export const edit = (edit: (world: SnapshotContents) => void): Move => ({
+export const edit = (edit: (world: SnapshotContents) => void): WorldMove => ({
   _tag: "Edit",
   edit,
 });
@@ -363,20 +400,25 @@ export const edit = (edit: (world: SnapshotContents) => void): Move => ({
  *
  * @category Models
  */
-export interface Migration {
+export interface Migration<M extends Move = Move> {
   readonly from: number;
-  readonly moves: readonly Move[];
+  readonly moves: readonly M[];
 }
 
 /**
  * Makes the step of a game's or a plugin's migrations from version `from` of
- * its saves to version `from + 1`, which makes its moves on the save.
+ * its saves to version `from + 1`, which makes its moves on the save. A step
+ * that renames a plugin is a step of the game's alone, and a plugin's
+ * `migrations` don't take it.
  *
  *   Migrate.step(1, [Migrate.rename(Health, "game/Hp")])
  *
  * @category Constructors
  */
-export const step = (from: number, moves: readonly Move[]): Migration => ({
+export const step = <M extends Move>(
+  from: number,
+  moves: readonly M[]
+): Migration<M> => ({
   from,
   moves,
 });
@@ -385,13 +427,15 @@ export const step = (from: number, moves: readonly Move[]): Migration => ({
  * Migrates a save to a version of the game, one step at a time, as a game's
  * `migrations` do when it loads the save. It runs these steps alone, and
  * leaves the versions the save holds of the kit and of the plugins as they
- * are. A save already at that version is returned unchanged. `Save.fit` runs
- * the kit's, each plugin's and the game's.
+ * are. A step that renames a plugin moves the version the save lists of it
+ * to the plugin's name. A save already at that version is returned
+ * unchanged. `Save.fit` runs the kit's, each plugin's and the game's.
  *
  * Migrated to a version before the last step, the save holds the names of
- * that version. The steps from that version on don't run, but their renames
- * still tell the steps that run what to name, and they can refuse the save
- * as a load of the game would.
+ * that version, and lists its plugins under their names in that version.
+ * The steps from that version on don't run, but their renames still tell
+ * the steps that run what to name, and they can refuse the save as a load
+ * of the game would.
  *
  * Fails with `Save.LoadRefused`: `"newer version"` for a save from a later
  * version, `"no migration"` when a step is missing from the save's version to
