@@ -713,8 +713,8 @@ const firstAction = (stores: Readonly<Record<string, unknown>>) =>
     .queued[0]!.payload;
 
 /**
- * Writes to a payload that `app.inspect()` shows, which changes nothing of
- * the game: its hash stays as it was.
+ * Writes to a payload that `app.inspect()` shows, and returns the game's
+ * hash before and after.
  */
 const writtenThrough = Effect.fnUntraced(function* (
   app: App.Any<never>,
@@ -722,9 +722,9 @@ const writtenThrough = Effect.fnUntraced(function* (
 ) {
   given.length = 0;
   const { world } = partsOf(app);
-  const hash = world.hash();
+  const before = world.hash();
   payloadIn((yield* app.inspect()).stores).by = 100;
-  expect(world.hash()).toBe(hash);
+  return [before, world.hash()];
 });
 
 describe("what app.inspect() shows of the stores", () => {
@@ -805,7 +805,8 @@ describe("what app.inspect() shows of the stores", () => {
     Effect.gen(function* () {
       const app = yield* App.make(Noting, { seed: 7, hashEvery: 0 });
       yield* app.enqueueByName(Push.name, { by: 6 });
-      yield* writtenThrough(app, firstAction);
+      const [before, after] = yield* writtenThrough(app, firstAction);
+      expect(after).toBe(before);
       yield* app.tick(1);
       expect(given).toEqual([6]);
     })
@@ -817,7 +818,8 @@ describe("what app.inspect() shows of the stores", () => {
       yield* saved.enqueue(Push, { by: 6 });
       const save = yield* Save.make(saved);
       const app = yield* App.make(Noting, { save, hashEvery: 0 });
-      yield* writtenThrough(app, firstAction);
+      const [before, after] = yield* writtenThrough(app, firstAction);
+      expect(after).toBe(before);
       yield* app.tick(1);
       expect(given).toEqual([6]);
     })
@@ -827,12 +829,13 @@ describe("what app.inspect() shows of the stores", () => {
     Effect.gen(function* () {
       const app = yield* App.make(Noting, { seed: 7, hashEvery: 0 });
       yield* app.dispatch(Shout, { by: 6 });
-      yield* writtenThrough(
+      const [before, after] = yield* writtenThrough(
         app,
         (stores) =>
           (stores[Event.STORE] as { waiting: { by: number }[] }[])[0]!
             .waiting[0]!
       );
+      expect(after).toBe(before);
       yield* app.tick(1);
       expect(given).toEqual([6]);
     })
