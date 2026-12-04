@@ -65,7 +65,7 @@ const program = Effect.gen(function* () {
 | `layer` | Services for the whole app, built once. What it acquires is released when the app is closed | None |
 | `setup` | An Effect that runs on a fresh start, but not on a load, because the save already holds what it spawned | None |
 | `version` | The version of what the plugin saves, which a save records by the plugin's name | 0 |
-| `migrations` | Its steps from each version before, made with `Migrate.step` | None |
+| `migrations` | Its steps from each version before, each made with `Migrate.step` from a list of moves | None |
 
 Components, events and actions are plain values, exported from the plugin's module. A plugin doesn't list them, because a save finds each by its name. See [saving and loading](saving-and-loading.md#keep-a-game-savable).
 

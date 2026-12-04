@@ -3,13 +3,13 @@ import { Data, Exit } from "effect";
 import { bareField, kindText } from "./Ecs/component.ts";
 import type { ComponentDef, FieldKind } from "./Ecs/component.ts";
 import { readSnapshot, readToStores, writeSnapshot } from "./Ecs/contents.ts";
-import type { SnapshotComponent } from "./Ecs/contents.ts";
+import type { SnapshotComponent, SnapshotContents } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import { STORE } from "./Event.ts";
 import type { Event } from "./Event.ts";
 import { decodedChannel, savedChannels } from "./EventBus.ts";
 import type { SavedChannel } from "./EventBus.ts";
-import { Contents } from "./Migrate.ts";
+import { addField, mapField, removeField } from "./MigrateMoves.ts";
 
 /**
  * One thing a load changed to fit a save of another build to the game's
@@ -95,7 +95,7 @@ const refuseRenamed = (
     if (twin !== undefined) {
       throw refused(
         component,
-        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. A step of \`Migrate.step\` renames it with \`renameField\`, or removes the old one with \`removeField\`.`
+        `"${component}" has a field "${twin}" that the snapshot doesn't hold, and no longer has its field "${gone.name}", both ${kindText(gone.kind, gone.length)}: a load can't tell a renamed field from one removed and one added. A step of \`Migrate.step\` renames it with \`Migrate.rename\` and \`{ ${twin}: "${gone.name}" }\`, or drops the old one with \`Migrate.drop\`.`
       );
     }
   }
@@ -128,13 +128,13 @@ const changesOf = (
     if (length !== was.length) {
       throw refused(
         component,
-        `${then}, and a load changes the length of no Field.array alone. A step of \`Migrate.step\` converts its values with \`mapField\`.`
+        `${then}, and a load changes the length of no Field.array alone. A step of \`Migrate.step\` converts its values with the \`map\` of \`Migrate.to\`.`
       );
     }
     if (!WIDER[was.kind].includes(kind)) {
       throw refused(
         component,
-        `${then}, and a load widens a field alone only to a kind that holds each of its values as it was. A step of \`Migrate.step\` converts its values with \`mapField\`.`
+        `${then}, and a load widens a field alone only to a kind that holds each of its values as it was. A step of \`Migrate.step\` converts its values with the \`map\` of \`Migrate.to\`.`
       );
     }
     widened.push(
@@ -168,22 +168,24 @@ const bareValue = (def: ComponentDef, field: string): unknown => {
 
 const asItWas = (value: unknown): unknown => value;
 
-const apply = (save: Contents, def: ComponentDef, change: FieldChange): void =>
+const apply = (
+  world: SnapshotContents,
+  saved: SnapshotComponent,
+  def: ComponentDef,
+  change: FieldChange
+): void =>
   FieldChange.$match(change, {
     FieldDropped: ({ field }) => {
-      save.removeField(def, field);
+      removeField(world, saved, field);
     },
     FieldWidened: ({ field }) => {
-      save.mapField(def, field, asItWas);
+      mapField(world, saved, def, field, asItWas);
     },
     FieldAdded: ({ field }) => {
-      save.addField(def, field, bareValue(def, field));
+      addField(world, saved, def, field, bareValue(def, field));
     },
     FieldsReordered: () => {
-      const listed = save.world.components.find(
-        (each) => each.name === def.name
-      )!;
-      listed.fields.sort(
+      saved.fields.sort(
         (a, b) => def.fields.indexOf(a.name) - def.fields.indexOf(b.name)
       );
     },
@@ -304,18 +306,18 @@ export const conform = (
   if (fits.length === 0 && waiting.changes.length === 0) {
     return { bytes, changes: [] };
   }
-  const save = new Contents(readSnapshot(bytes));
+  const world = readSnapshot(bytes);
   for (const [def, changes] of fits) {
+    const saved = world.components.find((each) => each.name === def.name)!;
     for (const change of changes) {
-      apply(save, def, change);
+      apply(world, saved, def, change);
     }
   }
   if (waiting.changes.length > 0) {
-    save.world.stores.find((store) => store.name === STORE)!.data =
-      waiting.kept;
+    world.stores.find((store) => store.name === STORE)!.data = waiting.kept;
   }
   return {
-    bytes: writeSnapshot(save.world),
+    bytes: writeSnapshot(world),
     changes: [...fits.flatMap(([, changes]) => changes), ...waiting.changes],
   };
 };

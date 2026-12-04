@@ -6,13 +6,14 @@ import { READER } from "./App/stage.ts";
 import type { CommandBuffer } from "./Ecs/commands.ts";
 import type { Entity } from "./Ecs/component.ts";
 import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
+import type { SnapshotContents } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { EventBus } from "./EventBus.ts";
-import { Contents } from "./Migrate.ts";
 import type { Migration } from "./Migrate.ts";
+import { makeMoves } from "./MigrateMoves.ts";
 import { flatten } from "./PluginOrder.ts";
 import { LoadRefused, Refused } from "./Save.ts";
 import type { Fitted, Save } from "./Save.ts";
@@ -181,9 +182,9 @@ const stepped = (
   if (steps.length === 0) {
     return Exit.succeed(save);
   }
-  let contents: Contents;
+  let contents: SnapshotContents;
   try {
-    contents = new Contents(readSnapshot(save.world));
+    contents = readSnapshot(save.world);
   } catch (error) {
     if (error instanceof SnapshotError) {
       return refuse(loading(error), error.message);
@@ -192,7 +193,7 @@ const stepped = (
   }
   for (const { owner, from, migration } of steps) {
     try {
-      migration.migrate(contents);
+      makeMoves(contents, migration.moves);
     } catch (error) {
       return refuse(
         "migration failed",
@@ -204,7 +205,7 @@ const stepped = (
     return Exit.succeed({
       ...save,
       ...reached,
-      world: writeSnapshot(contents.world),
+      world: writeSnapshot(contents),
     });
   } catch (error) {
     if (!(error instanceof SnapshotError)) {
@@ -287,9 +288,9 @@ export const into = (
         problem: loading(error),
         message:
           error.problem === "unknown component"
-            ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`renameComponent\`, or removes it with \`removeComponent\`.`
+            ? `${error.message} A step of \`Migrate.step\` renames it to its definition with \`Migrate.rename\`, or drops it with \`Migrate.drop\`.`
             : error.problem === "unknown store"
-              ? `${error.message} A step of \`Migrate.step\` renames them with \`renameEvent\` and \`renameAction\`, and changes their payloads with \`mapPayloads\`.`
+              ? `${error.message} A step of \`Migrate.step\` takes it out of \`world.stores\` with \`Migrate.edit\`.`
               : error.message,
       })
     );

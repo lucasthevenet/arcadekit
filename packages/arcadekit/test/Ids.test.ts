@@ -14,6 +14,7 @@ import {
 } from "../src/Ecs/index.ts";
 import type { Entity, Terms } from "../src/Ecs/index.ts";
 import { EntityId, Migrate } from "../src/index.ts";
+import { makeMoves } from "../src/MigrateMoves.ts";
 import { Query } from "../src/Query.ts";
 
 const Body = Component.define("id/Body", { x: Field.f32 });
@@ -287,7 +288,7 @@ describe("an entity's id", () => {
       x: Field.f32,
       by: Field.entity,
     });
-    new Migrate.Contents(contents).addField(Bodied, "by", wide);
+    makeMoves(contents, [Migrate.to(Bodied, { insert: { by: wide } })]);
     const moved = new World();
     moved.load(writeSnapshot(contents), [Bodied]);
     expect(moved.get(entityOf(0), Bodied)).toEqual({ x: 1, by: wide });

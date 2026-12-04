@@ -1653,12 +1653,14 @@ describe("change queries in an app", () => {
             handlers: [after],
             version: 1,
             migrations: [
-              Migrate.step(0, (contents) => {
-                contents.renameComponent("ch/Position", Place);
-                expect(
-                  visitsOf(contents.world).map((each) => each.component)
-                ).toEqual(["ch/Health", "ch/Place", "ch/Place"]);
-              }),
+              Migrate.step(0, [
+                Migrate.rename(Place, "ch/Position"),
+                Migrate.edit((world) => {
+                  expect(visitsOf(world).map((each) => each.component)).toEqual(
+                    ["ch/Health", "ch/Place", "ch/Place"]
+                  );
+                }),
+              ]),
             ],
           }),
           { save: save.value }

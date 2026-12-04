@@ -1020,7 +1020,7 @@ describe("a state in a save", () => {
         );
         assert(Exit.isFailure(exit));
         expect(String(Cause.squash(exit.cause))).toContain(
-          'The state "st/Door" holds "ajar", which is not one of its values: open, shut.'
+          'The state "st/Door" holds "ajar", which is not one of its values: open, shut. A step of `Migrate.step` renames a value with `Migrate.rename` and `{ <its value now>: "ajar" }`.'
         );
       })
   );
@@ -1381,7 +1381,7 @@ describe("an entity scoped to a state", () => {
           Exit.fail(
             new Save.LoadRefused({
               problem: "unknown component",
-              message: `The save holds "st/Lever.Scoped.gone", the tag of a value the state "st/Lever" no longer has. Its values are: ${After.values.join(", ")}. A step of \`Migrate.step\` renames the value, and its tag with it, with \`renameStateValue\`.`,
+              message: `The save holds "st/Lever.Scoped.gone", the tag of a value the state "st/Lever" no longer has. Its values are: ${After.values.join(", ")}. A step of \`Migrate.step\` renames the value, and its tag with it, with \`Migrate.rename\` and \`{ <its value now>: "gone" }\`.`,
             })
           )
         );
