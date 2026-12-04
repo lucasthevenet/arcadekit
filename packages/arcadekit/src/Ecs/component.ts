@@ -5,7 +5,8 @@
  */
 import { makeColumn } from "./Column.ts";
 import type { Column } from "./Column.ts";
-import { FIELD_KINDS, NO_ENTITY, unhandledRule } from "./fieldKinds.ts";
+import { FIELD_KINDS, NO_ENTITY } from "./fieldKinds.ts";
+import type { KindsWith } from "./fieldKinds.ts";
 import type { Frozen, JsonValue } from "./Frozen.ts";
 import type { RelationSchema, RowOf, TargetField } from "./relation.ts";
 import type { Spawned } from "./Spawned.ts";
@@ -167,26 +168,22 @@ export const kindText = (
  * - `ref`: any value, saved and hashed through a codec.
  * - `transient`: neither saved nor hashed.
  *
- * `FIELD_KINDS` says which: those whose column is `values`.
+ * `FIELD_KINDS` says which: those whose column is `values`. It compares the
+ * kind and reads no table, since a despawn asks it for each field of each
+ * row it removes. Each branch gives the kind to a variable of the kinds
+ * `FIELD_KINDS` gives that column, so a value added to `column`, or a kind
+ * that the comparison and the table answer apart, is a compile error.
  */
 export const isBoxed = (kind: FieldKind): boolean => {
-  const { column } = FIELD_KINDS[kind];
-  switch (column) {
-    case "values": {
-      return true;
-    }
-    case "f32":
-    case "f64":
-    case "i32":
-    case "u32":
-    case "u16":
-    case "u8": {
-      return false;
-    }
-    default: {
-      throw unhandledRule(column);
-    }
+  if (kind === "json" || kind === "ref" || kind === "transient") {
+    const _values: KindsWith<"column", "values"> = kind;
+    return true;
   }
+  const _numbers: KindsWith<
+    "column",
+    "f32" | "f64" | "i32" | "u32" | "u16" | "u8"
+  > = kind;
+  return false;
 };
 
 /**

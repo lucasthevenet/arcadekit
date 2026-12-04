@@ -16,16 +16,26 @@
  * and in `DEFINE_FIELD`, `WIDER` and the test of this table until each says
  * it, and in `rangeOf` too when its column holds numbers. A value added to a
  * rule is a compile error in each part that reads the rule by its values: a
- * switch that ends with a `never` check, or a record keyed by them.
+ * switch that ends with a `never` check, a record keyed by them, or a
+ * comparison of kinds whose every branch gives the kind to a variable of
+ * `KindsWith` that rule's values.
  *
- * - `column`: `makeColumn`, `isBoxed`, and `BYTES` here.
+ * - `column`: `makeColumn`, `BYTES` here, and `isBoxed`, which compares.
  * - `hashed`: `addColumn` and `addColumnPerRow`.
  * - `saved`: `writeColumn`, `readColumn`, `skipRow`, `isSaved`, and in
  *   `format.ts` `refusal`, the message of a value refused, and
  *   `isSavedAsValues`, which `refuseUnsaved` asks.
- * - `kept`: `isKept`.
+ * - `kept`: `isKept`, which compares.
+ *
+ * `isBoxed` and `isKept` compare the kind, and read no table: a despawn asks
+ * `isBoxed` for each field of each row it removes, and with a lookup here
+ * and a switch, a despawn of 100 parents, each taking its 10 children,
+ * measured 14% slower (`cascade`).
  *
  * `blank` is a value that is read as it is, so nothing switches over it.
+ * `notGiven` in `Table.ts` compares the kind for it, since a spawn asks it for
+ * each field of each row it gives no value, and each of its branches gives
+ * the kind to a variable of `KindsWith` the `blank` it returns.
  *
  * No Effect dependency.
  */
@@ -235,6 +245,18 @@ export type NumberKind = {
 }[FieldKind];
 
 /**
+ * The kinds to which `FIELD_KINDS` gives rule `R` a value of `V`. A part that
+ * compares a kind, and reads no table, gives the kind to a variable of this
+ * type in each branch, so that it is a compile error once the comparison and
+ * the table answer apart.
+ *
+ * @internal
+ */
+export type KindsWith<R extends keyof FieldRules, V> = {
+  [K in FieldKind]: (typeof RULES)[K][R] extends V ? K : never;
+}[FieldKind];
+
+/**
  * The error of a rule that no case handles: what a switch over a rule of
  * `FIELD_KINDS` ends with, so that a value added to the rule is a compile
  * error there.
@@ -264,23 +286,21 @@ export const widthOf = (kind: FieldKind): number =>
   BYTES[FIELD_KINDS[kind].column];
 
 /**
- * Whether a moment copies a column of the kind.
+ * Whether a moment copies a column of the kind: of every kind but
+ * `transient`. It compares the kind and reads no table, since a capture asks
+ * it for each field it copies. Each branch gives the kind to a variable of
+ * the kinds `FIELD_KINDS` gives that rule, so a value added to the rule, or a
+ * kind that the comparison and the table answer apart, is a compile error.
  *
  * @internal
  */
 export const isKept = (kind: FieldKind): boolean => {
-  const { kept } = FIELD_KINDS[kind];
-  switch (kept) {
-    case "rows": {
-      return true;
-    }
-    case "nothing": {
-      return false;
-    }
-    default: {
-      throw unhandledRule(kept);
-    }
+  if (kind === "transient") {
+    const _nothing: KindsWith<"kept", "nothing"> = kind;
+    return false;
   }
+  const _rows: KindsWith<"kept", "rows"> = kind;
+  return true;
 };
 
 /**

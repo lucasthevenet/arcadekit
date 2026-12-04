@@ -20,7 +20,8 @@ import type {
   FieldKind,
   NumberColumn,
 } from "./component.ts";
-import { FIELD_KINDS, isKept } from "./fieldKinds.ts";
+import { NO_ENTITY, isKept } from "./fieldKinds.ts";
+import type { KindsWith } from "./fieldKinds.ts";
 import { refuseUnsaved } from "./format.ts";
 
 /** A component's columns, by field. @internal */
@@ -85,8 +86,24 @@ export const growColumns = (
  * kind's `blank` in `FIELD_KINDS`. A number is 0, since an undefined would be
  * NaN in a column of floats. An entity is none, since 0 is the id of the
  * first entity a world spawns.
+ *
+ * It compares the kind and reads no table, since a spawn asks it for each
+ * field of each row that it gives no value. Each branch gives the kind to a
+ * variable of the kinds whose `blank` it returns, so a kind that the
+ * comparison and the table answer apart is a compile error.
  */
-const notGiven = (kind: FieldKind): unknown => FIELD_KINDS[kind].blank;
+const notGiven = (kind: FieldKind): unknown => {
+  if (kind === "entity") {
+    const _none: KindsWith<"blank", typeof NO_ENTITY> = kind;
+    return NO_ENTITY;
+  }
+  if (kind === "json" || kind === "ref" || kind === "transient") {
+    const _undefined: KindsWith<"blank", undefined> = kind;
+    return undefined;
+  }
+  const _zero: KindsWith<"blank", 0> = kind;
+  return 0;
+};
 
 /**
  * Writes one row of a component, a number that isn't given as 0 and an entity
