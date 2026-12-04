@@ -455,18 +455,18 @@ export class Log implements Store<Since> {
       id === undefined ? this.withNoId.get(save) : this.saves.get(id);
     if (place === undefined && id === undefined) {
       throw new Error(
-        "Replay.record() was given a save with no id that is not the save the app began from. A save with no id is found only as the save the app began from, and Replay.record(app) records since that save. Save.make gives each save an id, which a copy read back from the bytes Save.encode wrote keeps. A save made by hand has none, and so has one read back from the bytes of a format before 6."
+        "Replay.record() was given a save with no id that is not the very save the app began from. A save with no id is found only as that object: the one given to App.make or Save.load, or the one Replay.record(app) holds. A copy of it is not found. Replay.record(app) records since where the app began. Save.make gives each save an id, which a copy read back from the bytes Save.encode wrote keeps. A save made by hand has none, and so has one that a build wrote in a format before 6."
       );
     }
     if (place === undefined || !this.reaches(place)) {
       throw new Error(
-        "Replay.record() was given a save that this app didn't make, or that its log no longer reaches: the app loaded a save since, or the game went back to before the save and came to it again past a move, as a session's rollback does. Record since a save it made or began from, as Save.make gave it or a copy read back from its bytes, or record all of it."
+        "Replay.record() was given a save that this app didn't take or begin from, or that its log no longer reaches: the app loaded a save since, or the game went back to before the save and hasn't come to it again, or came to it again past a move or a tick of another length, as a session's rollback does. Record since a save it took or began from, as Save.make gave it or a copy read back from its bytes, or record all of it."
       );
     }
     const tick = tickOf(save);
     if (tick !== place.tick) {
       throw new Error(
-        `Replay.record() was given a save whose world says tick ${tick}, and the app's log has the save of its id at tick ${place.tick}: its bytes were changed after it was taken. Record since the save as it was taken, or record all of it.`
+        `Replay.record() was given a save whose world says tick ${tick}, and the app's log has that save at tick ${place.tick}. Its bytes were changed after it was taken, or it is another app's save of the same id: apps made under one seed of Effect's Random give their saves the same ids. Record since the save as the app took it or began from it, or record all of it.`
       );
     }
     return place;

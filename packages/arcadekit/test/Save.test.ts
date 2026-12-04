@@ -743,7 +743,7 @@ describe("a save's id", () => {
           expect((yield* Replay.record(app, bare)).start).toBe(1);
           expect((yield* Replay.record(app, fitted)).start).toBe(1);
           expect(yield* thrown(Replay.record(app, { ...bare }))).toThrow(
-            /was given a save with no id that is not the save the app began from/
+            /was given a save with no id that is not the very save the app began from/
           );
         }
       })

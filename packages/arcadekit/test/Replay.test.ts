@@ -1,5 +1,13 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect";
+import {
+  Cause,
+  Effect,
+  Random as EffectRandom,
+  Exit,
+  Fiber,
+  Layer,
+  Schema,
+} from "effect";
 import { SchemaBinary } from "effect/encoding";
 
 import { entityOf } from "../src/Ecs/component.ts";
@@ -1552,7 +1560,7 @@ describe("a recording", () => {
     })
   );
 
-  it.effect("records only a save of its own app", () =>
+  it.effect("records no save of an id its log doesn't hold", () =>
     Effect.gen(function* () {
       const app = yield* walking;
       yield* app.tick(1 / 60);
@@ -1564,7 +1572,7 @@ describe("a recording", () => {
       const ahead = yield* Effect.exit(Save.make(other));
       assert(Exit.isSuccess(ahead));
       expect(yield* thrown(Replay.record(app, ahead.value))).toThrow(
-        /Replay\.record\(\) was given a save that this app didn't make/
+        /Replay\.record\(\) was given a save that this app didn't take or begin from/
       );
     })
   );
@@ -1610,7 +1618,7 @@ describe("a recording", () => {
           yield* app.tick(1 / 60);
         });
         const unreached =
-          /Replay\.record\(\) was given a save that this app didn't make, or that its log no longer reaches/;
+          /Replay\.record\(\) was given a save that this app didn't take or begin from, or that its log no longer reaches/;
         yield* app.tick(1 / 60);
         const before = unwrap(yield* Effect.exit(Save.make(app)));
         const moment = unwrap(yield* Effect.exit(Timeline.capture(app)));
@@ -1691,7 +1699,7 @@ describe("a recording", () => {
   );
 
   it.effect(
-    "records no save whose bytes were changed to say another tick, though it keeps its id",
+    "records no save whose bytes were changed to say another tick: one that keeps its id, or the very save with no id the app began from",
     () =>
       Effect.gen(function* () {
         const app = yield* walking;
@@ -1702,15 +1710,24 @@ describe("a recording", () => {
         const forged = sayingTick(save, 1000);
         expect(forged.world).not.toEqual(save.world);
         expect(forged.id).toBe(save.id);
-        expect(yield* thrown(Replay.record(app, forged))).toThrow(
-          /Replay\.record\(\) was given a save whose world says tick 1000, and the app's log has the save of its id at tick 2: its bytes were changed after it was taken/
-        );
+        const changed =
+          /Replay\.record\(\) was given a save whose world says tick 1000, and the app's log has that save at tick 2\. Its bytes were changed after it was taken, or it is another app's save of the same id/;
+        expect(yield* thrown(Replay.record(app, forged))).toThrow(changed);
         expect((yield* Replay.record(app, save)).start).toBe(2);
+
+        const bare: Save.Save = {
+          version: save.version,
+          world: Uint8Array.from(save.world),
+        };
+        const began = yield* App.make(Walking, { save: bare, hashEvery: 1 });
+        yield* began.tick(1 / 60);
+        bare.world.set(sayingTick(bare, 1000).world);
+        expect(yield* thrown(Replay.record(began, bare))).toThrow(changed);
       })
   );
 
   it.effect(
-    "records no save another app took, though it is of the same game at the same tick",
+    "records no save that another app made under no seed took, though it is of the same game at the same tick",
     () =>
       Effect.gen(function* () {
         const app = yield* walking;
@@ -1724,10 +1741,49 @@ describe("a recording", () => {
         expect(theirs.world).toEqual(mine.world);
         expect(theirs.id).not.toBe(mine.id);
         expect(yield* thrown(Replay.record(app, theirs))).toThrow(
-          /Replay\.record\(\) was given a save that this app didn't make/
+          /Replay\.record\(\) was given a save that this app didn't take or begin from/
         );
         expect((yield* Replay.record(app, mine)).start).toBe(1);
         expect((yield* Replay.record(other, theirs)).start).toBe(1);
+      })
+  );
+
+  it.effect(
+    "takes a save of another app made under the same seed of Effect's Random for its own save of that id, when both say the same tick",
+    () =>
+      Effect.gen(function* () {
+        const seeded = App.make(Walking, { hashEvery: 1 }).pipe(
+          EffectRandom.withSeed("one token")
+        );
+        const app = yield* seeded;
+        const other = yield* seeded;
+        const late = yield* seeded;
+        yield* app.dispatch(Drop, { value: 1 });
+        yield* other.dispatch(Drop, { value: 2 });
+        for (const each of [app, other, late]) {
+          yield* each.tick(1 / 60);
+        }
+        yield* late.tick(1 / 60);
+        const [mine, theirs, later] = [
+          unwrap(yield* Effect.exit(Save.make(app))),
+          unwrap(yield* Effect.exit(Save.make(other))),
+          unwrap(yield* Effect.exit(Save.make(late))),
+        ];
+        expect([theirs.id, later.id]).toEqual([mine.id, mine.id]);
+        expect(theirs.world).not.toEqual(mine.world);
+        yield* app.tick(1 / 60);
+
+        // The other's game is not this one's: the replay of it is caught.
+        const tail = yield* Replay.record(app, theirs);
+        expect(tail).toMatchObject({ save: theirs, start: 1, end: 2 });
+        expect(
+          Exit.isFailure(
+            yield* Effect.exit(Replay.verify(tail, Walking, { hashEvery: 1 }))
+          )
+        ).toBe(true);
+        expect(yield* thrown(Replay.record(app, later))).toThrow(
+          /was given a save whose world says tick 2, and the app's log has that save at tick 1\. Its bytes were changed after it was taken, or it is another app's save of the same id/
+        );
       })
   );
 
@@ -1741,7 +1797,6 @@ describe("a recording", () => {
         const first = unwrap(yield* Effect.exit(Save.make(app)));
         const second = unwrap(yield* Effect.exit(Save.make(app)));
         expect(second.world).toEqual(first.world);
-        // A token of the app's, then a count of the saves it has taken.
         expect(first.id).toMatch(/^[0-9a-f]{16}-1$/);
         expect(second.id).toBe(`${first.id!.slice(0, 16)}-2`);
         yield* app.dispatch(Drop, { value: 4 });
@@ -1771,7 +1826,7 @@ describe("a recording", () => {
         const old = yield* Save.decode(bytes);
         expect(Object.hasOwn(old, "id")).toBe(false);
         const noId =
-          /Replay\.record\(\) was given a save with no id that is not the save the app began from\. A save with no id is found only as the save the app began from, and Replay\.record\(app\) records since that save/;
+          /Replay\.record\(\) was given a save with no id that is not the very save the app began from\. A save with no id is found only as that object: the one given to App\.make or Save\.load, or the one Replay\.record\(app\) holds\. A copy of it is not found/;
 
         const app = yield* App.make(Walking, { save: old, hashEvery: 1 });
         yield* app.dispatch(Drop, { value: 2 });
@@ -1784,7 +1839,6 @@ describe("a recording", () => {
         ).toThrow(noId);
         expect(yield* thrown(Replay.record(app, { ...old }))).toThrow(noId);
 
-        // And as the save it last loaded.
         yield* Save.load(app, bare);
         yield* app.tick(1 / 60);
         expect((yield* Replay.record(app, bare)).start).toBe(1);
