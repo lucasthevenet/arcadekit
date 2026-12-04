@@ -508,10 +508,10 @@ export const read = Effect.fn("Save.read")(function* (slot: string) {
  * replay asks again, and a game whose saves nothing keeps asks for nothing.
  *
  *   const LevelEnd = State.onEnter(Level, "won", "game/LevelEnd", function* () {
- *     (yield* Save.Event.Emitter(Asked)).emit({ slot: "auto" })
+ *     (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" })
  *   })
  *   const Every = System.tick("game/Autosave", function* () {
- *     (yield* Save.Event.Emitter(Asked)).emit({ slot: "auto" })
+ *     (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" })
  *   }).pipe(Timer.every(60))
  *
  * @category Events
@@ -538,8 +538,8 @@ export const Asked = Event.define(
  *   ask for nothing runs nothing for it.
  * - A save that can't be taken, or a slot the store can't keep, is logged as
  *   an error with what went wrong, and the game goes on. The slot's status,
- *   which `yield*` of `Save.slot(name)` returns, says so to the game's UI
- *   until a later ask keeps it.
+ *   which `Save.Status` returns, says so to the game's UI until a later ask
+ *   keeps it.
  * - A store that throws, or dies, in place of failing with `Save.StoreFailed`
  *   has a bug, and its defect isn't caught: the tick or the dispatch that
  *   asked dies with it, and so does `Driver.run`.
@@ -707,7 +707,7 @@ export const Status = (
  *   const Auto = Save.slot("auto")
  *
  *   const Every = System.tick("game/Autosave", function* () {
- *     (yield* Save.Event.Emitter(Asked)).emit({ slot: Auto.name })
+ *     (yield* Event.Emitter(Save.Asked)).emit({ slot: Auto.name })
  *   }).pipe(Timer.every(60))
  *
  *   const ShowSaved = View.publish(Saved, function* () {
