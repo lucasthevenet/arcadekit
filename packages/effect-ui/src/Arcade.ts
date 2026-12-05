@@ -30,6 +30,7 @@ import * as Browser from "arcadekit/Browser/Browser";
 import * as Driver from "arcadekit/Driver";
 import type * as Event from "arcadekit/Event";
 import * as Input from "arcadekit/Input";
+import type * as Message from "arcadekit/Message";
 import type * as Plugin from "arcadekit/Plugin";
 import type * as Save from "arcadekit/Save";
 import * as Seed from "arcadekit/Seed";
@@ -238,13 +239,13 @@ export interface Canvas<
     options?: { readonly every?: Duration.Input }
   ) => Subscription.Subscription<M, Self>;
   /**
-   * The events of the run, as a Subscription: each one once, as a message,
-   * in the frame after the tick that emitted it. It follows the canvas from
-   * one run to the next.
+   * The events or the messages of the run, as a Subscription: each one once,
+   * as a UI message, in the frame after the tick that emitted it. It follows
+   * the canvas from one run to the next.
    */
   readonly events: <P, M>(
     name: string,
-    event: Event.Event<P>,
+    event: Event.Event<P> | Message.Message<P>,
     f: (payload: P) => M
   ) => Subscription.Subscription<M, Self>;
   /**
@@ -531,7 +532,7 @@ export const Canvas =
       },
       events: <P, M>(
         name: string,
-        event: Event.Event<P>,
+        event: Event.Event<P> | Message.Message<P>,
         f: (payload: P) => M
       ) =>
         Subscription.make(

@@ -50,6 +50,7 @@ export * as Exact from "./Exact.ts";
 export * as Field from "./Field.ts";
 export * as Grid from "./Grid.ts";
 export * as Input from "./Input.ts";
+export * as Message from "./Message.ts";
 export * as Migrate from "./Migrate.ts";
 export * as Overlap from "./Overlap.ts";
 export * as Plugin from "./Plugin.ts";

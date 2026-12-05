@@ -10,9 +10,9 @@ import {
   App,
   Commands,
   Component,
-  Event,
   Field,
   Input,
+  Message,
   Query,
   Random,
   Seed,
@@ -896,7 +896,7 @@ describe("the hash of an app's world", () => {
   );
 
   describe("covers what waits for the next tick", () => {
-    const Rang = Event.define("hash/Rang", Schema.Struct({ n: Schema.Int }));
+    const Rang = Message.define("hash/Rang", Schema.Struct({ n: Schema.Int }));
     const Push = Action.define("hash/Push", {
       payload: Schema.Struct({ by: Schema.Int }),
     });
@@ -905,11 +905,11 @@ describe("the hash of an app's world", () => {
     let ringing: number | undefined;
     const Ring = System.tick("hash/Ring", function* () {
       if (ringing !== undefined) {
-        (yield* Event.Emitter(Rang)).emit({ n: ringing });
+        (yield* Message.Emitter(Rang)).emit({ n: ringing });
       }
     });
     const Watch = System.frame("hash/Watch", function* () {
-      (yield* Event.Reader(Rang)).read();
+      (yield* Message.Reader(Rang)).read();
     });
     const make = () =>
       App.make(App.define({ systems: [Ring, Watch], handlers: [push] }), {
@@ -972,7 +972,7 @@ describe("the hash of an app's world", () => {
     "is put back by a rewind with the actions queued and the events waiting, which every system then reads afresh",
     () =>
       Effect.gen(function* () {
-        const Rang = Event.define(
+        const Rang = Message.define(
           "hash/Rang2",
           Schema.Struct({ n: Schema.Int })
         );
@@ -987,13 +987,13 @@ describe("the hash of an app's world", () => {
         let ringing = true;
         // Before the system that rings: it hears a ring on the tick after.
         const Hear = System.tick("hash/Hear", function* () {
-          for (const { n } of (yield* Event.Reader(Rang)).read()) {
+          for (const { n } of (yield* Message.Reader(Rang)).read()) {
             heard.push(n);
           }
         });
         const Ring = System.tick("hash/Ring2", function* () {
           if (ringing) {
-            (yield* Event.Emitter(Rang)).emit({ n: 1 });
+            (yield* Message.Emitter(Rang)).emit({ n: 1 });
           }
         });
         const app = yield* App.make(

@@ -39,7 +39,7 @@
  *   })
  *
  * A save holds the components, the singletons, the states with the entities
- * scoped to their values, the events waiting to be read and the actions
+ * scoped to their values, the messages waiting to be read and the actions
  * queued, each by name. A step's moves reach all of it, whoever it belongs
  * to, and entities keep their ids.
  *
@@ -78,7 +78,7 @@ import type {
   ValueOf,
 } from "./Ecs/component.ts";
 import type { SnapshotContents } from "./Ecs/contents.ts";
-import type * as Event from "./Event.ts";
+import type * as Message from "./Message.ts";
 import type * as Plugin from "./Plugin.ts";
 import type { LoadRefused, Save } from "./Save.ts";
 import { migrated } from "./SaveWorld.ts";
@@ -96,13 +96,13 @@ export type Component<
 
 /**
  * What a move names by its definition: a component, a relation, a tag, a
- * singleton, an event, an action or a state of the game.
+ * singleton, a message, an action or a state of the game.
  *
  * @category Type-level
  */
 export type Definition =
   | Component
-  | Event.Event<unknown>
+  | Message.Message<unknown>
   | Action.Any
   | State.State<string>;
 
@@ -153,7 +153,7 @@ export type Move =
   | {
       /** `to(definition, { payload })`. */
       readonly _tag: "ChangePayloads";
-      readonly definition: Event.Event<unknown> | Action.Any;
+      readonly definition: Message.Message<unknown> | Action.Any;
       readonly payload: Mapper<unknown>;
     }
   | {
@@ -202,8 +202,8 @@ interface FieldChanges<S extends Fields> {
  * in the version the step migrates to. A component, a relation, a tag or a
  * singleton keeps its data and what its change queries had yet to visit, so
  * they go on from where they were. A state keeps where it is and where it is
- * going, and the tag of the entities scoped to each of its values. The events
- * of an event waiting to be read keep where each system had read to, in the
+ * going, and the tag of the entities scoped to each of its values. The
+ * waiting payloads of a message keep where each system had read to, in the
  * order of names a world saves them in, and the actions of an action queued
  * keep their places in the queue.
  *
@@ -287,13 +287,13 @@ export function rename(
  * the value as the game holds it: an entity, `true` or `false`, a `ref`
  * field's value before its codec encodes it.
  *
- * Given an event or an action, it computes anew the payload of each of its
- * events waiting to be read or actions queued, from the one the save holds
+ * Given a message or an action, it computes anew the payload of each of its
+ * messages waiting to be read or actions queued, from the one the save holds
  * in its JSON form, and encodes it with the definition's schema.
  *
  *   Migrate.to(Struck, { payload: (old) => ({ ...(old as Hit0), crit: false }) })
  *
- * A save that holds none of the component, the events or the actions is
+ * A save that holds none of the component, the messages or the actions is
  * left as it is, and so is a field of `map` that the save's component
  * doesn't have. It throws on a field of `insert` that the save's component
  * has already, on a value a number field can't hold, such as a fraction or a
@@ -309,19 +309,19 @@ export function to<C extends Component>(
     : FieldChanges<ChangedFieldsOf<C>>
 ): Move;
 export function to<P>(
-  definition: Event.Event<P> | Action.Action<string, P>,
+  definition: Message.Message<P> | Action.Action<string, P>,
   change: { readonly payload: Mapper<P> }
 ): Move;
 export function to(
   definition: Definition,
   change: FieldChanges<Fields> | { readonly payload: Mapper<unknown> }
 ): Move {
-  // The signatures above take a payload for an event or an action alone, and
+  // The signatures above take a payload for a message or an action alone, and
   // fields for a component.
   return "payload" in change
     ? {
         _tag: "ChangePayloads",
-        definition: definition as Event.Event<unknown> | Action.Any,
+        definition: definition as Message.Message<unknown> | Action.Any,
         payload: change.payload,
       }
     : {
@@ -335,8 +335,8 @@ export function to(
 /**
  * Removes what the save holds under a name the game no longer has: a
  * component, a relation, a tag or a singleton, and every entity's values of
- * it, a state with the tags of the entities scoped to its values, the events
- * of the name waiting to be read, and the actions of the name queued. The
+ * it, a state with the tags of the entities scoped to its values, the
+ * messages of the name waiting to be read, and the actions of the name queued. The
  * entities remain, and two tables that only a removed component kept apart
  * are merged.
  *
@@ -388,12 +388,12 @@ export const edit = (edit: (world: SnapshotContents) => void): Move => ({
  *
  * - A migration turns an old save into a new game, and the log recorded
  *   before it no longer replays against it.
- * - A migration that comes with a schema change of an event or an action
+ * - A migration that comes with a schema change of a message or an action
  *   keeps the payloads the save holds by changing them too, with the
- *   `payload` of `to`. A load drops a waiting event that its schema no
+ *   `payload` of `to`. A load drops a waiting message that its schema no
  *   longer takes, and the app warns of it. A queued action that its schema
  *   no longer takes is refused when it is applied, as an `Action.Rejected`
- *   event.
+ *   message.
  *
  * @category Models
  */

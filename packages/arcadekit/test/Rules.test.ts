@@ -8,9 +8,9 @@ import {
   Commands,
   Component,
   EntityId,
-  Event,
   Events,
   Field,
+  Message,
   Plugin,
   Query,
   Random,
@@ -29,18 +29,18 @@ const Turn = Component.define("ru/Turn", {
   number: Field.i32,
 });
 
-const Damaged = Event.define(
+const Damaged = Message.define(
   "ru/Damaged",
   Schema.Struct({ target: EntityId, amount: Schema.Number })
 );
-const Died = Event.define("ru/Died", Schema.Struct({ entity: EntityId }));
-const Ping = Event.define("ru/Ping", Schema.Number);
+const Died = Message.define("ru/Died", Schema.Struct({ entity: EntityId }));
+const Ping = Message.define("ru/Ping", Schema.Number);
 // Says a number: how code outside the simulation has an event emitted.
 const Say = Action.define("ru/Say", {
   payload: Schema.Struct({ n: Schema.Number }),
 });
 const say = Action.handler(Say, function* ({ n }) {
-  (yield* Event.Emitter(Ping)).emit(n);
+  (yield* Message.Emitter(Ping)).emit(n);
 });
 
 /**
@@ -48,7 +48,7 @@ const say = Action.handler(Say, function* ({ n }) {
  * `app.inspect()` copies, or undefined when none waits.
  */
 const waiting = Effect.fnUntraced(function* (app: App.Any) {
-  const saved = (yield* app.inspect()).stores[Event.STORE];
+  const saved = (yield* app.inspect()).stores[Message.STORE];
   if (saved === undefined) {
     return undefined;
   }
@@ -71,11 +71,11 @@ describe("events", () => {
         const seen: Record<string, Array<number>[]> = { Before: [], After: [] };
         const reader = (name: string) =>
           System.tick(name, function* () {
-            const ping = yield* Event.Emitter(Ping);
+            const ping = yield* Message.Reader(Ping);
             seen[name]!.push([...ping.read()]);
           });
         const Emitter = System.tick("Emitter", function* () {
-          const ping = yield* Event.Emitter(Ping);
+          const ping = yield* Message.Emitter(Ping);
           const { tick } = yield* Time;
           if (tick <= 2) {
             ping.emit(tick * 10);
@@ -102,15 +102,22 @@ describe("events", () => {
     "reach the system that emits them on its next run, once what they name is spawned",
     () =>
       Effect.gen(function* () {
-        const Shot = Event.define("ru/Shot", Schema.Struct({ shot: EntityId }));
+        const Shot = Message.define(
+          "ru/Shot",
+          Schema.Struct({ shot: EntityId })
+        );
         const heard: (Readonly<{ hp: number }> | undefined)[][] = [];
         const Shoot = System.tick("Shoot", function* () {
           const { tick } = yield* Time;
           const commands = yield* Commands.spawns(Health);
           const world = yield* App_World;
-          const shots = yield* Event.Emitter(Shot);
+          const shots = yield* Message.Emitter(Shot);
           shots.emit({ shot: commands.spawn(Health.of({ hp: tick })) });
-          heard.push(shots.read().map(({ shot }) => world.get(shot, Health)));
+          heard.push(
+            (yield* Message.Reader(Shot))
+              .read()
+              .map(({ shot }) => world.get(shot, Health))
+          );
         });
         const app = yield* App.make(App.define({ systems: [Shoot] })).pipe(
           Seed.withSeed(0)
@@ -129,7 +136,7 @@ describe("events", () => {
     () =>
       Effect.gen(function* () {
         const Hit = System.tick("Hit", function* () {
-          const damaged = yield* Event.Emitter(Damaged);
+          const damaged = yield* Message.Emitter(Damaged);
           const wounded = yield* Query.View(
             Query.all(Health).pipe(Query.writes(Health))
           );
@@ -140,7 +147,7 @@ describe("events", () => {
         });
         const log: string[] = [];
         const Report = System.tick("Report", function* () {
-          const damaged = yield* Event.Emitter(Damaged);
+          const damaged = yield* Message.Reader(Damaged);
           for (const event of damaged.read()) {
             log.push(`${idOf(event.target)}:${event.amount}`);
           }
@@ -170,7 +177,7 @@ describe("events", () => {
       const Sometimes = System.tick("Sometimes", function* () {
         const { tick } = yield* Time;
         if (tick === 1 || tick === 4) {
-          seen.push([...(yield* Event.Reader(Ping)).read()]);
+          seen.push([...(yield* Message.Reader(Ping)).read()]);
         }
       });
       const app = yield* App.make(
@@ -195,7 +202,7 @@ describe("events", () => {
         let kept: { emit(n: number): void } | undefined;
         let bus: { emit(def: typeof Ping, n: number): void } | undefined;
         const Keeper = System.tick("Keeper", function* () {
-          kept = yield* Event.Emitter(Ping);
+          kept = yield* Message.Emitter(Ping);
           // A system of the tick that has the bus and no handle emits through it.
           const events = yield* Effect.service(Events);
           assert(events instanceof EventBus);
@@ -282,7 +289,7 @@ const attack = Action.handler(Attack, function* ({ attacker, target }) {
   world.set(attacker, Energy, { points: energy - 2 });
   const hp = world.get(target, Health)!.hp - 4;
   world.set(target, Health, { hp });
-  (yield* Event.Emitter(Damaged)).emit({ target, amount: 4 });
+  (yield* Message.Emitter(Damaged)).emit({ target, amount: 4 });
   return hp;
 });
 
@@ -301,7 +308,7 @@ const endTurn = Action.handler(EndTurn, function* ({ player }) {
 /** Queues a spawn and an event, then may refuse: used to test rollback. */
 const summon = Action.handler(Summon, function* ({ hp, player }) {
   const commands = yield* Commands.spawns(Health, Owner, Energy);
-  const died = yield* Event.Emitter(Died);
+  const died = yield* Message.Emitter(Died);
   const entity = commands.spawn(
     Health.of({ hp }),
     Owner.of({ player }),
@@ -321,8 +328,8 @@ import { World as App_World, Seed } from "../src/index.ts";
 import { thrown } from "./checks.ts";
 
 const Death = System.tick("Death", function* () {
-  const damaged = yield* Event.Emitter(Damaged);
-  const died = yield* Event.Emitter(Died);
+  const damaged = yield* Message.Reader(Damaged);
+  const died = yield* Message.Emitter(Died);
   const commands = yield* Commands;
   const world = yield* App_World;
   for (const { target } of damaged.read()) {
@@ -500,7 +507,7 @@ describe("actions", () => {
     Effect.gen(function* () {
       const deaths: Entity[] = [];
       const Mourn = System.tick("Mourn", function* () {
-        for (const event of (yield* Event.Reader(Died)).read())
+        for (const event of (yield* Message.Reader(Died)).read())
           deaths.push(event.entity);
       });
       const Mourning = App.define({
@@ -527,7 +534,7 @@ describe("actions", () => {
       Effect.gen(function* () {
         const rejected: string[] = [];
         const Watch = System.tick("Watch", function* () {
-          for (const event of (yield* Event.Reader(Action.Rejected)).read()) {
+          for (const event of (yield* Message.Reader(Action.Rejected)).read()) {
             rejected.push(`${event.action}: ${event.error._tag}`);
           }
         });
@@ -753,7 +760,7 @@ describe("actions", () => {
         });
         const heard: string[] = [];
         const Watch = System.tick("Watch", function* () {
-          for (const event of (yield* Event.Reader(Action.Rejected)).read()) {
+          for (const event of (yield* Message.Reader(Action.Rejected)).read()) {
             heard.push(event.action);
           }
         });
@@ -862,7 +869,7 @@ describe("a rule function's types", () => {
     health: Component.ColumnsOf<typeof Health>,
     row: number,
     amount: number
-  ): Event.PayloadOf<typeof Ping> => {
+  ): Message.PayloadOf<typeof Ping> => {
     health.hp[row] = health.hp[row]! - amount;
     return health.hp[row]!;
   };
@@ -884,11 +891,11 @@ describe("a rule function's types", () => {
     expectTypeOf<Component.ColumnsOf<typeof Health>>().toEqualTypeOf<{
       readonly hp: Int32Array;
     }>();
-    expectTypeOf<Event.PayloadOf<typeof Damaged>>().toEqualTypeOf<{
+    expectTypeOf<Message.PayloadOf<typeof Damaged>>().toEqualTypeOf<{
       readonly target: Entity;
       readonly amount: number;
     }>();
-    expectTypeOf<Event.PayloadOf<typeof Ping>>().toEqualTypeOf<number>();
+    expectTypeOf<Message.PayloadOf<typeof Ping>>().toEqualTypeOf<number>();
   });
 
   it.effect(

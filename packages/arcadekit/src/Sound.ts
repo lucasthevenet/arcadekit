@@ -68,10 +68,10 @@ import type { Scope } from "effect";
 
 import * as Assets from "./Assets.ts";
 import type { Rng } from "./Ecs/random.ts";
-import * as Event from "./Event.ts";
+import type * as Event from "./Event.ts";
+import type * as Message from "./Message.ts";
 import * as Plugin from "./Plugin.ts";
-import { Frame, Random } from "./Services.ts";
-import type { Events } from "./Services.ts";
+import { Events, Frame, Random } from "./Services.ts";
 import { Entry, playing, soundsOf } from "./SoundSheet.ts";
 import type { Pace } from "./SoundSheet.ts";
 import * as System from "./System.ts";
@@ -1207,14 +1207,15 @@ export type CueOf<P> =
  * @category Models
  */
 export interface Binding {
-  /** The event it plays a cue for. */
-  readonly event: Event.Event<unknown>;
+  /** The event or the message it plays a cue for. */
+  readonly event: Event.Event<unknown> | Message.Message<unknown>;
   /** What it plays for an event's payload, or nothing. */
   readonly pick: (payload: never) => Playable | Cue | undefined;
 }
 
 /**
- * Makes an entry of `Sound.cues` that plays a cue each time an event happens.
+ * Makes an entry of `Sound.cues` that plays a cue each time an event or a
+ * message happens.
  *
  *   Sound.cues("game/Cues", Sfx, ({ click, coin, crash, thud }) => [
  *     Sound.on(Scored, coin),
@@ -1230,7 +1231,10 @@ export interface Binding {
  *
  * @category Constructors
  */
-export const on = <P>(event: Event.Event<P>, cue: CueOf<P>): Binding => ({
+export const on = <P>(
+  event: Event.Event<P> | Message.Message<P>,
+  cue: CueOf<P>
+): Binding => ({
   event,
   pick: typeof cue === "function" ? cue : () => cue,
 });
@@ -1244,12 +1248,12 @@ const isCue = (picked: Playable | Cue): picked is Cue =>
 
 /** Entries grouped by event, so a system reads each event once for all of them. */
 type Heard = readonly (readonly [
-  Event.Event<unknown>,
+  Binding["event"],
   readonly Binding["pick"][],
 ])[];
 
 const byEvent = (lines: readonly Binding[]): Heard => {
-  const found = new Map<Event.Event<unknown>, Binding["pick"][]>();
+  const found = new Map<Binding["event"], Binding["pick"][]>();
   for (const line of lines) {
     const picks = found.get(line.event);
     if (picks === undefined) {
@@ -1357,10 +1361,11 @@ export function cues(
       }
       ({ lines } = now);
     }
+    const events = yield* Events;
     for (const [event, picks] of lines!) {
       // Read once: a system is handed an event once, however many of its
       // lines are of it.
-      const heard = (yield* Event.Reader(event)).read();
+      const heard = events.handle(event).read();
       for (const pick of picks) {
         for (const payload of heard) {
           // Of the line's event, which is the one it was read from.

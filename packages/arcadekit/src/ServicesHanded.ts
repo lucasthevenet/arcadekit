@@ -9,8 +9,8 @@ import type {
 import type { PatchOf, RelationDef } from "./Ecs/relation.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { World as EcsWorld } from "./Ecs/World.ts";
-import type { Event, Reader, ReadingEvents } from "./Event.ts";
-import type { EventBus } from "./EventBus.ts";
+import type { Reader, ReadingEvents } from "./Event.ts";
+import type { Definition, EventBus } from "./EventBus.ts";
 import type { ReadingWorld, Spawning, WritingWorld } from "./Services.ts";
 import type * as Singleton from "./Singleton.ts";
 
@@ -166,9 +166,9 @@ export const whole = (world: object): EcsWorld => {
 };
 
 /**
- * The events as the frame stage and the input stage are handed them: an
- * object of its own, which reads the bus behind it and has nothing that
- * emits.
+ * The events and messages as the frame stage and the input stage are handed
+ * them: an object of its own, which reads the bus behind it and has nothing
+ * that emits.
  */
 class Heard implements ReadingEvents {
   readonly #bus: EventBus;
@@ -177,7 +177,7 @@ class Heard implements ReadingEvents {
     this.#bus = bus;
   }
 
-  handle<P>(def: Event<P>): Reader<P> {
+  handle<P>(def: Definition<P>): Reader<P> {
     const handle = this.#bus.handle(def);
     return { read: () => handle.read() };
   }

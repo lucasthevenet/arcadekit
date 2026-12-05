@@ -14,6 +14,7 @@ import { NodeRuntime } from "@effect/platform-node";
 import {
   App,
   Event,
+  Message,
   Plugin,
   Query,
   Replay,
@@ -44,7 +45,7 @@ const Commentary = Plugin.make("Commentary", {
   systems: [
     System.frame("CallHits", function* () {
       const narrator = yield* Narrator;
-      for (const { amount, name } of (yield* Event.Reader(Struck)).read()) {
+      for (const { amount, name } of (yield* Message.Reader(Struck)).read()) {
         narrator.say(`${name} takes ${amount}!`);
       }
     }),

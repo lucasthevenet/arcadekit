@@ -17,6 +17,7 @@ import {
   EntityId,
   Event,
   Field,
+  Message,
   Plugin,
   Query,
   Random,
@@ -986,7 +987,7 @@ const Bot = System.tick("Bot", function* () {
 });
 /** Counts refusals in the world, so that a refusal a replay misses shows. */
 const Referee = System.tick("Referee", function* () {
-  const refused = (yield* Event.Reader(Action.Rejected)).read().length;
+  const refused = (yield* Message.Reader(Action.Rejected)).read().length;
   (yield* Query.View(Tallies)).each((tally) => {
     tally.rejections += refused;
   });

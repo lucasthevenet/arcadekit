@@ -7,10 +7,10 @@ import {
   Commands,
   Component,
   Driver,
-  Event,
   Field,
   Frame,
   Input,
+  Message,
   Plugin,
   Query,
   Replay,
@@ -40,20 +40,20 @@ const Begin = Action.define("st/Begin");
 const Move = Action.define("st/Move", {
   payload: Schema.Struct({ by: Schema.Int }),
 });
-const Moved = Event.define("st/Moved", Schema.Struct({ by: Schema.Int }));
-const Landed = Event.define("st/Landed");
+const Moved = Message.define("st/Moved", Schema.Struct({ by: Schema.Int }));
+const Landed = Message.define("st/Landed");
 
 /** Counts the moves it hears of. It is listed before the system that says so. */
 const Tally = System.tick("st/Tally", function* () {
-  const heard = (yield* Event.Reader(Landed)).read();
+  const heard = (yield* Message.Reader(Landed)).read();
   if (heard.length > 0) {
     (yield* Singleton.Write(Score)).moves += heard.length;
   }
 });
 /** Says that a piece has landed, a tick after it was moved. */
 const Land = System.tick("st/Land", function* () {
-  if ((yield* Event.Reader(Moved)).read().length > 0) {
-    (yield* Event.Emitter(Landed)).emit();
+  if ((yield* Message.Reader(Moved)).read().length > 0) {
+    (yield* Message.Emitter(Landed)).emit();
   }
 });
 const entered: string[] = [];
@@ -68,9 +68,9 @@ const Declare = Action.define("st/Declare", {
 });
 const declare = Action.handler(Declare, function* ({ landed }) {
   if (landed) {
-    (yield* Event.Emitter(Landed)).emit();
+    (yield* Message.Emitter(Landed)).emit();
   } else {
-    (yield* Event.Emitter(Moved)).emit({ by: 1 });
+    (yield* Message.Emitter(Moved)).emit({ by: 1 });
   }
 });
 
@@ -85,7 +85,7 @@ const Rules = Plugin.make("st/Rules", {
       (yield* Query.View(Pieces)).each((piece) => {
         piece.x += by;
       });
-      (yield* Event.Emitter(Moved)).emit({ by });
+      (yield* Message.Emitter(Moved)).emit({ by });
     }),
   ],
 });
@@ -212,8 +212,8 @@ describe("app.settled", () => {
         const heard: number[] = [];
         const Watch = System.frame("st/Watch", function* () {
           heard.push(
-            (yield* Event.Reader(Moved)).read().length +
-              (yield* Event.Reader(Landed)).read().length
+            (yield* Message.Reader(Moved)).read().length +
+              (yield* Message.Reader(Landed)).read().length
           );
         });
         const app = yield* App.make(

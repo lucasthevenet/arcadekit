@@ -5,16 +5,11 @@ import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { isPlain } from "./Ecs/Store.ts";
 import type { Encoded, Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
-import { STORE, decode, encode } from "./Event.ts";
-import type {
-  Emitter,
-  Event,
-  Invalid,
-  Reader,
-  ReadingEvents,
-} from "./Event.ts";
+import type { Emitter, Event, Reader, ReadingEvents } from "./Event.ts";
 import { Outbox } from "./EventOutbox.ts";
 import type { Stage, Told } from "./EventOutbox.ts";
+import { STORE } from "./Message.ts";
+import type { Message } from "./Message.ts";
 
 /**
  * A payload as its readers get it: an event is read once the spawns of the
@@ -24,19 +19,27 @@ import type { Stage, Told } from "./EventOutbox.ts";
  */
 const placedLater = <P>(payload: WithSpawned<P>): P => payload as P;
 
-// Every event this program has defined, by name, so that an app can load a
-// save that holds one it hasn't met yet. Of two definitions with one name, as
-// a module that is loaded again under hot reload makes, it is the newer. An
-// app that meets both refuses the second.
-const defined = new Map<string, Event<unknown>>();
+/**
+ * An event or a message: what an app's bus carries, told apart by its
+ * `kind`.
+ *
+ * @internal
+ */
+export type Definition<P> = Event<P> | Message<P>;
 
-/** @internal Notes an event that was just defined, the newest of its name. */
-export const defining = (def: Event<unknown>): void => {
+// Every event and message this program has defined, by name, so that an app
+// can load a save that holds one it hasn't met yet. Of two definitions with
+// one name, as a module that is loaded again under hot reload makes, it is
+// the newer. An app that meets both refuses the second.
+const defined = new Map<string, Definition<unknown>>();
+
+/** @internal Notes a definition that was just made, the newest of its name. */
+export const defining = (def: Definition<unknown>): void => {
   defined.set(def.name, def);
 };
 
-/** What an `Event.Invalid` says was wrong. */
-const describeFailure = (cause: Cause.Cause<Invalid>): string => {
+/** What a schema said was wrong with a payload. */
+const describeFailure = (cause: Cause.Cause<unknown>): string => {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
 };
@@ -49,7 +52,7 @@ const EMPTY: readonly never[] = Object.freeze([]);
  * @internal
  */
 export interface Emitted {
-  readonly def: Event<unknown>;
+  readonly def: Definition<unknown>;
   readonly payload: unknown;
 }
 
@@ -57,9 +60,9 @@ export interface Emitted {
 // The tick's side: the events the simulation has yet to read
 // ---------------------------------------------------------------------------
 
-/** One event's values waiting in the world, and where each reader of the tick is. */
+/** One definition's values waiting in the world, and where each reader of the tick is. */
 class Channel<P> {
-  readonly def: Event<P>;
+  readonly def: Definition<P>;
   /** What the tick can still read, oldest first. */
   values: P[] = [];
   /**
@@ -83,7 +86,7 @@ class Channel<P> {
    */
   kept: ChannelMoment | undefined = undefined;
 
-  constructor(def: Event<P>) {
+  constructor(def: Definition<P>) {
     this.def = def;
   }
 
@@ -139,25 +142,30 @@ export const savedChannels = (
 };
 
 /**
- * One event's payloads waiting in a snapshot, each as its event's schema
- * decodes it, with the event `eventOf` finds for their name, or undefined
- * when it finds none.
+ * One definition's payloads waiting in a snapshot, each as its schema
+ * decodes it, with the definition `definitionOf` finds for their name, or
+ * undefined when it finds none.
  *
  * @internal
  */
 export const decodedChannel = (
   { name, waiting }: SavedChannel,
-  eventOf: (name: string) => Event<unknown> | undefined
+  definitionOf: (name: string) => Definition<unknown> | undefined
 ):
   | {
-      readonly def: Event<unknown>;
-      readonly payloads: readonly Exit.Exit<unknown, Invalid>[];
+      readonly def: Definition<unknown>;
+      readonly payloads: readonly Exit.Exit<unknown, unknown>[];
     }
   | undefined => {
-  const def = eventOf(name);
+  const def = definitionOf(name);
   return def === undefined
     ? undefined
-    : { def, payloads: waiting.map((one) => decode(def, one)) };
+    : {
+        def,
+        payloads: waiting.map((one) =>
+          Schema.decodeUnknownExit(def.codec)(one)
+        ),
+      };
 };
 
 /** What goes before a message about the events of one type that are waiting. */
@@ -178,7 +186,7 @@ class Waiting implements Store<WaitingMoment> {
   // definition's own `P`, which a Map's type cannot say, so `channel` below
   // is the one place that restores it.
   private readonly channels = new Map<object, Channel<unknown>>();
-  private readonly names = new Map<string, Event<unknown>>();
+  private readonly names = new Map<string, Definition<unknown>>();
   private readonly order: Channel<unknown>[] = [];
   /**
    * Every event emitted since `take`, in order: what the stages between ticks
@@ -211,7 +219,7 @@ class Waiting implements Store<WaitingMoment> {
     this.world = world;
   }
 
-  channel<P>(def: Event<P>): Channel<P> {
+  channel<P>(def: Definition<P>): Channel<P> {
     const existing = this.channels.get(def);
     if (existing !== undefined) {
       return existing as Channel<P>;
@@ -329,7 +337,7 @@ class Waiting implements Store<WaitingMoment> {
     return emitted;
   }
 
-  eventNamed(name: string): Event<unknown> | undefined {
+  definitionNamed(name: string): Definition<unknown> | undefined {
     return this.names.get(name) ?? defined.get(name);
   }
 
@@ -345,7 +353,9 @@ class Waiting implements Store<WaitingMoment> {
     }
     for (const savedChannel of saved) {
       const { name, read, waiting } = savedChannel;
-      const found = decodedChannel(savedChannel, (one) => this.eventNamed(one));
+      const found = decodedChannel(savedChannel, (one) =>
+        this.definitionNamed(one)
+      );
       if (found === undefined) {
         throw new SnapshotError(
           "store changed",
@@ -413,7 +423,7 @@ class Waiting implements Store<WaitingMoment> {
       const waiting: unknown[] = [];
       const covered: unknown[] = [];
       for (const payload of values) {
-        const data = encode(def, payload);
+        const data = Schema.encodeUnknownExit(def.codec)(payload);
         let json: unknown = null;
         let problem: string | undefined;
         if (Exit.isSuccess(data)) {
@@ -508,15 +518,16 @@ class Waiting implements Store<WaitingMoment> {
 }
 
 /** The refusal of an event emitted by code that is not the simulation's. */
-const outside = (def: Event<unknown>): Error =>
+const outside = (def: Definition<unknown>): Error =>
   new Error(
     `The event "${def.name}" was emitted from outside the simulation. No log holds an event, so a replay of the game would not have it, and neither would another peer. Issue an action whose handler emits it, with app.enqueue or app.dispatch.`
   );
 
 /**
- * Where an app's events are emitted and read. Each app holds one, which the
- * `Events` service provides. A game's code reads and emits through the
- * handles that `yield* Event.Reader(SomeEvent)` and `Event.Emitter(SomeEvent)` give.
+ * Where an app's events and messages are emitted and read. Each app holds
+ * one, which the `Events` service provides. A game's code reads and emits
+ * through the handles that `Event.Reader`, `Event.Emitter`, `Message.Reader`
+ * and `Message.Emitter` give.
  *
  * @internal
  */
@@ -531,10 +542,8 @@ export class EventBus implements ReadingEvents {
   private running: string | undefined;
   private readonly waiting: Waiting;
   private readonly outbox = new Outbox();
-  /** The handles of the tick's systems and of handlers, by reader and event. */
-  private readonly handles = new Map<string, Map<object, Emitter<unknown>>>();
 
-  /** Keeps the events the simulation has yet to read in `world`, as a store. */
+  /** Keeps what the simulation has yet to read in `world`, as a store. */
   constructor(world: World) {
     this.waiting = new Waiting(world);
     world._attach(this.waiting);
@@ -556,48 +565,40 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * Returns a handle to an event type for the code that is running. A system
-   * and a handler get the same handle every time. A system of the tick and a
-   * handler read from the oldest event still kept. A system of the frame or
-   * input stage reads what the ticks emitted since its stage last ran, and
-   * can't emit. Any other caller gets a new handle, which reads each event
+   * Returns a handle that reads an event or a message for the code that is
+   * running. A system of the tick and a handler read from the oldest one
+   * still kept. A system of the frame or input stage reads what the ticks
+   * emitted since its stage last ran. Any other caller reads each one
    * emitted from now on, once the code that emitted it has ended.
    */
-  handle<P>(def: Event<P>): Emitter<P> {
+  handle<P>(def: Definition<P>): Reader<P> {
     const channel = this.waiting.channel(def);
     const { reader, stage, waiting } = this;
     if (reader === undefined) {
-      const listener = this.outbox.outside(def);
-      return {
-        emit: (payload) => {
-          this.emit(def, placedLater(payload));
-        },
-        read: listener.read,
-      };
+      return this.outbox.outside(def);
     }
     if (stage !== undefined) {
       return this.outbox.listener(reader, def, stage);
     }
-    let mine = this.handles.get(reader);
-    if (mine === undefined) {
-      mine = new Map();
-      this.handles.set(reader, mine);
-    }
-    let handle = mine.get(def) as Emitter<P> | undefined;
-    if (handle === undefined) {
-      handle = {
-        emit: (payload) => {
-          // A handle kept and used once its system has run is outside code.
-          if (this.reader === undefined) {
-            throw outside(def);
-          }
-          waiting.emit(channel, placedLater(payload));
-        },
-        read: () => waiting.read(channel, reader),
-      };
-      mine.set(def, handle as Emitter<unknown>);
-    }
-    return handle;
+    return { read: () => waiting.read(channel, reader) };
+  }
+
+  /**
+   * Returns a handle that emits an event or a message. It emits for the
+   * simulation alone: used by any other code, it throws.
+   */
+  emitter<P>(def: Definition<P>): Emitter<P> {
+    const channel = this.waiting.channel(def);
+    const { waiting } = this;
+    return {
+      emit: (payload) => {
+        // A handle kept and used once its system has run is outside code.
+        if (this.reader === undefined) {
+          throw outside(def);
+        }
+        waiting.emit(channel, placedLater(payload));
+      },
+    };
   }
 
   /**
@@ -606,7 +607,7 @@ export class EventBus implements ReadingEvents {
    * reads through it once each frame is drawn.
    * @internal
    */
-  sinceFrame<P>(def: Event<P>): Reader<P> {
+  sinceFrame<P>(def: Definition<P>): Reader<P> {
     this.waiting.channel(def);
     return this.outbox.outside(def, "frame");
   }
@@ -618,7 +619,7 @@ export class EventBus implements ReadingEvents {
    * would have it. Code outside the simulation issues an action whose
    * handler emits the event.
    */
-  emit<P>(def: Event<P>, payload: P): void {
+  emit<P>(def: Definition<P>, payload: P): void {
     const channel = this.waiting.channel(def);
     if (this.reader === undefined) {
       throw outside(def);
@@ -631,7 +632,7 @@ export class EventBus implements ReadingEvents {
    * is running: that a queued action was refused.
    * @internal
    */
-  _emit<P>(def: Event<P>, payload: P): void {
+  _emit<P>(def: Definition<P>, payload: P): void {
     this.waiting.emit(this.waiting.channel(def), payload);
   }
 
@@ -641,15 +642,15 @@ export class EventBus implements ReadingEvents {
    * last with it.
    * @internal
    */
-  _defined(name: string): Event<unknown> | undefined {
-    return this.waiting.eventNamed(name);
+  _defined(name: string): Definition<unknown> | undefined {
+    return this.waiting.definitionNamed(name);
   }
 
   /**
    * Returns how many events of a type the tick can still read, for tests and
    * tools.
    */
-  pending<P>(def: Event<P>): number {
+  pending<P>(def: Message<P>): number {
     return this.waiting.channel(def).values.length;
   }
 

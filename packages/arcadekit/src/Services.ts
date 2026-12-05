@@ -388,9 +388,10 @@ export class Commands extends Context.Service<Commands, Spawning<never>>()(
 }
 
 /**
- * The app's event channels, to read. A system usually reaches them through an
- * event's definition, with `yield* Event.Reader(SomeEvent)` to read and
- * `yield* Event.Emitter(SomeEvent)` to emit, which only the tick may.
+ * The app's events and messages, to read. A system usually reaches one
+ * through its definition, with `yield* Message.Reader(SomeMessage)` or
+ * `yield* Event.Reader(SomeEvent)` to read, and `Message.Emitter` or
+ * `Event.Emitter` to emit, which only the tick may.
  *
  * @category Services
  */

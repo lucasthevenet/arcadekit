@@ -177,7 +177,7 @@ describe("the package's entries", () => {
     expect(subpaths).toContain("./Net");
     expect(subpaths).toContain("./Net/Session");
     expect(subpaths).toContain("./Ecs");
-    expect(subpaths.length).toBe(47);
+    expect(subpaths.length).toBe(48);
     // Every source file is behind some entry.
     const reached = new Set(entries.flatMap(({ file }) => reach(file).files));
     expect(Object.keys(sources).filter((file) => !reached.has(file))).toEqual(
@@ -264,6 +264,7 @@ describe("the package's entries", () => {
       "Field",
       "Grid",
       "Input",
+      "Message",
       "Migrate",
       "Overlap",
       "Plugin",
@@ -319,7 +320,9 @@ describe("arcadekit/Net", () => {
     ];
     for (const name of names) {
       expect(net[name], name).toBe(netModules[`../src/Net/${name}.ts`]);
-      expect(name in (Main as Record<string, unknown>), name).toBe(false);
+      expect((Main as Record<string, unknown>)[name], name).not.toBe(
+        netModules[`../src/Net/${name}.ts`]
+      );
       expect(sourceOf(`./Net/${name}`)).toBe(`../src/Net/${name}.ts`);
     }
     expect(Object.keys(net).toSorted()).toEqual(names);
@@ -547,7 +550,7 @@ describe("a function an entry gives, and a method of what it gives", () => {
     expectTypeOf<
       Unlisted<
         ReturningExit<typeof Main>,
-        "Event.decode" | "Event.encode" | "Save.decode" | "Save.fit"
+        "Message.decode" | "Message.encode" | "Save.decode" | "Save.fit"
       >
     >().toEqualTypeOf<"as listed">();
     expectTypeOf<

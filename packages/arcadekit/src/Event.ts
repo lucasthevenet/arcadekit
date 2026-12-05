@@ -7,7 +7,6 @@
  *   // in a system of the tick
  *   const collided = yield* Event.Emitter(Collided)
  *   collided.emit({ a, b })                 // plain call, fine inside loops
- *   for (const hit of collided.read()) ...  // unseen ones, from before this run
  *
  *   // in any stage
  *   for (const hit of (yield* Event.Reader(Collided)).read()) ...
@@ -29,15 +28,14 @@
  * its change queries would have seen in them.
  *
  * The event's schema gives the payload its type. Emitting is a plain call
- * that validates nothing. The schema converts a payload to JSON only when the
- * event leaves the program: in a save, which holds the events waiting to be
- * read, or through `Event.encode` and `Event.decode`, for a tool.
+ * that validates nothing.
  */
-import { Cause, Data, Exit, Schema } from "effect";
+import { Schema } from "effect";
 import type { Effect } from "effect";
 
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { EventBus, defining } from "./EventBus.ts";
+import type { Message } from "./Message.ts";
 import { Events } from "./Services.ts";
 import type { Sim } from "./Services.ts";
 import { lookup, service } from "./Util/lookup.ts";
@@ -61,13 +59,12 @@ export interface Reader<P> {
 
 /**
  * The handle to one event type that `yield* Event.Emitter(SomeEvent)` gives
- * the code of the tick: a system of the tick, a handler or a plugin's setup. It emits
- * events and reads the ones its holder hasn't seen yet. The holder reads its
- * own events on its next run.
+ * the code of the tick: a system of the tick, a handler or a plugin's setup.
+ * It emits, and reads nothing.
  *
  * @category Models
  */
-export interface Emitter<P> extends Reader<P> {
+export interface Emitter<P> {
   /**
    * Queues an event. It is a plain synchronous call, so a query loop can make
    * it. It is a method, so a handle of any payload is an
@@ -86,6 +83,8 @@ export interface Emitter<P> extends Reader<P> {
  * @category Models
  */
 export class Event<P> {
+  /** Which of the two kinds it is: a `Message.Message` has `"message"`. */
+  readonly kind = "event";
   readonly name: string;
   /** Converts a payload to and from JSON. Derived from the event's schema. */
   readonly codec: Schema.Codec<P, unknown>;
@@ -132,12 +131,12 @@ const emitterOf = <P>(given: Given, event: Event<P>): Emitter<P> => {
       `Event.Emitter(${event.name}) was asked for outside the tick. The frame stage and the input stage read events, and only the tick emits.`
     );
   }
-  return bus.handle(event);
+  return bus.emitter(event);
 };
 
 /**
- * Asks for an event's `Event.Emitter` in the current app: the same events,
- * with `emit`. Asking for it adds `Sim` to the system's requirements, and a
+ * Asks for an event's `Event.Emitter` in the current app, which emits it.
+ * Asking for it adds `Sim` to the system's requirements, and a
  * system of the frame or input stage that requires `Sim` doesn't compile.
  *
  *   const collided = yield* Event.Emitter(Collided)
@@ -177,77 +176,13 @@ export function define(
 }
 
 /**
- * An event's payload couldn't be encoded to JSON, or decoded from it.
- *
- * @category Errors
- */
-export class Invalid extends Data.TaggedError("EventInvalid")<{
-  readonly event: string;
-  /** What was wrong, as the schema reported it. */
-  readonly message: string;
-}> {}
-
-const convert = <P, A>(
-  def: Event<P>,
-  run: (codec: Schema.Codec<P, unknown>) => Exit.Exit<A, unknown>
-): Exit.Exit<A, Invalid> => {
-  const exit = run(def.codec);
-  if (Exit.isSuccess(exit)) {
-    return Exit.succeed(exit.value);
-  }
-  const error = Cause.squash(exit.cause);
-  return Exit.fail(
-    new Invalid({
-      event: def.name,
-      message: error instanceof Error ? error.message : String(error),
-    })
-  );
-};
-
-/**
- * Encodes an event's payload to the JSON form a save holds it in, for a tool
- * or a message to another program. Fails with `Event.Invalid` when the event's
- * schema rejects the payload.
- *
- * @category Codecs
- */
-export const encode = <P>(
-  def: Event<P>,
-  payload: P
-): Exit.Exit<unknown, Invalid> =>
-  convert(def, (codec) => Schema.encodeUnknownExit(codec)(payload));
-
-/**
- * Decodes an event's payload from its JSON form, and validates it against the
- * event's schema. Fails with `Event.Invalid` when the data doesn't match the
- * schema.
- *
- * @category Codecs
- */
-export const decode = <P>(
-  def: Event<P>,
-  data: unknown
-): Exit.Exit<P, Invalid> =>
-  convert(def, (codec) => Schema.decodeUnknownExit(codec)(data));
-
-/**
- * The name of the store that holds an app's waiting events, as a snapshot
- * lists it in `readSnapshot(save.world).stores`. The store holds one
- * `{ name, waiting, read }` for each event that has any waiting, in order of
- * name: the event's name, the waiting events in JSON form with the oldest
- * first, and how many of them each system and handler has read.
- *
- * @category Constants
- */
-export const STORE = "arcadekit/events";
-
-/**
- * The app's events as `yield* Events` hands them, which read and have no
- * `emit`. A system of the tick emits through `Event.Emitter`.
+ * The app's events and messages as `yield* Events` hands them, which read
+ * and have no `emit`. A system of the tick emits through `Event.Emitter` and
+ * `Message.Emitter`.
  *
  * @category Models
  */
 export interface ReadingEvents {
-  /** Returns a handle to an event type, which reads it. */
-  handle<P>(def: Event<P>): Reader<P>;
+  /** Returns a handle to an event or a message, which reads it. */
+  handle<P>(def: Event<P> | Message<P>): Reader<P>;
 }

@@ -19,6 +19,7 @@ import {
   Events,
   Field,
   Input,
+  Message,
   Plugin,
   Query,
   Replay,
@@ -282,14 +283,19 @@ describe("a game that is put back to a moment", () => {
     "puts back the events that were waiting, and everyone's place in them",
     () =>
       Effect.gen(function* () {
-        const Rang = Event.define("rw/Rang", Schema.Struct({ n: Schema.Int }));
+        const Rang = Message.define(
+          "rw/Rang",
+          Schema.Struct({ n: Schema.Int })
+        );
         const heard: number[][] = [];
         // Listed before the system that emits: it hears each event a tick late.
         const Listen = System.tick("rw/Listen", function* () {
-          heard.push((yield* Event.Reader(Rang)).read().map((rang) => rang.n));
+          heard.push(
+            (yield* Message.Reader(Rang)).read().map((rang) => rang.n)
+          );
         });
         const Ring = System.tick("rw/Ring", function* () {
-          (yield* Event.Emitter(Rang)).emit({ n: (yield* Time).tick });
+          (yield* Message.Emitter(Rang)).emit({ n: (yield* Time).tick });
         });
         const app = yield* App.make(
           App.define({ systems: [Listen, Ring] })
@@ -576,7 +582,7 @@ describe("what the input stage issues, across a rewind and a save", () => {
 });
 
 describe("what the stages between ticks hear across a rewind", () => {
-  const Rang = Event.define("rw/Rang", Schema.Struct({ n: Schema.Int }));
+  const Rang = Message.define("rw/Rang", Schema.Struct({ n: Schema.Int }));
   const Bell = Component.define("rw/Bell", { extra: Field.i32 });
   const Bells = Query.all(Bell);
   const Louder = Action.define("rw/Louder", {
@@ -595,7 +601,7 @@ describe("what the stages between ticks hear across a rewind", () => {
   });
   // Each tick rings its number twice, and once more for each bell.
   const Ring = System.tick("rw/Ring", function* () {
-    const rang = yield* Event.Emitter(Rang);
+    const rang = yield* Message.Emitter(Rang);
     const { tick } = yield* Time;
     rang.emit({ n: tick });
     rang.emit({ n: tick });
@@ -603,17 +609,26 @@ describe("what the stages between ticks hear across a rewind", () => {
       rang.emit({ n: tick * 100 + bell.extra })
     );
   });
-  /** A game whose stages between ticks listen to one of the two events. */
-  const listening = (to: typeof Rang = Rang) => {
+  /**
+   * A game whose stages between ticks listen to the message the ticks ring,
+   * or to the event an action chimes.
+   */
+  const listening = (to: typeof Rang | typeof Chimed = Rang) => {
     const heard = { frame: [] as number[], input: [] as number[] };
     const Draw = System.frame("rw/Draw", function* () {
       heard.frame.push(
-        ...(yield* Event.Reader(to)).read().map((rang) => rang.n)
+        ...(yield* Events)
+          .handle(to)
+          .read()
+          .map((rang) => rang.n)
       );
     });
     const Keys = System.input("rw/Keys", function* () {
       heard.input.push(
-        ...(yield* Event.Reader(to)).read().map((rang) => rang.n)
+        ...(yield* Events)
+          .handle(to)
+          .read()
+          .map((rang) => rang.n)
       );
     });
     const game = App.define({
@@ -676,7 +691,7 @@ describe("what the stages between ticks hear across a rewind", () => {
             yield* session.tick(DELTA);
             yield* app.frame();
           }
-          expect((yield* app.inspect()).stores[Event.STORE]).toEqual([
+          expect((yield* app.inspect()).stores[Message.STORE]).toEqual([
             { name: "rw/Rang", waiting: [{ n: 5 }, { n: 5 }], read: {} },
           ]);
           heard.frame.length = 0;

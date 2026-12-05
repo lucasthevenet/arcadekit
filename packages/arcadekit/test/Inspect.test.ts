@@ -9,6 +9,7 @@ import {
   Component,
   Event,
   Field,
+  Message,
   Plugin,
   Query,
   Seed,
@@ -42,7 +43,7 @@ const Score = Singleton.define(
 );
 const Phase = State.define("in/Phase", ["title", "playing"]);
 
-const Hit = Event.define("in/Hit", Schema.Struct({ by: Schema.Int }));
+const Hit = Message.define("in/Hit", Schema.Struct({ by: Schema.Int }));
 // oxlint-disable-next-line arcadekit/no-empty-payload -- the events the test expects of app.inspect hold its payload as {}.
 const Spawned = Event.define("in/Spawned", Schema.Struct({}));
 const Strike = Action.define("in/Strike", {
@@ -63,7 +64,7 @@ const Move = System.tick("in/Move", function* () {
   });
 });
 const Scorer = System.tick("in/Scorer", function* () {
-  const hits = (yield* Event.Reader(Hit)).read();
+  const hits = (yield* Message.Reader(Hit)).read();
   for (const { by } of hits) {
     (yield* Singleton.Write(Score)).points += by;
   }
@@ -79,13 +80,13 @@ const Read = System.input("in/Read", function* () {});
 
 const handlers = [
   Action.handler(Strike, function* ({ by }) {
-    (yield* Event.Emitter(Hit)).emit({ by });
+    (yield* Message.Emitter(Hit)).emit({ by });
   }),
   Action.handler(Begin, function* () {
     (yield* State.Setter(Phase)).set("playing");
   }),
   Action.handler(Refuse, function* () {
-    (yield* Event.Emitter(Hit)).emit({ by: 1000 });
+    (yield* Message.Emitter(Hit)).emit({ by: 1000 });
     return yield* NotNow.make({});
   }),
 ] as const;
@@ -182,11 +183,11 @@ describe("app.inspect", () => {
           [Action.INTAKE]: {
             queued: [{ name: "in/Strike", payload: { by: 6 } }],
           },
-          [Event.STORE]: [{ name: "in/Hit", waiting: [{ by: 5 }], read: {} }],
+          [Message.STORE]: [{ name: "in/Hit", waiting: [{ by: 5 }], read: {} }],
         });
         // Copies: writing them changes nothing of the game.
         (
-          stores[Event.STORE] as { waiting: { by: number }[] }[]
+          stores[Message.STORE] as { waiting: { by: number }[] }[]
         )[0]!.waiting[0]!.by = 100;
         expect(world.hash()).toBe(hash);
         yield* app.tick(1 / 60);

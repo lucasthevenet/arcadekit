@@ -107,6 +107,11 @@
       "types": "./dist/Input.d.ts",
       "default": "./dist/Input.js"
     },
+    "./Message": {
+      "source": "./src/Message.ts",
+      "types": "./dist/Message.d.ts",
+      "default": "./dist/Message.js"
+    },
     "./Migrate": {
       "source": "./src/Migrate.ts",
       "types": "./dist/Migrate.d.ts",

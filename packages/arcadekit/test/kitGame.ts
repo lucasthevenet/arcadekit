@@ -17,6 +17,7 @@ import {
   Field,
   Grid,
   Input,
+  Message,
   Overlap,
   Plugin,
   Query,
@@ -61,7 +62,7 @@ const Score = Singleton.define(
   { tally: 0, seen: 0, sky: 0 }
 );
 
-const Ping = Event.define("kit/Ping", Schema.Struct({ tick: Schema.Int }));
+const Ping = Message.define("kit/Ping", Schema.Struct({ tick: Schema.Int }));
 
 const Begin = Action.define("kit/Begin");
 const begin = Action.handler(Begin, function* () {
@@ -83,7 +84,7 @@ const nudge = Action.handler(Nudge, function* () {
   if (spark !== undefined) {
     (yield* Commands).despawn(spark);
   }
-  (yield* Event.Emitter(Ping)).emit({ tick: -1 });
+  (yield* Message.Emitter(Ping)).emit({ tick: -1 });
 });
 
 const Paint = Action.define("kit/Paint", {
@@ -105,12 +106,12 @@ const Enter = State.onEnter(Phase, "playing", "kit/Enter", function* () {
 
 const Beat = System.tick("kit/Beat", function* () {
   const { tick } = yield* Time;
-  (yield* Event.Emitter(Ping)).emit({ tick });
+  (yield* Message.Emitter(Ping)).emit({ tick });
   (yield* Event.Emitter(Save.Asked)).emit({ slot: "kit" });
 });
 
 const Hear = System.tick("kit/Hear", function* () {
-  const heard = (yield* Event.Reader(Ping)).read().length;
+  const heard = (yield* Message.Reader(Ping)).read().length;
   (yield* Singleton.Write(Score)).seen += heard;
 });
 

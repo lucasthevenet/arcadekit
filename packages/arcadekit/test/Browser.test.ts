@@ -43,7 +43,8 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { Message, Session, Transport } from "../src/Net/index.ts";
+import { Session, Transport } from "../src/Net/index.ts";
+import * as Net from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import * as Menu from "./volumeMenu.ts";
 
@@ -1715,10 +1716,10 @@ describe("a page that plays on while it is hidden", () => {
         const told = () =>
           socket!.sent
             .filter((sent): sent is Uint8Array => typeof sent !== "string")
-            .map((bytes) => unwrap(Message.decode(bytes)).tick);
+            .map((bytes) => unwrap(Net.Message.decode(bytes)).tick);
         for (let tick = 0; tick < 3; tick++) {
           socket!.say(
-            yield* Message.encode({ from: "grace", tick, actions: [] })
+            yield* Net.Message.encode({ from: "grace", tick, actions: [] })
           );
           channels.flush();
           now += 1000 / 60;
@@ -2108,11 +2109,11 @@ describe("Browser.runMain", () => {
     );
     await settle();
     page.repaint(0);
-    expect(posted[0]).toBe(Message.encodeNotice({ joined: "ada" }));
-    expect(posted).not.toContain(Message.encodeNotice({ left: "ada" }));
+    expect(posted[0]).toBe(Net.Message.encodeNotice({ joined: "ada" }));
+    expect(posted).not.toContain(Net.Message.encodeNotice({ left: "ada" }));
     page.window.send("pagehide", { persisted: false });
     // At once: the page may run nothing after it.
-    expect(posted.at(-1)).toBe(Message.encodeNotice({ left: "ada" }));
+    expect(posted.at(-1)).toBe(Net.Message.encodeNotice({ left: "ada" }));
   });
 
   it("ends with what the game fails with, and takes only a game that needs nothing more", async () => {

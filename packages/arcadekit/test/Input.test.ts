@@ -21,6 +21,7 @@ import {
   Field,
   Frame,
   Input,
+  Message,
   Plugin,
   Query,
   Random,
@@ -53,7 +54,7 @@ const Phase = State.define("in/Phase", ["playing", "paused"]);
 
 /** The events a save holds waiting, with how far each system had read. */
 const waitingIn = (save: Save.Save): unknown =>
-  readSnapshot(save.world).stores.find((store) => store.name === Event.STORE)
+  readSnapshot(save.world).stores.find((store) => store.name === Message.STORE)
     ?.data;
 
 const withSource =
@@ -356,7 +357,7 @@ describe("the input stage", () => {
           // No event waits to be read, and no command to be applied: a save
           // would be refused for one.
           expect((yield* app.inspect()).stores, what).not.toHaveProperty([
-            Event.STORE,
+            Message.STORE,
           ]);
           expect(Exit.isSuccess(yield* Effect.exit(Save.make(app))), what).toBe(
             true
@@ -704,7 +705,9 @@ describe("the input stage", () => {
             for (const event of (yield* Event.Reader(Done)).read()) {
               done.push(event.by);
             }
-            for (const event of (yield* Event.Reader(Action.Rejected)).read()) {
+            for (const event of (yield* Message.Reader(
+              Action.Rejected
+            )).read()) {
               refused.push(`${event.action} ${event.error._tag}`);
             }
           };
@@ -781,7 +784,7 @@ describe("the input stage", () => {
           yield* alone.tick(1);
         }
         expect(
-          (yield* alone.inspect()).stores[Event.STORE] ?? []
+          (yield* alone.inspect()).stores[Message.STORE] ?? []
         ).not.toContainEqual(expect.objectContaining({ name: Done.name }));
         expect(heard).toEqual([1, 3]);
       })

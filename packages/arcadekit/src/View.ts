@@ -83,7 +83,8 @@ import * as Action from "./Action.ts";
 import { jsonFormOf } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import type * as Event from "./Event.ts";
-import type { EventBus } from "./EventBus.ts";
+import type { Definition, EventBus } from "./EventBus.ts";
+import type * as Message from "./Message.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Services from "./Services.ts";
 import type * as Singleton from "./Singleton.ts";
@@ -209,7 +210,9 @@ export interface Bridge<
    * Under rollback, an event a tick run again emits again is handed once, and
    * one of a tick given up before a frame drew it is never handed.
    */
-  readonly events: <P>(event: Event.Event<P>) => Stream.Stream<P>;
+  readonly events: <P>(
+    event: Event.Event<P> | Message.Message<P>
+  ) => Stream.Stream<P>;
   /**
    * Requests one of the bridge's actions from the game, with its payload. Run,
    * it is issued before the game's next tick, logged, and applied or refused
@@ -330,7 +333,7 @@ interface Opened extends PortValue {
 const open = (events: EventBus): Opened => {
   const slots = new Map<string, Slot>();
   /** Each event the UI listens to, and no other. */
-  const listening = new Map<Event.Event<unknown>, Hearing>();
+  const listening = new Map<Definition<unknown>, Hearing>();
   let sent: Sent[] = [];
   const slotOf = (view: View<unknown>): Slot => {
     let slot = slots.get(view.name);
@@ -346,7 +349,7 @@ const open = (events: EventBus): Opened => {
   };
   /** Hands `listener` each event of the kind, once each frame is drawn. */
   const hear = (
-    event: Event.Event<unknown>,
+    event: Definition<unknown>,
     listener: Listener
   ): (() => void) => {
     const hearing = listening.get(event) ?? {

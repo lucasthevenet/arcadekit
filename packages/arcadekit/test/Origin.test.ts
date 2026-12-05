@@ -6,7 +6,7 @@ import { readSnapshot } from "../src/Ecs/index.ts";
 import {
   Action,
   App,
-  Event,
+  Message,
   Replay,
   Save,
   Seed,
@@ -229,7 +229,7 @@ describe("who issued an action", () => {
     Effect.gen(function* () {
       const heard: (string | undefined)[] = [];
       const Hear = System.tick("or/Hear", function* () {
-        for (const refusal of (yield* Event.Reader(Action.Rejected)).read()) {
+        for (const refusal of (yield* Message.Reader(Action.Rejected)).read()) {
           heard.push(refusal.from);
         }
       });

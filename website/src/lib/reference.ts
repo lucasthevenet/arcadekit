@@ -56,6 +56,7 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
         "Exact",
         "Field",
         "Grid",
+        "Message",
         "Overlap",
         "Plugin",
         "Query",

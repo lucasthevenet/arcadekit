@@ -36,6 +36,7 @@ import {
   Event,
   Field,
   Grid,
+  Message,
   Migrate,
   Plugin,
   Query,
@@ -162,7 +163,7 @@ const pulse = Action.handler(Pulse, function* () {
 });
 
 /** Emitted by the last system and read by the first, so it waits a tick. */
-const Sounded = Event.define(
+const Sounded = Message.define(
   "sv/Sounded",
   Schema.Struct({ tick: Schema.Int, at: Schema.Date })
 );
@@ -170,8 +171,8 @@ const Sounded = Event.define(
 let ticksRun = 0;
 const Listen = System.tick("Listen", function* () {
   ticksRun++;
-  const sounded = (yield* Event.Reader(Sounded)).read();
-  const refused = (yield* Event.Reader(Action.Rejected)).read().length;
+  const sounded = (yield* Message.Reader(Sounded)).read();
+  const refused = (yield* Message.Reader(Action.Rejected)).read().length;
   (yield* Query.View(Tallies)).each((tally) => {
     for (const sound of sounded) {
       // The date is a Date here, as it was emitted: seconds since 1970.
@@ -203,7 +204,7 @@ const Bot = System.tick("Bot", function* () {
 });
 const Sounding = System.tick("Sound", function* () {
   const { tick } = yield* Time;
-  (yield* Event.Emitter(Sounded)).emit({ tick, at: new Date(tick * 1000) });
+  (yield* Message.Emitter(Sounded)).emit({ tick, at: new Date(tick * 1000) });
 });
 /**
  * Reads what Sounding emits on the tick it is emitted, and Listen on the next:
@@ -211,7 +212,7 @@ const Sounding = System.tick("Sound", function* () {
  * counted once here, so reading one again after a load would show.
  */
 const Echo = System.tick("Echo", function* () {
-  const echoes = (yield* Event.Reader(Sounded)).read().length;
+  const echoes = (yield* Message.Reader(Sounded)).read().length;
   (yield* Query.View(Tallies)).each((tally) => {
     tally.echoes += echoes;
   });
@@ -485,7 +486,7 @@ describe("a saved game", () => {
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         // The event of tick 4 is waiting, in the world: Echo has read it,
         // Listen has not.
-        expect(stored(save, Event.STORE)).toEqual([
+        expect(stored(save, Message.STORE)).toEqual([
           {
             name: "sv/Sounded",
             waiting: [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
@@ -505,7 +506,7 @@ describe("a saved game", () => {
           Seed.withSeed(0)
         );
         const itsWorld = yield* other.read(World);
-        expect((yield* other.inspect()).stores[Event.STORE]).toEqual([
+        expect((yield* other.inspect()).stores[Message.STORE]).toEqual([
           {
             name: "sv/Sounded",
             waiting: [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
@@ -1182,8 +1183,9 @@ describe("a save that cannot be loaded", () => {
       Effect.gen(function* () {
         const { save } = yield* record(10, 5);
         const world = readSnapshot(save.world);
-        const waiting = world.stores.find((store) => store.name === Event.STORE)
-          ?.data as { name: string; waiting: unknown[] }[];
+        const waiting = world.stores.find(
+          (store) => store.name === Message.STORE
+        )?.data as { name: string; waiting: unknown[] }[];
         const sounded = waiting.find((events) => events.name === "sv/Sounded");
         expect(sounded).toBeDefined();
         sounded!.waiting = [{ tick: "five", at: "x" }];
@@ -1231,8 +1233,9 @@ describe("a save that cannot be loaded", () => {
           handlers: [add, double, scatter, pulse],
         });
         const world = readSnapshot(save.world);
-        const waiting = world.stores.find((store) => store.name === Event.STORE)
-          ?.data as { name: string; waiting: unknown[]; read: object }[];
+        const waiting = world.stores.find(
+          (store) => store.name === Message.STORE
+        )?.data as { name: string; waiting: unknown[]; read: object }[];
         expect(waiting.map((events) => events.name)).toContain("sv/Sounded");
         expect(
           Exit.isSuccess(yield* load(save, App.define({ plugins: [Bare] })))
@@ -1577,7 +1580,7 @@ describe("a save written by another build of the game", () => {
         }
         const save = unwrap(yield* Effect.exit(Save.make(playing)));
         // An event waits, which one system has read and another has not.
-        expect(stored(save, Event.STORE)).toMatchObject([
+        expect(stored(save, Message.STORE)).toMatchObject([
           { name: "sv/Sounded", read: { Echo: 1 } },
         ]);
         const app = yield* App.make(Played, { save, hashEvery: 1 }).pipe(
@@ -1639,12 +1642,12 @@ describe("a save written by another build of the game", () => {
     "drops the waiting events of an event the game no longer defines, made from it or loaded in place, and keeps the others",
     () =>
       Effect.gen(function* () {
-        const Heard = Event.define(
+        const Heard = Message.define(
           "sv/Heard",
           Schema.Struct({ volume: Schema.Number })
         );
         const save = yield* savedBy(
-          Effect.map(Event.Emitter(Heard), (heard) => {
+          Effect.map(Message.Emitter(Heard), (heard) => {
             heard.emit({ volume: 1 });
             heard.emit({ volume: 2 });
           })
@@ -1654,11 +1657,11 @@ describe("a save written by another build of the game", () => {
           waiting: [{ volume: 1 }, { volume: 2 }],
           read: {},
         };
-        expect(stored(save, Event.STORE)).toEqual([heard]);
+        expect(stored(save, Message.STORE)).toEqual([heard]);
         // As a build that had an event the game has since removed wrote it.
         const contents = readSnapshot(save.world);
         contents.stores = contents.stores.map((store) =>
-          store.name === Event.STORE
+          store.name === Message.STORE
             ? {
                 name: store.name,
                 data: [
@@ -1676,7 +1679,7 @@ describe("a save written by another build of the game", () => {
         const logged: string[] = [];
         const app = unwrap(yield* loadedBy(older).pipe(loggingTo(logged)));
         const waitingIn = Effect.map(Effect.exit(Save.make(app)), (now) =>
-          stored(unwrap(now), Event.STORE)
+          stored(unwrap(now), Message.STORE)
         );
         expect(yield* waitingIn).toEqual([heard]);
         yield* Save.load(app, older).pipe(loggingTo(logged));
@@ -1691,19 +1694,19 @@ describe("a save written by another build of the game", () => {
     "drops the waiting events in a form their schema no longer takes, keeps the others, and moves each reader back past those it had read",
     () =>
       Effect.gen(function* () {
-        const PingThen = Event.define(
+        const PingThen = Message.define(
           "sv/Ping",
           Schema.Struct({ n: Schema.Number })
         );
         const pinging = (...ns: number[]) =>
           function* () {
-            const ping = yield* Event.Emitter(PingThen);
+            const ping = yield* Message.Emitter(PingThen);
             for (const n of ns) {
               ping.emit({ n });
             }
           };
         const reading = function* () {
-          (yield* Event.Reader(PingThen)).read();
+          (yield* Message.Reader(PingThen)).read();
         };
         const playing = yield* App.make(
           App.define({
@@ -1721,7 +1724,7 @@ describe("a save written by another build of the game", () => {
         ).pipe(Seed.withSeed(0));
         yield* playing.tick(1 / 60);
         const save = unwrap(yield* Effect.exit(Save.make(playing)));
-        expect(stored(save, Event.STORE)).toEqual([
+        expect(stored(save, Message.STORE)).toEqual([
           {
             name: "sv/Ping",
             waiting: [{ n: 1.5 }, { n: 2 }, { n: 3.5 }, { n: 4 }],
@@ -1730,14 +1733,14 @@ describe("a save written by another build of the game", () => {
         ]);
 
         // The next build takes whole numbers only.
-        const PingNow = Event.define(
+        const PingNow = Message.define(
           "sv/Ping",
           Schema.Struct({ n: Schema.Int })
         );
         const heard: Record<string, number[]> = {};
         const hearing = (name: string) =>
           System.tick(name, function* () {
-            for (const { n } of (yield* Event.Reader(PingNow)).read()) {
+            for (const { n } of (yield* Message.Reader(PingNow)).read()) {
               (heard[name] ??= []).push(n);
             }
           });
@@ -1774,17 +1777,20 @@ describe("a save written by another build of the game", () => {
     () =>
       Effect.gen(function* () {
         const Kept = Component.define("sv/Kept", { x: Field.f64 });
-        const Tick = Event.define("sv/Tick", Schema.Struct({ n: Schema.Int }));
+        const Tick = Message.define(
+          "sv/Tick",
+          Schema.Struct({ n: Schema.Int })
+        );
         const save = yield* savedBy(
           Effect.gen(function* () {
             const commands = yield* Commands.spawns(Kept);
             for (let n = 0; n < 50; n++) {
               commands.spawn(Kept.of({ x: n }));
             }
-            (yield* Event.Emitter(Tick)).emit({ n: 1 });
+            (yield* Message.Emitter(Tick)).emit({ n: 1 });
           })
         );
-        expect(stored(save, Event.STORE)).toEqual([
+        expect(stored(save, Message.STORE)).toEqual([
           { name: "sv/Tick", waiting: [{ n: 1 }], read: {} },
         ]);
         // Cut short in its entities, which a read of all of it refuses.
@@ -1814,13 +1820,16 @@ describe("what a load reads of a save, which Save.fit returns", () => {
           b: Field.f32,
           gone: Field.json<string>(""),
         });
-        const Rang = Event.define("sv/Rang", Schema.Struct({ n: Schema.Int }));
+        const Rang = Message.define(
+          "sv/Rang",
+          Schema.Struct({ n: Schema.Int })
+        );
         const save = yield* savedBy(
           Effect.gen(function* () {
             (yield* Commands.spawns(Rig)).spawn(
               Rig.of({ a: 7, b: 0.5, gone: "x" })
             );
-            const rang = yield* Event.Emitter(Rang);
+            const rang = yield* Message.Emitter(Rang);
             rang.emit({ n: 1 });
             rang.emit({ n: 2 });
           })
@@ -1830,7 +1839,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
           a: Field.u16,
           fresh: Field.i32,
         });
-        Event.define("sv/Rang", Schema.Struct({ n: Schema.String }));
+        Message.define("sv/Rang", Schema.Struct({ n: Schema.String }));
         const Game = App.define({});
 
         const fitted = unwrap(Save.fit(Game, save));

@@ -6,10 +6,9 @@ import { readSnapshot, readToStores, writeSnapshot } from "./Ecs/contents.ts";
 import type { SnapshotComponent, SnapshotContents } from "./Ecs/contents.ts";
 import { isSaved } from "./Ecs/fieldKinds.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
-import { STORE } from "./Event.ts";
-import type { Event } from "./Event.ts";
 import { decodedChannel, savedChannels } from "./EventBus.ts";
-import type { SavedChannel } from "./EventBus.ts";
+import type { Definition, SavedChannel } from "./EventBus.ts";
+import { STORE } from "./Message.ts";
 import { addField, mapField, removeField } from "./MigrateMoves.ts";
 
 /**
@@ -198,7 +197,7 @@ const placeAmongKept = (
 
 const fitWaiting = (
   saved: readonly SavedChannel[],
-  eventOf: (name: string) => Event<unknown> | undefined
+  eventOf: (name: string) => Definition<unknown> | undefined
 ): { readonly kept: SavedChannel[]; readonly changes: EventChange[] } => {
   const kept: SavedChannel[] = [];
   const changes: EventChange[] = [];
@@ -282,7 +281,7 @@ export const described = (changes: readonly Change[]): string =>
 export const conform = (
   bytes: Uint8Array,
   defOf: (name: string) => ComponentDef | undefined,
-  eventOf: (name: string) => Event<unknown> | undefined
+  eventOf: (name: string) => Definition<unknown> | undefined
 ): { readonly bytes: Uint8Array; readonly changes: readonly Change[] } => {
   const { components, stores } = readToStores(bytes);
   const fits: (readonly [ComponentDef, readonly FieldChange[]])[] = [];

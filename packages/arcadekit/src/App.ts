@@ -432,8 +432,8 @@ export interface Inspection {
    *
    * - under `Action.INTAKE`, the actions queued for the next tick, and
    *   `rests: true` when the game asks for no tick, as its doc says.
-   * - under `Event.STORE`, the events waiting to be read, for each event that
-   *   has any waiting, as its doc says.
+   * - under `Message.STORE`, the messages waiting to be read, for each
+   *   message that has any waiting, as its doc says.
    * - under `"arcadekit/changes"`, a name with no constant, what the change
    *   queries of the tick's systems and of the handlers have yet to visit, as
    *   one `{ component, kind, entries, readers }` for each component and kind

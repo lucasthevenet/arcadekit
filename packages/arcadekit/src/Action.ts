@@ -46,6 +46,7 @@ import { Context, Effect, Schema } from "effect";
 
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import * as Event from "./Event.ts";
+import * as Message from "./Message.ts";
 import type { Sim } from "./Services.ts";
 import type * as System from "./System.ts";
 
@@ -417,7 +418,7 @@ export const isHashCheck = (entry: LogEntry): entry is HashCheck =>
  *
  * **Details**
  *
- * The event's payload has these fields:
+ * The message's payload has these fields:
  *
  * - `action`: the action's name.
  * - `payload`: the payload in its JSON form, or `null` when its schema didn't
@@ -429,7 +430,7 @@ export const isHashCheck = (entry: LogEntry): entry is HashCheck =>
  *
  * @category Events
  */
-export const Rejected = Event.define(
+export const Rejected = Message.define(
   "Action.Rejected",
   Schema.Struct({
     action: Schema.String,
