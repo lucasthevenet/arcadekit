@@ -39,11 +39,12 @@ Browser.runMain(
 | `tick` | The number of ticks run |
 | `entities` | Every live entity in order of index, as `{ id, components }`, with each component's fields by component name |
 | `singletons` | Each singleton the world holds, by name |
-| `stores` | What the game holds beside its entities and singletons, by store name: the actions queued for the next tick under `Action.INTAKE`, as `{ queued }`, and the events waiting to be read under `Event.STORE`, by event name |
+| `stores` | What the game holds beside its entities and singletons, as a save holds it, by store name: the actions queued for the next tick under `Action.INTAKE`, the events waiting to be read under `Event.STORE`, for each event that has any waiting, and what change queries have yet to visit under `"arcadekit/changes"`. The doc of each constant gives its shape |
 | `systems` | Every system, as `{ name, stage, ran, ms }`: the tick's in the order they run, then the hooks, the input stage's and the frame stages'. `ran` is whether its last turn ran it, and `ms` how long that turn took |
 | `events` | The events emitted in the last tick, by event name, each in the order it was emitted |
 
-- Every value is a copy. Writing to one changes nothing in the game.
+- Writing to a value changes nothing in the game, but for the game's own: the value of a `json`, `ref` or `transient` field, and each payload in `events`. `stores` is a copy all the way down.
+- `stores` shows each payload in its JSON form, as a save writes it. Under `Action.INTAKE`, `rests: true` says the game asks for no tick: its last tick changed nothing but its time, and no action was dispatched since. `app.settled` says whether it rests. A payload that no save can hold, such as one its schema refuses, shows as `null`, and saving the game fails while it is held.
 - `ran` is false for a system whose `System.runIf` condition didn't hold, and for one that hasn't had a turn yet, such as a hook whose state was never entered.
 - `ms` includes the system's condition and applying its commands. It is measured on every turn, whether or not you inspect.
 - `events` holds what the last tick's actions, hooks and systems emitted, including an `Action.Rejected` for each refusal and, for a refusal by a handler, the action's own event that `Action.rejected` reads, and what was emitted since the tick before it ended. An event that a refused handler emitted is not there, since a refusal takes it back.

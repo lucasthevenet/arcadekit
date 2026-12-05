@@ -1042,11 +1042,14 @@ export class World {
   }
 
   /**
-   * Returns a copy of what the world holds, as plain objects. `entities` has
-   * every live entity in order of index, with each of its components by name.
-   * `singletons` has every singleton the world has read or written, by name.
-   * `stores` has what each store attached to the world holds, by the store's
-   * name.
+   * Returns what the world holds, in objects made for the call. `entities`
+   * has every live entity in order of index, with each of its components by
+   * name. `singletons` has every singleton the world has read or written, by
+   * name. The value of a `json`, `ref` or `transient` field is the world's
+   * own. `stores` has, by the store's name, a copy of what a snapshot holds
+   * of each store attached to the world that holds anything, in the store's
+   * own form. A store that holds what has no saved form shows what it can, as
+   * the store says.
    *
    * It reads every component of every entity, so it is for tools and not for
    * a system.
@@ -1099,9 +1102,14 @@ export class World {
     }
     const stores: Record<string, unknown> = {};
     for (const store of this.stores) {
-      const held = store.contents();
-      if (held !== undefined) {
-        stores[store.name] = held;
+      const saved = store.encode(store.capture())?.saved;
+      if (saved !== undefined) {
+        // A copy, as a snapshot holds it: `saved` may hold a store's own
+        // payloads.
+        stores[store.name] =
+          typeof saved === "object" && saved !== null
+            ? JSON.parse(JSON.stringify(saved))
+            : saved;
       }
     }
     return { entities, singletons, stores };
@@ -1965,7 +1973,9 @@ export class World {
    * codec's encoding of each value, and a `transient` field not at all. A value
    * that isn't plain data, or that a codec won't encode, has no saved form,
    * and the snapshot throws a `SnapshotError` that names the field. So does a
-   * world with a spawn that a `CommandBuffer` queued and hasn't applied.
+   * world with a spawn that a `CommandBuffer` queued and hasn't applied, and a
+   * store that holds what has no saved form, such as an event its schema
+   * refuses, with what the store says of it.
    */
   snapshot(): Uint8Array {
     return this.snapshotOf(true);
@@ -2006,9 +2016,12 @@ export class World {
     const stores: SnapshotStore[] = [];
     if (withStores) {
       for (const store of this.stores) {
-        const data = store.save();
-        if (data !== undefined) {
-          stores.push({ name: store.name, data });
+        const encoded = store.encode(store.capture());
+        if (encoded?.refused !== undefined) {
+          throw new SnapshotError("cannot be saved", encoded.refused);
+        }
+        if (encoded?.saved !== undefined) {
+          stores.push({ name: store.name, data: encoded.saved });
         }
       }
     }
@@ -2160,7 +2173,8 @@ export class World {
 
   /**
    * Fills this world from a snapshot. The world must be empty: it has never
-   * held an entity or written a singleton, and its stores hold nothing.
+   * held an entity or written a singleton, and its stores hold nothing the
+   * hash covers.
    *
    * A snapshot names its components, and the world finds each definition by
    * its name: the one this world has met with that name, or else the one this
@@ -2181,11 +2195,14 @@ export class World {
       this.tables.length > 0 ||
       this._recording ||
       this.singles.some((single) => single?.written === true) ||
-      this.stores.some((store) => store.contents() !== undefined)
+      this.stores.some(
+        (store) =>
+          store.hashed && store.encode(store.capture())?.hashed !== undefined
+      )
     ) {
       throw new SnapshotError(
         "world not empty",
-        "World.load() fills an empty world, and this one has held entities, has written a singleton or has a store that holds something. Load into a new World."
+        "World.load() fills an empty world, and this one has held entities, has written a singleton or has a store that holds what the hash covers. Load into a new World."
       );
     }
     for (const def of components) {
@@ -2471,10 +2488,14 @@ export class World {
    *   includes the game's time, `arcadekit/Time`, which every tick writes, so
    *   two games that differ only in how many ticks they ran hash differently
    * - the state of the random number generator
-   * - what each store attached to the world says a simulation can tell apart
-   *   of what it holds. In an app's world, that is the actions queued for the
-   *   next tick and the events the simulation has yet to read, and not how far
-   *   anyone has read.
+   * - what each store attached to the world that the hash covers says a
+   *   simulation can tell apart of what it holds. In an app's world, that is
+   *   the actions queued for the next tick and the events the simulation has
+   *   yet to read, and not how far anyone has read. A payload its schema
+   *   refuses counts as null, and one whose JSON form is not plain data as
+   *   `JSON.stringify` writes it: a function is null among the events and
+   *   left out of an action. The hash throws for a payload JSON can't write,
+   *   such as a big integer.
    *
    * Two worlds built by the same operations in the same order hash equal, on
    * any machine. Changing one field of one entity always changes the hash. Two
@@ -2661,10 +2682,10 @@ export class World {
     // empty hashes as one that has none.
     let held = 0;
     for (const store of this.stores) {
-      if (!betweenTicks && store.betweenTicks) {
+      if (!store.hashed || (!betweenTicks && store.betweenTicks)) {
         continue;
       }
-      const data = store.hashed();
+      const data = store.encode(store.capture())?.hashed;
       if (data !== undefined) {
         h = addData(addString(h, store.name), data);
         held++;
@@ -2681,10 +2702,11 @@ export class World {
   /**
    * @internal
    * Attaches a store: state the world holds for its owner beside its
-   * components. From then on `snapshot`, `load`, `restore` and `hash` cover
-   * it, `_capture` and `_rewind` take it along, and a transaction's rollback
-   * takes back what was done to it. Two stores can't share a name. Before
-   * the world loads a snapshot that holds anything of it.
+   * components. From then on `snapshot`, `load`, `restore`, `hash` and
+   * `contents` cover it, `_capture` and `_rewind` take it along, and a
+   * transaction's rollback takes back what was done to it. Two stores can't
+   * share a name. Before the world loads a snapshot that holds anything of
+   * it.
    */
   _attach(store: Store): void {
     if (this._recording) {

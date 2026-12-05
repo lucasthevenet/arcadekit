@@ -43,9 +43,20 @@ const say = Action.handler(Say, function* ({ n }) {
   (yield* Event.Emitter(Ping)).emit(n);
 });
 
-/** The events waiting to be read, by name, as `app.inspect()` copies them. */
+/**
+ * The payloads of the events waiting to be read, by event name, of what
+ * `app.inspect()` copies, or undefined when none waits.
+ */
 const waiting = Effect.fnUntraced(function* (app: App.Any) {
-  return (yield* app.inspect()).stores[Event.STORE];
+  const saved = (yield* app.inspect()).stores[Event.STORE];
+  if (saved === undefined) {
+    return undefined;
+  }
+  const channels = savedChannels(saved);
+  assert(channels !== undefined);
+  return Object.fromEntries(
+    channels.map(({ name, waiting }) => [name, waiting])
+  );
 });
 
 /** The applied actions of a log, without the hash checks recorded among them. */
@@ -304,7 +315,7 @@ const summon = Action.handler(Summon, function* ({ hp, player }) {
 });
 
 import { idOf } from "../src/Ecs/component.ts";
-import { EventBus } from "../src/EventBus.ts";
+import { EventBus, savedChannels } from "../src/EventBus.ts";
 // The World service, imported under another name so `world` reads naturally above.
 import { World as App_World, Seed } from "../src/index.ts";
 import { thrown } from "./checks.ts";

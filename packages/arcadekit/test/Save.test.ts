@@ -505,9 +505,13 @@ describe("a saved game", () => {
           Seed.withSeed(0)
         );
         const itsWorld = yield* other.read(World);
-        expect((yield* other.inspect()).stores[Event.STORE]).toEqual({
-          "sv/Sounded": [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
-        });
+        expect((yield* other.inspect()).stores[Event.STORE]).toEqual([
+          {
+            name: "sv/Sounded",
+            waiting: [{ tick: 4, at: "1970-01-01T00:00:04.000Z" }],
+            read: { Echo: 1 },
+          },
+        ]);
         yield* other.tick(1);
         expect(yield* heard(other)).toEqual([1 + 2 + 3 + 4]);
         yield* other.tick(1);

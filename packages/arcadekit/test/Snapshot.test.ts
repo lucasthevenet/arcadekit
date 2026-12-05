@@ -10,6 +10,7 @@ import {
 } from "../src/Ecs/index.ts";
 import { Component } from "../src/Ecs/index.ts";
 import type { ComponentDef } from "../src/Ecs/index.ts";
+import type { Encoded } from "../src/Ecs/Store.ts";
 import { Field, Query } from "../src/index.ts";
 import type { JsonValue } from "../src/index.ts";
 import { renamedIn } from "./renamed.ts";
@@ -702,8 +703,8 @@ describe("a snapshot that cannot be loaded", () => {
 
 /** A store that gives a snapshot what no snapshot can hold. */
 class Odd extends Shouts {
-  override save(): unknown {
-    return Symbol("odd");
+  override encode(): Encoded {
+    return { saved: Symbol("odd"), hashed: undefined };
   }
 }
 
@@ -738,8 +739,8 @@ describe("the stores a world holds", () => {
     expect(copy.world.hash()).toBe(world.hash());
     expect(copy.world.snapshot()).toEqual(bytes);
     expect(world.contents().stores).toEqual({
-      "snap/Asks": ["who"],
-      "snap/Shouts": ["hey", "ho"],
+      "snap/Asks": [{ said: "who" }],
+      "snap/Shouts": [{ said: "hey" }, { said: "ho" }],
     });
   });
 
@@ -851,7 +852,7 @@ describe("the stores a world holds", () => {
     expect(changed.message).toBe("Can't load the shouts: a shout is a string");
   });
 
-  it("make a world in which one holds anything no world to load into", () => {
+  it("make a world in which one holds what the hash covers no world to load into", () => {
     const source = held();
     source.shouts.values.push("hey");
     const { asks, world } = held();

@@ -3,7 +3,7 @@ import { Cause, Exit, Schema } from "effect";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { isPlain } from "./Ecs/Store.ts";
-import type { Store } from "./Ecs/Store.ts";
+import type { Encoded, Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
 import { STORE, decode, encode } from "./Event.ts";
 import type {
@@ -77,6 +77,11 @@ class Channel<P> {
   emittedIn = -1;
   /** Where it ended when that run first emitted to it: what the run reads up to. */
   endBefore = 0;
+  /**
+   * The last copy a moment took of it, which the next moment shares until a
+   * change to its values, its base or its readers drops it.
+   */
+  kept: ChannelMoment | undefined = undefined;
 
   constructor(def: Event<P>) {
     this.def = def;
@@ -103,7 +108,7 @@ interface WaitingMoment {
 }
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-/** What a snapshot holds of the waiting events: `Waiting.save`. */
+/** What a snapshot holds of the waiting events: what `Waiting.encode` saves. */
 const SavedWaiting = Schema.Array(
   Schema.Struct({
     name: Schema.String,
@@ -114,7 +119,7 @@ const SavedWaiting = Schema.Array(
 
 /**
  * What a snapshot holds of one event's payloads waiting to be read: an entry
- * of `Waiting.save`.
+ * of what `Waiting.encode` saves.
  *
  * @internal
  */
@@ -168,6 +173,7 @@ const labelOf = (name: string): string =>
 class Waiting implements Store<WaitingMoment> {
   readonly name = STORE;
   readonly betweenTicks = false;
+  readonly hashed = true;
   // Keyed by event definition. The value is the `Channel<P>` of that
   // definition's own `P`, which a Map's type cannot say, so `channel` below
   // is the one place that restores it.
@@ -179,6 +185,11 @@ class Waiting implements Store<WaitingMoment> {
    * are told of once the code that emitted them has ended.
    */
   private emitted: Emitted[] = [];
+  /**
+   * The last moment captured of it, which the next one is until a change to
+   * a channel or to what was emitted drops it.
+   */
+  private kept: WaitingMoment | undefined = undefined;
   private recording = false;
   private emittedMark = 0;
   /**
@@ -216,7 +227,14 @@ class Waiting implements Store<WaitingMoment> {
     const channel = new Channel<P>(def);
     this.channels.set(def, channel as Channel<unknown>);
     this.order.push(channel as Channel<unknown>);
+    this.kept = undefined;
     return channel;
+  }
+
+  /** Notes a change to a channel, which no moment captured before holds. */
+  private changed<P>(channel: Channel<P>): void {
+    channel.kept = undefined;
+    this.kept = undefined;
   }
 
   emit<P>(channel: Channel<P>, payload: P): void {
@@ -230,6 +248,7 @@ class Waiting implements Store<WaitingMoment> {
       channel.endBefore = channel.end;
     }
     channel.values.push(payload);
+    this.changed(channel);
     this.emitted.push({ def: channel.def, payload });
   }
 
@@ -256,6 +275,7 @@ class Waiting implements Store<WaitingMoment> {
       this.moved.push({ channel: channel as Channel<unknown>, reader, at });
     }
     readers.set(reader, end);
+    this.changed(channel);
     // No further back than what is kept: what was dropped since it last read
     // is gone, and so is what a refused action emitted.
     const from = at === undefined || at < base ? base : Math.min(at, end);
@@ -283,6 +303,7 @@ class Waiting implements Store<WaitingMoment> {
       if (count > 0) {
         channel.values.splice(0, count);
         channel.base = channel.mark;
+        this.changed(channel);
       }
     }
   }
@@ -304,53 +325,15 @@ class Waiting implements Store<WaitingMoment> {
       return EMPTY;
     }
     this.emitted = [];
+    this.kept = undefined;
     return emitted;
-  }
-
-  // --- what the world asks of a store ----------------------------------------
-
-  /** The channels that hold anything, in order of name. */
-  private held(): Channel<unknown>[] {
-    return this.order
-      .filter((channel) => channel.values.length > 0)
-      .toSorted((a, b) =>
-        a.def.name < b.def.name ? -1 : a.def.name > b.def.name ? 1 : 0
-      );
-  }
-
-  save(): unknown {
-    const out: (typeof SavedWaiting.Type)[number][] = [];
-    for (const { base, def, readers, values } of this.held()) {
-      const waiting = values.map((payload) => {
-        const data = encode(def, payload);
-        if (Exit.isFailure(data)) {
-          throw new SnapshotError(
-            "cannot be saved",
-            `Can't save ${labelOf(def.name)}: ${describeFailure(data.cause)}`
-          );
-        }
-        if (!isPlain(data.value)) {
-          throw new SnapshotError(
-            "cannot be saved",
-            `Can't save ${labelOf(def.name)}: its schema did not turn one into plain data.`
-          );
-        }
-        return data.value;
-      });
-      const read: Record<string, number> = {};
-      for (const [reader, at] of readers) {
-        if (at > base) {
-          read[reader] = Math.min(at - base, values.length);
-        }
-      }
-      out.push({ name: def.name, waiting, read });
-    }
-    return out.length === 0 ? undefined : out;
   }
 
   eventNamed(name: string): Event<unknown> | undefined {
     return this.names.get(name) ?? defined.get(name);
   }
+
+  // --- what the world asks of a store ----------------------------------------
 
   load(data: unknown): void {
     const saved = savedChannels(data);
@@ -386,35 +369,77 @@ class Waiting implements Store<WaitingMoment> {
           channel.base + Math.min(count, channel.values.length)
         );
       }
+      this.changed(channel);
     }
-  }
-
-  hashed(): unknown {
-    const held = this.held();
-    if (held.length === 0) {
-      return undefined;
-    }
-    return held.map(({ def, values }) => [
-      def.name,
-      values.map((payload) => {
-        // A payload its schema refuses counts as null, on every machine
-        // alike: nothing checks what is emitted, and a hash doesn't fail.
-        const data = encode(def, payload);
-        return Exit.isFailure(data) ? null : data.value;
-      }),
-    ]);
   }
 
   capture(): WaitingMoment {
-    return {
-      channels: this.order.map((channel) => ({
-        channel,
-        values: channel.values.slice(),
-        base: channel.base,
-        readers: new Map(channel.readers),
-      })),
+    return (this.kept ??= {
+      channels: this.order.map(
+        (channel) =>
+          (channel.kept ??= {
+            channel,
+            values: channel.values.slice(),
+            base: channel.base,
+            readers: new Map(channel.readers),
+          })
+      ),
       emitted: this.emitted.slice(),
-    };
+    });
+  }
+
+  /**
+   * The hash covers the payloads alone. A payload that has no saved form
+   * refuses the save, and `saved` holds null in its place, for
+   * `World.contents` to show: one its event's schema refuses, which the hash
+   * covers as null too, since nothing checks what is emitted and the hash
+   * must not fail for it, and one whose JSON form is not plain data, which
+   * the hash covers as `JSON.stringify` writes it, throwing when JSON can't
+   * write it.
+   */
+  encode({ channels }: WaitingMoment): Encoded | undefined {
+    const held = channels.filter(({ values }) => values.length > 0);
+    if (held.length === 0) {
+      return undefined;
+    }
+    held.sort(({ channel: a }, { channel: b }) =>
+      a.def.name < b.def.name ? -1 : a.def.name > b.def.name ? 1 : 0
+    );
+    let refused: string | undefined;
+    const saved: SavedChannel[] = [];
+    const hashed: [string, unknown[]][] = [];
+    for (const { base, channel, readers, values } of held) {
+      const { def } = channel;
+      const waiting: unknown[] = [];
+      const covered: unknown[] = [];
+      for (const payload of values) {
+        const data = encode(def, payload);
+        let json: unknown = null;
+        let problem: string | undefined;
+        if (Exit.isSuccess(data)) {
+          json = data.value;
+          if (!isPlain(json)) {
+            problem = "its schema did not turn one into plain data.";
+          }
+        } else {
+          problem = describeFailure(data.cause);
+        }
+        if (problem !== undefined) {
+          refused ??= `Can't save ${labelOf(def.name)}: ${problem}`;
+        }
+        waiting.push(problem === undefined ? json : null);
+        covered.push(json);
+      }
+      const read: Record<string, number> = {};
+      for (const [reader, at] of readers) {
+        if (at > base) {
+          read[reader] = Math.min(at - base, values.length);
+        }
+      }
+      saved.push({ name: def.name, waiting, read });
+      hashed.push([def.name, covered]);
+    }
+    return { saved, hashed, ...(refused === undefined ? {} : { refused }) };
   }
 
   rewind(moment: WaitingMoment): void {
@@ -424,8 +449,10 @@ class Waiting implements Store<WaitingMoment> {
       for (const [reader, at] of readers) {
         channel.readers.set(reader, at);
       }
+      this.changed(channel);
     }
     this.emitted = moment.emitted.slice();
+    this.kept = undefined;
   }
 
   clear(): void {
@@ -433,8 +460,10 @@ class Waiting implements Store<WaitingMoment> {
       channel.values = [];
       channel.base = 0;
       channel.readers.clear();
+      this.changed(channel);
     }
     this.emitted = [];
+    this.kept = undefined;
   }
 
   begin(): void {
@@ -448,7 +477,11 @@ class Waiting implements Store<WaitingMoment> {
   rollback(): void {
     for (const channel of this.order) {
       // A channel first used in the transaction held nothing before it.
-      channel.values.length = Math.max(0, channel.txEnd - channel.base);
+      const length = Math.max(0, channel.txEnd - channel.base);
+      if (channel.values.length !== length) {
+        channel.values.length = length;
+        this.changed(channel);
+      }
     }
     // Newest first, so that a reader that read twice ends where it began.
     const { moved } = this;
@@ -459,19 +492,18 @@ class Waiting implements Store<WaitingMoment> {
       } else {
         channel.readers.set(reader, at);
       }
+      this.changed(channel);
     }
-    this.emitted.length = this.emittedMark;
+    if (this.emitted.length !== this.emittedMark) {
+      this.emitted.length = this.emittedMark;
+      this.kept = undefined;
+    }
     this.commit();
   }
 
   commit(): void {
     this.recording = false;
     this.moved.length = 0;
-  }
-
-  contents(): unknown {
-    const held = this.hashed() as [string, unknown[]][] | undefined;
-    return held === undefined ? undefined : Object.fromEntries(held);
   }
 }
 

@@ -482,10 +482,13 @@ export class Actions extends Context.Service<
 /**
  * The name of the store that holds an app's queued actions, as a snapshot
  * lists it in `readSnapshot(save.world).stores`. The store holds
- * `{ queued, rests? }`: the actions queued for the next tick, each
- * `{ name, payload, from? }` with its payload in JSON form, and
- * `rests: true` when the game's last tick changed nothing but its time, so
- * that a game loaded from it is at rest.
+ * `{ queued, rests? }`. `queued` is the actions queued for the next tick,
+ * each `{ name, payload, from? }` with its payload in JSON form. `rests` is
+ * true when the game asks for no tick: its last tick changed nothing but its
+ * time, or it was loaded from a save that had `rests` and has not ticked
+ * since, and no action was dispatched since. The app tells whether a tick
+ * changed anything only once `app.settled` was read, so no tick before then
+ * leaves `rests`. A game loaded from it asks for no tick either.
  *
  * @category Constants
  */

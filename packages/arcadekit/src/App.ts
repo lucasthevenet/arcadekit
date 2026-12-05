@@ -389,10 +389,11 @@ export interface Any<E = unknown> {
    */
   readonly actionLog: readonly Action.LogEntry[];
   /**
-   * Copies what the game holds and what it did last as plain data, to read in
-   * a debugger or the console, or to show in a game's own UI. The copy, an
+   * Gives what the game holds and what it did last, to read in a debugger or
+   * the console, or to show in a game's own UI. What it gives, an
    * `Inspection`, holds the entities and their components, the singletons,
-   * the systems with how long each took, and the events of the last tick.
+   * what its stores hold as a save holds it, the systems with how long each
+   * took, and the events of the last tick.
    * Calling it doesn't change the game.
    *
    * **Gotchas**
@@ -405,9 +406,10 @@ export interface Any<E = unknown> {
 }
 
 /**
- * What a game holds and what it did last, as `app.inspect()` gives it. Every
- * value is a plain object or array, a copy, which can be kept, logged or shown
- * without changing the game.
+ * What a game holds and what it did last, as `app.inspect()` gives it, to
+ * keep, log or show. A write to it changes nothing the game runs on, but for
+ * what is the game's own: the value of a `json`, `ref` or `transient` field,
+ * and each payload in `events`. `stores` is a copy all the way down.
  *
  * @category Models
  */
@@ -425,11 +427,21 @@ export interface Inspection {
   /** A copy of each singleton the world holds, by name. */
   readonly singletons: Readonly<Record<string, object>>;
   /**
-   * What the game holds beside its entities and singletons, as plain data,
-   * by the name of the store that holds it: under `Action.INTAKE`, the actions
-   * queued for the next tick, as `{ queued }`, and under
-   * `Event.STORE`, the events waiting to be read, by event name. A store that
-   * holds nothing isn't listed.
+   * What the game holds beside its entities and singletons, as a save holds
+   * it, by the name of the store that holds it:
+   *
+   * - under `Action.INTAKE`, the actions queued for the next tick, and
+   *   `rests: true` when the game asks for no tick, as its doc says.
+   * - under `Event.STORE`, the events waiting to be read, for each event that
+   *   has any waiting, as its doc says.
+   * - under `"arcadekit/changes"`, a name with no constant, what the change
+   *   queries of the tick's systems and of the handlers have yet to visit, as
+   *   one `{ component, kind, entries, readers }` for each component and kind
+   *   of change.
+   *
+   * A store that holds nothing isn't listed. A payload that no save can
+   * hold, such as one its schema refuses, shows as null, and a save of the
+   * game fails while it is held.
    */
   readonly stores: Readonly<Record<string, unknown>>;
   /**

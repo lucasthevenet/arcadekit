@@ -1,33 +1,20 @@
 import { SnapshotError } from "../src/Ecs/index.ts";
-import type { Store } from "../src/Ecs/Store.ts";
+import type { Encoded, Store } from "../src/Ecs/Store.ts";
 
 /**
  * A store for the tests: text in order, each saved as `{ said }`, and one
- * text, "unsayable", that it can't save.
+ * text, "unsayable", that it can't save and hashes as null.
  */
 export class Shouts implements Store<readonly string[]> {
   readonly name: string;
   readonly betweenTicks: boolean;
+  readonly hashed = true;
   values: string[] = [];
   private txLength = 0;
 
   constructor(name: string, betweenTicks = false) {
     this.name = name;
     this.betweenTicks = betweenTicks;
-  }
-
-  save(): unknown {
-    return this.values.length === 0
-      ? undefined
-      : this.values.map((value) => {
-          if (value === "unsayable") {
-            throw new SnapshotError(
-              "cannot be saved",
-              "Can't save the shouts: that is not said"
-            );
-          }
-          return { said: value };
-        });
   }
 
   load(data: unknown): void {
@@ -42,14 +29,21 @@ export class Shouts implements Store<readonly string[]> {
     }
   }
 
-  hashed(): unknown {
-    return this.values.length === 0
-      ? undefined
-      : this.values.map((value) => (value === "unsayable" ? null : value));
-  }
-
   capture(): readonly string[] {
     return this.values.slice();
+  }
+
+  encode(moment: readonly string[]): Encoded | undefined {
+    if (moment.length === 0) {
+      return undefined;
+    }
+    return {
+      saved: moment.map((value) => ({ said: value })),
+      hashed: moment.map((value) => (value === "unsayable" ? null : value)),
+      ...(moment.includes("unsayable")
+        ? { refused: "Can't save the shouts: that is not said" }
+        : {}),
+    };
   }
 
   rewind(moment: readonly string[]): void {
@@ -69,8 +63,4 @@ export class Shouts implements Store<readonly string[]> {
   }
 
   commit(): void {}
-
-  contents(): unknown {
-    return this.values.length === 0 ? undefined : [...this.values];
-  }
 }

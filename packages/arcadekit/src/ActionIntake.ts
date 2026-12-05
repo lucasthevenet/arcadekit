@@ -4,7 +4,7 @@ import { INTAKE, InvalidPayload } from "./Action.ts";
 import type { Any } from "./Action.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import { isPlain } from "./Ecs/Store.ts";
-import type { Store } from "./Ecs/Store.ts";
+import type { Encoded, Store } from "./Ecs/Store.ts";
 
 /**
  * Summarizes an error in a few words, for a log entry or a message.
@@ -73,7 +73,7 @@ export const jsonOf = ({ codec, payload }: QueuedAction): unknown => {
   return Exit.isSuccess(json) ? json.value : null;
 };
 
-/** What a snapshot holds of the intake: `Intake.save`. */
+/** What a snapshot holds of the intake: what `Intake.encode` saves. */
 const IntakeData = Schema.Struct({
   queued: Schema.Array(
     Schema.Struct({
@@ -105,6 +105,7 @@ export class Intake implements Store<IntakeMoment> {
   readonly name = INTAKE;
   // The stages between ticks are there to issue actions.
   readonly betweenTicks = true;
+  readonly hashed = true;
   queued: QueuedAction[] = [];
   /**
    * Whether the game wants its next tick: its last tick changed more than its
@@ -132,41 +133,14 @@ export class Intake implements Store<IntakeMoment> {
 
   private txLength = 0;
   private txWanted = true;
+  /** The last moment captured with nothing queued, which the next can share. */
+  private idle: IntakeMoment | undefined = undefined;
 
   /** Takes every queued action, for the tick that applies them. */
   take(): QueuedAction[] {
     const { queued } = this;
     this.queued = [];
     return queued;
-  }
-
-  save(): unknown {
-    if (this.queued.length === 0) {
-      return this.wanted ? undefined : { queued: [], rests: true };
-    }
-    const queued = this.queued.map(({ codec, from, name, payload }) => {
-      let json = payload;
-      if (codec !== undefined) {
-        const exit = Schema.encodeUnknownExit(codec)(payload);
-        if (Exit.isFailure(exit)) {
-          throw new SnapshotError(
-            "cannot be saved",
-            `Can't save the actions queued for the next tick: the action "${name}" has a payload its schema does not take: ${said(Cause.squash(exit.cause))}`
-          );
-        }
-        json = exit.value;
-      }
-      if (!isPlain(json)) {
-        throw new SnapshotError(
-          "cannot be saved",
-          `Can't save the actions queued for the next tick: the payload of the action "${name}" is not plain data.`
-        );
-      }
-      return from === undefined
-        ? { name, payload: json }
-        : { name, payload: json, from };
-    });
-    return this.wanted ? { queued } : { queued, rests: true };
   }
 
   load(data: unknown): void {
@@ -188,21 +162,66 @@ export class Intake implements Store<IntakeMoment> {
     }));
   }
 
-  hashed(): unknown {
-    return this.queued.length === 0
-      ? undefined
-      : this.queued.map((action) => ({
-          name: action.name,
-          payload: jsonOf(action),
-          from: action.from ?? null,
-        }));
+  capture(): IntakeMoment {
+    const { idle, queued, rest, wanted } = this;
+    // With nothing queued, a moment is its `wanted` and its `rest` alone.
+    if (queued.length === 0 && idle?.wanted === wanted && idle.rest === rest) {
+      return idle;
+    }
+    const moment = { queued: queued.slice(), wanted, rest };
+    if (queued.length === 0) {
+      this.idle = moment;
+    }
+    return moment;
   }
 
-  capture(): IntakeMoment {
+  /**
+   * The hash covers the actions alone. A payload that has no saved form
+   * refuses the save, and `saved` holds null in its place, for
+   * `World.contents` to show: one its action's schema refuses, which the hash
+   * covers as null too, and one whose JSON form is not plain data, which the
+   * hash covers as `JSON.stringify` writes it, throwing when JSON can't write
+   * it.
+   */
+  encode({ queued, wanted }: IntakeMoment): Encoded | undefined {
+    if (queued.length === 0) {
+      return wanted
+        ? undefined
+        : { saved: { queued: [], rests: true }, hashed: undefined };
+    }
+    let refused: string | undefined;
+    const saved: unknown[] = [];
+    const hashed: unknown[] = [];
+    for (const { codec, from, name, payload } of queued) {
+      let json = payload;
+      let problem: string | undefined;
+      if (codec !== undefined) {
+        const exit = Schema.encodeUnknownExit(codec)(payload);
+        if (Exit.isSuccess(exit)) {
+          json = exit.value;
+        } else {
+          json = null;
+          problem = `the action "${name}" has a payload its schema does not take: ${said(Cause.squash(exit.cause))}`;
+        }
+      }
+      if (problem === undefined && !isPlain(json)) {
+        problem = `the payload of the action "${name}" is not plain data.`;
+      }
+      if (problem !== undefined) {
+        refused ??= `Can't save the actions queued for the next tick: ${problem}`;
+      }
+      const kept = problem === undefined ? json : null;
+      saved.push(
+        from === undefined
+          ? { name, payload: kept }
+          : { name, payload: kept, from }
+      );
+      hashed.push({ name, payload: json, from: from ?? null });
+    }
     return {
-      queued: this.queued.slice(),
-      wanted: this.wanted,
-      rest: this.rest,
+      saved: wanted ? { queued: saved } : { queued: saved, rests: true },
+      hashed,
+      ...(refused === undefined ? {} : { refused }),
     };
   }
 
@@ -231,8 +250,4 @@ export class Intake implements Store<IntakeMoment> {
   }
 
   commit(): void {}
-
-  contents(): unknown {
-    return this.queued.length === 0 ? undefined : { queued: this.hashed() };
-  }
 }

@@ -232,10 +232,10 @@ export const decode = <P>(
 
 /**
  * The name of the store that holds an app's waiting events, as a snapshot
- * lists it in `readSnapshot(save.world).stores`. Each entry of the store is
- * `{ name, waiting, read }`: the event's name, the waiting events in JSON form
- * with the oldest first, and how many of them each system and handler has
- * read.
+ * lists it in `readSnapshot(save.world).stores`. The store holds one
+ * `{ name, waiting, read }` for each event that has any waiting, in order of
+ * name: the event's name, the waiting events in JSON form with the oldest
+ * first, and how many of them each system and handler has read.
  *
  * @category Constants
  */
