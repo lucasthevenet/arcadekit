@@ -1,0 +1,48 @@
+{
+  "name": "@arcadekit/net",
+  "version": "0.0.0",
+  "description": "Plays an arcadekit game on several machines: sessions, lobbies, transports and a relay",
+  "keywords": [
+    "arcadekit",
+    "browser-games",
+    "effect",
+    "game",
+    "gamedev",
+    "multiplayer",
+    "netcode"
+  ],
+  "homepage": "https://arcadekit.dev",
+  "bugs": "https://github.com/lucasthevenet/arcadekit/issues",
+  "license": "MIT",
+  "author": "Lucas Thevenet",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/net"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {},
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@effect/platform-browser": "~4.1.4",
+    "@types/ws": "^8.18.2",
+    "arcadekit": "workspace:^",
+    "effect": "~4.1.4",
+    "tsx": "^4.23.15",
+    "ws": "^8.23.0"
+  },
+  "peerDependencies": {
+    "arcadekit": "workspace:^",
+    "effect": "~4.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

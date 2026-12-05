@@ -139,6 +139,22 @@
         "effect": "~4.1.4",
       },
     },
+    "packages/net": {
+      "name": "@arcadekit/net",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@effect/platform-browser": "~4.1.4",
+        "@types/ws": "^8.18.2",
+        "arcadekit": "workspace:^",
+        "effect": "~4.1.4",
+        "tsx": "^4.23.15",
+        "ws": "^8.23.0",
+      },
+      "peerDependencies": {
+        "arcadekit": "workspace:^",
+        "effect": "~4.1.2",
+      },
+    },
     "packages/three": {
       "name": "@arcadekit/three",
       "version": "0.0.0",
@@ -223,6 +239,8 @@
     "@arcadekit/example-relay-cloudflare": ["@arcadekit/example-relay-cloudflare@workspace:examples/relay-cloudflare"],
 
     "@arcadekit/example-three": ["@arcadekit/example-three@workspace:examples/three"],
+
+    "@arcadekit/net": ["@arcadekit/net@workspace:packages/net"],
 
     "@arcadekit/three": ["@arcadekit/three@workspace:packages/three"],
 
