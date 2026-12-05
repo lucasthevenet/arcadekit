@@ -5,7 +5,6 @@ import { runInNewContext } from "node:vm";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Layer, Schema } from "effect";
 
-import * as Build from "../src/App/build.ts";
 import { partsOf } from "../src/App/Parts.ts";
 import { entityOf, idOf } from "../src/Ecs/component.ts";
 import { World as EcsWorld, readSnapshot } from "../src/Ecs/index.ts";
@@ -630,8 +629,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          const built = yield* Build.build(Ringing, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Ringing, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           yield* app.frame();
@@ -666,8 +665,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          const built = yield* Build.build(Ringing, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Ringing, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           yield* app.frame();
@@ -695,8 +694,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          const built = yield* Build.build(Ringing, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Ringing, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           // Taken before anything between ticks has run.
           const back = yield* session.capture();
@@ -721,8 +720,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          const built = yield* Build.build(Ringing, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Ringing, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           yield* app.frame();
@@ -743,8 +742,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Chiming } = listening(Chimed);
-          const built = yield* Build.build(Chiming, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Chiming, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           const back = yield* session.capture();
@@ -769,8 +768,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Chiming } = listening(Chimed);
-          const built = yield* Build.build(Chiming, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Chiming, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           const back = yield* session.capture();
@@ -794,9 +793,9 @@ describe("what the stages between ticks hear across a rewind", () => {
       Effect.gen(function* () {
         const one = listening();
         const other = listening();
-        const built = yield* Build.build(one.game, {}).pipe(Seed.withSeed(0));
+        const reins = yield* App.steer(one.game, {}).pipe(Seed.withSeed(0));
         const straight = yield* other.make;
-        const session = steered(built);
+        const session = steered(reins);
         const back = session.app;
         yield* session.tick(DELTA);
         yield* back.frame();
@@ -891,8 +890,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { game, listen } = kept();
-          const built = yield* Build.build(game, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(game, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           yield* session.tick(DELTA);
           const heard = listen();
           const back = yield* session.capture();
@@ -951,8 +950,8 @@ describe("what the stages between ticks hear across a rewind", () => {
     it.effect("is heard once when a session runs the same ticks again", () =>
       Effect.gen(function* () {
         const { heard, game: Shining } = shining();
-        const built = yield* Build.build(Shining, {}).pipe(Seed.withSeed(0));
-        const session = steered(built);
+        const reins = yield* App.steer(Shining, {}).pipe(Seed.withSeed(0));
+        const session = steered(reins);
         const { app } = session;
         yield* session.tick(DELTA);
         yield* app.frame();

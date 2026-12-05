@@ -264,11 +264,11 @@ export class Frame extends Context.Service<Frame, Readonly<FrameState>>()(
  *
  *   const me = yield* Me
  *
- * - In a session, it is the session's `me`.
- * - In an app that no session steps, it is undefined, as the `from` of an
- *   action the app issued itself is. A game that marks what each player owns
- *   with the `from` of the action that made it finds this player's own by
- *   `Me`, alone and in a session.
+ * - In an app made with `App.steer`, it is the `me` the app was given.
+ * - In any other app, it is undefined, as the `from` of an action the app
+ *   issued itself is. A game that marks what each player owns with the
+ *   `from` of the action that made it finds this player's own by `Me`,
+ *   whether the app is steered or not.
  * - Each peer has its own, and a tick runs the same on every peer, so a
  *   system of the tick, an action's handler, a state's hook and a plugin's
  *   setup cannot require it. A handler reads its action's `from`.

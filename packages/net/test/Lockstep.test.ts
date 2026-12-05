@@ -854,25 +854,25 @@ describe("a lockstep session", () => {
           expect(ada.app.actionLog).toEqual([]);
         })
       );
-      // Nor is an app taken over twice.
-      const { take } = yield* App.build(CoinGame, { hashEvery: 1 }).pipe(
+      // Nor is an app taken over twice: its reins are made with it.
+      const reins = yield* App.steer(CoinGame, { hashEvery: 1 }).pipe(
         Seed.withSeed(5)
       );
-      take(() => {});
-      expect(() => take(() => {})).toThrow(/taken over already/u);
+      expect("take" in reins).toBe(false);
     })
   );
 
   it.effect("is handed the reins of its app: a tick that reads no device", () =>
     Effect.gen(function* () {
       const source = Input.makeManualSource();
-      const { app, take } = yield* App.build(CoinGame, {
-        hashEvery: 1,
-      }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
       const taken: string[] = [];
-      const reins = take((name) => {
-        taken.push(name);
-      });
+      const reins = yield* App.steer(CoinGame, {
+        hashEvery: 1,
+        issued: (name) => {
+          taken.push(name);
+        },
+      }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
+      const { app } = reins;
       source.tap("Space");
       // The tick is the session's to run, and the session has heard
       // the devices already when it does.
@@ -892,10 +892,11 @@ describe("a lockstep session", () => {
     "tells whoever stepped a tick of its systems, and nobody of the next",
     () =>
       Effect.gen(function* () {
-        const { app, take } = yield* App.build(CoinGame, {
+        const reins = yield* App.steer(CoinGame, {
           hashEvery: 1,
+          issued: () => {},
         }).pipe(Seed.withSeed(5));
-        const reins = take(() => {});
+        const { app } = reins;
         const told: (string | undefined)[] = [];
         expect(
           yield* Effect.exit(

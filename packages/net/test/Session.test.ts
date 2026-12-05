@@ -228,13 +228,11 @@ describe("taking an app over", () => {
         expect("divert" in app).toBe(false);
         expect("take" in app).toBe(false);
 
-        const built = yield* App.build(CoinGame, {}).pipe(Seed.withSeed(5));
-        const reins = built.take(() => {});
+        const reins = yield* App.steer(CoinGame, {}).pipe(Seed.withSeed(5));
         expect(yield* Effect.exit(reins.tick(DELTA))).toEqual(Exit.void);
-        expect(built.app.time.tick).toBe(1);
-        expect(() => built.take(() => {})).toThrow(
-          /taken over already\. An app is in one session at a time/
-        );
+        expect(reins.app.time.tick).toBe(1);
+        // The reins are made with the app, so nothing takes it over again.
+        expect("take" in reins).toBe(false);
       })
   );
 

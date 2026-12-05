@@ -82,7 +82,7 @@ import * as Timeline from "arcadekit/Timeline";
 import { Data, Effect, Option } from "effect";
 
 import type * as Drift from "./Drift.ts";
-import type { Message } from "./Message.ts";
+import type { Issued, Message } from "./Message.ts";
 import { build as buildPeer } from "./Session/peer.ts";
 import { add, addString, finish } from "./Util/hash.ts";
 
@@ -463,28 +463,43 @@ export const make = <
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
 > =>
-  Effect.flatMap(
-    seeded("Session.make", options, App.build(game, options, options.me)),
-    ({ app, take }) =>
-      // Options that describe no game throw, and the app made for them goes.
-      Effect.onError(
-        Effect.sync((): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
-          const ahead = options.ahead ?? 8;
-          return buildPeer(app, take, {
-            game: simulates(game, app.systemOrder),
-            alike: options.alike,
-            me: options.me,
-            others: options.others,
-            hz: options.hz,
-            // A session that predicts nothing would wait for the network on
-            // every tick with no delay.
-            delay: options.delay ?? (ahead === 0 ? 2 : 0),
-            ahead,
-          });
-        }),
-        () => app.close
-      )
-  );
+  Effect.suspend(() => {
+    // What this peer issued and has not put in a message yet.
+    const issued: Issued[] = [];
+    return Effect.flatMap(
+      seeded(
+        "Session.make",
+        options,
+        App.steer(game, {
+          ...options,
+          issued: (name, payload) => {
+            issued.push({ name, payload });
+          },
+        })
+      ),
+      (reins) =>
+        // Options that describe no game throw, and the app made for them goes.
+        Effect.onError(
+          Effect.sync(
+            (): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
+              const ahead = options.ahead ?? 8;
+              return buildPeer(reins, issued, {
+                game: simulates(game, reins.app.systemOrder),
+                alike: options.alike,
+                me: options.me,
+                others: options.others,
+                hz: options.hz,
+                // A session that predicts nothing would wait for the network
+                // on every tick with no delay.
+                delay: options.delay ?? (ahead === 0 ? 2 : 0),
+                ahead,
+              });
+            }
+          ),
+          () => reins.close
+        )
+    );
+  });
 
 /**
  * Makes the app of a maker that starts a new game only from the seed it was
@@ -563,11 +578,9 @@ export interface SyncTest<E = never, HU = never> {
   readonly close: Effect.Effect<void>;
 }
 
-/** Steps an app that was taken over, each tick twice. */
-const twice = <E, HU>(
-  app: App.App<E, HU>,
-  reins: App.Reins<E>
-): SyncTest<E, HU> => {
+/** Steps an app with its reins, each tick twice. */
+const twice = <E, HU>(reins: App.Reins<E, HU>): SyncTest<E, HU> => {
+  const { app } = reins;
   let checked = 0;
   // The world's hash before the first system, and after each one, by
   // where it was taken. A run that failed has none from there on.
@@ -575,8 +588,8 @@ const twice = <E, HU>(
     const hashes: number[] = [];
     const systems: (string | undefined)[] = [];
     const exit = yield* Effect.exit(
-      reins.tick(delta, (system) => {
-        hashes.push(reins.hash());
+      reins.tick(delta, (system, hash) => {
+        hashes.push(hash);
         systems.push(system);
       })
     );
@@ -613,7 +626,7 @@ const twice = <E, HU>(
     get checked() {
       return checked;
     },
-    close: app.close,
+    close: reins.close,
   };
 };
 
@@ -657,14 +670,10 @@ export const syncTest = <
   App.External<S, H, P>
 > => {
   const given: App.StartOptions<SV> = start ?? {};
+  // With nothing given to receive them, the actions enqueued from outside
+  // are queued for the next tick, as on an app that nothing steers.
   return Effect.map(
-    seeded("Session.syncTest", given, App.build(game, given)),
-    ({ app, take }) => {
-      // What is enqueued from outside is queued for the next tick, as it was.
-      const reins: App.Reins<App.TickError<S, P>> = take((name, payload) => {
-        reins.deliver(name, payload);
-      });
-      return twice(app, reins);
-    }
+    seeded("Session.syncTest", given, App.steer(game, given)),
+    twice
   );
 };

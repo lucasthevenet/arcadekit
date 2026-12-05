@@ -231,15 +231,13 @@ export type Parts =
 export type SteeredGame = App.Steered<Parts["e"], Parts["hu"]>;
 
 /**
- * Takes an app over as a session does, to go back and run the same ticks
- * again: its ticks, each after the input stage, with the captures and the
- * rewinds a session makes. What is enqueued on the app is queued for the
- * next tick, as it was.
+ * Steps an app with its reins as a session does, to go back and run the same
+ * ticks again: its ticks, each after the input stage, with the captures and
+ * the rewinds a session makes. What is enqueued on the app is queued for the
+ * next tick, as on an app that nothing steers.
  */
-export const steered = <E, HU>({ app, take }: App.Built<E, HU>) => {
-  const reins: App.Reins<E> = take((name, payload) => {
-    reins.deliver(name, payload);
-  });
+export const steered = <E, HU>(reins: App.Reins<E, HU>) => {
+  const { app } = reins;
   return {
     app,
     tick: Effect.fnUntraced(function* (delta: number) {

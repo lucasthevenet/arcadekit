@@ -225,7 +225,7 @@ const Follow = System.frame("game/Follow", function* () {
 ```
 
 - In a session, `Me` is the session's `me`. An input system reads it too.
-- In an app that no session steps, `Me` is `undefined`, the same as the `from` of an action that the app issued itself. A game that marks each player's things with `from`, as `join` does, finds the player's own by `Me` alone and in a session.
+- In an app made with `App.make`, `Me` is `undefined`, the same as the `from` of an action that the app issued itself. A game that marks each player's things with `from`, as `join` does, finds the player's own by `Me` alone and in a session.
 - A system of the tick, an action's handler, a state's hook or a plugin's setup that requires `Me` doesn't compile. Each peer has its own `Me`, and every peer runs the same tick. A handler reads its action's `from`.
 
 ## Leave a game
