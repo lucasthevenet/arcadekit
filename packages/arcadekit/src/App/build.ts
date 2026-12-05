@@ -115,16 +115,13 @@ export interface Built<E = never, HU = never> {
  * `close` closes. When the making fails, that scope is closed at once. It fails
  * with what a plugin's setup fails with, and with `Save.LoadRefused` only when
  * it is given a save. A save is loaded as it is, and a seed given with
- * `Seed.withSeed` is ignored. With no save and no seed, a fresh seed is drawn,
- * unless `demand` is given.
+ * `Seed.withSeed` is ignored. With no save and no seed, a fresh seed is drawn.
+ * A maker that must not start a new game from a seed drawn at random reads
+ * `Seed` itself, as `Test.make` does.
  *
  * `me` is who plays at this machine, by the name its actions are handled
  * with, as the frame and input stages read it with `Me`. It is undefined for
  * an app that no one in particular plays.
- *
- * `demand` names the maker that calls `build`, such as `"Test.make"`, when
- * that maker must not start a new game from a seed drawn at random: given no
- * save and no seed, the making dies, and says that maker was given neither.
  *
  * @category Constructors
  */
@@ -136,8 +133,7 @@ export const build = <
 >(
   game: Game<S, H, P>,
   start: StartOptions<SV>,
-  me?: string,
-  demand?: string
+  me?: string
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
@@ -145,7 +141,7 @@ export const build = <
 > =>
   Effect.suspend(() => {
     const scope = Scope.makeUnsafe();
-    return Effect.onError(assemble(game, start, me, demand, scope), (cause) =>
+    return Effect.onError(assemble(game, start, me, scope), (cause) =>
       Scope.close(scope, Exit.failCause(cause))
     );
   });
@@ -176,13 +172,9 @@ const saveToken: Effect.Effect<string> = Effect.flatMap(
 
 /**
  * The seed a new game starts from. A save carries its own sequence, so the
- * seed is ignored. A maker that demands one dies with neither, and any other
- * draws a fresh one.
+ * seed is ignored. With neither, a fresh one is drawn.
  */
-const resolveSeed = (
-  hasSave: boolean,
-  demand?: string
-): Effect.Effect<number | undefined> =>
+const resolveSeed = (hasSave: boolean): Effect.Effect<number | undefined> =>
   Effect.gen(function* () {
     if (hasSave) {
       return undefined;
@@ -190,13 +182,6 @@ const resolveSeed = (
     const given = yield* Seed;
     if (Option.isSome(given)) {
       return given.value;
-    }
-    if (demand !== undefined) {
-      return yield* Effect.die(
-        new Error(
-          `${demand} was given no seed and no save. Pipe Seed.withSeed(seed) around it.`
-        )
-      );
     }
     const random = yield* secureRandom;
     return yield* random.intBetween(0, Number.MAX_SAFE_INTEGER);
@@ -212,7 +197,6 @@ const assemble = <
   game: Game<S, H, P>,
   start: StartOptions<SV>,
   me: string | undefined,
-  demand: string | undefined,
   scope: Scope.Closeable
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
@@ -221,10 +205,10 @@ const assemble = <
 > =>
   Effect.gen(function* () {
     const { save: given } = start;
-    // A save carries the sequence. With none, the seed was given, or drawn,
-    // or the maker dies for want of one. The frame stage's own generator is
-    // no part of a save, and starts at 0 when the game is loaded.
-    const gameSeed = yield* resolveSeed(given !== undefined, demand);
+    // A save carries the sequence. With none, the seed was given, or drawn.
+    // The frame stage's own generator is no part of a save, and starts at 0
+    // when the game is loaded.
+    const gameSeed = yield* resolveSeed(given !== undefined);
     const seed = gameSeed ?? 0;
     const world = new EcsWorld(gameSeed === undefined ? undefined : { seed });
     world._checkReads = start.verifyFrames === true;

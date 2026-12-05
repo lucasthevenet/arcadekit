@@ -6,8 +6,8 @@
  *
  * `Seed.withSeed` is how a program fixes the seed. `App.make` and `Driver`
  * draw a fresh one when none was given. `Test.make` dies instead, unless it
- * is given a save, as does any maker that gives `App.build` a `demand`. A
- * save holds where the random sequence had got to, and the seed is ignored.
+ * is given a save, and so can any maker that reads `Seed`. A save holds where
+ * the random sequence had got to, and the seed is ignored.
  *
  * A recording stores the number the game began with. `Replay.verify` and
  * `Replay.play` give that number back with `Seed.withSeed`.
@@ -18,9 +18,12 @@ import { addString, finish } from "./Ecs/hash.ts";
 
 /**
  * The seed given to the effect that makes an app, a test, a driver or
- * whatever else makes one with `App.build`, or none when none was given.
- * `Seed.withSeed` sets it. A number it holds is a whole number from 0 to
- * `Number.MAX_SAFE_INTEGER`.
+ * whatever else makes one, or none when none was given. `Seed.withSeed` sets
+ * it. A number it holds is a whole number from 0 to `Number.MAX_SAFE_INTEGER`.
+ *
+ * A maker that must not start a new game from a seed drawn at random, as
+ * `Test.make` must not, reads it before it makes its app, and dies when it
+ * holds none and the maker was given no save.
  *
  * @category Services
  */
@@ -49,7 +52,7 @@ const numberOf = (seed: string | number): number => {
 
 /**
  * Gives `seed` to an effect that makes an app, a test, a driver or whatever
- * else makes one with `App.build`. A number must be a whole number from 0 to
+ * else makes one. A number must be a whole number from 0 to
  * `Number.MAX_SAFE_INTEGER`, and any other dies when the effect runs, as
  * `Random.make` throws. A string is hashed to such a number, the same one on
  * every machine, and a recording stores that number.

@@ -5,7 +5,7 @@
 
 What a game played on several machines needs is a package of its own, `@arcadekit/net`, which builds on `arcadekit` as `@arcadekit/three` does, by its entries alone: `import { Session, Transport } from "@arcadekit/net"`, and each module as an entry of its own, `@arcadekit/net/Session`. A game with one player installs none of it, and a relay server imports `@arcadekit/net/Relay`, which imports Effect and nothing else. The modules do what they did.
 
-`arcadekit/App` gives what code that steps an app itself takes it over with, which a session is: `App.build(game, options, me, demand)` makes an app with its reins, `App.Built` and `App.Reins` are their types, and `reins.hash()` is the world's hash, worked out again from every column. `demand` names the maker that must not draw a seed at random, by any name.
+`arcadekit/App` gives what code that steps an app itself takes it over with, which a session is: `App.build(game, options, me)` makes an app with its reins, `App.Built` and `App.Reins` are their types, and `reins.hash()` is the world's hash, worked out again from every column.
 
 **Breaking**
 

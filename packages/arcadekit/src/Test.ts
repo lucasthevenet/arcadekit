@@ -19,14 +19,14 @@
  * renderer, the test provides around `Test.make`. Each stand-in can be
  * provided by hand instead, with its module's `layer`.
  */
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 
 import * as App from "./App.ts";
-import { build } from "./App/build.ts";
 import * as Assets from "./Assets.ts";
 import * as Input from "./Input.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
+import * as Seed from "./Seed.ts";
 import * as Sound from "./Sound.ts";
 import type * as View from "./View.ts";
 import { Ui } from "./ViewServices.ts";
@@ -87,6 +87,27 @@ export interface Test<E = never, HU = never, U = undefined> {
 }
 
 /**
+ * Makes the app of a test from the seed or the save it was given. Given
+ * neither, it dies: a seed drawn at random would play the test differently on
+ * each run.
+ */
+const seeded = <A, E, R>(
+  start: App.StartOptions<Save.Save | undefined>,
+  making: Effect.Effect<A, E, R>
+): Effect.Effect<A, E, R> =>
+  start.save === undefined
+    ? Effect.flatMap(Seed.Seed, (seed) =>
+        Option.isSome(seed)
+          ? making
+          : Effect.die(
+              new Error(
+                "Test.make was given no seed and no save. Pipe Seed.withSeed(seed) around it."
+              )
+            )
+      )
+    : making;
+
+/**
  * Makes the app of a game with a stand-in for each thing a page provides, and
  * hands them back beside it. It takes how the app starts as `App.make` does,
  * the files the game loads, and how long a step's tick is. A new game needs
@@ -142,8 +163,8 @@ export const make = <
       })
     );
     return Effect.map(
-      build(game, start, undefined, "Test.make").pipe(Effect.provide(standIns)),
-      ({ app }) => {
+      seeded(start, App.make(game, start)).pipe(Effect.provide(standIns)),
+      (app) => {
         const step = Effect.fnUntraced(function* (seconds: number = delta) {
           yield* app.input();
           yield* app.tick(seconds);

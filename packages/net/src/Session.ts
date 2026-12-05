@@ -77,8 +77,9 @@ import * as App from "arcadekit/App";
 import type { Paced } from "arcadekit/Driver";
 import * as Plugin from "arcadekit/Plugin";
 import type * as Save from "arcadekit/Save";
+import * as Seed from "arcadekit/Seed";
 import * as Timeline from "arcadekit/Timeline";
-import { Data, Effect } from "effect";
+import { Data, Effect, Option } from "effect";
 
 import type * as Drift from "./Drift.ts";
 import type { Message } from "./Message.ts";
@@ -463,7 +464,7 @@ export const make = <
   App.External<S, H, P>
 > =>
   Effect.flatMap(
-    App.build(game, options, options.me, "Session.make"),
+    seeded("Session.make", options, App.build(game, options, options.me)),
     ({ app, take }) =>
       // Options that describe no game throw, and the app made for them goes.
       Effect.onError(
@@ -484,6 +485,28 @@ export const make = <
         () => app.close
       )
   );
+
+/**
+ * Makes the app of a maker that starts a new game only from the seed it was
+ * given, or from a save. Given neither, it dies and names the maker, since a
+ * game from a seed drawn at random plays differently each time it is made.
+ */
+const seeded = <A, E, R>(
+  maker: string,
+  start: App.StartOptions<Save.Save | undefined>,
+  making: Effect.Effect<A, E, R>
+): Effect.Effect<A, E, R> =>
+  start.save === undefined
+    ? Effect.flatMap(Seed.Seed, (seed) =>
+        Option.isSome(seed)
+          ? making
+          : Effect.die(
+              new Error(
+                `${maker} was given no seed and no save. Pipe Seed.withSeed(seed) around it.`
+              )
+            )
+      )
+    : making;
 
 /**
  * A tick ran differently the second time from the same moment, as
@@ -635,7 +658,7 @@ export const syncTest = <
 > => {
   const given: App.StartOptions<SV> = start ?? {};
   return Effect.map(
-    App.build(game, given, undefined, "Session.syncTest"),
+    seeded("Session.syncTest", given, App.build(game, given)),
     ({ app, take }) => {
       // What is enqueued from outside is queued for the next tick, as it was.
       const reins: App.Reins<App.TickError<S, P>> = take((name, payload) => {
