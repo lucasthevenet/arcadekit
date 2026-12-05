@@ -17,6 +17,13 @@ describe("a doc comment as markdown", () => {
     );
   });
 
+  it("makes one ts block of a fenced example, blank line and indented line included", () => {
+    const { body } = docMarkdown(
+      '*\n * Before.\n *\n * ```ts import.meta.vitest name="shown"\n *\n *   const x = 1\n * ```\n *\n * After.\n '
+    );
+    expect(body).toBe("Before.\n\n```ts\n\n  const x = 1\n```\n\nAfter.");
+  });
+
   it("leaves a list's continued line in its item", () => {
     const { body } = docMarkdown("*\n * - one,\n *   still one\n * - two\n ");
     expect(body).toBe("- one,\n  still one\n- two");

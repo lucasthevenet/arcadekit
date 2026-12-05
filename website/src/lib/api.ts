@@ -279,9 +279,51 @@ const commentLines = (value: string): string[] =>
     .trim()
     .split("\n");
 
+/** The words of a fence's info. A quoted `name="a view the UI reads"` stays one word. */
+const fenceTokens = (info: string): string[] =>
+  info.trim().match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/gu) ?? [];
+
 /**
- * A doc comment as markdown. The comments are written for an editor's tooltip, with examples as
- * lines indented under a blank line; here each such run of lines is a `ts` block.
+ * The info a page shows for a fence CI runs, or `undefined` when the fence is not one.
+ * `typescript` is shown as `ts`. The `import.meta.vitest` and `name=` words are left out.
+ */
+const runnableFence = (info: string): string | undefined => {
+  const tokens = fenceTokens(info);
+  const language = tokens[0]?.toLowerCase();
+  if (
+    (language !== "ts" && language !== "typescript") ||
+    !tokens.includes("import.meta.vitest")
+  ) {
+    return undefined;
+  }
+  const rest = tokens.filter(
+    (token, index) =>
+      index > 0 && token !== "import.meta.vitest" && !token.startsWith("name=")
+  );
+  return ["ts", ...rest].join(" ");
+};
+
+/** A fence closer: a line of backticks at least as long as its opener. */
+const fenceCloses = (line: string, marker: string): boolean => {
+  const ticks = line.trim();
+  return (
+    ticks.length >= marker.length &&
+    ticks.startsWith(marker) &&
+    /^`+$/u.test(ticks)
+  );
+};
+
+/** The run the scan is in: an indented sketch, or a fence that stays open until its closer. */
+type OpenRun =
+  | { kind: "sketch"; lines: string[] }
+  | { kind: "fence"; marker: string; info: string; lines: string[] };
+
+/**
+ * A doc comment as markdown. The comments are written for an editor's tooltip, with an example
+ * in either form: lines indented under a blank line, or a fence whose info starts with `ts` or
+ * `typescript` and contains `import.meta.vitest`. Here each such run is a `ts` block. A fence
+ * stays one run until its closer, and that fence is shown as `ts`, without that token or a
+ * `name=`.
  */
 export const docMarkdown = (
   value: string
@@ -291,11 +333,12 @@ export const docMarkdown = (
   let internal = false;
   const params: string[] = [];
   const out: string[] = [];
-  let code: string[] | undefined;
-  const flush = () => {
-    if (code === undefined) {
+  let run: OpenRun | undefined;
+  const flushSketch = () => {
+    if (run?.kind !== "sketch") {
       return;
     }
+    const code = run.lines;
     while (code.length > 0 && code.at(-1)?.trim() === "") {
       code.pop();
     }
@@ -305,12 +348,30 @@ export const docMarkdown = (
         .map((line) => line.length - line.trimStart().length)
     );
     out.push("```ts", ...code.map((line) => line.slice(indent)), "```", "");
-    code = undefined;
+    run = undefined;
+  };
+  const flushFence = () => {
+    if (run?.kind !== "fence") {
+      return;
+    }
+    const shown = runnableFence(run.info);
+    const head =
+      shown === undefined ? `${run.marker}${run.info}` : "```" + shown;
+    out.push(head, ...run.lines, run.marker);
+    run = undefined;
   };
   for (const [index, line] of lines.entries()) {
+    if (run?.kind === "fence") {
+      if (fenceCloses(line, run.marker)) {
+        flushFence();
+      } else {
+        run.lines.push(line);
+      }
+      continue;
+    }
     const tag = /^@(?<name>\w+)\s*(?<rest>.*)$/u.exec(line);
     if (tag?.groups !== undefined) {
-      flush();
+      flushSketch();
       const rest = (tag.groups.rest ?? "").trim();
       if (tag.groups.name === "category") {
         category = rest;
@@ -327,25 +388,36 @@ export const docMarkdown = (
       }
       continue;
     }
-    if (params.length > 0 && /^\s+\S/u.test(line) && code === undefined) {
+    if (params.length > 0 && /^\s+\S/u.test(line) && run === undefined) {
       params[params.length - 1] += ` ${line.trim()}`;
       continue;
     }
     const indented = /^ {2,}\S/u.test(line);
-    if (code !== undefined) {
+    if (run?.kind === "sketch") {
       if (indented || line.trim() === "") {
-        code.push(line);
+        run.lines.push(line);
         continue;
       }
-      flush();
+      flushSketch();
+    }
+    const opened = /^(?<marker>`{3,})(?<info>.*)$/u.exec(line);
+    if (opened?.groups?.marker !== undefined) {
+      run = {
+        kind: "fence",
+        marker: opened.groups.marker,
+        info: opened.groups.info ?? "",
+        lines: [],
+      };
+      continue;
     }
     if (indented && (index === 0 || lines[index - 1]?.trim() === "")) {
-      code = [line];
+      run = { kind: "sketch", lines: [line] };
       continue;
     }
     out.push(line);
   }
-  flush();
+  flushSketch();
+  flushFence();
   const body = out.join("\n").trim();
   return {
     body: [body, params.join("\n")].filter((part) => part !== "").join("\n\n"),
