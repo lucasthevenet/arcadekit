@@ -8,8 +8,9 @@ import { Field } from "../src/index.ts";
 /**
  * A field of each kind, and two values it holds in turn. A kind added to
  * `FieldKind` is a compile error here until it has a field and its values,
- * and then each test below runs every walk over it: the hash, the snapshot,
- * a moment and the contents.
+ * and then the test of what each walk does runs it through every walk: the
+ * hash, the snapshot, a moment, the contents and a difference of two
+ * moments.
  */
 const fields: {
   readonly [K in FieldKind]: readonly [
@@ -152,6 +153,28 @@ describe("the table of field kinds", () => {
       expect(past.singletons).toEqual({ [Single.component.name]: shown });
       expect(then.contents.entities[0]!.components[Table.name]).toEqual({
         value: fields[kind][1],
+      });
+
+      // A difference of the moment and one after the write lists the field
+      // where the hash tells the two apart, as the contents show it.
+      const sides = {
+        before: shown,
+        after: isKept(kind) ? { value: fields[kind][2] } : {},
+      };
+      const listed = FIELD_KINDS[kind].hashed !== "nothing";
+      expect(world._differenceAt(moment, world._capture())).toEqual({
+        added: [],
+        removed: [],
+        changed: listed
+          ? [
+              {
+                id: entity,
+                components: { [Table.name]: sides, [Sparse.name]: sides },
+              },
+            ]
+          : [],
+        singletons: listed ? { [Single.component.name]: sides } : {},
+        stores: {},
       });
 
       // A load of the snapshot holds what it saved, and a rewind what the

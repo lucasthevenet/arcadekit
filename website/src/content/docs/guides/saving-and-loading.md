@@ -51,7 +51,7 @@ It also holds an `id`, by which the app that took it [finds where it took it](#r
 
 - Its action log starts over, as that app's starts empty, and `Replay.record(app)` records from the save.
 - The frame and input stages hear the loaded game from then on, and nothing of the game it replaced. Their change queries visit every entity again, so what draws draws all of it.
-- A moment captured with `Timeline.capture` before the load is of the game the load replaced. `Timeline.rewind` refuses it, and `Timeline.contents` still reads what that game held.
+- A moment captured with `Timeline.capture` before the load is of the game the load replaced. `Timeline.rewind` refuses it, and `Timeline.contents` and `Timeline.difference` still read what that game held.
 - A save it refuses, with the reasons [below](#read-why-a-load-was-refused), leaves the app as it was.
 - It dies on an app that a [session](sessions.md) has taken over, where it would move this machine's game alone.
 

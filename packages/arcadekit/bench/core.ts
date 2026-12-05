@@ -891,6 +891,96 @@ export const variants: Record<string, Variant> = {
     },
   },
 
+  differenceAll: {
+    label: "difference: every table written between the two moments",
+    run: () => {
+      const world = new World();
+      spread(world);
+      let before = world._capture();
+      let after = before;
+      let sink = 0;
+      const ms = measure(
+        () => {
+          sink += world._differenceAt(before, after).changed.length;
+        },
+        // A pass takes about 40 ms, so it times 30 of them: 300 take 20 s a run.
+        30,
+        8,
+        () => {
+          before = world._capture();
+          step(world, Moving);
+          after = world._capture();
+        }
+      );
+      void sink;
+      return ms;
+    },
+  },
+
+  differenceFew: {
+    label: "difference: 1 of 100 tables written between the two moments",
+    run: () => {
+      const world = new World();
+      spread(world);
+      let before = world._capture();
+      let after = before;
+      let sink = 0;
+      const ms = measure(
+        () => {
+          sink += world._differenceAt(before, after).changed.length;
+        },
+        300,
+        80,
+        () => {
+          before = world._capture();
+          step(world, OneTable);
+          after = world._capture();
+        }
+      );
+      void sink;
+      return ms;
+    },
+  },
+
+  differenceSparse: {
+    // The entity is the first of the last of the 100 tables: the difference
+    // reads the ids of the 99 tables before it, and the first of its own.
+    label:
+      "difference: a sparse component of 1 entity in a shared table written",
+    run: () => {
+      const world = new World();
+      spread(world);
+      const one = world.view(OneTable).entities()[0]!;
+      world.add(one, Heat.of({ degrees: 0 }));
+      let before = world._capture();
+      let after = before;
+      let degrees = 0;
+      const write = () => {
+        before = world._capture();
+        world.set(one, Heat, { degrees: ++degrees });
+        after = world._capture();
+      };
+      write();
+      const { changed } = world._differenceAt(before, after);
+      if (changed.length !== 1 || changed[0]!.id !== one) {
+        throw new Error(
+          `The difference listed ${changed.length} entities, not the one written.`
+        );
+      }
+      let sink = 0;
+      const ms = measure(
+        () => {
+          sink += world._differenceAt(before, after).changed.length;
+        },
+        300,
+        80,
+        write
+      );
+      void sink;
+      return ms;
+    },
+  },
+
   rewindAll: {
     label: "rewind: every table written since the moment",
     run: () => {

@@ -1,9 +1,10 @@
 /**
  * What each kind of field is to the core: the array a column of it is, what
- * it holds where no value is given, what the hash covers of it, what a
- * snapshot writes and reads of it, what a moment copies of it and what a
- * world's contents show of it. The columns, the hash, a snapshot, a moment
- * and the contents read it here.
+ * it holds where no value is given, what the hash covers of it, and so what
+ * a difference of two moments tells apart, what a snapshot writes and reads
+ * of it, what a moment copies of it and what a world's contents show of it.
+ * The columns, the hash, a difference, a snapshot, a moment and the contents
+ * read it here.
  *
  * What else a part decides by kind is not in this table: how an accessor
  * reads and writes a field (`DEFINE_FIELD`), what a component given bare holds
@@ -21,7 +22,8 @@
  * `KindsWith` that rule's values.
  *
  * - `column`: `makeColumn`, `BYTES` here, and `isBoxed`, which compares.
- * - `hashed`: `addColumn` and `addColumnPerRow`.
+ * - `hashed`: `addColumn` and `addColumnPerRow`, and `markDiffering`, which
+ *   tells two rows apart where the hash would.
  * - `saved`: `writeColumn`, `readColumn`, `skipRow`, `isSaved`, and in
  *   `format.ts` `refusal`, the message of a value refused, and
  *   `isSavedAsValues`, which `refuseUnsaved` asks.
@@ -67,7 +69,8 @@ export type ColumnType =
   | "values";
 
 /**
- * What the hash folds in of a column:
+ * What the hash folds in of a column, and so where `markDiffering` tells two
+ * rows apart:
  *
  * - `float32`: each number's 32 bits, every NaN as the same NaN.
  * - `float64`: each number's 64 bits, low word first, every NaN as the same NaN.

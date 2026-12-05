@@ -63,8 +63,14 @@ import { FIELD_KINDS, isKept } from "./fieldKinds.ts";
 import { read } from "./format.ts";
 import type { SnapshotStore } from "./format.ts";
 import { shapeOf } from "./hash.ts";
-import { contentsOf, hashOf, snapshotOf, storageOf } from "./Holding.ts";
-import type { Contents, HashCache, Holding } from "./Holding.ts";
+import {
+  contentsOf,
+  differenceOf,
+  hashOf,
+  snapshotOf,
+  storageOf,
+} from "./Holding.ts";
+import type { Contents, Difference, HashCache, Holding } from "./Holding.ts";
 import { QueryView, describeSpec, retract } from "./query.ts";
 import type { Loop, QuerySpec, Terms } from "./query.ts";
 import { Rng } from "./random.ts";
@@ -151,10 +157,12 @@ const putBackSingle = (single: Single, kept: KeptSingle): void => {
 /**
  * @internal
  * A world at one moment, held in memory: what `_capture` returns, `_rewind`
- * takes, and `_hashAt`, `_snapshotAt` and `_contentsAt` read while the world
- * stays as it is. Nothing writes to it. A table's `Kept`, a column and a
- * set's `KeptSet` that did not change since the moment before are the same
- * objects as that moment's, and a singleton's `KeptSingle` too.
+ * takes, and `_hashAt`, `_snapshotAt`, `_contentsAt` and `_differenceAt`
+ * read while the world stays as it is. Nothing writes to it. A table's
+ * `Kept`, a column, a set's `KeptSet` and a singleton's `KeptSingle` that
+ * did not change since the moment before are the same objects as that
+ * moment's. `_differenceAt` reads of what two moments share only the
+ * entities of shared tables, as `differenceOf` says.
  */
 export interface Moment {
   /** The world's version when it was captured: what changed since is later. */
@@ -2602,6 +2610,20 @@ export class World {
    */
   _contentsAt(moment: Moment): Contents {
     return contentsOf(this.holdingAt(moment, "_contentsAt"));
+  }
+
+  /**
+   * @internal
+   * What the world held at `after` that it did not hold at `before`, and the
+   * other way, from the two moments alone, as `_contentsAt` shows each. Of
+   * what the two share, it reads only the entities of shared tables, as
+   * `differenceOf` says. The world stays as it is.
+   */
+  _differenceAt(before: Moment, after: Moment): Difference {
+    return differenceOf(
+      this.holdingAt(before, "_differenceAt"),
+      this.holdingAt(after, "_differenceAt")
+    );
   }
 
   // --- stores --------------------------------------------------------------

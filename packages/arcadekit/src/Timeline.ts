@@ -5,14 +5,16 @@
  *   const moment = yield* Timeline.capture(app)   // fails with Save.Refused
  *   yield* app.tick(1 / 60)
  *   Timeline.contents(moment)                     // what it held then, read without going back
+ *   const next = yield* Timeline.capture(app)
+ *   Timeline.difference(moment, next)             // what the tick changed
  *   yield* Timeline.rewind(app, moment)           // the same app, as it was
  *
  * An undo, a search ahead or a rewind mechanic keeps moments, and a session
  * that runs ahead rewinds to them. A tool that shows a game at a tick it has
- * left reads them. A game that never goes back imports none of it. An undo
- * keeps the game's turns with `Timeline.keep`, and goes back one with
- * `Timeline.undo`, or from the game's keys and UI with the action
- * `Timeline.Undo`:
+ * left reads them, and what changed between two of them. A game that never
+ * goes back imports none of it. An undo keeps the game's turns with
+ * `Timeline.keep`, and goes back one with `Timeline.undo`, or from the
+ * game's keys and UI with the action `Timeline.Undo`:
  *
  *   yield* Timeline.keep(app)                     // in Driver.run's ready
  *   yield* Timeline.undo(app)                     // the game before its last turn
@@ -36,6 +38,7 @@ import { moved, partsOf } from "./App/Parts.ts";
 import { GameTime, READER } from "./App/stage.ts";
 import { placesOf } from "./Ecs/changes.ts";
 import type { SavedChanges } from "./Ecs/changes.ts";
+import type { Entity } from "./Ecs/component.ts";
 import type { World, Moment as WorldMoment } from "./Ecs/World.ts";
 import * as Event from "./Event.ts";
 import type { Told } from "./EventOutbox.ts";
@@ -46,10 +49,11 @@ import { taking, visitsIn } from "./SaveWorld.ts";
 
 /**
  * A game at one moment, held in memory, which `Timeline.capture` returns,
- * `Timeline.rewind` goes back to and `Timeline.contents` reads. Only its tick
- * is public. The kit never writes to it, so it holds what the game held then
- * for as long as it is kept, but for the value of a `json` or `ref` field and
- * each payload, which it holds by reference.
+ * `Timeline.rewind` goes back to, `Timeline.contents` reads and
+ * `Timeline.difference` compares with another. Only its tick is public. The
+ * kit never writes to it, so it holds what the game held then for as long as
+ * it is kept, but for the value of a `json` or `ref` field and each payload,
+ * which it holds by reference.
  *
  * @category Models
  */
@@ -256,7 +260,9 @@ export type Contents = Pick<
  * **When to use**
  *
  * Use to show a game at a tick it has left, as a time machine for a game
- * does, without going back to it.
+ * does, without going back to it. To show what changed between two moments,
+ * use `Timeline.difference`, which costs what changed, where two contents
+ * cost all the game held at each.
  *
  * @category Running
  */
@@ -267,6 +273,133 @@ export const contents = (moment: Moment): Contents => {
     );
   }
   return { tick: moment.tick, ...moment.of._contentsAt(moment.world) };
+};
+
+/**
+ * What a part of a game held at each of two moments: `before` at the first
+ * moment given to `Timeline.difference`, and `after` at the second. A side is
+ * absent where that moment did not hold the part.
+ *
+ * @category Models
+ */
+export interface Change<A> {
+  readonly before?: A;
+  readonly after?: A;
+}
+
+/**
+ * What a game held at one moment and not at another, as
+ * `Timeline.difference` gives it. Each part is as `Timeline.contents` shows
+ * it at its moment, and each list is in order of index.
+ *
+ * @category Models
+ */
+export interface Difference {
+  /** The tick of each moment. */
+  readonly tick: { readonly before: number; readonly after: number };
+  /**
+   * The entities `after` holds and `before` does not, each with its
+   * components as `Timeline.contents(after)` shows them.
+   */
+  readonly added: Contents["entities"];
+  /**
+   * The entities `before` holds and `after` does not, each with its
+   * components as `Timeline.contents(before)` shows them.
+   */
+  readonly removed: Contents["entities"];
+  /**
+   * The entities both hold of which a component differs, each with the
+   * components that differ, by name: its table's components in order of
+   * name, then its sparse ones. A component the entity gained or lost has
+   * one side.
+   */
+  readonly changed: readonly {
+    readonly id: Entity;
+    readonly components: Readonly<Record<string, Change<object>>>;
+  }[];
+  /**
+   * The singletons that differ, by name. One that a moment does not hold
+   * has no side there.
+   */
+  readonly singletons: Readonly<Record<string, Change<object>>>;
+  /**
+   * The stores that differ, by store name: what a save holds of each at
+   * `before` and at `after`. One that holds nothing at a moment has no side
+   * there.
+   */
+  readonly stores: Readonly<Record<string, Change<unknown>>>;
+}
+
+/**
+ * Returns what a game held at `after` that it did not hold at `before`, and
+ * the other way, for two moments `Timeline.capture` took of one app: the
+ * entities spawned and those despawned, each with its components, the
+ * components that differ of the entities both hold, the singletons that
+ * differ and the stores that differ, each with what it was and what it is.
+ * Either moment may be the earlier, and the two may be of two futures of
+ * the game, one of which a rewind gave up.
+ *
+ *   const moment = yield* Timeline.capture(app)
+ *   yield* app.tick(1 / 60)
+ *   const next = yield* Timeline.capture(app)
+ *   Timeline.difference(moment, next).changed   // what the tick changed
+ *
+ * **Details**
+ *
+ * - An entity is its id, its generation with it: a slot freed and used
+ *   again is one entity removed and another added.
+ * - A difference is of what `Timeline.contents` shows of each moment: the
+ *   entities with their components, the singletons and the stores. Two
+ *   values of a part differ where the hash tells them apart: two numbers
+ *   when their bits do, with every NaN the same and 0 apart from -0, a
+ *   `Field.array` when one of its numbers does, a `json` value when its
+ *   plain data does, and a `ref` value when it is another object that its
+ *   codec encodes otherwise. A `transient` field is never part of it, since
+ *   a moment holds no copy of it.
+ * - The hash covers what a difference does not list: the random
+ *   generator's state, the ids to come, and whether a singleton was written.
+ *   A singleton only read, then written with its initial value, is not
+ *   listed.
+ * - A difference lists what the hash does not tell apart in two cases. A
+ *   singleton that one moment lists and the other does not has one side, so
+ *   a first read lists it with its initial value. A store differs when what
+ *   a save holds of it does, even one the hash leaves out, such as the
+ *   places of the change queries, `arcadekit/changes`.
+ * - It costs what changed between the two moments, as a capture costs what
+ *   changed since the last. It reads nothing of a component's columns, a
+ *   sparse set, a singleton or a store that the two moments share, and of a
+ *   table they share only its ids, up to one pass over the ids of the game,
+ *   when a sparse component differs of an entity in one.
+ *
+ * It reads the two moments alone. The game stays where it is, and plays on
+ * as it would have: its hash, its contents and its next ticks are the same.
+ * It throws for a moment that `Timeline.capture` did not take, and for two
+ * moments of two apps. A `json` value that the game wrote into after the
+ * capture, so that JSON cannot write it, throws where the difference
+ * compares it with another.
+ *
+ * **When to use**
+ *
+ * Use to show what a tick changed, as a time machine for a game does when it
+ * steps from one tick to the next.
+ *
+ * @category Running
+ */
+export const difference = (before: Moment, after: Moment): Difference => {
+  if (!(before instanceof Held) || !(after instanceof Held)) {
+    throw new Error(
+      "Timeline.difference() was given a moment that Timeline.capture did not take. A moment is of one app, in one run of the program."
+    );
+  }
+  if (before.of !== after.of) {
+    throw new Error(
+      "Timeline.difference() was given moments of two apps. A difference is of two moments of one app."
+    );
+  }
+  return {
+    tick: { before: before.tick, after: after.tick },
+    ...before.of._differenceAt(before.world, after.world),
+  };
 };
 
 // --- turns: what an undo goes back to, and a redo forward to ------------------------

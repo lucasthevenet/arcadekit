@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
 import { entityIndex, entityOf } from "../src/Ecs/component.ts";
+import { addData, sameData } from "../src/Ecs/hash.ts";
 import { CommandBuffer, World as EcsWorld } from "../src/Ecs/index.ts";
 import type { ComponentDef } from "../src/Ecs/index.ts";
 import {
@@ -601,6 +602,49 @@ describe("the hash of a world", () => {
       // @ts-expect-error A bigint inside an object is not JSON.
       hashOf({ big: 1n })
     ).toThrow(/A json field holds a value that JSON cannot write/);
+  });
+
+  it("tells two values of plain data apart, for a difference, where it folds in two states for them, and takes one object for itself without writing it", () => {
+    const pairs: readonly (readonly [unknown, unknown])[] = [
+      [undefined, undefined],
+      [undefined, null],
+      [null, null],
+      [null, {}],
+      [{}, null],
+      [null, { toJSON: () => null }],
+      [{ toJSON: () => null }, null],
+      [true, true],
+      [true, false],
+      [true, 1],
+      [1, 1],
+      [1, 2],
+      [0, -0],
+      [Number.NaN, Number.NaN],
+      [1, "1"],
+      ["a", "a"],
+      ["a", "b"],
+      [{ toJSON: () => "a" }, "a"],
+      [1n, 1n],
+      [1n, 2n],
+      [1n, "1"],
+      [{}, 1],
+      [{ a: 1 }, { a: 1 }],
+      [{ a: 1 }, { a: 2 }],
+      [[1], { 0: 1 }],
+    ];
+    const answers = pairs.map(([x, y]) => [x, y, sameData(x, y)]);
+    expect(answers).toEqual(
+      pairs.map(([x, y]) => [x, y, addData(0, x) === addData(0, y)])
+    );
+    expect(new Set(answers.map(([, , same]) => same))).toEqual(
+      new Set([true, false])
+    );
+    const unwritable = {
+      toJSON: () => {
+        throw new Error("JSON cannot write it.");
+      },
+    };
+    expect(sameData(unwritable, unwritable)).toBe(true);
   });
 
   it("counts tags, which have no data, by who has them", () => {

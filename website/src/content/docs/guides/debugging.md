@@ -70,6 +70,8 @@ Browser.runMain(
       Object.assign(globalThis, {
         mark: () => marks.push(runSync(Timeline.capture(run.app))) - 1,
         held: (mark: number) => Timeline.contents(marks[mark]!),
+        between: (from: number, to: number) =>
+          Timeline.difference(marks[from]!, marks[to]!),
       });
       return yield* run.join;
     })
@@ -80,7 +82,10 @@ Browser.runMain(
 
 Type `mark()` in the console to capture the game as it is, and `held(0)` later to see what it held at that mark, while it plays on. `Timeline.contents` gives a moment's `tick`, `entities`, `singletons` and `stores`, as `app.inspect()` gave them then, less each `Field.transient` field. It holds no `systems` and no `events`, which tell what the last tick ran and emitted. The events still waiting to be read are under `stores`. See [capturing and rewinding](capturing-and-rewinding.md#read-a-moment-without-going-back).
 
+Type `between(0, 1)` to see what changed from one mark to the next. `Timeline.difference` gives the `tick` of each mark, the entities `added` and `removed`, each with its components, the entities `changed`, each with the components that differ as `{ before, after }`, and the `singletons` and `stores` that differ. See [capturing and rewinding](capturing-and-rewinding.md#see-what-changed-between-two-moments).
+
 - A mark costs what changed since the last capture, not the size of the world. It keeps its copies in memory for as long as `marks` holds it.
+- `between` costs what changed between its two marks, with one exception that [performance](performance.md#hashing-snapshots-and-rewinds) gives.
 - Reading a mark doesn't move the game: its hash and its next ticks are the same.
 
 ## Trace an app

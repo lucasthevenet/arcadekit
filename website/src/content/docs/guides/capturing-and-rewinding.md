@@ -1,9 +1,9 @@
 ---
 title: "Capturing and rewinding"
-description: "Timeline captures a moment of an app's game in memory, reads what the game held then, and puts the same app back to it, for an undo, a search ahead, a rewind mechanic or a tool."
+description: "Timeline captures a moment of an app's game in memory, reads what the game held then and what changed between two moments, and puts the same app back to it, for an undo, a search ahead, a rewind mechanic or a tool."
 ---
 
-A **moment** is an app's game captured in memory. `Timeline` puts the same app back to a moment, for an undo, a search ahead, a rewind mechanic or a tool. A [rollback session](sessions.md#run-ahead-of-the-network) rewinds this way each time a prediction was wrong. `Timeline` also reads what the game held at a moment, while the game stays where it is.
+A **moment** is an app's game captured in memory. `Timeline` puts the same app back to a moment, for an undo, a search ahead, a rewind mechanic or a tool. A [rollback session](sessions.md#run-ahead-of-the-network) rewinds this way each time a prediction was wrong. `Timeline` also reads what the game held at a moment, and what changed between two moments, while the game stays where it is.
 
 ## Capture a moment and rewind to it
 
@@ -68,6 +68,70 @@ const program = Effect.gen(function* () {
 - A `Field.transient` field isn't there, since a moment holds no copy of it.
 - It makes its objects for the call, but for the value of a `json` or `ref` field, which is the one the moment holds and the game may hold too. Don't write to it.
 - It throws for a moment that `Timeline.capture` didn't take.
+
+## See what changed between two moments
+
+```ts
+import {
+  App,
+  Commands,
+  Component,
+  Field,
+  Plugin,
+  Query,
+  Singleton,
+  System,
+  Timeline,
+} from "arcadekit";
+import { Effect } from "effect";
+
+const Position = Component.define("game/Position", {
+  x: Field.f32,
+  y: Field.f32,
+});
+const Score = Singleton.define(
+  "game/Score",
+  { points: Field.i32 },
+  { points: 0 }
+);
+const Falling = Query.all(Position).pipe(Query.writes(Position));
+const Fall = System.tick("game/Fall", function* () {
+  (yield* Query.View(Falling)).each((position) => {
+    position.y -= 1;
+  });
+  (yield* Singleton.Write(Score)).points += 1;
+  (yield* Commands.spawns(Position)).spawn(Position.of({ x: 1, y: 9 }));
+});
+const Game = Plugin.make("game/Game", { systems: [Fall] });
+
+const program = Effect.gen(function* () {
+  const app = yield* Effect.acquireRelease(
+    App.make(App.define({ plugins: [Game] })),
+    (made) => made.close
+  );
+  yield* app.tick(1 / 60);
+  const moment = yield* Timeline.capture(app);
+  yield* app.tick(1 / 60);
+  const next = yield* Timeline.capture(app);
+  const { added, changed, singletons } = Timeline.difference(moment, next);
+  console.log(added[0]?.components["game/Position"]); // { x: 1, y: 9 }
+  console.log(changed[0]?.components["game/Position"]); // { before: { x: 1, y: 9 }, after: { x: 1, y: 8 } }
+  console.log(singletons["game/Score"]); // { before: { points: 1 }, after: { points: 2 } }
+}).pipe(Effect.scoped);
+```
+
+`Timeline.difference(before, after)` gives what the game held at one moment and not at the other: the `tick` of each, the entities `added` and `removed`, each with its components, the entities `changed`, each with the components that differ as `{ before, after }`, the `singletons` that differ, and the `stores` that differ, as a save holds them. Each part is as `Timeline.contents` shows it at its moment.
+
+- Each list is in order of index. A component an entity gained or lost has one side, and so does a singleton or a store that one moment doesn't hold.
+- The game's time is a singleton, `arcadekit/Time`, so a difference across a tick lists it.
+- Either moment may be the earlier, and the two may be of two futures of the game, one of which a rewind gave up.
+- An entity is its id, its generation with it. A slot freed and used again is one entity removed and another added.
+- A difference is of what `Timeline.contents` shows of each moment, and two values differ where the game's hash tells them apart. Every NaN is the same, 0 is apart from -0, a `json` value differs when its plain data does, and a `ref` value when it is another object that its codec encodes otherwise. A `Field.transient` field is never part of it.
+- The hash covers what a difference doesn't list: the random generator's state, the ids to come, and whether a singleton was written. A singleton that the game only read, then wrote with its initial value, isn't listed.
+- A difference lists what the hash doesn't tell apart in two cases. A singleton that one moment holds and the other doesn't has one side, so the game's first read of it lists its initial value. A store differs when what a save holds of it does, even one the hash leaves out, such as the places of the change queries, `arcadekit/changes`.
+- It costs what changed between the two moments. It reads nothing of a component's columns, a sparse set, a singleton or a store that the two share, and of a table they share only its ids, up to one pass over the ids of the game, when a sparse component differs of an entity in one. See [performance](performance.md#hashing-snapshots-and-rewinds).
+- It reads the two moments alone. The game stays where it is and plays on as it would have, with the same hash, contents and next ticks.
+- It throws for a moment that `Timeline.capture` didn't take, and for moments of two apps.
 
 ## Keep an undo stack
 
@@ -151,7 +215,7 @@ A game is kept in one of five ways, each with a name of its own:
 
 | It is | Holds | Made by | For |
 | --- | --- | --- | --- |
-| A **moment**, `Timeline.Moment` | The game, in memory | `Timeline.capture(app)` | Going back in the same app: an undo, a rollback. Showing the game as it was, with `Timeline.contents` |
+| A **moment**, `Timeline.Moment` | The game, in memory | `Timeline.capture(app)` | Going back in the same app: an undo, a rollback. Showing the game as it was, with `Timeline.contents`, and what changed, with `Timeline.difference` |
 | A **save**, `Save.Save` | The game, as bytes it encodes to | `Save.make(app)` | Going on later, in this app with `Save.load` or in another with `App.make` |
 | A **recording**, `Replay.Recording` | How the game began, and its log | `Replay.record(app)` | Playing the game again: `Replay.verify`, `Replay.play` |
 | A **snapshot** | A world, as bytes | `world.snapshot()` | What a save holds of the world, and the storage core's own copy of one |
