@@ -60,6 +60,9 @@ import { versionOf } from "./SaveVersions.ts";
 import type { BuiltIn, Time, TimeState, World } from "./Services.ts";
 import * as System from "./System.ts";
 
+export { build } from "./App/build.ts";
+export type { Built, Reins } from "./App/build.ts";
+
 /**
  * The systems of a game, of any type.
  *
@@ -573,7 +576,7 @@ export type Steered<E = never, HU = never> = Omit<
   App<E, HU>,
   "close" | "dispatch" | "dispatchByName" | "tick" | "enqueueByName"
 > & {
-  /** Like `App.enqueueByName`. A session stamps who issued it. */
+  /** Like `App.enqueueByName`. Whatever steps the app stamps who issued it. */
   readonly enqueueByName: (
     name: string,
     payload: unknown

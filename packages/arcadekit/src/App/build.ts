@@ -48,7 +48,8 @@ import { TickDispatcher, TickScheduler } from "./TickScheduler.ts";
 
 /**
  * What the code that took over an app holds: the two operations the app no
- * longer performs for anyone else.
+ * longer performs for anyone else, and the world's hash, which that code
+ * reads within a tick it runs.
  *
  * @category Models
  */
@@ -69,11 +70,19 @@ export interface Reins<E = never> {
     delta: number,
     observe?: (system: string | undefined) => void
   ) => Effect.Effect<void, E>;
+  /**
+   * The world's hash, worked out again from every column, as `World.hash`
+   * gives it. It can be read anywhere, between ticks or from `observe` within
+   * one, so code that runs a tick twice from the same moment can compare the
+   * two runs system by system and name the system after which they differ.
+   */
+  readonly hash: () => number;
 }
 
 /**
  * An app as it is built, with the way to take it over. `App.make` returns its
- * `app`, and a session takes it over with `take`.
+ * `app`. Code that steps the app itself, and decides when each tick runs and
+ * on which tick each action applies, takes it over with `take`.
  *
  * @category Models
  */
@@ -81,8 +90,8 @@ export interface Built<E = never, HU = never> {
   readonly app: App<E, HU>;
   /**
    * Takes over the app, for code that decides on which tick an action is
-   * applied and when a tick runs. A session does, since every peer must apply
-   * the same actions on the same ticks.
+   * applied and when a tick runs, such as code that runs one game on several
+   * machines, each of which must apply the same actions on the same ticks.
    *
    * From then on, an action enqueued from outside isn't queued for the next
    * tick. It is passed to `issued`, by name and with its payload in JSON
@@ -101,15 +110,20 @@ export interface Built<E = never, HU = never> {
 
 /**
  * Makes the app of a game, from a seed or from a save, with the way to take it
- * over. The app has a scope of its own, which its `close` closes. When the
- * making fails, that scope is closed at once. It fails with what a plugin's
- * setup fails with, and with `Save.LoadRefused` only when it is given a save.
- * A save is loaded as it is, and a seed given with `Seed.withSeed` is ignored.
- * With no save and no seed, `demand` dies, and otherwise a fresh seed is drawn.
+ * over, as `App.make` makes its app. The app has a scope of its own, which its
+ * `close` closes. When the making fails, that scope is closed at once. It fails
+ * with what a plugin's setup fails with, and with `Save.LoadRefused` only when
+ * it is given a save. A save is loaded as it is, and a seed given with
+ * `Seed.withSeed` is ignored. With no save and no seed, a fresh seed is drawn,
+ * unless `demand` is given.
  *
  * `me` is who plays at this machine, by the name its actions are handled
- * with, as the frame and input stages read it with `Me`: a session's `me`,
- * and undefined for an app of its own.
+ * with, as the frame and input stages read it with `Me`. It is undefined for
+ * an app that no one in particular plays.
+ *
+ * `demand` names the maker that calls `build`, such as `"Test.make"`, when
+ * that maker must not start a new game from a seed drawn at random: given no
+ * save and no seed, the making dies, and says that maker was given neither.
  *
  * @category Constructors
  */
@@ -122,7 +136,7 @@ export const build = <
   game: Game<S, H, P>,
   start: StartOptions<SV>,
   me?: string,
-  demand?: SeedDemand
+  demand?: string
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
@@ -137,9 +151,6 @@ export const build = <
 
 const warnFitted = (changes: readonly Save.Change[]): Effect.Effect<void> =>
   changes.length === 0 ? Effect.void : Effect.logWarning(described(changes));
-
-/** Which makers die when a new game is given no seed and no save. */
-type SeedDemand = "Session.make" | "Session.syncTest" | "Test.make";
 
 const secureRandom = Effect.map(
   Effect.serviceOption(SecureRandom.SecureRandom),
@@ -164,12 +175,12 @@ const saveToken: Effect.Effect<string> = Effect.flatMap(
 
 /**
  * The seed a new game starts from. A save carries its own sequence, so the
- * seed is ignored. A session or a test with neither dies. An app or a driver
+ * seed is ignored. A maker that demands one dies with neither, and any other
  * draws a fresh one.
  */
 const resolveSeed = (
   hasSave: boolean,
-  demand?: SeedDemand
+  demand?: string
 ): Effect.Effect<number | undefined> =>
   Effect.gen(function* () {
     if (hasSave) {
@@ -200,7 +211,7 @@ const assemble = <
   game: Game<S, H, P>,
   start: StartOptions<SV>,
   me: string | undefined,
-  demand: SeedDemand | undefined,
+  demand: string | undefined,
   scope: Scope.Closeable
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
@@ -559,6 +570,7 @@ const assemble = <
         },
         tick: (delta, observe) =>
           Effect.suspend(() => loop.tick(delta, observe) as Ran),
+        hash: () => world._fullHash(),
       };
     };
 
