@@ -28,6 +28,7 @@ const CHANGES_ON_LOAD: Readonly<Record<string, readonly Save.Change[]>> = {
   "0.7.0-2026-12-03.save": [],
   "0.7.0-2026-12-04.2.save": [],
   "0.7.0-2026-12-04.save": [],
+  "0.7.0-2026-12-05.save": [],
 };
 
 describe("each save of the kit's game that a build wrote", () => {

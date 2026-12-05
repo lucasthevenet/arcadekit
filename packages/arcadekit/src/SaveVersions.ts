@@ -1,3 +1,4 @@
+import type { SnapshotContents } from "./Ecs/contents.ts";
 import type { Migration } from "./Migrate.ts";
 
 /**
@@ -12,6 +13,17 @@ export interface Owner {
 }
 
 /**
+ * Version 1 of the kit's saves holds the messages waiting to be read in the
+ * store "arcadekit/messages", where version 0 held them in "arcadekit/events".
+ */
+const messagesStore = (world: SnapshotContents): void => {
+  const waiting = world.stores.find(({ name }) => name === "arcadekit/events");
+  if (waiting !== undefined) {
+    waiting.name = "arcadekit/messages";
+  }
+};
+
+/**
  * The kit as an owner of what a save holds: the components, singletons,
  * states and messages it defines, those of its own plugins among them, which
  * declare no version. Its version counts the changes to them that a load
@@ -20,7 +32,10 @@ export interface Owner {
  *
  * @internal
  */
-export const KIT: Owner = { version: 0, migrations: [] };
+export const KIT: Owner = {
+  version: 1,
+  migrations: [{ from: 0, moves: [{ _tag: "Edit", edit: messagesStore }] }],
+};
 
 /**
  * The version a game or a plugin is made with: a whole number from 0 up, and

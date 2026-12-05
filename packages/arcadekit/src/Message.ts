@@ -248,4 +248,4 @@ export const decode = <P>(
  *
  * @category Constants
  */
-export const STORE = "arcadekit/events";
+export const STORE = "arcadekit/messages";
