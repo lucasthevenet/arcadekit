@@ -98,12 +98,13 @@ export interface Built<E = never, HU = never> {
    * form. `issued` gets every action given to `enqueue` or `enqueueByName`,
    * and every action issued with `Actions.enqueue` in the input or frame
    * stage, such as from key bindings and UI buttons. What the simulation
-   * issues itself isn't passed on, since every peer's simulation issues it.
+   * issues itself isn't passed on, since it issues it again wherever the
+   * same ticks run with the same actions.
    *
    * The reins are the only remaining way to queue an action and to run a
    * tick. The app's `tick`, `dispatch` and `dispatchByName` die from then
-   * on, since each would advance this machine's game and no one else's.
-   * Taking an app over a second time throws.
+   * on, since each would advance the game behind the back of the code that
+   * holds them. Taking an app over a second time throws.
    */
   readonly take: (issued: (name: string, payload: unknown) => void) => Reins<E>;
 }
