@@ -24,7 +24,7 @@ import {
   World,
 } from "../src/index.ts";
 import { gameIn, thrown } from "./checks.ts";
-import { steered } from "./peers.ts";
+import { steered } from "./coinGame.ts";
 import * as Menu from "./volumeMenu.ts";
 
 // --- a game that makes noise -------------------------------------------------------

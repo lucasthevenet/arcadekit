@@ -28,9 +28,9 @@ import {
   HZ,
   NoSuchCoin,
   moves,
-  players,
   setGlitch,
-} from "./peers.ts";
+} from "./coinGame.ts";
+import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
 const message = (from: string, tick: number, value = 0): Message.Message => ({

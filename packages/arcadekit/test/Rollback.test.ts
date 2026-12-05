@@ -29,13 +29,15 @@ import {
   Purse,
   Take,
   Whisper,
+  moves,
+  setGlitch,
+} from "./coinGame.ts";
+import {
   catchUp,
   coinsOf,
-  moves,
   network,
   players,
   round,
-  setGlitch,
   untilStopped,
   withPeers,
 } from "./peers.ts";

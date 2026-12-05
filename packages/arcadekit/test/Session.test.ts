@@ -14,19 +14,8 @@ import {
 } from "../src/index.ts";
 import { Session } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
-import {
-  CoinGame,
-  DELTA,
-  Drop,
-  HZ,
-  catchUp,
-  game,
-  moves,
-  network,
-  players,
-  round,
-  withPeers,
-} from "./peers.ts";
+import { CoinGame, DELTA, Drop, HZ, game, moves } from "./coinGame.ts";
+import { catchUp, network, players, round, withPeers } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
 const alone = { me: "ada", others: [], hz: HZ } as const;

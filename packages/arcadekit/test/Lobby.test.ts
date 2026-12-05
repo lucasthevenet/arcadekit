@@ -6,7 +6,8 @@ import { Driver, Input, Seed, World } from "../src/index.ts";
 import type { Action } from "../src/index.ts";
 import { Drift, Lobby, Session, Transport } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
-import { CoinGame, DELTA, HZ, moves, players } from "./peers.ts";
+import { CoinGame, DELTA, HZ, moves } from "./coinGame.ts";
+import { players } from "./peers.ts";
 
 const Settings = Schema.Struct({ map: Schema.String });
 const Hero = Schema.Struct({ hero: Schema.String });

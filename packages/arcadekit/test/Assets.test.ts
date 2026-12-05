@@ -37,19 +37,26 @@ import {
   Timeline,
   World,
 } from "../src/index.ts";
-import { Session } from "../src/Net/index.ts";
+import {
+  Go,
+  LevelGame,
+  Rules,
+  Wall,
+  Walls,
+  build,
+  buildsOf,
+  handedOver,
+  levelFiles,
+  makeLevels,
+  play,
+  quiet,
+  settle,
+} from "./levels.ts";
 
 const Layout = Schema.Struct({
   walls: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   name: Schema.String,
 });
-
-/** No logger: a test that makes a load fail on purpose says nothing. */
-const quiet = Logger.layer([]);
-
-/** Lets what is waiting on a promise or a timer run. */
-const settle = (): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, 0));
 
 /** An asset that says when it is made and when it is let go. */
 const tracked = (url: string, log: string[]) =>
@@ -1290,86 +1297,6 @@ describe("a level's assets", () => {
 });
 
 describe("levels as data", () => {
-  // A game of levels, each a file: nothing in it names a level but by number.
-  const Walls = Schema.Struct({ walls: Schema.Array(Schema.Int) });
-  const Wall = Component.define("lv/Wall", { at: Field.i32 });
-  const Progress = Singleton.define(
-    "lv/Progress",
-    { level: Field.i32, builds: Field.i32 },
-    { level: 1, builds: 0 }
-  );
-  const Levels = Assets.family("lv/Level", (level: number) => ({
-    layout: Assets.json(`/levels/${level}.json`, Walls),
-  }));
-  const level = Effect.map(
-    Singleton.Read(Progress),
-    (progress) => progress.level
-  );
-  const Build = Action.define("lv/Build", {
-    payload: Schema.Struct({
-      level: Schema.Int,
-      walls: Schema.Array(Schema.Int),
-    }),
-  });
-  // A level replaces the one before: its walls go, and the new ones come.
-  const build = Action.handler(Build, function* ({ walls }) {
-    const commands = yield* Commands.spawns(Wall);
-    (yield* Query.View(Query.all(Wall))).each((_, entity) => {
-      commands.despawn(entity);
-    });
-    for (const at of walls) {
-      commands.spawn(Wall.of({ at }));
-    }
-    (yield* Singleton.Write(Progress)).builds += 1;
-  });
-  const Go = Action.define("lv/Go", {
-    payload: Schema.Struct({ level: Schema.Int }),
-  });
-  const LevelReady = Assets.onReady(Levels, level, build, ({ layout }, at) => ({
-    level: at,
-    walls: layout.walls,
-  }));
-  const Rules = Plugin.make("lv/Rules", {
-    plugins: [LevelReady],
-    handlers: [
-      Action.handler(Go, function* ({ level: to }) {
-        (yield* Singleton.Write(Progress)).level = to;
-      }),
-    ],
-  });
-  const Shown = Plugin.make("lv/Shown", {
-    plugins: [Rules],
-    systems: [Assets.during(Levels, level)],
-  });
-  const LevelGame = App.define({ plugins: [Shown] });
-  const makeLevels = () =>
-    App.make(LevelGame, { hashEvery: 1 }).pipe(Seed.withSeed(0));
-  const files = {
-    "/levels/1.json": '{"walls":[]}',
-    "/levels/2.json": '{"walls":[4,5]}',
-  };
-  /** A frame, what loads meanwhile, the input stage and a tick, as a driver runs them. */
-  const play = Effect.fnUntraced(function* (app: App.Any<never>, turns = 4) {
-    for (let turn = 0; turn < turns; turn++) {
-      yield* app.frame();
-      yield* Effect.promise(settle);
-      yield* app.input();
-      yield* app.tick(1);
-    }
-  });
-  const handedOver = (log: readonly Action.LogEntry[]) =>
-    log.flatMap((entry) =>
-      !Action.isHashCheck(entry) &&
-      entry.name === "arcadekit/Assets.onReady(lv/Level)"
-        ? [entry.payload]
-        : []
-    );
-  const buildsOf = (app: Pick<App.Any, "read">) =>
-    Effect.map(
-      app.read(Singleton.Read(Progress)),
-      (progress) => progress.builds
-    );
-
   it.effect(
     "hands each level's file to the rules once, a level with no walls too, and again when the game comes back to it",
     () =>
@@ -1387,7 +1314,7 @@ describe("levels as data", () => {
         yield* play(app);
         expect(yield* buildsOf(app)).toBe(3);
         expect((yield* app.read(Query.View(Query.all(Wall)))).count()).toBe(0);
-      }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))))
+      }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(levelFiles))))
   );
 
   it.effect("plays a level that is added as a file, and no code", () =>
@@ -1397,8 +1324,8 @@ describe("levels as data", () => {
         (query) => query.entities().length
       );
       for (const [given, wanted] of [
-        [files, 2],
-        [{ ...files, "/levels/3.json": '{"walls":[7]}' }, 3],
+        [levelFiles, 2],
+        [{ ...levelFiles, "/levels/3.json": '{"walls":[7]}' }, 3],
       ] as const) {
         yield* Effect.gen(function* () {
           const app = yield* makeLevels();
@@ -1438,7 +1365,7 @@ describe("levels as data", () => {
           { hashEvery: 1 }
         );
         expect((yield* replayed.read(World)).hash()).toBe(hash);
-      }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))))
+      }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(levelFiles))))
   );
 
   it.effect(
@@ -1461,7 +1388,7 @@ describe("levels as data", () => {
         expect((yield* loaded.read(World)).hash()).toBe(
           (yield* one.read(World)).hash()
         );
-      }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))))
+      }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(levelFiles))))
   );
 
   it.effect("is handed over again, once, after a rewind to before it was", () =>
@@ -1480,7 +1407,7 @@ describe("levels as data", () => {
       yield* Timeline.rewind(app, after);
       yield* play(app);
       expect(yield* buildsOf(app)).toBe(1);
-    }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))))
+    }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(levelFiles))))
   );
 
   it.effect(
@@ -1513,55 +1440,6 @@ describe("levels as data", () => {
         yield* app.dispatch(Again, undefined);
         yield* play(app);
         expect(yield* buildsOf(app)).toBe(2);
-      }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(files))))
-  );
-
-  it.effect(
-    "reaches every peer of a session from whichever loaded it, when the first peer by name could not",
-    () =>
-      Effect.gen(function* () {
-        const peer = (
-          me: string,
-          others: readonly string[],
-          given: Readonly<Record<string, string>>
-        ) =>
-          Session.make(LevelGame, { me, others, hz: 1 }).pipe(
-            Seed.withSeed(1),
-            Effect.provide(
-              Layer.merge(Assets.layer(Assets.makeMemory(given)), quiet)
-            )
-          );
-        // The first peer by name has none of the files.
-        const peers = [
-          yield* peer("ada", ["edsger", "grace"], {}),
-          yield* peer("edsger", ["ada", "grace"], files),
-          yield* peer("grace", ["ada", "edsger"], files),
-        ];
-        for (let turn = 0; turn < 8; turn++) {
-          for (const peer of peers) {
-            yield* peer.frame(1);
-          }
-          yield* Effect.promise(settle);
-          for (const peer of peers) {
-            yield* peer.tick();
-          }
-          for (const from of peers) {
-            for (const message of from.outgoing()) {
-              for (const to of peers) {
-                if (to !== from) {
-                  to.receive(message);
-                }
-              }
-            }
-          }
-        }
-        const hashes = [];
-        for (const peer of peers) {
-          expect(peer.app.time.tick).toBeGreaterThan(2);
-          expect(yield* buildsOf(peer.app)).toBe(1);
-          hashes.push((yield* peer.app.read(World)).hash());
-        }
-        expect(new Set(hashes).size).toBe(1);
-      })
+      }).pipe(Effect.provide(Assets.layer(Assets.makeMemory(levelFiles))))
   );
 });

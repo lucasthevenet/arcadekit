@@ -14,7 +14,8 @@ import { WebSocketServer } from "ws";
 import { Driver, Input, Seed, World } from "../src/index.ts";
 import { Message, Relay, Session, Transport } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
-import { CoinGame, HZ, moves, players, purseOf } from "./peers.ts";
+import { CoinGame, HZ, moves, purseOf } from "./coinGame.ts";
+import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
 const message = (from: string, tick: number, value = 0): Message.Message => ({
