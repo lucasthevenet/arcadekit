@@ -1,3 +1,5 @@
+import * as Net from "@arcadekit/net";
+import * as Transport from "@arcadekit/net/Transport";
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Context, Effect } from "effect";
 import type { Layer } from "effect";
@@ -11,8 +13,6 @@ import * as Ecs from "../src/Ecs/index.ts";
 import * as Main from "../src/index.ts";
 import type { ReadingWorld, WritingWorld } from "../src/index.ts";
 import * as Input from "../src/Input.ts";
-import * as Net from "../src/Net/index.ts";
-import * as Transport from "../src/Net/Transport.ts";
 import * as Save from "../src/Save.ts";
 import type * as Schemas from "../src/Schemas.ts";
 import * as Seed from "../src/Seed.ts";
@@ -222,13 +222,13 @@ describe("the package's entries", () => {
     );
     // A game with one player loads none of what several play with.
     expect(entriesIn("../src/Net/")).toEqual([
-      "../src/Net/Drift.ts",
-      "../src/Net/Lobby.ts",
-      "../src/Net/Message.ts",
-      "../src/Net/Relay.ts",
-      "../src/Net/Session.ts",
-      "../src/Net/Transport.ts",
-      "../src/Net/index.ts",
+      "../packages/net/src/Drift.ts",
+      "../packages/net/src/Lobby.ts",
+      "../packages/net/src/Message.ts",
+      "../packages/net/src/Relay.ts",
+      "../packages/net/src/Session.ts",
+      "../packages/net/src/Transport.ts",
+      "../packages/net/src/index.ts",
     ]);
   });
 
@@ -307,7 +307,7 @@ describe("the package's entries", () => {
   });
 });
 
-describe("arcadekit/Net", () => {
+describe("@arcadekit/net", () => {
   it("gives every module of its folder as the module's own entry does, and the package's own entry none of them", () => {
     const net = Net as Record<string, unknown>;
     const names = [
@@ -484,7 +484,7 @@ const byTheApp: readonly unknown[] = [
 
 /**
  * Every module an entry gives by its own name, as `arcadekit/Input`, and what it exports. A
- * folder's entry, such as `arcadekit/Net`, gives modules, and is none.
+ * folder's entry, such as `@arcadekit/net`, gives modules, and is none.
  */
 const named = subpaths
   .filter(

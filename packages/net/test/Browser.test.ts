@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import { App, Driver, Seed } from "arcadekit";
+import * as Browser from "arcadekit/Browser/Browser";
 import { Effect, Fiber } from "effect";
 import { Socket } from "effect/socket";
 
-import * as Browser from "../../src/Browser/Browser.ts";
-import { App, Driver, Seed } from "../../src/index.ts";
-import { Message, Session, Transport } from "../../src/Net/index.ts";
-import { unwrap } from "../checks.ts";
+import { unwrap } from "../../arcadekit/test/checks.ts";
 import {
   Flying,
   StubSocket,
@@ -14,7 +13,8 @@ import {
   makePage,
   makeWorkers,
   settle,
-} from "../page.ts";
+} from "../../arcadekit/test/page.ts";
+import { Message, Session, Transport } from "../src/index.ts";
 
 describe("a page that plays on while it is hidden", () => {
   afterEach(() => {

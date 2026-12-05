@@ -1,15 +1,22 @@
+import { Input, Query, Seed, World } from "arcadekit";
+import { World as EcsWorld } from "arcadekit/Ecs";
+import type { ReadingWorld } from "arcadekit/Services";
 /**
  * What the tests of several peers share: peers of the coin game in one
  * process, and a network made by hand that delays and reorders.
  */
 import { Cause, Effect, Exit } from "effect";
 
-import { World as EcsWorld } from "../src/Ecs/index.ts";
-import { Input, Query, Seed, World } from "../src/index.ts";
-import { Message, Session } from "../src/Net/index.ts";
-import type { ReadingWorld } from "../src/Services.ts";
-import { CoinGame, Drop, HZ, Lying, Take, Tip } from "./coinGame.ts";
-import type { Parts, SteeredGame } from "./coinGame.ts";
+import {
+  CoinGame,
+  Drop,
+  HZ,
+  Lying,
+  Take,
+  Tip,
+} from "../../arcadekit/test/coinGame.ts";
+import type { Parts, SteeredGame } from "../../arcadekit/test/coinGame.ts";
+import { Message, Session } from "../src/index.ts";
 
 export interface Peer {
   readonly name: string;

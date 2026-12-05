@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
+import { Session } from "@arcadekit/net";
 /**
  * How should a system touch component data?
  *
@@ -44,7 +45,6 @@ import {
   World as WorldService,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { Session } from "../src/Net/index.ts";
 import {
   Moving,
   Seen,

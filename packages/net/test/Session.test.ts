@@ -1,6 +1,4 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Effect, Exit, Layer } from "effect";
-
 import {
   Action,
   App,
@@ -11,10 +9,19 @@ import {
   Seed,
   System,
   World,
-} from "../src/index.ts";
-import { Session } from "../src/Net/index.ts";
-import { thrown } from "./checks.ts";
-import { CoinGame, DELTA, Drop, HZ, game, moves } from "./coinGame.ts";
+} from "arcadekit";
+import { Effect, Exit, Layer } from "effect";
+
+import { thrown } from "../../arcadekit/test/checks.ts";
+import {
+  CoinGame,
+  DELTA,
+  Drop,
+  HZ,
+  game,
+  moves,
+} from "../../arcadekit/test/coinGame.ts";
+import { Session } from "../src/index.ts";
 import { catchUp, network, players, round, withPeers } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 

@@ -74,4 +74,4 @@ Each tick needs a message from every peer, so a session depends on every peer fo
 ## Read more
 
 - [Sessions](../guides/sessions.md), [detecting drift](../guides/detecting-drift.md), and [transports and relays](../guides/transports-and-relays.md).
-- [`arcadekit/Net`](/reference/arcadekit/Net): [`Session`](/reference/arcadekit/Net/Session), [`Transport`](/reference/arcadekit/Net/Transport) and [`Relay`](/reference/arcadekit/Net/Relay) in the API reference.
+- [`@arcadekit/net`](/reference/net): [`Session`](/reference/net/Session), [`Transport`](/reference/net/Transport) and [`Relay`](/reference/net/Relay) in the API reference.

@@ -1,7 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Exit, Schema } from "effect";
-
-import { World as EcsWorld } from "../../src/Ecs/index.ts";
 import {
   Action,
   App,
@@ -16,12 +13,21 @@ import {
   System,
   Time,
   World,
-} from "../../src/index.ts";
-import type { JsonValue } from "../../src/index.ts";
-import { Session } from "../../src/Net/index.ts";
-import { thrown } from "../checks.ts";
-import { CoinGame, DELTA, Drop, game, withApp } from "../coinGame.ts";
-import type { SteeredGame } from "../coinGame.ts";
+} from "arcadekit";
+import type { JsonValue } from "arcadekit";
+import { World as EcsWorld } from "arcadekit/Ecs";
+import { Effect, Exit, Schema } from "effect";
+
+import { thrown } from "../../arcadekit/test/checks.ts";
+import {
+  CoinGame,
+  DELTA,
+  Drop,
+  game,
+  withApp,
+} from "../../arcadekit/test/coinGame.ts";
+import type { SteeredGame } from "../../arcadekit/test/coinGame.ts";
+import { Session } from "../src/index.ts";
 
 describe("Session.syncTest", () => {
   const Mark = Component.define("vr/Mark", { n: Field.i32 });

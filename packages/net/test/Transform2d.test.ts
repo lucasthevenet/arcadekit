@@ -1,6 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
-
 import {
   Action,
   App,
@@ -12,9 +10,17 @@ import {
   System,
   Time,
   World,
-} from "../../src/index.ts";
-import { Session } from "../../src/Net/index.ts";
-import { Arrive, Hoppers, Walk, hop, readers } from "../hopper.ts";
+} from "arcadekit";
+import { Effect, Schema } from "effect";
+
+import {
+  Arrive,
+  Hoppers,
+  Walk,
+  hop,
+  readers,
+} from "../../arcadekit/test/hopper.ts";
+import { Session } from "../src/index.ts";
 
 describe("Transform2d.smooth", () => {
   describe("of an entity that teleports", () => {

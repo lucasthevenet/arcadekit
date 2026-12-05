@@ -1,7 +1,4 @@
 import { afterEach, assert, describe, expect, it } from "@effect/vitest";
-import { Cause, Data, Effect, Exit, Schema } from "effect";
-import { SchemaBinary } from "effect/encoding";
-
 import {
   Action,
   App,
@@ -13,9 +10,11 @@ import {
   System,
   Time,
   World,
-} from "../src/index.ts";
-import { Drift, Message, Session } from "../src/Net/index.ts";
-import { thrown, unwrap } from "./checks.ts";
+} from "arcadekit";
+import { Cause, Data, Effect, Exit, Schema } from "effect";
+import { SchemaBinary } from "effect/encoding";
+
+import { thrown, unwrap } from "../../arcadekit/test/checks.ts";
 import {
   Bot,
   Coin,
@@ -43,7 +42,8 @@ import {
   tip,
   untaken,
   whisper,
-} from "./coinGame.ts";
+} from "../../arcadekit/test/coinGame.ts";
+import { Drift, Message, Session } from "../src/index.ts";
 import {
   catchUp,
   coinsOf,

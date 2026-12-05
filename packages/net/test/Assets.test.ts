@@ -1,9 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
+import { Assets, Seed, World } from "arcadekit";
 import { Effect, Layer } from "effect";
 
-import { Assets, Seed, World } from "../../src/index.ts";
-import { Session } from "../../src/Net/index.ts";
-import { LevelGame, buildsOf, levelFiles, quiet, settle } from "../levels.ts";
+import {
+  LevelGame,
+  buildsOf,
+  levelFiles,
+  quiet,
+  settle,
+} from "../../arcadekit/test/levels.ts";
+import { Session } from "../src/index.ts";
 
 describe("levels as data", () => {
   it.effect(

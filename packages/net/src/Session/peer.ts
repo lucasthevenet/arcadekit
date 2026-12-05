@@ -1,13 +1,13 @@
+import * as Action from "arcadekit/Action";
+import type * as App from "arcadekit/App";
+import * as Replay from "arcadekit/Replay";
+import type * as Save from "arcadekit/Save";
+import * as Timeline from "arcadekit/Timeline";
 import { Effect, Exit } from "effect";
 
-import * as Action from "../Action.ts";
-import type * as App from "../App.ts";
-import * as Replay from "../Replay.ts";
-import type * as Save from "../Save.ts";
-import * as Timeline from "../Timeline.ts";
-import * as Drift from "./Drift.ts";
-import type { Issued, Made, Message } from "./Message.ts";
-import type { Session } from "./Session.ts";
+import * as Drift from "../Drift.ts";
+import type { Issued, Made, Message } from "../Message.ts";
+import type { Session } from "../Session.ts";
 
 /**
  * What a peer is told of its game: what it simulates, as `Message.Made`'s

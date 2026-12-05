@@ -112,41 +112,6 @@
       "types": "./dist/Migrate.d.ts",
       "default": "./dist/Migrate.js"
     },
-    "./Net": {
-      "source": "./src/Net/index.ts",
-      "types": "./dist/Net/index.d.ts",
-      "default": "./dist/Net/index.js"
-    },
-    "./Net/Drift": {
-      "source": "./src/Net/Drift.ts",
-      "types": "./dist/Net/Drift.d.ts",
-      "default": "./dist/Net/Drift.js"
-    },
-    "./Net/Lobby": {
-      "source": "./src/Net/Lobby.ts",
-      "types": "./dist/Net/Lobby.d.ts",
-      "default": "./dist/Net/Lobby.js"
-    },
-    "./Net/Message": {
-      "source": "./src/Net/Message.ts",
-      "types": "./dist/Net/Message.d.ts",
-      "default": "./dist/Net/Message.js"
-    },
-    "./Net/Relay": {
-      "source": "./src/Net/Relay.ts",
-      "types": "./dist/Net/Relay.d.ts",
-      "default": "./dist/Net/Relay.js"
-    },
-    "./Net/Session": {
-      "source": "./src/Net/Session.ts",
-      "types": "./dist/Net/Session.d.ts",
-      "default": "./dist/Net/Session.js"
-    },
-    "./Net/Transport": {
-      "source": "./src/Net/Transport.ts",
-      "types": "./dist/Net/Transport.d.ts",
-      "default": "./dist/Net/Transport.js"
-    },
     "./Overlap": {
       "source": "./src/Overlap.ts",
       "types": "./dist/Overlap.d.ts",

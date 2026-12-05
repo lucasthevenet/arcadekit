@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { Effect, Exit, Schema } from "effect";
-
 import {
   Action,
   App,
@@ -17,10 +15,11 @@ import {
   System,
   Time,
   World,
-} from "../src/index.ts";
-import type { Entity, JsonValue } from "../src/index.ts";
-import { Drift, Session } from "../src/Net/index.ts";
-import { thrown, unwrap } from "./checks.ts";
+} from "arcadekit";
+import type { Entity, JsonValue } from "arcadekit";
+import { Effect, Exit, Schema } from "effect";
+
+import { thrown, unwrap } from "../../arcadekit/test/checks.ts";
 import {
   Coin,
   CoinGame,
@@ -31,7 +30,8 @@ import {
   Whisper,
   moves,
   setGlitch,
-} from "./coinGame.ts";
+} from "../../arcadekit/test/coinGame.ts";
+import { Drift, Session } from "../src/index.ts";
 import {
   catchUp,
   coinsOf,

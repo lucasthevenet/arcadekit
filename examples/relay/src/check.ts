@@ -1,3 +1,4 @@
+import { Lobby, Message, Relay, Session, Transport } from "@arcadekit/net";
 /**
  * Checks a relay, wherever it runs: two peers of a small game play through
  * it and have to end on the same world, two peers that know only the room
@@ -13,7 +14,6 @@
  */
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
 import { Action, App, Field, Seed, Singleton, World } from "arcadekit";
-import { Lobby, Message, Relay, Session, Transport } from "arcadekit/Net";
 import { Console, Effect, Fiber, Random, Result, Schema } from "effect";
 
 const base = process.argv[2];

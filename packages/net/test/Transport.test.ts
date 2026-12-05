@@ -6,9 +6,6 @@ import {
   it,
   vi,
 } from "@effect/vitest";
-import { Context, Effect, Fiber, Layer, Result } from "effect";
-import { TestClock } from "effect/testing";
-
 import {
   App,
   Driver,
@@ -18,9 +15,11 @@ import {
   Save,
   Seed,
   World,
-} from "../src/index.ts";
-import { Drift, Message, Session, Transport } from "../src/Net/index.ts";
-import { thrown } from "./checks.ts";
+} from "arcadekit";
+import { Context, Effect, Fiber, Layer, Result } from "effect";
+import { TestClock } from "effect/testing";
+
+import { thrown } from "../../arcadekit/test/checks.ts";
 import {
   CoinGame,
   DELTA,
@@ -29,7 +28,8 @@ import {
   NoSuchCoin,
   moves,
   setGlitch,
-} from "./coinGame.ts";
+} from "../../arcadekit/test/coinGame.ts";
+import { Drift, Message, Session, Transport } from "../src/index.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 

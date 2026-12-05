@@ -6,15 +6,15 @@ import {
   expectTypeOf,
   it,
 } from "@effect/vitest";
+import { Driver, Input, Seed, World } from "arcadekit";
 import { Cause, Effect, Exit, Fiber, Option, Scope } from "effect";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 import { WebSocketServer } from "ws";
 
-import { Driver, Input, Seed, World } from "../src/index.ts";
-import { Message, Relay, Session, Transport } from "../src/Net/index.ts";
-import { thrown } from "./checks.ts";
-import { CoinGame, HZ, moves, purseOf } from "./coinGame.ts";
+import { thrown } from "../../arcadekit/test/checks.ts";
+import { CoinGame, HZ, moves, purseOf } from "../../arcadekit/test/coinGame.ts";
+import { Message, Relay, Session, Transport } from "../src/index.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 

@@ -1,11 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
+import { App, Input, Seed, Singleton, System, World } from "arcadekit";
 import { Effect } from "effect";
 
-import { App, Input, Seed, Singleton, System, World } from "../../src/index.ts";
-import { Session } from "../../src/Net/index.ts";
-import { Duo, Walk, placesOf } from "../duo.ts";
-import { network } from "../peers.ts";
-import { Hero, Platformer, flashes, withSource } from "../platformer.ts";
+import { Duo, Walk, placesOf } from "../../arcadekit/test/duo.ts";
+import {
+  Hero,
+  Platformer,
+  flashes,
+  withSource,
+} from "../../arcadekit/test/platformer.ts";
+import { Session } from "../src/index.ts";
+import { network } from "./peers.ts";
 
 describe("the picture of the devices in the world", () => {
   it.effect(

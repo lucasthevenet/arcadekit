@@ -35,9 +35,9 @@ Every peer that opens `Transport.layerBroadcastChannel(name, me)` with the same 
 ## Connect machines through a relay
 
 ```ts
+import { Relay, Session, Transport } from "@arcadekit/net";
 import { App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
-import { Relay, Session, Transport } from "arcadekit/Net";
 import { Effect } from "effect";
 
 const Game = Plugin.make("game/Game", {});
@@ -84,7 +84,7 @@ The game ends for that peer when the socket closes for good: when it never opene
 ## Carry messages over a channel of your own
 
 ```ts
-import { Transport } from "arcadekit/Net";
+import { Transport } from "@arcadekit/net";
 import { Layer } from "effect";
 
 declare const channel: RTCDataChannel;
@@ -116,4 +116,4 @@ For a channel that carries neither bytes nor text, pass a `Transport.Listener` o
 ## Read more
 
 - [Hosting a relay](hosting-a-relay.md).
-- [`Transport`](/reference/arcadekit/Net/Transport) and [`Relay`](/reference/arcadekit/Net/Relay) in the API reference.
+- [`Transport`](/reference/net/Transport) and [`Relay`](/reference/net/Relay) in the API reference.

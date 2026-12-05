@@ -26,7 +26,43 @@
   ],
   "type": "module",
   "sideEffects": false,
-  "exports": {},
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./Drift": {
+      "source": "./src/Drift.ts",
+      "types": "./dist/Drift.d.ts",
+      "default": "./dist/Drift.js"
+    },
+    "./Lobby": {
+      "source": "./src/Lobby.ts",
+      "types": "./dist/Lobby.d.ts",
+      "default": "./dist/Lobby.js"
+    },
+    "./Message": {
+      "source": "./src/Message.ts",
+      "types": "./dist/Message.d.ts",
+      "default": "./dist/Message.js"
+    },
+    "./Relay": {
+      "source": "./src/Relay.ts",
+      "types": "./dist/Relay.d.ts",
+      "default": "./dist/Relay.js"
+    },
+    "./Session": {
+      "source": "./src/Session.ts",
+      "types": "./dist/Session.d.ts",
+      "default": "./dist/Session.js"
+    },
+    "./Transport": {
+      "source": "./src/Transport.ts",
+      "types": "./dist/Transport.d.ts",
+      "default": "./dist/Transport.js"
+    }
+  },
   "publishConfig": {
     "access": "public"
   },

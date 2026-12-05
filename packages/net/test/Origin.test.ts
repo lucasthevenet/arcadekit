@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit } from "effect";
 
-import { thrown } from "../checks.ts";
-import { Tip, moves, purseOf } from "../coinGame.ts";
-import { catchUp, network, round, withPeers } from "../peers.ts";
-import type { Peer } from "../peers.ts";
+import { thrown } from "../../arcadekit/test/checks.ts";
+import { Tip, moves, purseOf } from "../../arcadekit/test/coinGame.ts";
+import { catchUp, network, round, withPeers } from "./peers.ts";
+import type { Peer } from "./peers.ts";
 
 describe("who issued an action, in a session", () => {
   it.effect(

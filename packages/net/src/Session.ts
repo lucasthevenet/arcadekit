@@ -1,3 +1,8 @@
+import * as App from "arcadekit/App";
+import type { Paced } from "arcadekit/Driver";
+import * as Plugin from "arcadekit/Plugin";
+import type * as Save from "arcadekit/Save";
+import * as Timeline from "arcadekit/Timeline";
 /**
  * A session is one peer of a game played on several machines. It makes its
  * app, steps it, and exchanges with the other peers what their players do.
@@ -75,15 +80,10 @@
  */
 import { Data, Effect } from "effect";
 
-import * as App from "../App.ts";
-import type { Paced } from "../Driver.ts";
-import * as Plugin from "../Plugin.ts";
-import type * as Save from "../Save.ts";
-import * as Timeline from "../Timeline.ts";
 import type * as Drift from "./Drift.ts";
-import { add, addString, finish } from "./hash.ts";
 import type { Message } from "./Message.ts";
-import { build as buildPeer } from "./peer.ts";
+import { build as buildPeer } from "./Session/peer.ts";
+import { add, addString, finish } from "./Util/hash.ts";
 
 /**
  * Options for a session: how its game starts, as `App.make` takes it, this

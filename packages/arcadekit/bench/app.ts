@@ -22,6 +22,7 @@
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
+import { Message } from "@arcadekit/net";
 import { Effect, Exit, Layer, Schema } from "effect";
 
 import {
@@ -45,7 +46,6 @@ import {
   Timeline,
   View,
 } from "../src/index.ts";
-import { Message } from "../src/Net/index.ts";
 import { Ui } from "../src/ViewServices.ts";
 import { Position, Velocity, sizes } from "./core.ts";
 import type { Variant } from "./core.ts";

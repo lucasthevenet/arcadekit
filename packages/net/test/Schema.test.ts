@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
+import { Replay } from "arcadekit";
 import { Effect, Exit } from "effect";
 
-import { Replay } from "../../src/index.ts";
-import { Message } from "../../src/Net/index.ts";
-import { failure, unwrap } from "../checks.ts";
+import { failure, unwrap } from "../../arcadekit/test/checks.ts";
+import { Message } from "../src/index.ts";
 
 describe("saving and replaying", () => {
   it.effect(

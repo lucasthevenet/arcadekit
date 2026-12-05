@@ -1,3 +1,4 @@
+import type * as Action from "arcadekit/Action";
 /**
  * Peers that are no longer playing the same game, and how they find out.
  *
@@ -11,7 +12,6 @@
  */
 import { Data } from "effect";
 
-import type * as Action from "../Action.ts";
 import type { Made } from "./Message.ts";
 
 /**
