@@ -7,24 +7,24 @@ The rules live in one module and import `arcadekit` only. The picture lives in a
 ## The rules
 
 ```ts
-import { Component, Plugin, Query, System, Time, Transform3d } from "arcadekit"
+import { Component, Plugin, Query, System, Time, Transform3d } from "arcadekit";
 
-export const Hull = Component.tag("game/Hull")
+export const Hull = Component.tag("game/Hull");
 
 const Fly = System.tick("game/Fly", function* () {
-	const { delta } = yield* Time
-	const ships = yield* Query.View(
-		Query.all(Transform3d.Position).pipe(
-			Query.with(Hull),
-			Query.writes(Transform3d.Position),
-		),
-	)
-	ships.each((position) => {
-		position.z += 4 * delta
-	})
-})
+  const { delta } = yield* Time;
+  const ships = yield* Query.View(
+    Query.all(Transform3d.Position).pipe(
+      Query.with(Hull),
+      Query.writes(Transform3d.Position)
+    )
+  );
+  ships.each((position) => {
+    position.z += 4 * delta;
+  });
+});
 
-export const Rules = Plugin.make("game/Rules", { systems: [Fly] })
+export const Rules = Plugin.make("game/Rules", { systems: [Fly] });
 ```
 
 ## The picture
@@ -32,38 +32,39 @@ export const Rules = Plugin.make("game/Rules", { systems: [Fly] })
 `Copy.space` reads `Transform3d`. `Copy.flat` reads `Transform2d`. `Shade.mesh` is a prepared shader shipped with the package, so the first page has no `.wgsl` file. `color: true` is required with that shader, because the shader multiplies by the instance colour.
 
 ```ts
-import { box } from "vgpu/scene"
-import { Plugin, System } from "arcadekit"
-import { Copy, Draw, Shade } from "@arcadekit/vgpu"
-import { Hull, Rules } from "./rules"
+import { Copy, Draw, Shade } from "@arcadekit/vgpu";
+import { Plugin, System } from "arcadekit";
+import { box } from "vgpu/scene";
+
+import { Hull, Rules } from "./rules";
 
 const Hulls = Copy.space({
-	name: "game/Hulls",
-	mesh: box(),
-	shader: Shade.mesh,
-	capacity: 64,
-	rotation: false,
-	scale: false,
-	color: true,
-	with: [Hull],
-})
+  name: "game/Hulls",
+  mesh: box(),
+  shader: Shade.mesh,
+  capacity: 64,
+  rotation: false,
+  scale: false,
+  color: true,
+  with: [Hull],
+});
 
 const Aim = System.frame("game/Aim", function* () {
-	yield* Draw.look({
-		kind: "perspective",
-		eye: [0, 8, 12],
-		at: [0, 0, 0],
-		up: [0, 1, 0],
-		fovY: Math.PI / 4,
-		near: 0.1,
-		far: 200,
-	})
-})
+  yield* Draw.look({
+    kind: "perspective",
+    eye: [0, 8, 12],
+    at: [0, 0, 0],
+    up: [0, 1, 0],
+    fovY: Math.PI / 4,
+    near: 0.1,
+    far: 200,
+  });
+});
 
 export const Painting = Plugin.make("game/Painting", {
-	plugins: [Rules, Draw.plugin({ copies: [Hulls] })],
-	systems: [Aim],
-})
+  plugins: [Rules, Draw.plugin({ copies: [Hulls] })],
+  systems: [Aim],
+});
 ```
 
 `Draw.plugin` installs one frame system per copy, named by the copy, and `@arcadekit/vgpu/Draw.present` in `"postFrame"`. `Aim` runs in `"frame"`. `present` reads the lens after every `"frame"` system.
@@ -72,11 +73,11 @@ A flat copy defaults its mesh to a unit quad in the x-y plane, from -0.5 to 0.5.
 
 ```ts
 const Crates = Copy.flat({
-	name: "game/Crates",
-	shader: crateShader,
-	capacity: 256,
-	with: [Crate],
-})
+  name: "game/Crates",
+  shader: crateShader,
+  capacity: 256,
+  with: [Crate],
+});
 ```
 
 ## The page
@@ -84,38 +85,39 @@ const Crates = Copy.flat({
 The page passes the vgpu module it imported. `vgpu`, `vgpu/node`, and `vgpu/mock` share one `init` signature. The package calls `init`, `surface`, `frame`, `clock`, `geometry`, `draw`, `effect`, `target`, and `uniforms` on that module, so the gpu never crosses an entry.
 
 ```ts
-import { Effect } from "effect"
-import * as vgpu from "vgpu"
-import { App, Driver } from "arcadekit"
-import { Browser } from "arcadekit/Browser"
-import { Draw } from "@arcadekit/vgpu"
-import { Painting } from "./draw"
-import { Rules } from "./rules"
+import { Draw } from "@arcadekit/vgpu";
+import { App, Driver } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect } from "effect";
+import * as vgpu from "vgpu";
 
-const canvas = document.querySelector("canvas")
+import { Painting } from "./draw";
+import { Rules } from "./rules";
+
+const canvas = document.querySelector("canvas");
 
 if (!(canvas instanceof HTMLCanvasElement)) {
-	throw new Error("The page has no canvas.")
+  throw new Error("The page has no canvas.");
 }
 
 Browser.runMain(
-	Driver.run(App.define({ plugins: [Rules, Painting] }), { hz: 60 }).pipe(
-		Effect.provide(Draw.layer({ runtime: vgpu, canvas })),
-	),
-	{ target: canvas },
-)
+  Driver.run(App.define({ plugins: [Rules, Painting] }), { hz: 60 }).pipe(
+    Effect.provide(Draw.layer({ runtime: vgpu, canvas }))
+  ),
+  { target: canvas }
+);
 ```
 
 A headless program imports `vgpu/node` and passes `size` instead of `canvas`. A mock test imports `vgpu/mock` the same way. The drawing module does not choose the entry.
 
 ## Modules
 
-| Module | Import |
-| --- | --- |
-| `Draw` | `@arcadekit/vgpu` and `@arcadekit/vgpu/Draw` |
-| `Copy` | `@arcadekit/vgpu/Copy` |
-| `Grade` | `@arcadekit/vgpu/Grade` |
-| `Shade` | `@arcadekit/vgpu/Shade` |
+| Module  | Import                                       |
+| ------- | -------------------------------------------- |
+| `Draw`  | `@arcadekit/vgpu` and `@arcadekit/vgpu/Draw` |
+| `Copy`  | `@arcadekit/vgpu/Copy`                       |
+| `Grade` | `@arcadekit/vgpu/Grade`                      |
+| `Shade` | `@arcadekit/vgpu/Shade`                      |
 
 Peers are `arcadekit`, `effect`, `vgpu`, and `@vgpu/wgsl`. The package imports `composeMatrix` and `instances` from `vgpu/scene`, and `instanceGeometry` from `vgpu/scene/gpu`. Those calls see a gpu that `runtime.init` returned. vgpu treats that gpu as one it created.
 
@@ -344,28 +346,28 @@ Present and layer failures are `Data.TaggedError` classes. A vgpu `code` is a fi
 
 ```ts
 export class OpenFailed extends Data.TaggedError("DrawOpenFailed")<{
-	readonly code: string
-	readonly cause: unknown
+  readonly code: string;
+  readonly cause: unknown;
 }> {}
 export class ShaderRejected extends Data.TaggedError("DrawShaderRejected")<{
-	readonly name: string
-	readonly code: string
-	readonly message: string
+  readonly name: string;
+  readonly code: string;
+  readonly message: string;
 }> {}
 export class Lost extends Data.TaggedError("DrawLost")<{
-	readonly reason: string
+  readonly reason: string;
 }> {}
 export class Full extends Data.TaggedError("DrawFull")<{
-	readonly name: string
-	readonly capacity: number
-	readonly count: number
+  readonly name: string;
+  readonly capacity: number;
+  readonly count: number;
 }> {}
 export class NoLens extends Data.TaggedError("DrawNoLens")<{}> {}
 export class Rejected extends Data.TaggedError("DrawRejected")<{
-	readonly code: string
-	readonly message: string
+  readonly code: string;
+  readonly message: string;
 }> {}
-export type Failure = Lost | Full | NoLens | Rejected
+export type Failure = Lost | Full | NoLens | Rejected;
 ```
 
 `OpenFailed` covers a failed `init`, including `VGPU-RING1-UNSUPPORTED` and `VGPU-FEATURE-UNSUPPORTED`, and a surface throw such as `VGPU-SURFACE-DUPLICATE` or `VGPU-SURFACE-CONTEXT`. `ShaderRejected` fails `App.make` when vgpu rejects a shader or a geometry layout, including `VGPU-SHADER-SOURCE-UNPREPARED`, `VGPU-MESH-ATTRIBUTE-UNMATCHED`, and `VGPU-MESH-FORMAT-MISMATCH`. `Lost` is a fulfilled `gpu.lost` or `VGPU-DEVICE-LOST`. `Rejected` is any other throw during submit, including `VGPU-CAMERA-VALUE` and `VGPU-SCENE-VALUE`.
@@ -376,39 +378,46 @@ export type Failure = Lost | Full | NoLens | Rejected
 
 ```ts
 export interface Drawn {
-	readonly name: string
-	readonly count: number
-	readonly worlds: Float32Array
+  readonly name: string;
+  readonly count: number;
+  readonly worlds: Float32Array;
 }
 
 export interface Submission {
-	readonly frame: {
-		readonly alpha: number
-		readonly delta: number
-		readonly count: number
-		readonly time: number
-	}
-	readonly lens: Lens
-	readonly size: { readonly width: number; readonly height: number; readonly dpr: number }
-	readonly copies: readonly Drawn[]
-	readonly grades: readonly string[]
+  readonly frame: {
+    readonly alpha: number;
+    readonly delta: number;
+    readonly count: number;
+    readonly time: number;
+  };
+  readonly lens: Lens;
+  readonly size: {
+    readonly width: number;
+    readonly height: number;
+    readonly dpr: number;
+  };
+  readonly copies: readonly Drawn[];
+  readonly grades: readonly string[];
 }
 
 export interface Recorder {
-	readonly layer: Layer.Layer<Device>
-	readonly frames: readonly Submission[]
+  readonly layer: Layer.Layer<Device>;
+  readonly frames: readonly Submission[];
 }
 ```
 
 ```ts
-const recorded = Draw.makeRecorder()
-const game = yield* Test.make(App.define({ plugins: [Rules, Painting] }), {
-	verifyFrames: true,
-}).pipe(Effect.provide(recorded.layer), Seed.withSeed(1))
-yield* game.step()
+const recorded = Draw.makeRecorder();
+const game =
+  yield *
+  Test.make(App.define({ plugins: [Rules, Painting] }), {
+    verifyFrames: true,
+  }).pipe(Effect.provide(recorded.layer), Seed.withSeed(1));
+yield * game.step();
 
-const rules = yield* Test.make(App.define({ plugins: [Rules] })).pipe(Seed.withSeed(1))
-yield* rules.step()
+const rules =
+  yield * Test.make(App.define({ plugins: [Rules] })).pipe(Seed.withSeed(1));
+yield * rules.step();
 ```
 
 `(yield* game.app.read(World)).hash()` equals the rules-only hash. `recorded.frames` has one entry. `worlds` is the column-major matrices `composeMatrix` would write after smoothing. The rules test does not import this package.
