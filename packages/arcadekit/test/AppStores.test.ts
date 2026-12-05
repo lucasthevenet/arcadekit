@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { createHash } from "node:crypto";
 
 import { assert, describe, expect, it, vi } from "@effect/vitest";

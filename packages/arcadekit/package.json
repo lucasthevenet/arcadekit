@@ -246,10 +246,8 @@
   },
   "devDependencies": {
     "@effect/platform-browser": "~4.1.4",
-    "@types/ws": "^8.18.2",
     "effect": "~4.1.4",
-    "tsx": "^4.23.15",
-    "ws": "^8.23.0"
+    "tsx": "^4.23.15"
   },
   "peerDependencies": {
     "@effect/platform-browser": "~4.1.0",

@@ -14,6 +14,9 @@
 //   arcadekit/Browser, Browser/<Module>   imports Effect, and may import @effect/platform-browser
 //   every other entry of it               imports Effect and nothing else
 //
+//   @arcadekit/net/Relay, @arcadekit/net/Message  imports Effect and nothing else
+//   every other entry of @arcadekit/net   imports arcadekit and Effect, and nothing else
+//
 //   every entry of @arcadekit/three imports arcadekit, Effect and Three.js, and nothing else
 //   every entry of @arcadekit/effect-ui imports arcadekit, Effect and Effect UI, and nothing else
 //
@@ -26,7 +29,7 @@
 
 /** An entry of a package, as its package.json's `exports` names it. */
 export interface Entry {
-  /** The key `exports` gives it, which a program imports it by: ".", "./Sound", "./Net/Session". */
+  /** The key `exports` gives it, which a program imports it by: ".", "./Sound", "./Browser/Audio". */
   readonly subpath: string;
   /** Its `source` condition, as a path in its package: "src/Sound.ts". */
   readonly file: string;
@@ -123,6 +126,16 @@ const rest: EntryRule = {
   page: false,
   says: "every entry of arcadekit but arcadekit/Browser and arcadekit/Browser/* imports Effect and nothing else, and does not reach src/Browser/: what only a page can use goes there",
 };
+const relay: EntryRule = {
+  may: isEffect,
+  page: false,
+  says: "@arcadekit/net/Relay and @arcadekit/net/Message import Effect and nothing else, so that a relay runs wherever Effect does, with no app and no session",
+};
+const net: EntryRule = {
+  may: (name) => isArcadekit(name) || isEffect(name),
+  page: false,
+  says: "every entry of @arcadekit/net but Relay and Message imports arcadekit and Effect, its peers, and nothing else, and names nothing only a page has",
+};
 const three: EntryRule = {
   may: (name) => isArcadekit(name) || isEffect(name) || isThree(name),
   // Three.js draws in a page.
@@ -142,6 +155,8 @@ const within = new Map<EntryRule, readonly EntryRule[]>([
   [ecs, [ecs]],
   [rest, [rest, ecs]],
   [browser, [browser, rest, ecs]],
+  [relay, [relay]],
+  [net, [net, relay]],
   [three, [three]],
   [effectUi, [effectUi]],
 ]);
@@ -166,6 +181,11 @@ export const packages: readonly PackageRules[] = [
       }
       return file.startsWith("src/Browser/") ? browser : rest;
     },
+  },
+  {
+    dir: "net",
+    ofFile: (file) =>
+      file === "src/Relay.ts" || file === "src/Message.ts" ? relay : net,
   },
   { dir: "three", ofFile: () => three },
   { dir: "effect-ui", ofFile: () => effectUi },

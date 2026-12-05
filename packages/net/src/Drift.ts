@@ -1,4 +1,3 @@
-import type * as Action from "arcadekit/Action";
 /**
  * Peers that are no longer playing the same game, and how they find out.
  *
@@ -10,6 +9,7 @@ import type * as Action from "arcadekit/Action";
  * has sent its own and the tick is final, and stops with `Drifted` at the
  * first tick whose hashes differ.
  */
+import type * as Action from "arcadekit/Action";
 import { Data } from "effect";
 
 import type { Made } from "./Message.ts";

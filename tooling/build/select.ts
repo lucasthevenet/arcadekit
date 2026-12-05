@@ -34,6 +34,7 @@ export const READS: Readonly<Record<string, readonly RegExp[]>> = {
   // Each globs its package's source, so a new module is in its list.
   "packages/arcadekit/test/Entries.test.ts": [/^packages\/arcadekit\/src\//u],
   "packages/effect-ui/test/Entries.test.ts": [/^packages\/effect-ui\/src\//u],
+  "packages/net/test/Entries.test.ts": [/^packages\/net\/src\//u],
   "packages/three/test/Entries.test.ts": [/^packages\/three\/src\//u],
   "examples/page/src/page.test.ts": [/^examples\/page\/src\//u],
   // Runs the compiler on a game that imports both packages.

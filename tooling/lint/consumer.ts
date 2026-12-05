@@ -3,8 +3,8 @@
 // and then compiles the files this writes into it, against dist/, without the `source` condition.
 //
 // An entry's member named after another entry, the index's `Transform3d` beside
-// `arcadekit/Transform3d` or `Net`'s `Message` beside `arcadekit/Net/Message`, is that entry: the
-// same module at run time, and a value of its module's type (#389).
+// `arcadekit/Transform3d` or @arcadekit/net's `Message` beside `@arcadekit/net/Message`, is that
+// entry: the same module at run time, and a value of its module's type (#389).
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -19,7 +19,12 @@ const load = (specifier: string): Promise<Record<string, unknown>> =>
 
 const problems: string[] = [];
 const checks: string[] = [];
-for (const name of ["arcadekit", "@arcadekit/three", "@arcadekit/effect-ui"]) {
+for (const name of [
+  "arcadekit",
+  "@arcadekit/net",
+  "@arcadekit/three",
+  "@arcadekit/effect-ui",
+]) {
   const pkg: unknown = JSON.parse(
     readFileSync(path.join(dir, "node_modules", name, "package.json"), "utf-8")
   );

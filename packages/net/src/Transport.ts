@@ -1,5 +1,3 @@
-import { Rng } from "arcadekit/Ecs";
-import type * as Save from "arcadekit/Save";
 /**
  * Transports carry a session's messages to the other peers.
  *
@@ -35,6 +33,8 @@ import type * as Save from "arcadekit/Save";
  * - `Transport.makeHub` is an in-memory network for tests, which delays and
  *   reorders messages as it is told.
  */
+import { Rng } from "arcadekit/Ecs";
+import type * as Save from "arcadekit/Save";
 import {
   Cause,
   Context,

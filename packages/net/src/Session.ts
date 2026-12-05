@@ -1,8 +1,3 @@
-import * as App from "arcadekit/App";
-import type { Paced } from "arcadekit/Driver";
-import * as Plugin from "arcadekit/Plugin";
-import type * as Save from "arcadekit/Save";
-import * as Timeline from "arcadekit/Timeline";
 /**
  * A session is one peer of a game played on several machines. It makes its
  * app, steps it, and exchanges with the other peers what their players do.
@@ -78,6 +73,11 @@ import * as Timeline from "arcadekit/Timeline";
  *   yield* session.app.enqueue(Leave)   // the game's own action for it
  *   yield* session.leave                // its last message says so
  */
+import * as App from "arcadekit/App";
+import type { Paced } from "arcadekit/Driver";
+import * as Plugin from "arcadekit/Plugin";
+import type * as Save from "arcadekit/Save";
+import * as Timeline from "arcadekit/Timeline";
 import { Data, Effect } from "effect";
 
 import type * as Drift from "./Drift.ts";

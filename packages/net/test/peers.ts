@@ -1,10 +1,10 @@
-import { Input, Query, Seed, World } from "arcadekit";
-import { World as EcsWorld } from "arcadekit/Ecs";
-import type { ReadingWorld } from "arcadekit/Services";
 /**
  * What the tests of several peers share: peers of the coin game in one
  * process, and a network made by hand that delays and reorders.
  */
+import { Input, Query, Seed, World } from "arcadekit";
+import { World as EcsWorld } from "arcadekit/Ecs";
+import type { ReadingWorld } from "arcadekit/Services";
 import { Cause, Effect, Exit } from "effect";
 
 import {

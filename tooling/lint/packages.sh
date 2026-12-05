@@ -16,7 +16,7 @@ mkdir -p "$consumer"
 echo '{ "type": "module" }' >"$consumer/package.json"
 
 failed=()
-for name in arcadekit three effect-ui; do
+for name in arcadekit net three effect-ui; do
   dir="$root/packages/$name"
   tarball="$(cd "$dir" && "$root/node_modules/.bin/bun" pm pack --quiet --destination "$out" | tail -n 1)"
   if tar -xzOf "$tarball" package/package.json | grep -q '"workspace:'; then
@@ -51,4 +51,4 @@ if ((${#failed[@]} > 0)); then
   echo "Failed: ${failed[*]}" >&2
   exit 1
 fi
-echo "arcadekit, @arcadekit/three and @arcadekit/effect-ui pass publint, attw and the consumer check."
+echo "arcadekit, @arcadekit/net, @arcadekit/three and @arcadekit/effect-ui pass publint, attw and the consumer check."

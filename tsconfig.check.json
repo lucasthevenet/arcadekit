@@ -7,6 +7,7 @@
   "references": [
     { "path": "./packages/arcadekit" },
     { "path": "./packages/arcadekit/bench" },
+    { "path": "./packages/net" },
     { "path": "./packages/three" },
     { "path": "./packages/three/bench" },
     { "path": "./packages/effect-ui" },
