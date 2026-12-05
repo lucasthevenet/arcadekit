@@ -2090,23 +2090,6 @@ const tagOf = (superClass: unknown): string | undefined => {
 };
 
 /**
- * What an error's tag begins with: the namespace a game reads its class after. Where another
- * entry of the package has a file of the same name, the one in a folder goes after its folder
- * too, as `Net/Message.ts` is "NetMessage" beside `Message.ts`, so the two share no tag.
- */
-const tagged = (
-  file: string,
-  namespace: string,
-  entries: ReadonlySet<string>
-): string => {
-  const folder = basename(dirname(file));
-  const shared = [...entries].some(
-    (other) => other !== file && basename(other) === basename(file)
-  );
-  return shared && folder !== "src" ? `${folder}${namespace}` : namespace;
-};
-
-/**
  * The names of a module's types and errors, as modules.md says them: a type is named for what
  * it is after the namespace a game reads it after, which it does not repeat, and an error's tag
  * is that namespace and its class together.
@@ -2158,7 +2141,7 @@ const names: Rule = {
           return;
         }
         const tag = tagOf(declaration.superClass);
-        const wanted = `${tagged(file, namespace, workspace.entries)}${name}`;
+        const wanted = `${namespace}${name}`;
         if (tag !== undefined && tag !== wanted) {
           context.report({
             node: id,

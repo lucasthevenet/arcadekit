@@ -1171,21 +1171,6 @@ new RuleTester().run("names", plugin.rules.names, {
       "packages/kit/src/Mod.ts"
     ),
     named(
-      "of two modules of one name, the error of the one in a folder is tagged after its folder too",
-      {
-        "packages/kit/package.json": JSON.stringify({
-          name: "kit",
-          exports: {
-            "./Mod": { source: "./src/Mod.ts" },
-            "./Far/Mod": { source: "./src/Far/Mod.ts" },
-          },
-        }),
-        "packages/kit/src/Mod.ts": `import { Data } from "effect";\nexport class Refused extends Data.TaggedError("ModRefused")<{}> {}\n`,
-        "packages/kit/src/Far/Mod.ts": `import { Data } from "effect";\nexport class Refused extends Data.TaggedError("FarModRefused")<{}> {}\n`,
-      },
-      "packages/kit/src/Far/Mod.ts"
-    ),
-    named(
       "a part's names are read after the module that gives them again",
       {
         "packages/kit/src/Part.ts": `export interface PartShape {}\n`,
@@ -1224,29 +1209,6 @@ new RuleTester().run("names", plugin.rules.names, {
         "packages/kit/src/Part.ts"
       ),
       errors: [{ message: /^ModShape repeats Mod/u }],
-    },
-    {
-      ...named(
-        "of two modules of one name, the error of the one in a folder has the other's tag",
-        {
-          "packages/kit/package.json": JSON.stringify({
-            name: "kit",
-            exports: {
-              "./Mod": { source: "./src/Mod.ts" },
-              "./Far/Mod": { source: "./src/Far/Mod.ts" },
-            },
-          }),
-          "packages/kit/src/Mod.ts": `export {};\n`,
-          "packages/kit/src/Far/Mod.ts": `import { Data } from "effect";\nexport class Refused extends Data.TaggedError("ModRefused")<{}> {}\n`,
-        },
-        "packages/kit/src/Far/Mod.ts"
-      ),
-      errors: [
-        {
-          message:
-            /^Refused's tag is "ModRefused"\. An error's tag is its namespace and its class together, "FarModRefused"/u,
-        },
-      ],
     },
     ...[
       `export class Refused extends Data.TaggedError("Refused")<{}> {}`,
