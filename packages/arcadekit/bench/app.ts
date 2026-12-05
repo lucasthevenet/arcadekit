@@ -3,7 +3,8 @@
  * systems that do no work, with and without a condition, a frame of ten, and
  * the input stage, a view, cues, music and a game at rest, and the message a
  * peer writes for each tick. These are the fixed costs a game pays every tick
- * or frame, whatever its world holds.
+ * or frame, whatever its world holds. And what a horde's hits cost, as the
+ * events its rules emit for its views.
  *
  * `bench/accessors.ts` reports these with the rest of the package's, and
  * `bench/compare.ts --suite app` runs them for two builds, turn and turn
@@ -21,7 +22,7 @@
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
-import { Effect, Exit, Layer } from "effect";
+import { Effect, Exit, Layer, Schema } from "effect";
 
 import {
   Action,
@@ -484,6 +485,72 @@ const drawingIdle = (): number =>
     })
   );
 
+/** How many hits a tick of a full horde makes: a damage number and a sound for each. */
+const HITS = 300;
+// A damage number and a sound to play, as the events a game's rules emit for
+// its views: `Damaged` of five fields, and `Cued` of two. The frame stage
+// reads them, and the world holds neither.
+const Damaged = Event.define(
+  "bench/Damaged",
+  Schema.Struct({
+    x: Schema.Number,
+    y: Schema.Number,
+    z: Schema.Number,
+    amount: Schema.Number,
+    kind: Schema.Int,
+  })
+);
+const Cued = Event.define(
+  "bench/Cued",
+  Schema.Struct({
+    cue: Schema.Literals(["hits", "crits", "kills"]),
+    ref: Schema.Int,
+  })
+);
+
+/** A tick that emits a full horde's hits: a damage number and a sound each. */
+const Hit = System.tick("bench/Hit", function* () {
+  const damaged = yield* Event.Emitter(Damaged);
+  const cued = yield* Event.Emitter(Cued);
+  for (let i = 0; i < HITS; i++) {
+    damaged.emit({ x: i, y: 1, z: 2, amount: 10, kind: 0 });
+    cued.emit({ cue: "hits", ref: 0 });
+  }
+});
+
+/**
+ * Median milliseconds of a tick of a full horde's hits and the frame that
+ * draws them: 300 damage numbers and 300 sounds a tick, which a frame system
+ * reads. With `hashed`, a hash check every tick.
+ */
+const hitting = (hashed: boolean): number =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      // Each frame follows one tick, and reads every event of it.
+      const Draw = System.frame("bench/Draw", function* () {
+        const damage = (yield* Event.Reader(Damaged)).read();
+        const cues = (yield* Event.Reader(Cued)).read();
+        let dealt = 0;
+        for (const { amount } of damage) {
+          dealt += amount;
+        }
+        if (damage.length + cues.length !== HITS * 2 || dealt !== HITS * 10) {
+          throw new Error(
+            `A frame after a tick of ${HITS * 2} events read ${damage.length + cues.length}, of ${dealt} damage.`
+          );
+        }
+      });
+      const app = yield* App.make(App.define({ systems: [Hit, Draw] }), {
+        hashEvery: hashed ? 1 : 0,
+      }).pipe(Seed.withSeed(0));
+      return yield* measureEffect(
+        () => Effect.andThen(app.tick(DT), app.frame()),
+        5000,
+        1000
+      );
+    })
+  );
+
 /** Median milliseconds of writing a peer's message for a tick as bytes, as a transport does to send it. */
 const encoding = (): number => {
   const message: Message.Message = {
@@ -657,6 +724,20 @@ export const variants: Record<string, Variant> = {
     unit: "matches",
     label: "app.frame: cues for two events, one cue played",
     run: () => sounding(true),
+  },
+
+  // A full horde's hits: 300 damage numbers and 300 sounds a tick, read by a
+  // frame system, as a game's rules emit them for its views. A tick and the
+  // frame after it, with no hash check and with one every tick.
+  hits: {
+    unit: "matches",
+    label: "app.tick and app.frame: 600 events of objects, read in the frame",
+    run: () => hitting(false),
+  },
+  hitsHashed: {
+    unit: "matches",
+    label: "app.tick and app.frame: the same, with a hash check every tick",
+    run: () => hitting(true),
   },
 
   musicSame: {
