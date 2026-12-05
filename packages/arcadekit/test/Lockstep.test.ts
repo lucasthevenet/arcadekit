@@ -628,7 +628,7 @@ describe("a lockstep session", () => {
   );
 
   it.effect(
-    "refuses an action queued in a save the same way once it is loaded, and the refusal's JSON form decodes to it",
+    "refuses an action queued in a save the same way once it is loaded",
     () =>
       Effect.gen(function* () {
         const going = yield* game();
@@ -658,20 +658,6 @@ describe("a lockstep session", () => {
           from: "grace",
         };
         expect(untaken).toEqual([refused, refused]);
-        const { codec } = Action.rejected(Take);
-        const json = Schema.encodeUnknownExit(codec)(refused);
-        assert(Exit.isSuccess(json));
-        expect(json.value).toEqual({
-          payload: { by: "grace", coin },
-          error: { _tag: "NoSuchCoin", coin },
-          from: "grace",
-        });
-        const decoded = Schema.decodeUnknownExit(codec)(
-          JSON.parse(JSON.stringify(json.value))
-        );
-        assert(Exit.isSuccess(decoded));
-        expect(decoded.value).toEqual(refused);
-        expect(decoded.value.error).toBeInstanceOf(NoSuchCoin);
         expect((yield* loaded.read(World)).hash()).toBe(
           (yield* going.read(World)).hash()
         );

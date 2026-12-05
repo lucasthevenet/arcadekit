@@ -26,11 +26,11 @@
  * Only the simulation emits. No log holds an event, so code outside the
  * simulation issues an action whose handler emits the event.
  *
- * The event's schema gives the payload its type. Emitting is a plain call
+ * The event's schema gives the payload its type, and nothing else: an event
+ * is never written down, so no payload is encoded. Emitting is a plain call
  * that validates nothing.
  */
-import { Schema } from "effect";
-import type { Effect } from "effect";
+import type { Effect, Schema } from "effect";
 
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { EventBus, defining } from "./EventBus.ts";
@@ -39,6 +39,8 @@ import { Events } from "./Services.ts";
 import type { Sim } from "./Services.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
+
+declare const Types: unique symbol;
 
 /**
  * The handle to one event type that `yield* Event.Reader(SomeEvent)` gives
@@ -82,12 +84,11 @@ export class Event<P> {
   /** Which of the two kinds it is: a `Message.Message` has `"message"`. */
   readonly kind = "event";
   readonly name: string;
-  /** Converts a payload to and from JSON. Derived from the event's schema. */
-  readonly codec: Schema.Codec<P, unknown>;
+  /** @internal Holds no value. It carries the payload's type. */
+  declare readonly [Types]?: { readonly payload: P };
 
-  constructor(name: string, codec: Schema.Codec<P, unknown>) {
+  constructor(name: string) {
     this.name = name;
-    this.codec = codec;
     defining(this as Event<unknown>);
   }
 }
@@ -167,11 +168,8 @@ export function define<S extends Schema.Codec<unknown, unknown>>(
   name: string,
   payload: S
 ): Event<S["Type"]>;
-export function define(
-  name: string,
-  payload: Schema.Codec<unknown, unknown> = Schema.Void
-): Event<unknown> {
-  return new Event<unknown>(name, Schema.toCodecJson(payload));
+export function define(name: string): Event<unknown> {
+  return new Event<unknown>(name);
 }
 
 /**
