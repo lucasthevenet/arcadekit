@@ -336,9 +336,9 @@ export function to(
  * Removes what the save holds under a name the game no longer has: a
  * component, a relation, a tag or a singleton, and every entity's values of
  * it, a state with the tags of the entities scoped to its values, the
- * messages of the name waiting to be read, and the actions of the name queued. The
- * entities remain, and two tables that only a removed component kept apart
- * are merged.
+ * messages of the name waiting to be read, and the actions of the name
+ * queued. The entities remain, and two tables that only a removed component
+ * kept apart are merged.
  *
  *   Migrate.drop("hangar/Crane")
  *
