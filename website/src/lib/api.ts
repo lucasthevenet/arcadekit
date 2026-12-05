@@ -279,14 +279,9 @@ const commentLines = (value: string): string[] =>
     .trim()
     .split("\n");
 
-/** The words of a fence's info. A quoted `name="a view the UI reads"` stays one word. */
 const fenceTokens = (info: string): string[] =>
   info.trim().match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/gu) ?? [];
 
-/**
- * The info a page shows for a fence CI runs, or `undefined` when the fence is not one.
- * `typescript` is shown as `ts`. The `import.meta.vitest` and `name=` words are left out.
- */
 const runnableFence = (info: string): string | undefined => {
   const tokens = fenceTokens(info);
   const language = tokens[0]?.toLowerCase();
@@ -303,7 +298,6 @@ const runnableFence = (info: string): string | undefined => {
   return ["ts", ...rest].join(" ");
 };
 
-/** A fence closer: a line of backticks at least as long as its opener. */
 const fenceCloses = (line: string, marker: string): boolean => {
   const ticks = line.trim();
   return (
@@ -313,7 +307,6 @@ const fenceCloses = (line: string, marker: string): boolean => {
   );
 };
 
-/** The run the scan is in: an indented sketch, or a fence that stays open until its closer. */
 type OpenRun =
   | { kind: "sketch"; lines: string[] }
   | { kind: "fence"; marker: string; info: string; lines: string[] };
