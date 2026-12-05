@@ -1054,6 +1054,56 @@ describe("what the frame stage reads", () => {
   );
 });
 
+describe("an event, which the world never holds", () => {
+  const Shown = Event.define("fr/Shown", Schema.Struct({ at: Schema.Int }));
+  const Show = System.tick("fr/Show", function* () {
+    (yield* Event.Emitter(Shown)).emit({ at: (yield* Time).tick });
+  });
+
+  it.effect(
+    "is heard once by the frame stage, the input stage and outside code, and never waits in the world",
+    () =>
+      Effect.gen(function* () {
+        const heard = { frame: [] as number[], input: [] as number[] };
+        const Draw = System.frame("fr/Draw", function* () {
+          heard.frame.push(
+            ...(yield* Event.Reader(Shown)).read().map(({ at }) => at)
+          );
+        });
+        const Keys = System.input("fr/Keys", function* () {
+          heard.input.push(
+            ...(yield* Event.Reader(Shown)).read().map(({ at }) => at)
+          );
+        });
+        let bus: Event.ReadingEvents | undefined;
+        const Keep = System.tick("fr/Keep", function* () {
+          bus = yield* Effect.service(Events);
+        });
+        const app = yield* App.make(
+          App.define({ systems: [Show, Keep, Draw, Keys] })
+        ).pipe(Seed.withSeed(0));
+        yield* app.input();
+        yield* app.tick(1);
+        yield* app.frame();
+        // Outside code hears what is emitted from when it asks.
+        const outside = bus!.handle(Shown);
+        yield* app.input();
+        yield* app.tick(1);
+        yield* app.tick(1);
+        yield* app.frame();
+        yield* app.input();
+        yield* app.frame();
+        yield* app.input();
+        expect(heard).toEqual({ frame: [1, 2, 3], input: [1, 2, 3] });
+        expect(outside.read().map(({ at }) => at)).toEqual([2, 3]);
+        expect(outside.read()).toEqual([]);
+        const { events, stores } = yield* app.inspect();
+        expect(events).toEqual({ "fr/Shown": [{ at: 3 }] });
+        expect(stores[Message.STORE]).toBeUndefined();
+      })
+  );
+});
+
 describe("a frame stage that is checked", () => {
   const Sneak = (how: "raw" | "random" | "none") =>
     System.frame("Sneak", function* () {

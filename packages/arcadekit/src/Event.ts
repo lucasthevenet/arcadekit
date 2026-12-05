@@ -1,31 +1,30 @@
 /**
- * Events let systems and handlers signal that something happened,
- * without knowing about each other.
+ * Events tell the views of a game what happened in it: the frame stage, the
+ * input stage and code outside the simulation, such as sound and a UI.
  *
- *   const Collided = Event.define("physics/Collided", Schema.Struct({ a: EntityId, b: EntityId }))
+ *   const Fell = Event.define("game/Fell", Schema.Struct({ who: Schema.String }))
  *
  *   // in a system of the tick
- *   const collided = yield* Event.Emitter(Collided)
- *   collided.emit({ a, b })                 // plain call, fine inside loops
+ *   const fell = yield* Event.Emitter(Fell)
+ *   fell.emit({ who })                      // plain call, fine inside loops
  *
- *   // in any stage
- *   for (const hit of (yield* Event.Reader(Collided)).read()) ...
+ *   // in a system of the frame stage or the input stage
+ *   for (const { who } of (yield* Event.Reader(Fell)).read()) ...
  *
- * Every system sees every event exactly once, whatever order the systems run
- * in. A system that runs before the emitter sees the event on the next tick,
- * so an event emitted while systems run is kept until the end of the
- * following tick. The emitter itself reads the event on its next run. A
- * system or a handler reads only what was emitted before its run began, so
- * an entity that an event names is spawned by the time the event is read. An
- * event that a dispatched action's handler emits between ticks is dropped at
- * the end of the next tick.
+ * The world never holds an event. A save, the hash and a capture leave it
+ * out, so a tick can emit hundreds at no cost to them. The code of the tick
+ * doesn't read one: a system of the tick or a handler that asks for an
+ * `Event.Reader` throws. What a rule of the game reads is a `Message`.
+ *
+ * Each system of the frame stage and the input stage hears each event once,
+ * once the code that emitted it has run. After a session takes a game back
+ * to run the same ticks again, each event of those ticks is heard once.
+ * After a game goes back and plays on, as an undo does, its events are heard
+ * afresh. An event that an action's handler emitted before it refused the
+ * action is never heard. `app.inspect().events` lists those of the last tick.
  *
  * Only the simulation emits. No log holds an event, so code outside the
  * simulation issues an action whose handler emits the event.
- *
- * A system that `System.runIf` has disabled misses the events of the ticks it
- * skipped. When it runs again, those events are gone, and so are the changes
- * its change queries would have seen in them.
  *
  * The event's schema gives the payload its type. Emitting is a plain call
  * that validates nothing.
@@ -43,17 +42,14 @@ import type { Given } from "./Util/lookup.ts";
 
 /**
  * The handle to one event type that `yield* Event.Reader(SomeEvent)` gives
- * the code of any stage, which reads the events its holder has not seen yet.
- * To emit, the code of the tick asks for `yield* Event.Emitter(SomeEvent)`.
+ * a system of the frame stage or the input stage, which reads the events its
+ * holder has not heard yet. To emit, the code of the tick asks for
+ * `yield* Event.Emitter(SomeEvent)`.
  *
  * @category Models
  */
 export interface Reader<P> {
-  /**
-   * Returns the events not yet seen through this handle, oldest first. In the
-   * tick, they are the events emitted before the code reading them began to
-   * run.
-   */
+  /** Returns the events not yet heard through this handle, oldest first. */
   readonly read: () => readonly P[];
 }
 
@@ -76,9 +72,9 @@ export interface Emitter<P> {
 }
 
 /**
- * An event type, as `Event.define` makes it. The code of any stage reads it
- * with `yield* Event.Reader(SomeEvent)`, and the code of the tick emits it
- * with `yield* Event.Emitter(SomeEvent)`.
+ * An event type, as `Event.define` makes it. A system of the frame stage or
+ * the input stage reads it with `yield* Event.Reader(SomeEvent)`, and the
+ * code of the tick emits it with `yield* Event.Emitter(SomeEvent)`.
  *
  * @category Models
  */
@@ -114,9 +110,12 @@ const readerOf = <P>(given: Given, event: Event<P>): Reader<P> => {
 
 /**
  * Asks for an event's `Event.Reader` in the current app, which reads the
- * events its holder has not seen yet. The code of any stage can ask.
+ * events its holder has not heard yet. A system of the frame stage or the
+ * input stage asks, and so can code outside the simulation. The code of the
+ * tick that asks throws: the world never holds an event, and the tick reads
+ * a `Message`.
  *
- *   for (const hit of (yield* Event.Reader(Collided)).read()) ...
+ *   for (const { who } of (yield* Event.Reader(Fell)).read()) ...
  *
  * @category Capabilities
  */
@@ -139,8 +138,8 @@ const emitterOf = <P>(given: Given, event: Event<P>): Emitter<P> => {
  * Asking for it adds `Sim` to the system's requirements, and a
  * system of the frame or input stage that requires `Sim` doesn't compile.
  *
- *   const collided = yield* Event.Emitter(Collided)
- *   collided.emit({ a, b })
+ *   const fell = yield* Event.Emitter(Fell)
+ *   fell.emit({ who })
  *
  * @category Capabilities
  */
@@ -157,9 +156,9 @@ export const Emitter = <P>(
  *
  * **Gotchas**
  *
- * An event's name identifies it in an app and in a save, so prefix each name
- * with its feature. When two different events share a name, the second throws
- * the first time an app uses it.
+ * An event's name identifies it in an app, as a message's does, so prefix
+ * each name with its feature. When two different events or messages share a
+ * name, the second throws the first time an app uses it.
  *
  * @category Constructors
  */
@@ -183,6 +182,9 @@ export function define(
  * @category Models
  */
 export interface ReadingEvents {
-  /** Returns a handle to an event or a message, which reads it. */
+  /**
+   * Returns a handle to an event or a message, which reads it. Asked by the
+   * code of the tick for an event, it throws.
+   */
   handle<P>(def: Event<P> | Message<P>): Reader<P>;
 }

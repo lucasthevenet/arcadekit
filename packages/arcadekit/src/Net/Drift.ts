@@ -28,7 +28,7 @@ import type { Made } from "./Message.ts";
  * ticks.
  *
  * What is compared is the world's hash, which covers the actions queued for
- * the next tick and the events waiting to be read. A difference it doesn't
+ * the next tick and the messages waiting to be read. A difference it doesn't
  * cover, such as how far a system has read or a system's own variables, is
  * found only once it reaches the world, and the report names that tick.
  *

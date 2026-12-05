@@ -940,6 +940,74 @@ describe("what the stages between ticks hear across a rewind", () => {
         })
     );
   });
+
+  describe("an event, which no moment holds", () => {
+    const Shone = Event.define("rw/Shone", Schema.Struct({ n: Schema.Int }));
+    // Each tick shines its number, and once more for each bell.
+    const Shine = System.tick("rw/Shine", function* () {
+      const shone = yield* Event.Emitter(Shone);
+      const { tick } = yield* Time;
+      shone.emit({ n: tick });
+      (yield* Query.View(Bells)).each((bell) =>
+        shone.emit({ n: tick * 100 + bell.extra })
+      );
+    });
+    const shining = () => {
+      const heard: number[] = [];
+      const Draw = System.frame("rw/Draw", function* () {
+        heard.push(...(yield* Event.Reader(Shone)).read().map(({ n }) => n));
+      });
+      const game = App.define({ systems: [Shine, Draw], handlers: [louder] });
+      return { heard, game };
+    };
+    const held = (moment: Timeline.Moment) =>
+      Timeline.contents(moment).stores[Message.STORE];
+
+    it.effect("is heard once when a session runs the same ticks again", () =>
+      Effect.gen(function* () {
+        const { heard, game: Shining } = shining();
+        const built = yield* Build.build(Shining, {}).pipe(Seed.withSeed(0));
+        const session = steered(built);
+        const { app } = session;
+        yield* session.tick(DELTA);
+        yield* app.frame();
+        const back = yield* session.capture();
+        expect(held(back)).toBeUndefined();
+        yield* session.tick(DELTA);
+        yield* session.tick(DELTA);
+        yield* app.frame();
+        expect(heard).toEqual([1, 2, 3]);
+        heard.length = 0;
+        // Run again with a bell that shines on tick 3: only that is new.
+        yield* session.rewind(back);
+        yield* session.tick(DELTA);
+        yield* app.enqueue(Louder, { by: 7 });
+        yield* session.tick(DELTA);
+        yield* app.frame();
+        expect(heard).toEqual([307]);
+        yield* session.tick(DELTA);
+        yield* app.frame();
+        expect(heard).toEqual([307, 4, 407]);
+      })
+    );
+
+    it.effect("is heard afresh when the game plays on from a moment", () =>
+      Effect.gen(function* () {
+        const { heard, game: Shining } = shining();
+        const app = yield* App.make(Shining).pipe(Seed.withSeed(0));
+        yield* app.tick(DELTA);
+        const back = yield* captured(app);
+        expect(held(back)).toBeUndefined();
+        yield* app.tick(DELTA);
+        yield* app.frame();
+        expect(heard).toEqual([1, 2]);
+        yield* Timeline.rewind(app, back);
+        yield* app.tick(DELTA);
+        yield* app.frame();
+        expect(heard).toEqual([1, 2, 2]);
+      })
+    );
+  });
 });
 
 describe("what the stages between ticks visit across a rewind", () => {

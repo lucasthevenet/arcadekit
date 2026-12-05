@@ -188,7 +188,7 @@ export interface Loop {
   /**
    * Whether the game has come to rest, `app.settled`: its last tick changed
    * nothing but its time, no action was dispatched since, no action is
-   * queued, no fiber waits, every event has been read and no state has a
+   * queued, no fiber waits, every message has been read and no state has a
    * move to make.
    */
   readonly settled: () => boolean;
@@ -226,7 +226,7 @@ export const make = (parts: Parts): Loop => {
 
   /**
    * Gives each system of a list its turn, in order. Each runs as itself:
-   * it reads the events, and what changed, from a place of its own, which
+   * it reads the messages and events, and what changed, from a place of its own, which
    * for a stage between ticks is apart from the simulation's and never
    * saved. In a tick, its commands are applied when it has run, and
    * `observed`, whoever stepped the tick is told. Between ticks there is

@@ -577,7 +577,7 @@ describe("events with a schema", () => {
           Seed.withSeed(0)
         );
         expect(yield* thrown(app.tick(1))).toThrow(
-          /Two different events are both named "sc\/Hit"/
+          /Two different messages are both named "sc\/Hit"/
         );
         // Each on its own, in an app of its own, is fine.
         const Alone = System.tick("Alone", function* () {

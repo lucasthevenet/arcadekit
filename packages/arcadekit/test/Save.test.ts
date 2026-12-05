@@ -521,6 +521,40 @@ describe("a saved game", () => {
       })
   );
 
+  it.effect("holds no event, and loads to a game that hashes as it did", () =>
+    Effect.gen(function* () {
+      const Shone = Event.define("sv/Shone", Schema.Struct({ n: Schema.Int }));
+      const Shine = System.tick("sv/Shine", function* () {
+        const shone = yield* Event.Emitter(Shone);
+        for (let n = 0; n < 3; n++) {
+          shone.emit({ n });
+        }
+      });
+      const heard: number[] = [];
+      const Draw = System.frame("sv/Draw", function* () {
+        heard.push(...(yield* Event.Reader(Shone)).read().map(({ n }) => n));
+      });
+      const Shining = App.define({ systems: [Shine, Draw] });
+      const app = yield* App.make(Shining, { hashEvery: 0 }).pipe(
+        Seed.withSeed(21)
+      );
+      yield* app.tick(1);
+      yield* app.frame();
+      expect(heard).toEqual([0, 1, 2]);
+      const save = unwrap(yield* Effect.exit(Save.make(app)));
+      expect(stored(save, Message.STORE)).toBeUndefined();
+      const loaded = yield* App.make(Shining, { save, hashEvery: 1 }).pipe(
+        Seed.withSeed(0)
+      );
+      expect((yield* loaded.read(World)).hash()).toBe(
+        (yield* app.read(World)).hash()
+      );
+      yield* loaded.tick(1);
+      yield* loaded.frame();
+      expect(heard).toEqual([0, 1, 2, 0, 1, 2]);
+    })
+  );
+
   it.effect("does not run setup again, and the game goes on", () =>
     Effect.gen(function* () {
       setups = 0;
@@ -1195,7 +1229,7 @@ describe("a save that cannot be loaded", () => {
         expect(error).toBeInstanceOf(SnapshotError);
         expect(error?.problem).toBe("store changed");
         expect(error?.message).toMatch(
-          /^Can't load the "sv\/Sounded" events waiting to be read: one is in a form that is no longer taken: /
+          /^Can't load the "sv\/Sounded" messages waiting to be read: one is in a form that is no longer taken: /
         );
       })
   );
@@ -1250,7 +1284,7 @@ describe("a save that cannot be loaded", () => {
         expect(error).toBeInstanceOf(SnapshotError);
         expect(error?.problem).toBe("store changed");
         expect(error?.message).toBe(
-          'The snapshot holds an event named "sv/Never" waiting to be read, which this program doesn\'t define: it was renamed or removed since.'
+          'The snapshot holds a message named "sv/Never" waiting to be read, which this program doesn\'t define: it was renamed or removed since.'
         );
       })
   );
@@ -1685,8 +1719,39 @@ describe("a save written by another build of the game", () => {
         yield* Save.load(app, older).pipe(loggingTo(logged));
         expect(yield* waitingIn).toEqual([heard]);
         const warning =
-          'The save differs from the game, and the load fitted it: 3 "sv/Removed" events waiting to be read were dropped, as the game no longer defines the event.';
+          'The save differs from the game, and the load fitted it: 3 "sv/Removed" messages waiting to be read were dropped, as the game no longer defines the message.';
         expect(logged).toEqual([warning, warning]);
+      })
+  );
+
+  it.effect(
+    "drops without a word the waiting messages of a name the game now defines as an event, which no world holds",
+    () =>
+      Effect.gen(function* () {
+        const GlowedThen = Message.define(
+          "sv/Glowed",
+          Schema.Struct({ n: Schema.Int })
+        );
+        const save = yield* savedBy(
+          Effect.map(Message.Emitter(GlowedThen), (glowed) => {
+            glowed.emit({ n: 1 });
+          })
+        );
+        expect(stored(save, Message.STORE)).toEqual([
+          { name: "sv/Glowed", waiting: [{ n: 1 }], read: {} },
+        ]);
+        // The program defines the name as an event since.
+        Event.define("sv/Glowed", Schema.Struct({ n: Schema.Int }));
+        const fitted = yield* Save.fit(App.define({}), save);
+        expect(fitted.changes).toEqual([]);
+        expect(stored(fitted.save, Message.STORE)).toEqual([]);
+        const logged: string[] = [];
+        const app = unwrap(yield* loadedBy(save).pipe(loggingTo(logged)));
+        yield* Save.load(app, save).pipe(loggingTo(logged));
+        expect(logged).toEqual([]);
+        expect(
+          stored(unwrap(yield* Effect.exit(Save.make(app))), Message.STORE)
+        ).toBeUndefined();
       })
   );
 
@@ -1767,7 +1832,7 @@ describe("a save written by another build of the game", () => {
         yield* fresh.tick(1 / 60);
         expect(heard).toEqual({ "sv/Early": [2, 4], "sv/Mid": [4] });
         const warning =
-          'The save differs from the game, and the load fitted it: 2 "sv/Ping" events waiting to be read were dropped, in a form the event\'s schema no longer takes.';
+          'The save differs from the game, and the load fitted it: 2 "sv/Ping" messages waiting to be read were dropped, in a form the message\'s schema no longer takes.';
         expect(logged).toEqual([warning, warning]);
       })
   );
@@ -1854,7 +1919,7 @@ describe("what a load reads of a save, which Save.fit returns", () => {
           },
           { _tag: "FieldAdded", component: "sv/Rig", field: "fresh" },
           { _tag: "FieldsReordered", component: "sv/Rig" },
-          { _tag: "PayloadsDropped", event: "sv/Rang", count: 2 },
+          { _tag: "PayloadsDropped", message: "sv/Rang", count: 2 },
         ];
         expect(fitted.changes).toEqual(changes);
         expect(fitted.save.version).toBe(save.version);

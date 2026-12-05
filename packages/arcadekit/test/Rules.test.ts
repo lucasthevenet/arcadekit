@@ -8,9 +8,11 @@ import {
   Commands,
   Component,
   EntityId,
+  Event,
   Events,
   Field,
   Message,
+  Migrate,
   Plugin,
   Query,
   Random,
@@ -215,7 +217,7 @@ describe("events", () => {
         yield* app.tick(1);
         expect(yield* waiting(app)).toEqual({ "ru/Ping": [7] });
         const refused =
-          /The event "ru\/Ping" was emitted from outside the simulation\..*Issue an action whose handler emits it/;
+          /The message "ru\/Ping" was emitted from outside the simulation\..*Issue an action whose handler emits it/;
         // @ts-expect-error the app hands out no bus to emit through
         void app.events;
         // Through a handle and through the bus, each of which a system kept.
@@ -227,6 +229,86 @@ describe("events", () => {
         expect(yield* waiting(app)).toEqual({ "ru/Ping": [7, 1] });
       })
   );
+});
+
+describe("an event", () => {
+  const Flashed = Event.define(
+    "ru/Flashed",
+    Schema.Struct({ n: Schema.Number })
+  );
+  const told =
+    /^The code of the tick asked to read the event "ru\/Flashed"\. The tick reads messages, .*Define it with Message\.define and read it with Message\.Reader, or read it in a system of the frame stage or the input stage\.$/;
+
+  it.effect(
+    "is read by no code of the tick: asking for its reader there throws, and says what to do",
+    () =>
+      Effect.gen(function* () {
+        const Asks = System.tick("ru/Asks", function* () {
+          yield* Event.Reader(Flashed);
+        });
+        // The bus a system of the tick is handed reads no event either.
+        const Handles = System.tick("ru/Handles", function* () {
+          (yield* Events).handle(Flashed);
+        });
+        for (const system of [Asks, Handles]) {
+          const app = yield* App.make(App.define({ systems: [system] })).pipe(
+            Seed.withSeed(0)
+          );
+          expect(yield* thrown(app.tick(1))).toThrow(told);
+        }
+        const Flash = Action.define("ru/Flash");
+        const flash = Action.handler(Flash, function* () {
+          yield* Event.Reader(Flashed);
+        });
+        const app = yield* App.make(App.define({ handlers: [flash] })).pipe(
+          Seed.withSeed(0)
+        );
+        expect(yield* thrown(app.dispatch(Flash))).toThrow(told);
+      })
+  );
+
+  it.effect(
+    "shares no name with a message: an app that meets both refuses the second",
+    () =>
+      Effect.gen(function* () {
+        const Twin = Message.define(
+          "ru/Flashed",
+          Schema.Struct({ n: Schema.Number })
+        );
+        const Both = System.tick("ru/Both", function* () {
+          (yield* Event.Emitter(Flashed)).emit({ n: 1 });
+          (yield* Message.Emitter(Twin)).emit({ n: 1 });
+        });
+        const app = yield* App.make(App.define({ systems: [Both] })).pipe(
+          Seed.withSeed(0)
+        );
+        expect(yield* thrown(app.tick(1))).toThrow(
+          /^An event and a message are both named "ru\/Flashed"\./
+        );
+      })
+  );
+
+  it("and a message are two kinds, which no handle of the other takes", () => {
+    const Rang = Message.define("ru/Rang");
+    const handles = Effect.gen(function* () {
+      // @ts-expect-error an event is no message: the tick never reads it
+      yield* Message.Reader(Flashed);
+      // @ts-expect-error an event is no message
+      yield* Message.Emitter(Flashed);
+      // @ts-expect-error a message is no event
+      yield* Event.Reader(Rang);
+      // @ts-expect-error a message is no event
+      yield* Event.Emitter(Rang);
+      // An emitter emits, and reads nothing.
+      expectTypeOf(yield* Event.Emitter(Flashed)).not.toHaveProperty("read");
+      expectTypeOf(yield* Message.Emitter(Rang)).not.toHaveProperty("read");
+    });
+    expectTypeOf(handles).toExtend<Effect.Effect<void, never, unknown>>();
+    // @ts-expect-error a save holds no event, so no migration changes one
+    void (() => Migrate.to(Flashed, { payload: (old) => old }));
+    // @ts-expect-error nor renames one
+    void (() => Migrate.rename(Flashed, "ru/Flash"));
+  });
 });
 
 // --- a tiny turn-based duel, used by the action tests -------------------------

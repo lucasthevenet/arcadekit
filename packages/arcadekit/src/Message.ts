@@ -27,6 +27,13 @@
  * it skipped. When it runs again, those messages are gone, and so are the
  * changes its change queries would have seen in them.
  *
+ * The world holds the messages waiting to be read, with where each system
+ * and handler has read to: a save, the hash, a capture and a rewind cover
+ * them, and a refused action takes back what its handler emitted and read.
+ * The frame stage, the input stage and outside code hear each message too,
+ * as they hear an `Event`. What only they hear is an event, which the world
+ * never holds.
+ *
  * The message's schema gives the payload its type. Emitting is a plain call
  * that validates nothing. The schema converts a payload to JSON only when the
  * message leaves the program: in a save, which holds the messages waiting to
@@ -160,8 +167,8 @@ export const Emitter = <P>(
  * **Gotchas**
  *
  * A message's name identifies it in an app and in a save, so prefix each
- * name with its feature. When two different messages share a name, the
- * second throws the first time an app uses it.
+ * name with its feature. When two different messages or events share a
+ * name, the second throws the first time an app uses it.
  *
  * @category Constructors
  */

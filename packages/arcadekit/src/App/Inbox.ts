@@ -436,7 +436,7 @@ export class Inbox {
   /**
    * Runs a parsed action's handler to completion. The handler runs in a world
    * transaction: a refusal rolls back its component writes, the random
-   * numbers it drew, what it read of events and changes, and what it queued,
+   * numbers it drew, what it read of messages and changes, and what it queued,
    * emitted and enqueued. With `dispatched`, an accepted action is logged; an
    * enqueued one was logged on arrival, if it came from outside.
    */

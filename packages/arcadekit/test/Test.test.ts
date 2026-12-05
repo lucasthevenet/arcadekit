@@ -126,7 +126,7 @@ describe("a game under test", () => {
         Seed.withSeed(0)
       );
       expect(yield* thrown(game.rest(5))).toThrow(
-        "The game did not settle in 5 ticks: some system writes the world every tick, or an action, a state's transition or an event is always waiting. Step it a number of times with game.step(), or give rest a larger limit."
+        "The game did not settle in 5 ticks: some system writes the world every tick, or an action, a state's transition or a message is always waiting. Step it a number of times with game.step(), or give rest a larger limit."
       );
       expect(game.app.time.tick).toBe(5);
     })

@@ -1,14 +1,14 @@
 /**
- * A game's outbox holds the events its ticks emitted, in the order they were
- * emitted, for the frame stage, the input stage and outside code to read.
- * Sound and a UI follow a game through it.
+ * A game's outbox holds the events and messages its ticks emitted, in the
+ * order they were emitted, for the frame stage, the input stage and outside
+ * code to read. Sound and a UI follow a game through it.
  *
- * The outbox is the other side of `Event`. The events the simulation has yet
- * to read belong to the game, and its world holds them. What the outbox has
- * sent out doesn't. No snapshot holds it, the hash doesn't cover it, and a
- * rewind doesn't take it back. After a game goes back and plays on, its events
- * are heard afresh. After a session takes a game back to run the same ticks
- * again, each event of those ticks is heard once.
+ * An event goes to the outbox alone. A message also waits in the world for
+ * the code of the tick, and belongs to the game. What the outbox has sent
+ * out doesn't. No snapshot holds it, the hash doesn't cover it, and a rewind
+ * doesn't take it back. After a game goes back and plays on, what it emits
+ * is heard afresh. After a session takes a game back to run the same ticks
+ * again, what each of those ticks emitted is heard once.
  */
 import type { Reader } from "./Event.ts";
 import type { Definition, Emitted } from "./EventBus.ts";

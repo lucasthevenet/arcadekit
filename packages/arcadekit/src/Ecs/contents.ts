@@ -109,7 +109,7 @@ export interface SnapshotContents {
   singletons: SnapshotSingleton[];
   /**
    * What the world's stores held, for each store that held anything, in order
-   * of name. In an app's world, they are the events waiting to be read, the
+   * of name. In an app's world, they are the messages waiting to be read, the
    * actions queued for the next tick, and what change queries had yet to
    * visit.
    */

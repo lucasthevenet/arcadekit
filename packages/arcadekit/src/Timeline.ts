@@ -20,7 +20,7 @@
  *   yield* Timeline.undo(app)                     // the game before its last turn
  *
  * A moment holds what a save holds: the world, with the game's time, the
- * actions queued for the next tick and the events waiting to be read, and
+ * actions queued for the next tick and the messages waiting to be read, and
  * what change queries haven't visited yet. It holds more: each singleton the
  * game only read, and, with `stages`, where the frame and input stages'
  * change queries had got to. It isn't a save. It holds the queued actions and

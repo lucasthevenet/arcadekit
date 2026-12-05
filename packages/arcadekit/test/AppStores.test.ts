@@ -364,7 +364,7 @@ describe("what an app's world saves and hashes of its stores", () => {
       yield* app.tick(1);
       expect(pinsOf(app)).toEqual({
         saved:
-          'cannot be saved: Can\'t save the "as/Odd" events waiting to be read: Expected number\n  at ["n"]',
+          'cannot be saved: Can\'t save the "as/Odd" messages waiting to be read: Expected number\n  at ["n"]',
         hash: 1_832_112_238,
         fullHash: 1_832_112_238,
         frameHash: 1_832_112_238,
@@ -400,7 +400,7 @@ describe("what an app's world saves and hashes of its stores", () => {
       yield* app.tick(1);
       expect(pinsOf(app)).toEqual({
         saved:
-          'cannot be saved: Can\'t save the "as/Loose" events waiting to be read: its schema did not turn one into plain data.',
+          'cannot be saved: Can\'t save the "as/Loose" messages waiting to be read: its schema did not turn one into plain data.',
         hash: 295_943_607,
         fullHash: 295_943_607,
         frameHash: 295_943_607,
@@ -422,7 +422,7 @@ describe("what an app's world saves and hashes of its stores", () => {
       );
       expect(pinsOf(app)).toEqual({
         saved:
-          'cannot be saved: Can\'t save the "as/Loose" events waiting to be read: its schema did not turn one into plain data.',
+          'cannot be saved: Can\'t save the "as/Loose" messages waiting to be read: its schema did not turn one into plain data.',
         hash: unwritten,
         fullHash: unwritten,
         frameHash: unwritten,

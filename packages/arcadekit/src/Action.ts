@@ -4,9 +4,10 @@
  *
  * An action's handler checks it against the current state, then applies it
  * or refuses it with a typed error. A dispatched action fails with the refusal,
- * a typed error of its Effect, and a queued one becomes an event that
- * `Action.rejected` reads. An action declares the schema of the error it may
- * be refused with, as `Rpc.make` does, and each error has a `_tag`.
+ * a typed error of its Effect. A queued one becomes an `Action.Rejected`
+ * message, which a rule of the game reads, and an event that the views hear
+ * through `Action.rejected`. An action declares the schema of the error it
+ * may be refused with, as `Rpc.make` does, and each error has a `_tag`.
  *
  *   class NotYourTurn extends Schema.TaggedError<NotYourTurn>()("NotYourTurn", {}) {}
  *   const PlayCard = Action.define("cards/PlayCard", { payload: Schema.Struct({ card: EntityId, target: EntityId }), error: NotYourTurn })
@@ -24,8 +25,9 @@
  *
  * A refused action changes nothing. Its handler runs in a world transaction,
  * so a refusal at any point rolls back the component writes, the random
- * numbers drawn, the commands queued, the events emitted and the actions
- * enqueued. The events the handler read are unread again. A handler spawns
+ * numbers drawn, the commands queued, the events and messages emitted and
+ * the actions enqueued. The messages the handler read are unread again, and
+ * the stages between ticks hear none of what it emitted. A handler spawns
  * and despawns entities through `Commands`, since the `World` it is handed
  * has no `spawn`, and an `EcsWorld`'s `spawn` and similar methods throw while
  * a handler runs.
@@ -74,8 +76,9 @@ export class Unknown extends Schema.TaggedError<Unknown>()("ActionUnknown", {
 }) {}
 
 /**
- * An action its handler refused, as `Action.rejected` reads it: the payload
- * the handler received, the refusal it failed with, and who issued it.
+ * An action its handler refused, as the event of `Action.rejected` tells it:
+ * the payload the handler received, the refusal it failed with, and who
+ * issued it.
  *
  * @typeParam P the action's payload
  * @typeParam E the error its action declares
@@ -184,19 +187,23 @@ export function define(
 }
 
 /**
- * Returns the event of an action's refusals, whose reader gives each time its
- * handler refused it, with the payload and the refusal typed:
+ * Returns the event of an action's refusals, which the frame stage, the input
+ * stage and outside code hear each time its handler refused a queued one,
+ * with the payload and the refusal typed:
  *
- *   for (const { error, from } of (yield* Action.rejected(PlayCard)).read()) {
+ *   // in a system of the frame stage
+ *   for (const { error, from } of (yield* Event.Reader(Action.rejected(PlayCard))).read()) {
  *     if (error._tag === "NotYourTurn") ...
  *   }
  *
  * **Details**
  *
- * The event is named `Action.Rejected(<the action's name>)`. The world's hash
- * and a save hold its refusals in their JSON form, so every peer reads the
- * same one. A payload that the action's schema doesn't take never reaches the
- * handler, and `Action.Rejected` alone reports it.
+ * The event is named `Action.Rejected(<the action's name>)`. The world never
+ * holds an event, so the code of the tick doesn't read it: a rule that
+ * answers a refusal reads the `Action.Rejected` message, which holds the
+ * refusal in its JSON form, the same on every peer. A payload that the
+ * action's schema doesn't take never reaches the handler, and
+ * `Action.Rejected` alone reports it.
  *
  * @category Events
  */
@@ -412,9 +419,11 @@ export const isHashCheck = (entry: LogEntry): entry is HashCheck =>
   "hash" in entry;
 
 /**
- * Emitted when a queued action is refused, whatever the action. A dispatched
- * action returns its failure to the caller instead. `Action.rejected` reads
- * the refusals of one action, typed.
+ * Emitted when a queued action is refused, whatever the action: a message,
+ * which the code of the tick reads, and a save and the world's hash hold
+ * while it waits. A dispatched action returns its failure to the caller
+ * instead. The event of `Action.rejected` tells the views the refusals of one
+ * action, typed.
  *
  * **Details**
  *
