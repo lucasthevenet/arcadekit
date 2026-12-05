@@ -13,42 +13,42 @@ The events in the measured case are structs of numbers. For those, the row is co
 ```typescript
 interface Layout {
   /** How many arguments `emit` takes. Zero when the event has no payload. */
-  readonly arity: number
+  readonly arity: number;
   /** True when every leaf is a column. With no refused row, the hash does not call the schema. */
-  readonly columnsOnly: boolean
+  readonly columnsOnly: boolean;
   /** Column leaves in schema order. A nested struct is walked in field order. */
-  readonly columns: readonly ColumnLeaf[]
+  readonly columns: readonly ColumnLeaf[];
   /** Leaves a column cannot hold. Empty when `columnsOnly` is true. */
-  readonly cells: readonly CellLeaf[]
+  readonly cells: readonly CellLeaf[];
 }
 
 interface ColumnLeaf {
-  readonly kind: "f64" | "bool" | "string"
+  readonly kind: "f64" | "bool" | "string";
   /** True for `EntityId`. The stored value is still the id number. */
-  readonly entity: boolean
+  readonly entity: boolean;
   /** Which argument holds this leaf. */
-  readonly argument: number
+  readonly argument: number;
   /** The top-level field name. Empty when the payload is not a struct. */
-  readonly field: string
+  readonly field: string;
   /** Names under that field. Empty when the argument is the leaf itself. */
-  readonly path: readonly string[]
+  readonly path: readonly string[];
   /**
    * How a missing value is written, for `Schema.NullishOr`, `Schema.NullOr`,
    * `Schema.UndefinedOr`, `Schema.optional`, and `Schema.optionalKey`.
    * `"none"` when the leaf is required.
    */
-  readonly nullish: "none" | "null" | "absent"
+  readonly nullish: "none" | "null" | "absent";
   /**
    * A constraint the schema would refuse, such as an integer range.
    * Absent on `Schema.Number`, which accepts NaN and the infinities.
    */
-  readonly accepts?: (value: unknown) => boolean
+  readonly accepts?: (value: unknown) => boolean;
 }
 
 interface CellLeaf {
-  readonly argument: number
-  readonly field: string
-  readonly path: readonly string[]
+  readonly argument: number;
+  readonly field: string;
+  readonly path: readonly string[];
 }
 ```
 
@@ -76,11 +76,11 @@ The columns grow by doubling. Spare capacity is not part of the hash, the save, 
 `Event.define` keeps the signature it has. The payload type still comes from the schema. An event with no payload is still `Event.define(name)`.
 
 ```typescript
-function define(name: string): Event<void>
+function define(name: string): Event<void>;
 function define<S extends Schema.Codec<unknown, unknown>>(
   name: string,
   payload: S
-): Event<S["Type"]>
+): Event<S["Type"]>;
 ```
 
 The event stores the layout beside `codec`. The struct overload captures the schema's fields as a const type parameter, so the argument order of `emit` is the field order. A type test must reject `emit("hi", entity)` for a struct whose fields are an entity id and then a string, and accept `emit(entity, "hi")`.
@@ -89,11 +89,11 @@ The event stores the layout beside `codec`. The struct overload captures the sch
 
 ```typescript
 interface Reader<P> {
-  readonly read: () => readonly P[]
+  readonly read: () => readonly P[];
 }
 
 interface Emitter<P> extends Reader<P> {
-  emit(...args: Args<P>): void
+  emit(...args: Args<P>): void;
 }
 ```
 
@@ -113,11 +113,11 @@ The game writes `emit(x, y, amount)`. An object literal `emit({ x, y, amount })`
 const Asked = Event.define(
   "arcadekit/Save.Asked",
   Schema.Struct({ slot: Schema.String })
-)
-asked.emit(slot)
+);
+asked.emit(slot);
 
-const Started = Event.define("game/Started")
-started.emit()
+const Started = Event.define("game/Started");
+started.emit();
 ```
 
 `Save.Asked` is that shape today, in `packages/arcadekit/src/Save.ts`. The call changes from `emit({ slot })` to `emit(slot)`.
@@ -140,14 +140,14 @@ The outbox is told a copy of the rows. Each batch owns that copy. A `Float64Arra
 
 ```typescript
 interface ToldBatch {
-  readonly def: Event<unknown>
-  readonly count: number
-  readonly numbers: readonly Float64Array[]
-  readonly bools: readonly Uint8Array[]
-  readonly strings: readonly (readonly string[])[]
-  readonly present: readonly Uint8Array[]
-  readonly cells: readonly (readonly unknown[])[]
-  readonly refused: ReadonlyMap<number, readonly unknown[]>
+  readonly def: Event<unknown>;
+  readonly count: number;
+  readonly numbers: readonly Float64Array[];
+  readonly bools: readonly Uint8Array[];
+  readonly strings: readonly (readonly string[])[];
+  readonly present: readonly Uint8Array[];
+  readonly cells: readonly (readonly unknown[])[];
+  readonly refused: ReadonlyMap<number, readonly unknown[]>;
 }
 ```
 
@@ -253,14 +253,11 @@ Each promise has one owner.
 
 grimbonk's four events, `Damaged`, `Burst`, `Zapped`, and `Cued`, stay `Event.define` of the structs they have. The port does not gain a second event type. Nothing in the port calls `push`.
 
-Each call site passes one argument per top-level field, in the order that struct writes them. A number field is an `f64` column. A string field is a string column. The call allocates no payload object. The bench's case is the hot shape. Three hundred events of five number fields and three hundred of two.
+Each call site passes one argument per top-level field, in the order that struct writes them. A number field is an `f64` column. A string field is a string column. The call allocates no payload object. The bench's case is the hot shape. Three hundred events of five number fields and three hundred of two. `damaged` is the handle from `yield* Event.Emitter(Damaged)`, and `cued` is the handle from `Cued`.
 
 ```typescript
-const damaged = yield* Event.Emitter(Damaged)
-damaged.emit(x, y, amount, kind, who)
-
-const cued = yield* Event.Emitter(Cued)
-cued.emit(cue, at)
+damaged.emit(x, y, amount, kind, who);
+cued.emit(cue, at);
 ```
 
 The names in that sample are the bench's shape, five numbers and then two. The port's own field names stay the ones in its structs. The call is the same call `asked.emit(slot)` uses. The field names are in the type of `emit`, in schema order, and a swapped argument is a type error.
