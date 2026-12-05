@@ -966,6 +966,39 @@ describe("the hash of an app's world", () => {
           expect(yield* after(1, (app) => app.frame())).toBe(yield* after(1));
         })
     );
+
+    it.effect(
+      "but not an event that only code outside the simulation reads, which is never held",
+      () =>
+        Effect.gen(function* () {
+          const Shone = Event.define(
+            "hash/Shone",
+            Schema.Struct({ n: Schema.Int }),
+            { readers: "outside" }
+          );
+          const heard: number[] = [];
+          const shining = Effect.fnUntraced(function* (shines: number) {
+            const Shine = System.tick("hash/Shine", function* () {
+              const shone = yield* Event.Emitter(Shone);
+              for (let n = 0; n < shines; n++) {
+                shone.emit({ n });
+              }
+            });
+            const Draw = System.frame("hash/Draw", function* () {
+              heard.push((yield* Event.Reader(Shone)).read().length);
+            });
+            const app = yield* App.make(
+              App.define({ systems: [Shine, Draw] }),
+              { hashEvery: 0 }
+            ).pipe(Seed.withSeed(5));
+            yield* app.tick(1 / 60);
+            yield* app.frame();
+            return (yield* app.read(World)).hash();
+          });
+          expect(yield* shining(3)).toBe(yield* shining(0));
+          expect(heard).toEqual([3, 0]);
+        })
+    );
   });
 
   it.effect(

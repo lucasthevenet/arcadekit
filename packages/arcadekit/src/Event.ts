@@ -32,6 +32,14 @@
  * that validates nothing. The schema converts a payload to JSON only when the
  * event leaves the program: in a save, which holds the events waiting to be
  * read, or through `Event.encode` and `Event.decode`, for a tool.
+ *
+ * An event that only the frame stage, the input stage and code outside the
+ * simulation read, as a game's views and sounds do, is defined with
+ * `{ readers: "outside" }`. It never waits to be read, so however many a tick
+ * emits, the world's hash, a save and a capture cost no more for them. The
+ * code of the tick doesn't read it, and a read there throws.
+ *
+ *   const Hit = Event.define("fx/Hit", Schema.Struct({ x: Schema.Number }), { readers: "outside" })
  */
 import { Cause, Data, Exit, Schema } from "effect";
 import type { Effect } from "effect";
@@ -79,20 +87,32 @@ export interface Emitter<P> extends Reader<P> {
 }
 
 /**
+ * Who reads an event. `"all"`: the code of every stage. `"outside"`: the
+ * frame stage, the input stage and code outside the simulation, and never
+ * the code of the tick.
+ *
+ * @category Models
+ */
+export type Readers = "all" | "outside";
+
+/**
  * An event type, as `Event.define` makes it. The code of any stage reads it
  * with `yield* Event.Reader(SomeEvent)`, and the code of the tick emits it
  * with `yield* Event.Emitter(SomeEvent)`.
  *
  * @category Models
  */
-export class Event<P> {
+export class Event<P, R extends Readers = Readers> {
   readonly name: string;
   /** Converts a payload to and from JSON. Derived from the event's schema. */
   readonly codec: Schema.Codec<P, unknown>;
+  /** Who reads it: `"all"`, unless `Event.define` was told otherwise. */
+  readonly readers: R;
 
-  constructor(name: string, codec: Schema.Codec<P, unknown>) {
+  constructor(name: string, codec: Schema.Codec<P, unknown>, readers: R) {
     this.name = name;
     this.codec = codec;
+    this.readers = readers;
     defining(this as Event<unknown>);
   }
 }
@@ -139,15 +159,25 @@ const emitterOf = <P>(given: Given, event: Event<P>): Emitter<P> => {
  * Asks for an event's `Event.Emitter` in the current app: the same events,
  * with `emit`. Asking for it adds `Sim` to the system's requirements, and a
  * system of the frame or input stage that requires `Sim` doesn't compile.
+ * The handle to an event defined with `readers: "outside"` has no `read`,
+ * since the tick doesn't read it.
  *
  *   const collided = yield* Event.Emitter(Collided)
  *   collided.emit({ a, b })
  *
  * @category Capabilities
  */
-export const Emitter = <P>(
+export function Emitter<P>(
+  event: Event<P, "outside">
+): Effect.Effect<Omit<Emitter<P>, "read">, never, Events | Sim>;
+export function Emitter<P>(
   event: Event<P>
-): Effect.Effect<Emitter<P>, never, Events | Sim> => lookup(emitterOf, event);
+): Effect.Effect<Emitter<P>, never, Events | Sim>;
+export function Emitter<P>(
+  event: Event<P>
+): Effect.Effect<Emitter<P>, never, Events | Sim> {
+  return lookup(emitterOf, event);
+}
 
 /**
  * Defines an event type, with the schema of its payload. The payload type is
@@ -155,6 +185,14 @@ export const Emitter = <P>(
  * `Event.define("physics/Collided", Schema.Struct({ ... }))`. An event with no
  * payload takes only its name, `Event.define("game/Started")`, and is emitted
  * with none, `emit()`.
+ *
+ * An event that only the frame stage, the input stage and code outside the
+ * simulation read, such as a damage number to show or a sound to play, takes
+ * `{ readers: "outside" }` after its schema:
+ * `Event.define("fx/Hit", Schema.Struct({ ... }), { readers: "outside" })`.
+ * The world never holds it, so it costs nothing in a hash, a save or a
+ * capture, and the stages between ticks and outside code hear it as they hear
+ * any event. The code of the tick doesn't read it: a read there throws.
  *
  * **Gotchas**
  *
@@ -169,11 +207,20 @@ export function define<S extends Schema.Codec<unknown, unknown>>(
   name: string,
   payload: S
 ): Event<S["Type"]>;
+export function define<
+  S extends Schema.Codec<unknown, unknown>,
+  R extends Readers,
+>(
+  name: string,
+  payload: S,
+  options: { readonly readers: R }
+): Event<S["Type"], R>;
 export function define(
   name: string,
-  payload: Schema.Codec<unknown, unknown> = Schema.Void
+  payload: Schema.Codec<unknown, unknown> = Schema.Void,
+  options: { readonly readers: Readers } = { readers: "all" }
 ): Event<unknown> {
-  return new Event<unknown>(name, Schema.toCodecJson(payload));
+  return new Event(name, Schema.toCodecJson(payload), options.readers);
 }
 
 /**

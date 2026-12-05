@@ -520,6 +520,46 @@ describe("a saved game", () => {
       })
   );
 
+  it.effect(
+    "holds no event that only code outside the simulation reads, and loads to a game that hashes as it did",
+    () =>
+      Effect.gen(function* () {
+        const Shone = Event.define(
+          "sv/Shone",
+          Schema.Struct({ n: Schema.Int }),
+          { readers: "outside" }
+        );
+        const Shine = System.tick("sv/Shine", function* () {
+          const shone = yield* Event.Emitter(Shone);
+          for (let n = 0; n < 3; n++) {
+            shone.emit({ n });
+          }
+        });
+        const heard: number[] = [];
+        const Draw = System.frame("sv/Draw", function* () {
+          heard.push(...(yield* Event.Reader(Shone)).read().map(({ n }) => n));
+        });
+        const Shining = App.define({ systems: [Shine, Draw] });
+        const app = yield* App.make(Shining, { hashEvery: 0 }).pipe(
+          Seed.withSeed(21)
+        );
+        yield* app.tick(1);
+        yield* app.frame();
+        expect(heard).toEqual([0, 1, 2]);
+        const save = unwrap(yield* Effect.exit(Save.make(app)));
+        expect(stored(save, Event.STORE)).toBeUndefined();
+        const loaded = yield* App.make(Shining, { save, hashEvery: 1 }).pipe(
+          Seed.withSeed(0)
+        );
+        expect((yield* loaded.read(World)).hash()).toBe(
+          (yield* app.read(World)).hash()
+        );
+        yield* loaded.tick(1);
+        yield* loaded.frame();
+        expect(heard).toEqual([0, 1, 2, 0, 1, 2]);
+      })
+  );
+
   it.effect("does not run setup again, and the game goes on", () =>
     Effect.gen(function* () {
       setups = 0;

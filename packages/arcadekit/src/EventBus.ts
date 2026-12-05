@@ -243,12 +243,19 @@ class Waiting implements Store<WaitingMoment> {
         `The event "${channel.def.name}" was emitted in the frame stage or the input stage. They run between ticks and must not change the game: an event from there would be one no replay could repeat. Emit from a system that runs in the tick, or issue an action with Actions.enqueue.`
       );
     }
-    if (channel.emittedIn !== this.run) {
-      channel.emittedIn = this.run;
-      channel.endBefore = channel.end;
+    // An event that only code outside the simulation reads waits in no
+    // channel, so the world doesn't hold it. The stages between ticks are
+    // told of it with the rest of what was emitted, which a moment holds.
+    if (channel.def.readers === "outside") {
+      this.kept = undefined;
+    } else {
+      if (channel.emittedIn !== this.run) {
+        channel.emittedIn = this.run;
+        channel.endBefore = channel.end;
+      }
+      channel.values.push(payload);
+      this.changed(channel);
     }
-    channel.values.push(payload);
-    this.changed(channel);
     this.emitted.push({ def: channel.def, payload });
   }
 
@@ -513,6 +520,12 @@ const outside = (def: Event<unknown>): Error =>
     `The event "${def.name}" was emitted from outside the simulation. No log holds an event, so a replay of the game would not have it, and neither would another peer. Issue an action whose handler emits it, with app.enqueue or app.dispatch.`
   );
 
+/** The refusal of a read, by the code of the tick, of an event it doesn't read. */
+const unread = (def: Event<unknown>): Error =>
+  new Error(
+    `The event "${def.name}" was read by the code of the tick, which doesn't read an event defined with readers: "outside": the world doesn't hold it. Read it in a system of the frame stage or the input stage, or define it without that option.`
+  );
+
 /**
  * Where an app's events are emitted and read. Each app holds one, which the
  * `Events` service provides. A game's code reads and emits through the
@@ -593,7 +606,12 @@ export class EventBus implements ReadingEvents {
           }
           waiting.emit(channel, placedLater(payload));
         },
-        read: () => waiting.read(channel, reader),
+        read:
+          def.readers === "outside"
+            ? () => {
+                throw unread(def);
+              }
+            : () => waiting.read(channel, reader),
       };
       mine.set(def, handle as Emitter<unknown>);
     }
