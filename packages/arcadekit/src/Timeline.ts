@@ -115,7 +115,7 @@ const between = (app: Game, call: string, rule: string): void => {
  * Fails with `Save.Refused` when the world can't be captured: a field of an
  * entity's component holds a value that can't be saved, or commands are
  * queued but not applied. It captures a singleton, a queued action and a
- * waiting event as they are, even one that no save can hold.
+ * waiting message as they are, even one that no save can hold.
  *
  * @category Running
  */

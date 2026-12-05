@@ -67,7 +67,7 @@ const program = Effect.gen(function* () {
 | `version` | The version of what the plugin saves, which a save records by the plugin's name | 0 |
 | `migrations` | Its steps from each version before, each made with `Migrate.step` from a list of moves | None |
 
-Components, events and actions are plain values, exported from the plugin's module. A plugin doesn't list them, because a save finds each by its name. See [saving and loading](saving-and-loading.md#keep-a-game-savable).
+Components, messages, events and actions are plain values, exported from the plugin's module. A plugin doesn't list them, because a save finds each by its name. See [saving and loading](saving-and-loading.md#keep-a-game-savable).
 
 ## Change what a plugin saves
 
@@ -81,12 +81,12 @@ A save records a plugin's version by the plugin's name. A plugin renamed once ga
 
 A service is how your game's code reaches the outside world, such as sound, storage or the network. A system asks for the service and never imports the module that does the work, so a test can swap it.
 
-Only the systems of the [frame and input stages](../concepts/ticks-and-frames.md) can require a service of yours. The code of the tick is a system of the tick, a handler or a plugin's `setup`. It requires only the built-in services, queries, singletons, states, events and resources. Code of the tick that requires a service of yours doesn't compile, because what a service keeps is no part of the world, and no save, rewind or refused action would see it. Do one of these instead:
+Only the systems of the [frame and input stages](../concepts/ticks-and-frames.md) can require a service of yours. The code of the tick is a system of the tick, a handler or a plugin's `setup`. It requires only the built-in services, queries, singletons, states, messages, events and resources. Code of the tick that requires a service of yours doesn't compile, because what a service keeps is no part of the world, and no save, rewind or refused action would see it. Do one of these instead:
 
 - Keep the game's state in the world, as a component or a singleton.
 - Keep a cache that is rebuilt from the world, such as a [spatial index](overlaps.md#find-who-is-near-a-place), in a `Field.transient` field of a singleton. A save doesn't hold it and a rewind leaves it undefined, so the system that reads it rebuilds it when it finds it undefined. A refused action puts back the one it replaced.
 - Make configuration a [`Resource`](#configure-a-plugin-with-a-resource), which the tick may read.
-- Play, draw, log and call the network from `System.frame`, which hears what the tick's events said.
+- Play, draw, log and call the network from `System.frame`, which hears what the tick's events and messages said.
 
 A plugin's `layer` builds its services. While it builds, it can read the built-in services and use whatever the plugin's dependencies provide. It is built again when a save is loaded, so a layer that changes the game, with `Commands`, `World.writes` or a query that writes, doesn't compile: spawn what a game starts with in `setup`. A layer that needs another plugin's service lists that plugin in `plugins`. Acquire what needs releasing with `Effect.acquireRelease` inside `Layer.effect`, and the app releases it when it is closed.
 
@@ -127,7 +127,7 @@ game/
     index.ts        rendering, which the rules never import
 ```
 
-- A plugin's `index.ts` exports `plugin`, and the components, queries, systems, events and actions other plugins build on. Other plugins import only that file, `import * as Physics from "../physics/index.ts"`, and list `Physics.plugin` in their `plugins`.
+- A plugin's `index.ts` exports `plugin`, and the components, queries, systems, messages, events and actions other plugins build on. Other plugins import only that file, `import * as Physics from "../physics/index.ts"`, and list `Physics.plugin` in their `plugins`.
 - Put a plugin's raw loops, the bodies of its `eachChunk` calls, in their own `loops.ts`. Each is a plain function of a range of rows, columns and numbers, with no imports and no closures, so it can be tested and run on its own. Such a loop doesn't read fields that hold objects, and uses sparse components only as filters, not as data. A plugin without such loops has no `loops.ts`.
 - Rendering, sound and UI are plugins of their own, which the rules never import, so a server or a replay runs the rules alone.
 
@@ -170,7 +170,7 @@ export const plugin = Plugin.make("physics/Physics", {
 });
 ```
 
-A loop that draws from `Random`, spawns or despawns through `Commands`, emits an event, or reads a `json` or `transient` field doesn't belong in `loops.ts`. Keep it in its system.
+A loop that draws from `Random`, spawns or despawns through `Commands`, emits a message or an event, or reads a `json` or `transient` field doesn't belong in `loops.ts`. Keep it in its system.
 
 [`examples/demo`](../../../../../examples/demo) follows this layout.
 

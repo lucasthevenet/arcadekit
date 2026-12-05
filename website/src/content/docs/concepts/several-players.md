@@ -53,7 +53,7 @@ Each peer's first message says what the peer was made with: what its game simula
 
 After that, peers exchange the world's hash at their hash checks. When every peer has reported its hash for a tick and the hashes differ, every session stops with `Drift.Drifted`. The report gives the tick, each peer's hash, and the last tick they agreed on. A different seed is found this way, and so is a system that reads the clock, `Math.random` or the order of a `Set`, at the first hash check after it changes the world. [Determinism](determinism.md) lists what a game must do to stay in sync.
 
-Only the world's hash is compared. It covers the actions queued and the events waiting. A difference it doesn't cover is found only once it reaches the world, and the report names that tick, not the tick the difference started on. Such differences are how far a system has read, a system's own variables, and state held in a service.
+Only the world's hash is compared. It covers the actions queued and the messages waiting. A difference it doesn't cover is found only once it reaches the world, and the report names that tick, not the tick the difference started on. Such differences are how far a system has read, a system's own variables, and state held in a service.
 
 ## A peer can leave
 

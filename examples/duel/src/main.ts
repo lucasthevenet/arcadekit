@@ -3,8 +3,8 @@
  *
  * Players act through actions. A handler checks each action against the
  * rules and either applies it or refuses it with a typed error. Systems
- * react to the events that come out. Nothing runs until someone
- * acts: one tick per move.
+ * react to the messages that come out, and the commentary to the events.
+ * Nothing runs until someone acts: one tick per move.
  *
  * The game is two plugins: the rules, and commentary that depends on them.
  *

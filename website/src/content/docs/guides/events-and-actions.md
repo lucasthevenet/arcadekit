@@ -1,26 +1,37 @@
 ---
 title: "Events and actions"
-description: "An event records something the simulation did. An action is a request to change the game. Learn how to use both, and how actions are validated, applied or refused."
+description: "A message tells the game's rules what the simulation did, and an event tells its views. An action is a request to change the game. Learn how to use all three, and how actions are validated, applied or refused."
 ---
 
-An **event** records something that happened in the simulation. An **action** is a request to change the game, which its handler validates and then applies or refuses.
+A **message** tells the game's rules that something happened in the simulation. An **event** tells its views: the frame stage, the input stage, sound and a UI. An **action** is a request to change the game, which its handler validates and then applies or refuses.
 
-## Emit and read an event
+## Choose a message or an event
+
+Ask whether a rule of the game reads it. If one does, it is a message. If it is for the views alone, it is an event.
+
+- A message waits in the world until every system of the tick has had its chance to read it. A save, the world's hash, a capture and a rewind hold it, a refused action takes back what its handler read, and a [migration](migrating-saves.md) can rename it or change its payloads.
+- An event never enters the world. The frame stage, the input stage and code outside the simulation hear it, and a save, the hash and a capture leave it out, so a tick can emit hundreds of damage numbers and sounds at no cost to them.
+- The code of the tick reads messages and never an event. A system of the tick or a handler that asks for an `Event.Reader` throws, and the error says what to do.
+- The views hear both: a system of the frame or input stage reads a message as it reads an event.
+
+A name identifies a message or an event within an app, whichever it is. A second, different one with the same name, of either kind, is refused when it is first used.
+
+## Emit and read a message
 
 ```ts
-import { Component, EntityId, Event, Field, Query, System } from "arcadekit";
+import { Component, EntityId, Field, Message, Query, System } from "arcadekit";
 import { Schema } from "effect";
 
 const Body = Component.define("physics/Body", { y: Field.f32 });
 const Bodies = Query.all(Body);
 
-const Landed = Event.define(
+const Landed = Message.define(
   "physics/Landed",
   Schema.Struct({ entity: EntityId })
 );
 
 const Ground = System.tick("physics/Ground", function* () {
-  const landed = yield* Event.Emitter(Landed);
+  const landed = yield* Message.Emitter(Landed);
   (yield* Query.View(Bodies)).each((body, entity) => {
     if (body.y <= 0) {
       landed.emit({ entity }); // a plain call, fine inside a loop
@@ -29,22 +40,56 @@ const Ground = System.tick("physics/Ground", function* () {
 });
 
 const Dust = System.tick("fx/Dust", function* () {
-  for (const { entity } of (yield* Event.Reader(Landed)).read()) {
-    // every event this system hasn't seen
+  for (const { entity } of (yield* Message.Reader(Landed)).read()) {
+    // every message this system hasn't seen
   }
 });
 ```
 
-- Every system sees every event exactly once, whatever order systems run in. A system that a condition [switched off](systems.md#run-a-system-only-when-a-condition-holds) hears no event from the ticks it skipped.
-- A system reads only what was emitted before it began to run. A system that runs before the emitter therefore sees the event on the next tick, and so does the emitter itself, so the entities its own events name are spawned by the time it reads them.
-- An event is dropped once every system has had a chance to read it.
-- The frame and input stages also see every event once, however many ticks ran between two frames. Sound and a UI follow the game by reading events there. A UI hears an event through its bridge with [`ui.events`](ui.md#hear-the-games-events), a Stream, once each, in the frame after its tick.
-- A system never waits for an event. It reads what is there and finishes within its tick.
-- Only the simulation emits: a system of the tick, an action handler or a plugin's `setup`. An event is in no log, so emitting from anywhere else throws. Code outside the simulation issues an [action](#define-and-issue-an-action) whose handler emits the event.
+- Every system sees every message exactly once, whatever order systems run in. A system that a condition [switched off](systems.md#run-a-system-only-when-a-condition-holds) hears no message from the ticks it skipped.
+- A system reads only what was emitted before it began to run. A system that runs before the emitter therefore sees the message on the next tick, and so does the emitter itself, so the entities its own messages name are spawned by the time it reads them.
+- A message is dropped once every system has had a chance to read it.
+- A system never waits for a message. It reads what is there and finishes within its tick.
 
-An event is a fact, so name it in the past tense, prefixed with its feature, such as `"physics/Landed"`. The name identifies the event within an app. A second, different event with the same name is refused when it is first used.
+An emitter emits and reads nothing. A system that emits a message and reads it too asks for both handles, `Message.Emitter(Landed)` and `Message.Reader(Landed)`, and they share where it has read to.
 
-The payload's type comes from the schema. Emitting validates nothing, so it stays cheap inside a loop. A save uses the schema to store the events waiting to be read. `Event.encode` and `Event.decode` use it to convert a payload to JSON and back, and each returns an `Exit` that fails with `Event.Invalid`. An event with no payload takes only its name, `Event.define("Started")`.
+## Emit and hear an event
+
+```ts
+import { Event, Query, System, Transform2d } from "arcadekit";
+import { Schema } from "effect";
+
+const Sparked = Event.define(
+  "fx/Sparked",
+  Schema.Struct({ x: Schema.Number, y: Schema.Number })
+);
+
+const Sparks = System.tick("fx/Sparks", function* () {
+  const sparked = yield* Event.Emitter(Sparked);
+  (yield* Query.View(Query.all(Transform2d.Position))).each(({ x, y }) => {
+    sparked.emit({ x, y });
+  });
+});
+
+const Draw = System.frame("fx/Draw", function* () {
+  for (const { x, y } of (yield* Event.Reader(Sparked)).read()) {
+    // a spark at (x, y), drawn once
+  }
+});
+```
+
+- The frame and input stages hear every event once, however many ticks ran between two frames. Sound and a UI follow the game by hearing events there. A UI hears one through its bridge with [`ui.events`](ui.md#hear-the-games-events), a Stream, once each, in the frame after its tick.
+- After a session takes the game back to run the same ticks again, each event of those ticks is heard once. After the game goes back and plays on, as an undo does, its events are heard afresh.
+- An event that the handler of a refused action emitted is never heard.
+- `app.inspect().events` lists the events and messages of the last tick, by name.
+
+## Emit from the simulation alone
+
+Only the simulation emits: a system of the tick, an action handler or a plugin's `setup`. Neither a message nor an event is in a log, so emitting from anywhere else throws. Code outside the simulation issues an [action](#define-and-issue-an-action) whose handler emits it.
+
+A message or an event is a fact, so name it in the past tense, prefixed with its feature, such as `"physics/Landed"`.
+
+The payload's type comes from the schema. Emitting validates nothing, so it stays cheap inside a loop. A save uses a message's schema to store the messages waiting to be read. `Message.encode` and `Message.decode` use it to convert a payload to JSON and back, and each returns an `Exit` that fails with `Message.Invalid`. One with no payload takes only its name, `Message.define("Started")` or `Event.define("Started")`.
 
 ## Define and issue an action
 
@@ -76,7 +121,7 @@ const strike = Action.handler(Strike, function* ({ attacker, target }) {
 List the handler in a plugin's `handlers`. The app then accepts the action in two ways:
 
 - **`app.dispatch(Strike, payload)`** applies it immediately. Its Effect succeeds with the handler's result, or fails with why it was refused. Use it for turn-based input.
-- **`app.enqueue(Strike, payload)`** queues it for the start of the next tick, where a refusal becomes an `Action.Rejected` event. Use it for real-time input. A payload the schema refuses is refused at once. `enqueue` then fails with `Action.InvalidPayload`, and nothing is queued or logged.
+- **`app.enqueue(Strike, payload)`** queues it for the start of the next tick, where a refusal becomes an `Action.Rejected` message. Use it for real-time input. A payload the schema refuses is refused at once. `enqueue` then fails with `Action.InvalidPayload`, and nothing is queued or logged.
 
 Dispatching an action that has no handler, or with the wrong payload, is a compile error.
 
@@ -99,8 +144,8 @@ A refusal changes nothing, even after the handler has written to the world, so a
 
 - its writes to components, and the random numbers it drew
 - the commands it queued, and the ids of the entities they would have spawned, so the next entities get the ids they would have had
-- the events it emitted and the actions it enqueued
-- its position in the events it read and in its change queries, so the next action sees what this one saw
+- the messages and events it emitted, and the actions it enqueued
+- its position in the messages it read and in its change queries, so the next action sees what this one saw
 
 The same applies to a handler that dies from a bug halfway through. A refused action isn't logged, so a replay never runs it. Anything it left behind would therefore make the replay diverge. A bug isn't a refusal, though: a queued action whose handler dies fails the tick, as a system that dies does, and `app.tick` throws once the tick's other actions and systems have run.
 
@@ -135,11 +180,13 @@ The log and a save keep `from` for queued actions, and so does a refusal of one,
 
 ## Read the refusals of an action
 
-A queued action that is refused becomes an event. `Action.rejected(action)` is the event of one action's refusals, with its payload and its error typed:
+A queued action that is refused becomes an `Action.Rejected` message, which a rule of the game reads, and an event of `Action.rejected(action)`, which the views hear. The event is that one action's refusals, with its payload and its error typed:
 
 ```ts sketch
 const Refusals = System.frame("ui/Refusals", function* () {
-  for (const { error, from } of (yield* Action.rejected(Strike)).read()) {
+  for (const { error, from } of (yield* Event.Reader(
+    Action.rejected(Strike)
+  )).read()) {
     if (error._tag === "NoSuchFighter") {
       /* … */
     }
@@ -149,7 +196,7 @@ const Refusals = System.frame("ui/Refusals", function* () {
 
 Each refusal is `{ payload, error, from }`: the payload the handler received, an error the action's schema takes, and who issued it. A payload that the action's schema doesn't take never reaches the handler, and isn't among them.
 
-`Action.Rejected` is the event of every refusal, whatever the action. It carries the action's name, its payload in JSON form, the error in JSON form with its `_tag`, and `from`. Its error is a refusal the action declares, `Action.InvalidPayload` for a payload the schema doesn't take, or `Action.Unknown` for an action the game has no handler for.
+`Action.Rejected` is the message of every refusal, whatever the action, which a system of the tick reads. It carries the action's name, its payload in JSON form, the error in JSON form with its `_tag`, and `from`. Its error is a refusal the action declares, `Action.InvalidPayload` for a payload the schema doesn't take, or `Action.Unknown` for an action the game has no handler for.
 
 A schema validates only a payload's shape. Have the handler check whether an entity id in the payload is still alive, and whether it belongs to the player who sent it.
 
@@ -169,7 +216,7 @@ The action is applied at the start of the next tick. The service's `handles(acti
 
 ## Issue an action from JSON
 
-Input that arrives as JSON goes through `app.dispatchByName(name, json)` or `app.enqueueByName(name, json)`. With `dispatchByName`, an unknown name or an invalid payload fails with `Action.Unknown` or `Action.InvalidPayload`. With `enqueueByName`, it becomes an `Action.Rejected` event. Neither crashes the game.
+Input that arrives as JSON goes through `app.dispatchByName(name, json)` or `app.enqueueByName(name, json)`. With `dispatchByName`, an unknown name or an invalid payload fails with `Action.Unknown` or `Action.InvalidPayload`. With `enqueueByName`, it becomes an `Action.Rejected` message. Neither crashes the game.
 
 Both accept the issuer as a third argument, for a program that relays actions on someone else's behalf, such as a server for its clients: `app.enqueueByName(name, json, client)`. Don't pass it on an app in a session, where each peer's actions carry that peer's own name.
 
@@ -179,5 +226,5 @@ The JSON form of no payload is `null`: `app.enqueueByName("duel/Pass", null)`. A
 
 ## Read more
 
-- [`Event`](/reference/arcadekit/Event) and [`Action`](/reference/arcadekit/Action) in the API reference.
+- [`Message`](/reference/arcadekit/Message), [`Event`](/reference/arcadekit/Event) and [`Action`](/reference/arcadekit/Action) in the API reference.
 - [`examples/duel`](../../../../../examples/duel), a turn-based game built on actions.
