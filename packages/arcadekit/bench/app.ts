@@ -487,9 +487,6 @@ const drawingIdle = (): number =>
 
 /** How many hits a tick of a full horde makes: a damage number and a sound for each. */
 const HITS = 300;
-// A damage number and a sound to play, as the events a game's rules emit for
-// its views: `Damaged` of five fields, and `Cued` of two. Only the frame stage
-// reads them.
 const Damaged = Event.define(
   "bench/Damaged",
   Schema.Struct({
@@ -528,7 +525,6 @@ const Hit = System.tick("bench/Hit", function* () {
 const hitting = (hashed: boolean): number =>
   Effect.runSync(
     Effect.gen(function* () {
-      // Each frame follows one tick, and reads every event of it.
       const Draw = System.frame("bench/Draw", function* () {
         const damage = (yield* Event.Reader(Damaged)).read();
         const cues = (yield* Event.Reader(Cued)).read();
@@ -728,9 +724,6 @@ export const variants: Record<string, Variant> = {
     run: () => sounding(true),
   },
 
-  // A full horde's hits: 300 damage numbers and 300 sounds a tick, read by a
-  // frame system, as a game's rules emit them for its views. A tick and the
-  // frame after it, with no hash check and with one every tick.
   hits: {
     unit: "matches",
     label: "app.tick and app.frame: 600 events of objects, read in the frame",

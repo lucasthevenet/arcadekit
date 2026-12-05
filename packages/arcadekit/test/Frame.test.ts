@@ -1082,7 +1082,6 @@ describe("what the frame stage reads", () => {
           yield* app.input();
           yield* app.tick(1);
           yield* app.frame();
-          // Outside code hears what is emitted from when it asks.
           const outside = bus!.handle(Shown);
           yield* app.input();
           yield* app.tick(1);
@@ -1106,7 +1105,6 @@ describe("what the frame stage reads", () => {
         Effect.gen(function* () {
           const refusal =
             /^The event "fr\/Shown" was read by the code of the tick, which doesn't read an event defined with readers: "outside": the world doesn't hold it\. Read it in a system of the frame stage or the input stage, or define it without that option\.$/;
-          // Asking for a reader is no read: only reading throws.
           const Asks = System.tick("fr/Asks", function* () {
             yield* Event.Reader(Shown);
           });
@@ -1121,8 +1119,6 @@ describe("what the frame stage reads", () => {
             App.define({ systems: [Show, Reads] })
           ).pipe(Seed.withSeed(0));
           expect(yield* thrown(reading.tick(1))).toThrow(refusal);
-          // The emitter the tick asks for has no read, and one asked for
-          // through a wider type throws, in a handler as in a system.
           const Shine = Action.define("fr/Shine");
           const wider: Event.Event<{ readonly at: number }> = Shown;
           const shine = Action.handler(Shine, function* () {

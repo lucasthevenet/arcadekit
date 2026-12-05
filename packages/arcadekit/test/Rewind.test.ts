@@ -930,7 +930,6 @@ describe("what the stages between ticks hear across a rewind", () => {
     const Shone = Event.define("rw/Shone", Schema.Struct({ n: Schema.Int }), {
       readers: "outside",
     });
-    // Each tick shines its number, and once more for each bell.
     const Shine = System.tick("rw/Shine", function* () {
       const shone = yield* Event.Emitter(Shone);
       const { tick } = yield* Time;
@@ -965,7 +964,6 @@ describe("what the stages between ticks hear across a rewind", () => {
         yield* app.frame();
         expect(heard).toEqual([1, 2, 3]);
         heard.length = 0;
-        // Run again with a bell that shines on tick 3: only that is new.
         yield* session.rewind(back);
         yield* session.tick(DELTA);
         yield* app.enqueue(Louder, { by: 7 });

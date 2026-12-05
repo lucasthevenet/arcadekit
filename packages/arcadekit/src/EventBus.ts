@@ -243,12 +243,7 @@ class Waiting implements Store<WaitingMoment> {
         `The event "${channel.def.name}" was emitted in the frame stage or the input stage. They run between ticks and must not change the game: an event from there would be one no replay could repeat. Emit from a system that runs in the tick, or issue an action with Actions.enqueue.`
       );
     }
-    // An event that only code outside the simulation reads waits in no
-    // channel, so the world doesn't hold it. The stages between ticks are
-    // told of it with the rest of what was emitted, which a moment holds.
-    if (channel.def.readers === "outside") {
-      this.kept = undefined;
-    } else {
+    if (channel.def.readers !== "outside") {
       if (channel.emittedIn !== this.run) {
         channel.emittedIn = this.run;
         channel.endBefore = channel.end;
@@ -257,6 +252,7 @@ class Waiting implements Store<WaitingMoment> {
       this.changed(channel);
     }
     this.emitted.push({ def: channel.def, payload });
+    this.kept = undefined;
   }
 
   /** Starts a run of the game's code: a system's, a handler's or a setup's. */
