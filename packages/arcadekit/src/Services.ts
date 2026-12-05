@@ -75,7 +75,7 @@ export interface ReadingWorld extends Pick<
    * Returns a number for everything in the game that a simulation can tell
    * apart, as the storage core's `World.hash` does: the entities and their
    * components, every singleton written, the random generator, the actions
-   * queued for the next tick and the messages waiting to be read. The
+   * queued for the next tick and the events waiting to be read. The
    * singletons include those arcadekit keeps: a state's value, the time left
    * of each `Timer.every`, and what `Assets.onReady` has handed to the rules.
    * Two games that hash the same go on the same way. A replay, a session and
@@ -388,10 +388,9 @@ export class Commands extends Context.Service<Commands, Spawning<never>>()(
 }
 
 /**
- * The app's events and messages, to read. A system usually reaches one
- * through its definition, with `yield* Message.Reader(SomeMessage)` or
- * `yield* Event.Reader(SomeEvent)` to read, and `Message.Emitter` or
- * `Event.Emitter` to emit, which only the tick may.
+ * The app's event channels, to read. A system usually reaches them through an
+ * event's definition, with `yield* Event.Reader(SomeEvent)` to read and
+ * `yield* Event.Emitter(SomeEvent)` to emit, which only the tick may.
  *
  * @category Services
  */

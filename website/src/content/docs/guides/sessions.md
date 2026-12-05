@@ -294,7 +294,7 @@ A peer that crashes, or whose tab closes, says nothing, so the others wait for i
   - A variable of a module that a system reads isn't restored, and nothing tells it the game rewound. A counter kept there goes on from the future that the rewind gave up. A tick system can't require a service of your own, which could keep such state. `Session.syncTest` runs each tick twice from the same moment, and names the first system that ran differently. See [testing several peers](testing-peers.md#check-that-a-rewind-runs-the-same).
   - A `Field.transient` field is `undefined` afterwards where something changed its table since the moment, and keeps its value elsewhere. See [capturing and rewinding](capturing-and-rewinding.md).
 - **Expect the frame stage to show a prediction.** A game that runs ahead is drawn and heard as predicted.
-  - The frame and input stages hear each event and each message once, however often a session runs its tick. One that a resimulated tick emits again, with the same payload, isn't heard twice. Only what the tick now does differently is heard.
+  - The frame and input stages hear each event and each signal once, however often a session runs its tick. One that a resimulated tick emits again, with the same payload, isn't heard twice. Only what the tick now does differently is heard.
   - After each rewind, their change queries visit only the entities that the given-up ticks or the ticks run again changed, spawned or despawned.
   - A sound for a prediction that is rolled back has already played, and a UI may show a score that is then rolled back. `session.confirmed` tells rendering code which ticks are final.
 

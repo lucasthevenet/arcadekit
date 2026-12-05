@@ -1928,7 +1928,7 @@ export class World {
    * Serializes the whole world to bytes: every table and sparse set, every
    * singleton that has been written, the ids to come, the random generator's
    * state, and what each store attached to the world holds, such as an app's
-   * queued actions and waiting messages. A world with the same stores that
+   * queued actions and waiting events. A world with the same stores that
    * loads the bytes hashes the same as this one, and goes on the same way: the
    * same iteration order, the same ids for new entities, the same random
    * numbers.
@@ -1943,7 +1943,7 @@ export class World {
    * that isn't plain data, or that a codec won't encode, has no saved form,
    * and the snapshot throws a `SnapshotError` that names the field. So does a
    * world with a spawn that a `CommandBuffer` queued and hasn't applied, and a
-   * store that holds what has no saved form, such as a message its schema
+   * store that holds what has no saved form, such as an event its schema
    * refuses, with what the store says of it.
    *
    * It reads each column where it is, and copies none.
@@ -1969,7 +1969,7 @@ export class World {
    * holds the snapshot's value, or its initial value when the snapshot doesn't
    * hold it. `world.random` stays the same generator. What each store attached
    * to the world holds is the snapshot's too: in an app's world, the queued
-   * actions and the waiting messages, with every system's place in them.
+   * actions and the waiting events, with every system's place in them.
    *
    * Nothing made from the old tables survives it. A view or a `removed` reader
    * obtained before throws when it is used. Obtain it again, as a system does
@@ -2396,10 +2396,10 @@ export class World {
    * - the state of the random number generator
    * - what each store attached to the world that the hash covers says a
    *   simulation can tell apart of what it holds. In an app's world, that is
-   *   the actions queued for the next tick and the messages the simulation
-   *   has yet to read, and not how far anyone has read. A payload its schema
+   *   the actions queued for the next tick and the events the simulation has
+   *   yet to read, and not how far anyone has read. A payload its schema
    *   refuses counts as null, and one whose JSON form is not plain data as
-   *   `JSON.stringify` writes it: a function is null among the messages and
+   *   `JSON.stringify` writes it: a function is null among the events and
    *   left out of an action. The hash throws for a payload JSON can't write,
    *   such as a big integer.
    *

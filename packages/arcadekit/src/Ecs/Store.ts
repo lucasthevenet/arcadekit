@@ -1,6 +1,6 @@
 /**
  * Stores: state a world holds for someone else, beside its components. An
- * app keeps the messages waiting to be read in one, the actions queued for the
+ * app keeps the events waiting to be read in one, the actions queued for the
  * next tick in another, where its change queries had got to in a third, and
  * its log in a fourth.
  *

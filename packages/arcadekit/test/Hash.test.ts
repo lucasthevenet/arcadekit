@@ -13,10 +13,10 @@ import {
   Event,
   Field,
   Input,
-  Message,
   Query,
   Random,
   Seed,
+  Signal,
   System,
   Test,
   Timeline,
@@ -897,7 +897,7 @@ describe("the hash of an app's world", () => {
   );
 
   describe("covers what waits for the next tick", () => {
-    const Rang = Message.define("hash/Rang", Schema.Struct({ n: Schema.Int }));
+    const Rang = Event.define("hash/Rang", Schema.Struct({ n: Schema.Int }));
     const Push = Action.define("hash/Push", {
       payload: Schema.Struct({ by: Schema.Int }),
     });
@@ -906,11 +906,11 @@ describe("the hash of an app's world", () => {
     let ringing: number | undefined;
     const Ring = System.tick("hash/Ring", function* () {
       if (ringing !== undefined) {
-        (yield* Message.Emitter(Rang)).emit({ n: ringing });
+        (yield* Event.Emitter(Rang)).emit({ n: ringing });
       }
     });
     const Watch = System.frame("hash/Watch", function* () {
-      (yield* Message.Reader(Rang)).read();
+      (yield* Event.Reader(Rang)).read();
     });
     const make = () =>
       App.make(App.define({ systems: [Ring, Watch], handlers: [push] }), {
@@ -968,22 +968,22 @@ describe("the hash of an app's world", () => {
         })
     );
 
-    it.effect("but not an event, which the world never holds", () =>
+    it.effect("but not a signal, which the world never holds", () =>
       Effect.gen(function* () {
-        const Shone = Event.define(
+        const Shone = Signal.define(
           "hash/Shone",
           Schema.Struct({ n: Schema.Int })
         );
         const heard: number[] = [];
         const shining = Effect.fnUntraced(function* (shines: number) {
           const Shine = System.tick("hash/Shine", function* () {
-            const shone = yield* Event.Emitter(Shone);
+            const shone = yield* Signal.Emitter(Shone);
             for (let n = 0; n < shines; n++) {
               shone.emit({ n });
             }
           });
           const Draw = System.frame("hash/Draw", function* () {
-            heard.push((yield* Event.Reader(Shone)).read().length);
+            heard.push((yield* Signal.Reader(Shone)).read().length);
           });
           const app = yield* App.make(App.define({ systems: [Shine, Draw] }), {
             hashEvery: 0,
@@ -1002,7 +1002,7 @@ describe("the hash of an app's world", () => {
     "is put back by a rewind with the actions queued and the events waiting, which every system then reads afresh",
     () =>
       Effect.gen(function* () {
-        const Rang = Message.define(
+        const Rang = Event.define(
           "hash/Rang2",
           Schema.Struct({ n: Schema.Int })
         );
@@ -1017,13 +1017,13 @@ describe("the hash of an app's world", () => {
         let ringing = true;
         // Before the system that rings: it hears a ring on the tick after.
         const Hear = System.tick("hash/Hear", function* () {
-          for (const { n } of (yield* Message.Reader(Rang)).read()) {
+          for (const { n } of (yield* Event.Reader(Rang)).read()) {
             heard.push(n);
           }
         });
         const Ring = System.tick("hash/Ring2", function* () {
           if (ringing) {
-            (yield* Message.Emitter(Rang)).emit({ n: 1 });
+            (yield* Event.Emitter(Rang)).emit({ n: 1 });
           }
         });
         const app = yield* App.make(

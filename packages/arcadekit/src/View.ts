@@ -84,9 +84,9 @@ import { jsonFormOf } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import type * as Event from "./Event.ts";
 import type { Definition, EventBus } from "./EventBus.ts";
-import type * as Message from "./Message.ts";
 import * as Plugin from "./Plugin.ts";
 import * as Services from "./Services.ts";
+import type * as Signal from "./Signal.ts";
 import type * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
 import { make as makeSystem } from "./SystemBuild.ts";
@@ -211,7 +211,7 @@ export interface Bridge<
    * one of a tick given up before a frame drew it is never handed.
    */
   readonly events: <P>(
-    event: Event.Event<P> | Message.Message<P>
+    event: Event.Event<P> | Signal.Signal<P>
   ) => Stream.Stream<P>;
   /**
    * Requests one of the bridge's actions from the game, with its payload. Run,

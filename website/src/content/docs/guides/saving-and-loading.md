@@ -43,7 +43,7 @@ const program = Effect.gen(function* () {
 }).pipe(Effect.scoped);
 ```
 
-`Save.make(app)` works between two ticks. The save holds the world as a [snapshot](snapshots.md), which holds the game's time, the actions queued for the next tick, the simulation's own among them, the messages waiting to be read with each system's place in them, and what change queries haven't visited. Beside the world, it holds the version of what wrote each part of it: the game's `version`, each plugin's by its name in `plugins`, and arcadekit's own in `kit`, which a load reads to [migrate](migrating-saves.md#migrate-a-plugins-part-of-a-save) the parts that changed since.
+`Save.make(app)` works between two ticks. The save holds the world as a [snapshot](snapshots.md), which holds the game's time, the actions queued for the next tick, the simulation's own among them, the events waiting to be read with each system's place in them, and what change queries haven't visited. Beside the world, it holds the version of what wrote each part of it: the game's `version`, each plugin's by its name in `plugins`, and arcadekit's own in `kit`, which a load reads to [migrate](migrating-saves.md#migrate-a-plugins-part-of-a-save) the parts that changed since.
 
 It also holds an `id`, by which the app that took it [finds where it took it](#return-to-the-present-from-a-save): the app's token, then a count. The app draws its token when it is made, from `SecureRandom`, and taking a save draws nothing, so a save changes neither the game nor its hash. Two saves of one game at one tick differ by their ids when one app took both, or two apps drew two tokens: compare `save.world` to compare the games. Two apps given one `SecureRandom` that repeats its bytes share ids, as [returning to the present](#return-to-the-present-from-a-save) says.
 
@@ -109,9 +109,9 @@ A menu's Save and Load buttons run `keep` and `restore` in a `Command.Service` o
 import {
   App,
   Driver,
-  Event,
   Field,
   Save,
+  Signal,
   Singleton,
   System,
   Timer,
@@ -128,11 +128,11 @@ const Level = Singleton.define(
 // The rules say when: once the level is won, and every minute of play.
 const LevelEnd = System.tick("game/LevelEnd", function* () {
   if ((yield* Singleton.Read(Level)).won) {
-    (yield* Event.Emitter(Save.Asked)).emit({ slot: "level" });
+    (yield* Signal.Emitter(Save.Asked)).emit({ slot: "level" });
   }
 });
 const Autosave = System.tick("game/Autosave", function* () {
-  (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" });
+  (yield* Signal.Emitter(Save.Asked)).emit({ slot: "auto" });
 }).pipe(Timer.every(60));
 const Game = App.define({ systems: [LevelEnd, Autosave] });
 
@@ -148,7 +148,7 @@ Browser.runMain(
 );
 ```
 
-The rules ask for a save with the event `Save.Asked`, which names a slot. `Save.autosave(app)` keeps what they ask for: once the tick that asked has run, between two ticks, it takes the game's save and writes it to each slot asked for. Nothing outside the game watches its world for the moment.
+The rules ask for a save with the signal `Save.Asked`, which names a slot. `Save.autosave(app)` keeps what they ask for: once the tick that asked has run, between two ticks, it takes the game's save and writes it to each slot asked for. Nothing outside the game watches its world for the moment.
 
 - The save is of the game as the tick that asked left it, and is written before the next tick runs. A handler that `app.dispatch` runs can ask too, and its save is taken once the dispatch has run.
 - `Timer.every` keeps the interval in the world, so a replay asks at the same ticks, and a game loaded from the save goes on counting from where it was.
@@ -206,13 +206,13 @@ To return the same app to an earlier moment in the same run, use `Timeline.captu
 
 ## Keep a game savable
 
-- **Keep the names of what a save holds.** A save names every component, singleton, state and message it holds. A load finds each by the definition your program has under that name, with no list to register them in. A save that holds a component your program no longer defines fails to load with `"unknown component"`, and the message names it. Rename it with `Migrate.rename`, or drop it with `Migrate.drop`, in a [migration](migrating-saves.md#change-a-save). A later version can then give the old name to something new, as [using a name again](migrating-saves.md#use-a-name-again) shows. A load drops the waiting messages of a name your program no longer defines, and the app logs a warning that names them.
+- **Keep the names of what a save holds.** A save names every component, singleton, state and event it holds. A load finds each by the definition your program has under that name, with no list to register them in. A save that holds a component your program no longer defines fails to load with `"unknown component"`, and the message names it. Rename it with `Migrate.rename`, or drop it with `Migrate.drop`, in a [migration](migrating-saves.md#change-a-save). A later version can then give the old name to something new, as [using a name again](migrating-saves.md#use-a-name-again) shows. A load drops the waiting events of a name your program no longer defines, and the app logs a warning that names them.
 - **Change a component's fields as the game needs.** A load fits a save to the game's components, matching fields by name. A field added, removed, put in another order, or widened to a number type that holds each of its values needs no [migration](migrating-saves.md#change-a-component-with-no-migration), and the app logs a warning that lists what the load changed. `Save.fit` returns the list, as [reading what a load changed](migrating-saves.md#read-what-a-load-changed) shows.
-- **Change a message's payload as the game needs.** A load drops each waiting message whose schema no longer takes its payload, and keeps the others, as [changing a message with no migration](migrating-saves.md#change-a-message-with-no-migration) says. The warning lists what it dropped. A save holds no event, so an event's payload changes freely.
+- **Change an event's payload as the game needs.** A load drops each waiting event whose schema no longer takes its payload, and keeps the others, as [changing an event with no migration](migrating-saves.md#change-an-event-with-no-migration) says. The warning lists what it dropped. A save holds no signal, so a signal's payload changes freely.
 - **Keep what the game is in the middle of in the world.** Work that takes [many ticks](systems.md#spread-work-over-many-ticks), such as a countdown or a wave of enemies, keeps its place in a component, a singleton or a state, so a save holds it.
 - **Save after a tick.** A game can't be saved while commands are queued but not applied. A tick applies them at its end.
 
-`Save.make(app)` fails with `Save.Refused`, whose message names the problem, when commands are queued, when a field holds a value that can't be saved, or when a queued action or a waiting message has a payload its schema doesn't take.
+`Save.make(app)` fails with `Save.Refused`, whose message names the problem, when commands are queued, when a field holds a value that can't be saved, or when a queued action or a waiting event has a payload its schema doesn't take.
 
 These aren't saved: `Field.transient` fields, which are `undefined` after a load, and anything kept outside the world, such as a variable of a module.
 
@@ -260,7 +260,7 @@ describe("each save of an earlier build", () => {
 
 Write a build's save once, from the game played from a seed, with `Save.encode(yield* Save.make(app))`, and commit it with the change that made it. Make its app with `Seed.withSeed`, and provide a `SecureRandom` that repeats its bytes, from `effect/crypto`: the app draws the token of its saves' ids from that, so the save's id, and so its bytes, are the same on every run. A later change that makes a load fit an old save another way fails the test, which shows the changes: state them, or give the game a [migration](migrating-saves.md). A save the load refuses fails it with the load's own message.
 
-arcadekit keeps its own saves so. [`packages/arcadekit/test/Corpus.test.ts`](../../../../../packages/arcadekit/test/Corpus.test.ts) loads the saves of a game that holds each component, singleton, state and message of the kit, and the duel and the demo of the examples keep theirs beside their `game.ts`.
+arcadekit keeps its own saves so. [`packages/arcadekit/test/Corpus.test.ts`](../../../../../packages/arcadekit/test/Corpus.test.ts) loads the saves of a game that holds each component, singleton, state and event of the kit, and the duel and the demo of the examples keep theirs beside their `game.ts`.
 
 ## Return to the present from a save
 

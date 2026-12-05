@@ -19,7 +19,7 @@ A **tick** advances your game's simulation by one fixed step, and a **frame** dr
 
 Each tick runs these steps in order:
 
-1. Apply the actions queued for it. A refused action becomes an `Action.Rejected` message.
+1. Apply the actions queued for it. A refused action becomes an `Action.Rejected` event.
 2. Advance game time by one step.
 3. Enter any states that were requested, running their hooks.
 4. Run every system in order, applying each one's commands when it finishes.
@@ -61,7 +61,7 @@ const Draw = System.frame("game/Draw", function* () {
 });
 ```
 
-The world is read-only during the frame stage. A frame system reads queries, singletons, states, `Time`, events, messages and change queries. Code that spawns, sets a component, writes a singleton or a state, runs a command, assigns in `each` or emits doesn't compile there, and a cast finds nothing to call: its world has no `set`, its events have no `emit`, and it has no `Commands`. The input stage and `app.read` are handed the same. `yield* Frame` describes the current frame:
+The world is read-only during the frame stage. A frame system reads queries, singletons, states, `Time`, events, signals and change queries. Code that spawns, sets a component, writes a singleton or a state, runs a command, assigns in `each` or emits an event or a signal doesn't compile there, and a cast finds nothing to call: its world has no `set`, its events have no `emit`, and it has no `Commands`. The input stage and `app.read` are handed the same. `yield* Frame` describes the current frame:
 
 | Field | Description |
 | --- | --- |
@@ -74,12 +74,12 @@ The world is read-only during the frame stage. A frame system reads queries, sin
 
 Everything else depends on one rule: **drawing never changes the game.** A game that is drawn has the same hash, log and saved world as one that isn't. A replay or a server therefore runs no frame stage at all, and ends on the same world. The frame stage is kept apart from the simulation in four more ways:
 
-- It tracks events, messages and change queries apart from the tick. What the ticks emitted is kept until the frame stage has run, so it hears each event and each message once, however many ticks ran since the last frame. After 600 ticks without a frame, the app takes the frame stage to be gone and stops keeping them for it. A save doesn't hold this tracking, so a loaded game redraws everything.
+- It tracks events, signals and change queries apart from the tick. Events and signals are kept until the frame stage has run, so it sees each once, however many ticks ran since the last frame. After 600 ticks without a frame, the app takes the frame stage to be gone and stops keeping them for it. A save doesn't hold this tracking, so a loaded game redraws everything.
 - Its random numbers come from a separate generator, seeded like the world's but not part of it. Visual effects can be random without changing the game.
 - An action it issues with `Actions.enqueue` counts as outside input, like a button press. The app logs it and applies it at the start of the next tick, and a replay applies it again without drawing a frame.
 - State it keeps between frames, such as a camera's angle, lives in a [`System.local`](../guides/systems.md#keep-something-from-one-frame-to-the-next), and a mesh or a playing sound in a service, not in the world.
 
-Sound plays from the frame stage too, driven by the events and messages the ticks emitted. The simulation never plays sound.
+Sound plays from the frame stage too, driven by the events and signals the ticks emitted. The simulation never plays sound.
 
 ### A frame's stages run before and after drawing
 
@@ -110,7 +110,7 @@ A replay therefore reads no device, because the log already holds what the devic
 - **`Driver.fixedStep`** returns a step that runs the ticks that are due for a given amount of real time, each after the input stage, then the frame.
 - **`Driver.frames`** is the loop that `Driver.run` uses, for a program that creates its app itself. **`Driver.interval`** does the same on a timer.
 
-A turn-based game, a puzzle or a menu has nothing to do between moves. With `ticks: "whenNeeded"`, `Driver.run` still draws every frame, but ticks only while something is pending: an action, a state change, a system that asked for another tick, or an unread message. See [running a game](../guides/running-a-game.md).
+A turn-based game, a puzzle or a menu has nothing to do between moves. With `ticks: "whenNeeded"`, `Driver.run` still draws every frame, but ticks only while something is pending: an action, a state change, a system that asked for another tick, or an unread event. See [running a game](../guides/running-a-game.md).
 
 Ticks and frames don't line up, so an entity drawn where the last tick left it stutters. A frame system draws it between two ticks from its velocity, as `Draw` does above, or with `Transform2d.smooth` and `Transform3d.smooth`, from what the app keeps of where it was a tick ago. [Interpolation](../guides/between-two-ticks.md) shows both, and how `@arcadekit/three` does the same with `smooth: true`.
 

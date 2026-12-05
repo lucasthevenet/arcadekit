@@ -3,8 +3,8 @@
  *
  * Players act through actions. A handler checks each action against the
  * rules and either applies it or refuses it with a typed error. Systems
- * react to the messages that come out, and the commentary to the events.
- * Nothing runs until someone acts: one tick per move.
+ * react to the events that come out. Nothing runs until someone
+ * acts: one tick per move.
  *
  * The game is two plugins: the rules, and commentary that depends on them.
  *
@@ -14,12 +14,12 @@ import { NodeRuntime } from "@effect/platform-node";
 import {
   App,
   Event,
-  Message,
   Plugin,
   Query,
   Replay,
   Save,
   Seed,
+  Signal,
   System,
   World,
 } from "arcadekit";
@@ -45,13 +45,13 @@ const Commentary = Plugin.make("Commentary", {
   systems: [
     System.frame("CallHits", function* () {
       const narrator = yield* Narrator;
-      for (const { amount, name } of (yield* Message.Reader(Struck)).read()) {
+      for (const { amount, name } of (yield* Event.Reader(Struck)).read()) {
         narrator.say(`${name} takes ${amount}!`);
       }
     }),
     System.frame("CallEnd", function* () {
       const narrator = yield* Narrator;
-      for (const _ of (yield* Event.Reader(Fell)).read()) {
+      for (const _ of (yield* Signal.Reader(Fell)).read()) {
         (yield* Query.View(Standing)).each((name) => {
           narrator.say(`And that is the end of the fight: ${name.value} wins.`);
         });

@@ -159,7 +159,7 @@ A driver runs the input stage just before each tick. A tick doesn't read the dev
 
 - The stage reads the devices once per run. A frame with no tick due reads nothing, and the presses in between wait for the next tick, so a quick tap between two frames is never lost.
 - The world is read-only here, as in the frame stage. A system issues actions with `Actions.enqueue` and changes nothing itself. The app logs the actions and applies them at the start of the next tick.
-- The stage reads events and messages through its own reader, each once. It receives what a tick's systems emitted, what its actions emitted, and `Action.Rejected`, so a system that issued an action learns that it was refused. When the stage doesn't run at all, the app keeps what was emitted for it for up to 600 ticks.
+- The stage reads events and signals through its own reader, each once. It receives what a tick's systems emitted, what its actions emitted, and `Action.Rejected`, so a system that issued an action learns that it was refused. When the stage doesn't run at all, the app keeps its events and signals for up to 600 ticks.
 - A replay doesn't run the stage, because the log already holds what the devices and the controls reported. A tool that re-runs a game from its log ticks it with `app.tick(delta)` alone. See [replays](replays.md).
 
 The simulation can't tell whether its devices are read. A game played from a keyboard and its replay have the same hash at every tick.

@@ -20,7 +20,7 @@
  *   yield* Timeline.undo(app)                     // the game before its last turn
  *
  * A moment holds what a save holds: the world, with the game's time, the
- * actions queued for the next tick and the messages waiting to be read, and
+ * actions queued for the next tick and the events waiting to be read, and
  * what change queries haven't visited yet. It holds more: each singleton the
  * game only read, and, with `stages`, where the frame and input stages'
  * change queries had got to. It isn't a save. It holds the queued actions and
@@ -40,12 +40,12 @@ import { placesOf } from "./Ecs/changes.ts";
 import type { SavedChanges } from "./Ecs/changes.ts";
 import type { Entity } from "./Ecs/component.ts";
 import type { World, Moment as WorldMoment } from "./Ecs/World.ts";
-import * as Event from "./Event.ts";
 import type { Told } from "./EventOutbox.ts";
 import * as Plugin from "./Plugin.ts";
 import type { Log, Since } from "./ReplayLog.ts";
 import * as Save from "./Save.ts";
 import { taking, visitsIn } from "./SaveWorld.ts";
+import * as Signal from "./Signal.ts";
 
 /**
  * A game at one moment, held in memory, which `Timeline.capture` returns,
@@ -115,7 +115,7 @@ const between = (app: Game, call: string, rule: string): void => {
  * Fails with `Save.Refused` when the world can't be captured: a field of an
  * entity's component holds a value that can't be saved, or commands are
  * queued but not applied. It captures a singleton, a queued action and a
- * waiting message as they are, even one that no save can hold.
+ * waiting event as they are, even one that no save can hold.
  *
  * @category Running
  */
@@ -429,7 +429,7 @@ export const Redo = Action.define("arcadekit/Timeline.Redo");
 interface Asking {
   readonly to: "undo" | "redo";
 }
-const Asked = Event.define(
+const Asked = Signal.define(
   "arcadekit/Timeline.Asked",
   Schema.Struct({ to: Schema.Literals(["undo", "redo"]) })
 );
@@ -444,10 +444,10 @@ const Asked = Event.define(
 export const plugin = Plugin.make("arcadekit/Timeline", {
   handlers: [
     Action.handler(Undo, function* () {
-      (yield* Event.Emitter(Asked)).emit({ to: "undo" });
+      (yield* Signal.Emitter(Asked)).emit({ to: "undo" });
     }),
     Action.handler(Redo, function* () {
-      (yield* Event.Emitter(Asked)).emit({ to: "redo" });
+      (yield* Signal.Emitter(Asked)).emit({ to: "redo" });
     }),
   ],
 });

@@ -5,7 +5,7 @@
  * An action's handler checks it against the current state, then applies it
  * or refuses it with a typed error. A dispatched action fails with the refusal,
  * a typed error of its Effect. A queued one becomes an `Action.Rejected`
- * message, which a rule of the game reads, and an event that the views hear
+ * event, which a rule of the game reads, and a signal that the views hear
  * through `Action.rejected`. An action declares the schema of the error it
  * may be refused with, as `Rpc.make` does, and each error has a `_tag`.
  *
@@ -25,8 +25,8 @@
  *
  * A refused action changes nothing. Its handler runs in a world transaction,
  * so a refusal at any point rolls back the component writes, the random
- * numbers drawn, the commands queued, the events and messages emitted and
- * the actions enqueued. The messages the handler read are unread again, and
+ * numbers drawn, the commands queued, the events and signals emitted and
+ * the actions enqueued. The events the handler read are unread again, and
  * the stages between ticks hear none of what it emitted. A handler spawns
  * and despawns entities through `Commands`, since the `World` it is handed
  * has no `spawn`, and an `EcsWorld`'s `spawn` and similar methods throw while
@@ -48,8 +48,8 @@ import { Context, Effect, Schema } from "effect";
 
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import * as Event from "./Event.ts";
-import * as Message from "./Message.ts";
 import type { Sim } from "./Services.ts";
+import * as Signal from "./Signal.ts";
 import type * as System from "./System.ts";
 
 /**
@@ -76,9 +76,8 @@ export class Unknown extends Schema.TaggedError<Unknown>()("ActionUnknown", {
 }) {}
 
 /**
- * An action its handler refused, as the event of `Action.rejected` tells it:
- * the payload the handler received, the refusal it failed with, and who
- * issued it.
+ * An action its handler refused, as `Action.rejected` reads it: the payload
+ * the handler received, the refusal it failed with, and who issued it.
  *
  * @typeParam P the action's payload
  * @typeParam E the error its action declares
@@ -113,8 +112,8 @@ export interface Action<N extends string, in out P, out E = unknown> {
    * action's error schema.
    */
   readonly error: Schema.Codec<E, unknown>;
-  /** The event of the action's refusals, which `Action.rejected` returns. */
-  readonly rejected: Event.Event<Refused<P, E>>;
+  /** The signal of the action's refusals, which `Action.rejected` returns. */
+  readonly rejected: Signal.Signal<Refused<P, E>>;
 }
 
 /** A schema whose values and encoded form each have a `_tag`. */
@@ -175,7 +174,7 @@ export function define(
     codec: Schema.toCodecJson(payload),
     name,
     error: Schema.toCodecJson(error),
-    rejected: Event.define(
+    rejected: Signal.define(
       `Action.Rejected(${name})`,
       Schema.Struct({
         payload,
@@ -187,20 +186,20 @@ export function define(
 }
 
 /**
- * Returns the event of an action's refusals, which the frame stage, the input
+ * Returns the signal of an action's refusals, which the frame stage, the input
  * stage and outside code hear each time its handler refused a queued one,
  * with the payload and the refusal typed:
  *
  *   // in a system of the frame stage
- *   for (const { error, from } of (yield* Event.Reader(Action.rejected(PlayCard))).read()) {
+ *   for (const { error, from } of (yield* Signal.Reader(Action.rejected(PlayCard))).read()) {
  *     if (error._tag === "NotYourTurn") ...
  *   }
  *
  * **Details**
  *
- * The event is named `Action.Rejected(<the action's name>)`. The world never
- * holds an event, so the code of the tick doesn't read it: a rule that
- * answers a refusal reads the `Action.Rejected` message, which holds the
+ * The signal is named `Action.Rejected(<the action's name>)`. The world never
+ * holds a signal, so the code of the tick doesn't read it: a rule that
+ * answers a refusal reads the `Action.Rejected` event, which holds the
  * refusal in its JSON form, the same on every peer. A payload that the
  * action's schema doesn't take never reaches the handler, and
  * `Action.Rejected` alone reports it.
@@ -209,7 +208,7 @@ export function define(
  */
 export const rejected = <N extends string, P, E>(
   action: Action<N, P, E>
-): Event.Event<Refused<P, E>> => action.rejected;
+): Signal.Signal<Refused<P, E>> => action.rejected;
 
 /**
  * Where an action came from, which a handler receives alongside its payload.
@@ -253,7 +252,7 @@ export interface Any {
   readonly name: string;
   readonly codec: Schema.Codec<unknown, unknown>;
   readonly error: Schema.Codec<unknown, unknown>;
-  readonly rejected: Event.Event<Refused<unknown, unknown>>;
+  readonly rejected: Signal.Signal<Refused<unknown, unknown>>;
 }
 
 /**
@@ -419,15 +418,13 @@ export const isHashCheck = (entry: LogEntry): entry is HashCheck =>
   "hash" in entry;
 
 /**
- * Emitted when a queued action is refused, whatever the action: a message,
- * which the code of the tick reads, and a save and the world's hash hold
- * while it waits. A dispatched action returns its failure to the caller
- * instead. The event of `Action.rejected` tells the views the refusals of one
- * action, typed.
+ * Emitted when a queued action is refused, whatever the action. A dispatched
+ * action returns its failure to the caller instead. `Action.rejected` tells
+ * the views the refusals of one action, typed.
  *
  * **Details**
  *
- * The message's payload has these fields:
+ * The event's payload has these fields:
  *
  * - `action`: the action's name.
  * - `payload`: the payload in its JSON form, or `null` when its schema didn't
@@ -439,7 +436,7 @@ export const isHashCheck = (entry: LogEntry): entry is HashCheck =>
  *
  * @category Events
  */
-export const Rejected = Message.define(
+export const Rejected = Event.define(
   "Action.Rejected",
   Schema.Struct({
     action: Schema.String,

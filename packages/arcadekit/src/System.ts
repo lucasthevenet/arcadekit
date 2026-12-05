@@ -248,9 +248,9 @@ type InputBan =
 type LayerBan = Sim | Commands | Writes<string> | Adds<string>;
 
 const TICK_MSG =
-  "A tick reads and changes the simulation, and requires only its built-in services, queries, singletons, states, messages, events and resources. Keep the game's state in the world (a cache that is rebuilt in a transient field of a singleton), make configuration a Resource, bring in what a Setting changes of the game with an action, draw and play with System.frame, and read the devices with System.input." as const;
+  "A tick reads and changes the simulation, and requires only its built-in services, queries, singletons, states, events and resources. Keep the game's state in the world (a cache that is rebuilt in a transient field of a singleton), make configuration a Resource, bring in what a Setting changes of the game with an action, draw and play with System.frame, and read the devices with System.input." as const;
 const FRAME_MSG =
-  "A frame system draws and plays. It cannot change the game: no commands, world.set, query writes, emit or state set. Read Input.Devices from System.input. It has no scope to load into: hold a bundle with Assets.during." as const;
+  "A frame system draws and plays. It cannot change the game: no commands, world.set, query writes, event emit or state set. Read Input.Devices from System.input. It has no scope to load into: hold a bundle with Assets.during." as const;
 const INPUT_MSG =
   "An input system reads the devices and enqueues actions. It cannot change the game, and it cannot read Frame, play sound or publish a view. It has no scope to load into: hold a bundle with Assets.during." as const;
 const LAYER_MSG =
@@ -618,8 +618,8 @@ type StageGate<St, R2> = St extends TickStage
  * **Gotchas**
  *
  * - A system that doesn't run reads nothing, and sees nothing of what happened
- *   while it was off. The messages of the ticks it skipped are gone when it
- *   runs again. Its change queries and `Query.Removed` readers skip what changed in
+ *   while it was off. The events of the ticks it skipped are gone when it runs
+ *   again. Its change queries and `Query.Removed` readers skip what changed in
  *   those ticks, and see only what changed after its last skipped turn. A
  *   change query it has never visited still visits everything that matches.
  *
@@ -689,8 +689,8 @@ export const runIf: {
  * **Details**
  *
  * - It runs in the system's place, in its stage and as the system, with its
- *   positions in messages, events and changes. In a tick its commands are
- *   applied, and in a frame it can't change anything.
+ *   positions in events and changes. In a tick its commands are applied, and in
+ *   a frame it can't change anything.
  * - It doesn't run while the system has no condition, or while every condition
  *   holds. Given twice, both run, in order.
  * - Its requirements and errors become the system's.

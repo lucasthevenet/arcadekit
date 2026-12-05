@@ -15,8 +15,8 @@ import {
   App,
   Commands,
   Component,
+  Event,
   Field,
-  Message,
   Plugin,
   Query,
   Save,
@@ -31,13 +31,13 @@ const Moved = Query.all(Piece).pipe(Query.changed(Piece));
 const Pieces = Query.all(Piece).pipe(Query.writes(Piece));
 
 // A payload whose saved form differs from the value: the date is text.
-const Hit = Message.define(
+const Hit = Event.define(
   "as/Hit",
   Schema.Struct({ at: Schema.Date, n: Schema.Number })
 );
-const Unheard = Message.define("as/Unheard", Schema.Number);
-const Odd = Message.define("as/Odd", Schema.Struct({ n: Schema.Number }));
-const Loose = Message.define("as/Loose", Schema.Any);
+const Unheard = Event.define("as/Unheard", Schema.Number);
+const Odd = Event.define("as/Odd", Schema.Struct({ n: Schema.Number }));
+const Loose = Event.define("as/Loose", Schema.Any);
 
 const Move = Action.define("as/Move", {
   payload: Schema.Struct({ at: Schema.Date, dx: Schema.Number }),
@@ -59,7 +59,7 @@ const shove = Action.handler(Shove, function* () {
 });
 
 const Before = System.tick("as/Before", function* () {
-  (yield* Message.Reader(Hit)).read();
+  (yield* Event.Reader(Hit)).read();
 });
 const Watch = System.tick("as/Watch", function* () {
   (yield* Query.View(Moved)).each(() => {});
@@ -70,23 +70,23 @@ const Emit = System.tick("as/Emit", function* () {
   if (tick > 2) {
     return;
   }
-  const hit = yield* Message.Emitter(Hit);
+  const hit = yield* Event.Emitter(Hit);
   hit.emit({ at: new Date(tick * 1000), n: tick });
   hit.emit({ at: new Date(tick * 1000 + 1), n: -tick });
-  (yield* Message.Emitter(Unheard)).emit(tick * 7);
+  (yield* Event.Emitter(Unheard)).emit(tick * 7);
 });
 const Middle = System.tick("as/Middle", function* () {
-  (yield* Message.Reader(Hit)).read();
+  (yield* Event.Reader(Hit)).read();
 });
 const EmitMore = System.tick("as/EmitMore", function* () {
   const { tick } = yield* Time;
   if (tick > 2) {
     return;
   }
-  (yield* Message.Emitter(Hit)).emit({ at: new Date(tick * 2000), n: 0.5 });
+  (yield* Event.Emitter(Hit)).emit({ at: new Date(tick * 2000), n: 0.5 });
 });
 const After = System.tick("as/After", function* () {
-  (yield* Message.Reader(Hit)).read();
+  (yield* Event.Reader(Hit)).read();
 });
 
 const Board = Plugin.make("as/Board", {
@@ -114,7 +114,7 @@ const RefusedEvent = App.define({
     ...systems,
     System.tick("as/Refuse", function* () {
       if ((yield* Time).tick === 2) {
-        (yield* Message.Emitter(Odd)).emit({ n: "two" } as unknown as {
+        (yield* Event.Emitter(Odd)).emit({ n: "two" } as unknown as {
           n: number;
         });
       }
@@ -149,7 +149,7 @@ const LooseEvent = App.define({
     ...systems,
     System.tick("as/Loosen", function* () {
       if ((yield* Time).tick === 2) {
-        (yield* Message.Emitter(Loose)).emit(() => 2);
+        (yield* Event.Emitter(Loose)).emit(() => 2);
       }
     }),
   ],
@@ -177,7 +177,7 @@ const UnwrittenEvent = App.define({
     ...systems,
     System.tick("as/Enlarge", function* () {
       if ((yield* Time).tick === 2) {
-        (yield* Message.Emitter(Loose)).emit({ n: 2, big: 10n });
+        (yield* Event.Emitter(Loose)).emit({ n: 2, big: 10n });
       }
     }),
   ],
@@ -298,7 +298,7 @@ describe("what an app's world saves and hashes of its stores", () => {
             ],
           },
           {
-            name: Message.STORE,
+            name: Event.STORE,
             data: [
               {
                 name: Hit.name,
@@ -364,7 +364,7 @@ describe("what an app's world saves and hashes of its stores", () => {
       yield* app.tick(1);
       expect(pinsOf(app)).toEqual({
         saved:
-          'cannot be saved: Can\'t save the "as/Odd" messages waiting to be read: Expected number\n  at ["n"]',
+          'cannot be saved: Can\'t save the "as/Odd" events waiting to be read: Expected number\n  at ["n"]',
         hash: 1_832_112_238,
         fullHash: 1_832_112_238,
         frameHash: 1_832_112_238,
@@ -400,7 +400,7 @@ describe("what an app's world saves and hashes of its stores", () => {
       yield* app.tick(1);
       expect(pinsOf(app)).toEqual({
         saved:
-          'cannot be saved: Can\'t save the "as/Loose" messages waiting to be read: its schema did not turn one into plain data.',
+          'cannot be saved: Can\'t save the "as/Loose" events waiting to be read: its schema did not turn one into plain data.',
         hash: 295_943_607,
         fullHash: 295_943_607,
         frameHash: 295_943_607,
@@ -422,7 +422,7 @@ describe("what an app's world saves and hashes of its stores", () => {
       );
       expect(pinsOf(app)).toEqual({
         saved:
-          'cannot be saved: Can\'t save the "as/Loose" messages waiting to be read: its schema did not turn one into plain data.',
+          'cannot be saved: Can\'t save the "as/Loose" events waiting to be read: its schema did not turn one into plain data.',
         hash: unwritten,
         fullHash: unwritten,
         frameHash: unwritten,
@@ -490,7 +490,7 @@ describe("a store's encoding of a moment", () => {
     () =>
       Effect.gen(function* () {
         const app = yield* busy();
-        const [waiting, held] = capturedIn(app, Message.STORE);
+        const [waiting, held] = capturedIn(app, Event.STORE);
         // The next tick reads them all, and drops them.
         yield* app.tick(1);
         expect(waiting.encode(waiting.capture())).toBeUndefined();
@@ -521,7 +521,7 @@ describe("a store's encoding of a moment", () => {
     const { events } = storesOf(world);
     const found = world
       ._capture()
-      .stores.find(([store]) => store.name === Message.STORE);
+      .stores.find(([store]) => store.name === Event.STORE);
     assert(found !== undefined, "the world has no waiting events");
     const [waiting] = found;
     const saved = () => waiting.encode(waiting.capture())?.saved;
@@ -564,10 +564,10 @@ describe("a store's encoding of a moment", () => {
           })
         )
       );
-      const Tallied = Message.define("as/Tallied", Counted);
+      const Tallied = Event.define("as/Tallied", Counted);
       const Tally = Action.define("as/Tally", { payload: Counted });
       const Count = System.tick("as/Count", function* () {
-        const tallied = yield* Message.Emitter(Tallied);
+        const tallied = yield* Event.Emitter(Tallied);
         tallied.emit(1);
         tallied.emit(2);
         tallied.emit(3);
@@ -589,7 +589,7 @@ describe("a store's encoding of a moment", () => {
         return encodings;
       };
       expect(encoded(Action.INTAKE)).toBe(2);
-      expect(encoded(Message.STORE)).toBe(3);
+      expect(encoded(Event.STORE)).toBe(3);
       // A snapshot, the hash and the contents each do the same.
       const { world } = partsOf(app);
       const derived: [string, () => unknown][] = [
@@ -678,7 +678,7 @@ describe("a world that holds the app's stores", () => {
     const { events, world } = bare();
     events.handle(Unheard);
     world.load(from.world.snapshot());
-    expect(world.contents().stores[Message.STORE]).toEqual([
+    expect(world.contents().stores[Event.STORE]).toEqual([
       { name: Unheard.name, waiting: [1], read: {} },
     ]);
   });
@@ -699,12 +699,12 @@ const Noting = App.define({
       given.push(by);
     }),
     Action.handler(Shout, function* (payload) {
-      (yield* Message.Emitter(Loose)).emit({ ...payload });
+      (yield* Event.Emitter(Loose)).emit({ ...payload });
     }),
   ],
   systems: [
     System.tick("as/Hear", function* () {
-      for (const { by } of (yield* Message.Reader(Loose)).read()) {
+      for (const { by } of (yield* Event.Reader(Loose)).read()) {
         given.push(by);
       }
     }),
@@ -737,11 +737,7 @@ describe("what app.inspect() shows of the stores", () => {
       const app = yield* busy();
       const saved = readSnapshot(partsOf(app).world.snapshot()).stores;
       const { stores } = yield* app.inspect();
-      expect(Object.keys(stores)).toEqual([
-        Action.INTAKE,
-        VISITS,
-        Message.STORE,
-      ]);
+      expect(Object.keys(stores)).toEqual([Action.INTAKE, VISITS, Event.STORE]);
       expect(stores).toEqual(
         Object.fromEntries(saved.map(({ data, name }) => [name, data]))
       );
@@ -778,7 +774,7 @@ describe("what app.inspect() shows of the stores", () => {
         expect(
           yield* shown(
             yield* App.make(RefusedEvent, options).pipe(Seed.withSeed(7)),
-            Message.STORE
+            Event.STORE
           )
         ).toContainEqual({
           name: Odd.name,
@@ -803,7 +799,7 @@ describe("what app.inspect() shows of the stores", () => {
         expect(
           yield* shown(
             yield* App.make(LooseEvent, options).pipe(Seed.withSeed(7)),
-            Message.STORE
+            Event.STORE
           )
         ).toContainEqual({
           name: Loose.name,
@@ -858,7 +854,7 @@ describe("what app.inspect() shows of the stores", () => {
       const [before, after] = yield* writtenThrough(
         app,
         (stores) =>
-          (stores[Message.STORE] as { waiting: { by: number }[] }[])[0]!
+          (stores[Event.STORE] as { waiting: { by: number }[] }[])[0]!
             .waiting[0]!
       );
       expect(after).toBe(before);

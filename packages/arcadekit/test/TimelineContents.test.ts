@@ -7,8 +7,8 @@ import {
   App,
   Commands,
   Component,
+  Event,
   Field,
-  Message,
   Query,
   Save,
   Seed,
@@ -34,7 +34,7 @@ const Counter = Singleton.define(
   { n: Field.i32, handle: Field.transient<{ readonly id: number }>() },
   { n: 0, handle: undefined }
 );
-const Bumped = Message.define("tc/Bumped", Schema.Struct({ n: Schema.Int }));
+const Bumped = Event.define("tc/Bumped", Schema.Struct({ n: Schema.Int }));
 const Drop = Action.define("tc/Drop", {
   payload: Schema.Struct({ x: Schema.Number }),
 });
@@ -52,7 +52,7 @@ const drop = Action.handler(Drop, function* ({ x }) {
 });
 // Reads the events before they are emitted, so that they wait between ticks.
 const Hear = System.tick("tc/Hear", function* () {
-  (yield* Message.Reader(Bumped)).read();
+  (yield* Event.Reader(Bumped)).read();
 });
 const Step = System.tick("tc/Step", function* () {
   const { tick } = yield* Time;
@@ -73,7 +73,7 @@ const Step = System.tick("tc/Step", function* () {
   }
 });
 const Emit = System.tick("tc/Emit", function* () {
-  (yield* Message.Emitter(Bumped)).emit({ n: (yield* Time).tick });
+  (yield* Event.Emitter(Bumped)).emit({ n: (yield* Time).tick });
 });
 const Watch = System.tick("tc/Watch", function* () {
   (yield* Query.View(Moved)).each(() => {});
@@ -102,14 +102,14 @@ const play = Effect.fnUntraced(function* (app: Played, ticks: number) {
 
 // A game whose moment holds what no save can: an event its schema refuses,
 // and an action queued with a payload that is no plain data.
-const Odd = Message.define("tc/Odd", Schema.Struct({ n: Schema.Number }));
+const Odd = Event.define("tc/Odd", Schema.Struct({ n: Schema.Number }));
 const Thing = Action.define("tc/Thing", { payload: Schema.Any });
 const thing = Action.handler(Thing, function* () {});
 const HearOdd = System.tick("tc/HearOdd", function* () {
-  (yield* Message.Reader(Odd)).read();
+  (yield* Event.Reader(Odd)).read();
 });
 const Unsaved = System.tick("tc/Unsaved", function* () {
-  (yield* Message.Emitter(Odd)).emit({ n: "two" } as never);
+  (yield* Event.Emitter(Odd)).emit({ n: "two" } as never);
   (yield* Action.Actions).enqueue(Thing, () => 3);
 });
 const UnsavedGame = App.define({
@@ -140,7 +140,7 @@ const Slide = System.tick("tc/Slide", function* () {
   (yield* Query.View(Shapes)).each((shape) => {
     shape.x += 1;
   });
-  (yield* Message.Emitter(Bumped)).emit({ n: (yield* Time).tick });
+  (yield* Event.Emitter(Bumped)).emit({ n: (yield* Time).tick });
 });
 const ShapeGame = App.define({
   systems: [Hear, Slide],
@@ -311,7 +311,7 @@ describe("Timeline.contents", () => {
         yield* app.tick(1 / 60);
         const { stores } = Timeline.contents(moment);
         expect(stores).toEqual(inspected.stores);
-        expect(stores[Message.STORE]).toEqual([
+        expect(stores[Event.STORE]).toEqual([
           { name: Odd.name, waiting: [null], read: {} },
         ]);
         expect(stores[Action.INTAKE]).toEqual({
@@ -346,7 +346,7 @@ describe("Timeline.contents", () => {
         };
         shape.x = 999;
         shape.heights[0] = 999;
-        const [bumped] = read.stores[Message.STORE] as [
+        const [bumped] = read.stores[Event.STORE] as [
           { readonly waiting: { n: number }[] },
         ];
         bumped.waiting[0]!.n = 999;

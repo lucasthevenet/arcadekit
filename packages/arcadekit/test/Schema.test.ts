@@ -11,7 +11,6 @@ import {
   EntityId,
   Event,
   Field,
-  Message,
   Plugin,
   Query,
   Replay,
@@ -20,7 +19,7 @@ import {
   System,
   World,
 } from "../src/index.ts";
-import * as Net from "../src/Net/index.ts";
+import { Message } from "../src/Net/index.ts";
 import { Layout } from "../src/ReplayLayout.ts";
 import { thrown, unwrap } from "./checks.ts";
 
@@ -242,7 +241,7 @@ describe("actions with a schema", () => {
         const rejected: string[] = [];
         const events: (typeof Action.Rejected.codec)["Type"][] = [];
         const Watch = System.tick("Watch", function* () {
-          for (const event of (yield* Message.Reader(Action.Rejected)).read()) {
+          for (const event of (yield* Event.Reader(Action.Rejected)).read()) {
             rejected.push(`${event.action}: ${event.error._tag}`);
             events.push(event);
           }
@@ -309,10 +308,10 @@ describe("actions with a schema", () => {
           from: undefined,
         });
         for (const event of events) {
-          const encoded = Message.encode(Action.Rejected, event);
+          const encoded = Event.encode(Action.Rejected, event);
           assert(Exit.isSuccess(encoded));
           const json: unknown = JSON.parse(JSON.stringify(encoded.value));
-          expect(Message.decode(Action.Rejected, json)).toEqual(
+          expect(Event.decode(Action.Rejected, json)).toEqual(
             Exit.succeed(event)
           );
         }
@@ -443,7 +442,7 @@ describe("actions with a schema", () => {
 });
 
 describe("events with a schema", () => {
-  const Hit = Message.define(
+  const Hit = Event.define(
     "sc/Hit",
     Schema.Struct({
       target: EntityId,
@@ -454,7 +453,7 @@ describe("events with a schema", () => {
     })
   );
   /** No payload: only a name. */
-  const Started = Message.define("sc/Started");
+  const Started = Event.define("sc/Started");
 
   it.effect(
     "infer the payload type, and are emitted and read as ever, with no check",
@@ -463,8 +462,8 @@ describe("events with a schema", () => {
         const seen: unknown[] = [];
         const Emit = System.tick("Emit", function* () {
           // An event with no payload is emitted with none.
-          (yield* Message.Emitter(Started)).emit();
-          const hit = yield* Message.Emitter(Hit);
+          (yield* Event.Emitter(Started)).emit();
+          const hit = yield* Event.Emitter(Hit);
           // The payload is typed by the schema: a string here would not compile.
           hit.emit({
             target: entityOf(1),
@@ -489,7 +488,7 @@ describe("events with a schema", () => {
           });
         });
         const Read = System.tick("Read", function* () {
-          for (const hit of (yield* Message.Reader(Hit)).read()) {
+          for (const hit of (yield* Event.Reader(Hit)).read()) {
             seen.push(hit.amount);
           }
         });
@@ -511,7 +510,7 @@ describe("events with a schema", () => {
       at: new Date("2026-11-15T12:00:00.000Z"),
       seed: 12_345_678_901_234_567_890n,
     };
-    const encoded = Message.encode(Hit, payload);
+    const encoded = Event.encode(Hit, payload);
     expect(encoded).toEqual(
       Exit.succeed({
         target: 7,
@@ -522,17 +521,15 @@ describe("events with a schema", () => {
     );
     // JSON all the way: text and back.
     const text = JSON.stringify(Exit.isSuccess(encoded) && encoded.value);
-    expect(Message.decode(Hit, JSON.parse(text))).toEqual(
-      Exit.succeed(payload)
-    );
+    expect(Event.decode(Hit, JSON.parse(text))).toEqual(Exit.succeed(payload));
 
     for (const bad of [
       { ...payload, amount: 500 },
       { ...payload, at: new Date(Number.NaN) },
     ]) {
-      const error = failure(Message.encode(Hit, bad));
-      expect(error).toBeInstanceOf(Message.Invalid);
-      expect(error.of).toBe("sc/Hit");
+      const error = failure(Event.encode(Hit, bad));
+      expect(error).toBeInstanceOf(Event.Invalid);
+      expect(error.event).toBe("sc/Hit");
     }
     for (const bad of [
       { target: 7, amount: 500, at: "2026-11-15T12:00:00.000Z", seed: "1" },
@@ -541,51 +538,51 @@ describe("events with a schema", () => {
       "not an object",
       null,
     ]) {
-      const error = failure(Message.decode(Hit, bad));
-      expect(error).toBeInstanceOf(Message.Invalid);
-      expect(error.of).toBe("sc/Hit");
+      const error = failure(Event.decode(Hit, bad));
+      expect(error).toBeInstanceOf(Event.Invalid);
+      expect(error.event).toBe("sc/Hit");
       expect(error.message.length).toBeGreaterThan(0);
     }
     expect(
-      failure(Message.decode(Hit, { ...payload, amount: 500 })).message
+      failure(Event.decode(Hit, { ...payload, amount: 500 })).message
     ).toMatch(/amount/);
   });
 
   it("all have one: a payload's schema, or only a name", () => {
     // @ts-expect-error an event's payload is given by a schema, not a type
     void (() => Event.define<{ readonly n: number }>("sc/Typed"));
-    expect(Message.encode(Started, undefined)).toEqual(Exit.succeed(null));
-    expect(Message.decode(Started, null)).toEqual(Exit.succeed(undefined));
-    expect(failure(Message.decode(Started, { n: 1 })).of).toBe("sc/Started");
+    expect(Event.encode(Started, undefined)).toEqual(Exit.succeed(null));
+    expect(Event.decode(Started, null)).toEqual(Exit.succeed(undefined));
+    expect(failure(Event.decode(Started, { n: 1 })).event).toBe("sc/Started");
   });
 
   it.effect(
     "are known by name in an app: two different events with one name are refused",
     () =>
       Effect.gen(function* () {
-        const Twin = Message.define("sc/Hit", Schema.Number);
+        const Twin = Event.define("sc/Hit", Schema.Number);
         const Both = System.tick("Both", function* () {
-          (yield* Message.Emitter(Hit)).emit({
+          (yield* Event.Emitter(Hit)).emit({
             target: entityOf(1),
             amount: 1,
             at: new Date(1),
             seed: 1n,
           });
-          (yield* Message.Emitter(Twin)).emit(1);
+          (yield* Event.Emitter(Twin)).emit(1);
         });
         const app = yield* App.make(App.define({ systems: [Both] })).pipe(
           Seed.withSeed(0)
         );
         expect(yield* thrown(app.tick(1))).toThrow(
-          /Two different messages are both named "sc\/Hit"/
+          /Two different events are both named "sc\/Hit"/
         );
         // Each on its own, in an app of its own, is fine.
         const Alone = System.tick("Alone", function* () {
-          (yield* Message.Emitter(Twin)).emit(2);
+          (yield* Event.Emitter(Twin)).emit(2);
         });
         const heard: number[] = [];
         const Hear = System.tick("Hear", function* () {
-          heard.push(...(yield* Message.Reader(Twin)).read());
+          heard.push(...(yield* Event.Reader(Twin)).read());
         });
         {
           const app = yield* App.make(
@@ -596,7 +593,7 @@ describe("events with a schema", () => {
         }
         // An event that is only read is known by its name as well.
         const Shout = System.tick("Shout", function* () {
-          (yield* Message.Emitter(Hit)).emit({
+          (yield* Event.Emitter(Hit)).emit({
             target: entityOf(1),
             amount: 1,
             at: new Date(1),
@@ -816,8 +813,8 @@ describe("saving and replaying", () => {
         };
         const messageBytes =
           "4921d1e95f1c73fa29cc3f07181801036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f7665130109020361646103626f62c60102763101780014";
-        expect(hex(yield* Net.Message.encode(message))).toBe(messageBytes);
-        expect(Net.Message.decode(bytesOf(messageBytes))).toEqual(
+        expect(hex(yield* Message.encode(message))).toBe(messageBytes);
+        expect(Message.decode(bytesOf(messageBytes))).toEqual(
           Exit.succeed(message)
         );
 
@@ -848,7 +845,7 @@ describe("saving and replaying", () => {
         "hex"
       )
     );
-    expect(failure(Net.Message.decode(before)).problem).toBe("not a message");
+    expect(failure(Message.decode(before)).problem).toBe("not a message");
   });
 
   it.effect("stops a replay at the first entry that no longer applies", () =>
@@ -909,7 +906,7 @@ describe("saving and replaying", () => {
   );
 });
 
-describe("Net.Message.encode and Net.Message.encodeAside", () => {
+describe("Message.encode and Message.encodeAside", () => {
   /** A payload that throws when a schema reads it, as a getter of a game's own can. */
   const throwing = (): unknown =>
     Object.defineProperty({}, "x", {
@@ -924,16 +921,14 @@ describe("Net.Message.encode and Net.Message.encodeAside", () => {
     () =>
       Effect.gen(function* () {
         const message = { from: "ada", tick: 12, actions: [] };
-        const writing = Net.Message.encode(message);
+        const writing = Message.encode(message);
         message.tick = 13;
-        expect(unwrap(Net.Message.decode(yield* writing)).tick).toBe(13);
+        expect(unwrap(Message.decode(yield* writing)).tick).toBe(13);
 
         const aside = { from: "ada", topic: "sc/Topic", body: "before" };
-        const saying = Net.Message.encodeAside(aside);
+        const saying = Message.encodeAside(aside);
         aside.body = "after";
-        expect(unwrap(Net.Message.decodeAside(yield* saying)).body).toBe(
-          "after"
-        );
+        expect(unwrap(Message.decodeAside(yield* saying)).body).toBe("after");
       })
   );
 
@@ -943,27 +938,27 @@ describe("Net.Message.encode and Net.Message.encodeAside", () => {
       Effect.gen(function* () {
         expect(
           yield* Effect.flip(
-            Net.Message.encode({
+            Message.encode({
               from: "ada",
               tick: 12,
               actions: [{ name: "sc/Move", payload: throwing() }],
             })
           )
         ).toMatchObject({
-          _tag: "NetMessageInvalid",
+          _tag: "MessageInvalid",
           problem: "not a message",
           message: "bang",
         });
         expect(
           yield* Effect.flip(
-            Net.Message.encodeAside({
+            Message.encodeAside({
               from: "ada",
               topic: "sc/Topic",
               body: throwing(),
             })
           )
         ).toMatchObject({
-          _tag: "NetMessageInvalid",
+          _tag: "MessageInvalid",
           problem: "not an aside",
           message: "bang",
         });

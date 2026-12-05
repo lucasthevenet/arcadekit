@@ -84,7 +84,7 @@ const notFlag = (
 /**
  * What one store of a world held, as a snapshot keeps it. A store is state
  * that a world keeps for its owner beside its components, such as an app's
- * queued actions and waiting messages.
+ * queued actions and waiting events.
  *
  * @category Models
  */

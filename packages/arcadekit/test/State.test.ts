@@ -8,8 +8,8 @@ import {
   App,
   Commands,
   Component,
+  Event,
   Field,
-  Message,
   Plugin,
   Query,
   Replay,
@@ -509,7 +509,7 @@ describe("a run condition", () => {
     "keeps a system that did not run out of what happened while it was off, events and changes alike",
     () =>
       Effect.gen(function* () {
-        const Bounced = Message.define(
+        const Bounced = Event.define(
           "st/Bounced",
           Schema.Struct({ at: Schema.Int })
         );
@@ -517,7 +517,7 @@ describe("a run condition", () => {
         const moved: number[] = [];
         const Emit = System.tick("Emit", function* () {
           const { tick } = yield* Time;
-          (yield* Message.Emitter(Bounced)).emit({ at: tick });
+          (yield* Event.Emitter(Bounced)).emit({ at: tick });
           (yield* Query.View(Balls)).each((ball, entity) => {
             if (entityIndex(entity) === tick % 3) {
               ball.x = tick;
@@ -525,7 +525,7 @@ describe("a run condition", () => {
           });
         });
         const Listen = System.tick("Listen", function* () {
-          for (const { at } of (yield* Message.Reader(Bounced)).read()) {
+          for (const { at } of (yield* Event.Reader(Bounced)).read()) {
             heard.push(at);
           }
           moved.push(

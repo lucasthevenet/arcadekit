@@ -17,13 +17,13 @@ import {
   EntityId,
   Event,
   Field,
-  Message,
   Plugin,
   Query,
   Random,
   Replay,
   Save,
   Seed,
+  Signal,
   Singleton,
   System,
   Time,
@@ -511,16 +511,16 @@ describe("a replay that checks itself", () => {
   );
 
   it.effect(
-    "passes a hash check every tick in a build that emits events, which the recorded build did not",
+    "passes a hash check every tick in a build that emits signals, which the recorded build did not",
     () =>
       Effect.gen(function* () {
-        const Glinted = Event.define(
+        const Glinted = Signal.define(
           "rp/Glinted",
           Schema.Struct({ x: Schema.Number })
         );
         let glints = 0;
         const Glint = System.tick("rp/Glint", function* () {
-          const glinted = yield* Event.Emitter(Glinted);
+          const glinted = yield* Signal.Emitter(Glinted);
           (yield* Query.View(Lying)).each(({ x }) => {
             glinted.emit({ x });
             glints++;
@@ -1015,7 +1015,7 @@ const Bot = System.tick("Bot", function* () {
 });
 /** Counts refusals in the world, so that a refusal a replay misses shows. */
 const Referee = System.tick("Referee", function* () {
-  const refused = (yield* Message.Reader(Action.Rejected)).read().length;
+  const refused = (yield* Event.Reader(Action.Rejected)).read().length;
   (yield* Query.View(Tallies)).each((tally) => {
     tally.rejections += refused;
   });

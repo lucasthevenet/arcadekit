@@ -10,8 +10,8 @@ import {
   Commands,
   Component,
   EntityId,
+  Event,
   Field,
-  Message,
   Plugin,
   Query,
   Seed,
@@ -567,7 +567,7 @@ describe("an id Commands.spawn returns", () => {
   const Target = Component.relation("rd/Target", {
     onTargetDespawn: "remove",
   });
-  const Fired = Message.define("rd/Fired", Schema.Struct({ shot: EntityId }));
+  const Fired = Event.define("rd/Fired", Schema.Struct({ shot: EntityId }));
   const Fire = Action.define("rd/Fire");
 
   it.effect("is not read before its entity is placed, and is once it is", () =>
@@ -583,12 +583,12 @@ describe("an id Commands.spawn returns", () => {
         // Commands, a component's value and an event's payload take it.
         commands.add(shot, Position.of({ x: 2, y: 0 }));
         commands.spawn(Position, Target.of({ target: shot }));
-        (yield* Message.Emitter(Fired)).emit({ shot });
+        (yield* Event.Emitter(Fired)).emit({ shot });
         seen.push(world.placed(shot));
         return shot;
       });
       const Hear = System.tick("rd/Hear", function* () {
-        for (const { shot } of (yield* Message.Reader(Fired)).read()) {
+        for (const { shot } of (yield* Event.Reader(Fired)).read()) {
           heard.push(shot);
         }
       });

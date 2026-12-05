@@ -9,9 +9,9 @@ import {
   EntityId,
   Event,
   Field,
-  Message,
   Plugin,
   Query,
+  Signal,
   Singleton,
   System,
   World,
@@ -34,20 +34,19 @@ const Fighters = Query.all(Fighter).pipe(Query.writes(Fighter));
 export const Standing = Query.all(Name, Fighter);
 
 // --- what can happen -------------------------------------------------------------
-// A rule reads these two, so they are messages, which a save holds while they
-// wait. Defined with schemas too, so that a message can be written down.
-export const Struck = Message.define(
+// Defined with schemas too, so that an event can be written down.
+export const Struck = Event.define(
   "duel/Struck",
   Schema.Struct({ target: EntityId, name: Schema.String, amount: Schema.Int })
 );
-const TurnEnded = Message.define(
-  "duel/TurnEnded",
-  Schema.Struct({ next: Schema.Literals([1, 2]) })
-);
-// Only the commentary hears this one, so it is an event.
-export const Fell = Event.define(
+// Only the commentary hears this one, so it is a signal.
+export const Fell = Signal.define(
   "duel/Fell",
   Schema.Struct({ entity: EntityId })
+);
+const TurnEnded = Event.define(
+  "duel/TurnEnded",
+  Schema.Struct({ next: Schema.Literals([1, 2]) })
 );
 
 // --- what players can ask for ----------------------------------------------------
@@ -97,11 +96,7 @@ const strike = Action.handler(Strike, function* ({ attacker, target }) {
   // Every check has passed. Only now does anything change.
   world.set(attacker, Fighter, { energy: me.energy - STRIKE_COST });
   world.set(target, Fighter, { hp: them.hp - STRIKE_DAMAGE });
-  (yield* Message.Emitter(Struck)).emit({
-    target,
-    name,
-    amount: STRIKE_DAMAGE,
-  });
+  (yield* Event.Emitter(Struck)).emit({ target, name, amount: STRIKE_DAMAGE });
   return them.hp - STRIKE_DAMAGE;
 });
 
@@ -112,25 +107,25 @@ const pass = Action.handler(Pass, function* ({ player }) {
   }
   const next = player === 1 ? 2 : 1;
   turn.player = next;
-  (yield* Message.Emitter(TurnEnded)).emit({ next });
+  (yield* Event.Emitter(TurnEnded)).emit({ next });
 });
 
 // --- how the world reacts --------------------------------------------------------
 const Casualties = System.tick("Casualties", function* () {
   const world = yield* World;
   const commands = yield* Commands;
-  for (const { target } of (yield* Message.Reader(Struck)).read()) {
+  for (const { target } of (yield* Event.Reader(Struck)).read()) {
     const fighter = world.get(target, Fighter);
     if (fighter !== undefined && fighter.hp <= 0) {
       commands.despawn(target);
-      (yield* Event.Emitter(Fell)).emit({ entity: target });
+      (yield* Signal.Emitter(Fell)).emit({ entity: target });
     }
   }
 });
 
 const Rest = System.tick("Rest", function* () {
   const fighters = yield* Query.View(Fighters);
-  for (const { next } of (yield* Message.Reader(TurnEnded)).read()) {
+  for (const { next } of (yield* Event.Reader(TurnEnded)).read()) {
     fighters.each((fighter) => {
       if (fighter.player === next) {
         fighter.energy += 2;

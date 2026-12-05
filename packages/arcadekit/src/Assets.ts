@@ -49,7 +49,6 @@ import {
 
 import * as Action from "./Action.ts";
 import { fetching } from "./AssetsFetching.ts";
-import * as Event from "./Event.ts";
 import * as Field from "./Field.ts";
 import * as Input from "./Input.ts";
 import * as Plugin from "./Plugin.ts";
@@ -62,6 +61,7 @@ import {
   Time,
   World,
 } from "./Services.ts";
+import * as Signal from "./Signal.ts";
 import * as Singleton from "./Singleton.ts";
 import * as System from "./System.ts";
 import { make as makeSystem } from "./SystemBuild.ts";
@@ -814,7 +814,7 @@ const handover = <P, A, E, R>(
     action: {
       ...action,
       error: rules.action.error,
-      rejected: Event.define(
+      rejected: Signal.define(
         `Action.Rejected(${action.name})`,
         Schema.Struct({
           payload: action.codec,

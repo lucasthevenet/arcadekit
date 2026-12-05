@@ -164,7 +164,7 @@ describe("a system's stage", () => {
         yield* Sound.Player;
       }
     );
-    System.frame("stg/Reader", function* () {
+    System.tick("stg/Reader", function* () {
       // @ts-expect-error emit is not on the reader
       (yield* Event.Reader(Moved)).emit({ x: 1 });
     });

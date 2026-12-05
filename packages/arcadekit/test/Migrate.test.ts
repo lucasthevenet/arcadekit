@@ -19,8 +19,8 @@ import {
   App,
   Commands,
   Component,
+  Event,
   Field,
-  Message,
   Migrate,
   Plugin,
   Query,
@@ -191,7 +191,7 @@ const GaugeBool = Component.define("mg/Gauge", {
 
 // --- what a save holds beside its components, in version 0 and in version 1 ----------
 
-const Hit0 = Message.define("mv/Hit", Schema.Struct({ damage: Schema.Int }));
+const Hit0 = Event.define("mv/Hit", Schema.Struct({ damage: Schema.Int }));
 const Move0 = Action.define("mv/Move", {
   payload: Schema.Struct({ dx: Schema.Int }),
 });
@@ -201,7 +201,7 @@ const Spark = Component.define("mv/Spark", { n: Field.u8 });
 const Sparks = Query.all(Spark);
 /** Emitted by the last system, and read by the first: it waits for a tick. */
 const Hitting0 = System.tick("mv/Hits", function* () {
-  (yield* Message.Emitter(Hit0)).emit({ damage: 2 });
+  (yield* Event.Emitter(Hit0)).emit({ damage: 2 });
 });
 const Version0Moves = App.define({
   plugins: [
@@ -222,10 +222,7 @@ const Version0Moves = App.define({
   ],
 });
 
-const Struck = Message.define(
-  "mv/Struck",
-  Schema.Struct({ damage: Schema.Int })
-);
+const Struck = Event.define("mv/Struck", Schema.Struct({ damage: Schema.Int }));
 const Step1 = Action.define("mv/Step", {
   payload: Schema.Struct({ dx: Schema.Int, run: Schema.Boolean }),
 });
@@ -591,7 +588,7 @@ describe("a save from another version of the game", () => {
       Effect.gen(function* () {
         const { save } = yield* savedByVersion0();
         const Nope = Component.define("mg/Nope", { n: Field.u8 });
-        const Never = Message.define(
+        const Never = Event.define(
           "mg/Never",
           Schema.Struct({ n: Schema.Int })
         );
@@ -1085,9 +1082,7 @@ describe("a save's events, actions and states", () => {
             migrations,
             systems: [
               System.tick("mv/Hear", function* () {
-                for (const { damage } of (yield* Message.Reader(
-                  Struck
-                )).read()) {
+                for (const { damage } of (yield* Event.Reader(Struck)).read()) {
                   heard.push(damage);
                 }
               }),
@@ -1205,7 +1200,7 @@ describe("a save's events, actions and states", () => {
       // No event is waiting any more.
       expect(
         readSnapshot(moved.world).stores.find(
-          (store) => store.name === Message.STORE
+          (store) => store.name === Event.STORE
         )?.data
       ).toEqual([]);
     })
@@ -1273,7 +1268,7 @@ describe("a save's events, actions and states", () => {
         const app = yield* App.make(Version0Moves).pipe(Seed.withSeed(0));
         yield* app.tick(1);
         const save = unwrap(yield* Effect.exit(Save.make(app)));
-        const Zap = Message.define(
+        const Zap = Event.define(
           "mv/Zap",
           Schema.Struct({ damage: Schema.Int })
         );
@@ -1282,7 +1277,7 @@ describe("a save's events, actions and states", () => {
           Migrate.step(0, [
             Migrate.edit((world) => {
               const events = world.stores.find(
-                (store) => store.name === Message.STORE
+                (store) => store.name === Event.STORE
               )!;
               events.data = [
                 ...(events.data as { name: string }[]),
@@ -1293,7 +1288,7 @@ describe("a save's events, actions and states", () => {
           Migrate.step(1, [Migrate.rename(Zap, "mv/Hit")]),
         ]);
         const events = readSnapshot(moved.world).stores.find(
-          (store) => store.name === Message.STORE
+          (store) => store.name === Event.STORE
         )?.data as { name: string }[];
         expect(events.map(({ name }) => name)).toEqual(["mv/Kick", "mv/Zap"]);
       })
@@ -1323,7 +1318,7 @@ describe("a save's events, actions and states", () => {
           [
             Migrate.edit((world) => {
               const events = world.stores.find(
-                (store) => store.name === Message.STORE
+                (store) => store.name === Event.STORE
               )!;
               events.data = [
                 ...(events.data as { name: string }[]),
@@ -1331,7 +1326,7 @@ describe("a save's events, actions and states", () => {
               ];
             }),
             Migrate.rename(Struck, "mv/Hit"),
-            'The save already holds messages named "mv/Struck" waiting to be read.',
+            'The save already holds events named "mv/Struck" waiting to be read.',
           ],
           [
             Migrate.edit((world) => {

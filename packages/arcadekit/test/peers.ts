@@ -15,10 +15,10 @@ import {
   Event,
   Field,
   Input,
-  Message,
   Query,
   Random,
   Seed,
+  Signal,
   Singleton,
   System,
   Time,
@@ -26,8 +26,7 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity } from "../src/index.ts";
-import { Session } from "../src/Net/index.ts";
-import * as Net from "../src/Net/index.ts";
+import { Message, Session } from "../src/Net/index.ts";
 import type { ReadingWorld } from "../src/Services.ts";
 
 // --- a small game: players drop coins, which drift about, and take them --------
@@ -51,7 +50,7 @@ export const Purse = Singleton.define(
   { ada: 0, grace: 0, taken: 0, tallied: 0, born: 0 }
 );
 /** A coin was taken: read by a system that runs before whoever emits it. */
-export const Taken = Message.define(
+export const Taken = Event.define(
   "ls/Taken",
   Schema.Struct({ value: Schema.Int })
 );
@@ -98,7 +97,7 @@ export const take = Action.handler(Take, function* ({ by, coin }) {
     return yield* NoSuchCoin.make({ coin });
   }
   (yield* Commands).despawn(coin);
-  (yield* Message.Emitter(Taken)).emit({ value: held.value });
+  (yield* Event.Emitter(Taken)).emit({ value: held.value });
   const purse = yield* Singleton.Write(Purse);
   purse.taken += 1;
   if (by === "ada") {
@@ -140,7 +139,7 @@ export const Drift = System.tick("ls/Drift", function* () {
  */
 export const Tally = System.tick("ls/Tally", function* () {
   const purse = yield* Singleton.Write(Purse);
-  for (const taken of (yield* Message.Reader(Taken)).read()) {
+  for (const taken of (yield* Event.Reader(Taken)).read()) {
     purse.tallied += taken.value;
   }
   const born = (yield* Query.View(Fresh)).entities().length;
@@ -196,10 +195,10 @@ export const untaken: Action.Refused<
   NoSuchCoin
 >[] = [];
 export const Hear = System.input("ls/Hear", function* () {
-  for (const refusal of (yield* Message.Reader(Action.Rejected)).read()) {
+  for (const refusal of (yield* Event.Reader(Action.Rejected)).read()) {
     refusals.push(refusal.action);
   }
-  untaken.push(...(yield* Event.Reader(Action.rejected(Take))).read());
+  untaken.push(...(yield* Signal.Reader(Action.rejected(Take))).read());
 });
 /** The space bar fires: an action of the game's own, as a game of several peers issues one. */
 export const Controls = System.input("ls/Controls", function* () {
@@ -350,10 +349,10 @@ export const network = (seed: number, lag: { min: number; max: number }) => {
     },
     send: Effect.fnUntraced(function* (
       to: readonly string[],
-      messages: readonly Net.Message.Message[]
+      messages: readonly Message.Message[]
     ) {
       for (const message of messages) {
-        const bytes = yield* Net.Message.encode(message);
+        const bytes = yield* Message.encode(message);
         for (const name of to) {
           inFlight.push({
             at: now + dice.int(lag.min, lag.max),
@@ -363,11 +362,11 @@ export const network = (seed: number, lag: { min: number; max: number }) => {
         }
       }
     }),
-    arrivals(to: string): Net.Message.Message[] {
+    arrivals(to: string): Message.Message[] {
       const due = inFlight.filter((m) => m.to === to && m.at <= now);
       inFlight = inFlight.filter((m) => !(m.to === to && m.at <= now));
       return dice.shuffle(due).map((m) => {
-        const message = Net.Message.decode(m.bytes);
+        const message = Message.decode(m.bytes);
         if (Exit.isFailure(message)) {
           throw new Error("a message did not survive the wire");
         }

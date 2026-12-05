@@ -1,14 +1,15 @@
 /**
- * A game's outbox holds the events and messages its ticks emitted, in the
+ * A game's outbox holds the events and signals its ticks emitted, in the
  * order they were emitted, for the frame stage, the input stage and outside
  * code to read. Sound and a UI follow a game through it.
  *
- * An event goes to the outbox alone. A message also waits in the world for
- * the code of the tick, and belongs to the game. What the outbox has sent
- * out doesn't. No snapshot holds it, the hash doesn't cover it, and a rewind
- * doesn't take it back. After a game goes back and plays on, what it emits
- * is heard afresh. After a session takes a game back to run the same ticks
- * again, what each of those ticks emitted is heard once.
+ * The outbox is the other side of `Event`. The events the simulation has yet
+ * to read belong to the game, and its world holds them. A signal goes to the
+ * outbox alone. What the outbox has sent out doesn't belong to the game. No
+ * snapshot holds it, the hash doesn't cover it, and a rewind doesn't take it
+ * back. After a game goes back and plays on, its events and signals are
+ * heard afresh. After a session takes a game back to run the same ticks
+ * again, each one of those ticks is heard once.
  */
 import type { Reader } from "./Event.ts";
 import type { Definition, Emitted } from "./EventBus.ts";
@@ -51,8 +52,9 @@ export interface Told {
 export type Stage = "frame" | "input";
 
 /**
- * A reader's place in what the outbox has told of one event or message. The
- * reader is a system of a stage between ticks, or outside code.
+ * A reader's place in what the outbox has told of one event or signal. The
+ * reader is a system of a stage between ticks, or outside code. It reads,
+ * and can't emit.
  *
  * @category Models
  */

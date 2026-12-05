@@ -2246,7 +2246,7 @@ const withNone = new Map([
     'Action.define("duel/Pass"), dispatched as app.dispatch(Pass)',
   ],
   ["Event.define", 'Event.define("game/Started"), emitted as emit()'],
-  ["Message.define", 'Message.define("game/Ended"), emitted as emit()'],
+  ["Signal.define", 'Signal.define("game/Ended"), emitted as emit()'],
 ]);
 
 const noEmptyPayload: Rule = {
@@ -2254,7 +2254,7 @@ const noEmptyPayload: Rule = {
     type: "suggestion",
     docs: {
       description:
-        "An action, an event or a message with no payload is defined with no schema, not with Schema.Struct({}).",
+        "An action, an event or a signal with no payload is defined with no schema, not with Schema.Struct({}).",
     },
   },
   create: (context) => ({

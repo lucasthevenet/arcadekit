@@ -21,7 +21,7 @@
  * `Save.layer(Save.makeMemory())`.
  *
  * Its world holds the game's time, the actions queued for the next tick, the
- * messages waiting to be read with where each system had read to, and what
+ * events waiting to be read with where each system had read to, and what
  * change queries haven't visited yet. Everything a game is in the middle of
  * is in the world, so the save holds all of it.
  *
@@ -50,9 +50,9 @@ import type * as App from "./App.ts";
 import { partsOf } from "./App/Parts.ts";
 import type { SnapshotProblem } from "./Ecs/snapshot.ts";
 import { World } from "./Ecs/World.ts";
-import * as Event from "./Event.ts";
 import type { Change } from "./SaveConform.ts";
 import { into, storesOf } from "./SaveWorld.ts";
+import * as Signal from "./Signal.ts";
 import * as System from "./System.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
@@ -82,7 +82,7 @@ export interface Save {
    * it, 0 by default. When a save of the version before needs a migration,
    * increment it and give the game one from that version. Whatever the
    * version, a load fits a field added, removed, reordered or widened with
-   * no migration, drops the waiting messages the game no longer takes, and
+   * no migration, drops the waiting events the game no longer takes, and
    * refuses a change it can't fit alone with `"component changed"`, as
    * `App.Options.version` says. `Save.fit` returns what it changed. A field
    * whose values mean something else is caught only by incrementing the
@@ -91,7 +91,7 @@ export interface Save {
   readonly version: number;
   /**
    * The version of what arcadekit itself defines that the save holds, its
-   * components, singletons, states and messages and those of its own plugins.
+   * components, singletons, states and events and those of its own plugins.
    * It is a count of its own, not the package's version, and goes up when a
    * save of the kit needs a step to load as a later kit means it. A load
    * runs the kit's steps, and refuses with `"newer version"` a save that a
@@ -127,7 +127,7 @@ export interface Save {
   readonly id?: string;
   /**
    * The world, as `world.snapshot()` writes it. Beside the entities, it holds
-   * the game's time, the actions queued for the next tick, the messages waiting
+   * the game's time, the actions queued for the next tick, the events waiting
    * to be read, and what change queries haven't visited yet.
    */
   readonly world: Uint8Array;
@@ -136,7 +136,7 @@ export interface Save {
 /**
  * Saves the game as it is, between ticks, to load later with `Save.load` or
  * `App.make(game, { save })`. The save holds the game's world, which holds
- * its time, the actions queued for the next tick, the messages waiting to be
+ * its time, the actions queued for the next tick, the events waiting to be
  * read, and what the change queries haven't visited yet. It holds the kit's
  * version, the version of each plugin the game reaches by its name, and the
  * game's. Run it only between ticks, since it dies anywhere else.
@@ -144,7 +144,7 @@ export interface Save {
  *   const save = yield* Save.make(app)
  *
  * It fails with `Save.Refused`, which names what is in the way: a queued
- * action or a waiting message whose payload its schema doesn't take, a field
+ * action or a waiting event whose payload its schema doesn't take, a field
  * that holds a value that can't be saved, or commands queued but not applied.
  *
  * **Details**
@@ -215,7 +215,7 @@ export const load = (
 /**
  * A save as a load reads it, which `Save.fit` returns: brought up to the
  * versions of the kit, of each plugin and of the game, and fitted to the
- * game's components and messages, with what fitting it changed.
+ * game's components and events, with what fitting it changed.
  *
  * @category Models
  */
@@ -234,7 +234,7 @@ export interface Fitted {
 /**
  * Reads a save as `App.make(game, { save })` and `Save.load` would, and makes
  * no app: it brings the save up to date as a load does, fits it to the
- * components and messages the program defines, and returns what the load would
+ * components and events the program defines, and returns what the load would
  * play from with each change it made, which a load only logs. It fails with
  * the `Save.LoadRefused` the load would fail with.
  *
@@ -267,7 +267,7 @@ export const fit = <
 
 /**
  * The game can't be saved as it is. Its message names the cause: a queued
- * action or a waiting message whose payload its schema doesn't take, a field
+ * action or a waiting event whose payload its schema doesn't take, a field
  * that holds a value that can't be saved, or a command still queued.
  *
  * @category Errors
@@ -295,7 +295,7 @@ export class Refused extends Data.TaggedError("SaveRefused")<{
  * The message of the last three names whose version it is: the kit's, a
  * plugin's by its name, or the game's.
  *
- * A load drops a message waiting to be read that the game no longer defines,
+ * A load drops an event waiting to be read that the game no longer defines,
  * or one in a form its schema no longer takes, as `App.Options.version`
  * says, and `Save.fit` lists it. The snapshot's `"store changed"` is then a
  * save whose actions queued for the next tick are not in the form an app
@@ -544,20 +544,20 @@ export const read = Effect.fn("Save.read")(function* (slot: string) {
 /**
  * Asks for a save of the game in a slot, from its rules: the app takes it
  * once the tick that asked for it has run, and keeps it in the slot, when
- * `Save.autosave` keeps the app's saves. It is an event, which the world
+ * `Save.autosave` keeps the app's saves. It is a signal, which the world
  * never holds: a replay asks again, the save taken holds no ask, and a game
  * whose saves nothing keeps asks for nothing.
  *
  *   const LevelEnd = State.onEnter(Level, "won", "game/LevelEnd", function* () {
- *     (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" })
+ *     (yield* Signal.Emitter(Save.Asked)).emit({ slot: "auto" })
  *   })
  *   const Every = System.tick("game/Autosave", function* () {
- *     (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" })
+ *     (yield* Signal.Emitter(Save.Asked)).emit({ slot: "auto" })
  *   }).pipe(Timer.every(60))
  *
  * @category Events
  */
-export const Asked = Event.define(
+export const Asked = Signal.define(
   "arcadekit/Save.Asked",
   Schema.Struct({ slot: Schema.String })
 );
@@ -748,7 +748,7 @@ export const Status = (
  *   const Auto = Save.slot("auto")
  *
  *   const Every = System.tick("game/Autosave", function* () {
- *     (yield* Event.Emitter(Save.Asked)).emit({ slot: Auto.name })
+ *     (yield* Signal.Emitter(Save.Asked)).emit({ slot: Auto.name })
  *   }).pipe(Timer.every(60))
  *
  *   const ShowSaved = View.publish(Saved, function* () {

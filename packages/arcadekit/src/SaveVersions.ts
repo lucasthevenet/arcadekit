@@ -13,7 +13,7 @@ export interface Owner {
 
 /**
  * The kit as an owner of what a save holds: the components, singletons,
- * states and messages it defines, those of its own plugins among them, which
+ * states and events it defines, those of its own plugins among them, which
  * declare no version. Its version counts the changes to them that a load
  * can't fit alone, and is not the package's. Increment it when a save the kit
  * wrote before needs a step to load as the kit means it, and add that step.

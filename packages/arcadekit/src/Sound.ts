@@ -69,9 +69,9 @@ import type { Scope } from "effect";
 import * as Assets from "./Assets.ts";
 import type { Rng } from "./Ecs/random.ts";
 import type * as Event from "./Event.ts";
-import type * as Message from "./Message.ts";
 import * as Plugin from "./Plugin.ts";
 import { Events, Frame, Random } from "./Services.ts";
+import type * as Signal from "./Signal.ts";
 import { Entry, playing, soundsOf } from "./SoundSheet.ts";
 import type { Pace } from "./SoundSheet.ts";
 import * as System from "./System.ts";
@@ -1207,15 +1207,15 @@ export type CueOf<P> =
  * @category Models
  */
 export interface Binding {
-  /** The event or the message it plays a cue for. */
-  readonly event: Event.Event<unknown> | Message.Message<unknown>;
+  /** The event or the signal it plays a cue for. */
+  readonly event: Event.Event<unknown> | Signal.Signal<unknown>;
   /** What it plays for an event's payload, or nothing. */
   readonly pick: (payload: never) => Playable | Cue | undefined;
 }
 
 /**
  * Makes an entry of `Sound.cues` that plays a cue each time an event or a
- * message happens.
+ * signal happens.
  *
  *   Sound.cues("game/Cues", Sfx, ({ click, coin, crash, thud }) => [
  *     Sound.on(Scored, coin),
@@ -1232,7 +1232,7 @@ export interface Binding {
  * @category Constructors
  */
 export const on = <P>(
-  event: Event.Event<P> | Message.Message<P>,
+  event: Event.Event<P> | Signal.Signal<P>,
   cue: CueOf<P>
 ): Binding => ({
   event,

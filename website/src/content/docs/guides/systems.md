@@ -22,7 +22,7 @@ const Movement = System.tick("game/Movement", function* () {
 });
 ```
 
-The body asks for what it needs with `yield*`. A query, a singleton, a state, a message and an event are plain definitions, and a capability applied to one gives what the system uses: `Query.View(Moving)` a query's view, `Singleton.Read(Score)` and `Singleton.Write(Score)` a singleton's value, `State.Reader(Phase)` and `State.Setter(Phase)` a state, `Message.Reader(Collided)` and `Message.Emitter(Collided)` a message, and `Event.Reader(Sparked)` and `Event.Emitter(Sparked)` an event, which only a system of the frame or the input stage reads. A resource and the services `Time`, `Random`, `Commands` and `World` are yielded as they are. A system of the frame or the input stage can also require a service of your own. Anything a system needs that no plugin provides becomes a requirement of the app, and a missing one is a compile error.
+The body asks for what it needs with `yield*`. A query, a singleton, a state, an event and a signal are plain definitions, and a capability applied to one gives what the system uses: `Query.View(Moving)` a query's view, `Singleton.Read(Score)` and `Singleton.Write(Score)` a singleton's value, `State.Reader(Phase)` and `State.Setter(Phase)` a state, `Event.Reader(Collided)` and `Event.Emitter(Collided)` an event, and `Signal.Reader(Sparked)` and `Signal.Emitter(Sparked)` a signal, which only a system of the frame or the input stage reads. A resource and the services `Time`, `Random`, `Commands` and `World` are yielded as they are. A system of the frame or the input stage can also require a service of your own. Anything a system needs that no plugin provides becomes a requirement of the app, and a missing one is a compile error.
 
 - A system finishes within its tick. A system that waits throws, and the error names it.
 - A system changes which entities exist only through `Commands`.
@@ -124,7 +124,7 @@ export const Fall = System.tick("game/Fall", function* () {
 
 - `WritingWorld<N>` is the world that sets the components named `N`. A world that sets more is one too, so `Fall`'s world, which sets health and positions, is a world that sets health. One that sets less, or only reads, doesn't compile.
 - `Spawning<N>` is the same for commands, and `Singleton.Write<typeof Score>` is what `yield* Singleton.Write(Score)` gives.
-- `Query.ViewOf<typeof Moving>` is what `yield* Query.View(Moving)` gives, `Component.ColumnsOf<typeof Health>` is the columns `eachChunk` hands out for a component the query writes, and `Message.PayloadOf<typeof Hit>` is what a message's reader reads, as `Event.PayloadOf` is an event's.
+- `Query.ViewOf<typeof Moving>` is what `yield* Query.View(Moving)` gives, `Component.ColumnsOf<typeof Health>` is the columns `eachChunk` hands out for a component the query writes, `Event.PayloadOf<typeof Hit>` is what an event's reader reads, and `Signal.PayloadOf<typeof Sparked>` is what a signal's reader reads.
 - A helper that takes an Effect to run as the tick does, such as a test's `setup`, bounds what it requires by `System.TickServices`: `<R extends System.TickServices>(stage: Effect.Effect<void, never, R>)`. A plugin's `setup` takes it as it is.
 - The function asks for nothing with `yield*`, so it adds nothing to a system's requirements. What the system asked for is what the [order check](#order-systems) reads, so the system names what the function writes.
 - The storage core's `World` and `CommandBuffer`, from `arcadekit/Ecs`, are such a world and such commands, and `world.singleton(Score)` is such a singleton. A test calls the function on them, with no app.
@@ -218,7 +218,7 @@ const Movement = System.tick("game/Movement", function* () {
 - A system without a condition checks nothing. `State.is` costs a little less than a system that runs and does nothing, and a system that doesn't run costs that and nothing more. The [performance guide](performance.md#idle-ticks-and-frames) has the numbers.
 - A system of the frame or the input stage takes a condition too, checked each time its stage runs.
 
-A system that doesn't run doesn't read, and sees nothing of what happened while it was off. The messages from the ticks it skipped are gone when it runs again, and its change queries skip what changed in them. When it runs again, have it read the state it needs with an ordinary query or a singleton, rather than count on hearing of every change.
+A system that doesn't run doesn't read, and sees nothing of what happened while it was off. The events from the ticks it skipped are gone when it runs again, and its change queries skip what changed in them. When it runs again, have it read the state it needs with an ordinary query or a singleton, rather than count on hearing of every change.
 
 A system that keeps something outside the world up to date, such as music or a view, leaves it as it last was while it doesn't run. `System.otherwise(effect)` gives the system something to do instead, on each tick its condition fails. Music uses it to stop music that is no longer requested, and a view uses it to return to its initial value. The effect runs as the system, in its stage. In a tick its commands are applied, and in a frame it can change nothing.
 

@@ -159,7 +159,7 @@ export const make = <
             if (ticks === limit) {
               return yield* Effect.die(
                 new Error(
-                  `The game did not settle in ${limit} ticks: some system writes the world every tick, or an action, a state's transition or a message is always waiting. Step it a number of times with game.step(), or give rest a larger limit.`
+                  `The game did not settle in ${limit} ticks: some system writes the world every tick, or an action, a state's transition or an event is always waiting. Step it a number of times with game.step(), or give rest a larger limit.`
                 )
               );
             }

@@ -5,29 +5,34 @@ import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { isPlain } from "./Ecs/Store.ts";
 import type { Encoded, Store } from "./Ecs/Store.ts";
 import type { World } from "./Ecs/World.ts";
-import type { Emitter, Event, Reader, ReadingEvents } from "./Event.ts";
+import { STORE, decode, encode } from "./Event.ts";
+import type {
+  Emitter,
+  Event,
+  Invalid,
+  Reader,
+  ReadingEvents,
+} from "./Event.ts";
 import { Outbox } from "./EventOutbox.ts";
 import type { Stage, Told } from "./EventOutbox.ts";
-import { STORE } from "./Message.ts";
-import type { Message } from "./Message.ts";
+import type { Signal } from "./Signal.ts";
 
 /**
- * A payload as its readers get it: it is read once the spawns of the code
- * that emitted it are applied, so an id it spawned is an entity by then.
+ * A payload as its readers get it: an event is read once the spawns of the
+ * code that emitted it are applied, so an id it spawned is an entity by then.
  * The code that emitted it reads it on its next run, and other code once it
  * has ended, when its commands have been applied.
  */
 const placedLater = <P>(payload: WithSpawned<P>): P => payload as P;
 
 /**
- * An event or a message: what an app's bus carries, told apart by its
- * `kind`.
+ * An event or a signal: what an app's bus carries, told apart by its `kind`.
  *
  * @internal
  */
-export type Definition<P> = Event<P> | Message<P>;
+export type Definition<P> = Event<P> | Signal<P>;
 
-// Every event and message this program has defined, by name, so that an app
+// Every event and signal this program has defined, by name, so that an app
 // can load a save that holds one it hasn't met yet. Of two definitions with
 // one name, as a module that is loaded again under hot reload makes, it is
 // the newer. An app that meets both refuses the second.
@@ -38,8 +43,8 @@ export const defining = (def: Definition<unknown>): void => {
   defined.set(def.name, def);
 };
 
-/** What a schema said was wrong with a payload. */
-const describeFailure = (cause: Cause.Cause<unknown>): string => {
+/** What an `Event.Invalid` says was wrong. */
+const describeFailure = (cause: Cause.Cause<Invalid>): string => {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
 };
@@ -47,27 +52,27 @@ const describeFailure = (cause: Cause.Cause<unknown>): string => {
 const EMPTY: readonly never[] = Object.freeze([]);
 
 /**
- * The message a definition is, or undefined for an event: the world holds
- * the messages that wait to be read, and never an event, which only the
- * stages between ticks and outside code hear.
+ * The event a definition is, or undefined for a signal: the world holds the
+ * events that wait to be read, and never a signal, which only the stages
+ * between ticks and outside code hear.
  *
  * @internal
  */
-export const heldAs = <P>(def: Definition<P>): Message<P> | undefined => {
+export const heldAs = <P>(def: Definition<P>): Event<P> | undefined => {
   switch (def.kind) {
-    case "message":
-      return def;
     case "event":
+      return def;
+    case "signal":
       return undefined;
     default: {
       const never: never = def;
-      throw new Error(`Not an event or a message: ${String(never)}`);
+      throw new Error(`Not an event or a signal: ${String(never)}`);
     }
   }
 };
 
 /**
- * One event or message as it was emitted, with which one it is.
+ * One event or signal as it was emitted, with which one it is.
  *
  * @internal
  */
@@ -77,12 +82,12 @@ export interface Emitted {
 }
 
 // ---------------------------------------------------------------------------
-// The tick's side: the messages the simulation has yet to read
+// The tick's side: the events the simulation has yet to read
 // ---------------------------------------------------------------------------
 
-/** One definition's values waiting in the world, and where each reader of the tick is. */
+/** One event's values waiting in the world, and where each reader of the tick is. */
 class Channel<P> {
-  readonly def: Message<P>;
+  readonly def: Event<P>;
   /** What the tick can still read, oldest first. */
   values: P[] = [];
   /**
@@ -106,7 +111,7 @@ class Channel<P> {
    */
   kept: ChannelMoment | undefined = undefined;
 
-  constructor(def: Message<P>) {
+  constructor(def: Event<P>) {
     this.def = def;
   }
 
@@ -124,17 +129,14 @@ interface ChannelMoment {
   readonly readers: ReadonlyMap<string, number>;
 }
 
-/**
- * What `Waiting` holds at a moment: the messages, and what was emitted, by
- * reference, with no schema.
- */
+/** What `Waiting` holds at a moment: the events by reference, with no schema. */
 interface WaitingMoment {
   readonly channels: readonly ChannelMoment[];
   readonly emitted: readonly Emitted[];
 }
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-/** What a snapshot holds of the waiting messages: what `Waiting.encode` saves. */
+/** What a snapshot holds of the waiting events: what `Waiting.encode` saves. */
 const SavedWaiting = Schema.Array(
   Schema.Struct({
     name: Schema.String,
@@ -144,7 +146,7 @@ const SavedWaiting = Schema.Array(
 );
 
 /**
- * What a snapshot holds of one message's payloads waiting to be read: an entry
+ * What a snapshot holds of one event's payloads waiting to be read: an entry
  * of what `Waiting.encode` saves.
  *
  * @internal
@@ -152,7 +154,7 @@ const SavedWaiting = Schema.Array(
 export type SavedChannel = (typeof SavedWaiting.Type)[number];
 
 /**
- * What a snapshot holds of the messages waiting to be read, or undefined for
+ * What a snapshot holds of the events waiting to be read, or undefined for
  * data that is not each `{ name, waiting, read }`.
  *
  * @internal
@@ -164,27 +166,15 @@ export const savedChannels = (
   return Exit.isSuccess(saved) ? saved.value : undefined;
 };
 
-/**
- * One message's payloads waiting in a snapshot, each as its schema decodes
- * it.
- *
- * @internal
- */
-export const decodedPayloads = (
-  waiting: readonly unknown[],
-  message: Message<unknown>
-): readonly Exit.Exit<unknown, unknown>[] =>
-  waiting.map((one) => Schema.decodeUnknownExit(message.codec)(one));
-
-/** What goes before an error about the messages of one name that are waiting. */
+/** What goes before a message about the events of one type that are waiting. */
 const labelOf = (name: string): string =>
-  `the "${name}" messages waiting to be read`;
+  `the "${name}" events waiting to be read`;
 
 /**
- * The messages the simulation has yet to read, and where each system and
+ * The events the simulation has yet to read, and where each system and
  * handler has read to: the game's, so the world holds them. It saves, hashes,
  * captures and rewinds them with the rest of the game, and takes back what a
- * refused action emitted and read. It lists all that was emitted, events
+ * refused action emitted and read. It lists all that was emitted, signals
  * among it, for the stages between ticks, which a moment holds and a refused
  * action takes back too.
  */
@@ -192,9 +182,9 @@ class Waiting implements Store<WaitingMoment> {
   readonly name = STORE;
   readonly betweenTicks = false;
   readonly hashed = true;
-  // Keyed by message. The value is the `Channel<P>` of that message's own
-  // `P`, which a Map's type cannot say, so `held` below is the one place
-  // that restores it.
+  // Keyed by event definition. The value is the `Channel<P>` of that
+  // definition's own `P`, which a Map's type cannot say, so `held` below
+  // is the one place that restores it.
   private readonly channels = new Map<object, Channel<unknown>>();
   private readonly names = new Map<string, Definition<unknown>>();
   private readonly order: Channel<unknown>[] = [];
@@ -230,24 +220,24 @@ class Waiting implements Store<WaitingMoment> {
   }
 
   /**
-   * The channel a definition's values wait in: a message's, or undefined
-   * for an event, which the world doesn't hold.
+   * The channel a definition's values wait in: an event's, or undefined
+   * for a signal, which the world doesn't hold.
    */
-  held<P>(def: Message<P>): Channel<P>;
+  held<P>(def: Event<P>): Channel<P>;
   held<P>(def: Definition<P>): Channel<P> | undefined;
   held<P>(def: Definition<P>): Channel<P> | undefined {
-    const message = heldAs(def);
-    if (message === undefined) {
+    const event = heldAs(def);
+    if (event === undefined) {
       this.meet(def);
       return undefined;
     }
-    const existing = this.channels.get(message);
+    const existing = this.channels.get(event);
     if (existing !== undefined) {
       return existing as Channel<P>;
     }
-    this.meet(message);
-    const channel = new Channel<P>(message);
-    this.channels.set(message, channel as Channel<unknown>);
+    this.meet(event);
+    const channel = new Channel<P>(event);
+    this.channels.set(event, channel as Channel<unknown>);
     this.order.push(channel as Channel<unknown>);
     this.kept = undefined;
     return channel;
@@ -267,7 +257,7 @@ class Waiting implements Store<WaitingMoment> {
       const both =
         known.kind === def.kind
           ? `Two different ${def.kind}s are`
-          : "An event and a message are";
+          : "An event and a signal are";
       throw new Error(
         `${both} both named "${def.name}". The name identifies one in an app and in a save, so give each its own, prefixed with the feature it belongs to.`
       );
@@ -298,7 +288,7 @@ class Waiting implements Store<WaitingMoment> {
         channel.endBefore = channel.end;
       }
       channel.values.push(payload);
-      channel.kept = undefined;
+      this.changed(channel);
     }
     this.emitted.push({ def, payload });
     this.kept = undefined;
@@ -322,7 +312,7 @@ class Waiting implements Store<WaitingMoment> {
       return EMPTY;
     }
     // In an action's handler, a read is one a refusal takes back: the
-    // messages are unread again, as they are in a replay that never ran it.
+    // events are unread again, as they are in a replay that never ran it.
     if (this.recording) {
       this.moved.push({ channel: channel as Channel<unknown>, reader, at });
     }
@@ -346,7 +336,7 @@ class Waiting implements Store<WaitingMoment> {
   }
 
   /**
-   * After a tick's systems have run: drops the messages that existed before
+   * After a tick's systems have run: drops the events that existed before
    * they started, which every system has had its chance to read.
    */
   close(): void {
@@ -360,7 +350,7 @@ class Waiting implements Store<WaitingMoment> {
     }
   }
 
-  /** Whether a message is kept that some system of the tick has not had its chance at. */
+  /** Whether an event is kept that some system of the tick has not had its chance at. */
   waiting(): boolean {
     for (const channel of this.order) {
       if (channel.values.length > 0) {
@@ -370,7 +360,7 @@ class Waiting implements Store<WaitingMoment> {
     return false;
   }
 
-  /** What was emitted since it was last called, in order. */
+  /** The events and signals emitted since it was last called, in order. */
   take(): readonly Emitted[] {
     const { emitted } = this;
     if (emitted.length === 0) {
@@ -392,7 +382,7 @@ class Waiting implements Store<WaitingMoment> {
     if (saved === undefined) {
       throw new SnapshotError(
         "corrupt",
-        `The snapshot is damaged: the messages waiting to be read are not each { name, waiting, read }.`
+        `The snapshot is damaged: the events waiting to be read are not each { name, waiting, read }.`
       );
     }
     for (const { name, read, waiting } of saved) {
@@ -400,16 +390,16 @@ class Waiting implements Store<WaitingMoment> {
       if (def === undefined) {
         throw new SnapshotError(
           "store changed",
-          `The snapshot holds ${waiting.length === 1 ? "a message" : `${waiting.length} messages`} named "${name}" waiting to be read, which this program doesn't define: it was renamed or removed since.`
+          `The snapshot holds ${waiting.length === 1 ? "an event" : `${waiting.length} events`} named "${name}" waiting to be read, which this program doesn't define: it was renamed or removed since.`
         );
       }
-      // The program defines it as an event now, which no world holds.
-      const message = heldAs(def);
-      if (message === undefined) {
+      // The program defines it as a signal now, which no world holds.
+      const event = heldAs(def);
+      if (event === undefined) {
         continue;
       }
-      const channel = this.held(message);
-      for (const payload of decodedPayloads(waiting, message)) {
+      const channel = this.held(event);
+      for (const payload of waiting.map((one) => decode(event, one))) {
         if (Exit.isFailure(payload)) {
           throw new SnapshotError(
             "store changed",
@@ -447,7 +437,7 @@ class Waiting implements Store<WaitingMoment> {
   /**
    * The hash covers the payloads alone. A payload that has no saved form
    * refuses the save, and `saved` holds null in its place, for
-   * `World.contents` to show: one its message's schema refuses, which the hash
+   * `World.contents` to show: one its event's schema refuses, which the hash
    * covers as null too, since nothing checks what is emitted and the hash
    * must not fail for it, and one whose JSON form is not plain data, which
    * the hash covers as `JSON.stringify` writes it, throwing when JSON can't
@@ -469,7 +459,7 @@ class Waiting implements Store<WaitingMoment> {
       const waiting: unknown[] = [];
       const covered: unknown[] = [];
       for (const payload of values) {
-        const data = Schema.encodeUnknownExit(def.codec)(payload);
+        const data = encode(def, payload);
         let json: unknown = null;
         let problem: string | undefined;
         if (Exit.isSuccess(data)) {
@@ -563,23 +553,26 @@ class Waiting implements Store<WaitingMoment> {
   }
 }
 
-/** The refusal of what code that is not the simulation's emitted. */
+/**
+ * The refusal of an event or a signal emitted by code that is not the
+ * simulation's.
+ */
 const outside = (def: Definition<unknown>): Error =>
   new Error(
     `The ${def.kind} "${def.name}" was emitted from outside the simulation. No log holds it, so a replay of the game would not have it, and neither would another peer. Issue an action whose handler emits it, with app.enqueue or app.dispatch.`
   );
 
-/** The refusal of a reader of an event, asked for by the code of the tick. */
+/** The refusal of a reader of a signal, asked for by the code of the tick. */
 const unheld = (def: Definition<unknown>): Error =>
   new Error(
-    `The code of the tick asked to read the event "${def.name}". The tick reads messages, which the world holds, and never an event, which only the frame stage, the input stage and outside code hear. Define it with Message.define and read it with Message.Reader, or read it in a system of the frame stage or the input stage.`
+    `The code of the tick asked to read the signal "${def.name}". The tick reads events, which the world holds, and never a signal, which only the frame stage, the input stage and outside code hear. Define it with Event.define and read it with Event.Reader, or read it in a system of the frame stage or the input stage.`
   );
 
 /**
- * Where an app's events and messages are emitted and read. Each app holds
+ * Where an app's events and signals are emitted and read. Each app holds
  * one, which the `Events` service provides. A game's code reads and emits
- * through the handles that `Event.Reader`, `Event.Emitter`, `Message.Reader`
- * and `Message.Emitter` give.
+ * through the handles that `Event.Reader`, `Event.Emitter`, `Signal.Reader`
+ * and `Signal.Emitter` give.
  *
  * @internal
  */
@@ -595,7 +588,7 @@ export class EventBus implements ReadingEvents {
   private readonly waiting: Waiting;
   private readonly outbox = new Outbox();
 
-  /** Keeps what the simulation has yet to read in `world`, as a store. */
+  /** Keeps the events the simulation has yet to read in `world`, as a store. */
   constructor(world: World) {
     this.waiting = new Waiting(world);
     world._attach(this.waiting);
@@ -617,11 +610,12 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * Returns a handle that reads an event or a message for the code that is
-   * running. A system of the tick and a handler read from the oldest one
-   * still kept. A system of the frame or input stage reads what the ticks
-   * emitted since its stage last ran. Any other caller reads each one
-   * emitted from now on, once the code that emitted it has ended.
+   * Returns a handle that reads an event or a signal for the code that is
+   * running. A system of the tick and a handler read from the oldest event
+   * still kept, and throw for a signal. A system of the frame or input stage
+   * reads what the ticks emitted since its stage last ran. Any other caller
+   * reads each one emitted from now on, once the code that emitted it has
+   * ended.
    */
   handle<P>(def: Definition<P>): Reader<P> {
     const channel = this.waiting.held(def);
@@ -639,7 +633,7 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * Returns a handle that emits an event or a message. It emits for the
+   * Returns a handle that emits an event or a signal. It emits for the
    * simulation alone: used by any other code, it throws.
    */
   emitter<P>(def: Definition<P>): Emitter<P> {
@@ -668,7 +662,7 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * Emits an event or a message without a handle, from the code of the
+   * Emits an event or a signal without a handle, from the code of the
    * simulation: a system, a handler or a plugin's setup. It throws when
    * called from anywhere else, since no log holds what it emits, and no
    * replay or other peer would have it. Code outside the simulation issues
@@ -692,7 +686,7 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * The definition a load finds for a name a snapshot's waiting messages
+   * The definition a load finds for a name a snapshot's waiting events
    * hold: the one this app has met with that name, or else the one the
    * program defined last with it.
    * @internal
@@ -702,15 +696,15 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * Returns how many of a message the tick can still read, for tests and
+   * Returns how many events of a type the tick can still read, for tests and
    * tools.
    */
-  pending<P>(def: Message<P>): number {
+  pending<P>(def: Event<P>): number {
     return this.waiting.held(def).values.length;
   }
 
   /**
-   * Whether a message is kept that some system of the tick has not had its
+   * Whether an event is kept that some system of the tick has not had its
    * chance at: one emitted by a system, which the systems before it hear
    * in the tick that follows, or one emitted between ticks.
    * @internal
@@ -720,7 +714,7 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * The events and messages emitted in the last tick, and between it and the
+   * The events and signals emitted in the last tick, and between it and the
    * one before, by name, in the order they were emitted: for `app.inspect`.
    * @internal
    */
@@ -747,7 +741,7 @@ export class EventBus implements ReadingEvents {
   }
 
   /**
-   * Called when tick `tick` has run: drops the messages every system has had
+   * Called when tick `tick` has run: drops the events every system has had
    * its chance to read, and tells the stages between ticks what it emitted.
    * @internal
    */

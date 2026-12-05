@@ -4,8 +4,8 @@ import { Cause, Effect, Exit, Schema } from "effect";
 import {
   App,
   Component,
+  Event,
   Field,
-  Message,
   Query,
   Seed,
   Singleton,
@@ -16,7 +16,7 @@ import {
 
 const Position = Component.define("cp/Position", { x: Field.f32 });
 const Moving = Query.all(Position).pipe(Query.writes(Position));
-const Hit = Message.define("cp/Hit", Schema.Struct({ n: Schema.Number }));
+const Hit = Event.define("cp/Hit", Schema.Struct({ n: Schema.Number }));
 const Score = Singleton.define(
   "cp/Score",
   { points: Field.u32 },
@@ -57,9 +57,9 @@ describe("a capability", () => {
   it.effect("is asked again by each system that yields it", () =>
     Effect.gen(function* () {
       const heard: number[] = [];
-      const reader = Message.Reader(Hit);
+      const reader = Event.Reader(Hit);
       const Emit = System.tick("cp/Emit", function* () {
-        (yield* Message.Emitter(Hit)).emit({ n: 1 });
+        (yield* Event.Emitter(Hit)).emit({ n: 1 });
       });
       const One = System.tick("cp/One", function* () {
         heard.push((yield* reader).read().length);
@@ -82,7 +82,7 @@ describe("a capability", () => {
       Effect.gen(function* () {
         const Draw = System.frame("cp/Emits", function* () {
           // A frame system that emits doesn't compile. The cast is how one gets here.
-          yield* Message.Emitter(Hit) as unknown as Effect.Effect<void>;
+          yield* Event.Emitter(Hit) as unknown as Effect.Effect<void>;
         });
         const app = yield* App.make(App.define({ systems: [Draw] })).pipe(
           Seed.withSeed(0)
@@ -93,7 +93,7 @@ describe("a capability", () => {
           : undefined;
         assert(error instanceof Error);
         expect(error.message).toContain(
-          "Message.Emitter(cp/Hit) was asked for outside the tick"
+          "Event.Emitter(cp/Hit) was asked for outside the tick"
         );
         expect(error.stack).toContain("Capability.test.ts");
       })

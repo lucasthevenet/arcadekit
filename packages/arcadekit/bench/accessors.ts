@@ -27,9 +27,9 @@ import {
   Commands,
   Component,
   EntityId,
+  Event,
   Field,
   Grid,
-  Message,
   Overlap,
   Plugin,
   Query,
@@ -337,7 +337,7 @@ const holding = (few: boolean): number =>
   );
 
 /** Four fields, as an event of what hit what has. */
-const Hit = Message.define(
+const Hit = Event.define(
   "bench/Hit",
   Schema.Struct({
     x: Schema.Number,
@@ -349,13 +349,13 @@ const Hit = Message.define(
 
 /**
  * Median milliseconds of a hash check of a game that holds nothing but 256
- * of those messages, waiting to be read.
+ * of those events, waiting to be read.
  */
 const hashingWaiting = (): number =>
   Effect.runSync(
     Effect.gen(function* () {
       const Emit = System.tick("Emit", function* () {
-        const hits = yield* Message.Emitter(Hit);
+        const hits = yield* Event.Emitter(Hit);
         for (let i = 0; i < 256; i++) {
           hits.emit({ x: i, y: i, dx: 1, dy: 2 });
         }
@@ -366,7 +366,7 @@ const hashingWaiting = (): number =>
       yield* app.tick(DT);
       const waiting = partsOf(app).events.pending(Hit);
       if (waiting !== 256) {
-        throw new Error(`${waiting} messages wait to be read, not 256.`);
+        throw new Error(`${waiting} events wait to be read, not 256.`);
       }
       return yield* measureEffect(() => Replay.hashCheck(app));
     })

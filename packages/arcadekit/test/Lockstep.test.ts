@@ -15,8 +15,7 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { Drift, Session } from "../src/Net/index.ts";
-import * as Net from "../src/Net/index.ts";
+import { Drift, Message, Session } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
 import {
   Bot,
@@ -1308,8 +1307,8 @@ describe("peers that have come apart", () => {
 
 /** What a test of peers made apart reads of each. */
 interface Seat {
-  readonly receive: (message: Net.Message.Message) => void;
-  readonly outgoing: () => readonly Net.Message.Message[];
+  readonly receive: (message: Message.Message) => void;
+  readonly outgoing: () => readonly Message.Message[];
   readonly tick: () => Effect.Effect<
     boolean,
     Effect.Error<ReturnType<Peer["session"]["tick"]>>
@@ -1670,7 +1669,7 @@ describe("peers that were not made alike", () => {
 });
 
 describe("a message between peers", () => {
-  const message: Net.Message.Message = {
+  const message: Message.Message = {
     from: "ada",
     tick: 12,
     actions: [{ name: "ls/Drop", payload: { by: "ada", value: 1 } }],
@@ -1678,7 +1677,7 @@ describe("a message between peers", () => {
 
   it.effect("goes to bytes and comes back, with every part of it", () =>
     Effect.gen(function* () {
-      const whole: Net.Message.Message = {
+      const whole: Message.Message = {
         ...message,
         hashChecks: [
           { tick: 10, hash: 0 },
@@ -1695,15 +1694,11 @@ describe("a message between peers", () => {
         lead: -2,
         heard: 11,
       };
-      const empty: Net.Message.Message = {
-        from: "grace",
-        tick: 0,
-        actions: [],
-      };
+      const empty: Message.Message = { from: "grace", tick: 0, actions: [] };
       for (const sent of [message, whole, empty]) {
-        const bytes = yield* Net.Message.encode(sent);
+        const bytes = yield* Message.encode(sent);
         expect(bytes).toBeInstanceOf(Uint8Array);
-        expect(Net.Message.decode(bytes)).toEqual(Exit.succeed(sent));
+        expect(Message.decode(bytes)).toEqual(Exit.succeed(sent));
       }
     })
   );
@@ -1712,26 +1707,26 @@ describe("a message between peers", () => {
     "is bytes of its own, which the next message written leaves as they were",
     () =>
       Effect.gen(function* () {
-        const first = yield* Net.Message.encode(message);
-        const second = yield* Net.Message.encode({
+        const first = yield* Message.encode(message);
+        const second = yield* Message.encode({
           from: "grace",
           tick: 3,
           actions: [],
         });
         expect(first.buffer.byteLength).toBe(first.byteLength);
         expect(second.buffer).not.toBe(first.buffer);
-        expect(Net.Message.decode(first)).toEqual(Exit.succeed(message));
+        expect(Message.decode(first)).toEqual(Exit.succeed(message));
       })
   );
 
   it.effect("can't be written when it is not one", () =>
     Effect.gen(function* () {
       const written = yield* Effect.exit(
-        Net.Message.encode({ ...message, tick: -1 })
+        Message.encode({ ...message, tick: -1 })
       );
       assert(Exit.isFailure(written));
       expect(Cause.squash(written.cause)).toMatchObject({
-        _tag: "NetMessageInvalid",
+        _tag: "MessageInvalid",
         problem: "not a message",
       });
     })
@@ -1768,10 +1763,8 @@ describe("a message between peers", () => {
       );
       const unchecked = (written: typeof Unchecked.Type) =>
         unwrap(Schema.encodeExit(Unchecked)(written));
-      expect(Net.Message.decode(unchecked(message))).toEqual(
-        Exit.succeed(message)
-      );
-      const bytes = yield* Net.Message.encode(message);
+      expect(Message.decode(unchecked(message))).toEqual(Exit.succeed(message));
+      const bytes = yield* Message.encode(message);
       for (const [what, data] of [
         ["nothing", new Uint8Array()],
         ["noise", new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9])],
@@ -1814,7 +1807,7 @@ describe("a message between peers", () => {
         ["heard before the first tick", unchecked({ ...message, heard: -1 })],
         ["at a tick before the first", unchecked({ ...message, at: -1 })],
       ] as const) {
-        expect(Exit.isFailure(Net.Message.decode(data)), what).toBe(true);
+        expect(Exit.isFailure(Message.decode(data)), what).toBe(true);
       }
     })
   );

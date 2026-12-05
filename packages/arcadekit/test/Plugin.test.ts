@@ -7,8 +7,8 @@ import {
   Commands,
   Component,
   EntityId,
+  Event,
   Field,
-  Message,
   Plugin,
   Query,
   Resource,
@@ -31,7 +31,7 @@ const Velocity = Component.define("pl/Velocity", {
 });
 const Health = Component.define("pl/Health", { hp: Field.i32 });
 
-const Bumped = Message.define("pl/Bumped", Schema.Struct({ entity: EntityId }));
+const Bumped = Event.define("pl/Bumped", Schema.Struct({ entity: EntityId }));
 
 /** Builds an app, hands it to `use`, then closes it. */
 const withApp = <
@@ -63,7 +63,7 @@ const Movement = System.tick("Movement", function* () {
 
 const Walls = System.tick("Walls", function* () {
   const { clamp, width } = yield* Bounds;
-  const bumped = yield* Message.Emitter(Bumped);
+  const bumped = yield* Event.Emitter(Bumped);
   const moving = yield* Query.View(
     Query.all(Position, Velocity).pipe(Query.writes(Position, Velocity))
   );
@@ -119,7 +119,7 @@ const heal = Action.handler(Heal, function* ({ amount }) {
 
 const BumpDamage = System.tick("BumpDamage", function* () {
   const world = yield* World.writes(Health);
-  for (const { entity } of (yield* Message.Reader(Bumped)).read()) {
+  for (const { entity } of (yield* Event.Reader(Bumped)).read()) {
     const health = world.get(entity, Health);
     if (health === undefined) {
       continue;
@@ -242,7 +242,7 @@ describe("plugins", () => {
         });
         const seen: number[] = [];
         const Watch = System.tick("Watch", function* () {
-          seen.push((yield* Message.Reader(Bumped)).read().length);
+          seen.push((yield* Event.Reader(Bumped)).read().length);
         });
         const app = yield* App.make(
           App.define({
@@ -453,7 +453,7 @@ describe("plugins", () => {
         systems: [
           System.frame("BumpSound", function* () {
             const audio = yield* Audio;
-            for (const _ of (yield* Message.Reader(Bumped)).read()) {
+            for (const _ of (yield* Event.Reader(Bumped)).read()) {
               audio.play("boing");
             }
           }),

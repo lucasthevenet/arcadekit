@@ -343,7 +343,7 @@ export const migrated = (
 
 /**
  * Fills an empty world, with the app's stores attached to it, from a save,
- * brought up to the game's versions and fitted to its components and messages
+ * brought up to the game's versions and fitted to its components and events
  * first, and returns the save as it was loaded, with what fitting it changed.
  *
  * @internal

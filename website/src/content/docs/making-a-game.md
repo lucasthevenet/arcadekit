@@ -98,7 +98,7 @@ const Land = System.tick("catch/Land", function* () {
 });
 ```
 
-`Caught` is an event, a record that something happened, for the game's views: the frame stage, sound and a UI. The world never holds it, and no rule reads it. A fact that a rule reads, in a system of the tick, is a [message](guides/events-and-actions.md#choose-a-message-or-an-event) instead. The rules play no sound themselves. A [sound](guides/sound.md) plugin can play a cue from this event in the frame stage.
+`Caught` is an event, a record that something happened, for any system that wants to react. The rules play no sound themselves. A [sound](guides/sound.md) plugin can play a cue from this event in the frame stage.
 
 ## What a player can do
 

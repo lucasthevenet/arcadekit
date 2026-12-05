@@ -264,7 +264,6 @@ describe("the package's entries", () => {
       "Field",
       "Grid",
       "Input",
-      "Message",
       "Migrate",
       "Overlap",
       "Plugin",
@@ -274,6 +273,7 @@ describe("the package's entries", () => {
       "Save",
       "Seed",
       "Setting",
+      "Signal",
       "Singleton",
       "Smooth",
       "Sound",
@@ -320,9 +320,7 @@ describe("arcadekit/Net", () => {
     ];
     for (const name of names) {
       expect(net[name], name).toBe(netModules[`../src/Net/${name}.ts`]);
-      expect((Main as Record<string, unknown>)[name], name).not.toBe(
-        netModules[`../src/Net/${name}.ts`]
-      );
+      expect(name in (Main as Record<string, unknown>), name).toBe(false);
       expect(sourceOf(`./Net/${name}`)).toBe(`../src/Net/${name}.ts`);
     }
     expect(Object.keys(net).toSorted()).toEqual(names);
@@ -550,7 +548,7 @@ describe("a function an entry gives, and a method of what it gives", () => {
     expectTypeOf<
       Unlisted<
         ReturningExit<typeof Main>,
-        "Message.decode" | "Message.encode" | "Save.decode" | "Save.fit"
+        "Event.decode" | "Event.encode" | "Save.decode" | "Save.fit"
       >
     >().toEqualTypeOf<"as listed">();
     expectTypeOf<

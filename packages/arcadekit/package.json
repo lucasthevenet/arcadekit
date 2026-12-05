@@ -107,11 +107,6 @@
       "types": "./dist/Input.d.ts",
       "default": "./dist/Input.js"
     },
-    "./Message": {
-      "source": "./src/Message.ts",
-      "types": "./dist/Message.d.ts",
-      "default": "./dist/Message.js"
-    },
     "./Migrate": {
       "source": "./src/Migrate.ts",
       "types": "./dist/Migrate.d.ts",
@@ -201,6 +196,11 @@
       "source": "./src/Setting.ts",
       "types": "./dist/Setting.d.ts",
       "default": "./dist/Setting.js"
+    },
+    "./Signal": {
+      "source": "./src/Signal.ts",
+      "types": "./dist/Signal.d.ts",
+      "default": "./dist/Signal.js"
     },
     "./Singleton": {
       "source": "./src/Singleton.ts",

@@ -4,7 +4,7 @@
  * the input stage, a view, cues, music and a game at rest, and the message a
  * peer writes for each tick. These are the fixed costs a game pays every tick
  * or frame, whatever its world holds. And what a horde's hits cost, as the
- * events its rules emit for its views.
+ * signals its rules emit for its views.
  *
  * `bench/accessors.ts` reports these with the rest of the package's, and
  * `bench/compare.ts --suite app` runs them for two builds, turn and turn
@@ -36,6 +36,7 @@ import {
   Query,
   Save,
   Seed,
+  Signal,
   Singleton,
   Sound,
   State,
@@ -487,10 +488,10 @@ const drawingIdle = (): number =>
 
 /** How many hits a tick of a full horde makes: a damage number and a sound for each. */
 const HITS = 300;
-// A damage number and a sound to play, as the events a game's rules emit for
+// A damage number and a sound to play, as the signals a game's rules emit for
 // its views: `Damaged` of five fields, and `Cued` of two. The frame stage
 // reads them, and the world holds neither.
-const Damaged = Event.define(
+const Damaged = Signal.define(
   "bench/Damaged",
   Schema.Struct({
     x: Schema.Number,
@@ -500,7 +501,7 @@ const Damaged = Event.define(
     kind: Schema.Int,
   })
 );
-const Cued = Event.define(
+const Cued = Signal.define(
   "bench/Cued",
   Schema.Struct({
     cue: Schema.Literals(["hits", "crits", "kills"]),
@@ -510,8 +511,8 @@ const Cued = Event.define(
 
 /** A tick that emits a full horde's hits: a damage number and a sound each. */
 const Hit = System.tick("bench/Hit", function* () {
-  const damaged = yield* Event.Emitter(Damaged);
-  const cued = yield* Event.Emitter(Cued);
+  const damaged = yield* Signal.Emitter(Damaged);
+  const cued = yield* Signal.Emitter(Cued);
   for (let i = 0; i < HITS; i++) {
     damaged.emit({ x: i, y: 1, z: 2, amount: 10, kind: 0 });
     cued.emit({ cue: "hits", ref: 0 });
@@ -526,17 +527,17 @@ const Hit = System.tick("bench/Hit", function* () {
 const hitting = (hashed: boolean): number =>
   Effect.runSync(
     Effect.gen(function* () {
-      // Each frame follows one tick, and reads every event of it.
+      // Each frame follows one tick, and reads every signal of it.
       const Draw = System.frame("bench/Draw", function* () {
-        const damage = (yield* Event.Reader(Damaged)).read();
-        const cues = (yield* Event.Reader(Cued)).read();
+        const damage = (yield* Signal.Reader(Damaged)).read();
+        const cues = (yield* Signal.Reader(Cued)).read();
         let dealt = 0;
         for (const { amount } of damage) {
           dealt += amount;
         }
         if (damage.length + cues.length !== HITS * 2 || dealt !== HITS * 10) {
           throw new Error(
-            `A frame after a tick of ${HITS * 2} events read ${damage.length + cues.length}, of ${dealt} damage.`
+            `A frame after a tick of ${HITS * 2} signals read ${damage.length + cues.length}, of ${dealt} damage.`
           );
         }
       });
@@ -731,7 +732,7 @@ export const variants: Record<string, Variant> = {
   // frame after it, with no hash check and with one every tick.
   hits: {
     unit: "matches",
-    label: "app.tick and app.frame: 600 events of objects, read in the frame",
+    label: "app.tick and app.frame: 600 signals of objects, read in the frame",
     run: () => hitting(false),
   },
   hitsHashed: {

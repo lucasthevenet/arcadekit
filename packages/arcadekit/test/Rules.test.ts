@@ -11,12 +11,12 @@ import {
   Event,
   Events,
   Field,
-  Message,
   Migrate,
   Plugin,
   Query,
   Random,
   Replay,
+  Signal,
   System,
   Time,
 } from "../src/index.ts";
@@ -31,18 +31,18 @@ const Turn = Component.define("ru/Turn", {
   number: Field.i32,
 });
 
-const Damaged = Message.define(
+const Damaged = Event.define(
   "ru/Damaged",
   Schema.Struct({ target: EntityId, amount: Schema.Number })
 );
-const Died = Message.define("ru/Died", Schema.Struct({ entity: EntityId }));
-const Ping = Message.define("ru/Ping", Schema.Number);
+const Died = Event.define("ru/Died", Schema.Struct({ entity: EntityId }));
+const Ping = Event.define("ru/Ping", Schema.Number);
 // Says a number: how code outside the simulation has an event emitted.
 const Say = Action.define("ru/Say", {
   payload: Schema.Struct({ n: Schema.Number }),
 });
 const say = Action.handler(Say, function* ({ n }) {
-  (yield* Message.Emitter(Ping)).emit(n);
+  (yield* Event.Emitter(Ping)).emit(n);
 });
 
 /**
@@ -50,7 +50,7 @@ const say = Action.handler(Say, function* ({ n }) {
  * `app.inspect()` copies, or undefined when none waits.
  */
 const waiting = Effect.fnUntraced(function* (app: App.Any) {
-  const saved = (yield* app.inspect()).stores[Message.STORE];
+  const saved = (yield* app.inspect()).stores[Event.STORE];
   if (saved === undefined) {
     return undefined;
   }
@@ -73,11 +73,11 @@ describe("events", () => {
         const seen: Record<string, Array<number>[]> = { Before: [], After: [] };
         const reader = (name: string) =>
           System.tick(name, function* () {
-            const ping = yield* Message.Reader(Ping);
+            const ping = yield* Event.Reader(Ping);
             seen[name]!.push([...ping.read()]);
           });
         const Emitter = System.tick("Emitter", function* () {
-          const ping = yield* Message.Emitter(Ping);
+          const ping = yield* Event.Emitter(Ping);
           const { tick } = yield* Time;
           if (tick <= 2) {
             ping.emit(tick * 10);
@@ -104,19 +104,16 @@ describe("events", () => {
     "reach the system that emits them on its next run, once what they name is spawned",
     () =>
       Effect.gen(function* () {
-        const Shot = Message.define(
-          "ru/Shot",
-          Schema.Struct({ shot: EntityId })
-        );
+        const Shot = Event.define("ru/Shot", Schema.Struct({ shot: EntityId }));
         const heard: (Readonly<{ hp: number }> | undefined)[][] = [];
         const Shoot = System.tick("Shoot", function* () {
           const { tick } = yield* Time;
           const commands = yield* Commands.spawns(Health);
           const world = yield* App_World;
-          const shots = yield* Message.Emitter(Shot);
+          const shots = yield* Event.Emitter(Shot);
           shots.emit({ shot: commands.spawn(Health.of({ hp: tick })) });
           heard.push(
-            (yield* Message.Reader(Shot))
+            (yield* Event.Reader(Shot))
               .read()
               .map(({ shot }) => world.get(shot, Health))
           );
@@ -138,7 +135,7 @@ describe("events", () => {
     () =>
       Effect.gen(function* () {
         const Hit = System.tick("Hit", function* () {
-          const damaged = yield* Message.Emitter(Damaged);
+          const damaged = yield* Event.Emitter(Damaged);
           const wounded = yield* Query.View(
             Query.all(Health).pipe(Query.writes(Health))
           );
@@ -149,7 +146,7 @@ describe("events", () => {
         });
         const log: string[] = [];
         const Report = System.tick("Report", function* () {
-          const damaged = yield* Message.Reader(Damaged);
+          const damaged = yield* Event.Reader(Damaged);
           for (const event of damaged.read()) {
             log.push(`${idOf(event.target)}:${event.amount}`);
           }
@@ -179,7 +176,7 @@ describe("events", () => {
       const Sometimes = System.tick("Sometimes", function* () {
         const { tick } = yield* Time;
         if (tick === 1 || tick === 4) {
-          seen.push([...(yield* Message.Reader(Ping)).read()]);
+          seen.push([...(yield* Event.Reader(Ping)).read()]);
         }
       });
       const app = yield* App.make(
@@ -204,7 +201,7 @@ describe("events", () => {
         let kept: { emit(n: number): void } | undefined;
         let bus: { emit(def: typeof Ping, n: number): void } | undefined;
         const Keeper = System.tick("Keeper", function* () {
-          kept = yield* Message.Emitter(Ping);
+          kept = yield* Event.Emitter(Ping);
           // A system of the tick that has the bus and no handle emits through it.
           const events = yield* Effect.service(Events);
           assert(events instanceof EventBus);
@@ -217,7 +214,7 @@ describe("events", () => {
         yield* app.tick(1);
         expect(yield* waiting(app)).toEqual({ "ru/Ping": [7] });
         const refused =
-          /The message "ru\/Ping" was emitted from outside the simulation\..*Issue an action whose handler emits it/;
+          /The event "ru\/Ping" was emitted from outside the simulation\..*Issue an action whose handler emits it/;
         // @ts-expect-error the app hands out no bus to emit through
         void app.events;
         // Through a handle and through the bus, each of which a system kept.
@@ -231,22 +228,22 @@ describe("events", () => {
   );
 });
 
-describe("an event", () => {
-  const Flashed = Event.define(
+describe("a signal", () => {
+  const Flashed = Signal.define(
     "ru/Flashed",
     Schema.Struct({ n: Schema.Number })
   );
   const told =
-    /^The code of the tick asked to read the event "ru\/Flashed"\. The tick reads messages, .*Define it with Message\.define and read it with Message\.Reader, or read it in a system of the frame stage or the input stage\.$/;
+    /^The code of the tick asked to read the signal "ru\/Flashed"\. The tick reads events, .*Define it with Event\.define and read it with Event\.Reader, or read it in a system of the frame stage or the input stage\.$/;
 
   it.effect(
     "is read by no code of the tick: asking for its reader there throws, and says what to do",
     () =>
       Effect.gen(function* () {
         const Asks = System.tick("ru/Asks", function* () {
-          yield* Event.Reader(Flashed);
+          yield* Signal.Reader(Flashed);
         });
-        // The bus a system of the tick is handed reads no event either.
+        // The bus a system of the tick is handed reads no signal either.
         const Handles = System.tick("ru/Handles", function* () {
           (yield* Events).handle(Flashed);
         });
@@ -258,7 +255,7 @@ describe("an event", () => {
         }
         const Flash = Action.define("ru/Flash");
         const flash = Action.handler(Flash, function* () {
-          yield* Event.Reader(Flashed);
+          yield* Signal.Reader(Flashed);
         });
         const app = yield* App.make(App.define({ handlers: [flash] })).pipe(
           Seed.withSeed(0)
@@ -268,43 +265,43 @@ describe("an event", () => {
   );
 
   it.effect(
-    "shares no name with a message: an app that meets both refuses the second",
+    "shares no name with an event: an app that meets both refuses the second",
     () =>
       Effect.gen(function* () {
-        const Twin = Message.define(
+        const Twin = Event.define(
           "ru/Flashed",
           Schema.Struct({ n: Schema.Number })
         );
         const Both = System.tick("ru/Both", function* () {
-          (yield* Event.Emitter(Flashed)).emit({ n: 1 });
-          (yield* Message.Emitter(Twin)).emit({ n: 1 });
+          (yield* Signal.Emitter(Flashed)).emit({ n: 1 });
+          (yield* Event.Emitter(Twin)).emit({ n: 1 });
         });
         const app = yield* App.make(App.define({ systems: [Both] })).pipe(
           Seed.withSeed(0)
         );
         expect(yield* thrown(app.tick(1))).toThrow(
-          /^An event and a message are both named "ru\/Flashed"\./
+          /^An event and a signal are both named "ru\/Flashed"\./
         );
       })
   );
 
-  it("and a message are two kinds, which no handle of the other takes", () => {
-    const Rang = Message.define("ru/Rang");
+  it("and an event are two kinds, which no handle of the other takes", () => {
+    const Rang = Event.define("ru/Rang");
     const handles = Effect.gen(function* () {
-      // @ts-expect-error an event is no message: the tick never reads it
-      yield* Message.Reader(Flashed);
-      // @ts-expect-error an event is no message
-      yield* Message.Emitter(Flashed);
-      // @ts-expect-error a message is no event
-      yield* Event.Reader(Rang);
-      // @ts-expect-error a message is no event
-      yield* Event.Emitter(Rang);
+      // @ts-expect-error a signal is no event: the tick never reads it
+      yield* Event.Reader(Flashed);
+      // @ts-expect-error a signal is no event
+      yield* Event.Emitter(Flashed);
+      // @ts-expect-error an event is no signal
+      yield* Signal.Reader(Rang);
+      // @ts-expect-error an event is no signal
+      yield* Signal.Emitter(Rang);
       // An emitter emits, and reads nothing.
-      expectTypeOf(yield* Event.Emitter(Flashed)).not.toHaveProperty("read");
-      expectTypeOf(yield* Message.Emitter(Rang)).not.toHaveProperty("read");
+      expectTypeOf(yield* Signal.Emitter(Flashed)).not.toHaveProperty("read");
+      expectTypeOf(yield* Event.Emitter(Rang)).not.toHaveProperty("read");
     });
     expectTypeOf(handles).toExtend<Effect.Effect<void, never, unknown>>();
-    // @ts-expect-error a save holds no event, so no migration changes one
+    // @ts-expect-error a save holds no signal, so no migration changes one
     void (() => Migrate.to(Flashed, { payload: (old) => old }));
     // @ts-expect-error nor renames one
     void (() => Migrate.rename(Flashed, "ru/Flash"));
@@ -371,7 +368,7 @@ const attack = Action.handler(Attack, function* ({ attacker, target }) {
   world.set(attacker, Energy, { points: energy - 2 });
   const hp = world.get(target, Health)!.hp - 4;
   world.set(target, Health, { hp });
-  (yield* Message.Emitter(Damaged)).emit({ target, amount: 4 });
+  (yield* Event.Emitter(Damaged)).emit({ target, amount: 4 });
   return hp;
 });
 
@@ -390,7 +387,7 @@ const endTurn = Action.handler(EndTurn, function* ({ player }) {
 /** Queues a spawn and an event, then may refuse: used to test rollback. */
 const summon = Action.handler(Summon, function* ({ hp, player }) {
   const commands = yield* Commands.spawns(Health, Owner, Energy);
-  const died = yield* Message.Emitter(Died);
+  const died = yield* Event.Emitter(Died);
   const entity = commands.spawn(
     Health.of({ hp }),
     Owner.of({ player }),
@@ -410,8 +407,8 @@ import { World as App_World, Seed } from "../src/index.ts";
 import { thrown } from "./checks.ts";
 
 const Death = System.tick("Death", function* () {
-  const damaged = yield* Message.Reader(Damaged);
-  const died = yield* Message.Emitter(Died);
+  const damaged = yield* Event.Reader(Damaged);
+  const died = yield* Event.Emitter(Died);
   const commands = yield* Commands;
   const world = yield* App_World;
   for (const { target } of damaged.read()) {
@@ -589,7 +586,7 @@ describe("actions", () => {
     Effect.gen(function* () {
       const deaths: Entity[] = [];
       const Mourn = System.tick("Mourn", function* () {
-        for (const event of (yield* Message.Reader(Died)).read())
+        for (const event of (yield* Event.Reader(Died)).read())
           deaths.push(event.entity);
       });
       const Mourning = App.define({
@@ -616,7 +613,7 @@ describe("actions", () => {
       Effect.gen(function* () {
         const rejected: string[] = [];
         const Watch = System.tick("Watch", function* () {
-          for (const event of (yield* Message.Reader(Action.Rejected)).read()) {
+          for (const event of (yield* Event.Reader(Action.Rejected)).read()) {
             rejected.push(`${event.action}: ${event.error._tag}`);
           }
         });
@@ -842,7 +839,7 @@ describe("actions", () => {
         });
         const heard: string[] = [];
         const Watch = System.tick("Watch", function* () {
-          for (const event of (yield* Message.Reader(Action.Rejected)).read()) {
+          for (const event of (yield* Event.Reader(Action.Rejected)).read()) {
             heard.push(event.action);
           }
         });
@@ -951,7 +948,7 @@ describe("a rule function's types", () => {
     health: Component.ColumnsOf<typeof Health>,
     row: number,
     amount: number
-  ): Message.PayloadOf<typeof Ping> => {
+  ): Event.PayloadOf<typeof Ping> => {
     health.hp[row] = health.hp[row]! - amount;
     return health.hp[row]!;
   };
@@ -973,11 +970,11 @@ describe("a rule function's types", () => {
     expectTypeOf<Component.ColumnsOf<typeof Health>>().toEqualTypeOf<{
       readonly hp: Int32Array;
     }>();
-    expectTypeOf<Message.PayloadOf<typeof Damaged>>().toEqualTypeOf<{
+    expectTypeOf<Event.PayloadOf<typeof Damaged>>().toEqualTypeOf<{
       readonly target: Entity;
       readonly amount: number;
     }>();
-    expectTypeOf<Message.PayloadOf<typeof Ping>>().toEqualTypeOf<number>();
+    expectTypeOf<Event.PayloadOf<typeof Ping>>().toEqualTypeOf<number>();
   });
 
   it.effect(

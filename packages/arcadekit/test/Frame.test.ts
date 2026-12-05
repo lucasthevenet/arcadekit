@@ -26,13 +26,13 @@ import {
   Events,
   Field,
   Frame,
-  Message,
   Plugin,
   Query,
   Random,
   Replay,
   Save,
   Seed,
+  Signal,
   Singleton,
   State,
   System,
@@ -755,10 +755,7 @@ describe("the frame stage", () => {
 });
 
 describe("what the frame stage reads", () => {
-  const Bounced = Message.define(
-    "fr/Bounced",
-    Schema.Struct({ at: Schema.Int })
-  );
+  const Bounced = Event.define("fr/Bounced", Schema.Struct({ at: Schema.Int }));
 
   it.effect(
     "sees every event once, however many ticks ran since the last frame",
@@ -767,19 +764,19 @@ describe("what the frame stage reads", () => {
         const heard: number[] = [];
         const late: number[] = [];
         const Listen = System.frame("Listen", function* () {
-          for (const { at } of (yield* Message.Reader(Bounced)).read()) {
+          for (const { at } of (yield* Event.Reader(Bounced)).read()) {
             heard.push(at);
           }
         });
         const Late = System.tick("Late", function* () {
           if ((yield* Time).tick >= 4) {
-            for (const { at } of (yield* Message.Reader(Bounced)).read()) {
+            for (const { at } of (yield* Event.Reader(Bounced)).read()) {
               late.push(at);
             }
           }
         });
         const Emit = System.tick("Emit", function* () {
-          (yield* Message.Emitter(Bounced)).emit({ at: (yield* Time).tick });
+          (yield* Event.Emitter(Bounced)).emit({ at: (yield* Time).tick });
         });
         const app = yield* App.make(
           App.define({ systems: [Late, Emit, Listen] })
@@ -825,7 +822,7 @@ describe("what the frame stage reads", () => {
         // again it goes no further back than it could with no frame stage.
         const sat: number[] = [];
         const Sometimes = System.tick("Sometimes", function* () {
-          for (const { at } of (yield* Message.Reader(Bounced)).read()) {
+          for (const { at } of (yield* Event.Reader(Bounced)).read()) {
             sat.push(at);
           }
         }).pipe(
@@ -856,7 +853,7 @@ describe("what the frame stage reads", () => {
         expect(saves[0]).toEqual(saves[1]);
         expect(saves[0]).toEqual([
           {
-            name: Message.STORE,
+            name: Event.STORE,
             data: [{ name: "fr/Bounced", waiting: [{ at: 5 }], read: {} }],
           },
         ]);
@@ -869,10 +866,10 @@ describe("what the frame stage reads", () => {
       Effect.gen(function* () {
         const heard: number[] = [];
         const Listen = System.frame("Listen", function* () {
-          heard.push((yield* Message.Reader(Bounced)).read().length);
+          heard.push((yield* Event.Reader(Bounced)).read().length);
         });
         const Emit = System.tick("Emit", function* () {
-          (yield* Message.Emitter(Bounced)).emit({ at: (yield* Time).tick });
+          (yield* Event.Emitter(Bounced)).emit({ at: (yield* Time).tick });
         });
         const app = yield* App.make(
           App.define({ systems: [Emit, Listen] })
@@ -991,21 +988,21 @@ describe("what the frame stage reads", () => {
             sum += ball.x;
           });
           (yield* Query.View(Watched)).each(() => {});
-          (yield* Message.Reader(Bounced)).read();
+          (yield* Event.Reader(Bounced)).read();
           void (yield* Singleton.Read(Score)).points;
           void (yield* State.Reader(Phase)).value;
           void (yield* Random).next();
           void sum;
         });
         const Tally = System.tick("Tally", function* () {
-          (yield* Singleton.Write(Score)).points += (yield* Message.Reader(
+          (yield* Singleton.Write(Score)).points += (yield* Event.Reader(
             Bounced
           )).read().length;
           const random = yield* Random;
           (yield* Query.View(Balls)).each((ball) => {
             ball.x += random.next();
           });
-          (yield* Message.Emitter(Bounced)).emit({ at: 0 });
+          (yield* Event.Emitter(Bounced)).emit({ at: 0 });
         });
         const Rack = racked(
           { x: 0, vx: 1 },
@@ -1054,10 +1051,10 @@ describe("what the frame stage reads", () => {
   );
 });
 
-describe("an event, which the world never holds", () => {
-  const Shown = Event.define("fr/Shown", Schema.Struct({ at: Schema.Int }));
+describe("a signal, which the world never holds", () => {
+  const Shown = Signal.define("fr/Shown", Schema.Struct({ at: Schema.Int }));
   const Show = System.tick("fr/Show", function* () {
-    (yield* Event.Emitter(Shown)).emit({ at: (yield* Time).tick });
+    (yield* Signal.Emitter(Shown)).emit({ at: (yield* Time).tick });
   });
 
   it.effect(
@@ -1067,12 +1064,12 @@ describe("an event, which the world never holds", () => {
         const heard = { frame: [] as number[], input: [] as number[] };
         const Draw = System.frame("fr/Draw", function* () {
           heard.frame.push(
-            ...(yield* Event.Reader(Shown)).read().map(({ at }) => at)
+            ...(yield* Signal.Reader(Shown)).read().map(({ at }) => at)
           );
         });
         const Keys = System.input("fr/Keys", function* () {
           heard.input.push(
-            ...(yield* Event.Reader(Shown)).read().map(({ at }) => at)
+            ...(yield* Signal.Reader(Shown)).read().map(({ at }) => at)
           );
         });
         let bus: Event.ReadingEvents | undefined;
@@ -1099,7 +1096,7 @@ describe("an event, which the world never holds", () => {
         expect(outside.read()).toEqual([]);
         const { events, stores } = yield* app.inspect();
         expect(events).toEqual({ "fr/Shown": [{ at: 3 }] });
-        expect(stores[Message.STORE]).toBeUndefined();
+        expect(stores[Event.STORE]).toBeUndefined();
       })
   );
 });

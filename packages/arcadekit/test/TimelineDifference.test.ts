@@ -10,8 +10,8 @@ import {
   App,
   Commands,
   Component,
+  Event,
   Field,
-  Message,
   Query,
   Save,
   Seed,
@@ -61,7 +61,7 @@ const Probe = Component.define("td/Probe", {
   handle: Field.transient<{ readonly id: number }>(),
 });
 
-const Bumped = Message.define("td/Bumped", Schema.Struct({ n: Schema.Int }));
+const Bumped = Event.define("td/Bumped", Schema.Struct({ n: Schema.Int }));
 const Drop = Action.define("td/Drop", {
   payload: Schema.Struct({ x: Schema.Number }),
 });
@@ -71,13 +71,13 @@ const drop = Action.handler(Drop, function* ({ x }) {
 // Reads the events every third tick, before they are emitted, so that they
 // wait between ticks.
 const Hear = System.tick("td/Hear", function* () {
-  const reader = yield* Message.Reader(Bumped);
+  const reader = yield* Event.Reader(Bumped);
   if ((yield* Time).tick % 3 === 0) {
     reader.read();
   }
 });
 const Emit = System.tick("td/Emit", function* () {
-  (yield* Message.Emitter(Bumped)).emit({ n: (yield* Time).tick });
+  (yield* Event.Emitter(Bumped)).emit({ n: (yield* Time).tick });
 });
 const Moved = Query.all(Body).pipe(Query.changed(Body));
 const Watch = System.tick("td/Watch", function* () {
@@ -90,11 +90,11 @@ const Game = App.define({ systems: [Hear, Emit, Watch], handlers: [drop] });
 // the second.
 const Once = System.tick("td/Once", function* () {
   if ((yield* Time).tick === 1) {
-    (yield* Message.Emitter(Bumped)).emit({ n: 1 });
+    (yield* Event.Emitter(Bumped)).emit({ n: 1 });
   }
 });
 const HearLate = System.tick("td/HearLate", function* () {
-  const reader = yield* Message.Reader(Bumped);
+  const reader = yield* Event.Reader(Bumped);
   if ((yield* Time).tick === 2) {
     reader.read();
   }
@@ -913,10 +913,10 @@ describe("Timeline.difference", () => {
         const stores = [1, 2].map(
           (m) =>
             Timeline.difference(moments[m - 1]!, moments[m]!).stores[
-              Message.STORE
+              Event.STORE
             ]
         );
-        const waiting = Timeline.contents(moments[1]!).stores[Message.STORE];
+        const waiting = Timeline.contents(moments[1]!).stores[Event.STORE];
         expect(waiting).toStrictEqual([
           { name: Bumped.name, waiting: [{ n: 1 }], read: {} },
         ]);

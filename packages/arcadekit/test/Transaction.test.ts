@@ -13,12 +13,12 @@ import {
   EntityId,
   Event,
   Field,
-  Message,
   Plugin,
   Query,
   Random,
   Replay,
   Seed,
+  Signal,
   System,
   Time,
   World,
@@ -506,12 +506,9 @@ describe("commands that are rolled back", () => {
 // --- through an app: an action that is refused leaves nothing behind ------------
 
 class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}
-const Noted = Message.define(
-  "tx/Noted",
-  Schema.Struct({ step: Schema.String })
-);
+const Noted = Event.define("tx/Noted", Schema.Struct({ step: Schema.String }));
 /** Emitted by a system every tick, for a handler to read. */
-const Rung = Message.define("tx/Rung", Schema.Struct({ at: Schema.Int }));
+const Rung = Event.define("tx/Rung", Schema.Struct({ at: Schema.Int }));
 
 const Step = Schema.Literals([
   "set",
@@ -546,7 +543,7 @@ const act = Action.handler(Act, function* ({ refuse, steps, target }) {
   const world = yield* World.writes(Body);
   const commands = yield* Commands.spawns(Body, Sheet, Aura, Marked);
   const random = yield* Random;
-  const noted = yield* Message.Emitter(Noted);
+  const noted = yield* Event.Emitter(Noted);
   const actions = yield* Action.Actions;
   for (const step of steps) {
     switch (step) {
@@ -608,7 +605,7 @@ const act = Action.handler(Act, function* ({ refuse, steps, target }) {
       case "read": {
         // What it has heard since it last listened goes into the world, so
         // that an event read twice, or never, shows.
-        const heard = (yield* Message.Reader(Rung))
+        const heard = (yield* Event.Reader(Rung))
           .read()
           .reduce((sum, { at }) => sum + 100 + at, 0);
         (yield* Query.View(Bodies)).each((body) => {
@@ -618,7 +615,7 @@ const act = Action.handler(Act, function* ({ refuse, steps, target }) {
       }
       case "ring": {
         // An event of the kind it reads, so that it can read twice.
-        (yield* Message.Emitter(Rung)).emit({ at: 0 });
+        (yield* Event.Emitter(Rung)).emit({ at: 0 });
         break;
       }
       case "bug": {
@@ -642,17 +639,17 @@ const echo = Action.handler(Echo, function* ({ by }) {
 
 const notes: string[] = [];
 const Listen = System.tick("Listen", function* () {
-  for (const { step } of (yield* Message.Reader(Noted)).read()) {
+  for (const { step } of (yield* Event.Reader(Noted)).read()) {
     notes.push(step);
   }
 });
 const Ring = System.tick("Ring", function* () {
-  (yield* Message.Emitter(Rung)).emit({ at: (yield* Time).tick });
+  (yield* Event.Emitter(Rung)).emit({ at: (yield* Time).tick });
 });
 /** Hears each ring in the tick it is rung in: once, whatever is refused. */
 const rings: number[] = [];
 const Hear = System.tick("Hear", function* () {
-  for (const { at } of (yield* Message.Reader(Rung)).read()) {
+  for (const { at } of (yield* Event.Reader(Rung)).read()) {
     rings.push(at);
   }
 });
@@ -713,9 +710,7 @@ const untouched = Effect.fnUntraced(function* (ticks: number) {
 
 /** The names of the events waiting to be read, as `app.inspect()` has them. */
 const waiting = Effect.fnUntraced(function* (app: App.Any) {
-  const saved = savedChannels(
-    (yield* app.inspect()).stores[Message.STORE] ?? []
-  );
+  const saved = savedChannels((yield* app.inspect()).stores[Event.STORE] ?? []);
   assert(saved !== undefined);
   return saved.map(({ name }) => name);
 });
@@ -1068,12 +1063,12 @@ describe("an action that is refused", () => {
   );
 });
 
-describe("an event that an action's handler emits", () => {
+describe("a signal that an action's handler emits", () => {
   it.effect(
     "is not heard of an action refused, is heard of one accepted, and the world never holds it",
     () =>
       Effect.gen(function* () {
-        const Flashed = Event.define(
+        const Flashed = Signal.define(
           "tx/Flashed",
           Schema.Struct({ by: Schema.Int })
         );
@@ -1082,7 +1077,7 @@ describe("an event that an action's handler emits", () => {
           error: Refused,
         });
         const flash = Action.handler(Flash, function* ({ by, refuse }) {
-          (yield* Event.Emitter(Flashed)).emit({ by });
+          (yield* Signal.Emitter(Flashed)).emit({ by });
           if (refuse) {
             return yield* Refused.make({});
           }
@@ -1090,7 +1085,7 @@ describe("an event that an action's handler emits", () => {
         const seen: number[] = [];
         const Draw = System.frame("tx/Draw", function* () {
           seen.push(
-            ...(yield* Event.Reader(Flashed)).read().map(({ by }) => by)
+            ...(yield* Signal.Reader(Flashed)).read().map(({ by }) => by)
           );
         });
         const app = yield* App.make(

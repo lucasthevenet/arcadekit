@@ -13,7 +13,7 @@ import type {
 import { NO_ENTITY, isSaved } from "./Ecs/fieldKinds.ts";
 import type { NumberKind } from "./Ecs/fieldKinds.ts";
 import { renameInChanges } from "./Ecs/query.ts";
-import { Message, STORE } from "./Message.ts";
+import { Event, STORE } from "./Event.ts";
 import type { Component, Definition, Migration, Move } from "./Migrate.ts";
 import { VISITS, VisitsData } from "./SaveWorld.ts";
 import { State } from "./State.ts";
@@ -403,7 +403,7 @@ export const mapField = (
   }
 };
 
-/** What a save holds of the messages of a name waiting to be read. */
+/** What a save holds of the events of a name waiting to be read. */
 interface Waiting {
   name: string;
   waiting: unknown[];
@@ -445,13 +445,13 @@ const nameNow = (definition: Definition): string =>
  * A save tells definitions apart by the list and the name, and lists the
  * plugins' versions apart from its world.
  */
-type List = "components" | "messages" | "actions" | "plugins";
+type List = "components" | "events" | "actions" | "plugins";
 
 const listOf = (definition: Definition): List =>
   "rejected" in definition
     ? "actions"
-    : definition instanceof Message
-      ? "messages"
+    : definition instanceof Event
+      ? "events"
       : "components";
 
 /**
@@ -664,22 +664,22 @@ const asidesIn = (world: SnapshotContents): ((at: number) => string) => {
   return (at) => `${prefix}${at}`;
 };
 
-const renameMessage = (
+const renameEvent = (
   world: SnapshotContents,
   from: string,
   to: string
 ): void => {
   const waiting = waitingIn(world);
-  const messages = waiting.find((each) => each.name === from);
-  if (messages === undefined) {
+  const events = waiting.find((each) => each.name === from);
+  if (events === undefined) {
     return;
   }
   if (waiting.some((each) => each.name === to)) {
     throw new Error(
-      `The save already holds messages named "${to}" waiting to be read.`
+      `The save already holds events named "${to}" waiting to be read.`
     );
   }
-  messages.name = to;
+  events.name = to;
   // In the order of names a world saves them in.
   waiting.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 };
@@ -740,8 +740,8 @@ const renameDefinition = (
 ): void => {
   if ("rejected" in definition) {
     renameAction(world, from, to);
-  } else if (definition instanceof Message) {
-    renameMessage(world, from, to);
+  } else if (definition instanceof Event) {
+    renameEvent(world, from, to);
   } else if (definition instanceof State) {
     renameState(world, from, to);
   } else {
@@ -898,7 +898,7 @@ const changeFields = (
 
 const changePayloads = (
   world: SnapshotContents,
-  definition: Message<unknown> | Action.Any,
+  definition: Event<unknown> | Action.Any,
   payload: (old: unknown) => unknown,
   names: Names
 ): void => {
@@ -912,10 +912,10 @@ const changePayloads = (
     }
     return json.value;
   };
-  if (definition instanceof Message) {
-    const messages = waitingIn(world).find((each) => each.name === name);
-    if (messages !== undefined) {
-      messages.waiting = messages.waiting.map(encoded);
+  if (definition instanceof Event) {
+    const events = waitingIn(world).find((each) => each.name === name);
+    if (events !== undefined) {
+      events.waiting = events.waiting.map(encoded);
     }
     return;
   }
@@ -932,9 +932,9 @@ const dropName = (world: SnapshotContents, name: string): void => {
   )) {
     removeComponent(world, component);
   }
-  const messages = storeOf(world, STORE);
-  if (messages !== undefined) {
-    messages.data = waitingIn(world).filter((each) => each.name !== name);
+  const events = storeOf(world, STORE);
+  if (events !== undefined) {
+    events.data = waitingIn(world).filter((each) => each.name !== name);
   }
   const intake = storeOf(world, Action.INTAKE)?.data as
     | { queued: Queued[] }

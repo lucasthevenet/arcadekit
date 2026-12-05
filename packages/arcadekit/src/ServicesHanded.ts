@@ -166,9 +166,9 @@ export const whole = (world: object): EcsWorld => {
 };
 
 /**
- * The events and messages as the frame stage and the input stage are handed
- * them: an object of its own, which reads the bus behind it and has nothing
- * that emits.
+ * The events as the frame stage and the input stage are handed them: an
+ * object of its own, which reads the bus behind it and has nothing that
+ * emits.
  */
 class Heard implements ReadingEvents {
   readonly #bus: EventBus;

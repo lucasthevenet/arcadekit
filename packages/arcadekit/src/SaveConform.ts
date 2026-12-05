@@ -6,16 +6,16 @@ import { readSnapshot, readToStores, writeSnapshot } from "./Ecs/contents.ts";
 import type { SnapshotComponent, SnapshotContents } from "./Ecs/contents.ts";
 import { isSaved } from "./Ecs/fieldKinds.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
-import { decodedPayloads, heldAs, savedChannels } from "./EventBus.ts";
+import { STORE, decode } from "./Event.ts";
+import { heldAs, savedChannels } from "./EventBus.ts";
 import type { Definition, SavedChannel } from "./EventBus.ts";
-import { STORE } from "./Message.ts";
 import { addField, mapField, removeField } from "./MigrateMoves.ts";
 
 /**
  * One thing a load changed to fit a save of another build to the game's
- * components and messages, which `Save.fit` returns. A component, a field
- * and a message are named as the game defines them. A game tells them apart
- * by their `_tag`.
+ * components and events, which `Save.fit` returns. A component, a field and
+ * an event are named as the game defines them. A game tells them apart by
+ * their `_tag`.
  *
  * @category Models
  */
@@ -43,24 +43,24 @@ export type Change = Data.TaggedEnum<{
   /** The load put the fields of a component in the game's order. */
   FieldsReordered: { readonly component: string };
   /**
-   * The load dropped the `count` messages waiting to be read of a name the
+   * The load dropped the `count` events waiting to be read of an event the
    * game no longer defines.
    */
-  MessageDropped: { readonly message: string; readonly count: number };
+  EventDropped: { readonly event: string; readonly count: number };
   /**
-   * The load dropped `count` messages waiting to be read, in a form their
-   * schema no longer takes, and kept the others of that name.
+   * The load dropped `count` events waiting to be read, in a form their
+   * event's schema no longer takes, and kept the others of that event.
    */
-  PayloadsDropped: { readonly message: string; readonly count: number };
+  PayloadsDropped: { readonly event: string; readonly count: number };
 }>;
 const Change = Data.taggedEnum<Change>();
 
-type MessageChange = Extract<
+type EventChange = Extract<
   Change,
-  { readonly _tag: "MessageDropped" | "PayloadsDropped" }
+  { readonly _tag: "EventDropped" | "PayloadsDropped" }
 >;
 
-type FieldChange = Exclude<Change, MessageChange>;
+type FieldChange = Exclude<Change, EventChange>;
 const FieldChange = Data.taggedEnum<FieldChange>();
 
 // Only where the new kind holds every value of the old one: an `f32` holds
@@ -200,33 +200,33 @@ const fitWaiting = (
   definitionOf: (name: string) => Definition<unknown> | undefined
 ): {
   readonly kept: SavedChannel[];
-  readonly changes: MessageChange[];
+  readonly changes: EventChange[];
   readonly fitted: boolean;
 } => {
   const kept: SavedChannel[] = [];
-  const changes: MessageChange[] = [];
+  const changes: EventChange[] = [];
   for (const channel of saved) {
-    const { name: message, read, waiting } = channel;
-    const def = definitionOf(message);
+    const { name: event, read, waiting } = channel;
+    const def = definitionOf(event);
     if (def === undefined) {
-      changes.push(Change.MessageDropped({ message, count: waiting.length }));
+      changes.push(Change.EventDropped({ event, count: waiting.length }));
       continue;
     }
-    // The program defines it as an event now, which no world holds.
+    // The program defines it as a signal now, which no world holds.
     const held = heldAs(def);
     if (held === undefined) {
       continue;
     }
-    const payloads = decodedPayloads(waiting, held);
+    const payloads = waiting.map((one) => decode(held, one));
     const count = payloads.filter(Exit.isFailure).length;
     if (count === 0) {
       kept.push(channel);
       continue;
     }
-    changes.push(Change.PayloadsDropped({ message, count }));
+    changes.push(Change.PayloadsDropped({ event, count }));
     if (count < waiting.length) {
       kept.push({
-        name: message,
+        name: event,
         waiting: waiting.filter((_, at) => Exit.isSuccess(payloads[at]!)),
         read: Object.fromEntries(
           Object.entries(read).map(([reader, had]) => [
@@ -244,14 +244,14 @@ const fitWaiting = (
   };
 };
 
-const droppedText = (message: string, count: number): string =>
+const droppedText = (event: string, count: number): string =>
   count === 1
-    ? `1 "${message}" message waiting to be read was dropped`
-    : `${count} "${message}" messages waiting to be read were dropped`;
+    ? `1 "${event}" event waiting to be read was dropped`
+    : `${count} "${event}" events waiting to be read were dropped`;
 
 /**
- * What a load changed to fit a save to the game's components and messages,
- * in words, as it warns of them.
+ * What a load changed to fit a save to the game's components and events, in
+ * words, as it warns of them.
  *
  * @internal
  */
@@ -267,27 +267,27 @@ export const described = (changes: readonly Change[]): string =>
           `"${component}.${field}" was widened from ${from} to ${to}`,
         FieldsReordered: ({ component }) =>
           `the fields of "${component}" were put in the game's order`,
-        MessageDropped: ({ count, message }) =>
-          `${droppedText(message, count)}, as the game no longer defines the message`,
-        PayloadsDropped: ({ count, message }) =>
-          `${droppedText(message, count)}, in a form the message's schema no longer takes`,
+        EventDropped: ({ count, event }) =>
+          `${droppedText(event, count)}, as the game no longer defines the event`,
+        PayloadsDropped: ({ count, event }) =>
+          `${droppedText(event, count)}, in a form the event's schema no longer takes`,
       })
     )
     .join("; ")}.`;
 
 /**
- * Fits a snapshot to the components and messages the program has, which
+ * Fits a snapshot to the components and events the program has, which
  * `defOf` and `definitionOf` find by name, and returns the snapshot fitted
- * with what fitting it changed. Of the messages waiting to be read, it drops
- * those of a name the program doesn't define and those their schema no
- * longer takes, and each reader keeps its place among the rest. It drops
- * without a word those of a name the program defines as an event, which no
+ * with what fitting it changed. Of the events waiting to be read, it drops
+ * those of a name the program doesn't define and those their event's schema
+ * no longer takes, and each reader keeps its place among the rest. It drops
+ * without a word those of a name the program defines as a signal, which no
  * world holds. A snapshot that needs none of this is returned as it is, the
  * same bytes, read no further than its list of components and its stores.
  *
  * It throws a `SnapshotError` for what it can't fit, and for a snapshot it
  * can't read. It leaves alone a component the program doesn't define, one
- * stored another way, and waiting messages that are not as a world saves
+ * stored another way, and waiting events that are not as a world saves
  * them, which the world refuses as it reads them.
  *
  * @internal

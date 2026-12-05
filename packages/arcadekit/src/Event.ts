@@ -1,64 +1,72 @@
 /**
- * Events tell the views of a game what happened in it: the frame stage, the
- * input stage and code outside the simulation, such as sound and a UI.
+ * Events let systems and handlers tell each other that something happened,
+ * without knowing about each other.
  *
- *   const Fell = Event.define("game/Fell", Schema.Struct({ who: Schema.String }))
+ *   const Collided = Event.define("physics/Collided", Schema.Struct({ a: EntityId, b: EntityId }))
  *
  *   // in a system of the tick
- *   const fell = yield* Event.Emitter(Fell)
- *   fell.emit({ who })                      // plain call, fine inside loops
+ *   const collided = yield* Event.Emitter(Collided)
+ *   collided.emit({ a, b })                 // plain call, fine inside loops
  *
- *   // in a system of the frame stage or the input stage
- *   for (const { who } of (yield* Event.Reader(Fell)).read()) ...
+ *   // in any stage
+ *   for (const hit of (yield* Event.Reader(Collided)).read()) ...  // unseen ones, from before this run
  *
- * The world never holds an event. A save, the hash and a capture leave it
- * out, so a tick can emit hundreds at no cost to them. The code of the tick
- * doesn't read one: a system of the tick or a handler that asks for an
- * `Event.Reader` throws. What a rule of the game reads is a `Message`.
- *
- * Each system of the frame stage and the input stage hears each event once,
- * once the code that emitted it has run. After a session takes a game back
- * to run the same ticks again, each event of those ticks is heard once.
- * After a game goes back and plays on, as an undo does, its events are heard
- * afresh. An event that an action's handler emitted before it refused the
- * action is never heard. `app.inspect().events` lists those of the last tick.
+ * Every system sees every event exactly once, whatever order the systems run
+ * in. A system that runs before the emitter sees the event on the next tick,
+ * so an event emitted while systems run is kept until the end of the
+ * following tick. The emitter itself reads the event on its next run. A
+ * system or a handler reads only what was emitted before its run began, so
+ * an entity that an event names is spawned by the time the event is read. An
+ * event that a dispatched action's handler emits between ticks is dropped at
+ * the end of the next tick.
  *
  * Only the simulation emits. No log holds an event, so code outside the
  * simulation issues an action whose handler emits the event.
  *
- * The event's schema gives the payload its type, and nothing else: an event
- * is never written down, so no payload is encoded. Emitting is a plain call
- * that validates nothing.
+ * A system that `System.runIf` has disabled misses the events of the ticks it
+ * skipped. When it runs again, those events are gone, and so are the changes
+ * its change queries would have seen in them.
+ *
+ * The event's schema gives the payload its type. Emitting is a plain call
+ * that validates nothing. The schema converts a payload to JSON only when the
+ * event leaves the program: in a save, which holds the events waiting to be
+ * read, or through `Event.encode` and `Event.decode`, for a tool.
+ *
+ * A rule of the game reads an event. What only the views hear, such as a
+ * sound or a damage number, is a `Signal`, which the world never holds.
  */
-import type { Effect, Schema } from "effect";
+import { Cause, Data, Exit, Schema } from "effect";
+import type { Effect } from "effect";
 
 import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { EventBus, defining } from "./EventBus.ts";
-import type { Message } from "./Message.ts";
 import { Events } from "./Services.ts";
 import type { Sim } from "./Services.ts";
+import type { Signal } from "./Signal.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
 
-declare const Types: unique symbol;
-
 /**
  * The handle to one event type that `yield* Event.Reader(SomeEvent)` gives
- * a system of the frame stage or the input stage, which reads the events its
- * holder has not heard yet. To emit, the code of the tick asks for
- * `yield* Event.Emitter(SomeEvent)`.
+ * the code of any stage, which reads the events its holder has not seen yet.
+ * To emit, the code of the tick asks for `yield* Event.Emitter(SomeEvent)`.
  *
  * @category Models
  */
 export interface Reader<P> {
-  /** Returns the events not yet heard through this handle, oldest first. */
+  /**
+   * Returns the events not yet seen through this handle, oldest first. In the
+   * tick, they are the events emitted before the code reading them began to
+   * run.
+   */
   readonly read: () => readonly P[];
 }
 
 /**
  * The handle to one event type that `yield* Event.Emitter(SomeEvent)` gives
  * the code of the tick: a system of the tick, a handler or a plugin's setup.
- * It emits, and reads nothing.
+ * It emits, and reads nothing: code that reads the event too asks for its
+ * `Event.Reader` as well, and the two share where it has read to.
  *
  * @category Models
  */
@@ -74,21 +82,22 @@ export interface Emitter<P> {
 }
 
 /**
- * An event type, as `Event.define` makes it. A system of the frame stage or
- * the input stage reads it with `yield* Event.Reader(SomeEvent)`, and the
- * code of the tick emits it with `yield* Event.Emitter(SomeEvent)`.
+ * An event type, as `Event.define` makes it. The code of any stage reads it
+ * with `yield* Event.Reader(SomeEvent)`, and the code of the tick emits it
+ * with `yield* Event.Emitter(SomeEvent)`.
  *
  * @category Models
  */
 export class Event<P> {
-  /** Which of the two kinds it is: a `Message.Message` has `"message"`. */
+  /** Which of the two kinds it is: a `Signal.Signal` has `"signal"`. */
   readonly kind = "event";
   readonly name: string;
-  /** @internal Holds no value. It carries the payload's type. */
-  declare readonly [Types]?: { readonly payload: P };
+  /** Converts a payload to and from JSON. Derived from the event's schema. */
+  readonly codec: Schema.Codec<P, unknown>;
 
-  constructor(name: string) {
+  constructor(name: string, codec: Schema.Codec<P, unknown>) {
     this.name = name;
+    this.codec = codec;
     defining(this as Event<unknown>);
   }
 }
@@ -111,12 +120,9 @@ const readerOf = <P>(given: Given, event: Event<P>): Reader<P> => {
 
 /**
  * Asks for an event's `Event.Reader` in the current app, which reads the
- * events its holder has not heard yet. A system of the frame stage or the
- * input stage asks, and so can code outside the simulation. The code of the
- * tick that asks throws: the world never holds an event, and the tick reads
- * a `Message`.
+ * events its holder has not seen yet. The code of any stage can ask.
  *
- *   for (const { who } of (yield* Event.Reader(Fell)).read()) ...
+ *   for (const hit of (yield* Event.Reader(Collided)).read()) ...
  *
  * @category Capabilities
  */
@@ -136,11 +142,11 @@ const emitterOf = <P>(given: Given, event: Event<P>): Emitter<P> => {
 
 /**
  * Asks for an event's `Event.Emitter` in the current app, which emits it.
- * Asking for it adds `Sim` to the system's requirements, and a
- * system of the frame or input stage that requires `Sim` doesn't compile.
+ * Asking for it adds `Sim` to the system's requirements, and a system of the
+ * frame or input stage that requires `Sim` doesn't compile.
  *
- *   const fell = yield* Event.Emitter(Fell)
- *   fell.emit({ who })
+ *   const collided = yield* Event.Emitter(Collided)
+ *   collided.emit({ a, b })
  *
  * @category Capabilities
  */
@@ -157,9 +163,9 @@ export const Emitter = <P>(
  *
  * **Gotchas**
  *
- * An event's name identifies it in an app, as a message's does, so prefix
- * each name with its feature. When two different events or messages share a
- * name, the second throws the first time an app uses it.
+ * An event's name identifies it in an app and in a save, so prefix each name
+ * with its feature. When two different events or signals share a name, the
+ * second throws the first time an app uses it.
  *
  * @category Constructors
  */
@@ -168,21 +174,89 @@ export function define<S extends Schema.Codec<unknown, unknown>>(
   name: string,
   payload: S
 ): Event<S["Type"]>;
-export function define(name: string): Event<unknown> {
-  return new Event<unknown>(name);
+export function define(
+  name: string,
+  payload: Schema.Codec<unknown, unknown> = Schema.Void
+): Event<unknown> {
+  return new Event<unknown>(name, Schema.toCodecJson(payload));
 }
 
 /**
- * The app's events and messages as `yield* Events` hands them, which read
- * and have no `emit`. A system of the tick emits through `Event.Emitter` and
- * `Message.Emitter`.
+ * An event's payload couldn't be encoded to JSON, or decoded from it.
+ *
+ * @category Errors
+ */
+export class Invalid extends Data.TaggedError("EventInvalid")<{
+  readonly event: string;
+  /** What was wrong, as the schema reported it. */
+  readonly message: string;
+}> {}
+
+const convert = <P, A>(
+  def: Event<P>,
+  run: (codec: Schema.Codec<P, unknown>) => Exit.Exit<A, unknown>
+): Exit.Exit<A, Invalid> => {
+  const exit = run(def.codec);
+  if (Exit.isSuccess(exit)) {
+    return Exit.succeed(exit.value);
+  }
+  const error = Cause.squash(exit.cause);
+  return Exit.fail(
+    new Invalid({
+      event: def.name,
+      message: error instanceof Error ? error.message : String(error),
+    })
+  );
+};
+
+/**
+ * Encodes an event's payload to the JSON form a save holds it in, for a tool
+ * or a message to another program. Fails with `Event.Invalid` when the event's
+ * schema rejects the payload.
+ *
+ * @category Codecs
+ */
+export const encode = <P>(
+  def: Event<P>,
+  payload: P
+): Exit.Exit<unknown, Invalid> =>
+  convert(def, (codec) => Schema.encodeUnknownExit(codec)(payload));
+
+/**
+ * Decodes an event's payload from its JSON form, and validates it against the
+ * event's schema. Fails with `Event.Invalid` when the data doesn't match the
+ * schema.
+ *
+ * @category Codecs
+ */
+export const decode = <P>(
+  def: Event<P>,
+  data: unknown
+): Exit.Exit<P, Invalid> =>
+  convert(def, (codec) => Schema.decodeUnknownExit(codec)(data));
+
+/**
+ * The name of the store that holds an app's waiting events, as a snapshot
+ * lists it in `readSnapshot(save.world).stores`. The store holds one
+ * `{ name, waiting, read }` for each event that has any waiting, in order of
+ * name: the event's name, the waiting events in JSON form with the oldest
+ * first, and how many of them each system and handler has read.
+ *
+ * @category Constants
+ */
+export const STORE = "arcadekit/events";
+
+/**
+ * The app's events and signals as `yield* Events` hands them, which read and
+ * have no `emit`. A system of the tick emits through `Event.Emitter` and
+ * `Signal.Emitter`.
  *
  * @category Models
  */
 export interface ReadingEvents {
   /**
-   * Returns a handle to an event or a message, which reads it. Asked by the
-   * code of the tick for an event, it throws.
+   * Returns a handle to an event type or a signal, which reads it. Asked by
+   * the code of the tick for a signal, it throws.
    */
-  handle<P>(def: Event<P> | Message<P>): Reader<P>;
+  handle<P>(def: Event<P> | Signal<P>): Reader<P>;
 }

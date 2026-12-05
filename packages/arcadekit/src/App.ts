@@ -12,13 +12,13 @@
  * A tick runs these steps:
  *
  * 1. Apply the queued actions. A refused one becomes an `Action.Rejected`
- *    message, and an event of `Action.rejected`.
+ *    event.
  * 2. Advance the game's time.
  * 3. In one fiber, enter any requested states, which runs their exit and
  *    enter hooks. Then run every system in order, except those whose
  *    condition doesn't hold, and apply each system's queued commands after
  *    it runs.
- * 4. Drop the messages that every system has seen.
+ * 4. Drop the events that every system has seen.
  *
  * The action log records the world's hash before the first action or tick,
  * and at the end of every `hashEvery`th tick.
@@ -247,7 +247,7 @@ export interface Any<E = unknown> {
    * Code outside the game changes it only with an action, through `enqueue`
    * or `dispatch`, which the log holds and a replay repeats. So `effect` can
    * require nothing that writes. A query with `Query.writes`, `Commands`,
-   * `World.writes`, an emitter, `State.Setter` or `Singleton.Write` doesn't
+   * `World.writes`, an event, `State.Setter` or `Singleton.Write` doesn't
    * compile, and the error says why. Run it only between ticks, since it
    * dies anywhere else.
    */
@@ -291,7 +291,7 @@ export interface Any<E = unknown> {
    * Whether the game is at rest, which means its last tick changed nothing
    * but its time and a tick now would find no pending work. It is false
    * while an action is queued or was dispatched since the last tick, while a
-   * state transition is pending, while a fiber is due, or while a message
+   * state transition is pending, while a fiber is due, or while an event
    * waits that some system hasn't had a chance to read. Reading it doesn't
    * change the game.
    *
@@ -362,7 +362,7 @@ export interface Any<E = unknown> {
    * Like `enqueue`, for actions that arrive as data, with the payload in its
    * JSON form. Where it is run decides whether the action is logged, as for
    * `enqueue`. An unknown name or a payload the action's schema doesn't take
-   * becomes an `Action.Rejected` message when the action is applied.
+   * becomes an `Action.Rejected` event when the action is applied.
    *
    * From outside the simulation, it fails with `Action.InvalidPayload`, and
    * queues nothing, for a payload that is no JSON value, such as none at
@@ -432,8 +432,8 @@ export interface Inspection {
    *
    * - under `Action.INTAKE`, the actions queued for the next tick, and
    *   `rests: true` when the game asks for no tick, as its doc says.
-   * - under `Message.STORE`, the messages waiting to be read, for each
-   *   message that has any waiting, as its doc says.
+   * - under `Event.STORE`, the events waiting to be read, for each event that
+   *   has any waiting, as its doc says.
    * - under `"arcadekit/changes"`, a name with no constant, what the change
    *   queries of the tick's systems and of the handlers have yet to visit, as
    *   one `{ component, kind, entries, readers }` for each component and kind
@@ -459,7 +459,7 @@ export interface Inspection {
     readonly ms: number;
   }[];
   /**
-   * The events and messages emitted in the last tick, and between it and the
+   * The events and signals emitted in the last tick, and between it and the
    * tick before, by name, each in the order it was emitted. One that the
    * handler of a dispatched action emitted since the last tick isn't here
    * yet. It is listed with the next tick's.
@@ -522,7 +522,7 @@ export interface App<E = never, in out HU = never> extends Any<E> {
   >;
   /**
    * Queues an action for the start of the next tick. A refusal when it is
-   * applied becomes an `Action.Rejected` message. It is the same as
+   * applied becomes an `Action.Rejected` event. It is the same as
    * `Actions.enqueue`, and can be run from anywhere.
    *
    * Where it is run decides whether the action is logged. From outside
@@ -614,11 +614,11 @@ export interface Options<
    * values, such as an `f32` that is now an `f64`. Such a change needs no
    * migration and no new version.
    *
-   * It drops, and lists in the warning, the messages waiting to be read of a
-   * name the game no longer defines, and those in a form their schema no
-   * longer takes. Each system and handler goes on from where it was among
-   * the messages kept, and reads each of them once. It drops without a word
-   * those of a name the game defines as an event, which no world holds.
+   * It drops, and lists in the warning, the events waiting to be read of an
+   * event the game no longer defines, and those in a form their event's
+   * schema no longer takes. Each system and handler goes on from where it
+   * was among the events kept, and reads each of them once. It drops without
+   * a word those of a name the game defines as a signal, which no world holds.
    *
    * The load refuses the rest with `"component changed"`: a component stored
    * another way, a field of a kind that may not hold its values, a
@@ -716,7 +716,7 @@ export const define = <
 export interface StartOptions<SV extends Save.Save | undefined = undefined> {
   /**
    * A save to continue from, in place of a fresh start: its world, its time,
-   * the actions queued for the next tick and the messages waiting to be read.
+   * the actions queued for the next tick and the events waiting to be read.
    * No plugin's `setup` runs, since the save holds what setup spawned.
    */
   readonly save?: SV;
