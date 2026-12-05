@@ -1,5 +1,5 @@
 {
-  "lockfileVersion": 3,
+  "lockfileVersion": 2,
   "configVersion": 1,
   "workspaces": {
     "": {
@@ -8,7 +8,7 @@
         "@arethetypeswrong/cli": "^0.18.5",
         "@changesets/changelog-github": "^1.0.1",
         "@changesets/cli": "^3.0.3",
-        "@effect/doctest": "4.1.5",
+        "@effect/doctest": "4.1.4",
         "@effect/tsgo": "^0.70.0",
         "@effect/vitest": "4.1.4",
         "@types/node": "^26.6.6",
@@ -193,11 +193,6 @@
   "trustedDependencies": [
     "bun",
   ],
-  "overrides": {
-    "@effect/doctest": {
-      "effect": "4.1.4",
-    },
-  },
   "packages": {
     "@alchemy.run/acme": ["@alchemy.run/acme@2.0.0-beta.87", "", { "dependencies": { "@distilled.cloud/acme": "1.0.0-rc.20" }, "peerDependencies": { "alchemy": "2.0.0-beta.87", "effect": "^4.1.4" } }, "sha512-ifXmSexsV3E7Jix6FwP17AqXz3yQDP20jCLdZecUyFSKNPGmZ2jGe1+XNfwdcccOvTVM1eL89iESjGScqEOICg=="],
 
@@ -385,7 +380,7 @@
 
     "@distilled.cloud/s3": ["@distilled.cloud/s3@1.0.0-rc.20", "", { "dependencies": { "@distilled.cloud/aws4signer": "1.0.0-rc.20", "@distilled.cloud/core": "1.0.0-rc.20" }, "peerDependencies": { "effect": "^4.1.2" } }, "sha512-MqJlG+CVCgkIX7iPDo8hb4YlcEELYTlJFLg2Whp8TjBPieViNiiRAJR/5TtDApa38dzrTsMc69ul965Myagrdg=="],
 
-    "@effect/doctest": ["@effect/doctest@4.1.5", "", { "dependencies": { "rolldown": "^1.3.2" }, "peerDependencies": { "effect": "^4.1.5", "vite": ">=8.1.5 <9.0.0", "vitest": ">=5.0.0 <6.0.0" } }, "sha512-nsHjs7pmTRy/ukRvZN1YEZSKyJEmZjJF8i7bG1unwOXQZVAzbHIzM4//Sy6TrfYbdXO04SHUgp4oO2xFiUxHhQ=="],
+    "@effect/doctest": ["@effect/doctest@4.1.4", "", { "dependencies": { "rolldown": "^1.3.0" }, "peerDependencies": { "effect": "^4.1.4", "vite": ">=8.1.5 <9.0.0", "vitest": ">=5.0.0 <6.0.0" } }, "sha512-wrpLRN5SJsb4SVSaiHEgNvDdKIpDFU4XJLfSBxblOzhP9OuOX2omSnpKoEjMiw/3+VEhTaQzRjP8qXoFn0W56A=="],
 
     "@effect/platform-browser": ["@effect/platform-browser@4.1.4", "", { "peerDependencies": { "effect": "^4.1.4" } }, "sha512-oh6SxR62VaU8xzpVloHRJwK4ADBXCzlnjgcvV6zHc9h4PwmdhQvlfrXFu38tvqJTgK31Z1VnzbkLtymWHbEUSA=="],
 
