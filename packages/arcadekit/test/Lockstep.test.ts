@@ -2,7 +2,6 @@ import { afterEach, assert, describe, expect, it } from "@effect/vitest";
 import { Cause, Data, Effect, Exit, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
-import * as Build from "../src/App/build.ts";
 import {
   Action,
   App,
@@ -854,7 +853,7 @@ describe("a lockstep session", () => {
         })
       );
       // Nor is an app taken over twice.
-      const { take } = yield* Build.build(CoinGame, { hashEvery: 1 }).pipe(
+      const { take } = yield* App.build(CoinGame, { hashEvery: 1 }).pipe(
         Seed.withSeed(5)
       );
       take(() => {});
@@ -865,7 +864,7 @@ describe("a lockstep session", () => {
   it.effect("is handed the reins of its app: a tick that reads no device", () =>
     Effect.gen(function* () {
       const source = Input.makeManualSource();
-      const { app, take } = yield* Build.build(CoinGame, {
+      const { app, take } = yield* App.build(CoinGame, {
         hashEvery: 1,
       }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
       const taken: string[] = [];
@@ -891,7 +890,7 @@ describe("a lockstep session", () => {
     "tells whoever stepped a tick of its systems, and nobody of the next",
     () =>
       Effect.gen(function* () {
-        const { app, take } = yield* Build.build(CoinGame, {
+        const { app, take } = yield* App.build(CoinGame, {
           hashEvery: 1,
         }).pipe(Seed.withSeed(5));
         const reins = take(() => {});

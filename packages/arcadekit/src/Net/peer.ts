@@ -2,7 +2,6 @@ import { Effect, Exit } from "effect";
 
 import * as Action from "../Action.ts";
 import type * as App from "../App.ts";
-import type { Reins } from "../App/build.ts";
 import * as Replay from "../Replay.ts";
 import type * as Save from "../Save.ts";
 import * as Timeline from "../Timeline.ts";
@@ -64,7 +63,7 @@ export type PeerApp<E> = Pick<
  */
 export const build = <E, A extends PeerApp<E>>(
   app: A,
-  take: (issued: (name: string, payload: unknown) => void) => Reins<E>,
+  take: (issued: (name: string, payload: unknown) => void) => App.Reins<E>,
   options: Options
 ): Omit<Session<E>, "app"> & { readonly app: A } => {
   const { ahead, alike, delay, game, hz, me: peer } = options;

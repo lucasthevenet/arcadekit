@@ -75,17 +75,13 @@
  */
 import { Data, Effect } from "effect";
 
-import type * as App from "../App.ts";
-import { build } from "../App/build.ts";
-import type { Reins } from "../App/build.ts";
-import { partsOf } from "../App/Parts.ts";
+import * as App from "../App.ts";
 import type { Paced } from "../Driver.ts";
-import { add, addString, finish } from "../Ecs/hash.ts";
 import * as Plugin from "../Plugin.ts";
-import { flatten } from "../PluginOrder.ts";
 import type * as Save from "../Save.ts";
 import * as Timeline from "../Timeline.ts";
 import type * as Drift from "./Drift.ts";
+import { add, addString, finish } from "./hash.ts";
 import type { Message } from "./Message.ts";
 import { build as buildPeer } from "./peer.ts";
 
@@ -362,6 +358,24 @@ export interface Session<E = never, HU = never> extends Paced<
 /** Orders text by code unit, which is the same on every machine. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Every plugin that `plugins` reach, with the plugins each one needs, each once. */
+const reached = (plugins: readonly Plugin.Any[]): Plugin.Any[] => {
+  const seen = new Set<Plugin.Any>();
+  const visit = (plugin: Plugin.Any): void => {
+    if (seen.has(plugin)) {
+      return;
+    }
+    seen.add(plugin);
+    for (const needed of plugin.plugins) {
+      visit(needed);
+    }
+  };
+  for (const plugin of plugins) {
+    visit(plugin);
+  }
+  return [...seen];
+};
+
 /**
  * Returns a hash of what a game simulates, as `Message.Made`'s `game` says:
  * the systems of the tick in the order they run, the hooks of its states, the
@@ -371,7 +385,9 @@ const simulates = (
   game: App.Game<App.Systems, App.Handlers, App.Plugins>,
   systemOrder: readonly string[]
 ): number => {
-  const plugins = flatten(game.plugins);
+  // Each list is sorted below, so the order the plugins are reached in
+  // changes nothing.
+  const plugins = reached(game.plugins);
   const systems = [
     ...plugins.flatMap((plugin) => plugin.systems),
     ...game.systems,
@@ -447,7 +463,7 @@ export const make = <
   App.External<S, H, P>
 > =>
   Effect.flatMap(
-    build(game, options, options.me, "Session.make"),
+    App.build(game, options, options.me, "Session.make"),
     ({ app, take }) =>
       // Options that describe no game throw, and the app made for them goes.
       Effect.onError(
@@ -527,7 +543,7 @@ export interface SyncTest<E = never, HU = never> {
 /** Steps an app that was taken over, each tick twice. */
 const twice = <E, HU>(
   app: App.App<E, HU>,
-  reins: Reins<E>
+  reins: App.Reins<E>
 ): SyncTest<E, HU> => {
   let checked = 0;
   // The world's hash before the first system, and after each one, by
@@ -537,7 +553,7 @@ const twice = <E, HU>(
     const systems: (string | undefined)[] = [];
     const exit = yield* Effect.exit(
       reins.tick(delta, (system) => {
-        hashes.push(partsOf(app).world._fullHash());
+        hashes.push(reins.hash());
         systems.push(system);
       })
     );
@@ -619,10 +635,10 @@ export const syncTest = <
 > => {
   const given: App.StartOptions<SV> = start ?? {};
   return Effect.map(
-    build(game, given, undefined, "Session.syncTest"),
+    App.build(game, given, undefined, "Session.syncTest"),
     ({ app, take }) => {
       // What is enqueued from outside is queued for the next tick, as it was.
-      const reins: Reins<App.TickError<S, P>> = take((name, payload) => {
+      const reins: App.Reins<App.TickError<S, P>> = take((name, payload) => {
         reins.deliver(name, payload);
       });
       return twice(app, reins);

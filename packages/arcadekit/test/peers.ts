@@ -4,7 +4,6 @@
  */
 import { Cause, Effect, Exit, Schema } from "effect";
 
-import type * as Build from "../src/App/build.ts";
 import { World as EcsWorld } from "../src/Ecs/index.ts";
 import {
   Action,
@@ -300,8 +299,8 @@ export const withPeers = <A, E = never>(
  * rewinds a session makes. What is enqueued on the app is queued for the
  * next tick, as it was.
  */
-export const steered = <E, HU>({ app, take }: Build.Built<E, HU>) => {
-  const reins: Build.Reins<E> = take((name, payload) => {
+export const steered = <E, HU>({ app, take }: App.Built<E, HU>) => {
+  const reins: App.Reins<E> = take((name, payload) => {
     reins.deliver(name, payload);
   });
   return {

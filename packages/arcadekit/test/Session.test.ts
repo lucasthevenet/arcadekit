@@ -1,7 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Layer } from "effect";
 
-import * as Build from "../src/App/build.ts";
 import {
   Action,
   App,
@@ -233,7 +232,7 @@ describe("taking an app over", () => {
         expect("divert" in app).toBe(false);
         expect("take" in app).toBe(false);
 
-        const built = yield* Build.build(CoinGame, {}).pipe(Seed.withSeed(5));
+        const built = yield* App.build(CoinGame, {}).pipe(Seed.withSeed(5));
         const reins = built.take(() => {});
         expect(yield* Effect.exit(reins.tick(DELTA))).toEqual(Exit.void);
         expect(built.app.time.tick).toBe(1);
