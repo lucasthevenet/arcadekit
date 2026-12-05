@@ -11,7 +11,7 @@
 //   is highlighted as TypeScript and nothing compiles it.
 //
 // The blocks are written to `.snippets/`, a folder for each page, and compiled there with the
-// site's own dependencies, which name both packages, and held to the rules of
+// site's own dependencies, which name every package, and held to the rules of
 // tooling/lint/plugin.ts that a game's code is held to. An error is reported at the page and line
 // it is on. Then the files whose title ends in `.test.ts` are run, with the repository's Vitest:
 // a page that shows a test shows one that passes.
