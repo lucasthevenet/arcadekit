@@ -23,6 +23,7 @@ import {
   Replay,
   Save,
   Seed,
+  Signal,
   Singleton,
   System,
   Time,
@@ -507,6 +508,34 @@ describe("a replay that checks itself", () => {
         (yield* replayInto({ hashEvery: 1 }, recorded.recording)).log
       ).toEqual(recorded.log);
     })
+  );
+
+  it.effect(
+    "passes a hash check every tick in a build that emits signals, which the recorded build did not",
+    () =>
+      Effect.gen(function* () {
+        const Glinted = Signal.define(
+          "rp/Glinted",
+          Schema.Struct({ x: Schema.Number })
+        );
+        let glints = 0;
+        const Glint = System.tick("rp/Glint", function* () {
+          const glinted = yield* Signal.Emitter(Glinted);
+          (yield* Query.View(Lying)).each(({ x }) => {
+            glinted.emit({ x });
+            glints++;
+          });
+        });
+        const recorded = yield* record({ ticks: 120, hashEvery: 1 });
+        const replayed = yield* replayInto(
+          { faulty: Glint, hashEvery: 1 },
+          recorded.recording
+        );
+        expect(replayed.stopped).toBeUndefined();
+        expect(replayed.tick).toBe(120);
+        expect(replayed.hash).toBe(recorded.hashes.at(-1));
+        expect(glints).toBeGreaterThan(120);
+      })
   );
 
   it.effect(

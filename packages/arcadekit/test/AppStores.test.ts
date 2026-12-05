@@ -59,7 +59,7 @@ const shove = Action.handler(Shove, function* () {
 });
 
 const Before = System.tick("as/Before", function* () {
-  (yield* Event.Emitter(Hit)).read();
+  (yield* Event.Reader(Hit)).read();
 });
 const Watch = System.tick("as/Watch", function* () {
   (yield* Query.View(Moved)).each(() => {});
@@ -76,7 +76,7 @@ const Emit = System.tick("as/Emit", function* () {
   (yield* Event.Emitter(Unheard)).emit(tick * 7);
 });
 const Middle = System.tick("as/Middle", function* () {
-  (yield* Event.Emitter(Hit)).read();
+  (yield* Event.Reader(Hit)).read();
 });
 const EmitMore = System.tick("as/EmitMore", function* () {
   const { tick } = yield* Time;
@@ -86,7 +86,7 @@ const EmitMore = System.tick("as/EmitMore", function* () {
   (yield* Event.Emitter(Hit)).emit({ at: new Date(tick * 2000), n: 0.5 });
 });
 const After = System.tick("as/After", function* () {
-  (yield* Event.Emitter(Hit)).read();
+  (yield* Event.Reader(Hit)).read();
 });
 
 const Board = Plugin.make("as/Board", {
@@ -529,7 +529,7 @@ describe("a store's encoding of a moment", () => {
       { name: Unheard.name, waiting: [1, ...waits], read },
     ];
     events.reader = "as/Say";
-    events.handle(Unheard).emit(1);
+    events.emitter(Unheard).emit(1);
     expect(saved()).toEqual(heard({}));
     events.reader = "as/Hear";
     events.handle(Unheard).read();
@@ -543,7 +543,7 @@ describe("a store's encoding of a moment", () => {
     expect(saved()).toEqual(heard({ "as/Hear": 1 }));
     world.begin();
     events.reader = "as/Say";
-    events.handle(Unheard).emit(2);
+    events.emitter(Unheard).emit(2);
     expect(saved()).toEqual(heard({ "as/Hear": 1 }, 2));
     world.rollback();
     expect(saved()).toEqual(heard({ "as/Hear": 1 }));
@@ -667,14 +667,14 @@ describe("a world that holds the app's stores", () => {
   it("refuses a snapshot while an event waits", () => {
     const { events, world } = bare();
     events.reader = "as/Say";
-    events.handle(Unheard).emit(1);
+    events.emitter(Unheard).emit(1);
     expect(() => world.load(empty)).toThrow(refusal);
   });
 
   it("holds the events it loaded, though the load asked first what it held", () => {
     const from = bare();
     from.events.reader = "as/Say";
-    from.events.handle(Unheard).emit(1);
+    from.events.emitter(Unheard).emit(1);
     const { events, world } = bare();
     events.handle(Unheard);
     world.load(from.world.snapshot());
@@ -704,7 +704,7 @@ const Noting = App.define({
   ],
   systems: [
     System.tick("as/Hear", function* () {
-      for (const { by } of (yield* Event.Emitter(Loose)).read()) {
+      for (const { by } of (yield* Event.Reader(Loose)).read()) {
         given.push(by);
       }
     }),

@@ -23,6 +23,7 @@ import {
   Random,
   Save,
   Seed,
+  Signal,
   Singleton,
   State,
   System,
@@ -106,7 +107,7 @@ const Enter = State.onEnter(Phase, "playing", "kit/Enter", function* () {
 const Beat = System.tick("kit/Beat", function* () {
   const { tick } = yield* Time;
   (yield* Event.Emitter(Ping)).emit({ tick });
-  (yield* Event.Emitter(Save.Asked)).emit({ slot: "kit" });
+  (yield* Signal.Emitter(Save.Asked)).emit({ slot: "kit" });
 });
 
 const Hear = System.tick("kit/Hear", function* () {

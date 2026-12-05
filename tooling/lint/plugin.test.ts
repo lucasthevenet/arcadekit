@@ -1303,8 +1303,8 @@ new RuleTester().run("no-renamed-import", plugin.rules["no-renamed-import"], {
 new RuleTester().run("no-empty-payload", plugin.rules["no-empty-payload"], {
   valid: [
     {
-      name: "an action and an event with no payload give no schema",
-      code: `const Pass = Action.define("duel/Pass");\nconst Started = Event.define("game/Started");`,
+      name: "an action, an event and a signal with no payload give no schema",
+      code: `const Pass = Action.define("duel/Pass");\nconst Started = Event.define("game/Started");\nconst Ended = Signal.define("game/Ended");`,
     },
     {
       name: "an action with no payload and an error gives only the error",
@@ -1315,7 +1315,7 @@ new RuleTester().run("no-empty-payload", plugin.rules["no-empty-payload"], {
       code: `const Move = Action.define("duel/Move", { payload: Schema.Struct({ dx: Schema.Number }) });\nconst Hit = Event.define("duel/Hit", Schema.Struct({ by: Schema.String }));`,
     },
     {
-      name: "an empty struct that is no action's or event's payload",
+      name: "an empty struct that is no action's, event's or signal's payload",
       code: `const Nothing = Schema.Struct({});\nconst Tag = Singleton.define("duel/Tag", Schema.Struct({}));`,
     },
   ],
@@ -1337,6 +1337,16 @@ new RuleTester().run("no-empty-payload", plugin.rules["no-empty-payload"], {
         {
           message:
             /Give no schema: Event\.define\("game\/Started"\), emitted as emit\(\)\.$/u,
+        },
+      ],
+    },
+    {
+      name: "a signal with no payload gives an empty struct",
+      code: `const Ended = Signal.define("game/Ended", Schema.Struct({}));`,
+      errors: [
+        {
+          message:
+            /Give no schema: Signal\.define\("game\/Ended"\), emitted as emit\(\)\.$/u,
         },
       ],
     },

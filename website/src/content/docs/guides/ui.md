@@ -80,7 +80,7 @@ export const Game = Plugin.make("game/Game", {
 
 The system compares values field by field, at any depth. The body can return a new object every frame, and the UI is notified only when something in it changed. An unchanged value costs the UI nothing, not even a call.
 
-- The body can read anything a frame system can: singletons, states, queries, events, and assets. It can't change the game.
+- The body can read anything a frame system can: singletons, states, queries, events, signals and assets. It can't change the game.
 - Several ticks within one frame produce one publication, of the latest value.
 - The body runs only while the UI watches the view: while a Subscription or a Stream reads it, and in the frame after the UI reads it with `get`. When no UI is attached, as on a server, in a replay, or in most tests, no body runs at all.
 - While the UI watches a view, the system computes and compares the whole value every frame. For a view that is costly to compute, give `View.publish` a `when`, as [below](#compute-a-costly-view-only-when-its-inputs-change).
@@ -222,17 +222,17 @@ A view is watched while a Subscription reads it, and only then. While no run pla
 Under these, a run's **bridge** connects it to its UI. `Driver.start` hands it back as `run.ui`, and `Test.make` as `game.ui`. A UI of your own, built with another library, reads the game through it:
 
 - `ui.changes(view)` is a Stream of the view's value now, then each new value, for as long as the Stream runs. A reader that falls behind the frames gets the latest value, and none of those it missed.
-- `ui.events(event)` is a Stream of each event of the kind, once.
+- `ui.events(event)` is a Stream of each event of the kind, once. It takes a signal as well.
 - `ui.send(action, payload)` is an Effect that requests an action, issued by `View.plugin` in the input stage before the next tick, logged, and applied or refused by its handler as one an input system issues for a key. A replay therefore needs no UI. It fails with `Action.InvalidPayload` for a payload that the action's schema doesn't take, and nothing is issued.
 - `ui.get(view)` reads the value last published. It returns the same object until the value changes. A view that nothing reads is computed in the frame after `get` reads it, so `get` returns it a frame late.
 
-A bridge sends the actions of the game it was made for, and no other: one that the game has no handler for doesn't compile. Once `send` has taken an action, the UI isn't told its outcome. A refusal by the handler is an event, which a frame system reads with `Action.rejected(action)`, typed, and publishes as a view. See [read the refusals of an action](events-and-actions.md#read-the-refusals-of-an-action). A bridge refuses two different views with the same name.
+A bridge sends the actions of the game it was made for, and no other: one that the game has no handler for doesn't compile. Once `send` has taken an action, the UI isn't told its outcome. A refusal by the handler is a signal, which a frame system reads with `Signal.Reader(Action.rejected(action))`, typed, and publishes as a view. See [read the refusals of an action](events-and-actions.md#read-the-refusals-of-an-action). A bridge refuses two different views with the same name.
 
 A game without `View.plugin` has no bridge: its `run.ui` is `undefined`, and its type says so. Without a UI, as on a server, in a replay, and in most tests, nothing is published and no view is computed. Given the same actions, a game with a UI and the same game without one have the same hash, log, and saved world.
 
 ## Hear the game's events
 
-A view shows how the game is. A fact of the run that the UI reacts to once, such as an offer opened, a relic granted or the run ended, is an [event](events-and-actions.md#emit-and-read-an-event) of the game, which it emits as any other, from a system of the tick or a handler. It lists nothing for the UI: `View.plugin` hands each event to whoever reads it, `Screen.events` or `ui.events`.
+A view shows how the game is. A fact of the run that the UI reacts to once, such as an offer opened, a relic granted or the run ended, is an [event](events-and-actions.md#emit-and-read-an-event) of the game, which it emits as any other, from a system of the tick or a handler. One that no rule reads can be a [signal](events-and-actions.md#emit-and-hear-a-signal), which the world never holds. It lists nothing for the UI: `View.plugin` hands each event and signal to whoever reads it, `Screen.events` or `ui.events`.
 
 - Each event is handed once, in the frame after the tick that emitted it, however many ticks ran since the frame before, oldest first. Nothing is handed when the reading starts, since an event has no value to start from.
 - Reading that starts between two frames hears what the ticks since the frame before emitted. An event of an earlier frame never reaches it.

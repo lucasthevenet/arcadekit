@@ -109,9 +109,9 @@ A menu's Save and Load buttons run `keep` and `restore` in a `Command.Service` o
 import {
   App,
   Driver,
-  Event,
   Field,
   Save,
+  Signal,
   Singleton,
   System,
   Timer,
@@ -128,11 +128,11 @@ const Level = Singleton.define(
 // The rules say when: once the level is won, and every minute of play.
 const LevelEnd = System.tick("game/LevelEnd", function* () {
   if ((yield* Singleton.Read(Level)).won) {
-    (yield* Event.Emitter(Save.Asked)).emit({ slot: "level" });
+    (yield* Signal.Emitter(Save.Asked)).emit({ slot: "level" });
   }
 });
 const Autosave = System.tick("game/Autosave", function* () {
-  (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" });
+  (yield* Signal.Emitter(Save.Asked)).emit({ slot: "auto" });
 }).pipe(Timer.every(60));
 const Game = App.define({ systems: [LevelEnd, Autosave] });
 
@@ -148,7 +148,7 @@ Browser.runMain(
 );
 ```
 
-The rules ask for a save with the event `Save.Asked`, which names a slot. `Save.autosave(app)` keeps what they ask for: once the tick that asked has run, between two ticks, it takes the game's save and writes it to each slot asked for. Nothing outside the game watches its world for the moment.
+The rules ask for a save with the signal `Save.Asked`, which names a slot. `Save.autosave(app)` keeps what they ask for: once the tick that asked has run, between two ticks, it takes the game's save and writes it to each slot asked for. Nothing outside the game watches its world for the moment.
 
 - The save is of the game as the tick that asked left it, and is written before the next tick runs. A handler that `app.dispatch` runs can ask too, and its save is taken once the dispatch has run.
 - `Timer.every` keeps the interval in the world, so a replay asks at the same ticks, and a game loaded from the save goes on counting from where it was.
@@ -208,7 +208,7 @@ To return the same app to an earlier moment in the same run, use `Timeline.captu
 
 - **Keep the names of what a save holds.** A save names every component, singleton, state and event it holds. A load finds each by the definition your program has under that name, with no list to register them in. A save that holds a component your program no longer defines fails to load with `"unknown component"`, and the message names it. Rename it with `Migrate.rename`, or drop it with `Migrate.drop`, in a [migration](migrating-saves.md#change-a-save). A later version can then give the old name to something new, as [using a name again](migrating-saves.md#use-a-name-again) shows. A load drops the waiting events of a name your program no longer defines, and the app logs a warning that names them.
 - **Change a component's fields as the game needs.** A load fits a save to the game's components, matching fields by name. A field added, removed, put in another order, or widened to a number type that holds each of its values needs no [migration](migrating-saves.md#change-a-component-with-no-migration), and the app logs a warning that lists what the load changed. `Save.fit` returns the list, as [reading what a load changed](migrating-saves.md#read-what-a-load-changed) shows.
-- **Change an event's payload as the game needs.** A load drops each waiting event whose schema no longer takes its payload, and keeps the others, as [changing an event with no migration](migrating-saves.md#change-an-event-with-no-migration) says. The warning lists what it dropped.
+- **Change an event's payload as the game needs.** A load drops each waiting event whose schema no longer takes its payload, and keeps the others, as [changing an event with no migration](migrating-saves.md#change-an-event-with-no-migration) says. The warning lists what it dropped. A save holds no signal, so a signal's payload changes freely.
 - **Keep what the game is in the middle of in the world.** Work that takes [many ticks](systems.md#spread-work-over-many-ticks), such as a countdown or a wave of enemies, keeps its place in a component, a singleton or a state, so a save holds it.
 - **Save after a tick.** A game can't be saved while commands are queued but not applied. A tick applies them at its end.
 

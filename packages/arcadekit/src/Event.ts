@@ -1,5 +1,5 @@
 /**
- * Events let systems and handlers signal that something happened,
+ * Events let systems and handlers tell each other that something happened,
  * without knowing about each other.
  *
  *   const Collided = Event.define("physics/Collided", Schema.Struct({ a: EntityId, b: EntityId }))
@@ -7,10 +7,9 @@
  *   // in a system of the tick
  *   const collided = yield* Event.Emitter(Collided)
  *   collided.emit({ a, b })                 // plain call, fine inside loops
- *   for (const hit of collided.read()) ...  // unseen ones, from before this run
  *
  *   // in any stage
- *   for (const hit of (yield* Event.Reader(Collided)).read()) ...
+ *   for (const hit of (yield* Event.Reader(Collided)).read()) ...  // unseen ones, from before this run
  *
  * Every system sees every event exactly once, whatever order the systems run
  * in. A system that runs before the emitter sees the event on the next tick,
@@ -32,6 +31,9 @@
  * that validates nothing. The schema converts a payload to JSON only when the
  * event leaves the program: in a save, which holds the events waiting to be
  * read, or through `Event.encode` and `Event.decode`, for a tool.
+ *
+ * A rule of the game reads an event. What only the views hear, such as a
+ * sound or a damage number, is a `Signal`, which the world never holds.
  */
 import { Cause, Data, Exit, Schema } from "effect";
 import type { Effect } from "effect";
@@ -40,6 +42,7 @@ import type { WithSpawned } from "./Ecs/Spawned.ts";
 import { EventBus, defining } from "./EventBus.ts";
 import { Events } from "./Services.ts";
 import type { Sim } from "./Services.ts";
+import type { Signal } from "./Signal.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
 
@@ -61,13 +64,13 @@ export interface Reader<P> {
 
 /**
  * The handle to one event type that `yield* Event.Emitter(SomeEvent)` gives
- * the code of the tick: a system of the tick, a handler or a plugin's setup. It emits
- * events and reads the ones its holder hasn't seen yet. The holder reads its
- * own events on its next run.
+ * the code of the tick: a system of the tick, a handler or a plugin's setup.
+ * It emits, and reads nothing: code that reads the event too asks for its
+ * `Event.Reader` as well, and the two share where it has read to.
  *
  * @category Models
  */
-export interface Emitter<P> extends Reader<P> {
+export interface Emitter<P> {
   /**
    * Queues an event. It is a plain synchronous call, so a query loop can make
    * it. It is a method, so a handle of any payload is an
@@ -86,6 +89,8 @@ export interface Emitter<P> extends Reader<P> {
  * @category Models
  */
 export class Event<P> {
+  /** Which of the two kinds it is: a `Signal.Signal` has `"signal"`. */
+  readonly kind = "event";
   readonly name: string;
   /** Converts a payload to and from JSON. Derived from the event's schema. */
   readonly codec: Schema.Codec<P, unknown>;
@@ -132,13 +137,13 @@ const emitterOf = <P>(given: Given, event: Event<P>): Emitter<P> => {
       `Event.Emitter(${event.name}) was asked for outside the tick. The frame stage and the input stage read events, and only the tick emits.`
     );
   }
-  return bus.handle(event);
+  return bus.emitter(event);
 };
 
 /**
- * Asks for an event's `Event.Emitter` in the current app: the same events,
- * with `emit`. Asking for it adds `Sim` to the system's requirements, and a
- * system of the frame or input stage that requires `Sim` doesn't compile.
+ * Asks for an event's `Event.Emitter` in the current app, which emits it.
+ * Asking for it adds `Sim` to the system's requirements, and a system of the
+ * frame or input stage that requires `Sim` doesn't compile.
  *
  *   const collided = yield* Event.Emitter(Collided)
  *   collided.emit({ a, b })
@@ -159,8 +164,8 @@ export const Emitter = <P>(
  * **Gotchas**
  *
  * An event's name identifies it in an app and in a save, so prefix each name
- * with its feature. When two different events share a name, the second throws
- * the first time an app uses it.
+ * with its feature. When two different events or signals share a name, the
+ * second throws the first time an app uses it.
  *
  * @category Constructors
  */
@@ -242,12 +247,16 @@ export const decode = <P>(
 export const STORE = "arcadekit/events";
 
 /**
- * The app's events as `yield* Events` hands them, which read and have no
- * `emit`. A system of the tick emits through `Event.Emitter`.
+ * The app's events and signals as `yield* Events` hands them, which read and
+ * have no `emit`. A system of the tick emits through `Event.Emitter` and
+ * `Signal.Emitter`.
  *
  * @category Models
  */
 export interface ReadingEvents {
-  /** Returns a handle to an event type, which reads it. */
-  handle<P>(def: Event<P>): Reader<P>;
+  /**
+   * Returns a handle to an event type or a signal, which reads it. Asked by
+   * the code of the tick for a signal, it throws.
+   */
+  handle<P>(def: Event<P> | Signal<P>): Reader<P>;
 }

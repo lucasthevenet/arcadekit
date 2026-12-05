@@ -18,6 +18,7 @@ import {
   Random,
   Replay,
   Seed,
+  Signal,
   System,
   Time,
   World,
@@ -1058,6 +1059,48 @@ describe("an action that is refused", () => {
         expect(yield* next(false)).toHaveLength(3);
         expect(yield* next(true)).toEqual(yield* next(false));
         expect(refused).toEqual([Exit.fail(Refused.make({}))]);
+      })
+  );
+});
+
+describe("a signal that an action's handler emits", () => {
+  it.effect(
+    "is not heard of an action refused, is heard of one accepted, and the world never holds it",
+    () =>
+      Effect.gen(function* () {
+        const Flashed = Signal.define(
+          "tx/Flashed",
+          Schema.Struct({ by: Schema.Int })
+        );
+        const Flash = Action.define("tx/Flash", {
+          payload: Schema.Struct({ by: Schema.Int, refuse: Schema.Boolean }),
+          error: Refused,
+        });
+        const flash = Action.handler(Flash, function* ({ by, refuse }) {
+          (yield* Signal.Emitter(Flashed)).emit({ by });
+          if (refuse) {
+            return yield* Refused.make({});
+          }
+        });
+        const seen: number[] = [];
+        const Draw = System.frame("tx/Draw", function* () {
+          seen.push(
+            ...(yield* Signal.Reader(Flashed)).read().map(({ by }) => by)
+          );
+        });
+        const app = yield* App.make(
+          App.define({ systems: [Draw], handlers: [flash] })
+        ).pipe(Seed.withSeed(0));
+        expect(
+          yield* Effect.exit(app.dispatch(Flash, { by: 1, refuse: true }))
+        ).toEqual(Exit.fail(Refused.make({})));
+        yield* app.dispatch(Flash, { by: 2, refuse: false });
+        expect(yield* waiting(app)).toEqual([]);
+        yield* app.enqueue(Flash, { by: 3, refuse: true });
+        yield* app.enqueue(Flash, { by: 4, refuse: false });
+        yield* app.tick(1);
+        yield* app.frame();
+        expect(seen).toEqual([2, 4]);
       })
   );
 });

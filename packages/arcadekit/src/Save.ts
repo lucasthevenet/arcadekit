@@ -50,9 +50,9 @@ import type * as App from "./App.ts";
 import { partsOf } from "./App/Parts.ts";
 import type { SnapshotProblem } from "./Ecs/snapshot.ts";
 import { World } from "./Ecs/World.ts";
-import * as Event from "./Event.ts";
 import type { Change } from "./SaveConform.ts";
 import { into, storesOf } from "./SaveWorld.ts";
+import * as Signal from "./Signal.ts";
 import * as System from "./System.ts";
 import { lookup, service } from "./Util/lookup.ts";
 import type { Given } from "./Util/lookup.ts";
@@ -544,19 +544,20 @@ export const read = Effect.fn("Save.read")(function* (slot: string) {
 /**
  * Asks for a save of the game in a slot, from its rules: the app takes it
  * once the tick that asked for it has run, and keeps it in the slot, when
- * `Save.autosave` keeps the app's saves. It is an event like any other, so a
- * replay asks again, and a game whose saves nothing keeps asks for nothing.
+ * `Save.autosave` keeps the app's saves. It is a signal, which the world
+ * never holds: a replay asks again, the save taken holds no ask, and a game
+ * whose saves nothing keeps asks for nothing.
  *
  *   const LevelEnd = State.onEnter(Level, "won", "game/LevelEnd", function* () {
- *     (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" })
+ *     (yield* Signal.Emitter(Save.Asked)).emit({ slot: "auto" })
  *   })
  *   const Every = System.tick("game/Autosave", function* () {
- *     (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" })
+ *     (yield* Signal.Emitter(Save.Asked)).emit({ slot: "auto" })
  *   }).pipe(Timer.every(60))
  *
  * @category Events
  */
-export const Asked = Event.define(
+export const Asked = Signal.define(
   "arcadekit/Save.Asked",
   Schema.Struct({ slot: Schema.String })
 );
@@ -747,7 +748,7 @@ export const Status = (
  *   const Auto = Save.slot("auto")
  *
  *   const Every = System.tick("game/Autosave", function* () {
- *     (yield* Event.Emitter(Save.Asked)).emit({ slot: Auto.name })
+ *     (yield* Signal.Emitter(Save.Asked)).emit({ slot: Auto.name })
  *   }).pipe(Timer.every(60))
  *
  *   const ShowSaved = View.publish(Saved, function* () {

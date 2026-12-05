@@ -1,9 +1,9 @@
 ---
 title: "Sound"
-description: "Sound effects are cues of a cue sheet played in response to events, music follows the game's current state, and buses set how loud each kind is. All of it plays from the frame stage, never from the simulation."
+description: "Sound effects are cues of a cue sheet played in response to events and signals, music follows the game's current state, and buses set how loud each kind is. All of it plays from the frame stage, never from the simulation."
 ---
 
-A **cue** is a sound that plays because something happened. The simulation emits an event, and a separate system decides what that event sounds like. **Music** is what the game should sound like in its current state. A **cue sheet** names the game's sounds, and a **bus** sets how loud every sound on it is. All of it plays from the frame stage, and the simulation never plays sound. [Playing sound in a page](sound-in-a-page.md) covers where a page's sounds come from.
+A **cue** is a sound that plays because something happened. The simulation emits an event or a signal, and a separate system decides what it sounds like. **Music** is what the game should sound like in its current state. A **cue sheet** names the game's sounds, and a **bus** sets how loud every sound on it is. All of it plays from the frame stage, and the simulation never plays sound. [Playing sound in a page](sound-in-a-page.md) covers where a page's sounds come from.
 
 ## Play a cue from an event
 
@@ -41,11 +41,11 @@ Browser.runMain(Driver.run(App.define({ plugins: [Game] }), { hz: 60 }), {
 
 - `Sound.sheet(name, files)` makes a clip for each sound, from the URL of its file or from a clip such as `Audio.stream(url)`. A frame system asks for the sheet's sounds with `yield* Sound.Clips(Sfx)`, as `Sound.cues(name, Sfx, ({ coin }) => mappings)` does, so `coni` doesn't compile. A level's own sounds are assets of its bundle instead, which [playing sound in a page](sound-in-a-page.md#play-a-levels-own-sounds) covers.
 - `Sound.cues` makes a frame-stage system. Each frame, it plays the cues for the events since the last frame. Like every frame system, it sees each event once, however many ticks ran in between.
-- `Sound.on(event, cue)` maps an event to a cue. The cue is a clip, a clip with a `volume`, a `rate` and a `bus`, or a function of the payload that returns either one or nothing. `rate` is the playback speed, so it also sets the pitch. A volume below 0 counts as 0. Several mappings can share an event, and each one receives it.
+- `Sound.on(event, cue)` maps an event or a signal to a cue. The cue is a clip, a clip with a `volume`, a `rate` and a `bus`, or a function of the payload that returns either one or nothing. `rate` is the playback speed, so it also sets the pitch. A volume below 0 counts as 0. Several mappings can share an event, and each one receives it.
 - A cue requested several times in one frame plays once, at the loudest requested volume. Forty coins caught in one tick make one sound, not forty. The same holds across systems. If a plugin and your game both play the same cue in a frame, it plays once.
 - Cues play after all of a frame's systems have run, in the order they were first requested. A `"postFrame"` system that `Sound.plugin` provides plays them. A frame that fails plays nothing it requested, cues or music, and the next frame starts from nothing.
 - A cue plays once, to its end.
-- Events emitted by a refused action are rolled back with everything else, so they are never heard.
+- Events and signals emitted by a refused action are rolled back with everything else, so they are never heard.
 
 `Sound.plugin` provides `Sound.Player`, the service that plays sounds. A frame system plays a sound that no event stands for through it, as in `player.play((yield* Sound.Clips(Sfx)).click, { volume: 0.5 })`. The sound plays with the rest of its frame, merged with any other request for the same cue. A system of the tick or the input stage, or an action handler, that requires `Sound.Player` doesn't compile.
 
@@ -105,7 +105,7 @@ Nothing happens while the body returns the same thing. When it returns a differe
 - Music is computed from the game and stored nowhere in it. A game loaded from a save, or an app that starts in the middle of a level, has its music from the first frame.
 - Use a cue, not music, for a one-off sound.
 - `{ track: fanfare, once: true }` plays to its end and stops. It still counts as what the channel is playing. It doesn't restart while the body returns the same thing, and a different track fades it out if it hasn't ended. Once the body has returned something else in between, it plays again from the start.
-- The body can read anything a frame system can: singletons, states, queries, events, and assets. When sound goes nowhere, the body doesn't run at all.
+- The body can read anything a frame system can: singletons, states, queries, events, signals and assets. When sound goes nowhere, the body doesn't run at all.
 - Under `System.runIf`, a music system that doesn't run counts as returning silence. A level's music fades out with its configured fade when the game leaves the level, unless another system on its channel plays. When the system runs again, the body's track plays from its start.
 - When the app is closed, `Sound.plugin` silences every playing channel at once.
 

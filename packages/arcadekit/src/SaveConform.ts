@@ -6,10 +6,9 @@ import { readSnapshot, readToStores, writeSnapshot } from "./Ecs/contents.ts";
 import type { SnapshotComponent, SnapshotContents } from "./Ecs/contents.ts";
 import { isSaved } from "./Ecs/fieldKinds.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
-import { STORE } from "./Event.ts";
-import type { Event } from "./Event.ts";
-import { decodedChannel, savedChannels } from "./EventBus.ts";
-import type { SavedChannel } from "./EventBus.ts";
+import { STORE, decode } from "./Event.ts";
+import { heldAs, savedChannels } from "./EventBus.ts";
+import type { Definition, SavedChannel } from "./EventBus.ts";
 import { addField, mapField, removeField } from "./MigrateMoves.ts";
 
 /**
@@ -198,18 +197,27 @@ const placeAmongKept = (
 
 const fitWaiting = (
   saved: readonly SavedChannel[],
-  eventOf: (name: string) => Event<unknown> | undefined
-): { readonly kept: SavedChannel[]; readonly changes: EventChange[] } => {
+  definitionOf: (name: string) => Definition<unknown> | undefined
+): {
+  readonly kept: SavedChannel[];
+  readonly changes: EventChange[];
+  readonly fitted: boolean;
+} => {
   const kept: SavedChannel[] = [];
   const changes: EventChange[] = [];
   for (const channel of saved) {
     const { name: event, read, waiting } = channel;
-    const found = decodedChannel(channel, eventOf);
-    if (found === undefined) {
+    const def = definitionOf(event);
+    if (def === undefined) {
       changes.push(Change.EventDropped({ event, count: waiting.length }));
       continue;
     }
-    const { payloads } = found;
+    // The program defines it as a signal now, which no world holds.
+    const held = heldAs(def);
+    if (held === undefined) {
+      continue;
+    }
+    const payloads = waiting.map((one) => decode(held, one));
     const count = payloads.filter(Exit.isFailure).length;
     if (count === 0) {
       kept.push(channel);
@@ -229,7 +237,11 @@ const fitWaiting = (
       });
     }
   }
-  return { kept, changes };
+  return {
+    kept,
+    changes,
+    fitted: changes.length > 0 || kept.length < saved.length,
+  };
 };
 
 const droppedText = (event: string, count: number): string =>
@@ -265,12 +277,13 @@ export const described = (changes: readonly Change[]): string =>
 
 /**
  * Fits a snapshot to the components and events the program has, which
- * `defOf` and `eventOf` find by name, and returns the snapshot fitted with
- * what fitting it changed. Of the events waiting to be read, it drops those
- * of a name the program doesn't define and those their event's schema no
- * longer takes, and each reader keeps its place among the rest. A snapshot
- * that needs none of this is returned as it is, the same bytes, read no
- * further than its list of components and its stores.
+ * `defOf` and `definitionOf` find by name, and returns the snapshot fitted
+ * with what fitting it changed. Of the events waiting to be read, it drops
+ * those of a name the program doesn't define and those their event's schema
+ * no longer takes, and each reader keeps its place among the rest. It drops
+ * without a word those of a name the program defines as a signal, which no
+ * world holds. A snapshot that needs none of this is returned as it is, the
+ * same bytes, read no further than its list of components and its stores.
  *
  * It throws a `SnapshotError` for what it can't fit, and for a snapshot it
  * can't read. It leaves alone a component the program doesn't define, one
@@ -282,7 +295,7 @@ export const described = (changes: readonly Change[]): string =>
 export const conform = (
   bytes: Uint8Array,
   defOf: (name: string) => ComponentDef | undefined,
-  eventOf: (name: string) => Event<unknown> | undefined
+  definitionOf: (name: string) => Definition<unknown> | undefined
 ): { readonly bytes: Uint8Array; readonly changes: readonly Change[] } => {
   const { components, stores } = readToStores(bytes);
   const fits: (readonly [ComponentDef, readonly FieldChange[]])[] = [];
@@ -301,9 +314,9 @@ export const conform = (
   }
   const waiting = fitWaiting(
     savedChannels(stores.find((store) => store.name === STORE)?.data) ?? [],
-    eventOf
+    definitionOf
   );
-  if (fits.length === 0 && waiting.changes.length === 0) {
+  if (fits.length === 0 && !waiting.fitted) {
     return { bytes, changes: [] };
   }
   const world = readSnapshot(bytes);
@@ -313,7 +326,7 @@ export const conform = (
       apply(world, saved, def, change);
     }
   }
-  if (waiting.changes.length > 0) {
+  if (waiting.fitted) {
     world.stores.find((store) => store.name === STORE)!.data = waiting.kept;
   }
   return {

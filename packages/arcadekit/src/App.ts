@@ -459,8 +459,8 @@ export interface Inspection {
     readonly ms: number;
   }[];
   /**
-   * The events emitted in the last tick, and between it and the tick before,
-   * by event name, each in the order it was emitted. An event that the
+   * The events and signals emitted in the last tick, and between it and the
+   * tick before, by name, each in the order it was emitted. One that the
    * handler of a dispatched action emitted since the last tick isn't here
    * yet. It is listed with the next tick's.
    */
@@ -617,7 +617,8 @@ export interface Options<
    * It drops, and lists in the warning, the events waiting to be read of an
    * event the game no longer defines, and those in a form their event's
    * schema no longer takes. Each system and handler goes on from where it
-   * was among the events kept, and reads each of them once.
+   * was among the events kept, and reads each of them once. It drops without
+   * a word those of a name the game defines as a signal, which no world holds.
    *
    * The load refuses the rest with `"component changed"`: a component stored
    * another way, a field of a kind that may not hold its values, a

@@ -22,7 +22,7 @@ const Movement = System.tick("game/Movement", function* () {
 });
 ```
 
-The body asks for what it needs with `yield*`. A query, a singleton, a state and an event are plain definitions, and a capability applied to one gives what the system uses: `Query.View(Moving)` a query's view, `Singleton.Read(Score)` and `Singleton.Write(Score)` a singleton's value, `State.Reader(Phase)` and `State.Setter(Phase)` a state, and `Event.Reader(Collided)` and `Event.Emitter(Collided)` an event. A resource and the services `Time`, `Random`, `Commands` and `World` are yielded as they are. A system of the frame or the input stage can also require a service of your own. Anything a system needs that no plugin provides becomes a requirement of the app, and a missing one is a compile error.
+The body asks for what it needs with `yield*`. A query, a singleton, a state, an event and a signal are plain definitions, and a capability applied to one gives what the system uses: `Query.View(Moving)` a query's view, `Singleton.Read(Score)` and `Singleton.Write(Score)` a singleton's value, `State.Reader(Phase)` and `State.Setter(Phase)` a state, `Event.Reader(Collided)` and `Event.Emitter(Collided)` an event, and `Signal.Reader(Sparked)` and `Signal.Emitter(Sparked)` a signal, which only a system of the frame or the input stage reads. A resource and the services `Time`, `Random`, `Commands` and `World` are yielded as they are. A system of the frame or the input stage can also require a service of your own. Anything a system needs that no plugin provides becomes a requirement of the app, and a missing one is a compile error.
 
 - A system finishes within its tick. A system that waits throws, and the error names it.
 - A system changes which entities exist only through `Commands`.
@@ -124,7 +124,7 @@ export const Fall = System.tick("game/Fall", function* () {
 
 - `WritingWorld<N>` is the world that sets the components named `N`. A world that sets more is one too, so `Fall`'s world, which sets health and positions, is a world that sets health. One that sets less, or only reads, doesn't compile.
 - `Spawning<N>` is the same for commands, and `Singleton.Write<typeof Score>` is what `yield* Singleton.Write(Score)` gives.
-- `Query.ViewOf<typeof Moving>` is what `yield* Query.View(Moving)` gives, `Component.ColumnsOf<typeof Health>` is the columns `eachChunk` hands out for a component the query writes, and `Event.PayloadOf<typeof Hit>` is what an event's reader reads.
+- `Query.ViewOf<typeof Moving>` is what `yield* Query.View(Moving)` gives, `Component.ColumnsOf<typeof Health>` is the columns `eachChunk` hands out for a component the query writes, `Event.PayloadOf<typeof Hit>` is what an event's reader reads, and `Signal.PayloadOf<typeof Sparked>` is what a signal's reader reads.
 - A helper that takes an Effect to run as the tick does, such as a test's `setup`, bounds what it requires by `System.TickServices`: `<R extends System.TickServices>(stage: Effect.Effect<void, never, R>)`. A plugin's `setup` takes it as it is.
 - The function asks for nothing with `yield*`, so it adds nothing to a system's requirements. What the system asked for is what the [order check](#order-systems) reads, so the system names what the function writes.
 - The storage core's `World` and `CommandBuffer`, from `arcadekit/Ecs`, are such a world and such commands, and `world.singleton(Score)` is such a singleton. A test calls the function on them, with no app.

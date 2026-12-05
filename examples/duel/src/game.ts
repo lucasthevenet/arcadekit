@@ -11,6 +11,7 @@ import {
   Field,
   Plugin,
   Query,
+  Signal,
   Singleton,
   System,
   World,
@@ -38,7 +39,8 @@ export const Struck = Event.define(
   "duel/Struck",
   Schema.Struct({ target: EntityId, name: Schema.String, amount: Schema.Int })
 );
-export const Fell = Event.define(
+// Only the commentary hears this one, so it is a signal.
+export const Fell = Signal.define(
   "duel/Fell",
   Schema.Struct({ entity: EntityId })
 );
@@ -116,7 +118,7 @@ const Casualties = System.tick("Casualties", function* () {
     const fighter = world.get(target, Fighter);
     if (fighter !== undefined && fighter.hp <= 0) {
       commands.despawn(target);
-      (yield* Event.Emitter(Fell)).emit({ entity: target });
+      (yield* Signal.Emitter(Fell)).emit({ entity: target });
     }
   }
 });

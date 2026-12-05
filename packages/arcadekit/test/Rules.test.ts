@@ -11,10 +11,12 @@ import {
   Event,
   Events,
   Field,
+  Migrate,
   Plugin,
   Query,
   Random,
   Replay,
+  Signal,
   System,
   Time,
 } from "../src/index.ts";
@@ -71,7 +73,7 @@ describe("events", () => {
         const seen: Record<string, Array<number>[]> = { Before: [], After: [] };
         const reader = (name: string) =>
           System.tick(name, function* () {
-            const ping = yield* Event.Emitter(Ping);
+            const ping = yield* Event.Reader(Ping);
             seen[name]!.push([...ping.read()]);
           });
         const Emitter = System.tick("Emitter", function* () {
@@ -110,7 +112,11 @@ describe("events", () => {
           const world = yield* App_World;
           const shots = yield* Event.Emitter(Shot);
           shots.emit({ shot: commands.spawn(Health.of({ hp: tick })) });
-          heard.push(shots.read().map(({ shot }) => world.get(shot, Health)));
+          heard.push(
+            (yield* Event.Reader(Shot))
+              .read()
+              .map(({ shot }) => world.get(shot, Health))
+          );
         });
         const app = yield* App.make(App.define({ systems: [Shoot] })).pipe(
           Seed.withSeed(0)
@@ -140,7 +146,7 @@ describe("events", () => {
         });
         const log: string[] = [];
         const Report = System.tick("Report", function* () {
-          const damaged = yield* Event.Emitter(Damaged);
+          const damaged = yield* Event.Reader(Damaged);
           for (const event of damaged.read()) {
             log.push(`${idOf(event.target)}:${event.amount}`);
           }
@@ -220,6 +226,86 @@ describe("events", () => {
         expect(yield* waiting(app)).toEqual({ "ru/Ping": [7, 1] });
       })
   );
+});
+
+describe("a signal", () => {
+  const Flashed = Signal.define(
+    "ru/Flashed",
+    Schema.Struct({ n: Schema.Number })
+  );
+  const told =
+    /^The code of the tick asked to read the signal "ru\/Flashed"\. The tick reads events, .*Define it with Event\.define and read it with Event\.Reader, or read it in a system of the frame stage or the input stage\.$/;
+
+  it.effect(
+    "is read by no code of the tick: asking for its reader there throws, and says what to do",
+    () =>
+      Effect.gen(function* () {
+        const Asks = System.tick("ru/Asks", function* () {
+          yield* Signal.Reader(Flashed);
+        });
+        // The bus a system of the tick is handed reads no signal either.
+        const Handles = System.tick("ru/Handles", function* () {
+          (yield* Events).handle(Flashed);
+        });
+        for (const system of [Asks, Handles]) {
+          const app = yield* App.make(App.define({ systems: [system] })).pipe(
+            Seed.withSeed(0)
+          );
+          expect(yield* thrown(app.tick(1))).toThrow(told);
+        }
+        const Flash = Action.define("ru/Flash");
+        const flash = Action.handler(Flash, function* () {
+          yield* Signal.Reader(Flashed);
+        });
+        const app = yield* App.make(App.define({ handlers: [flash] })).pipe(
+          Seed.withSeed(0)
+        );
+        expect(yield* thrown(app.dispatch(Flash))).toThrow(told);
+      })
+  );
+
+  it.effect(
+    "shares no name with an event: an app that meets both refuses the second",
+    () =>
+      Effect.gen(function* () {
+        const Twin = Event.define(
+          "ru/Flashed",
+          Schema.Struct({ n: Schema.Number })
+        );
+        const Both = System.tick("ru/Both", function* () {
+          (yield* Signal.Emitter(Flashed)).emit({ n: 1 });
+          (yield* Event.Emitter(Twin)).emit({ n: 1 });
+        });
+        const app = yield* App.make(App.define({ systems: [Both] })).pipe(
+          Seed.withSeed(0)
+        );
+        expect(yield* thrown(app.tick(1))).toThrow(
+          /^An event and a signal are both named "ru\/Flashed"\./
+        );
+      })
+  );
+
+  it("and an event are two kinds, which no handle of the other takes", () => {
+    const Rang = Event.define("ru/Rang");
+    const handles = Effect.gen(function* () {
+      // @ts-expect-error a signal is no event: the tick never reads it
+      yield* Event.Reader(Flashed);
+      // @ts-expect-error a signal is no event
+      yield* Event.Emitter(Flashed);
+      // @ts-expect-error an event is no signal
+      yield* Signal.Reader(Rang);
+      // @ts-expect-error an event is no signal
+      yield* Signal.Emitter(Rang);
+      // An emitter emits, and reads nothing.
+      expectTypeOf(yield* Signal.Emitter(Flashed)).not.toHaveProperty("read");
+      expectTypeOf(yield* Event.Emitter(Rang)).not.toHaveProperty("read");
+    });
+    expectTypeOf(handles).toExtend<Effect.Effect<void, never, unknown>>();
+    // @ts-expect-error a save holds no signal, so no migration changes one
+    void (() => Migrate.to(Flashed, { payload: (old) => old }));
+    // @ts-expect-error nor renames one
+    void (() => Migrate.rename(Flashed, "ru/Flash"));
+  });
 });
 
 // --- a tiny turn-based duel, used by the action tests -------------------------
@@ -321,7 +407,7 @@ import { World as App_World, Seed } from "../src/index.ts";
 import { thrown } from "./checks.ts";
 
 const Death = System.tick("Death", function* () {
-  const damaged = yield* Event.Emitter(Damaged);
+  const damaged = yield* Event.Reader(Damaged);
   const died = yield* Event.Emitter(Died);
   const commands = yield* Commands;
   const world = yield* App_World;

@@ -43,6 +43,7 @@ import {
   Replay,
   Save,
   Seed,
+  Signal,
   Singleton,
   Sound,
   State,
@@ -518,6 +519,40 @@ describe("a saved game", () => {
         expect(yield* heard(other)).toEqual(expected);
         expect(itsWorld.hash()).toBe(world.hash());
       })
+  );
+
+  it.effect("holds no signal, and loads to a game that hashes as it did", () =>
+    Effect.gen(function* () {
+      const Shone = Signal.define("sv/Shone", Schema.Struct({ n: Schema.Int }));
+      const Shine = System.tick("sv/Shine", function* () {
+        const shone = yield* Signal.Emitter(Shone);
+        for (let n = 0; n < 3; n++) {
+          shone.emit({ n });
+        }
+      });
+      const heard: number[] = [];
+      const Draw = System.frame("sv/Draw", function* () {
+        heard.push(...(yield* Signal.Reader(Shone)).read().map(({ n }) => n));
+      });
+      const Shining = App.define({ systems: [Shine, Draw] });
+      const app = yield* App.make(Shining, { hashEvery: 0 }).pipe(
+        Seed.withSeed(21)
+      );
+      yield* app.tick(1);
+      yield* app.frame();
+      expect(heard).toEqual([0, 1, 2]);
+      const save = unwrap(yield* Effect.exit(Save.make(app)));
+      expect(stored(save, Event.STORE)).toBeUndefined();
+      const loaded = yield* App.make(Shining, { save, hashEvery: 1 }).pipe(
+        Seed.withSeed(0)
+      );
+      expect((yield* loaded.read(World)).hash()).toBe(
+        (yield* app.read(World)).hash()
+      );
+      yield* loaded.tick(1);
+      yield* loaded.frame();
+      expect(heard).toEqual([0, 1, 2, 0, 1, 2]);
+    })
   );
 
   it.effect("does not run setup again, and the game goes on", () =>
@@ -1688,6 +1723,37 @@ describe("a save written by another build of the game", () => {
   );
 
   it.effect(
+    "drops without a word the waiting events of a name the game now defines as a signal, which no world holds",
+    () =>
+      Effect.gen(function* () {
+        const GlowedThen = Event.define(
+          "sv/Glowed",
+          Schema.Struct({ n: Schema.Int })
+        );
+        const save = yield* savedBy(
+          Effect.map(Event.Emitter(GlowedThen), (glowed) => {
+            glowed.emit({ n: 1 });
+          })
+        );
+        expect(stored(save, Event.STORE)).toEqual([
+          { name: "sv/Glowed", waiting: [{ n: 1 }], read: {} },
+        ]);
+        // The program defines the name as a signal since.
+        Signal.define("sv/Glowed", Schema.Struct({ n: Schema.Int }));
+        const fitted = yield* Save.fit(App.define({}), save);
+        expect(fitted.changes).toEqual([]);
+        expect(stored(fitted.save, Event.STORE)).toEqual([]);
+        const logged: string[] = [];
+        const app = unwrap(yield* loadedBy(save).pipe(loggingTo(logged)));
+        yield* Save.load(app, save).pipe(loggingTo(logged));
+        expect(logged).toEqual([]);
+        expect(
+          stored(unwrap(yield* Effect.exit(Save.make(app))), Event.STORE)
+        ).toBeUndefined();
+      })
+  );
+
+  it.effect(
     "drops the waiting events in a form their schema no longer takes, keeps the others, and moves each reader back past those it had read",
     () =>
       Effect.gen(function* () {
@@ -2337,19 +2403,19 @@ const Coins = Singleton.define("sv/Coins", { got: Field.i32 }, { got: 0 });
 const Grab = Action.define("sv/Grab");
 const Finish = Action.define("sv/Finish");
 const finish = Action.handler(Finish, function* () {
-  (yield* Event.Emitter(Save.Asked)).emit({ slot: "finished" });
+  (yield* Signal.Emitter(Save.Asked)).emit({ slot: "finished" });
 });
 const Levels = App.define({
   systems: [
     // The level ends with the third coin, and the rules ask to keep it.
     System.tick("sv/LevelEnd", function* () {
       if ((yield* Singleton.Read(Coins)).got === 3) {
-        (yield* Event.Emitter(Save.Asked)).emit({ slot: "level" });
+        (yield* Signal.Emitter(Save.Asked)).emit({ slot: "level" });
       }
     }),
     // And every second of the game's time.
     System.tick("sv/Every", function* () {
-      (yield* Event.Emitter(Save.Asked)).emit({ slot: "auto" });
+      (yield* Signal.Emitter(Save.Asked)).emit({ slot: "auto" });
     }).pipe(Timer.every(1)),
   ],
   handlers: [
@@ -2380,7 +2446,7 @@ const Told = App.define({
     // A grid of another size is a save that can't be taken.
     Action.handler(Spoil, function* () {
       (yield* Singleton.Write(Small)).tiles = Grid.fill(3, 3);
-      (yield* Event.Emitter(Save.Asked)).emit({ slot: Finished.name });
+      (yield* Signal.Emitter(Save.Asked)).emit({ slot: Finished.name });
     }),
   ],
 });

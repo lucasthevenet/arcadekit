@@ -174,10 +174,11 @@ After the migrations, a load also fits the events waiting to be read to the game
 | --- | --- |
 | Events of a name the game no longer defines | Drops them, with each system's place in them |
 | Events in a form their schema no longer takes | Drops each of them, and keeps the other events of that name |
+| Events of a name the game now defines as a signal | Drops them without a word, since the world never holds a signal |
 
 A system or a handler that had read some of the events of a name goes on from where it was among those kept. It reads none of them twice and skips none. The app's warning lists what the load dropped, with the changes to components, and so does `Save.fit`.
 
-To keep the events instead, rename them with `Migrate.rename`, or convert their payloads with the `payload` of `Migrate.to`, in a migration. A queued action of a name the game no longer handles, or with a payload its schema no longer takes, loads as it was saved, and the next tick refuses it as an `Action.Rejected` event.
+To keep the events instead, rename them with `Migrate.rename`, or convert their payloads with the `payload` of `Migrate.to`, in a migration. A save holds no signal, so no migration moves one. A queued action of a name the game no longer handles, or with a payload its schema no longer takes, loads as it was saved, and the next tick refuses it as an `Action.Rejected` event.
 
 ## Read what a load changed
 

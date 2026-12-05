@@ -16,6 +16,7 @@ import {
   Query,
   Random,
   Seed,
+  Signal,
   System,
   Test,
   Timeline,
@@ -965,6 +966,35 @@ describe("the hash of an app's world", () => {
         Effect.gen(function* () {
           expect(yield* after(1, (app) => app.frame())).toBe(yield* after(1));
         })
+    );
+
+    it.effect("but not a signal, which the world never holds", () =>
+      Effect.gen(function* () {
+        const Shone = Signal.define(
+          "hash/Shone",
+          Schema.Struct({ n: Schema.Int })
+        );
+        const heard: number[] = [];
+        const shining = Effect.fnUntraced(function* (shines: number) {
+          const Shine = System.tick("hash/Shine", function* () {
+            const shone = yield* Signal.Emitter(Shone);
+            for (let n = 0; n < shines; n++) {
+              shone.emit({ n });
+            }
+          });
+          const Draw = System.frame("hash/Draw", function* () {
+            heard.push((yield* Signal.Reader(Shone)).read().length);
+          });
+          const app = yield* App.make(App.define({ systems: [Shine, Draw] }), {
+            hashEvery: 0,
+          }).pipe(Seed.withSeed(5));
+          yield* app.tick(1 / 60);
+          yield* app.frame();
+          return (yield* app.read(World)).hash();
+        });
+        expect(yield* shining(3)).toBe(yield* shining(0));
+        expect(heard).toEqual([3, 0]);
+      })
     );
   });
 

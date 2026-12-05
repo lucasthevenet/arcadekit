@@ -1,17 +1,18 @@
 /**
- * A game's outbox holds the events its ticks emitted, in the order they were
- * emitted, for the frame stage, the input stage and outside code to read.
- * Sound and a UI follow a game through it.
+ * A game's outbox holds the events and signals its ticks emitted, in the
+ * order they were emitted, for the frame stage, the input stage and outside
+ * code to read. Sound and a UI follow a game through it.
  *
  * The outbox is the other side of `Event`. The events the simulation has yet
- * to read belong to the game, and its world holds them. What the outbox has
- * sent out doesn't. No snapshot holds it, the hash doesn't cover it, and a
- * rewind doesn't take it back. After a game goes back and plays on, its events
- * are heard afresh. After a session takes a game back to run the same ticks
- * again, each event of those ticks is heard once.
+ * to read belong to the game, and its world holds them. A signal goes to the
+ * outbox alone. What the outbox has sent out doesn't belong to the game. No
+ * snapshot holds it, the hash doesn't cover it, and a rewind doesn't take it
+ * back. After a game goes back and plays on, its events and signals are
+ * heard afresh. After a session takes a game back to run the same ticks
+ * again, each one of those ticks is heard once.
  */
-import type { Emitter, Event } from "./Event.ts";
-import type { Emitted } from "./EventBus.ts";
+import type { Reader } from "./Event.ts";
+import type { Definition, Emitted } from "./EventBus.ts";
 
 const EMPTY: readonly never[] = Object.freeze([]);
 
@@ -51,14 +52,15 @@ export interface Told {
 export type Stage = "frame" | "input";
 
 /**
- * A reader's place in what the outbox has told of one event. The reader is a
- * system of a stage between ticks, or outside code. It reads, and can't emit.
+ * A reader's place in what the outbox has told of one event or signal. The
+ * reader is a system of a stage between ticks, or outside code. It reads,
+ * and can't emit.
  *
  * @category Models
  */
-export class Listener<P> implements Emitter<P> {
+export class Listener<P> implements Reader<P> {
   private readonly outbox: Outbox;
-  readonly def: Event<P>;
+  readonly def: Definition<P>;
   /** The stage it is a system of, or undefined for outside code. */
   readonly stage: Stage | undefined;
   /** The last of what was told that it has read. */
@@ -72,7 +74,7 @@ export class Listener<P> implements Emitter<P> {
 
   constructor(
     outbox: Outbox,
-    def: Event<P>,
+    def: Definition<P>,
     stage: Stage | undefined,
     after: Told
   ) {
@@ -80,12 +82,6 @@ export class Listener<P> implements Emitter<P> {
     this.def = def;
     this.stage = stage;
     this.after = after;
-  }
-
-  emit(): void {
-    throw new Error(
-      `The event "${this.def.name}" was emitted in the frame stage or the input stage. They run between ticks and must not change the game: an event from there would be one no replay could repeat. Emit from a system that runs in the tick, or issue an action with Actions.enqueue.`
-    );
   }
 
   readonly read = (): readonly P[] => this.outbox.read(this);
@@ -247,7 +243,7 @@ export class Outbox {
    * Returns the place of a system of a stage in one event, the same one each
    * time.
    */
-  listener<P>(system: string, def: Event<P>, stage: Stage): Listener<P> {
+  listener<P>(system: string, def: Definition<P>, stage: Stage): Listener<P> {
     let mine = this.listeners.get(system);
     if (mine === undefined) {
       mine = new Map();
@@ -270,7 +266,7 @@ export class Outbox {
    * Returns a place for outside code, which hears what is told from now on,
    * or, given a stage, from where that stage last ran.
    */
-  outside<P>(def: Event<P>, since?: Stage): Listener<P> {
+  outside<P>(def: Definition<P>, since?: Stage): Listener<P> {
     const from =
       since === undefined
         ? this.tail

@@ -197,6 +197,11 @@
       "types": "./dist/Setting.d.ts",
       "default": "./dist/Setting.js"
     },
+    "./Signal": {
+      "source": "./src/Signal.ts",
+      "types": "./dist/Signal.d.ts",
+      "default": "./dist/Signal.js"
+    },
     "./Singleton": {
       "source": "./src/Singleton.ts",
       "types": "./dist/Singleton.d.ts",

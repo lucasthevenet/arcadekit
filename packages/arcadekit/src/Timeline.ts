@@ -40,12 +40,12 @@ import { placesOf } from "./Ecs/changes.ts";
 import type { SavedChanges } from "./Ecs/changes.ts";
 import type { Entity } from "./Ecs/component.ts";
 import type { World, Moment as WorldMoment } from "./Ecs/World.ts";
-import * as Event from "./Event.ts";
 import type { Told } from "./EventOutbox.ts";
 import * as Plugin from "./Plugin.ts";
 import type { Log, Since } from "./ReplayLog.ts";
 import * as Save from "./Save.ts";
 import { taking, visitsIn } from "./SaveWorld.ts";
+import * as Signal from "./Signal.ts";
 
 /**
  * A game at one moment, held in memory, which `Timeline.capture` returns,
@@ -429,7 +429,7 @@ export const Redo = Action.define("arcadekit/Timeline.Redo");
 interface Asking {
   readonly to: "undo" | "redo";
 }
-const Asked = Event.define(
+const Asked = Signal.define(
   "arcadekit/Timeline.Asked",
   Schema.Struct({ to: Schema.Literals(["undo", "redo"]) })
 );
@@ -444,10 +444,10 @@ const Asked = Event.define(
 export const plugin = Plugin.make("arcadekit/Timeline", {
   handlers: [
     Action.handler(Undo, function* () {
-      (yield* Event.Emitter(Asked)).emit({ to: "undo" });
+      (yield* Signal.Emitter(Asked)).emit({ to: "undo" });
     }),
     Action.handler(Redo, function* () {
-      (yield* Event.Emitter(Asked)).emit({ to: "redo" });
+      (yield* Signal.Emitter(Asked)).emit({ to: "redo" });
     }),
   ],
 });

@@ -19,6 +19,7 @@ import {
   Replay,
   Save,
   Seed,
+  Signal,
   System,
   World,
 } from "arcadekit";
@@ -50,7 +51,7 @@ const Commentary = Plugin.make("Commentary", {
     }),
     System.frame("CallEnd", function* () {
       const narrator = yield* Narrator;
-      for (const _ of (yield* Event.Reader(Fell)).read()) {
+      for (const _ of (yield* Signal.Reader(Fell)).read()) {
         (yield* Query.View(Standing)).each((name) => {
           narrator.say(`And that is the end of the fight: ${name.value} wins.`);
         });

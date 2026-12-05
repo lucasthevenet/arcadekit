@@ -71,7 +71,7 @@ Work that must go on in real time while the game runs, such as loading, runs out
 - every singleton that has been written, by name, the game's own and those arcadekit keeps: a [state](../guides/states.md)'s value, the buttons the input stage keeps with the ticks each last went down and up, the time left of each `Timer.every`, and what `Assets.onReady` has handed to the rules;
 - the game's time: the ticks run, the seconds simulated and the last tick's `delta`, which the world holds as the singleton `arcadekit/Time`;
 - the state of the random number generator;
-- the actions queued for the next tick, with who issued them, and the events the simulation has yet to read, each in its JSON form.
+- the actions queued for the next tick, with who issued them, and the events the simulation has yet to read, each in its JSON form. A signal is not among them, since the world never holds one.
 
 Two worlds built by the same operations in the same order hash equal. Changing one field of one entity always changes the hash, since one change can't cancel out. Two different worlds collide by chance about once in four billion.
 
@@ -88,7 +88,7 @@ The app records the hash in its log every `hashEvery` ticks, 60 by default. A re
 
 ## Refused actions leave no trace
 
-A refused action isn't in the log, so a replay never runs it. Anything the action left in the world would make the replay diverge. A handler therefore runs in a transaction. On refusal, its writes, the random numbers it drew, the commands it queued and the events it emitted are all rolled back. [Events and actions](../guides/events-and-actions.md#check-and-refuse-an-action) lists what isn't rolled back.
+A refused action isn't in the log, so a replay never runs it. Anything the action left in the world would make the replay diverge. A handler therefore runs in a transaction. On refusal, its writes, the random numbers it drew, the commands it queued and the events and signals it emitted are all rolled back. [Events and actions](../guides/events-and-actions.md#check-and-refuse-an-action) lists what isn't rolled back.
 
 ## Rendering can't break determinism
 

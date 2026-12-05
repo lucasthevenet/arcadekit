@@ -18,6 +18,7 @@ import {
   Query,
   Random,
   Seed,
+  Signal,
   Singleton,
   System,
   Time,
@@ -197,7 +198,7 @@ export const Hear = System.input("ls/Hear", function* () {
   for (const refusal of (yield* Event.Reader(Action.Rejected)).read()) {
     refusals.push(refusal.action);
   }
-  untaken.push(...(yield* Event.Reader(Action.rejected(Take))).read());
+  untaken.push(...(yield* Signal.Reader(Action.rejected(Take))).read());
 });
 /** The space bar fires: an action of the game's own, as a game of several peers issues one. */
 export const Controls = System.input("ls/Controls", function* () {
