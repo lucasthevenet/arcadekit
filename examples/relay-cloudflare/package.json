@@ -4,11 +4,12 @@
   "description": "A relay on Cloudflare, a Worker with a Durable Object per room, declared with Alchemy",
   "type": "module",
   "scripts": {
-    "start": "bun run --cwd ../../packages/arcadekit build && alchemy dev",
+    "start": "bun run --cwd ../../packages/arcadekit build && bun run --cwd ../../packages/net build && alchemy dev",
     "typecheck": "bun check --no-script -p ."
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@arcadekit/net": "workspace:*",
     "arcadekit": "workspace:*",
     "effect": "~4.1.4"
   },

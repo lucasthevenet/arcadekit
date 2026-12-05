@@ -97,9 +97,8 @@ describe("a package's page", () => {
       "### Browser",
       "### Media",
       "### Saves",
-      "### Net",
     ]);
-    expect(blocks.at(-3)).toBe(
+    expect(blocks.at(-1)).toBe(
       "- [Timeline](/reference/arcadekit/Timeline)\n- [Setting](/reference/arcadekit/Setting)\n- [Save](/reference/arcadekit/Save)\n- [Replay](/reference/arcadekit/Replay)\n- [Migrate](/reference/arcadekit/Migrate)"
     );
   });

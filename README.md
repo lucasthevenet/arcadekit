@@ -2,7 +2,7 @@
 
 A framework for building games of any genre on Effect 4, built around an entity component system.
 
-Two packages are published from here: [`arcadekit`](packages/arcadekit), the kit, and [`@arcadekit/three`](packages/three), the plugin that draws a game with Three.js.
+Four packages are published from here: [`arcadekit`](packages/arcadekit), the kit, [`@arcadekit/net`](packages/net), which plays a game on several machines, [`@arcadekit/three`](packages/three), the plugin that draws a game with Three.js, and [`@arcadekit/effect-ui`](packages/effect-ui), which plays a game in an Effect UI app.
 
 - [Website](https://arcadekit.dev): the walkthrough, the concepts, the guides and the reference. Its pages are in [`website/src/content/docs/`](website/src/content/docs/), and `bun run dev:docs` serves it.
 - [Roadmap](https://github.com/lucasthevenet/arcadekit/issues/173): what to build next, in order, what is not built yet, and what to revisit before a stable release. Each piece of it is an issue.
@@ -10,10 +10,11 @@ Two packages are published from here: [`arcadekit`](packages/arcadekit), the kit
 
 ## Snapshots
 
-Every pull request and every push to `main` publishes both packages to [pkg.pr.new](https://pkg.pr.new/~/lucasthevenet/arcadekit). Install them at the same commit, by its short SHA or by `main`:
+Every pull request and every push to `main` publishes the packages to [pkg.pr.new](https://pkg.pr.new/~/lucasthevenet/arcadekit). Install them at the same commit, by its short SHA or by `main`:
 
 ```sh
 pnpm add arcadekit@https://pkg.pr.new/lucasthevenet/arcadekit/arcadekit@<sha> @arcadekit/three@https://pkg.pr.new/lucasthevenet/arcadekit/@arcadekit/three@<sha>
+pnpm add @arcadekit/net@https://pkg.pr.new/lucasthevenet/arcadekit/@arcadekit/net@<sha>
 ```
 
 ## Development

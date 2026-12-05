@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
-import { Session } from "@arcadekit/net";
 /**
  * How should a system touch component data?
  *
@@ -391,56 +390,6 @@ const checkingHash = (): number =>
       }
       const ms = yield* measureEffect(() => Replay.hashCheck(app));
       return ms / HASH_EVERY;
-    })
-  );
-
-/** A thousand entities, spawned by a game's setup. */
-const Thousand = Plugin.make("bench/Thousand", {
-  setup: Effect.gen(function* () {
-    const commands = yield* Commands.spawns(Position, Velocity);
-    for (let i = 0; i < 1000; i++) {
-      commands.spawn(Position.of({ x: i, y: i }), Velocity.of({ x: 1, y: 2 }));
-    }
-  }),
-});
-
-/** Keeps what moves within a square of 1,000. */
-const Wrap = System.tick("Wrap", function* () {
-  (yield* Query.View(Moving)).each((pos) => {
-    if (pos.x > 1000) {
-      pos.x -= 1000;
-    }
-    if (pos.y > 1000) {
-      pos.y -= 1000;
-    }
-  });
-});
-
-/**
- * Median milliseconds of a tick of a game of 1,000 entities and two
- * systems, run by `Session.syncTest` when `checked`, or by `app.tick`.
- */
-const syncing = (checked: boolean): number =>
-  Effect.runSync(
-    Effect.gen(function* () {
-      const game = App.define({
-        plugins: [Thousand],
-        systems: [Movement, Wrap],
-      });
-      if (checked) {
-        const test = yield* Session.syncTest(game).pipe(Seed.withSeed(0));
-        const ms = yield* measureEffect(() => test.tick(DT));
-        if (test.checked !== 380) {
-          throw new Error(`It checked ${test.checked} ticks, not 380.`);
-        }
-        return ms;
-      }
-      const app = yield* App.make(game).pipe(Seed.withSeed(0));
-      const ms = yield* measureEffect(() => app.tick(DT));
-      if (app.time.tick !== 380) {
-        throw new Error(`It ran ${app.time.tick} ticks, not 380.`);
-      }
-      return ms;
     })
   );
 
@@ -834,19 +783,6 @@ const variants: Record<string, Variant> = {
   frameVerified: {
     label: "app.frame: the same, with verifyFrames",
     run: () => drawingRaw(true),
-  },
-
-  // A tick checked for what a rewind would not put back: a capture, a
-  // rewind, the tick run twice, and a world hash after each system.
-  syncTest: {
-    unit: "matches",
-    label: "Session.syncTest: a tick, 1,000 entities, two systems",
-    run: () => syncing(true),
-  },
-  syncTestWithout: {
-    unit: "matches",
-    label: "app.tick: the same game, unchecked",
-    run: () => syncing(false),
   },
 
   // What an action costs, in a world of 100,000 entities. A refused action

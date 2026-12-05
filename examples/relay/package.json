@@ -9,6 +9,7 @@
     "typecheck": "bun check --no-script -p ."
   },
   "dependencies": {
+    "@arcadekit/net": "workspace:*",
     "@effect/platform-node": "~4.1.4",
     "arcadekit": "workspace:*",
     "effect": "~4.1.4",
