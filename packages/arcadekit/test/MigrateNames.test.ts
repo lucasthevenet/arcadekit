@@ -1090,11 +1090,11 @@ describe("a plugin a step of the game renames", () => {
             "The save was written by version 3 of the game, and this is version 2. An earlier version cannot read what a later one wrote.",
         });
         expect(
-          yield* refused({ ...listing(0, { "pn/Hangar": 1 }), kit: 2 })
+          yield* refused({ ...listing(0, { "pn/Hangar": 1 }), kit: 1 })
         ).toEqual({
           problem: "newer version",
           message:
-            "The save was written by version 2 of the kit, and this is version 1. An earlier version cannot read what a later one wrote.",
+            "The save was written by version 1 of the kit, and this is version 0. An earlier version cannot read what a later one wrote.",
         });
       })
   );

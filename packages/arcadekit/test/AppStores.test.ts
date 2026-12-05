@@ -315,11 +315,11 @@ describe("what an app's world saves and hashes of its stores", () => {
         ]);
         expect(pinsOf(app)).toEqual({
           saved:
-            "407bd765b574a7edbc5989d8e995997ffabed3e33623221462739c8d8e42d2bf",
-          hash: 1_385_382_031,
-          fullHash: 1_385_382_031,
-          frameHash: 3_960_330_785,
-          restHash: 47_668_868,
+            "a33536205bfcb3fdb639e4a3d3d95c3f42b022fe0c0f16453b454b07105d088c",
+          hash: 1_553_394_325,
+          fullHash: 1_553_394_325,
+          frameHash: 170_542_833,
+          restHash: 716_885_851,
         });
       })
   );
@@ -365,10 +365,10 @@ describe("what an app's world saves and hashes of its stores", () => {
       expect(pinsOf(app)).toEqual({
         saved:
           'cannot be saved: Can\'t save the "as/Odd" messages waiting to be read: Expected number\n  at ["n"]',
-        hash: 3_051_444_704,
-        fullHash: 3_051_444_704,
-        frameHash: 3_051_444_704,
-        restHash: 2_758_012_474,
+        hash: 1_832_112_238,
+        fullHash: 1_832_112_238,
+        frameHash: 1_832_112_238,
+        restHash: 1_260_894_913,
       });
     })
   );
@@ -383,10 +383,10 @@ describe("what an app's world saves and hashes of its stores", () => {
       expect(pinsOf(app)).toEqual({
         saved:
           'cannot be saved: Can\'t save the actions queued for the next tick: the action "as/Move" has a payload its schema does not take: Expected a valid Date\n  at ["at"]',
-        hash: 2_019_500_898,
-        fullHash: 2_019_500_898,
-        frameHash: 3_844_256_396,
-        restHash: 2_455_370_108,
+        hash: 1_172_599_349,
+        fullHash: 1_172_599_349,
+        frameHash: 713_633_298,
+        restHash: 3_389_203_847,
       });
     })
   );
@@ -401,10 +401,10 @@ describe("what an app's world saves and hashes of its stores", () => {
       expect(pinsOf(app)).toEqual({
         saved:
           'cannot be saved: Can\'t save the "as/Loose" messages waiting to be read: its schema did not turn one into plain data.',
-        hash: 4_181_650_156,
-        fullHash: 4_181_650_156,
-        frameHash: 4_181_650_156,
-        restHash: 2_656_657_035,
+        hash: 295_943_607,
+        fullHash: 295_943_607,
+        frameHash: 295_943_607,
+        restHash: 1_657_815_919,
       });
     })
   );
@@ -441,10 +441,10 @@ describe("what an app's world saves and hashes of its stores", () => {
       expect(pinsOf(app)).toEqual({
         saved:
           'cannot be saved: Can\'t save the actions queued for the next tick: the payload of the action "as/Thing" is not plain data.',
-        hash: 3_381_001_529,
-        fullHash: 3_381_001_529,
-        frameHash: 3_844_256_396,
-        restHash: 2_455_370_108,
+        hash: 3_609_093_526,
+        fullHash: 3_609_093_526,
+        frameHash: 713_633_298,
+        restHash: 3_389_203_847,
       });
     })
   );

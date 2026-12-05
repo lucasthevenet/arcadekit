@@ -1443,7 +1443,7 @@ describe("a save from another version of a plugin", () => {
         const save = yield* savedByHangar0;
         expect([save.version, save.kit, save.plugins]).toEqual([
           0,
-          1,
+          0,
           { "mp/Hangar": 0 },
         ]);
         const Game = App.define({ plugins: [Hangar2] });
@@ -1457,7 +1457,7 @@ describe("a save from another version of a plugin", () => {
           fitted.save.version,
           fitted.save.kit,
           fitted.save.plugins,
-        ]).toEqual([0, 1, { "mp/Hangar": 2 }]);
+        ]).toEqual([0, 0, { "mp/Hangar": 2 }]);
         expect(readSnapshot(fitted.save.world).components).toContainEqual({
           name: "mp/Dock",
           storage: "table",
@@ -1599,7 +1599,7 @@ describe("a save from another version of a plugin", () => {
         );
         expect(unwrap(Save.fit(WithRadio, none)).save).toBe(none);
         const { version, world } = save;
-        const byHand = { version, kit: 1, world };
+        const byHand = { version, world };
         expect(
           unwrap(Save.fit(App.define({ plugins: [Hangar0] }), byHand)).save
         ).toBe(byHand);
@@ -1658,13 +1658,13 @@ describe("a save from another version of a plugin", () => {
         ran.length = 0;
         const fitted = unwrap(
           fitWithKit(
-            { version: 2, migrations: recording(ran, "the kit", 2) },
+            { version: 1, migrations: recording(ran, "the kit", 1) },
             After,
             save
           )
         );
         expect(ran).toEqual([
-          "the kit 1",
+          "the kit 0",
           "mp/Side 0",
           "mp/Base 0",
           "mp/Base 1",
@@ -1675,7 +1675,7 @@ describe("a save from another version of a plugin", () => {
           fitted.save.version,
           fitted.save.kit,
           fitted.save.plugins,
-        ]).toEqual([1, 2, { "mp/Side": 1, "mp/Base": 2, "mp/Top": 1 }]);
+        ]).toEqual([1, 1, { "mp/Side": 1, "mp/Base": 2, "mp/Top": 1 }]);
       })
   );
 
@@ -1695,7 +1695,7 @@ describe("a save from another version of a plugin", () => {
           const fitted = unwrap(Save.fit(Game, save)).save;
           expect([fitted.version, fitted.kit, fitted.plugins]).toEqual([
             version,
-            1,
+            0,
             { "mp/Hangar": 2 },
           ]);
         }
@@ -1780,25 +1780,25 @@ describe("a save from another version of a plugin", () => {
           const { problem, message } = refusal(exit);
           return { problem, message };
         };
-        expect(refused(Save.fit(Game, { ...save, kit: 2 }))).toEqual({
+        expect(refused(Save.fit(Game, { ...save, kit: 1 }))).toEqual({
           problem: "newer version",
           message:
-            "The save was written by version 2 of the kit, and this is version 1. An earlier version cannot read what a later one wrote.",
+            "The save was written by version 1 of the kit, and this is version 0. An earlier version cannot read what a later one wrote.",
         });
         expect(
-          refused(fitWithKit({ version: 2, migrations: [] }, Game, save))
+          refused(fitWithKit({ version: 1, migrations: [] }, Game, save))
         ).toEqual({
           problem: "no migration",
           message:
-            "The save was written by version 1 of the kit, and this is version 2. There is no migration from version 1 to version 2.",
+            "The save was written by version 0 of the kit, and this is version 1. There is no migration from version 0 to version 1.",
         });
         expect(
           refused(
             fitWithKit(
               {
-                version: 2,
+                version: 1,
                 migrations: [
-                  Migrate.step(1, [Migrate.to(Bay0, { insert: { doors: 1 } })]),
+                  Migrate.step(0, [Migrate.to(Bay0, { insert: { doors: 1 } })]),
                 ],
               },
               Game,
@@ -1808,7 +1808,7 @@ describe("a save from another version of a plugin", () => {
         ).toEqual({
           problem: "migration failed",
           message:
-            'The migration of the kit from version 1 to version 2 failed: "mp/Bay" already has a field named "doors".',
+            'The migration of the kit from version 0 to version 1 failed: "mp/Bay" already has a field named "doors".',
         });
 
         expect(
@@ -1945,13 +1945,13 @@ describe("a save from another version of a plugin", () => {
         });
         const fitted = unwrap(
           fitWithKit(
-            { version: 2, migrations: recording(ran, "the kit", 2) },
+            { version: 1, migrations: recording(ran, "the kit", 1) },
             After,
             save
           )
         );
         expect(ran).toEqual([
-          "the kit 1",
+          "the kit 0",
           "mp/Hull 0",
           "mp/Top 0",
           "the game 0",

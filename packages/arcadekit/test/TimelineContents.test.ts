@@ -182,7 +182,7 @@ describe("Timeline.contents", () => {
           const both = [app, twin];
           for (const one of both) {
             yield* play(one, 5);
-            // Queued for the next tick, beside the messages that wait.
+            // Queued for the next tick, beside the events that wait.
             yield* one.enqueue(Drop, { x: -1 });
           }
           const then = yield* now(app);
@@ -196,7 +196,7 @@ describe("Timeline.contents", () => {
           expect(Object.keys(then.contents.stores).toSorted()).toEqual([
             "arcadekit/actions",
             "arcadekit/changes",
-            "arcadekit/messages",
+            "arcadekit/events",
           ]);
           expect(then.contents.singletons[Counter.component.name]).toEqual({
             n: 5,

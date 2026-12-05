@@ -473,7 +473,7 @@ describe("a saved game", () => {
   );
 
   it.effect(
-    "holds the messages that were waiting, and how far each system had read them",
+    "holds the events that were waiting, and how far each system had read them",
     () =>
       Effect.gen(function* () {
         const app = yield* App.make(Played, { hashEvery: 0 }).pipe(
@@ -484,7 +484,7 @@ describe("a saved game", () => {
           yield* app.tick(1);
         }
         const save = unwrap(yield* Effect.exit(Save.make(app)));
-        // The message of tick 4 is waiting, in the world: Echo has read it,
+        // The event of tick 4 is waiting, in the world: Echo has read it,
         // Listen has not.
         expect(stored(save, Message.STORE)).toEqual([
           {
@@ -518,49 +518,6 @@ describe("a saved game", () => {
         yield* other.tick(1);
         expect(yield* heard(other)).toEqual(expected);
         expect(itsWorld.hash()).toBe(world.hash());
-      })
-  );
-
-  it.effect(
-    'of the kit\'s version 0 holds its waiting messages in the store "arcadekit/events", and loads them as the messages waiting to be read',
-    () =>
-      Effect.gen(function* () {
-        const app = yield* App.make(Played, { hashEvery: 0 }).pipe(
-          Seed.withSeed(21)
-        );
-        for (let i = 0; i < 4; i++) {
-          yield* app.tick(1);
-        }
-        const save = unwrap(yield* Effect.exit(Save.make(app)));
-        const waiting = stored(save, Message.STORE);
-        expect(waiting).toHaveLength(1);
-        const contents = readSnapshot(save.world);
-        for (const store of contents.stores) {
-          if (store.name === Message.STORE) {
-            store.name = "arcadekit/events";
-          }
-        }
-        const old: Save.Save = {
-          ...save,
-          kit: 0,
-          world: writeSnapshot(contents),
-        };
-
-        const fitted = unwrap(Save.fit(Played, old)).save;
-        expect(fitted.kit).toBe(1);
-        expect(stored(fitted, "arcadekit/events")).toBeUndefined();
-        expect(stored(fitted, Message.STORE)).toEqual(waiting);
-        const loaded = yield* App.make(Played, { save: old }).pipe(
-          Seed.withSeed(0)
-        );
-        expect((yield* loaded.inspect()).stores[Message.STORE]).toEqual(
-          waiting
-        );
-        // The kit's step is what reads it: a save that says it is of the
-        // kit's version 1 holds no such store.
-        expect(refusal(Save.fit(Played, { ...old, kit: 1 })).problem).toBe(
-          "unknown store"
-        );
       })
   );
 
@@ -691,7 +648,7 @@ describe("a saved game", () => {
         const save = unwrap(yield* Effect.exit(Save.make(app)));
         expect([save.version, save.kit, save.plugins]).toEqual([
           2,
-          1,
+          0,
           { "sv/Base": 3, "sv/Top": 0, "sv/Game": 0 },
         ]);
 
@@ -703,7 +660,7 @@ describe("a saved game", () => {
             bytes.subarray(12, 12 + view.getUint32(8, true))
           )
         ).toBe(
-          `{"version":2,"kit":1,"plugins":{"sv/Base":3,"sv/Top":0,"sv/Game":0},"id":"${save.id}"}`
+          `{"version":2,"kit":0,"plugins":{"sv/Base":3,"sv/Top":0,"sv/Game":0},"id":"${save.id}"}`
         );
         const decoded = unwrap(Save.decode(bytes));
         expect(decoded).toEqual(save);
@@ -1230,7 +1187,7 @@ describe("a save that cannot be loaded", () => {
         const negative = Uint8Array.from(bytes);
         const text = new TextDecoder().decode(bytes.subarray(12, 12 + length));
         expect(text).toBe(
-          `{"version":0,"kit":1,"plugins":{"sv/Game":0},"id":"${decoded.id}"}`
+          `{"version":0,"kit":0,"plugins":{"sv/Game":0},"id":"${decoded.id}"}`
         );
         negative.set(
           new TextEncoder().encode(text.replace('"version":0', '"version":-1')),
