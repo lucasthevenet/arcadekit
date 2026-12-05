@@ -3,25 +3,56 @@
  * built with Effect UI, through `@arcadekit/effect-ui`, which reads the bridge
  * of each run; any other UI reads the same bridge.
  *
- *   // What the UI may see, and its value before the game publishes anything.
- *   const Hud = View.define("game/Hud", { score: 0, lives: 3 })
+ * ```ts import.meta.vitest name="a view the UI reads"
+ * import { Effect } from "effect"
+ * import {
+ *   Action,
+ *   App,
+ *   Field,
+ *   Plugin,
+ *   Seed,
+ *   Singleton,
+ *   Test,
+ *   View,
+ * } from "arcadekit"
  *
- *   // The game publishes its value, once per frame.
- *   const ShowHud = View.publish(Hud, function*() {
- *     const score = yield* Singleton.Read(Score)
- *     return { score: score.points, lives: score.lives }
- *   })
- *   const Game = Plugin.make("Game", {
- *     plugins: [View.plugin],
- *     systems: [ShowHud],
- *     handlers: [newGame],
- *   })
- *   const Arcade = App.define({ plugins: [Game] })
+ * const Score = Singleton.define(
+ *   "game/Score",
+ *   { points: Field.i32 },
+ *   { points: 0 },
+ * )
  *
- *   // A run hands the UI its bridge, and nothing else.
- *   const run = yield* Driver.start(Arcade, { hz: 60 })
- *   run.ui.changes(Hud)      // Stream<{ score: number, lives: number }>
- *   yield* run.ui.send(NewGame)
+ * // What the UI may see, and its value before the game publishes anything.
+ * const Hud = View.define("game/Hud", { score: 0 })
+ *
+ * // The game publishes its value, once per frame.
+ * const ShowHud = View.publish(Hud, function*() {
+ *   const score = yield* Singleton.Read(Score)
+ *   return { score: score.points }
+ * })
+ * const NewGame = Action.define("game/NewGame")
+ * const newGame = Action.handler(NewGame, function*() {
+ *   const score = yield* Singleton.Write(Score)
+ *   score.points = 1
+ * })
+ * const Game = Plugin.make("Game", {
+ *   plugins: [View.plugin],
+ *   systems: [ShowHud],
+ *   handlers: [newGame],
+ * })
+ * const Arcade = App.define({ plugins: [Game] })
+ *
+ * // A run hands the UI its bridge, and nothing else.
+ * await Effect.runPromise(
+ *   Effect.gen(function*() {
+ *     const game = yield* Test.make(Arcade).pipe(Seed.withSeed(1))
+ *     game.ui.get(Hud) // => { score: 0 }
+ *     yield* game.ui.send(NewGame)
+ *     yield* game.step()
+ *     game.ui.get(Hud) // => { score: 1 }
+ *   }),
+ * )
+ * ```
  *
  * A view is a value the game exposes to the UI. It is published from the frame
  * stage, once per frame while the UI watches it, and only when it differs from
