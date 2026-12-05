@@ -46,6 +46,36 @@ An event is a fact, so name it in the past tense, prefixed with its feature, suc
 
 The payload's type comes from the schema. Emitting validates nothing, so it stays cheap inside a loop. A save uses the schema to store the events waiting to be read. `Event.encode` and `Event.decode` use it to convert a payload to JSON and back, and each returns an `Exit` that fails with `Event.Invalid`. An event with no payload takes only its name, `Event.define("Started")`.
 
+## Emit an event only the views read
+
+A damage number or a hit's sound is for the views, and no rule of the game reads it. Define such an event with `{ readers: "outside" }`:
+
+```ts
+import { Event, System } from "arcadekit";
+import { Schema } from "effect";
+
+const Damaged = Event.define(
+  "fx/Damaged",
+  Schema.Struct({ x: Schema.Number, y: Schema.Number, amount: Schema.Number }),
+  { readers: "outside" }
+);
+
+const Strike = System.tick("combat/Strike", function* () {
+  (yield* Event.Emitter(Damaged)).emit({ x: 4, y: 2, amount: 10 });
+});
+
+const Numbers = System.frame("fx/Numbers", function* () {
+  for (const { x, y, amount } of (yield* Event.Reader(Damaged)).read()) {
+    // draw the amount at (x, y)
+  }
+});
+```
+
+- The world never holds it, so however many a tick emits, they add nothing to the world's hash, a save or a captured moment. A hash check every tick costs what it costs without them.
+- The frame stage, the input stage, `Sound.on` and a UI's `ui.events` hear it as they hear any event, once each, and once when a rollback runs its tick again. `app.inspect().events` lists it with the rest of the last tick's events.
+- The tick doesn't read it. A system of the tick or a handler that reads it throws, and the emitter that `Event.Emitter` gives for it has no `read`. To read an event in the tick too, define it without the option.
+- Adding the option to an event a game already emits changes the world's hash after each tick that emits it, so a recording made before fails its hash checks.
+
 ## Define and issue an action
 
 An action is how anything outside the simulation changes the game, such as a player's move, a UI button or a message from another machine.

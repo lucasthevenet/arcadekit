@@ -510,6 +510,35 @@ describe("a replay that checks itself", () => {
   );
 
   it.effect(
+    "passes a hash check every tick in a build that emits events only code outside the game reads, which the recorded build did not",
+    () =>
+      Effect.gen(function* () {
+        const Glinted = Event.define(
+          "rp/Glinted",
+          Schema.Struct({ x: Schema.Number }),
+          { readers: "outside" }
+        );
+        let glints = 0;
+        const Glint = System.tick("rp/Glint", function* () {
+          const glinted = yield* Event.Emitter(Glinted);
+          (yield* Query.View(Lying)).each(({ x }) => {
+            glinted.emit({ x });
+            glints++;
+          });
+        });
+        const recorded = yield* record({ ticks: 120, hashEvery: 1 });
+        const replayed = yield* replayInto(
+          { faulty: Glint, hashEvery: 1 },
+          recorded.recording
+        );
+        expect(replayed.stopped).toBeUndefined();
+        expect(replayed.tick).toBe(120);
+        expect(replayed.hash).toBe(recorded.hashes.at(-1));
+        expect(glints).toBeGreaterThan(120);
+      })
+  );
+
+  it.effect(
     "stops at the tick it diverged on, not at the next refused action",
     () =>
       Effect.gen(function* () {

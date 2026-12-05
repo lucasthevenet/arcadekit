@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import {
   Cause,
   Context,
@@ -1048,6 +1048,92 @@ describe("what the frame stage reads", () => {
         expect(saved[0]).toEqual(saved[1]);
       })
   );
+
+  describe("an event that only code outside the simulation reads", () => {
+    const Shown = Event.define("fr/Shown", Schema.Struct({ at: Schema.Int }), {
+      readers: "outside",
+    });
+    const Show = System.tick("fr/Show", function* () {
+      (yield* Event.Emitter(Shown)).emit({ at: (yield* Time).tick });
+    });
+
+    it.effect(
+      "is heard once by the frame stage, the input stage and outside code, and never waits in the world",
+      () =>
+        Effect.gen(function* () {
+          const heard = { frame: [] as number[], input: [] as number[] };
+          const Draw = System.frame("fr/Draw", function* () {
+            heard.frame.push(
+              ...(yield* Event.Reader(Shown)).read().map(({ at }) => at)
+            );
+          });
+          const Keys = System.input("fr/Keys", function* () {
+            heard.input.push(
+              ...(yield* Event.Reader(Shown)).read().map(({ at }) => at)
+            );
+          });
+          let bus: Event.ReadingEvents | undefined;
+          const Keep = System.tick("fr/Keep", function* () {
+            bus = yield* Effect.service(Events);
+          });
+          const app = yield* App.make(
+            App.define({ systems: [Show, Keep, Draw, Keys] })
+          ).pipe(Seed.withSeed(0));
+          yield* app.input();
+          yield* app.tick(1);
+          yield* app.frame();
+          const outside = bus!.handle(Shown);
+          yield* app.input();
+          yield* app.tick(1);
+          yield* app.tick(1);
+          yield* app.frame();
+          yield* app.input();
+          yield* app.frame();
+          yield* app.input();
+          expect(heard).toEqual({ frame: [1, 2, 3], input: [1, 2, 3] });
+          expect(outside.read().map(({ at }) => at)).toEqual([2, 3]);
+          expect(outside.read()).toEqual([]);
+          const { events, stores } = yield* app.inspect();
+          expect(events).toEqual({ "fr/Shown": [{ at: 3 }] });
+          expect(stores[Event.STORE]).toBeUndefined();
+        })
+    );
+
+    it.effect(
+      "is read by no code of the tick: a read there throws, and says where to read it",
+      () =>
+        Effect.gen(function* () {
+          const refusal =
+            /^The event "fr\/Shown" was read by the code of the tick, which doesn't read an event defined with readers: "outside": the world doesn't hold it\. Read it in a system of the frame stage or the input stage, or define it without that option\.$/;
+          const Asks = System.tick("fr/Asks", function* () {
+            yield* Event.Reader(Shown);
+          });
+          const Reads = System.tick("fr/Reads", function* () {
+            (yield* Event.Reader(Shown)).read();
+          });
+          const asking = yield* App.make(
+            App.define({ systems: [Show, Asks] })
+          ).pipe(Seed.withSeed(0));
+          yield* asking.tick(1);
+          const reading = yield* App.make(
+            App.define({ systems: [Show, Reads] })
+          ).pipe(Seed.withSeed(0));
+          expect(yield* thrown(reading.tick(1))).toThrow(refusal);
+          const Shine = Action.define("fr/Shine");
+          const wider: Event.Event<{ readonly at: number }> = Shown;
+          const shine = Action.handler(Shine, function* () {
+            const shown = yield* Event.Emitter(Shown);
+            expectTypeOf(shown).not.toHaveProperty("read");
+            shown.emit({ at: 0 });
+            (yield* Event.Emitter(wider)).read();
+          });
+          const handled = yield* App.make(
+            App.define({ handlers: [shine] })
+          ).pipe(Seed.withSeed(0));
+          expect(yield* thrown(handled.dispatch(Shine))).toThrow(refusal);
+        })
+    );
+  });
 });
 
 describe("a frame stage that is checked", () => {
