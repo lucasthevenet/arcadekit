@@ -1,9 +1,9 @@
 ---
 title: "Capturing and rewinding"
-description: "Timeline captures a moment of an app's game in memory and puts the same app back to it, for an undo, a search ahead, a rewind mechanic or a tool."
+description: "Timeline captures a moment of an app's game in memory, reads what the game held then, and puts the same app back to it, for an undo, a search ahead, a rewind mechanic or a tool."
 ---
 
-A **moment** is an app's game captured in memory. `Timeline` puts the same app back to a moment, for an undo, a search ahead, a rewind mechanic or a tool. A [rollback session](sessions.md#run-ahead-of-the-network) rewinds this way each time a prediction was wrong.
+A **moment** is an app's game captured in memory. `Timeline` puts the same app back to a moment, for an undo, a search ahead, a rewind mechanic or a tool. A [rollback session](sessions.md#run-ahead-of-the-network) rewinds this way each time a prediction was wrong. `Timeline` also reads what the game held at a moment, while the game stays where it is.
 
 ## Capture a moment and rewind to it
 
@@ -30,6 +30,44 @@ const program = Effect.gen(function* () {
 - A rewind leaves state outside the world as it is, such as a variable of a module. [Prepare a game for online play](sessions.md#prepare-a-game-for-online-play) says what to keep in the world.
 - A `Field.transient` field keeps its value through a rewind in a table that nothing changed since the moment: no loop or `world.set` wrote its component there, and no entity joined or left the table. Elsewhere it is `undefined`, and the system that builds it builds it again. A cache in a transient field survives a rewind past ticks that didn't touch what it caches.
 - Capture and rewind cost what changed since the last capture, not the size of the world. A table counts as changed for a component when a loop of a query that [writes](queries.md#name-what-a-query-writes) it visits the table, even if the loop writes nothing, or when `world.set` writes it, or when an entity joins or leaves the table. See [performance](performance.md#hashing-snapshots-and-rewinds).
+
+## Read a moment without going back
+
+```ts
+import { App, Field, Plugin, Singleton, System, Timeline } from "arcadekit";
+import { Effect } from "effect";
+
+const Score = Singleton.define(
+  "game/Score",
+  { points: Field.i32 },
+  { points: 0 }
+);
+const Count = System.tick("game/Count", function* () {
+  (yield* Singleton.Write(Score)).points += 1;
+});
+const Game = Plugin.make("game/Game", { systems: [Count] });
+
+const program = Effect.gen(function* () {
+  const app = yield* Effect.acquireRelease(
+    App.make(App.define({ plugins: [Game] })),
+    (made) => made.close
+  );
+  yield* app.tick(1 / 60);
+  const moment = yield* Timeline.capture(app);
+  yield* app.tick(1 / 60);
+  const then = Timeline.contents(moment);
+  console.log(then.tick, then.singletons["game/Score"]); // 1 { points: 1 }
+  console.log((yield* app.inspect()).tick); // 2: the read moved nothing
+}).pipe(Effect.scoped);
+```
+
+`Timeline.contents(moment)` gives what the game held at the moment: its `tick`, its `entities`, its `singletons` and its `stores`, as [`app.inspect()`](debugging.md#inspect-an-app) gave them then.
+
+- It reads the moment alone. The game stays where it is and plays on as it would have, with the same hash, contents and next ticks.
+- It reads a moment of any app of the program, even one of a future that a rewind gave up.
+- A `Field.transient` field isn't there, since a moment holds no copy of it.
+- It makes its objects for the call, but for the value of a `json` or `ref` field, which is the one the moment holds and the game may hold too. Don't write to it.
+- It throws for a moment that `Timeline.capture` didn't take.
 
 ## Keep an undo stack
 
@@ -113,7 +151,7 @@ A game is kept in one of five ways, each with a name of its own:
 
 | It is | Holds | Made by | For |
 | --- | --- | --- | --- |
-| A **moment**, `Timeline.Moment` | The game, in memory | `Timeline.capture(app)` | Going back in the same app: an undo, a rollback |
+| A **moment**, `Timeline.Moment` | The game, in memory | `Timeline.capture(app)` | Going back in the same app: an undo, a rollback. Showing the game as it was, with `Timeline.contents` |
 | A **save**, `Save.Save` | The game, as bytes it encodes to | `Save.make(app)` | Going on later, in this app with `Save.load` or in another with `App.make` |
 | A **recording**, `Replay.Recording` | How the game began, and its log | `Replay.record(app)` | Playing the game again: `Replay.verify`, `Replay.play` |
 | A **snapshot** | A world, as bytes | `world.snapshot()` | What a save holds of the world, and the storage core's own copy of one |

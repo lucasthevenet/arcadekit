@@ -3,6 +3,8 @@ import { Cause, Exit, Schema } from "effect";
 import { Intake } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { READER } from "./App/stage.ts";
+import { placesOf } from "./Ecs/changes.ts";
+import type { SavedChanges } from "./Ecs/changes.ts";
 import type { CommandBuffer } from "./Ecs/commands.ts";
 import type { Entity } from "./Ecs/component.ts";
 import { readSingleton, readSnapshot, writeSnapshot } from "./Ecs/contents.ts";
@@ -10,7 +12,7 @@ import type { SnapshotContents } from "./Ecs/contents.ts";
 import { SnapshotError } from "./Ecs/snapshot.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { Encoded, Store } from "./Ecs/Store.ts";
-import type { World } from "./Ecs/World.ts";
+import type { World, Moment as WorldMoment } from "./Ecs/World.ts";
 import { EventBus } from "./EventBus.ts";
 import type { Migration } from "./Migrate.ts";
 import { Names, makeMoves, refuseTwoNames } from "./MigrateMoves.ts";
@@ -426,12 +428,14 @@ export const VisitsData = Schema.Array(
  * Where each system of the tick and each handler has got to in what changed:
  * what its change queries have yet to visit. The world keeps the logs; this
  * puts them in its snapshot, so that a loaded game goes on as the saved one
- * did. The frame and input stages' own places are not the game's: a loaded
- * game has everything still to draw.
+ * did. Its moment holds every reader's place, the frame and input stages'
+ * among them, and a snapshot holds the places of the readers `saved`
+ * accepts: the frame and input stages' own places are not the game's, and a
+ * loaded game has everything still to draw.
  *
  * @internal
  */
-export class Visits implements Store<undefined> {
+export class Visits implements Store<readonly SavedChanges[]> {
   readonly name = VISITS;
   // The world's own logs refuse what a frozen world refuses.
   readonly betweenTicks = true;
@@ -456,20 +460,18 @@ export class Visits implements Store<undefined> {
     this.world.restoreChanges(saved.value);
   }
 
-  // A moment's are kept by whoever captures it, who says whose it holds.
-  capture(): undefined {
-    return undefined;
+  /** Every reader's place now: what `world.saveChanges()` gives. */
+  capture(): readonly SavedChanges[] {
+    return this.world.saveChanges();
   }
 
-  /**
-   * What the world's logs hold now, of the readers whose place a snapshot
-   * holds. Its moment holds none of it.
-   */
-  encode(): Encoded | undefined {
-    const saved = this.world.saveChanges(this.saved);
+  /** The places a snapshot holds of a moment: those of the readers `saved` accepts. */
+  encode(moment: readonly SavedChanges[]): Encoded | undefined {
+    const saved = placesOf(moment, this.saved);
     return saved.length === 0 ? undefined : { saved, hashed: undefined };
   }
 
+  // The world puts back its own logs, from the places its rewind is given.
   rewind(): void {}
 
   // The world empties its own logs.
@@ -481,6 +483,23 @@ export class Visits implements Store<undefined> {
 
   commit(): void {}
 }
+
+/**
+ * What a moment of an app's world holds of where every reader had got to:
+ * what `Visits` captured.
+ *
+ * @internal
+ */
+export const visitsIn = (moment: WorldMoment): readonly SavedChanges[] => {
+  for (const [store, held] of moment.stores) {
+    if (store instanceof Visits) {
+      return held as readonly SavedChanges[];
+    }
+  }
+  throw new Error(
+    "A moment of a world with no store of where its readers had got to was read as one of an app's."
+  );
+};
 
 /**
  * Attaches to a world the stores an app keeps in its world, before the world

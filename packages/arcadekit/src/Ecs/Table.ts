@@ -8,7 +8,6 @@
 import { growColumn, makeColumn, moveRow } from "./Column.ts";
 import type { Column } from "./Column.ts";
 import {
-  NO_ENTITY,
   entityIndex,
   entityOf,
   idOf,
@@ -21,6 +20,8 @@ import type {
   FieldKind,
   NumberColumn,
 } from "./component.ts";
+import { NO_ENTITY, isKept } from "./fieldKinds.ts";
+import type { KindsWith } from "./fieldKinds.ts";
 import { refuseUnsaved } from "./format.ts";
 
 /** A component's columns, by field. @internal */
@@ -43,9 +44,11 @@ export interface Versions {
  */
 export interface Kept {
   readonly table: Table;
+  /** The table's components, in order of name. */
+  readonly components: readonly ComponentDef[];
   readonly count: number;
   readonly entities: Float64Array;
-  /** By component id. A `transient` field has no copy. */
+  /** By component id. A field of a kind a moment keeps no copy of, a `transient` one, has none. */
   readonly columns: readonly (Readonly<Record<string, Column>> | undefined)[];
 }
 
@@ -79,12 +82,28 @@ export const growColumns = (
 
 /**
  * What a field holds where its value is not given, whether the whole value
- * was left out or the one field, which JavaScript and a cast allow. A number
- * is 0: written as it came, an undefined would be NaN in a column of floats.
- * An entity is none, since 0 is the id of the first entity a world spawns.
+ * was left out or the one field, which JavaScript and a cast allow. It is the
+ * kind's `blank` in `FIELD_KINDS`. A number is 0, since an undefined would be
+ * NaN in a column of floats. An entity is none, since 0 is the id of the
+ * first entity a world spawns.
+ *
+ * It compares the kind and reads no table, since a spawn asks it for each
+ * field of each row that it gives no value. Each branch gives the kind to a
+ * variable of the kinds whose `blank` it returns, so a kind that the
+ * comparison and the table answer apart is a compile error.
  */
-const notGiven = (kind: FieldKind): unknown =>
-  isBoxed(kind) ? undefined : kind === "entity" ? NO_ENTITY : 0;
+const notGiven = (kind: FieldKind): unknown => {
+  if (kind === "entity") {
+    const _none: KindsWith<"blank", typeof NO_ENTITY> = kind;
+    return NO_ENTITY;
+  }
+  if (kind === "json" || kind === "ref" || kind === "transient") {
+    const _undefined: KindsWith<"blank", undefined> = kind;
+    return undefined;
+  }
+  const _zero: KindsWith<"blank", 0> = kind;
+  return 0;
+};
 
 /**
  * Writes one row of a component, a number that isn't given as 0 and an entity
@@ -124,16 +143,24 @@ export const writeRow = (
   }
 };
 
-/** Reads one row of a component as an object, a `Field.array` copied. @internal */
+/**
+ * Reads one row of a component as an object, a `Field.array` copied. With
+ * `kept`, it reads a moment's copy, which has only the fields `FIELD_KINDS`
+ * keeps a copy of, and leaves the others out. @internal
+ */
 export const readRow = (
   def: ComponentDef,
-  cols: Columns,
-  row: number
+  cols: Readonly<Columns>,
+  row: number,
+  kept = false
 ): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (let f = 0; f < def.fields.length; f++) {
     const name = def.fields[f];
     const length = def.lengths[f];
+    if (kept && !isKept(def.kinds[f]!)) {
+      continue;
+    }
     out[name!] =
       length === undefined
         ? cols[name!]![row]
@@ -213,10 +240,11 @@ export class Table {
   readonly addEdges: Map<number, Table> = new Map();
   readonly removeEdges: Map<number, Table> = new Map();
   /**
-   * The table's components in order of name. `defs` is in order of id, which
-   * depends on the order the program happened to define its components in.
+   * The table's components in order of name, as a snapshot and the hash list
+   * them. `defs` is in order of id, which depends on the order the program
+   * happened to define its components in.
    */
-  readonly defsByName: readonly ComponentDef[];
+  readonly components: readonly ComponentDef[];
 
   /** The version when a row was last pushed or removed. */
   shaped = 0;
@@ -231,11 +259,6 @@ export class Table {
   entitiesHash = 0;
   entitiesHashedAt = -1;
 
-  /** Its components as a snapshot lists them, in order of name. */
-  get components(): readonly ComponentDef[] {
-    return this.defsByName;
-  }
-
   constructor(
     readonly index: number,
     readonly defs: readonly ComponentDef[],
@@ -244,7 +267,7 @@ export class Table {
   ) {
     this.capacity = capacity;
     this.entities = new Float64Array(capacity);
-    this.defsByName = defs.toSorted(byName);
+    this.components = defs.toSorted(byName);
     for (const def of defs) {
       this.ids.add(def.id);
       this.columns[def.id] = makeColumns(def, capacity);
@@ -262,9 +285,9 @@ export class Table {
 
   /**
    * Puts back the columns of a moment that changed since `since`, so that it
-   * holds the moment's rows again. A `transient` field of a component that is
-   * put back is left `undefined`, and one of a component that is not keeps
-   * its values.
+   * holds the moment's rows again. A field the moment keeps no copy of, a
+   * `transient` one, is left `undefined` in a component that is put back, and
+   * keeps its values in one that is not.
    */
   putBack(kept: Kept, since: number): void {
     const now = this.version.now;
@@ -284,7 +307,7 @@ export class Table {
         if (!restore) {
           continue;
         }
-        if (kind === "transient") {
+        if (!isKept(kind)) {
           (col as unknown[]).fill(undefined, 0, Math.max(was, count));
         } else {
           const from = kept.columns[id]![def.fields[f]!]!;
@@ -339,7 +362,7 @@ export class Table {
       refuseUnsaved(def, cols, count);
       const copy: Record<string, Column> = {};
       for (let f = 0; f < def.fields.length; f++) {
-        if (def.kinds[f] !== "transient") {
+        if (isKept(def.kinds[f]!)) {
           const name = def.fields[f]!;
           copy[name] = cols[name]!.slice(0, count * (def.lengths[f] ?? 1));
         }
@@ -350,7 +373,13 @@ export class Table {
       last !== undefined && this.shaped <= since
         ? last.entities
         : this.entities.slice(0, count);
-    const kept = { table: this, count, entities, columns };
+    const kept = {
+      table: this,
+      components: this.components,
+      count,
+      entities,
+      columns,
+    };
     this.kept = kept;
     this.keptAt = at;
     return kept;
@@ -406,8 +435,10 @@ export class Table {
 /** A sparse set as a moment holds it. @internal */
 export interface KeptSet {
   readonly set: SparseSet;
+  readonly def: ComponentDef;
   readonly count: number;
-  readonly members: Uint32Array;
+  /** A copy of the set's `dense`: the index of each member. */
+  readonly dense: Uint32Array;
   readonly columns: Readonly<Record<string, Column>>;
 }
 
@@ -476,7 +507,8 @@ export class SparseSet {
 
   /**
    * Puts back what a moment kept of it, or empties it when the moment had
-   * none. Its `transient` fields are left `undefined`.
+   * none. A field the moment keeps no copy of, a `transient` one, is left
+   * `undefined`.
    */
   putBack(kept: KeptSet | undefined): void {
     const { def, dense, sparse } = this;
@@ -486,16 +518,16 @@ export class SparseSet {
     const was = this.count;
     const count = kept?.count ?? 0;
     if (kept !== undefined) {
-      dense.set(kept.members);
+      dense.set(kept.dense);
       for (let i = 0; i < count; i++) {
-        sparse[kept.members[i]!] = i;
+        sparse[kept.dense[i]!] = i;
       }
     }
     for (let f = 0; f < def.fields.length; f++) {
       const kind = def.kinds[f]!;
       const name = def.fields[f]!;
       const col = this.columns[name]!;
-      if (kind === "transient") {
+      if (!isKept(kind)) {
         (col as unknown[]).fill(undefined, 0, Math.max(was, count));
       } else if (isBoxed(kind)) {
         const to = col as unknown[];
@@ -522,7 +554,7 @@ export class SparseSet {
       refuseUnsaved(def, this.columns, count);
       const columns: Record<string, Column> = {};
       for (let f = 0; f < def.fields.length; f++) {
-        if (def.kinds[f] !== "transient") {
+        if (isKept(def.kinds[f]!)) {
           const name = def.fields[f]!;
           columns[name] = this.columns[name]!.slice(
             0,
@@ -530,7 +562,13 @@ export class SparseSet {
           );
         }
       }
-      kept = { set: this, count, members: this.dense.slice(0, count), columns };
+      kept = {
+        set: this,
+        def,
+        count,
+        dense: this.dense.slice(0, count),
+        columns,
+      };
       this.kept = kept;
     }
     this.keptAt = at;

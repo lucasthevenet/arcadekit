@@ -1,7 +1,8 @@
 /**
  * Stores: state a world holds for someone else, beside its components. An
  * app keeps the events waiting to be read in one, the actions queued for the
- * next tick in another, and its log in a third.
+ * next tick in another, where its change queries had got to in a third, and
+ * its log in a fourth.
  *
  * A store is the one place that knows how its state is kept. The world knows
  * only that it has stores, and asks each of them the same things: what it
@@ -75,8 +76,9 @@ export interface Store<M = unknown> {
   load(data: unknown): void;
   /**
    * What it holds now, in memory, for `rewind` to put back and `encode` to
-   * read. A store of what the world keeps itself, such as what an app's
-   * change queries have yet to visit, captures nothing.
+   * read. A store of what the world keeps itself, such as where an app's
+   * change queries have got to, captures a copy of it, and leaves putting it
+   * back to the world.
    */
   capture(): M;
   /**
@@ -85,9 +87,7 @@ export interface Store<M = unknown> {
    * neither. One walk of the moment makes every part, so each payload goes
    * through its codec once. It reads the moment alone, so a moment captured
    * before encodes as it was then, unless a payload it holds was written to
-   * since: a moment holds payloads by reference. The store of what an app's
-   * change queries have yet to visit is the exception. Its moment holds none
-   * of it, and it reads the world as it is now. It doesn't throw.
+   * since: a moment holds payloads by reference. It doesn't throw.
    */
   encode(moment: M): Encoded | undefined;
   /** Puts back what `capture` returned, in a store that holds nothing. */

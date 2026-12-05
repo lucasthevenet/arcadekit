@@ -298,10 +298,10 @@ export interface Any<E = unknown> {
    * A driver set to tick only when needed checks it. A game that moves only
    * when its player does then stands still in between, and one with a clock
    * running or a body in flight ticks for as long as they change the world.
-   * A new app isn't settled until it has ticked. A save holds whether the
-   * game was at rest, so an app made from a save of a game at rest, or one
-   * that loads it with `Save.load`, is settled, and runs no tick before its
-   * first action.
+   * A new app isn't settled until it has ticked. A save taken while the app
+   * is settled holds that, so an app made from the save, or one that loads
+   * it with `Save.load`, is settled, and runs no tick before its first
+   * action.
    *
    * **Gotchas**
    *

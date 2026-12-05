@@ -1,10 +1,15 @@
 /**
  * What a world keeps beside its tables: where an entity that is not placed
- * stands, the instance of a singleton, and what a transaction saved.
+ * stands, the instance of a singleton, what a moment keeps of a singleton,
+ * and what a transaction saved.
  *
  * No Effect dependency.
  */
+import { makeColumn } from "./Column.ts";
+import type { Column } from "./Column.ts";
 import type { ComponentDef } from "./component.ts";
+import { isKept } from "./fieldKinds.ts";
+import type { HeldSingle } from "./Holding.ts";
 import type { Columns, SparseSet, Table } from "./Table.ts";
 
 /** Where the record of an entity whose spawn is not applied yet points. */
@@ -35,9 +40,64 @@ export interface Single {
   hashedAt: number;
   /** Whether it has a `Field.array`, which is written in place. */
   readonly arrays: boolean;
-  /** The row the last moment kept of it, and the version it was kept at. */
-  kept: Readonly<Record<string, unknown>> | undefined;
+  /** What the last moment kept of it, and the version it was kept at. */
+  kept: KeptSingle | undefined;
   keptAt: number;
+}
+
+/**
+ * A singleton as a moment holds it: its row of values, which nothing writes,
+ * and whether the world had written it. A later moment holds the same one
+ * while the singleton is not written. It is the `HeldSingle` its moment's
+ * holding lists, and gives the walks its row as one-row columns, which it
+ * makes the first time a walk asks for them, and keeps. A capture and a
+ * rewind make none, so that a capture copies only a `Field.array`.
+ *
+ * @internal
+ */
+export class KeptSingle implements HeldSingle {
+  readonly def: ComponentDef;
+  /** The one-row columns, once a walk has asked for them. */
+  private made: Columns | undefined = undefined;
+
+  constructor(
+    /** The singleton it is of. */
+    readonly single: Single,
+    /**
+     * Its value by field: a field's value, a copy of a `Field.array`, and
+     * nothing of a field of a kind a moment keeps no copy of, a `transient`
+     * one.
+     */
+    readonly row: Readonly<Record<string, unknown>>,
+    readonly written: boolean
+  ) {
+    this.def = single.def;
+  }
+
+  /** Its row as one-row columns, without a field it has nothing of. */
+  get columns(): Readonly<Columns> {
+    if (this.made === undefined) {
+      const { def, row } = this;
+      const made: Columns = {};
+      for (let f = 0; f < def.fields.length; f++) {
+        const kind = def.kinds[f]!;
+        if (!isKept(kind)) {
+          continue;
+        }
+        const name = def.fields[f]!;
+        if (def.lengths[f] === undefined) {
+          const column = makeColumn(kind, 1);
+          column[0] = row[name];
+          made[name] = column;
+        } else {
+          // The copy is the column of a `Field.array`'s one row.
+          made[name] = row[name] as Column;
+        }
+      }
+      this.made = made;
+    }
+    return this.made;
+  }
 }
 
 /** What a transaction saved before a write: one row, or whole columns. @internal */

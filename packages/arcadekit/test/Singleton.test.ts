@@ -10,7 +10,7 @@ import {
   writeSnapshot,
 } from "../src/Ecs/index.ts";
 import { Component } from "../src/Ecs/index.ts";
-import { END, KIND_CODES, MAGIC, Writer } from "../src/Ecs/snapshot.ts";
+import { END, MAGIC, Writer } from "../src/Ecs/snapshot.ts";
 import {
   Action,
   App,
@@ -486,9 +486,8 @@ describe("a singleton in a snapshot", () => {
     const body = world.spawn(Body.of({ x: 5 }));
     world.singleton(Turn).round = 12;
     // This world as the build that wrote format 3 wrote it: ids of eight
-    // bytes, no stores, and the singletons last.
-    const kind = (name: "f32" | "u8" | "u32"): number =>
-      KIND_CODES.indexOf(name);
+    // bytes, no stores, and the singletons last. A field's type is the byte
+    // that build wrote for it.
     const writer = new Writer(64);
     writer.u32(MAGIC);
     writer.u32(3);
@@ -505,14 +504,14 @@ describe("a singleton in a snapshot", () => {
     writer.u8(0);
     writer.u32(1);
     writer.text("x");
-    writer.u8(kind("f32"));
+    writer.u8(0); // f32
     writer.text("sg/Turn");
     writer.u8(2);
     writer.u32(2);
     writer.text("player");
-    writer.u8(kind("u8"));
+    writer.u8(5); // u8
     writer.text("round");
-    writer.u8(kind("u32"));
+    writer.u8(3); // u32
     // One table, of sg/Body, with one row.
     writer.u32(1);
     writer.u32(1);

@@ -858,6 +858,39 @@ export const variants: Record<string, Variant> = {
     },
   },
 
+  captureSingles: {
+    // A game's clocks and scores: 100 singletons of two numbers each, all
+    // written since the last capture, and nothing else. A pass is the
+    // capture, which copies each.
+    unit: "matches",
+    label: "capture: 100 singletons written since the last, and nothing else",
+    run: () => {
+      // Made here, so that no other variant's program has them.
+      const clocks = Array.from({ length: 100 }, (_, i) =>
+        Component.singleton(
+          `bench/Clock${i}`,
+          { ticks: Field.i32, time: Field.f64 },
+          { ticks: 0, time: 0 }
+        )
+      );
+      const world = new World();
+      return measure(
+        () => {
+          world._capture();
+        },
+        300,
+        80,
+        () => {
+          for (const clock of clocks) {
+            const held = world.singleton(clock);
+            held.ticks += 1;
+            held.time += DT;
+          }
+        }
+      );
+    },
+  },
+
   rewindAll: {
     label: "rewind: every table written since the moment",
     run: () => {

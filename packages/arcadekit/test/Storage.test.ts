@@ -4,7 +4,6 @@ import { CommandBuffer } from "../src/Ecs/commands.ts";
 import {
   Component,
   Field,
-  NO_ENTITY,
   entityIndex,
   entityOf,
   idOf,
@@ -19,6 +18,7 @@ import type {
   ValueOf,
   WritableColumn,
 } from "../src/Ecs/component.ts";
+import { NO_ENTITY } from "../src/Ecs/fieldKinds.ts";
 import type { QuerySpec, Terms } from "../src/Ecs/query.ts";
 import { World } from "../src/Ecs/World.ts";
 import {

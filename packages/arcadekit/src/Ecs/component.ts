@@ -5,6 +5,8 @@
  */
 import { makeColumn } from "./Column.ts";
 import type { Column } from "./Column.ts";
+import { FIELD_KINDS, NO_ENTITY } from "./fieldKinds.ts";
+import type { KindsWith } from "./fieldKinds.ts";
 import type { Frozen, JsonValue } from "./Frozen.ts";
 import type { RelationSchema, RowOf, TargetField } from "./relation.ts";
 import type { Spawned } from "./Spawned.ts";
@@ -65,14 +67,6 @@ const INDEX_RANGE = 1 << INDEX_BITS;
  * slot's last generation is used, the slot is retired.
  */
 export const GENERATIONS = (Number.MAX_SAFE_INTEGER + 1) / INDEX_RANGE;
-/**
- * @internal What a `Field.entity` holds where no entity was given to it, in a
- * component given bare or in a value that leaves it out. It is no id: its
- * generation would be -1, which no slot has, so `isAlive` is false for it and
- * `live` returns undefined. The id 0 is the first entity a world spawns.
- */
-export const NO_ENTITY = -1;
-
 /**
  * The id that names no entity, `Entity.none`.
  *
@@ -173,9 +167,24 @@ export const kindText = (
  * - `json`: plain data, saved and hashed as is.
  * - `ref`: any value, saved and hashed through a codec.
  * - `transient`: neither saved nor hashed.
+ *
+ * `FIELD_KINDS` says which: those whose column is `values`. It compares the
+ * kind and reads no table, since a despawn asks it for each field of each
+ * row it removes. Each branch gives the kind to a variable of the kinds
+ * `FIELD_KINDS` gives that column, so a value added to `column`, or a kind
+ * that the comparison and the table answer apart, is a compile error.
  */
-export const isBoxed = (kind: FieldKind): boolean =>
-  kind === "json" || kind === "ref" || kind === "transient";
+export const isBoxed = (kind: FieldKind): boolean => {
+  if (kind === "json" || kind === "ref" || kind === "transient") {
+    const _values: KindsWith<"column", "values"> = kind;
+    return true;
+  }
+  const _numbers: KindsWith<
+    "column",
+    "f32" | "f64" | "i32" | "u32" | "u16" | "u8"
+  > = kind;
+  return false;
+};
 
 /**
  * Converts the values of a `ref` field to plain data and back. `encode` returns
@@ -262,16 +271,6 @@ export interface ArrayFieldDef<C extends NumberColumn> extends FieldDef<C, C> {
 
 const field = <T, C>(kind: FieldKind): FieldDef<T, C> => ({ kind });
 
-/** @internal The kinds of the number fields, which `Field.array` takes. */
-export const NUMBER_KINDS: readonly (FieldKind | undefined)[] = [
-  "f32",
-  "f64",
-  "i32",
-  "u32",
-  "u16",
-  "u8",
-];
-
 const bool: FieldDef<boolean, Uint8Array> = { kind: "u8", bool: true };
 
 /**
@@ -310,7 +309,7 @@ export const Field = {
     of: FieldDef<number, C>,
     length: number
   ): ArrayFieldDef<C> => {
-    if (!NUMBER_KINDS.includes(of.kind) || of.bool === true) {
+    if (!FIELD_KINDS[of.kind].arrays || of.bool === true) {
       throw new Error(
         `Field.array takes one of the number field types, Field.f32, f64, i32, u32, u16 or u8, and was given a field of kind "${of.bool === true ? "bool" : of.kind}".`
       );
@@ -1299,11 +1298,9 @@ export const bareField = (fieldDef: FieldDef<unknown, unknown>): unknown =>
     ? fieldDef.initial
     : fieldDef.bool === true
       ? false
-      : fieldDef.kind === "entity"
-        ? entityOf(NO_ENTITY)
-        : fieldDef.length !== undefined
-          ? makeColumn(fieldDef.kind, fieldDef.length)
-          : 0;
+      : fieldDef.length !== undefined
+        ? makeColumn(fieldDef.kind, fieldDef.length)
+        : FIELD_KINDS[fieldDef.kind].blank;
 
 const bareOf = <S extends Schema>(schema: S): ValueOf<S> | undefined => {
   const fieldDefs = Object.entries(schema);

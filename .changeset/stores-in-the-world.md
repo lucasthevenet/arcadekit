@@ -14,7 +14,7 @@ A refused action that called `Ticks.more()` has not asked for a tick: the app is
 
 **Breaking**
 
-- `Save.Save` and `Save.Contents` have no `events` and no `changes`: both are in the world. A migration finds the waiting events under `Event.STORE`, the queued actions under `Action.INTAKE` and what change queries have yet to visit under `Save.VISITS`, in `world.stores` of the contents, where it found the first two in `world.lists`. A save's format is 3, and an earlier release's save is refused.
+- `Save.Save` and `Save.Contents` have no `events` and no `changes`: both are in the world. A migration finds the waiting events under `Event.STORE`, the queued actions under `Action.INTAKE` and what change queries have yet to visit under `"arcadekit/changes"`, a name with no constant, in `world.stores` of the contents, where it found the first two in `world.lists`. A save's format is 3, and an earlier release's save is refused.
 - Snapshot format 4 holds stores where it held lists: `SnapshotContents.stores`, each `{ name, data }`, replaces `SnapshotContents.lists`, and `SnapshotStore` replaces `SnapshotList`.
 - `SnapshotProblem` has `"unknown store"` and `"store changed"` in place of `"unknown list"` and `"list changed"`. A waiting event this program doesn't define, or one its schema no longer takes, is `"store changed"`.
 - A world loads what a store held only if it has that store: `new EcsWorld().load(bytes)` refuses the snapshot of an app that held queued actions or waiting events, with `"unknown store"`.

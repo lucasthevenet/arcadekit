@@ -59,24 +59,19 @@ import type {
   SingletonValue,
   ValueOf,
 } from "./component.ts";
-import { read, write } from "./format.ts";
+import { FIELD_KINDS, isKept } from "./fieldKinds.ts";
+import { read } from "./format.ts";
 import type { SnapshotStore } from "./format.ts";
-import {
-  add,
-  addColumn,
-  addColumnPerRow,
-  addData,
-  addString,
-  finish,
-  shapeOf,
-} from "./hash.ts";
+import { shapeOf } from "./hash.ts";
+import { contentsOf, hashOf, snapshotOf, storageOf } from "./Holding.ts";
+import type { Contents, HashCache, Holding } from "./Holding.ts";
 import { QueryView, describeSpec, retract } from "./query.ts";
 import type { Loop, QuerySpec, Terms } from "./query.ts";
 import { Rng } from "./random.ts";
-import { NOT_PLACED, WHOLE } from "./records.ts";
+import { KeptSingle, NOT_PLACED, WHOLE } from "./records.ts";
 import type { Saved, Single } from "./records.ts";
 import type { PatchOf, RelationDef, Targeted } from "./relation.ts";
-import { STORAGES, SnapshotError, WIDTH, corrupt } from "./snapshot.ts";
+import { STORAGES, SnapshotError, corrupt } from "./snapshot.ts";
 import type { Spawned } from "./Spawned.ts";
 import type { Store } from "./Store.ts";
 import type { Columns, Kept, KeptSet, Versions } from "./Table.ts";
@@ -95,55 +90,59 @@ import {
 const FREE = -2;
 /** The number of slots: what an id's generation is multiplied by. */
 const SLOTS = INDEX_MASK + 1;
-/** What `hash` folds in before each singleton, to distinguish it from a sparse set. */
-const SINGLETON = 0x53_49_4e_47;
 /**
- * A singleton's row as a moment keeps it: without its `transient` fields, and
- * with a copy of each `Field.array`. A moment shares the last one kept while
- * the singleton is not written since.
+ * A singleton as a moment keeps it: its row of values, with a copy of each
+ * `Field.array`, and without a field of a kind a moment keeps no copy of. A
+ * moment shares the last one kept while the singleton is not written since.
+ * It makes no column: with a typed array made for each field, a capture of
+ * 100 singletons, each written since the last, measured 15.9 µs against
+ * 6.5 µs (`captureSingles`).
  */
-const keptRow = (single: Single, at: number): Record<string, unknown> => {
+const keptSingle = (single: Single, at: number): KeptSingle => {
   if (single.kept !== undefined && single.version <= single.keptAt) {
     single.keptAt = at;
     return single.kept;
   }
-  const { def } = single;
+  const { columns, def } = single;
   const row: Record<string, unknown> = {};
   for (let f = 0; f < def.fields.length; f++) {
-    if (def.kinds[f] !== "transient") {
-      const column = single.columns[def.fields[f]!]!;
-      row[def.fields[f]!] =
+    if (isKept(def.kinds[f]!)) {
+      const name = def.fields[f]!;
+      const column = columns[name]!;
+      row[name] =
         def.lengths[f] === undefined
           ? column[0]
           : (column as NumberColumn).slice();
     }
   }
-  single.kept = row;
+  const kept = new KeptSingle(single, row, single.written);
+  single.kept = kept;
   single.keptAt = at;
-  return row;
+  return kept;
 };
 
-/** The hash of rows `[0, count)` of a component's columns, on its own. */
-const rowsHash = (
-  def: ComponentDef,
-  columns: Columns,
-  count: number
-): number => {
-  let h = 0;
+/**
+ * Puts back a singleton's row from what a moment kept of it. A field it kept
+ * no copy of takes the singleton's initial value, or what a field holds
+ * where none is given.
+ */
+const putBackSingle = (single: Single, kept: KeptSingle): void => {
+  const { def } = single;
+  const { row } = kept;
   for (let f = 0; f < def.fields.length; f++) {
-    h = addColumn(
-      h,
-      def.kinds[f]!,
-      columns[def.fields[f]!]!,
-      count * (def.lengths[f] ?? 1),
-      def.codecs[f]
-    );
+    const kind = def.kinds[f]!;
+    const name = def.fields[f]!;
+    const to = single.columns[name]!;
+    if (!isKept(kind)) {
+      const initial = single.initial?.[name];
+      to[0] = initial === undefined ? FIELD_KINDS[kind].blank : initial;
+    } else if (def.lengths[f] === undefined) {
+      to[0] = row[name];
+    } else {
+      (to as NumberColumn).set(row[name] as NumberColumn);
+    }
   }
-  return finish(h);
 };
-
-const storageOf = (def: ComponentDef): 0 | 1 | 2 =>
-  def.single ? 2 : def.storage === "sparse" ? 1 : 0;
 
 // ---------------------------------------------------------------------------
 // World
@@ -151,21 +150,24 @@ const storageOf = (def: ComponentDef): 0 | 1 | 2 =>
 
 /**
  * @internal
- * A world at one moment, held in memory: what `_capture` returns and `_rewind`
- * takes. What did not change since the moment before is shared with it.
+ * A world at one moment, held in memory: what `_capture` returns, `_rewind`
+ * takes, and `_hashAt`, `_snapshotAt` and `_contentsAt` read while the world
+ * stays as it is. Nothing writes to it. A table's `Kept`, a column and a
+ * set's `KeptSet` that did not change since the moment before are the same
+ * objects as that moment's, and a singleton's `KeptSingle` too.
  */
 export interface Moment {
   /** The world's version when it was captured: what changed since is later. */
   readonly at: number;
   /** Every table there was, in order. */
   readonly tables: readonly Kept[];
-  /** Every sparse set there was. */
+  /** Every sparse set there was, in the order the world made them. */
   readonly sets: readonly KeptSet[];
-  /** The singletons that had been written, with a copy of their one row. */
-  readonly singles: readonly (readonly [
-    Single,
-    Readonly<Record<string, unknown>>,
-  ])[];
+  /**
+   * Every singleton the world had read or written, in order of name, with a
+   * copy of its one row and whether it was written.
+   */
+  readonly singles: readonly KeptSingle[];
   /** The ids to come: `nextIndex`, and the freed slots with their generations. */
   readonly slots: number;
   readonly alive: number;
@@ -305,8 +307,6 @@ export class World {
   private sparseByName: SparseSet[] | undefined;
   /** Indexed by component id: where in a spawn's inputs it may be, for `_place`. */
   private readonly placedAt: number[] = [];
-  /** Scratch space for `hash`: one state per member of a sparse set. */
-  private memberStates = new Int32Array(64);
 
   /** @internal Depth of query iteration in progress. */
   _iterating = 0;
@@ -1052,7 +1052,9 @@ export class World {
    * the store says.
    *
    * It reads every component of every entity, so it is for tools and not for
-   * a system.
+   * a system. It reads the world where it is, as the hash and a snapshot do.
+   * In an app, `Timeline.contents` gives the same of a moment the app
+   * captured, less its `transient` fields, which a moment holds no copy of.
    */
   contents(): {
     readonly entities: readonly {
@@ -1062,57 +1064,7 @@ export class World {
     readonly singletons: Readonly<Record<string, object>>;
     readonly stores: Readonly<Record<string, unknown>>;
   } {
-    const sparse = [...this.sparseById.values()].toSorted((a, b) =>
-      byName(a.def, b.def)
-    );
-    const entities: { id: Entity; components: Record<string, object> }[] = [];
-    for (let index = 0; index < this.nextIndex; index++) {
-      const id = makeEntity(index, this.gens[index]!);
-      if (!this.isAlive(id)) {
-        continue;
-      }
-      const components: Record<string, object> = {};
-      const tableIndex = this.recTable[index]!;
-      if (tableIndex !== NOT_PLACED) {
-        const table = this.tables[tableIndex]!;
-        for (const def of table.defsByName) {
-          components[def.name] = readRow(
-            def,
-            table.columns[def.id]!,
-            this.recRow[index]!
-          );
-        }
-      }
-      for (const set of sparse) {
-        if (set.has(index)) {
-          components[set.def.name] = readRow(
-            set.def,
-            set.columns,
-            set.sparse[index]!
-          );
-        }
-      }
-      entities.push({ id, components });
-    }
-    const singletons: Record<string, object> = {};
-    for (const single of this.singles
-      .filter((found) => found !== undefined)
-      .toSorted((a, b) => byName(a.def, b.def))) {
-      singletons[single.def.name] = readRow(single.def, single.columns, 0);
-    }
-    const stores: Record<string, unknown> = {};
-    for (const store of this.stores) {
-      const saved = store.encode(store.capture())?.saved;
-      if (saved !== undefined) {
-        // A copy, as a snapshot holds it: `saved` may hold a store's own
-        // payloads.
-        stores[store.name] =
-          typeof saved === "object" && saved !== null
-            ? JSON.parse(JSON.stringify(saved))
-            : saved;
-      }
-    }
-    return { entities, singletons, stores };
+    return contentsOf(this.holding);
   }
 
   /**
@@ -1296,12 +1248,12 @@ export class World {
       }
       single = this.single(spec.component);
       single.initial = spec.initial;
-      writeRow(spec.component, single.columns, 0, spec.initial);
+      this.unwrite(single);
     } else if (single.initial === undefined) {
       // Made by a load, which knew its fields and not its initial value.
       single.initial = spec.initial;
       if (!single.written) {
-        writeRow(spec.component, single.columns, 0, spec.initial);
+        this.unwrite(single);
       }
     }
     if (options?.writes === true && single.arrays) {
@@ -1317,6 +1269,16 @@ export class World {
    */
   holds<S extends Schema>(spec: SingletonSpec<S>): boolean {
     return this.singles[spec.component.id]?.written === true;
+  }
+
+  /**
+   * Gives a singleton its initial value, as one never written, and marks it
+   * changed, so that the hash and a moment read it anew.
+   */
+  private unwrite(single: Single): void {
+    single.written = false;
+    single.version = this.version.now;
+    writeRow(single.def, single.columns, 0, single.initial);
   }
 
   /** Returns a singleton's instance, creating it if needed with every field zero. */
@@ -1391,12 +1353,11 @@ export class World {
     single.version = this.version.now;
   }
 
-  /** Returns the singletons that have been written, in order of name. */
-  private writtenSingles(): Single[] {
-    this.singlesByName ??= this.singles
+  /** Returns every singleton the world has read or written, in order of name. */
+  private singlesInOrder(): Single[] {
+    return (this.singlesByName ??= this.singles
       .filter((single) => single !== undefined)
-      .toSorted((a, b) => byName(a.def, b.def));
-    return this.singlesByName.filter((single) => single.written);
+      .toSorted((a, b) => byName(a.def, b.def)));
   }
 
   // --- freezing ---------------------------------------------------------------
@@ -1976,6 +1937,8 @@ export class World {
    * world with a spawn that a `CommandBuffer` queued and hasn't applied, and a
    * store that holds what has no saved form, such as an event its schema
    * refuses, with what the store says of it.
+   *
+   * It reads each column where it is, and copies none.
    */
   snapshot(): Uint8Array {
     return this.snapshotOf(true);
@@ -1983,70 +1946,7 @@ export class World {
 
   /** `snapshot()`, with what the stores hold or without it. */
   private snapshotOf(withStores: boolean): Uint8Array {
-    this.refuseUnplaced();
-    const { tables } = this;
-    let estimate = 256 + this.nextIndex * 4 + this.freeList.length * 4;
-    for (const table of tables) {
-      estimate += 64 + table.count * 8;
-      for (const def of table.defs) {
-        for (let f = 0; f < def.kinds.length; f++) {
-          const kind = def.kinds[f]!;
-          estimate +=
-            table.count *
-            (isBoxed(kind) ? 8 : WIDTH[kind as "f32"] * (def.lengths[f] ?? 1));
-        }
-      }
-    }
-    const sets = this.sparseSetsByName().filter((set) => set.count > 0);
-    const singles = this.writtenSingles();
-
-    // The components that hold anything, or have a table.
-    const used = new Set<ComponentDef>();
-    for (const table of tables) {
-      for (const def of table.defs) {
-        used.add(def);
-      }
-    }
-    for (const set of sets) {
-      used.add(set.def);
-    }
-    for (const single of singles) {
-      used.add(single.def);
-    }
-    const stores: SnapshotStore[] = [];
-    if (withStores) {
-      for (const store of this.stores) {
-        const encoded = store.encode(store.capture());
-        if (encoded?.refused !== undefined) {
-          throw new SnapshotError("cannot be saved", encoded.refused);
-        }
-        if (encoded?.saved !== undefined) {
-          stores.push({ name: store.name, data: encoded.saved });
-        }
-      }
-    }
-    return write<ComponentDef, Table>({
-      estimate,
-      random: this.random.state,
-      generations: this.gens,
-      slots: this.nextIndex,
-      freed: this.freeList,
-      components: Array.from(used).toSorted(byName),
-      storage: storageOf,
-      singletons: singles.map((single) => ({
-        component: single.def,
-        columns: single.columns,
-      })),
-      stores,
-      tables,
-      columns: (table, def) => table.columns[def.id]!,
-      sparse: sets.map((set) => ({
-        component: set.def,
-        count: set.count,
-        members: set.dense,
-        columns: set.columns,
-      })),
-    });
+    return snapshotOf(this.holding, withStores);
   }
 
   /**
@@ -2107,9 +2007,7 @@ export class World {
     // stores the ones that were attached, empty.
     for (const single of this.singles) {
       if (single !== undefined) {
-        single.written = false;
-        single.version = this.version.now;
-        writeRow(single.def, single.columns, 0, single.initial);
+        this.unwrite(single);
       }
     }
     for (const store of this.stores) {
@@ -2517,7 +2415,8 @@ export class World {
    * again costs about 1.4 ns per 32-bit field per entity, measured, with an
    * entity's id counting as two fields when rows were added or removed: 0.57
    * ms for 100,000 entities whose four float fields were all written. A field
-   * of a sparse component costs about four times as much.
+   * of a sparse component costs about four times as much. It reads each
+   * column where it is, and copies none.
    */
   hash(): number {
     return this.hashing(true, undefined, false);
@@ -2557,144 +2456,152 @@ export class World {
   ): number {
     // A write from here on is later than what is cached.
     const at = full ? this.version.now : this.version.now++;
+    return hashOf(this.holding, { at, full, betweenTicks, without: clock });
+  }
+
+  /** What `holding` gives, once a walk has asked for it. */
+  private holdingMade: Holding | undefined;
+
+  /**
+   * What the world holds as it is: its own tables, sets, singletons and
+   * stores, read where they are, with nothing copied. Made the first time a
+   * walk reads the world, and kept. A world that made it with itself took
+   * 27% to 41% longer to load a snapshot into, measured (`load`, the median
+   * and the fastest of 12 runs): the garbage collector ran 28 to 30 full
+   * collections during the benchmark where it ran 2.
+   */
+  private get holding(): Holding {
+    return (this.holdingMade ??= new World.HoldingNow(this));
+  }
+
+  /**
+   * The holding of a world as it is, and its hash cache, the same parts: a
+   * getter for each part, so that each walk reads the world as it is then.
+   * It replaces an array as it grows, and its counts change. A class, so
+   * that a walk reads its getters as it reads a field: V8 keeps an object
+   * literal of getters as a dictionary, and with one a hash of a world of 100
+   * tables, none written since the last, measured 6.0 µs against 5.1 µs.
+   */
+  private static readonly HoldingNow = class implements Holding, HashCache {
+    readonly past = false;
+    readonly cache: HashCache = this;
+    constructor(private readonly world: World) {}
+    get slots() {
+      return this.world.nextIndex;
+    }
+    get alive() {
+      return this.world.alive;
+    }
+    get freed() {
+      return this.world.freeList;
+    }
+    get generations() {
+      return this.world.gens;
+    }
+    get tables() {
+      return this.world.tables;
+    }
+    get sets() {
+      return this.world.sparseSetsByName();
+    }
+    get singles() {
+      return this.world.singlesInOrder();
+    }
+    get random() {
+      return this.world.random.state;
+    }
+    get stores() {
+      return this.world.stores;
+    }
+    heldBy(s: number): unknown {
+      return this.world.stores[s]!.capture();
+    }
+    get shapes() {
+      return this.world.shapes;
+    }
+  };
+
+  /**
+   * What the world held at a moment it captured, from what the moment kept:
+   * the ids to come, the tables, the sets and the singletons as they were,
+   * and each store's moment. The generation of each slot is worked out from
+   * the entities and the freed slots the moment holds, once in each read of
+   * the moment that asks for it. A singleton's columns are made once, by the
+   * first read of any moment that holds its `KeptSingle` and asks for them.
+   */
+  private holdingAt(moment: Moment, call: string): Holding {
+    if (!this.moments.has(moment)) {
+      throw new Error(
+        `World.${call}() was given a moment that this world did not capture.`
+      );
+    }
     const { shapes } = this;
-    // The ids to come: the next unused index, then the freed slots in the
-    // order they will be reused, each with the generation it will get.
-    let h = add(add(0, this.nextIndex), this.alive);
-    const { freeList, gens } = this;
-    h = add(h, freeList.length);
-    for (let i = 0; i < freeList.length; i++) {
-      const index = freeList[i]!;
-      h = add(add(h, index), gens[index]!);
-    }
-
-    // Tables, in the order queries visit them. An empty table is included:
-    // where it stands decides where its future entities are visited.
-    // Each column is hashed on its own and folded in as one word, so a
-    // column that did not change since the last hash is not hashed again.
-    const { tables } = this;
-    h = add(h, tables.length);
-    for (let t = 0; t < tables.length; t++) {
-      const table = tables[t]!;
-      const { count, defsByName } = table;
-      h = add(add(h, defsByName.length), count);
-      // An entity's id carries its generation.
-      if (full || table.shaped > table.entitiesHashedAt) {
-        const sub = finish(addColumn(0, "entity", table.entities, count));
-        if (!full) {
-          table.entitiesHash = sub;
-          table.entitiesHashedAt = at;
-        }
-        h = add(h, sub);
-      } else {
-        h = add(h, table.entitiesHash);
-      }
-      for (let d = 0; d < defsByName.length; d++) {
-        const def = defsByName[d]!;
-        const id = def.id;
-        h = add(h, shapes[id]!);
-        if (full || table.changedAt(id) > table.hashedAt[id]!) {
-          const sub = rowsHash(def, table.columns[id]!, count);
-          if (!full) {
-            table.hashes[id] = sub;
-            table.hashedAt[id] = at;
+    let generations: Uint32Array | undefined;
+    return {
+      past: true,
+      slots: moment.slots,
+      alive: moment.alive,
+      freed: moment.freed,
+      get generations() {
+        if (generations === undefined) {
+          // Every slot is used up but those the moment holds an entity in,
+          // and those it had freed.
+          generations = new Uint32Array(moment.slots).fill(GENERATIONS);
+          for (let i = 0; i < moment.freed.length; i++) {
+            generations[moment.freed[i]!] = moment.freedGens[i]!;
           }
-          h = add(h, sub);
-        } else {
-          h = add(h, table.hashes[id]!);
-        }
-      }
-    }
-
-    // Sparse components, in order of name. The order of a set's members is
-    // not something a query shows, so each member is hashed on its own and
-    // the results are added up. A set nobody is in is as good as absent.
-    const sets = this.sparseSetsByName();
-    for (let s = 0; s < sets.length; s++) {
-      const set = sets[s]!;
-      const { count, def } = set;
-      if (count === 0) {
-        continue;
-      }
-      const shape = shapes[def.id]!;
-      if (!full && set.changed <= set.hashedAt) {
-        h = add(add(add(h, shape), count), set.hash);
-        continue;
-      }
-      if (this.memberStates.length < count) {
-        this.memberStates = new Int32Array(
-          Math.max(count, this.memberStates.length * 2)
-        );
-      }
-      const states = this.memberStates;
-      const { dense } = set;
-      for (let i = 0; i < count; i++) {
-        states[i] = add(shape, dense[i]!);
-      }
-      for (let f = 0; f < def.fields.length; f++) {
-        addColumnPerRow(
-          states,
-          def.kinds[f]!,
-          set.columns[def.fields[f]!]!,
-          count,
-          def.codecs[f],
-          def.lengths[f]
-        );
-      }
-      let members = 0;
-      for (let i = 0; i < count; i++) {
-        members = (members + finish(states[i]!)) | 0;
-      }
-      if (!full) {
-        set.hash = members;
-        set.hashedAt = at;
-      }
-      h = add(add(add(h, shape), count), members);
-    }
-
-    // Singletons that have been written, in order of name. One that has
-    // only been read holds its initial value, which no simulation can tell
-    // from its not being there.
-    if (this.singles.length > 0) {
-      for (const single of this.writtenSingles()) {
-        const { columns, def } = single;
-        if (def === clock) {
-          continue;
-        }
-        h = add(add(h, SINGLETON), shapes[def.id]!);
-        if (full || single.version > single.hashedAt) {
-          const sub = rowsHash(def, columns, 1);
-          if (!full) {
-            single.hash = sub;
-            single.hashedAt = at;
+          for (const { count, entities } of moment.tables) {
+            for (let row = 0; row < count; row++) {
+              const id = entities[row]!;
+              const index = id & INDEX_MASK;
+              generations[index] = (id - index) / SLOTS;
+            }
           }
-          h = add(h, sub);
-        } else {
-          h = add(h, single.hash);
         }
-      }
-    }
+        return generations;
+      },
+      tables: moment.tables,
+      sets: moment.sets.toSorted((a, b) => byName(a.def, b.def)),
+      singles: moment.singles,
+      random: moment.random,
+      stores: moment.stores.map(([store]) => store),
+      heldBy: (s) => moment.stores[s]![1],
+      shapes,
+      cache: undefined,
+    };
+  }
 
-    const random = this.random.state;
-    h = add(add(add(add(h, random[0]!), random[1]!), random[2]!), random[3]!);
+  /**
+   * @internal
+   * `_fullHash()` as it was when the world captured `moment`, worked out
+   * from the moment alone: the world stays as it is.
+   */
+  _hashAt(moment: Moment): number {
+    return hashOf(this.holdingAt(moment, "_hashAt"), {
+      at: this.version.now,
+      full: true,
+      betweenTicks: true,
+      without: undefined,
+    });
+  }
 
-    // The stores that hold anything, so that a world whose stores are all
-    // empty hashes as one that has none.
-    let held = 0;
-    for (const store of this.stores) {
-      if (!store.hashed || (!betweenTicks && store.betweenTicks)) {
-        continue;
-      }
-      const data = store.encode(store.capture())?.hashed;
-      if (data !== undefined) {
-        h = addData(addString(h, store.name), data);
-        held++;
-      }
-    }
-    if (held > 0) {
-      h = add(h, held);
-    }
-    return finish(h);
+  /**
+   * @internal
+   * `snapshot()` as it was when the world captured `moment`, from the moment
+   * alone: the world stays as it is.
+   */
+  _snapshotAt(moment: Moment): Uint8Array {
+    return snapshotOf(this.holdingAt(moment, "_snapshotAt"), true);
+  }
+
+  /**
+   * @internal
+   * `contents()` as it was when the world captured `moment`, from the moment
+   * alone, but for a field of a kind a moment keeps no copy of, a `transient`
+   * one, which it leaves out. The world stays as it is.
+   */
+  _contentsAt(moment: Moment): Contents {
+    return contentsOf(this.holdingAt(moment, "_contentsAt"));
   }
 
   // --- stores --------------------------------------------------------------
@@ -2724,10 +2631,13 @@ export class World {
 
   /**
    * @internal
-   * The world as it is, in memory: copies of what `snapshot()` would save of
-   * it, sharing with the last moment those that did not change since, and
-   * what each store captures of itself, so that capturing puts nothing
-   * through a codec. Fails as `snapshot()` does.
+   * The world as it is, in memory: a copy of each table, sparse set and
+   * singleton, one only read too, sharing with the last moment those that did
+   * not change since, and what each store captures of itself, so that
+   * capturing puts nothing through a codec. A `transient` field has no copy.
+   * It throws as `snapshot()` does for a spawn not applied and for a value in
+   * a table or a sparse set that has no saved form. It takes each singleton
+   * and each store as it is, even what no snapshot can hold.
    */
   _capture(): Moment {
     this.refuseUnplaced();
@@ -2742,9 +2652,7 @@ export class World {
       at,
       tables: this.tables.map((table) => table.keep(at)),
       sets: this.sparseList.map((set) => set.keep(at)),
-      singles: this.writtenSingles().map(
-        (single) => [single, keptRow(single, at)] as const
-      ),
+      singles: this.singlesInOrder().map((single) => keptSingle(single, at)),
       slots: this.nextIndex,
       alive: this.alive,
       freed: freeList.slice(),
@@ -2980,20 +2888,22 @@ export class World {
     // initial value where the singleton was written since, and the others
     // are as if never written.
     const held = new Set<Single>();
-    for (const [single, row] of moment.singles) {
+    for (const kept of moment.singles) {
+      const { single } = kept;
+      if (!kept.written) {
+        continue;
+      }
       held.add(single);
       if (single.written && single.version <= at) {
         continue;
       }
-      writeRow(single.def, single.columns, 0, { ...single.initial, ...row });
+      putBackSingle(single, kept);
       single.written = true;
       single.version = this.version.now;
     }
     for (const single of this.singles) {
       if (single !== undefined && single.written && !held.has(single)) {
-        single.written = false;
-        single.version = this.version.now;
-        writeRow(single.def, single.columns, 0, single.initial);
+        this.unwrite(single);
       }
     }
     this.random.state.set(moment.random);

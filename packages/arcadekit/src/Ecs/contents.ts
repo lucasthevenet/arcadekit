@@ -9,8 +9,10 @@
  *
  * No Effect dependency.
  */
+import { makeColumn } from "./Column.ts";
 import type { Column } from "./Column.ts";
 import type { FieldKind } from "./component.ts";
+import { isSaved } from "./fieldKinds.ts";
 import { read, write } from "./format.ts";
 import type { Shape, SnapshotStore, TableSource, Target } from "./format.ts";
 import { STORAGES, corrupt } from "./snapshot.ts";
@@ -114,35 +116,6 @@ export interface SnapshotContents {
   stores: SnapshotStore[];
 }
 
-const columnOf = (kind: FieldKind, count: number): Column => {
-  switch (kind) {
-    case "f32": {
-      return new Float32Array(count);
-    }
-    case "f64": {
-      return new Float64Array(count);
-    }
-    case "i32": {
-      return new Int32Array(count);
-    }
-    case "u32": {
-      return new Uint32Array(count);
-    }
-    case "entity": {
-      return new Float64Array(count);
-    }
-    case "u16": {
-      return new Uint16Array(count);
-    }
-    case "u8": {
-      return new Uint8Array(count);
-    }
-    default: {
-      return Array.from({ length: count }, () => undefined);
-    }
-  }
-};
-
 /** A component of some contents, as the format reads and writes it. */
 interface Listed extends Shape {
   readonly component: SnapshotComponent;
@@ -163,8 +136,8 @@ const columnsFor = (
 ): Record<string, Column> => {
   const columns: Record<string, Column> = {};
   for (const { kind, length, name } of component.fields) {
-    if (kind !== "transient") {
-      columns[name] = columnOf(kind, count * (length ?? 1));
+    if (isSaved(kind)) {
+      columns[name] = makeColumn(kind, count * (length ?? 1));
     }
   }
   return columns;
@@ -347,7 +320,7 @@ export const writeSnapshot = (contents: SnapshotContents): Uint8Array => {
     count: number
   ): Record<string, Column> => {
     for (const { kind, length = 1, name } of component.fields) {
-      if (kind !== "transient" && columns?.[name]?.length !== count * length) {
+      if (isSaved(kind) && columns?.[name]?.length !== count * length) {
         throw corrupt(
           `"${component.name}.${name}" has no column of ${count * length} values`
         );

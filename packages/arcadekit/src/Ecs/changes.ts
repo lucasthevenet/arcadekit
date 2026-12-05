@@ -56,6 +56,45 @@ export interface SavedChanges {
 }
 
 /**
+ * What `World.saveChanges(keep)` gives, of what `World.saveChanges()` gave at
+ * the same moment: for each component and kind of change that a reader `keep`
+ * accepts has a place in, the entries from the first that one of them has yet
+ * to visit, and the places of those readers. Readers are named as `keep` is
+ * given them in `saveChanges`. It reads `saved` alone, and writes nothing.
+ *
+ * @internal
+ */
+export const placesOf = (
+  saved: readonly SavedChanges[],
+  keep: (reader: string) => boolean
+): SavedChanges[] => {
+  const out: SavedChanges[] = [];
+  for (const changes of saved) {
+    const readers: Record<string, number> = {};
+    let from = Number.POSITIVE_INFINITY;
+    for (const [key, at] of Object.entries(changes.readers)) {
+      if (keep(key.split("\n", 1)[0]!)) {
+        readers[key] = at;
+        from = Math.min(from, at);
+      }
+    }
+    if (from === Number.POSITIVE_INFINITY) {
+      continue;
+    }
+    for (const key of Object.keys(readers)) {
+      readers[key]! -= from;
+    }
+    out.push({
+      component: changes.component,
+      kind: changes.kind,
+      entries: changes.entries.slice(from),
+      readers,
+    });
+  }
+  return out;
+};
+
+/**
  * What happened to one component, in the order it happened, for the queries
  * that watch it: which entities had it written, or gained it, or lost it.
  *

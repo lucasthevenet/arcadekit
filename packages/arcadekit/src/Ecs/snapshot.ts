@@ -8,12 +8,13 @@ import type { Column } from "./Column.ts";
  * as they are in memory, which is the same on every machine JavaScript runs on
  * today. A `json` field's value, or a `ref` field's value once its codec has
  * encoded it, is a tag byte followed by the value; an array or an object is its
- * JSON text. A `transient` field isn't written.
+ * JSON text. A `transient` field isn't written. `FIELD_KINDS` says, under
+ * `saved`, which each kind is.
  *
  * No Effect dependency.
  */
-import { isBoxed } from "./component.ts";
 import type { FieldKind, RefCodec } from "./component.ts";
+import { FIELD_KINDS, unhandledRule, widthOf } from "./fieldKinds.ts";
 
 /**
  * Why a snapshot couldn't be taken or loaded, as a `SnapshotError` gives it:
@@ -89,35 +90,8 @@ export const END = 0x21444e45;
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 
-/** Bytes per element of a numeric column. */
-export const WIDTH: Record<
-  Exclude<FieldKind, "json" | "ref" | "transient">,
-  number
-> = {
-  f32: 4,
-  f64: 8,
-  i32: 4,
-  u32: 4,
-  entity: 8,
-  u16: 2,
-  u8: 1,
-};
-
 /** How a component's data is stored, by the byte a snapshot writes for it. */
 export const STORAGES = ["table", "sparse", "singleton"] as const;
-
-export const KIND_CODES: readonly FieldKind[] = [
-  "f32",
-  "f64",
-  "i32",
-  "u32",
-  "u16",
-  "u8",
-  "entity",
-  "json",
-  "ref",
-  "transient",
-];
 
 const TAG_UNDEFINED = 0;
 const TAG_NULL = 1;
@@ -431,9 +405,11 @@ export class Reader {
 }
 
 /**
- * Writes rows `[0, count)` of a column. Returns the first row whose value, or
- * what its codec made of it, isn't plain data, or -1. A `transient` field
- * writes nothing. If a codec rejects a value, its error propagates.
+ * Writes rows `[0, count)` of a column, as `FIELD_KINDS` says a snapshot
+ * writes its kind. Returns the first row whose value, or what its codec made
+ * of it, isn't plain data, or -1. Without its codec, a `ref` field's values
+ * are written as they are: they are in their encoded form already. If a codec
+ * rejects a value, its error propagates.
  */
 export const writeColumn = (
   writer: Writer,
@@ -442,26 +418,41 @@ export const writeColumn = (
   count: number,
   codec?: RefCodec<unknown>
 ): number => {
-  if (!isBoxed(kind)) {
-    writer.numbers(column as Float32Array, count, WIDTH[kind as "f32"]);
-    return -1;
-  }
-  if (kind === "transient") {
-    return -1;
-  }
-  const values = column as unknown[];
-  for (let row = 0; row < count; row++) {
-    const value = values[row];
-    if (!writer.value(kind === "ref" ? codec!.encode(value) : value)) {
-      return row;
+  const { saved } = FIELD_KINDS[kind];
+  switch (saved) {
+    case "bytes":
+    case "id": {
+      writer.numbers(column as Float32Array, count, widthOf(kind));
+      return -1;
+    }
+    case "data":
+    case "encoded": {
+      const values = column as unknown[];
+      const encode = saved === "encoded" ? codec : undefined;
+      for (let row = 0; row < count; row++) {
+        const value = values[row];
+        if (
+          !writer.value(encode === undefined ? value : encode.encode(value))
+        ) {
+          return row;
+        }
+      }
+      return -1;
+    }
+    case "nothing": {
+      return -1;
+    }
+    default: {
+      throw unhandledRule(saved);
     }
   }
-  return -1;
 };
 
 /**
- * Reads rows `[0, count)` of a column. A `transient` field reads nothing and
- * stays undefined. If a codec rejects a value, its error propagates.
+ * Reads rows `[0, count)` of a column, as `FIELD_KINDS` says a snapshot
+ * holds its kind. A field the snapshot holds nothing of reads nothing and
+ * stays undefined. Without its codec, a `ref` field's values stay in their
+ * encoded form. If a codec rejects a value, its error propagates.
  */
 export const readColumn = (
   reader: Reader,
@@ -472,23 +463,70 @@ export const readColumn = (
   /** True for a snapshot older than format 3, whose ids are four bytes. */
   narrow = false
 ): void => {
-  if (kind === "entity" && narrow) {
-    const ids = new Uint32Array(count);
-    reader.numbers(ids, count, 4);
-    (column as Float64Array).set(ids);
-    return;
+  const { saved } = FIELD_KINDS[kind];
+  switch (saved) {
+    case "id": {
+      if (narrow) {
+        const ids = new Uint32Array(count);
+        reader.numbers(ids, count, 4);
+        (column as Float64Array).set(ids);
+        return;
+      }
+      reader.numbers(column as Float64Array, count, widthOf(kind));
+      return;
+    }
+    case "bytes": {
+      reader.numbers(column as Float32Array, count, widthOf(kind));
+      return;
+    }
+    case "data":
+    case "encoded": {
+      const values = column as unknown[];
+      const decode = saved === "encoded" ? codec : undefined;
+      for (let row = 0; row < count; row++) {
+        const value = reader.value();
+        values[row] = decode === undefined ? value : decode.decode(value);
+      }
+      return;
+    }
+    case "nothing": {
+      return;
+    }
+    default: {
+      throw unhandledRule(saved);
+    }
   }
-  if (!isBoxed(kind)) {
-    reader.numbers(column as Float32Array, count, WIDTH[kind as "f32"]);
-    return;
-  }
-  if (kind === "transient") {
-    return;
-  }
-  const values = column as unknown[];
-  for (let row = 0; row < count; row++) {
-    const value = reader.value();
-    values[row] = kind === "ref" ? codec!.decode(value) : value;
+};
+
+/**
+ * Skips what a snapshot holds of one row of a component's fields.
+ */
+export const skipRow = (
+  reader: Reader,
+  kinds: readonly FieldKind[],
+  lengths: readonly (number | undefined)[]
+): void => {
+  for (let f = 0; f < kinds.length; f++) {
+    const kind = kinds[f]!;
+    const { saved } = FIELD_KINDS[kind];
+    switch (saved) {
+      case "bytes":
+      case "id": {
+        reader.skip(widthOf(kind) * (lengths[f] ?? 1));
+        break;
+      }
+      case "data":
+      case "encoded": {
+        reader.skipValue();
+        break;
+      }
+      case "nothing": {
+        break;
+      }
+      default: {
+        throw unhandledRule(saved);
+      }
+    }
   }
 };
 

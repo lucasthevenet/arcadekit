@@ -1,25 +1,30 @@
 /**
- * Going back in a game: a moment of it, captured in memory, and the rewind
- * that puts the same app back to it.
+ * Going back in a game: a moment of it, captured in memory, what the game
+ * held then, and the rewind that puts the same app back to it.
  *
  *   const moment = yield* Timeline.capture(app)   // fails with Save.Refused
  *   yield* app.tick(1 / 60)
+ *   Timeline.contents(moment)                     // what it held then, read without going back
  *   yield* Timeline.rewind(app, moment)           // the same app, as it was
  *
  * An undo, a search ahead or a rewind mechanic keeps moments, and a session
- * that runs ahead rewinds to them. A game that never goes back imports none
- * of it. An undo keeps the game's turns with `Timeline.keep`, and goes back
- * one with `Timeline.undo`, or from the game's keys and UI with the action
+ * that runs ahead rewinds to them. A tool that shows a game at a tick it has
+ * left reads them. A game that never goes back imports none of it. An undo
+ * keeps the game's turns with `Timeline.keep`, and goes back one with
+ * `Timeline.undo`, or from the game's keys and UI with the action
  * `Timeline.Undo`:
  *
  *   yield* Timeline.keep(app)                     // in Driver.run's ready
  *   yield* Timeline.undo(app)                     // the game before its last turn
  *
- * A moment holds what a save holds, and no more: the world, with the game's
- * time, the actions queued for the next tick and the events waiting to be
- * read, and what change queries haven't visited yet. It isn't a save. It
- * holds the queued actions and the events as they are, without encoding
- * them, and it belongs to one app in one run of the program.
+ * A moment holds what a save holds: the world, with the game's time, the
+ * actions queued for the next tick and the events waiting to be read, and
+ * what change queries haven't visited yet. It holds more: each singleton the
+ * game only read, and, with `stages`, where the frame and input stages'
+ * change queries had got to. It isn't a save. It holds the queued actions and
+ * the events as they are, without encoding them, and it belongs to one app in
+ * one run of the program. As a save does, it holds nothing of a `transient`
+ * field.
  */
 import { Cause, Effect, Exit, Schema } from "effect";
 import type { Scope } from "effect";
@@ -29,6 +34,7 @@ import { said } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
 import { moved, partsOf } from "./App/Parts.ts";
 import { GameTime, READER } from "./App/stage.ts";
+import { placesOf } from "./Ecs/changes.ts";
 import type { SavedChanges } from "./Ecs/changes.ts";
 import type { World, Moment as WorldMoment } from "./Ecs/World.ts";
 import * as Event from "./Event.ts";
@@ -36,11 +42,14 @@ import type { Told } from "./EventOutbox.ts";
 import * as Plugin from "./Plugin.ts";
 import type { Log, Since } from "./ReplayLog.ts";
 import * as Save from "./Save.ts";
-import { taking } from "./SaveWorld.ts";
+import { taking, visitsIn } from "./SaveWorld.ts";
 
 /**
- * A game at one moment, held in memory, which `Timeline.capture` returns and
- * `Timeline.rewind` takes. Only its tick is public.
+ * A game at one moment, held in memory, which `Timeline.capture` returns,
+ * `Timeline.rewind` goes back to and `Timeline.contents` reads. Only its tick
+ * is public. The kit never writes to it, so it holds what the game held then
+ * for as long as it is kept, but for the value of a `json` or `ref` field and
+ * each payload, which it holds by reference.
  *
  * @category Models
  */
@@ -68,7 +77,7 @@ class Held implements Moment {
     readonly world: WorldMoment,
     /** Where the game was in what the stages between ticks were told. */
     readonly told: Told,
-    readonly changes: SavedChanges[],
+    readonly changes: readonly SavedChanges[],
     /** Whether `changes` holds the frame and input stages' places too. */
     readonly stages: boolean,
     /** Where the game was in its log, which goes back with it. */
@@ -87,8 +96,11 @@ const between = (app: Game, call: string, rule: string): void => {
 };
 
 /**
- * Captures a game as it is, to return to with `rewind`. Run it between
- * ticks: it dies during a tick, a stage or a handler.
+ * Captures a game as it is, to return to with `rewind`, and to read with
+ * `contents` without going back. Run it between ticks: it dies during a
+ * tick, a stage or a handler. A table, a sparse set or a singleton that did
+ * not change since the last capture is shared with the moment before, not
+ * copied.
  *
  * With `stages`, the moment also holds where the change queries of the frame
  * and input stages had got to, for a rewind that comes before those stages
@@ -96,8 +108,10 @@ const between = (app: Game, call: string, rule: string): void => {
  * their change queries visit everything again after a rewind, unless the
  * rewind is to run the same ticks again.
  *
- * Fails with `Save.Refused` when the world can't be captured: a field
- * holds a value that can't be saved, or commands are queued but not applied.
+ * Fails with `Save.Refused` when the world can't be captured: a field of an
+ * entity's component holds a value that can't be saved, or commands are
+ * queued but not applied. It captures a singleton, a queued action and a
+ * waiting event as they are, even one that no save can hold.
  *
  * @category Running
  */
@@ -116,20 +130,22 @@ const held = (app: Game, stages: boolean): Exit.Exit<Held, Save.Refused> => {
   const { commands, events, log, world } = partsOf(app);
   return Exit.map(
     taking(commands, "capture", () => world._capture()),
-    (of) =>
-      new Held(
+    (of) => {
+      const places = visitsIn(of);
+      return new Held(
         time.tick,
         world,
         of,
         events.mark(),
         // What runs between ticks has everything still to draw, unless it
         // is to draw nothing before the game comes back here.
-        world.saveChanges(
-          stages ? undefined : (reader) => !reader.startsWith(READER)
-        ),
+        stages
+          ? places
+          : placesOf(places, (reader) => !reader.startsWith(READER)),
         stages,
         log.capture()
-      )
+      );
+    }
   );
 };
 
@@ -206,6 +222,51 @@ const putBack = (app: Game, moment: Moment, again: boolean): void => {
   events.rewound(moment.told, again);
   undrawn.rewound(world.singleton(GameTime).tick, again);
   commands.apply();
+};
+
+/**
+ * What a game held at a moment: its tick, and its entities, its singletons
+ * and its stores, as `app.inspect()` gives them.
+ *
+ * @category Models
+ */
+export type Contents = Pick<
+  App.Inspection,
+  "tick" | "entities" | "singletons" | "stores"
+>;
+
+/**
+ * Returns what a game held at a moment `Timeline.capture` took: its tick,
+ * every live entity with its components, its singletons and what its stores
+ * held, as `app.inspect()` gave them then. It makes its objects for the
+ * call, but for the value of a `json` or `ref` field, which is the one the
+ * moment holds and the game may hold too. A `transient` field is left out,
+ * since a moment holds no copy of it.
+ *
+ *   const moment = yield* Timeline.capture(app)
+ *   yield* app.tick(1 / 60)
+ *   Timeline.contents(moment).entities         // as they were before the tick
+ *
+ * It reads the moment alone. The game stays where it is, and plays on as it
+ * would have: its hash, its contents and its next ticks are the same. It
+ * reads a moment of any app of this program, at any time, even one of a
+ * future that a rewind gave up. It throws for a moment that
+ * `Timeline.capture` did not take.
+ *
+ * **When to use**
+ *
+ * Use to show a game at a tick it has left, as a time machine for a game
+ * does, without going back to it.
+ *
+ * @category Running
+ */
+export const contents = (moment: Moment): Contents => {
+  if (!(moment instanceof Held)) {
+    throw new Error(
+      "Timeline.contents() was given a moment that Timeline.capture did not take. A moment is of one app, in one run of the program."
+    );
+  }
+  return { tick: moment.tick, ...moment.of._contentsAt(moment.world) };
 };
 
 // --- turns: what an undo goes back to, and a redo forward to ------------------------
