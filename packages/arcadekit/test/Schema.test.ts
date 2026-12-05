@@ -950,7 +950,7 @@ describe("Net.Message.encode and Net.Message.encodeAside", () => {
             })
           )
         ).toMatchObject({
-          _tag: "MessageInvalid",
+          _tag: "NetMessageInvalid",
           problem: "not a message",
           message: "bang",
         });
@@ -963,7 +963,7 @@ describe("Net.Message.encode and Net.Message.encodeAside", () => {
             })
           )
         ).toMatchObject({
-          _tag: "MessageInvalid",
+          _tag: "NetMessageInvalid",
           problem: "not an aside",
           message: "bang",
         });

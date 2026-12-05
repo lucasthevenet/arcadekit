@@ -170,7 +170,7 @@ const asideCodec = SchemaBinary.toCodec(Aside, { fingerprint: true });
  *
  * @category Errors
  */
-export class Invalid extends Data.TaggedError("MessageInvalid")<{
+export class Invalid extends Data.TaggedError("NetMessageInvalid")<{
   readonly problem: "not a message" | "not an aside" | "not a notice";
   readonly message: string;
 }> {}

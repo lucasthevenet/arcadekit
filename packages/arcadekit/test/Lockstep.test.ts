@@ -1745,7 +1745,7 @@ describe("a message between peers", () => {
       );
       assert(Exit.isFailure(written));
       expect(Cause.squash(written.cause)).toMatchObject({
-        _tag: "MessageInvalid",
+        _tag: "NetMessageInvalid",
         problem: "not a message",
       });
     })
