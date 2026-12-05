@@ -321,7 +321,7 @@ Scratch arrays are sized to `capacity` and reused. The upload writes `composeMat
 1. The driver runs the ticks that are due. This package has no tick system.
 2. `"preFrame"` runs. This package adds no system there.
 3. `"frame"` runs. Each copy system enrolls itself when `when` passes. `Aim` calls `Draw.look`. `Draw.encode` may replace the pass list.
-4. `"postFrame"` runs `present`.
+4. `"postFrame"` runs `present`. `look` and `encode` throw once it has run. A `postFrame` system on a plugin that depends on `Draw.plugin` runs after `present`, so it cannot set the lens for that frame.
 5. `present` fails with `NoLens` when no lens was set. It returns without calling `frame` when the pixel width or height is 0. The previous image stays. The recorder still appends that submission, with no copies.
 6. It walks each enrolled copy with `Query.View` and `eachChunk`, blends, and writes matrices into the scratch array. A count above `capacity` fails with `Full` and uploads nothing.
 7. On a live device it calls `clock(gpu).advance(Frame.delta)` once, so vgpu's clock follows the driver rather than the wall. It then `publish()`es each copy and calls `runtime.frame` with one synchronous callback.
