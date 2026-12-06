@@ -248,6 +248,63 @@ After an upgrade of `@arcadekit/net` whose changelog changes what a relay forwar
 
 Run it against the Node relay at `ws://localhost:8787`, or against the Cloudflare one under `alchemy dev` at `ws://localhost:1337/rooms`.
 
+### Test a relay on Cloudflare in Vitest
+
+Alchemy's test harness, `@alchemy.run/test`, deploys a game's stack for the tests of a Vitest file, in workerd on your machine as `alchemy dev` does, with no Cloudflare account. It is released with Alchemy, at the same version:
+
+```sh
+npm install --save-dev @alchemy.run/test@2.0.0-beta.87 vitest
+```
+
+A test file beside `alchemy.run.ts` deploys the stack once, before its tests, and each test is an Effect that drives the Worker at the address the stack returns:
+
+```ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Test from "@alchemy.run/test/Vitest";
+import { Effect } from "effect";
+import { expect } from "vitest";
+
+import Stack from "./alchemy.run.ts";
+
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  providers: Cloudflare.providers(),
+  dev: true,
+});
+
+const relay = beforeAll(deploy(Stack));
+afterAll(destroy(Stack));
+
+/** Whether a peer at `address` connects, and its socket, to close. */
+const connect = (address: string) =>
+  Effect.callback<{ connected: boolean; socket: WebSocket }>((resume) => {
+    const socket = new WebSocket(address);
+    socket.addEventListener("open", () =>
+      resume(Effect.succeed({ connected: true, socket }))
+    );
+    socket.addEventListener("error", () =>
+      resume(Effect.succeed({ connected: false, socket }))
+    );
+  });
+
+test(
+  "a second peer of a taken name is refused",
+  Effect.gen(function* () {
+    const { url } = yield* relay;
+    const address = `${url?.replace(/^http/, "ws")}/rooms/lobby?peer=ada`;
+    const first = yield* connect(address);
+    const second = yield* connect(address);
+    first.socket.close();
+    expect([first.connected, second.connected]).toEqual([true, false]);
+  })
+);
+```
+
+- `destroy` stops workerd after the last test, whether the tests pass or fail. A run you interrupt, as with Ctrl-C, leaves workerd running.
+- The harness keeps the stack's state, the Worker's bundle and the rooms' storage in `.alchemy/`, in the folder Vitest runs in.
+- The Worker listens on port 1337 under the harness as under `alchemy dev`. Give it `dev: { port: 0 }` to listen on a port of the system's choosing, so that a test runs beside `alchemy dev`.
+- Alchemy reports what it runs to its own telemetry. With `ALCHEMY_TELEMETRY_DISABLED=1`, a test calls nothing off your machine.
+- [`packages/net/test/Cloudflare.test.ts`](../../../../../packages/net/test/Cloudflare.test.ts) tests the rooms of `@arcadekit/net` this way, behind a game's Worker. It checks what `check` can't: a peer that drops or breaks the WebSocket protocol is announced to the room once, a closed socket stops no delivery, and a room keeps to its caps and to its proof.
+
 ## Read more
 
 - [Several players](../concepts/several-players.md) explains what peers send each other.
