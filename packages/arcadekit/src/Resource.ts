@@ -8,7 +8,8 @@
  *
  * A resource lives outside the world, so no save holds it and the world's hash
  * leaves it out. For game state that exists once, use a singleton, made with
- * `Singleton.define`.
+ * `Singleton.define`. No recording holds it either, so what differs from one
+ * run of a game to the next, such as the heroes picked, goes in as an action.
  */
 import { Context, Layer } from "effect";
 
