@@ -367,13 +367,13 @@ export type LayerGated<L extends Layer.Layer<never, unknown, unknown>> =
  * `Entities`, `Events`, `Actions` and `Random`, the queries, singletons,
  * states, events and resources it yields, the controls that `Input.controls`
  * declares, and `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads`, which
- * `Input.plugin` provides. Anything else does not compile. `Frame`, `Sound`, `View`,
- * `Assets`, `Input.Devices` and `Input.rebind` are real time, and belong to
- * `System.frame` or `System.input`. So does `Me`, which differs from peer to
- * peer while every peer runs the same tick. A service of the game's own would
- * hold what no save, rewind or refused action sees. Keep the game's state in
- * the world, and a cache rebuilt from it in a `Field.transient` field of a
- * singleton.
+ * `Input.plugin` provides. Anything else does not compile. `Frame`, `Sound`,
+ * `View`, `Assets`, `Input.Devices` and `Input.rebind` are real time, and
+ * belong to `System.frame` or `System.input`. So does `Me`, which differs from
+ * peer to peer while every peer runs the same tick. A service of the game's
+ * own would hold what no save, rewind or refused action sees. Keep the game's
+ * state in the world, and a cache rebuilt from it in a `Field.transient` field
+ * of a singleton.
  *
  * The body is wrapped with `Effect.gen` once, and the same Effect runs on
  * every tick.
@@ -410,8 +410,9 @@ export function tick<
  * `System.inStage("preFrame")` or `System.inStage("postFrame")` moves it
  * within the frame. Requiring `Commands`, `Entities`, `World.writes`, a
  * writing query, `Event.Emitter`, `State.Setter`, `Singleton.Write`,
- * `Input.Devices` or a `Scope` does not compile. A system has no scope of its own, so what it
- * would open, such as with `Assets.load`, has nowhere to be released.
+ * `Input.Devices` or a `Scope` does not compile. A system has no scope of its
+ * own, so what it would open, such as with `Assets.load`, has nowhere to be
+ * released.
  *
  * @category Constructors
  */
@@ -438,8 +439,8 @@ export function frame<
  *
  * Requiring `Commands`, `Entities`, `World.writes`, a writing query,
  * `Event.Emitter`, `State.Setter`, `Singleton.Write`, `Frame`, `Sound`,
- * `View` or a `Scope` does not compile. Reading a bundle of `Assets` does, so an input system can issue an
- * action once the assets are there.
+ * `View` or a `Scope` does not compile. Reading a bundle of `Assets` does, so
+ * an input system can issue an action once the assets are there.
  *
  * @category Constructors
  */
