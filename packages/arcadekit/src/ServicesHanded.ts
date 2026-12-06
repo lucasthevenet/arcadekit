@@ -150,30 +150,44 @@ type Change = "spawn" | "add" | "remove" | "despawn" | "flush";
 class Changing implements ChangingEntities<string> {
   readonly #world: EcsWorld;
   readonly #commands: CommandBuffer<Spawned>;
+  readonly #tags: readonly ComponentDef[];
 
-  constructor(world: EcsWorld, commands: CommandBuffer<Spawned>) {
+  constructor(
+    world: EcsWorld,
+    commands: CommandBuffer<Spawned>,
+    tags: readonly ComponentDef[] = []
+  ) {
     this.#world = world;
     this.#commands = commands;
+    this.#tags = tags;
+  }
+
+  /** The same entities, which give what they spawn these tags too. */
+  static tagging(entities: Changing, tags: readonly ComponentDef[]): Changing {
+    return new Changing(entities.#world, entities.#commands, [
+      ...entities.#tags,
+      ...tags.filter((tag) => !entities.#tags.includes(tag)),
+    ]);
   }
 
   spawn<const I extends readonly ComponentInput[]>(
     ...inputs: { readonly [K in keyof I]: I[K] & Targeted<I[K]> }
   ): Entity {
     this.#refuse("spawn");
-    return this.#world.spawn(...inputs);
+    return this.#world.spawn(...inputs, ...this.#tags);
   }
 
   add<const I extends ComponentInput>(
     entity: Entity,
     input: I & Targeted<I>
-  ): void {
+  ): boolean {
     this.#refuse("add");
-    this.#world.add(entity, input);
+    return this.#world.add(entity, input);
   }
 
-  remove(entity: Entity, def: ComponentDef): void {
+  remove(entity: Entity, def: ComponentDef): boolean {
     this.#refuse("remove");
-    this.#world.remove(entity, def);
+    return this.#world.remove(entity, def);
   }
 
   despawn(entity: Entity): boolean {
@@ -224,6 +238,19 @@ export const changing = <N extends string>(
   }
   return entities;
 };
+
+/**
+ * The same entities, giving every entity they spawn these tags too, beside
+ * those they already gave, as `State.scoping` makes them. It is undefined for
+ * what is not an app's entities.
+ *
+ * @internal
+ */
+export const taggingEntities = (
+  entities: object,
+  tags: readonly ComponentDef[]
+): ChangingEntities<string> | undefined =>
+  entities instanceof Changing ? Changing.tagging(entities, tags) : undefined;
 
 /**
  * Returns the world the tick is handed, for this world.

@@ -425,13 +425,21 @@ export interface ChangingEntities<in N extends string> {
         Spawnable<I[K], N, "Entities">;
     }
   ): Entity;
-  /** Adds a component to an entity, or points a relation elsewhere. */
+  /**
+   * Adds a component to an entity, or points a relation elsewhere. Returns
+   * false when the entity is gone, or when a relation's target is. In that
+   * second case the entity gets what the target's despawn would have done to
+   * it, as the relation's `onTargetDespawn` says.
+   */
   add<const I extends ComponentInput>(
     entity: Entity,
     input: I & Targeted<I> & Spawnable<I, N, "Entities">
-  ): void;
-  /** Removes a component from an entity. */
-  remove(entity: Entity, def: ComponentDef): void;
+  ): boolean;
+  /**
+   * Removes a component from an entity. Returns false when the entity is
+   * gone or didn't have the component.
+   */
+  remove(entity: Entity, def: ComponentDef): boolean;
   /**
    * Despawns an entity, and returns false when it was gone already. What
    * points at it goes with it, or loses the relation, as each relation's
