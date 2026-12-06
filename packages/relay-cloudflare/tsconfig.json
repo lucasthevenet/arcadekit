@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // The relay runs in workerd, and its declaration and its tests in Node:
+    // Cloudflare's globals and Node's, with no DOM.
+    "lib": ["ES2023"],
+    "types": ["@cloudflare/workers-types", "node"],
+    "declaration": true,
+    "declarationMap": true
+  },
+  "include": ["src", "test"]
+}

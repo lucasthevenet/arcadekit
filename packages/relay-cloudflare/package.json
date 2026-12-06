@@ -1,0 +1,77 @@
+{
+  "name": "@arcadekit/relay-cloudflare",
+  "version": "0.0.0",
+  "description": "The relay of an arcadekit game on Cloudflare: a Worker, and a Durable Object per room, declared with Alchemy",
+  "keywords": [
+    "alchemy",
+    "arcadekit",
+    "cloudflare",
+    "durable-objects",
+    "multiplayer",
+    "relay",
+    "websocket"
+  ],
+  "homepage": "https://arcadekit.dev",
+  "bugs": "https://github.com/lucasthevenet/arcadekit/issues",
+  "license": "MIT",
+  "author": "Lucas Thevenet",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/relay-cloudflare"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./alchemy": {
+      "source": "./src/Alchemy.ts",
+      "types": "./dist/Alchemy.d.ts",
+      "default": "./dist/Alchemy.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "bun check --no-script -p ."
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@arcadekit/net": "workspace:^",
+    "@cloudflare/workers-types": "^5.20261104.1",
+    "@types/node": "^26.6.6",
+    "alchemy": "2.0.0-beta.87",
+    "effect": "~4.1.4"
+  },
+  "peerDependencies": {
+    "@alchemy.run/cloudflare": "^2.0.0-beta.87",
+    "@arcadekit/net": "workspace:^",
+    "@cloudflare/workers-types": "^5.20261104.1",
+    "alchemy": "^2.0.0-beta.87",
+    "effect": "~4.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "@cloudflare/workers-types": {
+      "optional": true
+    },
+    "alchemy": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
