@@ -5,7 +5,10 @@
 // An entry's member named after another entry, the index's `Transform3d` beside
 // `arcadekit/Transform3d` or @arcadekit/net's `Message` beside `@arcadekit/net/Message`, is that
 // entry: the same module at run time, and a value of its module's type (#389).
-import { readFileSync, writeFileSync } from "node:fs";
+//
+// @arcadekit/relay-cloudflare runs in workerd and under the Alchemy CLI, not in this Node: a
+// game's main module and its stack are compiled instead, in relay/, against Cloudflare's types.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -81,6 +84,71 @@ writeFileSync(
       noEmit: true,
     },
     files: ["members.ts", "transform.ts"],
+  })
+);
+
+const relay = path.join(dir, "relay");
+mkdirSync(relay, { recursive: true });
+writeFileSync(
+  path.join(relay, "worker.ts"),
+  `import * as Relay from "@arcadekit/net/Relay";
+import handler, { relay } from "@arcadekit/relay-cloudflare";
+
+export { RelayRoom } from "@arcadekit/relay-cloudflare";
+
+interface Env { readonly TOKENS: KVNamespace }
+type Bound = { readonly RELAY_ROOMS: DurableObjectNamespace };
+
+export const plain = handler satisfies ExportedHandler<Bound>;
+
+export default relay<Env>({
+  prove: async (request, env) =>
+    (await env.TOKENS.get(new URL(request.url).searchParams.get("token") ?? "")) ?? Relay.anyone,
+  routes: (request) =>
+    new URL(request.url).pathname === "/health" ? new Response("ok") : undefined,
+}) satisfies ExportedHandler<Env & Bound>;
+`
+);
+writeFileSync(
+  path.join(relay, "stack.ts"),
+  `import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Relay } from "@arcadekit/relay-cloudflare/alchemy";
+import * as Alchemy from "alchemy";
+import { Effect } from "effect";
+
+export const relay = Relay("Relay", {
+  main: "./worker.ts",
+  env: { TOKENS: Cloudflare.KV.Namespace("Tokens") },
+});
+type Env = Cloudflare.InferEnv<typeof relay>;
+export const bound = (env: Env): [DurableObjectNamespace, KVNamespace] => [env.RELAY_ROOMS, env.TOKENS];
+
+export default Alchemy.Stack(
+  "game",
+  { providers: Cloudflare.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const own = yield* Relay();
+    const worker = yield* relay;
+    return { own: own.url, url: worker.url };
+  })
+);
+`
+);
+writeFileSync(
+  path.join(relay, "tsconfig.json"),
+  JSON.stringify({
+    compilerOptions: {
+      target: "ES2022",
+      module: "ESNext",
+      moduleResolution: "bundler",
+      lib: ["ES2023"],
+      types: ["@cloudflare/workers-types"],
+      strict: true,
+      noEmit: true,
+      // Alchemy's own declarations are compiled with Node's types, which a Worker has not.
+      skipLibCheck: true,
+    },
+    files: ["worker.ts", "stack.ts"],
   })
 );
 

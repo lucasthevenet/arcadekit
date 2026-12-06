@@ -2163,7 +2163,7 @@ const names: Rule = {
 const ofAModule = (specifier: string, from: string, cwd: string): boolean => {
   if (!specifier.startsWith(".")) {
     return (
-      /^(?:arcadekit|@arcadekit\/net|@arcadekit\/three)(?:\/|$)/u.test(
+      /^(?:arcadekit|@arcadekit\/net|@arcadekit\/relay-cloudflare|@arcadekit\/three)(?:\/|$)/u.test(
         specifier
       ) && specifier !== "arcadekit/Ecs"
     );

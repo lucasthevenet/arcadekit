@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs publint and @arethetypeswrong/cli on each published package, then
-# tooling/lint/consumer.ts on a program that installs them all.
+# tooling/lint/consumer.ts on a program that installs them all, and compiles what it writes.
 # Packs each package with bun first, so the checks see exactly what npm would get
 # (only `files` included), and fails on a package.json in a tarball that still holds a
 # `workspace:` range, which no one could install. Build first:
@@ -16,7 +16,7 @@ mkdir -p "$consumer"
 echo '{ "type": "module" }' >"$consumer/package.json"
 
 failed=()
-for name in arcadekit net three effect-ui; do
+for name in arcadekit net relay-cloudflare three effect-ui; do
   dir="$root/packages/$name"
   tarball="$(cd "$dir" && "$root/node_modules/.bin/bun" pm pack --quiet --destination "$out" | tail -n 1)"
   if tar -xzOf "$tarball" package/package.json | grep -q '"workspace:'; then
@@ -40,15 +40,22 @@ for peer in effect @effect/platform-browser three @types/three; do
 done
 mkdir -p "$consumer/node_modules/@effect"
 ln -s "$(readlink -f "$root/packages/effect-ui/node_modules/@effect/ui")" "$consumer/node_modules/@effect/ui"
+for peer in alchemy @alchemy.run/cloudflare @cloudflare/workers-types; do
+  mkdir -p "$(dirname "$consumer/node_modules/$peer")"
+  ln -s "$(readlink -f "$root/packages/relay-cloudflare/node_modules/$peer")" "$consumer/node_modules/$peer"
+done
 if ! node "$root/tooling/lint/consumer.ts" "$consumer"; then
   failed+=("consumer(run time)")
 fi
 if ! "$root/node_modules/.bin/tsc" -p "$consumer"; then
   failed+=("consumer(types)")
 fi
+if ! "$root/node_modules/.bin/tsc" -p "$consumer/relay"; then
+  failed+=("consumer(relay types)")
+fi
 
 if ((${#failed[@]} > 0)); then
   echo "Failed: ${failed[*]}" >&2
   exit 1
 fi
-echo "arcadekit, @arcadekit/net, @arcadekit/three and @arcadekit/effect-ui pass publint, attw and the consumer check."
+echo "arcadekit, @arcadekit/net, @arcadekit/relay-cloudflare, @arcadekit/three and @arcadekit/effect-ui pass publint, attw and the consumer check."
