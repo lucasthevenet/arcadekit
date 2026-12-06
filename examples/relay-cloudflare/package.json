@@ -1,7 +1,7 @@
 {
   "name": "@arcadekit/example-relay-cloudflare",
   "private": true,
-  "description": "A game's relay on Cloudflare: @arcadekit/relay-cloudflare, declared with Alchemy",
+  "description": "A game's relay on Cloudflare: rooms that extend @arcadekit/net's, and the game's own Worker, declared with Alchemy",
   "type": "module",
   "scripts": {
     "start": "bun run --cwd ../.. build:packages && alchemy dev",
@@ -10,7 +10,6 @@
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@arcadekit/net": "workspace:*",
-    "@arcadekit/relay-cloudflare": "workspace:*",
     "arcadekit": "workspace:*",
     "effect": "~4.1.4"
   },
