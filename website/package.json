@@ -21,6 +21,7 @@
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@arcadekit/effect-ui": "workspace:*",
     "@arcadekit/net": "workspace:*",
+    "@arcadekit/relay-cloudflare": "workspace:*",
     "@arcadekit/three": "workspace:*",
     "@astrojs/markdown-satteri": "^0.4.10",
     "@astrojs/starlight": "^0.43.1",

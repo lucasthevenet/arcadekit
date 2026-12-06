@@ -104,18 +104,103 @@ A host that proves nothing passes `Relay.anyone`, and `join` admits whoever firs
 
 [`examples/relay`](../../../../../examples/relay) wraps it in a WebSocket server on Node, in about forty lines. `bun run --cwd examples/relay start` runs it on port 8787, or on `PORT` if set. Two machines on the same network can play through it as it is. It passes `Relay.anyone`, so it proves nothing of who connects.
 
-## Host a relay that sleeps between messages
+## Host a relay on Cloudflare
+
+`@arcadekit/relay-cloudflare` is the relay as a Worker with one Durable Object per room, which Cloudflare puts to sleep between messages. A game installs it, and declares it with [Alchemy](https://alchemy.run):
+
+```sh
+npm install @arcadekit/relay-cloudflare @arcadekit/net arcadekit effect alchemy @alchemy.run/cloudflare @effect/platform-node
+```
+
+`@effect/platform-node` is what the `alchemy` command runs on, Bun's `bun run` included. Under `bun --bun`, it needs `@effect/platform-bun` as well. Then `alchemy.run.ts`, beside the game's `package.json`, is all the game writes:
+
+```ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Relay } from "@arcadekit/relay-cloudflare/alchemy";
+import * as Alchemy from "alchemy";
+import { Effect } from "effect";
+
+export default Alchemy.Stack(
+  "my-game-relay",
+  { providers: Cloudflare.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const relay = yield* Relay();
+    return { url: relay.url };
+  })
+);
+```
+
+- `alchemy dev` runs the relay on your machine in workerd, with no Cloudflare account, at `http://localhost:1337`. A peer connects to `ws://localhost:1337/rooms/<room>?peer=<name>`. `alchemy deploy` deploys it to an account and prints its address.
+- `Alchemy.localState()` keeps the stack's state in `.alchemy/`, beside the file. A stack that several people or a CI deploy keeps it in the account instead: `Cloudflare.state()`.
+- That relay proves nothing, as `Relay.anyone`: anyone may take any free name.
+- [`examples/relay-cloudflare`](../../../../../examples/relay-cloudflare) is this relay, in a game of the repository. `bun run --cwd examples/relay-cloudflare start` runs it.
+
+### Prove who connects
+
+A game that proves who connects writes the Worker's main module itself. `relay({ prove, routes })` makes the Worker, and the module exports the rooms' class, `RelayRoom`, beside it:
+
+```ts sketch
+// src/worker.ts
+import { relay } from "@arcadekit/relay-cloudflare";
+
+export { RelayRoom } from "@arcadekit/relay-cloudflare";
+
+interface Env {
+  readonly TOKENS: KVNamespace;
+}
+
+export default relay<Env>({
+  // The one name the request may use, from what it carries.
+  prove: async (request, env) => /* … */,
+  // What else the Worker answers. `undefined` passes the request on.
+  routes: (request) =>
+    new URL(request.url).pathname === "/health"
+      ? new Response("ok")
+      : undefined,
+});
+```
+
+`Relay(name, { main, env })` declares the Worker with that module, and with the game's own bindings beside the rooms':
+
+```ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Relay } from "@arcadekit/relay-cloudflare/alchemy";
+import * as Alchemy from "alchemy";
+import { Effect } from "effect";
+
+export default Alchemy.Stack(
+  "my-game-relay",
+  { providers: Cloudflare.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const relay = yield* Relay("Relay", {
+      main: "./src/worker.ts",
+      env: { TOKENS: Cloudflare.KV.Namespace("Tokens") },
+    });
+    return { url: relay.url };
+  })
+);
+```
+
+- `prove` returns the name, or `Relay.anyone` to let the request take any free name. The Worker hands the room that name in the `x-arcadekit-relay-proven` header, which it sets or removes on every request, so a peer can't send it. The room refuses a peer whose address asks for another name, with the HTTP status 403.
+- `routes` sees every request first, a peer's among them. A request it doesn't answer, and that isn't a WebSocket, is answered with 426.
+- `name` defaults to `"Relay"`, and `main` to the package's own Worker: `relay()`, with no `prove` and no `routes`.
+- The rooms' binding is `RELAY_ROOMS`, a Durable Object namespace of `RelayRoom`.
+
+### How the room works
 
 A host that sleeps between messages calls `join`, `forward`, `joined` and `left` itself, and stores the connected members somewhere durable.
 
-[`examples/relay-cloudflare`](../../../../../examples/relay-cloudflare) is the relay as a Worker with one Durable Object per room, declared and deployed with [Alchemy](https://alchemy.run). Its code is three files, and `src/room.ts` is the host.
-
 - The room keeps nothing in memory. Cloudflare hibernates a Durable Object between messages while it keeps the object's sockets open. Each socket carries its member as an attachment, which the room reads back on every call. The four functions need nothing more.
-- `bun run --cwd examples/relay-cloudflare start` builds `arcadekit` and runs the relay locally in workerd with `alchemy dev`, with no Cloudflare account. It keeps the stack's state in `.alchemy/`, beside the example. Run `alchemy deploy` from `examples/relay-cloudflare` to deploy it to an account.
 - A peer refused there is rejected with the HTTP status before a socket exists, so it learns only that it didn't connect.
-- The example targets Alchemy 2.0.0-beta.87.
+- The package targets Alchemy 2.0.0-beta.87.
 
 Behind an API Gateway on AWS, a function per event calls the same functions, and a table stores the connected members: `join` and `joined` on connect, `forward` on each message, and `left` on disconnect, with the member's row deleted.
+
+### Upgrade `@arcadekit/net`
+
+Alchemy bundles the `@arcadekit/net` the game installs into the Worker, so a deployed relay runs the `Relay` it was deployed with until the game deploys it again. After an upgrade of `@arcadekit/net` whose changelog changes what a relay forwards, deploy the relay with the pages that use it.
+
+`@arcadekit/relay-cloudflare` lists `@arcadekit/net` as a peer within one minor version, and a release of `@arcadekit/net` beyond that range releases it too, with the new range. A `net` that breaks its relay is a new minor version, outside the range of the relay before it: npm refuses to install the two together, until the relay is upgraded too. Bun installs them without a word.
 
 ## Test a relay
 
@@ -132,3 +217,4 @@ Run it against the Node relay at `ws://localhost:8787`, or against the Cloudflar
 
 - [Several players](../concepts/several-players.md) explains what peers send each other.
 - [`Relay`](/reference/net/Relay) and [`Transport`](/reference/net/Transport) in the API reference.
+- [`@arcadekit/relay-cloudflare/alchemy`](/reference/relay-cloudflare/alchemy) in the API reference.
