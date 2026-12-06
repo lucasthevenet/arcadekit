@@ -41,7 +41,7 @@ import { prepare } from "../StateWorld.ts";
 import { Outlet } from "../ViewServices.ts";
 import * as Inbox from "./Inbox.ts";
 import * as Loop from "./Loop.ts";
-import { hold, moved } from "./Parts.ts";
+import { Watching, hold, moved } from "./Parts.ts";
 import type { Parts } from "./Parts.ts";
 import * as Runner from "./Runner.ts";
 import * as Schedule from "./Schedule.ts";
@@ -521,15 +521,16 @@ const assemble = <
       deliver: (name, payload, from) => {
         inbox.deliver(name, payload, from);
       },
-      tick: (delta, hashed) =>
-        Effect.suspend(
-          () =>
+      tick: (delta) =>
+        Effect.flatMap(
+          Watching,
+          (watching) =>
             loop.tick(
               delta,
-              hashed === undefined
+              watching === undefined
                 ? undefined
                 : (system) => {
-                    hashed(system, world._fullHash());
+                    watching(system, world._fullHash());
                   }
             ) as Ran
         ),

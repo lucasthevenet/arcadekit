@@ -2,7 +2,7 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
 import { Effect, Exit, Layer, Schema } from "effect";
 
 import { partsOf } from "../src/App/Parts.ts";
@@ -1506,6 +1506,90 @@ describe("the turns of a game kept by Timeline.keep", () => {
           // @ts-expect-error an app a session steps has no tick of its own
           expect(Timeline.keep(steered)).toBeDefined();
         }).pipe(Effect.scoped);
+      })
+  );
+});
+
+describe("a tick run twice from the same moment, by Timeline.rerun", () => {
+  const Mark = Component.define("rr/Mark", { n: Field.i32 });
+  const Steady = System.tick("rr/Steady", function* () {
+    (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: (yield* Time).tick }));
+  });
+
+  it.effect(
+    "names the first system after which the runs differ, or none before the first",
+    () =>
+      Effect.gen(function* () {
+        // What the game reads from outside the world, which no rewind puts back.
+        const outside = { leaking: false, n: 0 };
+        const Leaky = System.tick("rr/Leaky", function* () {
+          if (outside.leaking) {
+            outside.n++;
+          }
+          (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: outside.n }));
+        });
+        const After = System.tick("rr/After", function* () {
+          (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: 0 }));
+        });
+        const Bump = Action.define("rr/Bump");
+        const bump = Action.handler(Bump, function* () {
+          outside.n++;
+          (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: outside.n }));
+        });
+        const reins = yield* App.steer(
+          App.define({ systems: [Steady, Leaky, After], handlers: [bump] })
+        ).pipe(Seed.withSeed(0));
+        expect(yield* Timeline.rerun(reins, DELTA)).toBeUndefined();
+        outside.leaking = true;
+        expect(yield* Timeline.rerun(reins, DELTA)).toEqual({
+          tick: 2,
+          system: "rr/Leaky",
+        });
+        outside.leaking = false;
+        yield* reins.app.enqueue(Bump);
+        expect(yield* Timeline.rerun(reins, DELTA)).toEqual({
+          tick: 3,
+          system: undefined,
+        });
+        expect(reins.app.time.tick).toBe(3);
+      })
+  );
+
+  it.effect("fails as the tick does when both runs fail alike", () =>
+    Effect.gen(function* () {
+      const Failing = System.tick("rr/Failing", function* () {
+        return yield* Effect.fail("always" as const);
+      });
+      const reins = yield* App.steer(
+        App.define({ systems: [Steady, Failing] })
+      ).pipe(Seed.withSeed(0));
+      expect(yield* Effect.exit(Timeline.rerun(reins, DELTA))).toEqual(
+        Exit.fail("always")
+      );
+    })
+  );
+
+  it.effect(
+    "hashes the world in its two runs alone, and runs no tick but the reins'",
+    () =>
+      Effect.gen(function* () {
+        const reins = yield* App.steer(CoinGame, { hashEvery: 0 }).pipe(
+          Seed.withSeed(5)
+        );
+        const { app } = reins;
+        const hashed = vi.spyOn(partsOf(app).world, "_fullHash");
+        expect(yield* Timeline.rerun(reins, DELTA)).toBeUndefined();
+        // Before the first system, then after each, in each run.
+        const twice = 2 * (1 + app.systemOrder.length);
+        expect(hashed).toHaveBeenCalledTimes(twice);
+        // A tick that nothing runs twice is hashed by nobody.
+        yield* reins.tick(DELTA);
+        expect(hashed).toHaveBeenCalledTimes(twice);
+        // Code that holds the app alone can't run its tick this way.
+        expect(
+          yield* thrown(Timeline.rerun({ app, tick: () => Effect.void }, DELTA))
+        ).toThrow(/a tick that is not its reins/u);
+        expect(app.time.tick).toBe(2);
       })
   );
 });

@@ -600,17 +600,10 @@ export interface Reins<E = never, HU = never> {
   readonly deliver: (name: string, payload: unknown, from?: string) => void;
   /**
    * Runs one tick, as `app.tick` does on an app that nothing steers.
-   * `hashed` is called with the world's hash, worked out again from every
-   * column: with undefined before the tick's systems run, and with each
-   * system's name once that system has run and its commands are applied.
-   * Code that runs a tick twice from the same moment compares the two runs
-   * with it, and names the system after which they differ. A tick hashed
-   * costs a world hash per system.
+   * `Timeline.rerun(reins, delta)` runs it twice from one moment in its
+   * place, and names the system after which the two runs differ.
    */
-  readonly tick: (
-    delta: number,
-    hashed?: (system: string | undefined, hash: number) => void
-  ) => Effect.Effect<void, E>;
+  readonly tick: (delta: number) => Effect.Effect<void, E>;
   /** Closes the app, as `app.close` closes an app that nothing steers. */
   readonly close: Effect.Effect<void>;
 }

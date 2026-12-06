@@ -572,7 +572,10 @@ export interface SyncTest<E = never, HU = never> {
   ) => Effect.Effect<void, E | Save.Refused | RewindDiverged>;
   /** The app's frame stage, as `app.frame` runs it. */
   readonly frame: (alpha?: number, delta?: number) => Effect.Effect<void, E>;
-  /** How many ticks it has run twice. */
+  /**
+   * How many ticks it has run twice, the same way both times and without
+   * failing.
+   */
   readonly checked: number;
   /** Closes its app, as `app.close` closes an app. */
   readonly close: Effect.Effect<void>;
@@ -582,42 +585,13 @@ export interface SyncTest<E = never, HU = never> {
 const twice = <E, HU>(reins: App.Reins<E, HU>): SyncTest<E, HU> => {
   const { app } = reins;
   let checked = 0;
-  // The world's hash before the first system, and after each one, by
-  // where it was taken. A run that failed has none from there on.
-  const run = Effect.fnUntraced(function* (delta: number) {
-    const hashes: number[] = [];
-    const systems: (string | undefined)[] = [];
-    const exit = yield* Effect.exit(
-      reins.tick(delta, (system, hash) => {
-        hashes.push(hash);
-        systems.push(system);
-      })
-    );
-    return { exit, hashes, systems };
-  });
   const tick = Effect.fnUntraced(function* (delta: number) {
     yield* app.input();
-    const moment = yield* Timeline.capture(app, { stages: true });
-    const first = yield* run(delta);
-    yield* Timeline.rewind(app, moment, { again: true });
-    const second = yield* run(delta);
-    const once = first.hashes;
-    const again = second.hashes;
-    const length = Math.min(once.length, again.length);
-    let at = 0;
-    while (at < length && once[at] === again[at]) {
-      at++;
-    }
-    if (at < length || once.length !== again.length) {
-      return yield* new RewindDiverged({
-        tick: app.time.tick,
-        // Where the two first differ, or where the run that went further
-        // went on to and the other did not.
-        system: (once.length > again.length ? first : second).systems[at],
-      });
+    const differed = yield* Timeline.rerun(reins, delta);
+    if (differed !== undefined) {
+      return yield* new RewindDiverged(differed);
     }
     checked++;
-    return yield* second.exit;
   });
   return {
     app,
@@ -632,11 +606,11 @@ const twice = <E, HU>(reins: App.Reins<E, HU>): SyncTest<E, HU> => {
 
 /**
  * Makes a session of one that checks that each tick of a game runs the same
- * when a rewind runs it again, as in a session that runs ahead. It runs each
- * tick, rewinds, and runs the tick again from the same moment. It compares
- * the world's hash before the first system and after each one, and `tick`
- * fails with `RewindDiverged`, naming the first system after which the
- * hashes differ.
+ * when a rewind runs it again, as in a session that runs ahead. It runs the
+ * input stage, then each tick twice from the same moment with
+ * `Timeline.rerun`, which compares the world's hash before the first system
+ * and after each one. `tick` fails with `RewindDiverged`, naming the first
+ * system after which the hashes differ.
  *
  *   const test = yield* Session.syncTest(Duel).pipe(Seed.withSeed(1))
  *   for (let i = 0; i < 600; i++) yield* test.tick(1 / 60)

@@ -888,30 +888,6 @@ describe("a lockstep session", () => {
     })
   );
 
-  it.effect(
-    "tells whoever stepped a tick of its systems, and nobody of the next",
-    () =>
-      Effect.gen(function* () {
-        const reins = yield* App.steer(CoinGame, {
-          hashEvery: 1,
-          issued: () => {},
-        }).pipe(Seed.withSeed(5));
-        const { app } = reins;
-        const told: (string | undefined)[] = [];
-        expect(
-          yield* Effect.exit(
-            reins.tick(DELTA, (system) => {
-              told.push(system);
-            })
-          )
-        ).toEqual(Exit.void);
-        // Before the first system, then after each.
-        expect(told).toEqual([undefined, ...app.systemOrder]);
-        expect(yield* Effect.exit(reins.tick(DELTA))).toEqual(Exit.void);
-        expect(told).toHaveLength(1 + app.systemOrder.length);
-      })
-  );
-
   it.effect("refuses options that could not be a game", () =>
     Effect.gen(function* () {
       const attempt = Effect.fnUntraced(function* (
