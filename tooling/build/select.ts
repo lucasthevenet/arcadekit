@@ -72,6 +72,8 @@ export const READS_ONLY_WHAT_IT_IMPORTS: Readonly<Record<string, string>> = {
   "tooling/lint/plugin.test.ts": "writes the workspaces it lints to a temporary folder",
   "website/src/lib/dead-links.test.ts": "writes the sites it checks to a temporary folder",
   "packages/arcadekit/test/Policy.test.ts": "runs policyGame.ts, which it imports",
+  "packages/net/test/Cloudflare.test.ts":
+    "runs gameRelay.ts, which it imports, in workerd, and writes what Alchemy keeps to a temporary folder",
 };
 
 /**

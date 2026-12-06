@@ -213,7 +213,8 @@ export default defineConfig({
     // An expect that runs on some paths alone passes on the others.
     "vitest/no-conditional-expect": "error",
     // A test that is an Effect is registered with @effect/vitest's it.effect
-    // or it.live, and an expect in it is in a test.
+    // or it.live, or with the `test` that Alchemy's harness,
+    // @alchemy.run/test/Vitest, makes, and an expect in it is in a test.
     "vitest/no-standalone-expect": [
       "error",
       {
@@ -222,6 +223,7 @@ export default defineConfig({
           "it.effect.each",
           "it.live",
           "it.live.each",
+          "test",
         ],
       },
     ],
