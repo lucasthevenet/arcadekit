@@ -170,6 +170,22 @@ describe("@arcadekit/net", () => {
       ).toEqual([]);
     }
   });
+
+  it("hosts a relay on Cloudflare with Alchemy and none of arcadekit, and no other entry reaches Alchemy", () => {
+    const isAlchemy = (name: string): boolean =>
+      name === "alchemy" || name.startsWith("@alchemy.run/");
+    const { packages } = reach(sourceOf("./Relay/Cloudflare"));
+    expect(packages.filter(isAlchemy)).not.toEqual([]);
+    expect(packages.filter((one) => !isEffect(one) && !isAlchemy(one))).toEqual(
+      []
+    );
+    const others = entries.filter(
+      ({ subpath }) => subpath !== "./Relay/Cloudflare"
+    );
+    expect(
+      others.flatMap(({ file }) => reach(file).packages.filter(isAlchemy))
+    ).toEqual([]);
+  });
 });
 
 // What a program provides from outside an app, with its module's `layer`

@@ -682,6 +682,11 @@ new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
       "examples/game/src/main.ts",
       `import * as Replay from "arcadekit/Replay";\nimport { App } from "arcadekit";\nimport { layout } from "./layout.ts";`
     ),
+    {
+      name: "@arcadekit/net/Relay/Cloudflare imports Alchemy, Effect and the relay",
+      filename: "packages/net/src/Relay/Cloudflare.ts",
+      code: `import * as Cloudflare from "@alchemy.run/cloudflare";\nimport type { RuntimeContext } from "alchemy";\nimport { Effect } from "effect";\nimport { join } from "../Relay.ts";`,
+    },
   ],
   invalid: [
     ...["packages/three/src/Scene.ts", "examples/game/src/main.ts"].map(
@@ -715,6 +720,24 @@ new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
       name: "a file of src/Browser/ imports a package arcadekit/Browser may not",
       filename: arcadekit("Browser/webAudio.ts"),
       code: `import * as THREE from "three";`,
+      errors: 1,
+    },
+    {
+      name: "@arcadekit/net/Relay/Cloudflare imports arcadekit",
+      filename: "packages/net/src/Relay/Cloudflare.ts",
+      code: `import { App } from "arcadekit";`,
+      errors: 1,
+    },
+    {
+      name: "another entry of @arcadekit/net imports Alchemy",
+      filename: "packages/net/src/Session.ts",
+      code: `import * as Cloudflare from "@alchemy.run/cloudflare";`,
+      errors: 1,
+    },
+    {
+      name: "another entry of @arcadekit/net imports @arcadekit/net/Relay/Cloudflare",
+      filename: "packages/net/src/Lobby.ts",
+      code: `import { Relay } from "./Relay/Cloudflare.ts";`,
       errors: 1,
     },
   ],

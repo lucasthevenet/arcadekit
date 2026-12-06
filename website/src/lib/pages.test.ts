@@ -63,6 +63,7 @@ describe("the site's pages", () => {
       "Lobby",
       "Message",
       "Relay",
+      "Relay/Cloudflare",
       "Session",
       "Transport",
     ]);

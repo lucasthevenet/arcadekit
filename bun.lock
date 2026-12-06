@@ -143,17 +143,25 @@
       "name": "@arcadekit/net",
       "version": "0.0.0",
       "devDependencies": {
+        "@alchemy.run/cloudflare": "2.0.0-beta.87",
         "@effect/platform-browser": "~4.1.4",
         "@types/ws": "^8.18.2",
+        "alchemy": "2.0.0-beta.87",
         "arcadekit": "workspace:^",
         "effect": "~4.1.4",
         "tsx": "^4.23.15",
         "ws": "^8.23.0",
       },
       "peerDependencies": {
+        "@alchemy.run/cloudflare": "^2.0.0-beta.87",
+        "alchemy": "^2.0.0-beta.87",
         "arcadekit": "workspace:^",
         "effect": "~4.1.2",
       },
+      "optionalPeers": [
+        "@alchemy.run/cloudflare",
+        "alchemy",
+      ],
     },
     "packages/relay-cloudflare": {
       "name": "@arcadekit/relay-cloudflare",

@@ -52,6 +52,11 @@
       "types": "./dist/Relay.d.ts",
       "default": "./dist/Relay.js"
     },
+    "./Relay/Cloudflare": {
+      "source": "./src/Relay/Cloudflare.ts",
+      "types": "./dist/Relay/Cloudflare.d.ts",
+      "default": "./dist/Relay/Cloudflare.js"
+    },
     "./Session": {
       "source": "./src/Session.ts",
       "types": "./dist/Session.d.ts",
@@ -73,16 +78,28 @@
     "bench:compare": "tsx --conditions=source bench/compare.ts"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@effect/platform-browser": "~4.1.4",
     "@types/ws": "^8.18.2",
+    "alchemy": "2.0.0-beta.87",
     "arcadekit": "workspace:^",
     "effect": "~4.1.4",
     "tsx": "^4.23.15",
     "ws": "^8.23.0"
   },
   "peerDependencies": {
+    "@alchemy.run/cloudflare": "^2.0.0-beta.87",
+    "alchemy": "^2.0.0-beta.87",
     "arcadekit": "workspace:^",
     "effect": "~4.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "alchemy": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=22"

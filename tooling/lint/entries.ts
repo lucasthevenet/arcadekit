@@ -15,6 +15,7 @@
 //   every other entry of it               imports Effect and nothing else
 //
 //   @arcadekit/net/Relay, @arcadekit/net/Message  imports Effect and nothing else
+//   @arcadekit/net/Relay/Cloudflare       imports Alchemy, Effect and the two above, and nothing else
 //   every other entry of @arcadekit/net   imports arcadekit and Effect, and nothing else
 //
 //   @arcadekit/relay-cloudflare           imports @arcadekit/net/Relay, Effect and cloudflare:workers
@@ -141,6 +142,11 @@ const relay: EntryRule = {
   page: false,
   says: "@arcadekit/net/Relay and @arcadekit/net/Message import Effect and nothing else, so that a relay runs wherever Effect does, with no app and no session",
 };
+const cloudflare: EntryRule = {
+  may: (name) => isAlchemy(name) || isEffect(name),
+  page: false,
+  says: "@arcadekit/net/Relay/Cloudflare imports Alchemy, Effect and @arcadekit/net/Relay, and nothing of arcadekit, so that a relay on Cloudflare loads none of the kit. No other entry of @arcadekit/net reaches it, so that a game that hosts no relay installs no Alchemy",
+};
 const net: EntryRule = {
   may: (name) => isArcadekit(name) || isEffect(name),
   page: false,
@@ -182,6 +188,7 @@ const within = new Map<EntryRule, readonly EntryRule[]>([
   [rest, [rest, ecs]],
   [browser, [browser, rest, ecs]],
   [relay, [relay]],
+  [cloudflare, [cloudflare, relay]],
   [net, [net, relay]],
   [door, [door]],
   [room, [room, door]],
@@ -214,7 +221,11 @@ export const packages: readonly PackageRules[] = [
   {
     dir: "net",
     ofFile: (file) =>
-      file === "src/Relay.ts" || file === "src/Message.ts" ? relay : net,
+      file === "src/Relay.ts" || file === "src/Message.ts"
+        ? relay
+        : file === "src/Relay/Cloudflare.ts"
+          ? cloudflare
+          : net,
   },
   {
     dir: "relay-cloudflare",
