@@ -586,6 +586,13 @@ export const Asked = Signal.define(
  *   has a bug, and its defect isn't caught: the tick or the dispatch that
  *   asked dies with it, and so does `Driver.run`.
  *
+ * **Gotchas**
+ *
+ * - It keeps no save of a steered app, as `App.steer` makes it. Only the
+ *   reins run its tick, and `reins.tick` runs nothing after the tick for
+ *   code outside the game. It accepts such an app all the same, and logs
+ *   nothing.
+ *
  * @category Running
  */
 export const autosave = (

@@ -1570,6 +1570,30 @@ describe("a tick run twice from the same moment, by Timeline.rerun", () => {
   );
 
   it.effect(
+    "fails as its first run did when that run alone failed and both ran the same",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const Once = Action.define("rr/Once");
+        // It dies before the first system, and the tick goes on.
+        const once = Action.handler(Once, function* () {
+          calls++;
+          if (calls === 1) {
+            return yield* Effect.die(new Error("the first call alone"));
+          }
+        });
+        const reins = yield* App.steer(
+          App.define({ systems: [Steady], handlers: [once] })
+        ).pipe(Seed.withSeed(0));
+        yield* reins.app.enqueue(Once);
+        expect(yield* thrown(Timeline.rerun(reins, DELTA))).toThrow(
+          /the first call alone/u
+        );
+        expect(calls).toBe(2);
+      })
+  );
+
+  it.effect(
     "hashes the world in its two runs alone, and runs no tick but the reins'",
     () =>
       Effect.gen(function* () {

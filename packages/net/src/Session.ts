@@ -563,9 +563,11 @@ export interface SyncTest<E = never, HU = never> {
   readonly app: App.Steered<E, HU>;
   /**
    * Runs the input stage, then the tick twice from the same moment. It fails
-   * with what the game's systems fail with, with `Save.Refused` when the
-   * game can't be captured before the tick, and the tick doesn't run then,
-   * and with `RewindDiverged` when the two runs differ.
+   * with `RewindDiverged` when the two runs differ. When they ran the same,
+   * it fails as the first run did if that run failed, and otherwise as the
+   * second did, with what the game's systems fail with. It fails with
+   * `Save.Refused` when the game can't be captured before the tick, and the
+   * tick doesn't run then.
    */
   readonly tick: (
     delta: number

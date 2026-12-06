@@ -263,8 +263,11 @@ export interface Differed {
  * The rest of the game sees the tick once, as a rewind with `again` has it:
  * the frame and input stages hear each event once and see each change once,
  * and the log holds the tick once. It fails with `Save.Refused` when the game
- * can't be captured, and the tick doesn't run then. When the two runs fail
- * the same way, it fails as they did.
+ * can't be captured, and the tick doesn't run then. A run can fail and still
+ * hash as the other did, as when the handler of an action queued for the
+ * tick dies, since the tick goes on. When the hashes agree, it fails as the
+ * first run did if that run failed, and otherwise as the second did. It
+ * succeeds with undefined only when both runs succeeded.
  *
  * **When to use**
  *
@@ -330,7 +333,8 @@ export const rerun = <E>(
         system: (once.length > again.length ? first : second).systems[at],
       };
     }
-    yield* second.exit;
+    // The runs hashed alike, though one may have failed where a tick goes on.
+    yield* Exit.isFailure(first.exit) ? first.exit : second.exit;
     return undefined;
   });
 

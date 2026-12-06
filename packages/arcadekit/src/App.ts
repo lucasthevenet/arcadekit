@@ -600,7 +600,10 @@ export interface Reins<E = never, HU = never> {
    */
   readonly deliver: (name: string, payload: unknown, from?: string) => void;
   /**
-   * Runs one tick, as `app.tick` does on an app that nothing steers.
+   * Runs one tick, which fails and dies as `app.tick` does on an app that
+   * nothing steers. Unlike `app.tick`, it runs nothing after the tick for
+   * code outside the game, such as the save `Save.autosave` takes, since
+   * the code that holds the reins may run the same tick again.
    * `Timeline.rerun(reins, delta)` runs it twice from one moment in its
    * place, and names the system after which the two runs differ.
    */
@@ -947,9 +950,12 @@ export function make<
  *   `tick`, `dispatch` or `dispatchByName`, since each would move the game
  *   behind the back of the code that holds the reins. Reached all the same,
  *   each of them dies, and so does `Save.load`.
- * - `reins.tick` runs the tick alone, as `app.tick` does. The code that
- *   holds the reins runs `reins.app.input()` before it and
- *   `reins.app.frame()` between ticks, as a driver does.
+ * - `reins.tick` runs the tick alone. The code that holds the reins runs
+ *   `reins.app.input()` before it and `reins.app.frame()` between ticks, as
+ *   a driver does. What `app.tick` runs after a tick for code outside the
+ *   game doesn't run, since the code that holds the reins may run the same
+ *   tick again. `Save.autosave` keeps no save of a steered app, and
+ *   `Timeline.keep` doesn't take one.
  * - Whoever holds the reins closes the app, with `reins.close`. `reins.app`
  *   has no `close`.
  *
