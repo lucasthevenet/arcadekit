@@ -277,6 +277,26 @@ describe.runIf(built)("a module's page", () => {
     expect(page).toContain("## Constructors\n\n### clip");
   });
 
+  it("imports a module that is a kind of its folder by the value of the folder's name", () => {
+    const rooms = renderModule(
+      readModule(
+        REPO_ROOT,
+        "packages/net",
+        "@arcadekit/net",
+        "Relay/Cloudflare",
+        "packages/net/src/Relay/Cloudflare.ts"
+      ),
+      "https://github.com/o/r",
+      "main"
+    );
+    expect(rooms).toContain(
+      'import { Relay } from "@arcadekit/net/Relay/Cloudflare"'
+    );
+    expect(rooms).not.toContain(
+      'import * as Cloudflare from "@arcadekit/net/Relay/Cloudflare"'
+    );
+  });
+
   it("lists the categories in their order", () => {
     const page = renderModule(readSound(), "https://github.com/o/r", "main");
     const at = (heading: string) => page.indexOf(`\n## ${heading}\n`);

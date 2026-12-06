@@ -785,18 +785,24 @@ export const renderModule = (
         ...items.map((item) => renderExport(item, repoUrl, branch)),
       ].join("\n\n")
     );
+  const own = module.name.split("/").at(-1);
+  const folder = module.name.split("/").at(-2);
+  // A module that exports a value of its folder's name is one of that folder's
+  // kinds, and a game imports the value: Relay, of Relay/Cloudflare, whose own
+  // name is that of the host's library the same file imports.
+  const kind =
+    folder !== undefined && module.exports.some((item) => item.name === folder);
   return [
     ...(module.comment === "" ? [] : [module.comment]),
     [
       "```ts",
       ...(module.givenBy === undefined
         ? []
-        : [
-            `import { ${module.name.split("/").at(-1)} } from "${module.givenBy}"`,
-            "// or",
-          ]),
-      // A module in a folder is imported by its own name: Audio, of Browser/Audio.
-      `import * as ${module.name.split("/").at(-1)} from "${module.packageName}/${module.name}"`,
+        : [`import { ${own} } from "${module.givenBy}"`, "// or"]),
+      kind
+        ? `import { ${folder} } from "${module.packageName}/${module.name}"`
+        : // A module in a folder is imported by its own name: Audio, of Browser/Audio.
+          `import * as ${own} from "${module.packageName}/${module.name}"`,
       "```",
     ].join("\n"),
     ...sections,
