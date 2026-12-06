@@ -159,7 +159,7 @@ describe("Entities", () => {
   );
 
   it.effect(
-    "applies what a loop queued on Commands at applyCommands, so an index finds a boss's summons in the tick they are called",
+    "applies what a loop queued on Commands at flush, so an index finds a boss's summons in the tick they are called",
     () =>
       Effect.gen(function* () {
         const Boss = Component.define("en/Boss", { calls: Field.u8 });
@@ -206,7 +206,7 @@ describe("Entities", () => {
                   placed.push(world.placed(id));
                 }
                 if (apply) {
-                  entities.applyCommands();
+                  entities.flush();
                   for (const id of called) {
                     const summon = world.placed(id);
                     placed.push(summon && world.get(summon, Position));
@@ -249,13 +249,13 @@ describe("Entities", () => {
   );
 
   describe("refuses a change inside a loop", () => {
-    type Call = "spawn" | "add" | "remove" | "despawn" | "applyCommands";
+    type Call = "spawn" | "add" | "remove" | "despawn" | "flush";
     const calls: readonly Call[] = [
       "spawn",
       "add",
       "remove",
       "despawn",
-      "applyCommands",
+      "flush",
     ];
     const make = (
       entities: ChangingEntities<"en/Rock" | "en/Position" | "en/Mossy">,
@@ -279,8 +279,8 @@ describe("Entities", () => {
           entities.despawn(rock);
           return;
         }
-        case "applyCommands": {
-          entities.applyCommands();
+        case "flush": {
+          entities.flush();
           return;
         }
         default: {
@@ -384,14 +384,14 @@ describe("Entities", () => {
       "en/Heard",
       // @ts-expect-error an input system changes nothing
       function* () {
-        (yield* Entities).applyCommands();
+        (yield* Entities).flush();
       }
     );
     Plugin.make("en/Layered", {
       // @ts-expect-error a layer is built again on a load; a setup changes the entities
       layer: Layer.effectDiscard(
         Effect.gen(function* () {
-          (yield* Entities).applyCommands();
+          (yield* Entities).flush();
         })
       ),
     });
@@ -581,7 +581,7 @@ describe("Entities", () => {
           commands.add(each, Mossy);
         }
       });
-      entities.applyCommands();
+      entities.flush();
       const left = rocks.entities();
       if (left.length > 5) {
         entities.remove(left[0]!, Mossy);

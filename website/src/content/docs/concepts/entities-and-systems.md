@@ -146,7 +146,7 @@ const Expiry = System.tick("game/Expiry", function* () {
 });
 ```
 
-A loop can always write a field in place. Only a spawn, a despawn, and an added or removed component are queued. To read them back in the same system, call `entities.applyCommands()` after the loop, with `entities` from `yield* Entities`.
+A loop can always write a field in place. Only a spawn, a despawn, and an added or removed component are queued. To read them back in the same system, call `entities.flush()` after the loop, with `entities` from `yield* Entities`.
 
 An action's handler changes which entities exist through `Commands` alone. A refused action's commands are discarded, and a change made at once could not be taken back.
 

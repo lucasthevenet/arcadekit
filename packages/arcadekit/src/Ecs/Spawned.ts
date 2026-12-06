@@ -11,7 +11,7 @@ declare const SpawnedBrand: unique symbol;
 /**
  * The id that `Commands.spawn` returns. The entity is placed, with its
  * components, when the system or handler that spawned it finishes, or when
- * the system calls `entities.applyCommands()`. Until then the world holds no
+ * the system calls `entities.flush()`. Until then the world holds no
  * such entity, so the world's reads don't take a `Spawned` id.
  *
  * `Commands` takes one, to add to the entity, remove from it or despawn it. A

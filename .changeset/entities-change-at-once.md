@@ -21,4 +21,4 @@ const Level = Plugin.make("game/Level", {
 });
 ```
 
-A loop can't change the world under itself, so `Entities` throws inside one. The loop queues on `Commands`, and `entities.applyCommands()` after the loop applies what is queued, for the same system to read back. An action's handler that requires `Entities` doesn't compile, since a refusal could not take back a change made at once. Nothing breaks.
+A loop can't change the world under itself, so `Entities` throws inside one. The loop queues on `Commands`, and `entities.flush()` after the loop applies what is queued, for the same system to read back. An action's handler that requires `Entities` doesn't compile, since a refusal could not take back a change made at once. Nothing breaks.

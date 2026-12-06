@@ -102,7 +102,7 @@ export interface ReadingWorld extends Pick<
   /**
    * Returns the entity of an id that `Commands.spawn` returned, once its spawn
    * is applied, and undefined before. It is applied when the system finishes,
-   * or at `entities.applyCommands()`. The world's reads take an `Entity`, not
+   * or at `entities.flush()`. The world's reads take an `Entity`, not
    * a `Spawned` id.
    */
   placed(id: Spawned): Entity | undefined;
@@ -315,7 +315,7 @@ type Filled<D> = D extends unknown
 /**
  * The commands of a system or a handler, which change the set of entities.
  * They are queued, and applied when the system or handler finishes, or at
- * `entities.applyCommands()`. They despawn and remove, and they spawn and add
+ * `entities.flush()`. They despawn and remove, and they spawn and add
  * the components named `N`, those that `Commands.spawns` was given. Commands
  * that spawn more are commands that spawn less, so a plain function typed
  * `Spawning<"game/Spark">` takes the commands of any system that spawns
@@ -327,7 +327,7 @@ export interface Spawning<in N extends string> {
   /**
    * Queues a new entity with these components, and returns its id at once.
    * The id is a `Spawned` id, since the entity is placed when the system
-   * finishes, or at `entities.applyCommands()`. The commands and a
+   * finishes, or at `entities.flush()`. The commands and a
    * component's value take it, and the world's reads don't.
    */
   spawn<const I extends readonly ComponentInput[]>(
@@ -358,7 +358,7 @@ export interface Spawning<in N extends string> {
 
 /**
  * Deferred changes to the set of entities, applied when the current system
- * finishes, or earlier at `entities.applyCommands()`. A loop over a query
+ * finishes, or earlier at `entities.flush()`. A loop over a query
  * queues its changes here, since the world can't change under it. Outside a
  * loop, `Entities` makes the same changes at once.
  *
@@ -442,7 +442,7 @@ export interface ChangingEntities<in N extends string> {
    * Applies what `Commands` has queued so far, in the order it was queued.
    * Then `world.placed` gives the entity of each `Spawned` id it placed.
    */
-  applyCommands(): void;
+  flush(): void;
 }
 
 /**
@@ -472,7 +472,7 @@ export interface ChangingEntities<in N extends string> {
  * places heroes, then rocks beside the heroes, then shrines clear of the
  * rocks. A loop over a query can't change the world under itself, so it
  * queues its changes on `Commands`. Those are applied when the system
- * finishes, or at `entities.applyCommands()` after the loop, for the same
+ * finishes, or at `entities.flush()` after the loop, for the same
  * system to read them back.
  *
  * **Gotchas**

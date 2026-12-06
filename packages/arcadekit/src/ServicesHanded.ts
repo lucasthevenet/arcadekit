@@ -140,7 +140,7 @@ export const spawning = <N extends string>(commands: object): Spawning<N> => {
 };
 
 /** What `Entities` refuses, by the method called. */
-type Change = "spawn" | "add" | "remove" | "despawn" | "applyCommands";
+type Change = "spawn" | "add" | "remove" | "despawn" | "flush";
 
 /**
  * The entities as the tick is handed them, by `yield* Entities`: the tick's
@@ -181,8 +181,8 @@ class Changing implements ChangingEntities<string> {
     return this.#world.despawn(entity);
   }
 
-  applyCommands(): void {
-    this.#refuse("applyCommands");
+  flush(): void {
+    this.#refuse("flush");
     this.#commands.apply();
   }
 
@@ -200,9 +200,9 @@ class Changing implements ChangingEntities<string> {
     }
     if (world._iterating > 0) {
       throw new Error(
-        change === "applyCommands"
-          ? "Entities.applyCommands() was called while a loop of a query is running, and what Commands has queued would move the rows it visits. Call it after the loop."
-          : `Entities.${change}() was called while a loop of a query is running, and the change would move the rows it visits. Queue it on Commands, and to read it back in this system, call entities.applyCommands() after the loop.`
+        change === "flush"
+          ? "Entities.flush() was called while a loop of a query is running, and what Commands has queued would move the rows it visits. Call it after the loop."
+          : `Entities.${change}() was called while a loop of a query is running, and the change would move the rows it visits. Queue it on Commands, and to read it back in this system, call entities.flush() after the loop.`
       );
     }
   }
