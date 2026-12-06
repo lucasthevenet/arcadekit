@@ -2722,6 +2722,51 @@ describe("a save the rules ask for", () => {
   });
 
   it.effect(
+    "is not kept of a steered app, whose reins run nothing after a tick: Save.autosave doesn't take one, and the code that holds the reins keeps the save",
+    () => {
+      const slots = Save.makeMemory();
+      const Auto = Save.slot("auto");
+      let status: Save.SlotStatus | undefined;
+      const Asking = App.define({
+        systems: [
+          System.tick("sv/Asks", function* () {
+            (yield* Signal.Emitter(Save.Asked)).emit({ slot: Auto.name });
+          }),
+          System.frame("sv/Told", function* () {
+            status = yield* Save.Status(Auto);
+          }),
+        ],
+      });
+      return Effect.gen(function* () {
+        const reins = yield* App.steer(Asking).pipe(Seed.withSeed(0));
+        // Save.autosave takes an app with a tick, and a steered app has none.
+        expectTypeOf(reins.app).not.toExtend<
+          Parameters<typeof Save.autosave>[0]
+        >();
+        // Nothing keeps its saves, and its UI is told so.
+        for (let i = 0; i < 5; i++) {
+          yield* reins.tick(1 / 60);
+        }
+        yield* reins.app.frame();
+        expect(status).toEqual({ _tag: "Off" });
+        expect(yield* slots.slots).toEqual([]);
+        // What the code that holds the reins does in its place.
+        yield* Save.write(Auto.name, yield* Save.make(reins.app));
+        const kept = Option.getOrThrow(yield* Save.read(Auto.name));
+        const loaded = yield* App.make(Asking, { save: kept });
+        expect(loaded.time.tick).toBe(5);
+        // An app that nothing steers has its saves kept as before.
+        yield* Save.autosave(loaded);
+        yield* loaded.tick(1 / 60);
+        yield* loaded.frame();
+        expect(status).toEqual({ _tag: "Saved" });
+        const again = Option.getOrThrow(yield* Save.read(Auto.name));
+        expect((yield* App.make(Asking, { save: again })).time.tick).toBe(6);
+      }).pipe(Effect.provide(Save.layer(slots)), Effect.scoped);
+    }
+  );
+
+  it.effect(
     "that a store of the game's own throws for is a defect: the game stops, and its run dies with what it threw",
     () =>
       Effect.gen(function* () {

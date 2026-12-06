@@ -588,15 +588,17 @@ export const Asked = Signal.define(
  *
  * **Gotchas**
  *
- * - It keeps no save of a steered app, as `App.steer` makes it. Only the
- *   reins run its tick, and `reins.tick` runs nothing after the tick for
- *   code outside the game. It accepts such an app all the same, and logs
- *   nothing.
+ * - A steered app, as `App.steer` makes it, has no `tick`, and doesn't
+ *   compile here: only its reins run its tick, and `reins.tick` runs nothing
+ *   after it, since the code that holds them may run the same tick again.
+ *   That code keeps the game's saves instead: between two ticks it won't
+ *   run again, it takes one with `Save.make(reins.app)` and keeps it with
+ *   `Save.write`.
  *
  * @category Running
  */
 export const autosave = (
-  app: Pick<App.Any, "phase">
+  app: Pick<App.Any, "phase" | "tick">
 ): Effect.Effect<void, never, Store | Scope.Scope> =>
   Effect.gen(function* () {
     if (app.phase !== "idle") {
