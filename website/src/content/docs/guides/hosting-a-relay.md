@@ -106,25 +106,56 @@ A host that proves nothing passes `Relay.anyone`, and `join` admits whoever firs
 
 ## Host a relay on Cloudflare
 
-`@arcadekit/relay-cloudflare` is the relay as a Worker with one Durable Object per room, which Cloudflare puts to sleep between messages. A game installs it, and declares it with [Alchemy](https://alchemy.run):
+`@arcadekit/net/Relay/Cloudflare` gives the relay's rooms on Cloudflare, a Durable Object per room, which Cloudflare puts to sleep between messages. A game declares them with [Alchemy](https://alchemy.run), and writes the Worker in front of them:
 
 ```sh
-npm install @arcadekit/relay-cloudflare @arcadekit/net arcadekit effect alchemy @alchemy.run/cloudflare @effect/platform-node
+npm install @arcadekit/net arcadekit effect alchemy @alchemy.run/cloudflare @effect/platform-node
 ```
 
-`@effect/platform-node` is what the `alchemy` command runs on, Bun's `bun run` included. Under `bun --bun`, it needs `@effect/platform-bun` as well. Then `alchemy.run.ts`, beside the game's `package.json`, is all the game writes:
+`@effect/platform-node` is what the `alchemy` command runs on under Node, as `npx alchemy` runs it. Started by Bun, as `bun run` and `bunx` start it, the command runs itself under Bun, and needs `@effect/platform-bun` instead.
 
-```ts
+The game's Worker extends the rooms with a class of its own, and sends each peer on to the room its address names:
+
+```ts title="src/worker.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Relay } from "@arcadekit/relay-cloudflare/alchemy";
+import { Relay } from "@arcadekit/net/Relay/Cloudflare";
+import { Effect } from "effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+
+export class GameRelay extends Relay("GameRelay", { maxPeers: 16 }) {}
+
+export default Cloudflare.Worker(
+  "Relay",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const rooms = yield* GameRelay;
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        // One room per name, the last part of the path: /rooms/<room>?peer=<name>.
+        const { pathname } = new URL(request.url, "https://relay");
+        const room = pathname.split("/").findLast((part) => part !== "") ?? "";
+        return yield* rooms.getByName(room).fetch(request);
+      }),
+    };
+  })
+);
+```
+
+`alchemy.run.ts`, beside the game's `package.json`, deploys the Worker:
+
+```ts title="alchemy.run.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import { Effect } from "effect";
+
+import Relay from "./src/worker.ts";
 
 export default Alchemy.Stack(
   "my-game-relay",
   { providers: Cloudflare.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
-    const relay = yield* Relay();
+    const relay = yield* Relay;
     return { url: relay.url };
   })
 );
@@ -132,78 +163,61 @@ export default Alchemy.Stack(
 
 - `alchemy dev` runs the relay on your machine in workerd, with no Cloudflare account, at `http://localhost:1337`. A peer connects to `ws://localhost:1337/rooms/<room>?peer=<name>`. `alchemy deploy` deploys it to an account and prints its address.
 - `Alchemy.localState()` keeps the stack's state in `.alchemy/`, beside the file. A stack that several people or a CI deploy keeps it in the account instead: `Cloudflare.state()`.
+- The Worker is the game's: it can answer other requests itself, and hands a room only the requests that are its peers'.
 - That relay proves nothing, as `Relay.anyone`: anyone may take any free name.
 - [`examples/relay-cloudflare`](../../../../../examples/relay-cloudflare) is this relay, in a game of the repository. `bun run --cwd examples/relay-cloudflare start` runs it.
 
+### Set the caps of the rooms
+
+`Relay(name, options)` takes the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the class uses them, and with none it has the defaults: 8 peers, any name, and messages of 65,536 bytes at most.
+
+`name` names the rooms' binding, and the class Cloudflare makes each room of. Renaming it later starts a new namespace of rooms.
+
 ### Prove who connects
 
-A game that proves who connects writes the Worker's main module itself. `relay({ prove, routes })` makes the Worker, and the module exports the rooms' class, `RelayRoom`, beside it:
-
-```ts sketch
-// src/worker.ts
-import { relay } from "@arcadekit/relay-cloudflare";
-
-export { RelayRoom } from "@arcadekit/relay-cloudflare";
-
-interface Env {
-  readonly TOKENS: KVNamespace;
-}
-
-export default relay<Env>({
-  // The one name the request may use, from what it carries.
-  prove: async (request, env) => /* … */,
-  // What else the Worker answers. `undefined` passes the request on.
-  routes: (request) =>
-    new URL(request.url).pathname === "/health"
-      ? new Response("ok")
-      : undefined,
-});
-```
-
-`Relay(name, { main, env })` declares the Worker with that module, and with the game's own bindings beside the rooms':
+A room proves who connects with `prove`, beside the caps. Alchemy runs it once for each room, as Cloudflare makes the room, so it can take the game's bindings, and it returns the check the room runs on each peer's request:
 
 ```ts
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Relay } from "@arcadekit/relay-cloudflare/alchemy";
-import * as Alchemy from "alchemy";
+import { Refused, anyone } from "@arcadekit/net/Relay";
+import { Relay } from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
+import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 
-export default Alchemy.Stack(
-  "my-game-relay",
-  { providers: Cloudflare.providers(), state: Alchemy.localState() },
-  Effect.gen(function* () {
-    const relay = yield* Relay("Relay", {
-      main: "./src/worker.ts",
-      env: { TOKENS: Cloudflare.KV.Namespace("Tokens") },
-    });
-    return { url: relay.url };
-  })
-);
+// Each session's token, and the one name it lets its holder play under.
+export const Sessions = Cloudflare.KV.Namespace("Sessions");
+
+export class GameRelay extends Relay("GameRelay", {
+  maxPeers: 16,
+  prove: Effect.gen(function* () {
+    const sessions = yield* Cloudflare.KV.ReadNamespace(Sessions);
+    return (request: HttpServerRequest) =>
+      Effect.gen(function* () {
+        const { searchParams } = new URL(request.url, "https://relay");
+        const token = searchParams.get("token");
+        if (token === null) {
+          // A guest, under any free name.
+          return anyone;
+        }
+        const peer = yield* sessions.get(token).pipe(Effect.orDie);
+        if (peer === null) {
+          return yield* new Refused({
+            reason: "not your name",
+            message: "No session has that token.",
+            status: 401,
+            code: 1008,
+          });
+        }
+        return peer;
+      });
+  }).pipe(Effect.provide(Cloudflare.KV.ReadNamespaceBinding)),
+}) {}
 ```
 
-- `prove` returns the name, or `Relay.anyone` to let the request take any free name. The Worker hands the room that name in the `x-arcadekit-relay-proven` header, which it sets or removes on every request, so a peer can't send it. The room refuses a peer whose address asks for another name, with the HTTP status 403.
-- `routes` sees every request first, a peer's among them. A request it doesn't answer, and that isn't a WebSocket, is answered with 426.
-- `name` defaults to `"Relay"`, and `main` to the package's own Worker: `relay()`, with no `prove` and no `routes`.
-- The rooms' binding is `RELAY_ROOMS`, a Durable Object namespace of `RelayRoom`.
-
-### Set the caps of the rooms
-
-The rooms of `RelayRoom` take the defaults in the table above: 8 peers, any name, and messages of 65,536 bytes at most. A game that wants other caps writes the Worker's main module, and exports a class of its own as `RelayRoom`, which extends `Room` and sets its `options`:
-
-```ts sketch
-// src/worker.ts
-import { Room, relay } from "@arcadekit/relay-cloudflare";
-
-export class RelayRoom extends Room {
-  static override readonly options = { maxPeers: 16 };
-}
-
-export default relay();
-```
-
-- `options` holds the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the relay uses them.
-- The class keeps the name `RelayRoom`, since the rooms' binding names that class.
-- A game that also proves who connects exports `relay({ prove, routes })` as the default. `Relay("Relay", { main: "./src/worker.ts" })` declares the Worker with the module, as above.
+- The check returns the one name the request may use, or `Relay.anyone` to let it take any free name. The room refuses a peer whose address asks for another name, with the HTTP status 403.
+- A check that fails with a `Relay.Refused` turns the peer away with its status and message.
+- The Worker hands the room the peer's request whole, and the room proves who it is from that request, never from a name the peer chose. A peer gets nothing past the check by what it sends.
+- `Relay` names the rooms here, so a Worker imports what it needs of `@arcadekit/net/Relay` by name.
 
 ### How the room works
 
@@ -212,15 +226,16 @@ A host that sleeps between messages calls `join`, `forward`, `joined` and `left`
 - The room keeps nothing in memory. Cloudflare hibernates a Durable Object between messages while it keeps the object's sockets open. Each socket carries its member as an attachment, which the room reads back on every call. The four functions need nothing more.
 - A peer refused there is rejected with the HTTP status before a socket exists, so it learns only that it didn't connect.
 - The others in a room are told that a peer left when its socket ends: with a close, with no close frame, or with an error, as when the peer breaks the WebSocket protocol or sends a frame larger than workerd reads.
-- The package targets Alchemy 2.0.0-beta.87.
+- A peer whose socket has closed while the room still lists it gets nothing, and the others still get what is theirs.
+- The entry targets Alchemy 2.0.0-beta.87. `alchemy` and `@alchemy.run/cloudflare` are optional peers of `@arcadekit/net`, which no other entry of it imports, so a game that hosts no relay installs neither.
 
 Behind an API Gateway on AWS, a function per event calls the same functions, and a table stores the connected members: `join` and `joined` on connect, `forward` on each message, and `left` on disconnect, with the member's row deleted.
 
 ### Upgrade `@arcadekit/net`
 
-Alchemy bundles the `@arcadekit/net` the game installs into the Worker, so a deployed relay runs the `Relay` it was deployed with until the game deploys it again. After an upgrade of `@arcadekit/net` whose changelog changes what a relay forwards, deploy the relay with the pages that use it.
+The rooms are part of `@arcadekit/net`, and Alchemy bundles the `@arcadekit/net` the game installs into the Worker. A deployed relay runs the `Relay` it was deployed with, until the game deploys it again.
 
-`@arcadekit/relay-cloudflare` lists `@arcadekit/net` as a peer within one minor version, and a release of `@arcadekit/net` beyond that range releases it too, with the new range. A `net` that breaks its relay is a new minor version, outside the range of the relay before it: npm refuses to install the two together, until the relay is upgraded too. Bun installs them without a word.
+After an upgrade of `@arcadekit/net` whose changelog changes what a relay forwards, deploy the relay with the pages that use it. A game whose pages and relay are installed apart installs the same version of `@arcadekit/net` in both.
 
 ## Test a relay
 
@@ -237,4 +252,4 @@ Run it against the Node relay at `ws://localhost:8787`, or against the Cloudflar
 
 - [Several players](../concepts/several-players.md) explains what peers send each other.
 - [`Relay`](/reference/net/Relay) and [`Transport`](/reference/net/Transport) in the API reference.
-- [`@arcadekit/relay-cloudflare/alchemy`](/reference/relay-cloudflare/alchemy) in the API reference.
+- [`@arcadekit/net/Relay/Cloudflare`](/reference/net/Relay/Cloudflare) in the API reference.
