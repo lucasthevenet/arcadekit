@@ -89,9 +89,44 @@ A system is one Effect per tick, and the loop over entities inside it is a plain
 
 A loop therefore never uses `yield*`. A system takes what it needs from its services before the loop, and the loop uses it as a plain value.
 
-## Commands change the world after a system finishes
+## A system changes entities at once, and a loop queues the change
 
-A system changes which entities exist through `Commands`. `Commands` applies each change when the system finishes, so the world never changes under a running loop:
+A system changes which entities exist through `Entities` or `Commands`.
+
+- Outside a loop, `Entities` spawns, despawns, adds and removes at once. The next line of the system reads the change back.
+- Inside a loop, the world can't change, since a spawn or a despawn would move the rows the loop visits. The loop queues the change on `Commands`, which applies it when the system finishes.
+
+A plugin's setup that places rocks, then a shrine beside each rock, reads the rocks back with a query:
+
+```ts
+import { Component, Entities, Field, Plugin, Query } from "arcadekit";
+import { Effect } from "effect";
+
+const Position = Component.define("game/Position", {
+  x: Field.f32,
+  y: Field.f32,
+});
+const Rock = Component.tag("game/Rock");
+const Shrine = Component.tag("game/Shrine");
+const Rocks = Query.all(Position).pipe(Query.with(Rock));
+
+const Level = Plugin.make("game/Level", {
+  setup: Effect.gen(function* () {
+    const entities = yield* Entities.spawns(Rock, Shrine, Position);
+    entities.spawn(Rock, Position.of({ x: 2, y: 0 }));
+    entities.spawn(Rock, Position.of({ x: 5, y: 0 }));
+    const beside: number[] = [];
+    (yield* Query.View(Rocks)).each((rock) => {
+      beside.push(rock.x + 1);
+    });
+    for (const x of beside) {
+      entities.spawn(Shrine, Position.of({ x, y: 0 }));
+    }
+  }),
+});
+```
+
+The loop notes where the shrines go, and the setup spawns them after it. A system that despawns what it finds in a loop queues the despawn on `Commands`:
 
 ```ts
 import { Commands, Component, Field, Query, System, Time } from "arcadekit";
@@ -111,7 +146,9 @@ const Expiry = System.tick("game/Expiry", function* () {
 });
 ```
 
-A loop can always write a field in place. Only a spawn, a despawn, and an added or removed component wait for the system to finish.
+A loop can always write a field in place. Only a spawn, a despawn, and an added or removed component are queued. To read them back in the same system, call `entities.applyCommands()` after the loop, with `entities` from `yield* Entities`.
+
+An action's handler changes which entities exist through `Commands` alone. A refused action's commands are discarded, and a change made at once could not be taken back.
 
 ## A game is a plugin made of plugins
 

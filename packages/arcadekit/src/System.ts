@@ -364,10 +364,10 @@ export type LayerGated<L extends Layer.Layer<never, unknown, unknown>> =
  * Defines a system of the tick, in the `"update"` stage.
  *
  * The body can require what a tick provides: `World`, `Time`, `Commands`,
- * `Events`, `Actions` and `Random`, the queries, singletons, states, events
- * and resources it yields, the controls that `Input.controls` declares, and
- * `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads`, which `Input.plugin`
- * provides. Anything else does not compile. `Frame`, `Sound`, `View`,
+ * `Entities`, `Events`, `Actions` and `Random`, the queries, singletons,
+ * states, events and resources it yields, the controls that `Input.controls`
+ * declares, and `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads`, which
+ * `Input.plugin` provides. Anything else does not compile. `Frame`, `Sound`, `View`,
  * `Assets`, `Input.Devices` and `Input.rebind` are real time, and belong to
  * `System.frame` or `System.input`. So does `Me`, which differs from peer to
  * peer while every peer runs the same tick. A service of the game's own would
@@ -408,9 +408,9 @@ export function tick<
  * between ticks, and leaves the world as it found it.
  *
  * `System.inStage("preFrame")` or `System.inStage("postFrame")` moves it
- * within the frame. Requiring `Commands`, `World.writes`, a writing query,
- * `Event.Emitter`, `State.Setter`, `Singleton.Write`, `Input.Devices` or a
- * `Scope` does not compile. A system has no scope of its own, so what it
+ * within the frame. Requiring `Commands`, `Entities`, `World.writes`, a
+ * writing query, `Event.Emitter`, `State.Setter`, `Singleton.Write`,
+ * `Input.Devices` or a `Scope` does not compile. A system has no scope of its own, so what it
  * would open, such as with `Assets.load`, has nowhere to be released.
  *
  * @category Constructors
@@ -436,9 +436,9 @@ export function frame<
  * Defines a system of the input stage. It reads `Input.Devices` and enqueues
  * actions just before a tick, and leaves the world as it found it.
  *
- * Requiring `Commands`, `World.writes`, a writing query, `Event.Emitter`,
- * `State.Setter`, `Singleton.Write`, `Frame`, `Sound`, `View` or a
- * `Scope` does not compile. Reading a bundle of `Assets` does, so an input system can issue an
+ * Requiring `Commands`, `Entities`, `World.writes`, a writing query,
+ * `Event.Emitter`, `State.Setter`, `Singleton.Write`, `Frame`, `Sound`,
+ * `View` or a `Scope` does not compile. Reading a bundle of `Assets` does, so an input system can issue an
  * action once the assets are there.
  *
  * @category Constructors
@@ -926,9 +926,9 @@ type Unplaced<U, All> =
  * `Query.added` for spawns and adds.
  *
  * What a system writes, adds and watches is in its requirements, from what it
- * yields: a query, `World.writes` and `Commands.spawns`. Nothing is declared
- * beside them. Hooks and systems of the frame and input stages run at another
- * moment, and are not checked against the tick's.
+ * yields: a query, `World.writes`, `Commands.spawns` and `Entities.spawns`.
+ * Nothing is declared beside them. Hooks and systems of the frame and input
+ * stages run at another moment, and are not checked against the tick's.
  *
  * **Gotchas**
  *

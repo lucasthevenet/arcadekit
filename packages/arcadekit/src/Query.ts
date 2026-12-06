@@ -433,8 +433,8 @@ export const changed: {
  * **Gotchas**
  *
  * - List a system that watches for a component after the systems that spawn or
- *   add it in the same tick, those that ask for it with `Commands.spawns`.
- *   Otherwise it sees the entities a tick late. `App.define` and `Plugin.make`
+ *   add it in the same tick, those that ask for it with `Commands.spawns` or
+ *   `Entities.spawns`. Otherwise it sees the entities a tick late. `App.define` and `Plugin.make`
  *   refuse a list the other way round. See `System.Misordered`.
  *
  * @category Combinators
@@ -546,9 +546,9 @@ export interface WatchesRemoved<out N extends string> {
 
 /**
  * In a system's requirements, says that the system gives entities the
- * component named `N`, by spawning them with it or adding it, because it asks
- * for its commands with `Commands.spawns`. As with `Writes`, nobody writes
- * this type or provides it.
+ * component named `N`, by spawning them with it or adding it, because it names
+ * the component to `Commands.spawns` or `Entities.spawns`. As with `Writes`,
+ * nobody writes this type or provides it.
  *
  * @category Type-level
  */

@@ -50,7 +50,8 @@ type Command =
  * **When to use**
  *
  * Use with the storage core alone. In a game, the `Commands` service queues
- * on the app's buffer, which the app applies when each system finishes.
+ * on the app's buffer, which the app applies when each system finishes, and
+ * `entities.applyCommands()` applies earlier.
  *
  * **Gotchas**
  *

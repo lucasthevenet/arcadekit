@@ -153,7 +153,7 @@ A refusal doesn't roll back anything outside the world, such as a module variabl
 A handler follows a few rules of its own:
 
 - It finishes at once, and doesn't wait.
-- It changes which entities exist through `Commands`, and sets a component of one entity through `World.writes`. See [create and change entities](components.md#create-and-change-entities).
+- It changes which entities exist through `Commands` alone, and sets a component of one entity through `World.writes`. A handler that requires `Entities` doesn't compile, since a refusal could not take back a change made at once. See [create and change entities](components.md#create-and-change-entities).
 - It reads its own writes while it runs.
 - It can't dispatch another action. It issues one with `Actions.enqueue`, and a refusal rolls that back too.
 

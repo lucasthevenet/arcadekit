@@ -59,9 +59,9 @@ export const Rules = Plugin.make("game/Rules", { handlers: [swap], setup });
 
 - `world.sources(target, ChildOf)` returns the entities that point at a target, ordered by index. The world tracks these links, so neither this call nor a despawn scans other entities. It takes a relation, and any other component doesn't compile.
 - To change a target, add the relation again. `target` is read-only in `each`, in `world.set` and in its raw column, so an assignment to it doesn't compile. A relation's own fields are written like any others.
-- A relation requires a live target. Given bare, as `ChildOf` and not `ChildOf.of({ target })`, it doesn't compile, on `Commands` or on the world. Given a target that is already despawned, the relation's `onTargetDespawn` applies at once. With `"despawn"`, the entity doesn't survive the call, and with `"remove"`, the relation isn't added.
+- A relation requires a live target. Given bare, as `ChildOf` and not `ChildOf.of({ target })`, it doesn't compile, on `Commands`, on `Entities` or on the world. Given a target that is already despawned, the relation's `onTargetDespawn` applies at once. With `"despawn"`, the entity doesn't survive the call, and with `"remove"`, the relation isn't added.
 - An entity has one target per relation. For a different kind of link, define a different relation.
-- In a system or an action handler, add, remove and retarget relations through `Commands`, like any other structural change.
+- In a system, add, remove and retarget relations through `Entities` or `Commands`, like any other structural change. In an action handler, use `Commands`.
 
 ## Visit the entities that point at a target
 

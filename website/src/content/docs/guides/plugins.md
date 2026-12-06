@@ -67,6 +67,8 @@ const program = Effect.gen(function* () {
 | `version` | The version of what the plugin saves, which a save records by the plugin's name | 0 |
 | `migrations` | Its steps from each version before, each made with `Migrate.step` from a list of moves | None |
 
+A `setup` that spawns through `Entities`, in place of `Commands`, finds what it spawned at once, with a query or `world.get`, and places more by it. See [create and change entities](components.md#create-and-change-entities).
+
 Components, events, signals and actions are plain values, exported from the plugin's module. A plugin doesn't list them, because a save finds each by its name. See [saving and loading](saving-and-loading.md#keep-a-game-savable).
 
 ## Change what a plugin saves
@@ -88,7 +90,7 @@ Only the systems of the [frame and input stages](../concepts/ticks-and-frames.md
 - Make configuration a [`Resource`](#configure-a-plugin-with-a-resource), which the tick may read.
 - Play, draw, log and call the network from `System.frame`, which hears what the tick's events and signals said.
 
-A plugin's `layer` builds its services. While it builds, it can read the built-in services and use whatever the plugin's dependencies provide. It is built again when a save is loaded, so a layer that changes the game, with `Commands`, `World.writes` or a query that writes, doesn't compile: spawn what a game starts with in `setup`. A layer that needs another plugin's service lists that plugin in `plugins`. Acquire what needs releasing with `Effect.acquireRelease` inside `Layer.effect`, and the app releases it when it is closed.
+A plugin's `layer` builds its services. While it builds, it can read the built-in services and use whatever the plugin's dependencies provide. It is built again when a save is loaded, so a layer that changes the game, with `Commands`, `Entities`, `World.writes` or a query that writes, doesn't compile: spawn what a game starts with in `setup`. A layer that needs another plugin's service lists that plugin in `plugins`. Acquire what needs releasing with `Effect.acquireRelease` inside `Layer.effect`, and the app releases it when it is closed.
 
 Anything your frame and input systems need that no plugin provides remains a requirement of `App.make`. Provide it the usual Effect way, and a missing one is the usual compile error:
 
