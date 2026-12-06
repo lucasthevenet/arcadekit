@@ -10,6 +10,8 @@ The relay of an [arcadekit](https://www.npmjs.com/package/arcadekit) game on Clo
 npm install @arcadekit/relay-cloudflare @arcadekit/net arcadekit effect alchemy @alchemy.run/cloudflare @effect/platform-node
 ```
 
+`@effect/platform-node` is what the `alchemy` command runs on, Bun's `bun run` included. Under `bun --bun`, it needs `@effect/platform-bun` as well.
+
 A game that needs nothing more than the relay writes its `alchemy.run.ts`, with `Relay()` from `@arcadekit/relay-cloudflare/alchemy`, and runs `alchemy dev` or `alchemy deploy`. A game that proves who connects writes its own main module with `relay({ prove, routes })`. [Hosting a relay](https://arcadekit.dev/guides/hosting-a-relay) says how.
 
 The relay a game deploys runs the `@arcadekit/net` the game installs, a peer of this package. After an upgrade of `@arcadekit/net`, deploy the relay again.
