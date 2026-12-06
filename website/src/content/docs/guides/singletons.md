@@ -68,7 +68,7 @@ const Flood = System.tick("game/Flood", function* () {
 - Assigning the field an array copies its numbers in: `ground.heights = staged` stages a whole ground.
 - A hash and a captured moment take the whole singleton again each tick it is written, so keep numbers that change every tick out of a singleton that holds a large array.
 
-A [`Resource`](plugins.md#configure-a-plugin-with-a-resource) is the other kind of single value. It is configuration with a default that a layer can override, such as gravity. It isn't game state, and isn't saved.
+A [`Resource`](plugins.md#configure-a-plugin-with-a-resource) is the other kind of single value. It is configuration, such as gravity, with a default that a layer can override, or with no default and a layer that provides it. It isn't game state, and isn't saved.
 
 ## Read more
 

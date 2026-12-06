@@ -102,7 +102,7 @@ If a layer or setup fails, `App.make` fails with that error.
 
 ## Configure a plugin with a resource
 
-A `Resource` is a value with a default that a layer can override. Nothing has to provide it:
+A `Resource` made with `Resource.make` is a value with a default that a layer can override. Nothing has to provide it:
 
 ```ts
 import { Resource } from "arcadekit";
@@ -114,6 +114,53 @@ const OnTheMoon = Resource.layer(Gravity, -1.62);
 A system reads it with `yield* Gravity`. It is configuration, not game state, and isn't saved. A [recording](replays.md) doesn't hold it either, so a resource is for what every run of the game shares. What differs from one run to the next, such as the heroes picked, goes in as an action, which a recording holds. Game state that exists once belongs in a [singleton](singletons.md), which lives in the world and is therefore saved, hashed, and restored when an action is refused.
 
 A resource's default is created once and shared by every app in the process, so its value is read-only. Its type says so all the way down, and a plain object or array is frozen, so a write to it throws. To change it for an app, provide another value with `Resource.layer`.
+
+A value with no default, such as content a game loads before a run, is a resource made with `Resource.required`. It takes the type of the value, then the key. A system, a handler and a `setup` read it with `yield*`, as they read any resource:
+
+```ts title="game.ts"
+import { App, Commands, Component, Field, Plugin, Resource } from "arcadekit";
+import { Effect } from "effect";
+
+interface GameContent {
+  readonly heroes: readonly { readonly hp: number }[];
+}
+
+const Content = Resource.required<GameContent>()("game/Content");
+
+const Health = Component.define("game/Health", { hp: Field.i32 });
+
+const Rules = Plugin.make("game/Rules", {
+  setup: Effect.gen(function* () {
+    const { heroes } = yield* Content;
+    const commands = yield* Commands.spawns(Health);
+    for (const { hp } of heroes) {
+      commands.spawn(Health.of({ hp }));
+    }
+  }),
+});
+```
+
+A layer made with `Resource.layer` provides it, in one of two places. For content, put the layer in a plugin of the game:
+
+```ts title="game.ts"
+export const gameOf = (content: GameContent) =>
+  App.define({
+    plugins: [
+      Rules,
+      Plugin.make("game/Content", { layer: Resource.layer(Content, content) }),
+    ],
+  });
+```
+
+Every run, replay, loaded save and peer of the game then gets the content from the one game value. A test that varies the content provides the layer where it makes the app:
+
+```ts sketch
+Test.make(App.define({ plugins: [Rules] })).pipe(
+  Effect.provide(Resource.layer(Content, { heroes: [{ hp: 1 }] }))
+);
+```
+
+Until one of them provides it, `App.make` doesn't compile to run, and neither do `Test.make` and `Replay.verify`. A layer of another resource with no default doesn't provide it. The value a layer provides is read-only and frozen, as a default is.
 
 ## Lay out a game's folders
 
