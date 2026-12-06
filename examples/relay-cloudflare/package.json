@@ -1,20 +1,20 @@
 {
   "name": "@arcadekit/example-relay-cloudflare",
   "private": true,
-  "description": "A relay on Cloudflare, a Worker with a Durable Object per room, declared with Alchemy",
+  "description": "A game's relay on Cloudflare: @arcadekit/relay-cloudflare, declared with Alchemy",
   "type": "module",
   "scripts": {
-    "start": "bun run --cwd ../../packages/arcadekit build && bun run --cwd ../../packages/net build && alchemy dev",
+    "start": "bun run --cwd ../.. build:packages && alchemy dev",
     "typecheck": "bun check --no-script -p ."
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@arcadekit/net": "workspace:*",
+    "@arcadekit/relay-cloudflare": "workspace:*",
     "arcadekit": "workspace:*",
     "effect": "~4.1.4"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261104.1",
     "@effect/platform-bun": "~4.1.4",
     "@types/node": "^26.6.6",
     "alchemy": "2.0.0-beta.87"

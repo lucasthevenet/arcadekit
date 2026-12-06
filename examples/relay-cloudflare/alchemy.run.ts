@@ -1,6 +1,7 @@
 /**
- * A relay on Cloudflare, deployed with Alchemy (https://alchemy.run):
- * a Worker, and a Durable Object per room.
+ * A game's relay on Cloudflare, deployed with Alchemy (https://alchemy.run):
+ * the Worker of @arcadekit/relay-cloudflare, and a Durable Object per room.
+ * A game that proves nothing of who connects writes only this file.
  *
  *   cd examples/relay-cloudflare
  *   bun run alchemy dev       # on this machine, in workerd
@@ -13,10 +14,9 @@
  *   )
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Relay } from "@arcadekit/relay-cloudflare/alchemy";
 import * as Alchemy from "alchemy";
 import { Effect } from "effect";
-
-import Relay from "./src/worker.ts";
 
 export default Alchemy.Stack(
   "arcadekit-relay",
@@ -28,7 +28,7 @@ export default Alchemy.Stack(
     state: Alchemy.localState(),
   },
   Effect.gen(function* () {
-    const relay = yield* Relay;
+    const relay = yield* Relay();
     return { url: relay.url };
   })
 );
