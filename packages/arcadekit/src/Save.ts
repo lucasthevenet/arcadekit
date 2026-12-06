@@ -200,9 +200,10 @@ export const make = (
  *
  * **Gotchas**
  *
- * - An app a session steps has no `tick`, and doesn't compile here: a load
- *   would move this machine's game alone. One that a session has taken over
- *   dies.
+ * - A steered app, as `App.steer` makes it, has no `tick`, and doesn't
+ *   compile here: a load would move the game behind the back of the code
+ *   that holds its reins. One reached all the same dies. Make a new app from
+ *   the save with `App.steer(game, { save })` instead.
  *
  * @category Running
  */

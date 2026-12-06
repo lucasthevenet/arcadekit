@@ -2234,7 +2234,7 @@ describe("a save loaded in place", () => {
         const steered = yield* App.steer(Played, start).pipe(Seed.withSeed(21));
         // @ts-expect-error Save.load takes an app with a tick, and a steered app has none
         expect(yield* thrown(Save.load(steered.app, save))).toThrow(
-          /load\(\) was called on an app that a session has taken over/
+          /load\(\) was called on an app steered with App\.steer/
         );
 
         {

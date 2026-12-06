@@ -370,9 +370,9 @@ export interface Any<E = unknown> {
    *
    * `from` names the issuer, for code that brings actions in on someone
    * else's behalf, such as a server for its clients. The handler receives it,
-   * and the log records it. Giving `from` dies on an app that a session has
-   * taken over, where each peer's actions are stamped with that peer's own
-   * name, and from the simulation, whose actions nobody issued.
+   * and the log records it. Giving `from` dies on an app steered with
+   * `App.steer`, whose reins say who issued each action, and from the
+   * simulation, whose actions nobody issued.
    */
   readonly enqueueByName: (
     name: string,
@@ -497,8 +497,8 @@ export interface App<E = never, in out HU = never> extends Any<E> {
    *
    * It is for code outside the simulation, between ticks. It dies during a
    * tick, during the frame or input stage, and from a handler. It also dies
-   * on an app that a session has taken over, where it would advance this
-   * machine's game alone, so use `enqueue` there. It dies, with the
+   * on an app steered with `App.steer`, whose reins alone say on which tick
+   * an action applies, so use `enqueue` there. It dies, with the
    * handler's changes undone, when the handler leaves a fiber running, as
    * `tick` does.
    */
@@ -527,10 +527,11 @@ export interface App<E = never, in out HU = never> extends Any<E> {
    *
    * Where it is run decides whether the action is logged. From outside
    * the simulation, between ticks, the action is input. The log holds it, a
-   * refusal is marked on its log entry, and on an app that a session has
-   * taken over it goes to every peer. From a system, a handler or a plugin's
-   * setup, the action is the simulation's own and isn't logged, since a
-   * replay's own simulation issues it again.
+   * refusal is marked on its log entry, and on an app steered with
+   * `App.steer` it goes to the code that holds the reins, which says on which
+   * tick it applies. From a system, a handler or a plugin's setup, the action
+   * is the simulation's own and isn't logged, since a replay's own simulation
+   * issues it again.
    *
    * It fails with `Action.InvalidPayload`, and queues nothing, when the
    * action's schema does not take the payload of an input action, which

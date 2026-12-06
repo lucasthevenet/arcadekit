@@ -358,7 +358,7 @@ const assemble = <
           );
           if (inbox.diverted !== undefined) {
             throw new Error(
-              "Save.load() was called on an app that a session has taken over. It would put this machine's game where the other peers' are not. A session's peers start from one save together: make each peer's app from it with App.make(game, { save })."
+              "Save.load() was called on an app steered with App.steer. Only its reins move the game, and a load would move it behind the back of the code that holds them. Start the game from the save instead: make the app from it with App.steer(game, { save })."
             );
           }
           const loaded = Save.fit(game, loading);
@@ -407,7 +407,7 @@ const assemble = <
       Effect.suspend(() => {
         if (inbox.diverted !== undefined) {
           throw new Error(
-            "App.tick was called on an app that a session has taken over. It would move this machine's game a tick ahead of the other peers'. The session steps the app: call the session's tick, or give the session to the driver."
+            "App.tick was called on an app steered with App.steer. Only its reins run a tick, and this one would move the game behind the back of the code that holds them. Step the app through that code: call reins.tick, or the tick of what holds the reins, such as a session, or give that to the driver."
           );
         }
         return then(loop.tick(delta) as Ran);

@@ -560,8 +560,8 @@ export const plugin = Plugin.make("arcadekit/Timeline", {
 
 /**
  * What keeping a game's turns needs of an app: an app that ticks by itself.
- * An app a session steps has no `tick`, and a turn it went back would be this
- * machine's alone.
+ * A steered app, as `App.steer` makes it, has no `tick`, and a turn it went
+ * back would move the game behind the back of the code that holds its reins.
  *
  * @category Type-level
  */
@@ -724,8 +724,9 @@ const turnsOf = (app: Game, call: string): Turns => {
  *
  * **Gotchas**
  *
- * - An app a session steps can't be kept: it has no `tick`, and going back
- *   would move this machine's game alone.
+ * - A steered app, as `App.steer` makes it, can't be kept: it has no `tick`,
+ *   and going back would move the game behind the back of the code that
+ *   holds its reins.
  * - A redo goes to the game as it was at the undo, and gives up the ticks
  *   run since, as an undo gives up those run since the turn. What moves at
  *   rest, such as a running timer, is as it was at the undo.

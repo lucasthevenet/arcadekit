@@ -834,22 +834,20 @@ describe("a lockstep session", () => {
               // @ts-expect-error a session's app has no dispatch: it would apply the action on this machine alone
               ada.app.dispatch(Drop, { by: "ada", value: 1 })
             )
-          ).toThrow(/on this machine alone.*Use enqueue/u);
+          ).toThrow(/apply it now, behind the back.*Use enqueue/u);
           expect(
             yield* thrown<unknown, unknown, never>(
               // @ts-expect-error a session's app has no dispatchByName: it would apply the action on this machine alone
               ada.app.dispatchByName("ls/Drop", { by: "ada", value: 1 })
             )
-          ).toThrow(/on this machine alone/u);
+          ).toThrow(/apply it now, behind the back/u);
           // Nor is it stepped by anything but its session.
           expect(
             yield* thrown<unknown, unknown, never>(
               // @ts-expect-error a session's app has no tick: the session steps it
               ada.app.tick(DELTA)
             )
-          ).toThrow(
-            /a tick ahead of the other peers.*call the session's tick/u
-          );
+          ).toThrow(/Only its reins run a tick.*call reins\.tick/u);
           expect(ada.app.time.tick).toBe(0);
           expect(ada.app.actionLog).toEqual([]);
         })

@@ -195,7 +195,7 @@ describe("Session.syncTest", () => {
             // @ts-expect-error the app of a sync test has no tick: the test steps it
             test.app.tick(DELTA)
           )
-        ).toThrow(/taken over/u);
+        ).toThrow(/steered with App\.steer/u);
         yield* test.tick(DELTA);
         const exit = yield* Effect.exit(test.tick(DELTA));
         expect(Exit.isFailure(exit)).toBe(true);

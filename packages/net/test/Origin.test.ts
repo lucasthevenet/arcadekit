@@ -80,7 +80,7 @@ describe("who issued an action, in a session", () => {
             ada.app.enqueueByName("ls/Tip", { amount: 1 }, "grace")
           )
         ).toThrow(
-          /was given who issued it, "grace", on an app that a session has taken over.*nobody speaks for another/u
+          /was given who issued it, "grace", on an app steered with App\.steer.*would speak for another/u
         );
         // With no name it is this peer's, as any action it enqueues is.
         yield* ada.app.enqueueByName("ls/Tip", { amount: 1 });
