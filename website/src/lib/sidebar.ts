@@ -159,7 +159,6 @@ export const OUTLINE: readonly (Group & {
     items: [
       "reference/arcadekit",
       "reference/net",
-      "reference/relay-cloudflare",
       "reference/three",
       "reference/effect-ui",
     ],

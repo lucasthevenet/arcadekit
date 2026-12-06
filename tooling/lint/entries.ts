@@ -18,10 +18,6 @@
 //   @arcadekit/net/Relay/Cloudflare       imports Alchemy, Effect and the two above, and nothing else
 //   every other entry of @arcadekit/net   imports arcadekit and Effect, and nothing else
 //
-//   @arcadekit/relay-cloudflare           imports @arcadekit/net/Relay, Effect and cloudflare:workers
-//     its front door, src/Worker.ts       imports @arcadekit/net/Relay and Effect, and nothing else
-//   @arcadekit/relay-cloudflare/alchemy   imports Alchemy, Effect, Node and the front door, and nothing else
-//
 //   every entry of @arcadekit/three imports arcadekit, Effect and Three.js, and nothing else
 //   every entry of @arcadekit/effect-ui imports arcadekit, Effect and Effect UI, and nothing else
 //
@@ -102,7 +98,6 @@ const isThree = (name: string): boolean =>
   name === "three" || name.startsWith("three/");
 const isEffectUi = (name: string): boolean =>
   name === "@effect/ui" || name.startsWith("@effect/ui/");
-const isNetRelay = (name: string): boolean => name === "@arcadekit/net/Relay";
 const isAlchemy = (name: string): boolean =>
   name === "alchemy" ||
   name.startsWith("alchemy/") ||
@@ -152,22 +147,6 @@ const net: EntryRule = {
   page: false,
   says: "every entry of @arcadekit/net but Relay and Message imports arcadekit and Effect, its peers, and nothing else, and names nothing only a page has",
 };
-const door: EntryRule = {
-  may: (name) => isNetRelay(name) || isEffect(name),
-  page: false,
-  says: "the front door of @arcadekit/relay-cloudflare imports @arcadekit/net/Relay and Effect, and nothing of Cloudflare's, so that Node runs it: its tests, and the Alchemy declaration that reads its binding",
-};
-const room: EntryRule = {
-  may: (name) =>
-    isNetRelay(name) || isEffect(name) || name === "cloudflare:workers",
-  page: false,
-  says: "@arcadekit/relay-cloudflare imports @arcadekit/net/Relay, Effect and cloudflare:workers, and nothing else, so that a Worker bundles it alone",
-};
-const declaration: EntryRule = {
-  may: (name) => isAlchemy(name) || isEffect(name) || name.startsWith("node:"),
-  page: false,
-  says: "@arcadekit/relay-cloudflare/alchemy imports Alchemy, Effect, Node and the front door, and nothing that runs in workerd alone, so that the Alchemy CLI loads it in Node",
-};
 const three: EntryRule = {
   may: (name) => isArcadekit(name) || isEffect(name) || isThree(name),
   // Three.js draws in a page.
@@ -190,9 +169,6 @@ const within = new Map<EntryRule, readonly EntryRule[]>([
   [relay, [relay]],
   [cloudflare, [cloudflare, relay]],
   [net, [net, relay]],
-  [door, [door]],
-  [room, [room, door]],
-  [declaration, [declaration, door]],
   [three, [three]],
   [effectUi, [effectUi]],
 ]);
@@ -226,15 +202,6 @@ export const packages: readonly PackageRules[] = [
         : file === "src/Relay/Cloudflare.ts"
           ? cloudflare
           : net,
-  },
-  {
-    dir: "relay-cloudflare",
-    ofFile: (file) =>
-      file === "src/Worker.ts"
-        ? door
-        : file === "src/Alchemy.ts"
-          ? declaration
-          : room,
   },
   { dir: "three", ofFile: () => three },
   { dir: "effect-ui", ofFile: () => effectUi },

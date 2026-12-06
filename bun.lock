@@ -162,30 +162,6 @@
         "alchemy",
       ],
     },
-    "packages/relay-cloudflare": {
-      "name": "@arcadekit/relay-cloudflare",
-      "version": "0.0.0",
-      "devDependencies": {
-        "@alchemy.run/cloudflare": "2.0.0-beta.87",
-        "@arcadekit/net": "workspace:^",
-        "@cloudflare/workers-types": "^5.20261104.1",
-        "@types/node": "^26.6.6",
-        "alchemy": "2.0.0-beta.87",
-        "effect": "~4.1.4",
-      },
-      "peerDependencies": {
-        "@alchemy.run/cloudflare": "^2.0.0-beta.87",
-        "@arcadekit/net": "workspace:^",
-        "@cloudflare/workers-types": "^5.20261104.1",
-        "alchemy": "^2.0.0-beta.87",
-        "effect": "~4.1.2",
-      },
-      "optionalPeers": [
-        "@alchemy.run/cloudflare",
-        "@cloudflare/workers-types",
-        "alchemy",
-      ],
-    },
     "packages/three": {
       "name": "@arcadekit/three",
       "version": "0.0.0",
@@ -214,7 +190,6 @@
         "@alchemy.run/cloudflare": "2.0.0-beta.87",
         "@arcadekit/effect-ui": "workspace:*",
         "@arcadekit/net": "workspace:*",
-        "@arcadekit/relay-cloudflare": "workspace:*",
         "@arcadekit/three": "workspace:*",
         "@astrojs/markdown-satteri": "^0.4.10",
         "@astrojs/starlight": "^0.43.1",
@@ -274,8 +249,6 @@
     "@arcadekit/example-three": ["@arcadekit/example-three@workspace:examples/three"],
 
     "@arcadekit/net": ["@arcadekit/net@workspace:packages/net"],
-
-    "@arcadekit/relay-cloudflare": ["@arcadekit/relay-cloudflare@workspace:packages/relay-cloudflare"],
 
     "@arcadekit/three": ["@arcadekit/three@workspace:packages/three"],
 

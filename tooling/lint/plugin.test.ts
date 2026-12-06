@@ -1286,11 +1286,6 @@ const renamings = [
   ],
   [`import { Query as Q } from "arcadekit";`, "Query", "Q"],
   [`import { Session as Peer } from "@arcadekit/net";`, "Session", "Peer"],
-  [
-    `import { RelayRoom as Room } from "@arcadekit/relay-cloudflare";`,
-    "RelayRoom",
-    "Room",
-  ],
   [`import { changed as watch } from "arcadekit/Query";`, "changed", "watch"],
   [`import { Sprite as Drawn } from "@arcadekit/three";`, "Sprite", "Drawn"],
 ] as const;

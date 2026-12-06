@@ -19,7 +19,6 @@ export interface ReferencePackage {
 export const PACKAGE_CATEGORIES: Readonly<Record<string, string>> = {
   arcadekit: "Core",
   net: "Multiplayer",
-  "relay-cloudflare": "Multiplayer",
   three: "Rendering",
   "effect-ui": "UI",
 };
