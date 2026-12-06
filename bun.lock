@@ -109,7 +109,7 @@
     },
     "packages/arcadekit": {
       "name": "arcadekit",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "devDependencies": {
         "@effect/platform-browser": "~4.1.4",
         "effect": "~4.1.4",
@@ -125,7 +125,7 @@
     },
     "packages/effect-ui": {
       "name": "@arcadekit/effect-ui",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "devDependencies": {
         "@effect/platform-browser": "~4.1.4",
         "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
@@ -140,7 +140,7 @@
     },
     "packages/net": {
       "name": "@arcadekit/net",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "devDependencies": {
         "@alchemy.run/cloudflare": "2.0.0-beta.87",
         "@alchemy.run/test": "2.0.0-beta.87",
@@ -165,7 +165,7 @@
     },
     "packages/three": {
       "name": "@arcadekit/three",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "devDependencies": {
         "@effect/platform-browser": "~4.1.4",
         "@types/three": "^0.187.0",
