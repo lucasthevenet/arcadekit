@@ -32,6 +32,7 @@ import type {
   Pointer,
 } from "./Input.ts";
 import type { Access, Adds, Watches, WatchesAdded, Writes } from "./Query.ts";
+import type { Unprovided } from "./Resource.ts";
 import type { Sim } from "./Services.ts";
 import type {
   Commands,
@@ -203,10 +204,12 @@ type Refused<R, Ban> =
  * What the tick may require: the built-in services of the simulation, and
  * what yielding a query, a singleton, a state or an event puts there, the
  * state of the devices and of the controls that `Input.plugin` keeps in
- * the world. A resource requires nothing. A service of the game's own would
- * keep what no save, rewind or refused action sees. A helper that takes an
- * Effect to run as the tick does bounds its requirements with it, and hands
- * it on as a plugin's `setup`:
+ * the world, and a resource with no default, made with `Resource.required`,
+ * which the app then requires until a layer provides it. A resource with a
+ * default requires nothing. A service of the game's own would keep what no
+ * save, rewind or refused action sees. A helper that takes an Effect to run
+ * as the tick does bounds its requirements with it, and hands it on as a
+ * plugin's `setup`:
  *
  *   const staged = <R extends System.TickServices>(
  *     stage: Effect.Effect<void, never, R>
@@ -227,7 +230,8 @@ export type TickServices =
   | Keyboard
   | Pointer
   | Gamepads
-  | Declared<string>;
+  | Declared<string>
+  | Unprovided<string>;
 
 type TickBan = Only<TickServices>;
 type FrameBan =

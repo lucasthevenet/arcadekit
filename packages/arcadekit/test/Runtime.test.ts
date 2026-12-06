@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Context, Data, Effect, Exit, Metric, Schema } from "effect";
 
 import { TickScheduler } from "../src/App/TickScheduler.ts";
@@ -15,9 +15,11 @@ import {
   Plugin,
   Query,
   Random,
+  Replay,
   Resource,
   Seed,
   System,
+  Test,
   Time,
   World,
 } from "../src/index.ts";
@@ -301,6 +303,149 @@ describe("systems", () => {
           expect(yield* thrown(app.tick(1))).toThrow(TypeError);
         }
         expect(given.difficulty).toBe(3);
+      })
+  );
+
+  it.effect(
+    "read a resource with no default that a layer provides, in a tick, a handler, a setup and a frame",
+    () =>
+      Effect.gen(function* () {
+        const Content = Resource.required<{ heroes: { name: string }[] }>()(
+          "rt/Content"
+        );
+        const seen: string[] = [];
+        const Ticked = System.tick("rt/TickContent", function* () {
+          seen.push(`tick ${(yield* Content).heroes[0]!.name}`);
+        });
+        const Drawn = System.frame("rt/DrawContent", function* () {
+          seen.push(`frame ${(yield* Content).heroes[0]!.name}`);
+        });
+        const Pick = Action.define("rt/Pick");
+        const pick = Action.handler(Pick, function* () {
+          seen.push(`handler ${(yield* Content).heroes[0]!.name}`);
+        });
+        const Setup = Plugin.make("rt/ContentSetup", {
+          setup: Effect.gen(function* () {
+            seen.push(`setup ${(yield* Content).heroes[0]!.name}`);
+          }),
+        });
+        const made = App.make(
+          App.define({
+            plugins: [Setup],
+            systems: [Ticked, Drawn],
+            handlers: [pick],
+          })
+        );
+        expectTypeOf<Effect.Services<typeof made>>().toEqualTypeOf<
+          Resource.Unprovided<"rt/Content">
+        >();
+        const app = yield* made.pipe(
+          Seed.withSeed(0),
+          Effect.provide(
+            Resource.layer(Content, { heroes: [{ name: "bonk" }] })
+          )
+        );
+        yield* app.dispatch(Pick);
+        yield* app.tick(1);
+        yield* app.frame();
+        expect(seen).toEqual([
+          "setup bonk",
+          "handler bonk",
+          "tick bonk",
+          "frame bonk",
+        ]);
+      })
+  );
+
+  it.effect(
+    "read a resource with no default as read-only, as a default is",
+    () =>
+      Effect.gen(function* () {
+        const Content = Resource.required<{ heroes: { name: string }[] }>()(
+          "rt/Roster"
+        );
+        const Rename = System.tick("rt/RenameHero", function* () {
+          const content = yield* Content;
+          // @ts-expect-error: a resource's value is read-only all the way down.
+          content.heroes[0]!.name = "grim";
+        });
+        const given = { heroes: [{ name: "bonk" }] };
+        const app = yield* App.make(App.define({ systems: [Rename] })).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Resource.layer(Content, given))
+        );
+        expect(yield* thrown(app.tick(1))).toThrow(TypeError);
+        expect(given.heroes[0]!.name).toBe("bonk");
+      })
+  );
+
+  it.effect(
+    "require a resource with no default of every maker, until a layer of that resource provides it",
+    () =>
+      Effect.gen(function* () {
+        const Content = Resource.required<{ heroes: string[] }>()("rt/Needed");
+        const Other = Resource.required<{ heroes: string[] }>()("rt/Other");
+        const seen: string[] = [];
+        const Read = System.tick("rt/ReadNeeded", function* () {
+          seen.push(...(yield* Content).heroes);
+        });
+        const game = App.define({ systems: [Read] });
+        const given = { heroes: ["bonk"] };
+
+        const made = App.make(game);
+        expectTypeOf<Effect.Services<typeof made>>().toEqualTypeOf<
+          Resource.Unprovided<"rt/Needed">
+        >();
+        expect(
+          yield* thrown(
+            withApp(
+              // @ts-expect-error nothing provides rt/Needed
+              made.pipe(Seed.withSeed(0)),
+              (app) => app.tick(1)
+            )
+          )
+        ).toThrow(/Service not found: .*rt\/Needed/);
+        expect(
+          yield* thrown<unknown, unknown, never>(
+            // @ts-expect-error nothing provides rt/Needed
+            Effect.flatMap(Test.make(game).pipe(Seed.withSeed(0)), (test) =>
+              test.step()
+            )
+          )
+        ).toThrow(/Service not found: .*rt\/Needed/);
+
+        const elsewhere = made.pipe(
+          Effect.provide(Resource.layer(Other, given))
+        );
+        expectTypeOf<Effect.Services<typeof elsewhere>>().toEqualTypeOf<
+          Resource.Unprovided<"rt/Needed">
+        >();
+        expect(
+          yield* thrown(
+            withApp(
+              // @ts-expect-error rt/Other is not rt/Needed
+              elsewhere.pipe(Seed.withSeed(0)),
+              (app) => app.tick(1)
+            )
+          )
+        ).toThrow(/Service not found: .*rt\/Needed/);
+
+        const app = yield* made.pipe(
+          Seed.withSeed(0),
+          Effect.provide(Resource.layer(Content, given))
+        );
+        yield* app.tick(1);
+        const recording = yield* Replay.record(app);
+        expect(
+          yield* thrown<unknown, unknown, never>(
+            // @ts-expect-error nothing provides rt/Needed
+            Replay.verify(recording, game)
+          )
+        ).toThrow(/Service not found: .*rt\/Needed/);
+        yield* Replay.verify(recording, game).pipe(
+          Effect.provide(Resource.layer(Content, given))
+        );
+        expect(seen).toEqual(["bonk", "bonk"]);
       })
   );
 

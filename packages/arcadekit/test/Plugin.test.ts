@@ -11,6 +11,7 @@ import {
   Field,
   Plugin,
   Query,
+  Replay,
   Resource,
   Save,
   Seed,
@@ -619,6 +620,37 @@ describe("plugins", () => {
               expect(seen).toBe(1);
             })
         );
+      })
+  );
+
+  it.effect(
+    "provide a resource with no default from a layer, so the game requires nothing from outside and its recording verifies alone",
+    () =>
+      Effect.gen(function* () {
+        const Content = Resource.required<{ heroes: string[] }>()("pl/Content");
+        const seen: string[] = [];
+        const Roster = System.tick("pl/Roster", function* () {
+          seen.push(...(yield* Content).heroes);
+        });
+        const Rules = Plugin.make("pl/Rules", { systems: [Roster] });
+        const game = App.define({
+          plugins: [
+            Rules,
+            Plugin.make("pl/Loaded", {
+              layer: Resource.layer(Content, { heroes: ["bonk", "grim"] }),
+            }),
+          ],
+        });
+        const made = App.make(game);
+        expectTypeOf<Effect.Services<typeof made>>().toEqualTypeOf<never>();
+        const app = yield* made.pipe(Seed.withSeed(0));
+        yield* app.tick(1);
+        expect(seen).toEqual(["bonk", "grim"]);
+
+        const replayed = Replay.verify(yield* Replay.record(app), game);
+        expectTypeOf<Effect.Services<typeof replayed>>().toEqualTypeOf<never>();
+        yield* replayed;
+        expect(seen).toEqual(["bonk", "grim", "bonk", "grim"]);
       })
   );
 
