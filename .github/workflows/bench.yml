@@ -1,11 +1,12 @@
 name: Benchmarks
 
-# Did the pull request make the storage core, what an app's stages cost, or the loops that
-# draw slower? `bench/compare.ts` runs the variants of `bench/core.ts`, and with `--suite app`
-# those of `bench/app.ts`, and `@arcadekit/three`'s `bench/compare.ts` those of its
-# `bench/instances.ts`, for what the pull request would be merged into and for the pull
-# request, turn and turn about on one machine, and fails if any is slower by more than the
-# noise. A commit that slows a variant on purpose says so in its message, with a line
+# Did the pull request make the storage core, what an app's stages cost, what playing on
+# several machines costs, or the loops that draw slower? `bench/compare.ts` runs the variants
+# of `bench/core.ts`, and with `--suite app` those of `bench/app.ts`, `@arcadekit/net`'s
+# `bench/compare.ts` those of its `bench/net.ts`, and `@arcadekit/three`'s `bench/compare.ts`
+# those of its `bench/instances.ts`, for what the pull request would be merged into and for
+# the pull request, turn and turn about on one machine, and fails if any is slower by more
+# than the noise. A commit that slows a variant on purpose says so in its message, with a line
 # `Bench-slower: <variants>`, and the check then reports it and does not fail on it.
 # `packages/arcadekit/bench/verdict.ts` says how it decides.
 
@@ -14,6 +15,8 @@ on:
     paths:
       - packages/arcadekit/src/**
       - packages/arcadekit/bench/**
+      - packages/net/src/**
+      - packages/net/bench/**
       - packages/three/src/**
       - packages/three/bench/**
       - bun.lock
@@ -80,6 +83,27 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: ../base
       - run: bun run --cwd packages/arcadekit bench:compare "$GITHUB_WORKSPACE/../base" --suite ${{ matrix.suite }} --shard ${{ matrix.shard }}
+  # What playing on several machines costs, on every pull request the workflow runs for: it
+  # is made of arcadekit's source as much as of @arcadekit/net's. A base from before
+  # @arcadekit/net has nothing to compare with.
+  net:
+    name: net
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - run: git worktree add ../base HEAD^1
+      - run: bun install --frozen-lockfile
+        working-directory: ../base
+      - run: |
+          if [ -d "$GITHUB_WORKSPACE/../base/packages/net/bench" ]; then
+            bun run --cwd packages/net bench:compare "$GITHUB_WORKSPACE/../base"
+          else
+            echo "### The base has no @arcadekit/net, so there is nothing to compare with" >> "$GITHUB_STEP_SUMMARY"
+          fi
   # The loops that draw, on every pull request the workflow runs for: they are made of
   # arcadekit's source as much as of @arcadekit/three's. Every variant makes every run, 30 a
   # build, about a minute a variant, so eight shards of two or three.
