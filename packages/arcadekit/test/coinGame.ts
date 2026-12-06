@@ -1,6 +1,6 @@
 /**
- * A small game the tests share, and the way to take its app over: players
- * drop coins, which drift about, and take them.
+ * A small game the tests share, and the way to step its app with its reins:
+ * players drop coins, which drift about, and take them.
  */
 import { Effect, Schema } from "effect";
 
