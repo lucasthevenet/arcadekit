@@ -52,6 +52,12 @@ export interface Parts {
   readonly undrawn: Undrawn;
   /** What the app's frame and input systems keep, its settings among them. */
   readonly locals: LocalStore;
+  /**
+   * Whether `App.steer` made the app. Only its reins run its tick then, and
+   * `reins.tick` runs nothing of `after`, so what keeps something there
+   * refuses the app.
+   */
+  readonly steered: boolean;
 }
 
 /**

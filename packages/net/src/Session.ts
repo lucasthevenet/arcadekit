@@ -212,6 +212,11 @@ export interface Session<E = never, HU = never> extends Paced<
   /**
    * The session's app, which the session steps: its world to read, its
    * `enqueue` for what this peer's player does, its saves and its recordings.
+   *
+   * `Save.autosave` doesn't take it, since the session may run a tick again.
+   * The code that steps the session keeps the game's saves: between two
+   * ticks where `confirmed` is the app's `time.tick`, the game stands on a
+   * final tick, and `Save.make(session.app)` takes its save.
    */
   readonly app: App.Steered<E, HU>;
   /** This peer's name. */

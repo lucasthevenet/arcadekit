@@ -340,6 +340,7 @@ const assemble = <
       before,
       undrawn,
       locals,
+      steered: steer !== undefined,
       save: () =>
         Effect.suspend(() => {
           runner.whileIdle(

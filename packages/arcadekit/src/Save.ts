@@ -588,24 +588,32 @@ export const Asked = Signal.define(
  *
  * **Gotchas**
  *
- * - It keeps no save of a steered app, as `App.steer` makes it. Only the
- *   reins run its tick, and `reins.tick` runs nothing after the tick for
- *   code outside the game. It accepts such an app all the same, and logs
- *   nothing.
+ * - A steered app, as `App.steer` makes it, has no `tick`, and doesn't
+ *   compile here: only its reins run its tick, and `reins.tick` runs nothing
+ *   after it, since the code that holds them may run the same tick again.
+ *   One reached all the same dies, and its slots' status stays `Off`. That
+ *   code keeps the game's saves instead: between two ticks it won't run
+ *   again, it takes one with `Save.make(reins.app)` and keeps it with
+ *   `Save.write`.
  *
  * @category Running
  */
 export const autosave = (
-  app: Pick<App.Any, "phase">
+  app: Pick<App.Any, "phase" | "tick">
 ): Effect.Effect<void, never, Store | Scope.Scope> =>
   Effect.gen(function* () {
+    const { after, events, locals, steered } = partsOf(app);
+    if (steered) {
+      throw new Error(
+        "Save.autosave() was called on an app steered with App.steer. Only its reins run a tick, and reins.tick runs nothing after it, since the code that holds them may run the same tick again: no save the game asks for would be kept. Have that code keep them instead: between two ticks it won't run again, take the save with Save.make(reins.app) and keep it with Save.write(slot, save)."
+      );
+    }
     if (app.phase !== "idle") {
       throw new Error(
         "Save.autosave() was called while the app was running something. The saves of a game are kept from between two ticks."
       );
     }
     const store = yield* Store;
-    const { after, events, locals } = partsOf(app);
     const asked = events.handle(Asked);
     const autosaves = locals.get(Autosaves);
     const keep = Effect.fnUntraced(function* (slots: readonly string[]) {
