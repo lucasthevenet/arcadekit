@@ -5,10 +5,12 @@
 `State.scoping` pipes on `Entities.spawns` as it does on `Commands.spawns`, so a hook that spawns at once names its scope once:
 
 ```ts
-const entities = yield* Entities.spawns(Rock, Position).pipe(
-  State.scoping(Phase, "playing")
-);
-const rock = entities.spawn(Rock, Position.of({ x: 1, z: 0 }));
+const Begin = State.onEnter(Phase, "playing", "game/Begin", function* () {
+  const entities = yield* Entities.spawns(Rock, Position).pipe(
+    State.scoping(Phase, "playing")
+  );
+  const rock = entities.spawn(Rock, Position.of({ x: 1, z: 0 }));
+});
 ```
 
 `entities.add` and `entities.remove` return whether they changed the entity, as `entities.despawn` does. `add` returns false when the entity is gone or a relation's target is, and `remove` when the entity is gone or didn't have the component.
