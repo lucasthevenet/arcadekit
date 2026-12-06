@@ -25,7 +25,7 @@
  * gets one from these:
  *
  * - `Transport.layerWebSocket` connects machines through a relay,
- *   `arcadekit/Net/Relay`.
+ *   `@arcadekit/net/Relay`.
  * - `Transport.layerBroadcastChannel` connects the tabs, windows and workers
  *   of one browser.
  * - `Transport.fromWire` listens on anything else that carries
@@ -33,6 +33,8 @@
  * - `Transport.makeHub` is an in-memory network for tests, which delays and
  *   reorders messages as it is told.
  */
+import { Rng } from "arcadekit/Ecs";
+import type * as Save from "arcadekit/Save";
 import {
   Cause,
   Context,
@@ -47,8 +49,6 @@ import {
 } from "effect";
 import { Socket } from "effect/socket";
 
-import { Rng } from "../Ecs/random.ts";
-import type * as Save from "../Save.ts";
 import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";
 import type { Session } from "./Session.ts";
@@ -97,7 +97,7 @@ export interface Listener {
 export class Transport extends Context.Service<
   Transport,
   { readonly listen: Effect.Effect<Listener, never, Scope.Scope> }
->()("arcadekit/Net/Transport.Transport") {}
+>()("@arcadekit/net/Transport.Transport") {}
 
 /**
  * Listens on this peer's transport in the current scope, and stops when that

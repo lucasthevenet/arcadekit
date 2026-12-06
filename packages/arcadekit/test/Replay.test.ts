@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";

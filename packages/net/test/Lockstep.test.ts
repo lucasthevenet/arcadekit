@@ -1,8 +1,4 @@
 import { afterEach, assert, describe, expect, it } from "@effect/vitest";
-import { Cause, Data, Effect, Exit, Schema } from "effect";
-import { SchemaBinary } from "effect/encoding";
-
-import * as Build from "../src/App/build.ts";
 import {
   Action,
   App,
@@ -14,9 +10,11 @@ import {
   System,
   Time,
   World,
-} from "../src/index.ts";
-import { Drift, Message, Session } from "../src/Net/index.ts";
-import { thrown, unwrap } from "./checks.ts";
+} from "arcadekit";
+import { Cause, Data, Effect, Exit, Schema } from "effect";
+import { SchemaBinary } from "effect/encoding";
+
+import { thrown, unwrap } from "../../arcadekit/test/checks.ts";
 import {
   Bot,
   Coin,
@@ -33,23 +31,26 @@ import {
   Take,
   Tally,
   Drift as Wander,
-  catchUp,
-  coinsOf,
   drop,
   fire,
   game,
   mint,
   moves,
-  network,
-  players,
   refusals,
-  round,
   setGlitch,
   take,
   tip,
   untaken,
-  untilStopped,
   whisper,
+} from "../../arcadekit/test/coinGame.ts";
+import { Drift, Message, Session } from "../src/index.ts";
+import {
+  catchUp,
+  coinsOf,
+  network,
+  players,
+  round,
+  untilStopped,
   withPeers,
 } from "./peers.ts";
 import type { Peer } from "./peers.ts";
@@ -833,45 +834,43 @@ describe("a lockstep session", () => {
               // @ts-expect-error a session's app has no dispatch: it would apply the action on this machine alone
               ada.app.dispatch(Drop, { by: "ada", value: 1 })
             )
-          ).toThrow(/on this machine alone.*Use enqueue/u);
+          ).toThrow(/apply it now, behind the back.*Use enqueue/u);
           expect(
             yield* thrown<unknown, unknown, never>(
               // @ts-expect-error a session's app has no dispatchByName: it would apply the action on this machine alone
               ada.app.dispatchByName("ls/Drop", { by: "ada", value: 1 })
             )
-          ).toThrow(/on this machine alone/u);
+          ).toThrow(/apply it now, behind the back/u);
           // Nor is it stepped by anything but its session.
           expect(
             yield* thrown<unknown, unknown, never>(
               // @ts-expect-error a session's app has no tick: the session steps it
               ada.app.tick(DELTA)
             )
-          ).toThrow(
-            /a tick ahead of the other peers.*call the session's tick/u
-          );
+          ).toThrow(/Only its reins run a tick.*call reins\.tick/u);
           expect(ada.app.time.tick).toBe(0);
           expect(ada.app.actionLog).toEqual([]);
         })
       );
-      // Nor is an app taken over twice.
-      const { take } = yield* Build.build(CoinGame, { hashEvery: 1 }).pipe(
+      // Nor is an app taken over twice: its reins are made with it.
+      const reins = yield* App.steer(CoinGame, { hashEvery: 1 }).pipe(
         Seed.withSeed(5)
       );
-      take(() => {});
-      expect(() => take(() => {})).toThrow(/taken over already/u);
+      expect("take" in reins).toBe(false);
     })
   );
 
   it.effect("is handed the reins of its app: a tick that reads no device", () =>
     Effect.gen(function* () {
       const source = Input.makeManualSource();
-      const { app, take } = yield* Build.build(CoinGame, {
-        hashEvery: 1,
-      }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
       const taken: string[] = [];
-      const reins = take((name) => {
-        taken.push(name);
-      });
+      const reins = yield* App.steer(CoinGame, {
+        hashEvery: 1,
+        issued: (name) => {
+          taken.push(name);
+        },
+      }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
+      const { app } = reins;
       source.tap("Space");
       // The tick is the session's to run, and the session has heard
       // the devices already when it does.
@@ -885,29 +884,6 @@ describe("a lockstep session", () => {
         { tick: 1, name: "ls/Fire", payload: {}, queued: true },
       ]);
     })
-  );
-
-  it.effect(
-    "tells whoever stepped a tick of its systems, and nobody of the next",
-    () =>
-      Effect.gen(function* () {
-        const { app, take } = yield* Build.build(CoinGame, {
-          hashEvery: 1,
-        }).pipe(Seed.withSeed(5));
-        const reins = take(() => {});
-        const told: (string | undefined)[] = [];
-        expect(
-          yield* Effect.exit(
-            reins.tick(DELTA, (system) => {
-              told.push(system);
-            })
-          )
-        ).toEqual(Exit.void);
-        // Before the first system, then after each.
-        expect(told).toEqual([undefined, ...app.systemOrder]);
-        expect(yield* Effect.exit(reins.tick(DELTA))).toEqual(Exit.void);
-        expect(told).toHaveLength(1 + app.systemOrder.length);
-      })
   );
 
   it.effect("refuses options that could not be a game", () =>

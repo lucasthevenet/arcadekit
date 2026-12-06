@@ -114,7 +114,7 @@ arcadekit's own plugins cost this much when each has little to do:
 - **Sound** was measured with one system that plays cues for two kinds of event, or one that keeps a channel's music, to an output that does nothing. The cue system costs a frame two reads of empty event queues, 3.6 µs over a frame whose one system stops at once, plus 0.35 µs per cue played. When sound goes nowhere, the system checks for an output and stops.
 - **A game at rest** was measured as one that [ticks only when needed](running-a-game.md#tick-only-when-needed), with device state, a state, and a view.
 - `verifyFrames` hashes the world before the frame stage and after each of its systems, and copies and compares each column that `eachChunk` hands out read-only. For one system that reads raw columns over 100,000 entities, it adds 2.8 to 3.4 ms. Use it in [tests](testing-by-hand.md#run-the-frame-stage-by-hand).
-- `Session.syncTest` checks rewinds with a capture of the game, a rewind, a second run, and a world hash per system, every tick. For a game of 1,000 entities and two systems, a tick costs about 340 µs with the check (`syncTest`), against 27 µs without it (`syncTestWithout`). Use it in [tests](testing-peers.md#check-that-a-rewind-runs-the-same).
+- `Session.syncTest` checks rewinds with a capture of the game, a rewind, a second run, and a world hash per system, every tick. For a game of 1,000 entities and two systems, a tick costs about 340 µs with the check (`syncTest`), against 27 µs without it (`syncTestWithout`), both of `@arcadekit/net`'s benchmarks. Use it in [tests](testing-peers.md#check-that-a-rewind-runs-the-same).
 
 ## Spawns and despawns
 
@@ -149,7 +149,7 @@ The benchmarks are in the repository, not in the published packages. Run them fr
 bun run --cwd packages/arcadekit bench
 ```
 
-They are in [`packages/arcadekit/bench`](../../../../../packages/arcadekit/bench). A number of this page that no table holds names its variant after it, such as `hashCheck`. Give the name to run that variant alone. It prints its median in milliseconds, or the bytes it holds:
+They are in [`packages/arcadekit/bench`](../../../../../packages/arcadekit/bench), and what playing on several machines costs is in [`packages/net/bench`](../../../../../packages/net/bench), run with `bun run --cwd packages/net bench`. A number of this page that no table holds names its variant after it, such as `hashCheck`. Give the name to run that variant alone. It prints its median in milliseconds, or the bytes it holds:
 
 ```sh
 bun run --cwd packages/arcadekit bench hashCheck

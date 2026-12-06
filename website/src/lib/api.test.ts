@@ -260,21 +260,41 @@ describe.runIf(built)("a module's page", () => {
     const page = renderModule(readSound(), "https://github.com/o/r", "main");
     expect(page.startsWith("Sound plays cues")).toBe(true);
     expect(page).toContain('import * as Sound from "arcadekit/Sound"');
-    const session = renderModule(
+    const audio = renderModule(
       readModule(
         REPO_ROOT,
         "packages/arcadekit",
         "arcadekit",
-        "Net/Session",
-        "packages/arcadekit/src/Net/Session.ts"
+        "Browser/Audio",
+        "packages/arcadekit/src/Browser/Audio.ts"
       ),
       "https://github.com/o/r",
       "main"
     );
-    expect(session).toContain(
-      'import { Session } from "arcadekit/Net"\n// or\nimport * as Session from "arcadekit/Net/Session"'
+    expect(audio).toContain(
+      'import { Audio } from "arcadekit/Browser"\n// or\nimport * as Audio from "arcadekit/Browser/Audio"'
     );
     expect(page).toContain("## Constructors\n\n### clip");
+  });
+
+  it("imports a value of a module whose own name is taken in the files that import it", () => {
+    const rooms = renderModule(
+      readModule(
+        REPO_ROOT,
+        "packages/net",
+        "@arcadekit/net",
+        "Relay/Cloudflare",
+        "packages/net/src/Relay/Cloudflare.ts"
+      ),
+      "https://github.com/o/r",
+      "main"
+    );
+    expect(rooms).toContain(
+      'import { Room } from "@arcadekit/net/Relay/Cloudflare"'
+    );
+    expect(rooms).not.toContain(
+      'import * as Cloudflare from "@arcadekit/net/Relay/Cloudflare"'
+    );
   });
 
   it("lists the categories in their order", () => {

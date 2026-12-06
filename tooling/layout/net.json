@@ -1,0 +1,144 @@
+{
+  "$comment": "Issue #655, step one: what plays on several machines leaves arcadekit for @arcadekit/net. node tooling/layout/move.ts --moves tooling/layout/net.json --step 1",
+  "files": {
+    "packages/arcadekit/src/Net/Drift.ts": {
+      "to": "packages/net/src/Drift.ts",
+      "step": 1
+    },
+    "packages/arcadekit/src/Net/Lobby.ts": {
+      "to": "packages/net/src/Lobby.ts",
+      "step": 1
+    },
+    "packages/arcadekit/src/Net/Message.ts": {
+      "to": "packages/net/src/Message.ts",
+      "step": 1
+    },
+    "packages/arcadekit/src/Net/Relay.ts": {
+      "to": "packages/net/src/Relay.ts",
+      "step": 1
+    },
+    "packages/arcadekit/src/Net/Session.ts": {
+      "to": "packages/net/src/Session.ts",
+      "step": 1
+    },
+    "packages/arcadekit/src/Net/Transport.ts": {
+      "to": "packages/net/src/Transport.ts",
+      "step": 1
+    },
+    "packages/arcadekit/src/Net/index.ts": {
+      "to": "packages/net/src/index.ts",
+      "step": 1
+    },
+    "packages/arcadekit/src/Net/peer.ts": {
+      "to": "packages/net/src/Session/peer.ts",
+      "step": 1
+    },
+    "packages/arcadekit/src/Net/hash.ts": {
+      "to": "packages/net/src/Util/hash.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/Drift.test.ts": {
+      "to": "packages/net/test/Drift.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/Lobby.test.ts": {
+      "to": "packages/net/test/Lobby.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/Lockstep.test.ts": {
+      "to": "packages/net/test/Lockstep.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/Relay.test.ts": {
+      "to": "packages/net/test/Relay.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/Rollback.test.ts": {
+      "to": "packages/net/test/Rollback.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/Session.test.ts": {
+      "to": "packages/net/test/Session.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/Transport.test.ts": {
+      "to": "packages/net/test/Transport.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/peers.ts": {
+      "to": "packages/net/test/peers.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/net/Assets.test.ts": {
+      "to": "packages/net/test/Assets.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/net/Browser.test.ts": {
+      "to": "packages/net/test/Browser.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/net/Input.test.ts": {
+      "to": "packages/net/test/Input.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/net/Origin.test.ts": {
+      "to": "packages/net/test/Origin.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/net/Rewind.test.ts": {
+      "to": "packages/net/test/Rewind.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/net/Schema.test.ts": {
+      "to": "packages/net/test/Schema.test.ts",
+      "step": 1
+    },
+    "packages/arcadekit/test/net/Transform2d.test.ts": {
+      "to": "packages/net/test/Transform2d.test.ts",
+      "step": 1
+    }
+  },
+  "folders": {},
+  "entries": {
+    "arcadekit/Net": {
+      "to": "@arcadekit/net",
+      "step": 1
+    },
+    "arcadekit/Net/Drift": {
+      "to": "@arcadekit/net/Drift",
+      "step": 1
+    },
+    "arcadekit/Net/Lobby": {
+      "to": "@arcadekit/net/Lobby",
+      "step": 1
+    },
+    "arcadekit/Net/Message": {
+      "to": "@arcadekit/net/Message",
+      "step": 1
+    },
+    "arcadekit/Net/Relay": {
+      "to": "@arcadekit/net/Relay",
+      "step": 1
+    },
+    "arcadekit/Net/Session": {
+      "to": "@arcadekit/net/Session",
+      "step": 1
+    },
+    "arcadekit/Net/Transport": {
+      "to": "@arcadekit/net/Transport",
+      "step": 1
+    }
+  },
+  "subpathLiterals": {
+    "files": []
+  },
+  "skip": {
+    "files": [
+      "bun.lock",
+      ".changeset/*",
+      "**/CHANGELOG.md",
+      "tooling/lint/**/*",
+      "website/src/lib/**/*"
+    ]
+  }
+}

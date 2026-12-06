@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Cause, Effect, Exit, Option, Predicate, Schema } from "effect";
+import { Effect, Exit, Option, Predicate, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
 import { entityOf } from "../src/Ecs/component.ts";
@@ -19,9 +19,8 @@ import {
   System,
   World,
 } from "../src/index.ts";
-import { Message } from "../src/Net/index.ts";
 import { Layout } from "../src/ReplayLayout.ts";
-import { thrown, unwrap } from "./checks.ts";
+import { failure, thrown, unwrap } from "./checks.ts";
 
 const Health = Component.define("sc/Health", { hp: Field.i32 });
 
@@ -91,13 +90,6 @@ const game = begin(App.make(Game).pipe(Seed.withSeed(0)));
 /** The applied actions of a log, without the hash checks recorded among them. */
 const moves = (log: readonly Action.LogEntry[]): Action.Logged[] =>
   log.filter((entry): entry is Action.Logged => !Action.isHashCheck(entry));
-
-const failure = <E>(exit: Exit.Exit<unknown, E>): E => {
-  if (!Exit.isFailure(exit)) {
-    throw new Error("expected a failure");
-  }
-  return Option.getOrThrow(Cause.findErrorOption(exit.cause));
-};
 
 describe("actions with a schema", () => {
   it.effect("infer the payload type and log the payload in its JSON form", () =>
@@ -784,70 +776,6 @@ describe("saving and replaying", () => {
     })
   );
 
-  it.effect(
-    "writes a message and a recording in the same bytes as before",
-    () =>
-      Effect.gen(function* () {
-        // Bytes written once, so a change to how either is laid out, an upgrade
-        // of Effect's SchemaBinary included, fails here and not on a peer.
-        const hex = (bytes: Uint8Array): string =>
-          Buffer.from(bytes).toString("hex");
-        const bytesOf = (text: string): Uint8Array =>
-          Uint8Array.from(Buffer.from(text, "hex"));
-        const message = {
-          from: "ada",
-          tick: 12,
-          actions: [{ name: "g/Move", payload: { dx: 1 } }],
-          hashChecks: [{ tick: 11, hash: 4_294_967_295 }],
-          made: {
-            alike: "v1",
-            game: 99,
-            hz: 60,
-            peers: ["ada", "bob"],
-            start: 0,
-          },
-          last: true as const,
-          heard: 10,
-          at: 12,
-          lead: -3,
-        };
-        const messageBytes =
-          "4921d1e95f1c73fa29cc3f07181801036164610c010a000302160afeffffff1f1401120003107b226478223a317d0c672f4d6f7665130109020361646103626f62c60102763101780014";
-        expect(hex(yield* Message.encode(message))).toBe(messageBytes);
-        expect(Message.decode(bytesOf(messageBytes))).toEqual(
-          Exit.succeed(message)
-        );
-
-        const recordingBytes =
-          "73208895aad41f34022a09a8faeec319087b226478223a317da18ac6d52d00b0deb7ce4606672f4d6f7665a887b0f34a03616461070b02feffffff1fe1cab791280ef9cde0ca3200d1dacea33504b0d1d6d56218011600a4e1d8da050200a1f885d80610111111111111913ff1c7a6a76a80890f";
-        const recording = yield* Replay.decode(bytesOf(recordingBytes));
-        expect(recording).toEqual({
-          seed: 7,
-          start: 0,
-          end: 2,
-          endHash: 123_456,
-          deltas: [{ tick: 0, delta: 1 / 60 }],
-          log: [
-            { tick: 0, name: "g/Move", payload: { dx: 1 }, from: "ada" },
-            { tick: 1, hash: 4_294_967_295 },
-          ],
-        });
-        expect(hex(yield* Replay.encode(recording))).toBe(recordingBytes);
-      })
-  );
-
-  it("refuses a message laid out as it was while its hash checks were checkpoints", () => {
-    // The message above, as arcadekit wrote it before the field was
-    // `hashChecks`. Its layout's fingerprint is not this one's.
-    const before = Uint8Array.from(
-      Buffer.from(
-        "4421f218d829e05c42a21f070c010a000302160afeffffff1f1818036164611401120003107b226478223a317d0c672f4d6f76650f09020361646103626f62c60101780014",
-        "hex"
-      )
-    );
-    expect(failure(Message.decode(before)).problem).toBe("not a message");
-  });
-
   it.effect("stops a replay at the first entry that no longer applies", () =>
     Effect.gen(function* () {
       const saved = yield* record();
@@ -903,65 +831,5 @@ describe("saving and replaying", () => {
         )
       ).toMatchObject({ _tag: "ReplayInvalid", problem: "not a recording" });
     })
-  );
-});
-
-describe("Message.encode and Message.encodeAside", () => {
-  /** A payload that throws when a schema reads it, as a getter of a game's own can. */
-  const throwing = (): unknown =>
-    Object.defineProperty({}, "x", {
-      enumerable: true,
-      get() {
-        throw new Error("bang");
-      },
-    });
-
-  it.effect(
-    "write what they are given as it is when the Effect runs, not where they are called",
-    () =>
-      Effect.gen(function* () {
-        const message = { from: "ada", tick: 12, actions: [] };
-        const writing = Message.encode(message);
-        message.tick = 13;
-        expect(unwrap(Message.decode(yield* writing)).tick).toBe(13);
-
-        const aside = { from: "ada", topic: "sc/Topic", body: "before" };
-        const saying = Message.encodeAside(aside);
-        aside.body = "after";
-        expect(unwrap(Message.decodeAside(yield* saying)).body).toBe("after");
-      })
-  );
-
-  it.effect(
-    "refuse a payload or a body that throws when it is read, as one with no JSON form",
-    () =>
-      Effect.gen(function* () {
-        expect(
-          yield* Effect.flip(
-            Message.encode({
-              from: "ada",
-              tick: 12,
-              actions: [{ name: "sc/Move", payload: throwing() }],
-            })
-          )
-        ).toMatchObject({
-          _tag: "MessageInvalid",
-          problem: "not a message",
-          message: "bang",
-        });
-        expect(
-          yield* Effect.flip(
-            Message.encodeAside({
-              from: "ada",
-              topic: "sc/Topic",
-              body: throwing(),
-            })
-          )
-        ).toMatchObject({
-          _tag: "MessageInvalid",
-          problem: "not an aside",
-          message: "bang",
-        });
-      })
   );
 });

@@ -6,8 +6,9 @@
  * Where an action is issued from says what it is. An action the simulation
  * issues, from a tick, a handler or a plugin's setup, is the game's own doing.
  * It isn't logged, since a replay issues it again. An action issued from
- * anywhere else is input. It is logged in its JSON form, and a session that
- * has taken the app over is handed it in place of the queue.
+ * anywhere else is input. It is logged in its JSON form, and on an app
+ * steered with `App.steer` it goes to the code that holds the reins in place
+ * of the queue.
  *
  * The inbox is the other side of `Outbox`, which holds what a game sends out.
  */
@@ -90,9 +91,9 @@ const isUnknown = Schema.is(Action.Unknown);
  */
 export class Inbox {
   /**
-   * Whoever has taken over what comes from outside, which is a session, or
-   * undefined. It is handed each action issued from outside, by name and in
-   * its JSON form, in place of the queue.
+   * What receives each action issued from outside on an app steered with
+   * `App.steer`, by name and in its JSON form, in place of the queue.
+   * Undefined on an app that nothing steers.
    */
   diverted: ((name: string, payload: unknown) => void) | undefined;
   private readonly parts: Parts;
@@ -108,7 +109,7 @@ export class Inbox {
 
   /**
    * Queues an action that arrived as data for the next tick, and logs it. It
-   * takes what came from outside, and what a session hands back.
+   * takes what came from outside, and what the reins of a steered app deliver.
    */
   deliver(name: string, payload: unknown, from?: string): void {
     const { intake, log } = this.parts;
@@ -233,7 +234,7 @@ export class Inbox {
     }
     if (from !== undefined) {
       throw new Error(
-        `enqueueByName("${name}") was given who issued it, "${from}", on an app that a session has taken over. What a peer issues is stamped with that peer's own name, by its session, and nobody speaks for another.`
+        `enqueueByName("${name}") was given who issued it, "${from}", on an app steered with App.steer. Only its reins say who issued an action, and an issuer given here would speak for another behind the back of the code that holds them. Give no issuer, or have that code deliver the action with reins.deliver(name, payload, from).`
       );
     }
     this.diverted(name, payload);
@@ -244,7 +245,7 @@ export class Inbox {
    * Applies an action now, between ticks, with its payload as a value, as
    * `app.dispatch` does, and logs it if it is accepted. Returns what its
    * handler returned or failed with. It throws during a tick, a stage or a
-   * handler, and on an app that a session has taken over.
+   * handler, and on an app steered with `App.steer`.
    */
   dispatch(action: Action.Any, payload: unknown): Exit.Exit<unknown, unknown> {
     this.betweenTicks(action.name);
@@ -354,7 +355,7 @@ export class Inbox {
   private betweenTicks(name: string): void {
     if (this.diverted !== undefined) {
       throw new Error(
-        `dispatch("${name}") was called on an app that a session has taken over. It would apply the action on this machine alone, and the peers would no longer be playing the same game. Use enqueue: the session has every peer apply it on the same tick.`
+        `dispatch("${name}") was called on an app steered with App.steer. Only its reins say on which tick an action applies, and dispatch would apply it now, behind the back of the code that holds them. Use enqueue: that code applies the action on the tick it chooses.`
       );
     }
     const now = this.parts.runner.phase;

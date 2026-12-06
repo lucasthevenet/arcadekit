@@ -1,7 +1,4 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Effect, Exit, Layer } from "effect";
-
-import * as Build from "../src/App/build.ts";
 import {
   Action,
   App,
@@ -12,22 +9,20 @@ import {
   Seed,
   System,
   World,
-} from "../src/index.ts";
-import { Session } from "../src/Net/index.ts";
-import { thrown } from "./checks.ts";
+} from "arcadekit";
+import { Effect, Exit, Layer } from "effect";
+
+import { thrown } from "../../arcadekit/test/checks.ts";
 import {
   CoinGame,
   DELTA,
   Drop,
   HZ,
-  catchUp,
   game,
   moves,
-  network,
-  players,
-  round,
-  withPeers,
-} from "./peers.ts";
+} from "../../arcadekit/test/coinGame.ts";
+import { Session } from "../src/index.ts";
+import { catchUp, network, players, round, withPeers } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
 const alone = { me: "ada", others: [], hz: HZ } as const;
@@ -233,13 +228,11 @@ describe("taking an app over", () => {
         expect("divert" in app).toBe(false);
         expect("take" in app).toBe(false);
 
-        const built = yield* Build.build(CoinGame, {}).pipe(Seed.withSeed(5));
-        const reins = built.take(() => {});
+        const reins = yield* App.steer(CoinGame, {}).pipe(Seed.withSeed(5));
         expect(yield* Effect.exit(reins.tick(DELTA))).toEqual(Exit.void);
-        expect(built.app.time.tick).toBe(1);
-        expect(() => built.take(() => {})).toThrow(
-          /taken over already\. An app is in one session at a time/
-        );
+        expect(reins.app.time.tick).toBe(1);
+        // The reins are made with the app, so nothing takes it over again.
+        expect("take" in reins).toBe(false);
       })
   );
 

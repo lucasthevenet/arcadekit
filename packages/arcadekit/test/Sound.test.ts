@@ -1,7 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Schema, Scope } from "effect";
 
-import * as Build from "../src/App/build.ts";
 import {
   Action,
   App,
@@ -24,7 +23,7 @@ import {
   World,
 } from "../src/index.ts";
 import { gameIn, thrown } from "./checks.ts";
-import { steered } from "./peers.ts";
+import { steered } from "./coinGame.ts";
 import * as Menu from "./volumeMenu.ts";
 
 // --- a game that makes noise -------------------------------------------------------
@@ -157,10 +156,10 @@ describe("Sound.cues", () => {
     () =>
       Effect.gen(function* () {
         const sound = Sound.makeRecorder();
-        const built = yield* Build.build(Noisy, {
+        const reins = yield* App.steer(Noisy, {
           hashEvery: 1,
         }).pipe(Seed.withSeed(1), Effect.provide(Sound.layer(sound)));
-        const session = steered(built);
+        const session = steered(reins);
         const { app } = session;
         yield* session.tick(0.1);
         yield* app.frame();

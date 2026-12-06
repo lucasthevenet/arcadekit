@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Context, Effect } from "effect";
 
 import type { CommandBuffer } from "../Ecs/commands.ts";
 import type { Spawned } from "../Ecs/Spawned.ts";
@@ -101,3 +101,20 @@ export const partsOf = (app: object): Parts => {
   }
   return parts;
 };
+
+/** What is told the world's hash, by where in a tick it was taken. */
+type Watcher = (system: string | undefined, hash: number) => void;
+
+/**
+ * What a steered app's tick tells as it runs, as `Timeline.rerun` provides
+ * it around the reins' `tick`: the world's hash before the first system, with
+ * undefined, and after each system, with its name, once that system has run
+ * and its commands are applied. Nothing provides it to any other tick, which
+ * then works out no hash.
+ *
+ * @internal
+ */
+export const Watching: Context.Reference<Watcher | undefined> =
+  Context.Reference<Watcher | undefined>("arcadekit/App.Watching", {
+    defaultValue: () => undefined,
+  });

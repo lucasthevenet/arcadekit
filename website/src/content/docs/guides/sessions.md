@@ -8,8 +8,8 @@ A **session** is one peer of a game played on several machines. It makes its app
 ## Make a session
 
 ```ts
+import { Message, Session } from "@arcadekit/net";
 import { Action, App, Plugin, Seed } from "arcadekit";
-import { Message, Session } from "arcadekit/Net";
 import { Effect, Schema } from "effect";
 
 const Move = Action.define("game/Move", {
@@ -41,7 +41,7 @@ const program = Effect.gen(function* () {
 }).pipe(Effect.scoped);
 ```
 
-Everything a multiplayer game needs is in `arcadekit/Net`, not in `arcadekit`, so a single-player game loads none of it. `Session.make` takes the game, as `App.make` does, and makes the session's app with it. `session.app` has no `tick` and no `dispatch`, since either would move this machine's game alone, so stepping it yourself doesn't compile. Its world, its `enqueue`, its saves and its recordings are an app's. It has no `close` either. `session.close` closes it, as `app.close` closes an app.
+Everything a multiplayer game needs is in `@arcadekit/net`, a package of its own beside `arcadekit` (`npm install @arcadekit/net`), so a single-player game installs none of it. `Session.make` takes the game, as `App.make` does, and makes the session's app with it. `session.app` has no `tick` and no `dispatch`, since either would move this machine's game alone, so stepping it yourself doesn't compile. Its world, its `enqueue`, its saves and its recordings are an app's. It has no `close` either. `session.close` closes it, as `app.close` closes an app.
 
 Pass each message from another peer to `session.receive(message)`. Usually a [transport](transports-and-relays.md) carries messages both ways and a driver steps the session, so your game never calls these itself. To carry messages some other way, turn them into bytes with `yield* Message.encode(message)` and back with `Message.decode(bytes)`, which returns an `Exit`. Each fails with `Message.Invalid` for what isn't a message.
 
@@ -89,9 +89,9 @@ Before each tick it isn't sure of, the session captures the game with [`Timeline
 ## Drive a session
 
 ```ts
+import { Relay, Session, Transport } from "@arcadekit/net";
 import { App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
-import { Relay, Session, Transport } from "arcadekit/Net";
 import { Effect, Schedule } from "effect";
 
 const Duel = App.define({ plugins: [Plugin.make("game/Game", {})] });
@@ -225,15 +225,15 @@ const Follow = System.frame("game/Follow", function* () {
 ```
 
 - In a session, `Me` is the session's `me`. An input system reads it too.
-- In an app that no session steps, `Me` is `undefined`, the same as the `from` of an action that the app issued itself. A game that marks each player's things with `from`, as `join` does, finds the player's own by `Me` alone and in a session.
+- In an app made with `App.make`, `Me` is `undefined`, the same as the `from` of an action that the app issued itself. A game that marks each player's things with `from`, as `join` does, finds the player's own by `Me` alone and in a session.
 - A system of the tick, an action's handler, a state's hook or a plugin's setup that requires `Me` doesn't compile. Each peer has its own `Me`, and every peer runs the same tick. A handler reads its action's `from`.
 
 ## Leave a game
 
 ```ts
+import { Relay, Session, Transport } from "@arcadekit/net";
 import { Action, App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
-import { Relay, Session, Transport } from "arcadekit/Net";
 import { Effect } from "effect";
 
 // What leaving does is the game's own: every peer applies it.
@@ -301,4 +301,4 @@ A peer that crashes, or whose tab closes, says nothing, so the others wait for i
 ## Read more
 
 - [Detecting drift](detecting-drift.md), [capturing and rewinding](capturing-and-rewinding.md), and [transports and relays](transports-and-relays.md).
-- [`arcadekit/Net`](/reference/arcadekit/Net) in the API reference: [`Session`](/reference/arcadekit/Net/Session), [`Message`](/reference/arcadekit/Net/Message) and [`Drift`](/reference/arcadekit/Net/Drift).
+- [`@arcadekit/net`](/reference/net) in the API reference: [`Session`](/reference/net/Session), [`Message`](/reference/net/Message) and [`Drift`](/reference/net/Drift).

@@ -200,9 +200,10 @@ export const make = (
  *
  * **Gotchas**
  *
- * - An app a session steps has no `tick`, and doesn't compile here: a load
- *   would move this machine's game alone. One that a session has taken over
- *   dies.
+ * - A steered app, as `App.steer` makes it, has no `tick`, and doesn't
+ *   compile here: a load would move the game behind the back of the code
+ *   that holds its reins. One reached all the same dies. Make a new app from
+ *   the save with `App.steer(game, { save })` instead.
  *
  * @category Running
  */
@@ -584,6 +585,13 @@ export const Asked = Signal.define(
  * - A store that throws, or dies, in place of failing with `Save.StoreFailed`
  *   has a bug, and its defect isn't caught: the tick or the dispatch that
  *   asked dies with it, and so does `Driver.run`.
+ *
+ * **Gotchas**
+ *
+ * - It keeps no save of a steered app, as `App.steer` makes it. Only the
+ *   reins run its tick, and `reins.tick` runs nothing after the tick for
+ *   code outside the game. It accepts such an app all the same, and logs
+ *   nothing.
  *
  * @category Running
  */

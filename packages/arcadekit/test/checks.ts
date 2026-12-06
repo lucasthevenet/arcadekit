@@ -7,7 +7,7 @@
  * save holds of its game.
  */
 import { expect } from "@effect/vitest";
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 
 import type { Save } from "../src/index.ts";
@@ -97,3 +97,11 @@ export const unwrap = <A, E>(exit: Exit.Exit<A, E>): A => {
  * one app or by two apps that drew two tokens, differ by their ids alone.
  */
 export const gameIn = ({ id: _, ...game }: Save.Save): Save.Save => game;
+
+/** What an exit failed with: its first error. It throws for an exit that succeeded. */
+export const failure = <E>(exit: Exit.Exit<unknown, E>): E => {
+  if (!Exit.isFailure(exit)) {
+    throw new Error("expected a failure");
+  }
+  return Option.getOrThrow(Cause.findErrorOption(exit.cause));
+};

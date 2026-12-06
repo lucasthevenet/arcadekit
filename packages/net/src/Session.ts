@@ -73,21 +73,18 @@
  *   yield* session.app.enqueue(Leave)   // the game's own action for it
  *   yield* session.leave                // its last message says so
  */
-import { Data, Effect } from "effect";
+import * as App from "arcadekit/App";
+import type { Paced } from "arcadekit/Driver";
+import * as Plugin from "arcadekit/Plugin";
+import type * as Save from "arcadekit/Save";
+import * as Seed from "arcadekit/Seed";
+import * as Timeline from "arcadekit/Timeline";
+import { Data, Effect, Option } from "effect";
 
-import type * as App from "../App.ts";
-import { build } from "../App/build.ts";
-import type { Reins } from "../App/build.ts";
-import { partsOf } from "../App/Parts.ts";
-import type { Paced } from "../Driver.ts";
-import { add, addString, finish } from "../Ecs/hash.ts";
-import * as Plugin from "../Plugin.ts";
-import { flatten } from "../PluginOrder.ts";
-import type * as Save from "../Save.ts";
-import * as Timeline from "../Timeline.ts";
 import type * as Drift from "./Drift.ts";
-import type { Message } from "./Message.ts";
-import { build as buildPeer } from "./peer.ts";
+import type { Issued, Message } from "./Message.ts";
+import { build as buildPeer } from "./Session/peer.ts";
+import { add, addString, finish } from "./Util/hash.ts";
 
 /**
  * Options for a session: how its game starts, as `App.make` takes it, this
@@ -362,6 +359,24 @@ export interface Session<E = never, HU = never> extends Paced<
 /** Orders text by code unit, which is the same on every machine. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Every plugin that `plugins` reach, with the plugins each one needs, each once. */
+const reached = (plugins: readonly Plugin.Any[]): Plugin.Any[] => {
+  const seen = new Set<Plugin.Any>();
+  const visit = (plugin: Plugin.Any): void => {
+    if (seen.has(plugin)) {
+      return;
+    }
+    seen.add(plugin);
+    for (const needed of plugin.plugins) {
+      visit(needed);
+    }
+  };
+  for (const plugin of plugins) {
+    visit(plugin);
+  }
+  return [...seen];
+};
+
 /**
  * Returns a hash of what a game simulates, as `Message.Made`'s `game` says:
  * the systems of the tick in the order they run, the hooks of its states, the
@@ -371,7 +386,9 @@ const simulates = (
   game: App.Game<App.Systems, App.Handlers, App.Plugins>,
   systemOrder: readonly string[]
 ): number => {
-  const plugins = flatten(game.plugins);
+  // Each list is sorted below, so the order the plugins are reached in
+  // changes nothing.
+  const plugins = reached(game.plugins);
   const systems = [
     ...plugins.flatMap((plugin) => plugin.systems),
     ...game.systems,
@@ -446,28 +463,65 @@ export const make = <
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
 > =>
-  Effect.flatMap(
-    build(game, options, options.me, "Session.make"),
-    ({ app, take }) =>
-      // Options that describe no game throw, and the app made for them goes.
-      Effect.onError(
-        Effect.sync((): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
-          const ahead = options.ahead ?? 8;
-          return buildPeer(app, take, {
-            game: simulates(game, app.systemOrder),
-            alike: options.alike,
-            me: options.me,
-            others: options.others,
-            hz: options.hz,
-            // A session that predicts nothing would wait for the network on
-            // every tick with no delay.
-            delay: options.delay ?? (ahead === 0 ? 2 : 0),
-            ahead,
-          });
-        }),
-        () => app.close
+  Effect.suspend(() => {
+    // What this peer issued and has not put in a message yet.
+    const issued: Issued[] = [];
+    return Effect.flatMap(
+      seeded(
+        "Session.make",
+        options,
+        App.steer(game, {
+          ...options,
+          issued: (name, payload) => {
+            issued.push({ name, payload });
+          },
+        })
+      ),
+      (reins) =>
+        // Options that describe no game throw, and the app made for them goes.
+        Effect.onError(
+          Effect.sync(
+            (): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
+              const ahead = options.ahead ?? 8;
+              return buildPeer(reins, issued, {
+                game: simulates(game, reins.app.systemOrder),
+                alike: options.alike,
+                me: options.me,
+                others: options.others,
+                hz: options.hz,
+                // A session that predicts nothing would wait for the network
+                // on every tick with no delay.
+                delay: options.delay ?? (ahead === 0 ? 2 : 0),
+                ahead,
+              });
+            }
+          ),
+          () => reins.close
+        )
+    );
+  });
+
+/**
+ * Makes the app of a maker that starts a new game only from the seed it was
+ * given, or from a save. Given neither, it dies and names the maker, since a
+ * game from a seed drawn at random plays differently each time it is made.
+ */
+const seeded = <A, E, R>(
+  maker: string,
+  start: App.StartOptions<Save.Save | undefined>,
+  making: Effect.Effect<A, E, R>
+): Effect.Effect<A, E, R> =>
+  start.save === undefined
+    ? Effect.flatMap(Seed.Seed, (seed) =>
+        Option.isSome(seed)
+          ? making
+          : Effect.die(
+              new Error(
+                `${maker} was given no seed and no save. Pipe Seed.withSeed(seed) around it.`
+              )
+            )
       )
-  );
+    : making;
 
 /**
  * A tick ran differently the second time from the same moment, as
@@ -509,63 +563,37 @@ export interface SyncTest<E = never, HU = never> {
   readonly app: App.Steered<E, HU>;
   /**
    * Runs the input stage, then the tick twice from the same moment. It fails
-   * with what the game's systems fail with, with `Save.Refused` when the
-   * game can't be captured before the tick, and the tick doesn't run then,
-   * and with `RewindDiverged` when the two runs differ.
+   * with `RewindDiverged` when the two runs differ. When they ran the same,
+   * it fails as the first run did if that run failed, and otherwise as the
+   * second did, with what the game's systems fail with. It fails with
+   * `Save.Refused` when the game can't be captured before the tick, and the
+   * tick doesn't run then.
    */
   readonly tick: (
     delta: number
   ) => Effect.Effect<void, E | Save.Refused | RewindDiverged>;
   /** The app's frame stage, as `app.frame` runs it. */
   readonly frame: (alpha?: number, delta?: number) => Effect.Effect<void, E>;
-  /** How many ticks it has run twice. */
+  /**
+   * How many ticks it has run twice, the same way both times and without
+   * failing.
+   */
   readonly checked: number;
   /** Closes its app, as `app.close` closes an app. */
   readonly close: Effect.Effect<void>;
 }
 
-/** Steps an app that was taken over, each tick twice. */
-const twice = <E, HU>(
-  app: App.App<E, HU>,
-  reins: Reins<E>
-): SyncTest<E, HU> => {
+/** Steps an app with its reins, each tick twice. */
+const twice = <E, HU>(reins: App.Reins<E, HU>): SyncTest<E, HU> => {
+  const { app } = reins;
   let checked = 0;
-  // The world's hash before the first system, and after each one, by
-  // where it was taken. A run that failed has none from there on.
-  const run = Effect.fnUntraced(function* (delta: number) {
-    const hashes: number[] = [];
-    const systems: (string | undefined)[] = [];
-    const exit = yield* Effect.exit(
-      reins.tick(delta, (system) => {
-        hashes.push(partsOf(app).world._fullHash());
-        systems.push(system);
-      })
-    );
-    return { exit, hashes, systems };
-  });
   const tick = Effect.fnUntraced(function* (delta: number) {
     yield* app.input();
-    const moment = yield* Timeline.capture(app, { stages: true });
-    const first = yield* run(delta);
-    yield* Timeline.rewind(app, moment, { again: true });
-    const second = yield* run(delta);
-    const once = first.hashes;
-    const again = second.hashes;
-    const length = Math.min(once.length, again.length);
-    let at = 0;
-    while (at < length && once[at] === again[at]) {
-      at++;
-    }
-    if (at < length || once.length !== again.length) {
-      return yield* new RewindDiverged({
-        tick: app.time.tick,
-        // Where the two first differ, or where the run that went further
-        // went on to and the other did not.
-        system: (once.length > again.length ? first : second).systems[at],
-      });
+    const differed = yield* Timeline.rerun(reins, delta);
+    if (differed !== undefined) {
+      return yield* new RewindDiverged(differed);
     }
     checked++;
-    return yield* second.exit;
   });
   return {
     app,
@@ -574,17 +602,17 @@ const twice = <E, HU>(
     get checked() {
       return checked;
     },
-    close: app.close,
+    close: reins.close,
   };
 };
 
 /**
  * Makes a session of one that checks that each tick of a game runs the same
- * when a rewind runs it again, as in a session that runs ahead. It runs each
- * tick, rewinds, and runs the tick again from the same moment. It compares
- * the world's hash before the first system and after each one, and `tick`
- * fails with `RewindDiverged`, naming the first system after which the
- * hashes differ.
+ * when a rewind runs it again, as in a session that runs ahead. It runs the
+ * input stage, then each tick twice from the same moment with
+ * `Timeline.rerun`, which compares the world's hash before the first system
+ * and after each one. `tick` fails with `RewindDiverged`, naming the first
+ * system after which the hashes differ.
  *
  *   const test = yield* Session.syncTest(Duel).pipe(Seed.withSeed(1))
  *   for (let i = 0; i < 600; i++) yield* test.tick(1 / 60)
@@ -618,14 +646,10 @@ export const syncTest = <
   App.External<S, H, P>
 > => {
   const given: App.StartOptions<SV> = start ?? {};
+  // With nothing given to receive them, the actions enqueued from outside
+  // are queued for the next tick, as on an app that nothing steers.
   return Effect.map(
-    build(game, given, undefined, "Session.syncTest"),
-    ({ app, take }) => {
-      // What is enqueued from outside is queued for the next tick, as it was.
-      const reins: Reins<App.TickError<S, P>> = take((name, payload) => {
-        reins.deliver(name, payload);
-      });
-      return twice(app, reins);
-    }
+    seeded("Session.syncTest", given, App.steer(game, given)),
+    twice
   );
 };

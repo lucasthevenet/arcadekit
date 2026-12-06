@@ -19,12 +19,21 @@
 // - Each relative import, export, import(), import type, `new URL(…, import.meta.url)` and
 //   `import.meta.glob` of a moved file, or from one, as the relative path from the file's new
 //   place to its target's, in the same form: with or without `.ts`, or a folder for its index.
+//   An import that the step leaves between two packages names its target's entry, as
+//   arcadekit/App, since a package reaches another by its entries; a test reaches another
+//   package's test files by their path, and one that reaches a source that is no entry is
+//   refused.
 // - Each mention of a moved file's or folder's path, from the repository root, or from its
-//   package (src/…) when the mentioning file is in that package or only one package has it.
-// - Each mention of a moved entry, such as arcadekit/net/Session, longest first; in the files
-//   `subpathLiterals` lists, a quoted subpath too, "net/Session" or "./net", and a template
-//   literal that goes on from one, `./net/${name}`.
-// - Each package.json's `exports`, from the moved `source` of each entry.
+//   package (src/…) when the mentioning file is in that package or only one package has it. A
+//   file that leaves its package is named from the root, but in its new package.
+// - Each mention of a moved entry, such as arcadekit/net/Session, longest first, and the address
+//   of its page on the site, /reference/arcadekit/net/Session, which is its package's folder and
+//   its subpath; in the files `subpathLiterals` lists, a quoted subpath too, "net/Session" or
+//   "./net", and a template literal that goes on from one, `./net/${name}`, for an entry that
+//   stays in arcadekit.
+// - Each package.json's `exports`, from the moved `source` of each entry: an entry whose source
+//   goes to another package leaves the manifest of its old one for its new one's, which must have
+//   a row in `entries` from its old name to its new one.
 // It writes no redirect for an entry's page on the site: the old address of a moved entry's
 // page stops working.
 // Then it formats the files it wrote with oxfmt, whose sorting can reorder their imports.
@@ -157,13 +166,15 @@ export interface Mentions {
 /**
  * A text with the step's moved paths and entries named as they are after it. `home` is the
  * package the text is in, if any, and `has` says whether a path from the root is a file or a
- * folder before the step, which tells whose a path from a package's src/ is.
+ * folder before the step, which tells whose a path from a package's src/ is. `homeAfter` is the
+ * package the text is in after the step, when the step moves it to another.
  */
 export const rewriteMentions = (
   step: Step,
   text: string,
   home: string | undefined,
-  has: (path: string) => boolean
+  has: (path: string) => boolean,
+  homeAfter: string | undefined = home
 ): Mentions => {
   let out = text;
   let paths = 0;
@@ -192,9 +203,17 @@ export const rewriteMentions = (
   }
   for (const [from, to] of rows) {
     const pkg = packageOf(from);
-    if (pkg === undefined || packageOf(to) !== pkg) {
+    if (pkg === undefined) {
       continue;
     }
+    // A path that stays in its package is named from it; one that leaves is named from the
+    // root, unless the text goes to the same package.
+    const destination = packageOf(to);
+    const written =
+      destination === pkg ||
+      (destination !== undefined && destination === homeAfter)
+        ? to.slice((destination ?? pkg).length + 1)
+        : to;
     const short = from.slice(pkg.length + 1);
     // Whose a path from src/ is: the package of the text when that package has it, or else
     // the one package that has it. A built path is the package's whose source has it.
@@ -222,12 +241,25 @@ export const rewriteMentions = (
           return match;
         }
         paths += 1;
-        return to.slice(pkg.length + 1);
+        return written;
       }
     );
   }
   let named = 0;
   const longest = [...step.entries].toSorted(([a], [b]) => b.length - a.length);
+  // The address of an entry's page first, which is no entry's name once it leaves arcadekit.
+  for (const [from, to] of longest) {
+    const [page, pageAfter] = [pageOf(from), pageOf(to)];
+    if (page !== undefined && pageAfter !== undefined) {
+      out = out.replaceAll(
+        new RegExp(String.raw`${escape(page)}(?![\w-])(?!/\w)`, "gu"),
+        () => {
+          named += 1;
+          return pageAfter;
+        }
+      );
+    }
+  }
   for (const [from, to] of longest) {
     out = out.replaceAll(entryPattern(from), () => {
       named += 1;
@@ -248,12 +280,44 @@ const packagesByDir = new Map(
     .map((dir) => [dir, `packages/${dir}`])
 );
 
+/** Each package's name on npm, by its folder from the root: "@arcadekit/three" by "packages/three". */
+const namesByPackage = new Map(
+  [...packagesByDir.values()].map((pkg) => {
+    const manifest = JSON.parse(
+      readFileSync(join(root, pkg, "package.json"), "utf8")
+    ) as { readonly name: string };
+    return [pkg, manifest.name];
+  })
+);
+
+/** The package an entry is of, and its subpath there: "/Session" of @arcadekit/net/Session. */
+const packageOfEntry = (
+  entry: string
+): { readonly pkg: string; readonly subpath: string } | undefined => {
+  const [found] = [...namesByPackage]
+    .filter(([, name]) => entry === name || entry.startsWith(`${name}/`))
+    .toSorted(([, a], [, b]) => b.length - a.length);
+  return found === undefined
+    ? undefined
+    : { pkg: found[0], subpath: entry.slice(found[1].length) };
+};
+
+/** The address of an entry's page on the site: its package's folder, then its subpath. */
+const pageOf = (entry: string): string | undefined => {
+  const found = packageOfEntry(entry);
+  return found === undefined
+    ? undefined
+    : `/reference/${basename(found.pkg)}${found.subpath}`;
+};
+
 /** A string of a file that names another file: an import's, an export's, a glob's. */
 export interface Specifier {
   readonly start: number;
   readonly end: number;
   readonly value: string;
   readonly glob: boolean;
+  /** Whether it is the path of a `new URL(…, import.meta.url)`, which names a file, not a module. */
+  readonly url?: boolean;
 }
 
 const isNode = (value: unknown): value is Node =>
@@ -343,7 +407,9 @@ export const specifiersOfModule = (
       isImportMeta(field(args[1], "object")) &&
       field(field(args[1], "property"), "name") === "url"
     ) {
-      found.push(...stringAt(args[0], false));
+      found.push(
+        ...stringAt(args[0], false).map((one) => ({ ...one, url: true }))
+      );
     }
   });
   return {
@@ -451,13 +517,18 @@ const isRelative = (value: string): boolean =>
   value.startsWith("./") ||
   value.startsWith("../");
 
-/** A specifier as the step leaves it, or undefined when it doesn't change. */
+/**
+ * A specifier as the step leaves it, or undefined when it doesn't change. `entries` gives each
+ * entry after the step by its source's path, for an import the step leaves between two packages.
+ */
 const specifierAfter = (
   step: Step,
   tree: Tree,
   file: string,
   specifier: Specifier,
-  unresolved: string[]
+  unresolved: string[],
+  entries: ReadonlyMap<string, string>,
+  refused: string[]
 ): string | undefined => {
   const after = pathAfter(step, file);
   if (specifier.glob) {
@@ -492,6 +563,21 @@ const specifierAfter = (
   const target = pathAfter(step, resolved.target);
   if (target === resolved.target && after === file) {
     return undefined;
+  }
+  // A module of another package is reached by its entry, and a test reaches another package's
+  // test files by their path.
+  const theirs = packageOf(target);
+  if (!specifier.url && theirs !== undefined && theirs !== packageOf(after)) {
+    const entry = entries.get(target);
+    if (entry !== undefined) {
+      return entry;
+    }
+    if (target.startsWith(`${theirs}/src/`)) {
+      refused.push(
+        `${file}: ${specifier.value} is ${target}, a file of another package that is no entry`
+      );
+      return undefined;
+    }
   }
   const to =
     resolved.kind === "bare"
@@ -537,39 +623,100 @@ interface Export {
   readonly default?: string;
 }
 
-/** A package.json with each entry's key, `types` and `default` following its moved `source`. */
+type Manifest = { exports?: Record<string, Export> };
+
+/** An entry of a package whose source is at `moved`, a path from the root: its subpath and its target. */
+const exportAt = (
+  pkg: string,
+  moved: string,
+  target: Export
+): [string, Export] => {
+  const inner = relative(pkg, moved)
+    .replace(/^src\//u, "")
+    .replace(/\.ts$/u, "");
+  const subpath =
+    inner === "index" ? "." : `./${inner.replace(/\/index$/u, "")}`;
+  return [
+    subpath,
+    {
+      ...target,
+      source: `./${relative(pkg, moved)}`,
+      types: `./dist/${inner}.d.ts`,
+      default: `./dist/${inner}.js`,
+    },
+  ];
+};
+
+/** An entry as a program imports it, from its package's name and its subpath: arcadekit/App. */
+const entryName = (pkg: string, subpath: string): string =>
+  `${namesByPackage.get(pkg) ?? pkg}${subpath === "." ? "" : subpath.slice(1)}`;
+
+/** What the step does to the packages' entries, from their manifests before it. */
+interface Entries {
+  /** Each entry after the step, by its source's path from the root. */
+  readonly byPath: ReadonlyMap<string, string>;
+  /** The entries a package's manifest gains from another's, by the package's folder. */
+  readonly arriving: ReadonlyMap<string, readonly [string, Export][]>;
+}
+
+const entriesAfter = (step: Step, refusals: string[]): Entries => {
+  const byPath = new Map<string, string>();
+  const arriving = new Map<string, [string, Export][]>();
+  for (const pkg of namesByPackage.keys()) {
+    const manifest = JSON.parse(
+      readFileSync(join(root, pkg, "package.json"), "utf8")
+    ) as Manifest;
+    for (const [key, target] of Object.entries(manifest.exports ?? {})) {
+      const source = join(pkg, target.source);
+      const moved = pathAfter(step, source);
+      const home = packageOf(moved) ?? pkg;
+      const [subpath, exported] =
+        moved === source ? [key, target] : exportAt(home, moved, target);
+      const name = entryName(home, subpath);
+      byPath.set(moved, name);
+      if (home !== pkg) {
+        arriving.set(home, [
+          ...(arriving.get(home) ?? []),
+          [subpath, exported],
+        ]);
+        const old = entryName(pkg, key);
+        if (step.entries.get(old) !== name) {
+          refusals.push(
+            `${old}: its source goes to ${home}, so it needs a row in entries to ${name}`
+          );
+        }
+      }
+    }
+  }
+  return { byPath, arriving };
+};
+
+/**
+ * A package.json with each entry's key, `types` and `default` following its moved `source`: an
+ * entry whose source leaves the package leaves its manifest, and `arriving` are the entries whose
+ * source comes to it from another.
+ */
 const manifestAfter = (
   step: Step,
   file: string,
-  text: string
+  text: string,
+  arriving: readonly [string, Export][] = []
 ): { readonly text: string; readonly entries: number } => {
-  const manifest = JSON.parse(text) as { exports?: Record<string, Export> };
+  const manifest = JSON.parse(text) as Manifest;
   const pkg = dirname(file);
-  let entries = 0;
-  const rows = Object.entries(manifest.exports ?? {}).map(
-    ([key, target]): [string, Export] => {
+  let entries = arriving.length;
+  const rows = Object.entries(manifest.exports ?? {}).flatMap(
+    ([key, target]): [string, Export][] => {
       const source = join(pkg, target.source);
       const moved = pathAfter(step, source);
       if (moved === source) {
-        return [key, target];
+        return [[key, target]];
       }
       entries += 1;
-      const inner = relative(pkg, moved)
-        .replace(/^src\//u, "")
-        .replace(/\.ts$/u, "");
-      const subpath =
-        inner === "index" ? "." : `./${inner.replace(/\/index$/u, "")}`;
-      return [
-        subpath,
-        {
-          ...target,
-          source: `./${relative(pkg, moved)}`,
-          types: `./dist/${inner}.d.ts`,
-          default: `./dist/${inner}.js`,
-        },
-      ];
+      return packageOf(moved) === pkg ? [exportAt(pkg, moved, target)] : [];
     }
   );
+  rows.push(...arriving);
   if (entries === 0) {
     return { text, entries };
   }
@@ -679,7 +826,13 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
   };
   const writes = new Map<string, string>();
   const unresolved: string[] = [];
+  const entries = entriesAfter(step, refusals);
+  // A quoted subpath is arcadekit's: an entry that goes to another package has none.
   const subpaths = [...step.entries]
+    .filter(
+      ([from, to]) =>
+        from.startsWith("arcadekit/") && to.startsWith("arcadekit/")
+    )
     .map(([from, to]) => [
       from.replace(/^arcadekit\//u, ""),
       to.replace(/^arcadekit\//u, ""),
@@ -695,7 +848,9 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
     }
     const text = bytes.toString("utf8");
     for (const [, to] of step.entries) {
-      if (entryPattern(to).test(text)) {
+      // A package's own manifest names it: an entry may go to a package made for it.
+      const own = `${packageOfEntry(to)?.pkg ?? ""}/package.json`;
+      if (file !== own && entryPattern(to).test(text)) {
         refusals.push(
           `${file} names ${to} already, before this step gives it that name`
         );
@@ -703,7 +858,12 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
     }
     let out = text;
     if (/^packages\/[^/]+\/package\.json$/u.test(file)) {
-      const manifest = manifestAfter(step, file, text);
+      const manifest = manifestAfter(
+        step,
+        file,
+        text,
+        entries.arriving.get(dirname(file))
+      );
       counts.exports += manifest.entries;
       out = manifest.text;
     } else {
@@ -712,7 +872,15 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
         refusals.push(`${file}: oxc-parser could not parse it`);
       }
       const edits = specifiers.flatMap((specifier) => {
-        const written = specifierAfter(step, tree, file, specifier, unresolved);
+        const written = specifierAfter(
+          step,
+          tree,
+          file,
+          specifier,
+          unresolved,
+          entries.byPath,
+          refusals
+        );
         return written === undefined
           ? []
           : [
@@ -728,7 +896,13 @@ export const planOf = (step: Step, tree: Tree): Plan | "done" => {
       });
       counts.specifiers += edits.length;
       out = splice(text, edits);
-      const mentions = rewriteMentions(step, out, packageOf(file), has);
+      const mentions = rewriteMentions(
+        step,
+        out,
+        packageOf(file),
+        has,
+        packageOf(pathAfter(step, file))
+      );
       counts.paths += mentions.paths;
       counts.entries += mentions.entries;
       refusals.push(

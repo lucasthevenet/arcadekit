@@ -1,10 +1,11 @@
 /**
  * What an app's stages cost when they have little to do: a tick of ten
  * systems that do no work, with and without a condition, a frame of ten, and
- * the input stage, a view, cues, music and a game at rest, and the message a
- * peer writes for each tick. These are the fixed costs a game pays every tick
- * or frame, whatever its world holds. And what a horde's hits cost, as the
- * signals its rules emit for its views.
+ * the input stage, a view, cues, music and a game at rest. These are the
+ * fixed costs a game pays every tick or frame, whatever its world holds. And
+ * what a horde's hits cost, as the signals its rules emit for its views.
+ * What a peer of a game on several machines writes for each tick is
+ * `@arcadekit/net`'s, in its own `bench/net.ts`.
  *
  * `bench/accessors.ts` reports these with the rest of the package's, and
  * `bench/compare.ts --suite app` runs them for two builds, turn and turn
@@ -20,9 +21,8 @@
  * tick, so a pass includes what yielding an app's method costs its caller.
  */
 import { pathToFileURL } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 
-import { Effect, Exit, Layer, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 
 import {
   Action,
@@ -45,7 +45,6 @@ import {
   Timeline,
   View,
 } from "../src/index.ts";
-import { Message } from "../src/Net/index.ts";
 import { Ui } from "../src/ViewServices.ts";
 import { Position, Velocity, sizes } from "./core.ts";
 import type { Variant } from "./core.ts";
@@ -552,31 +551,6 @@ const hitting = (hashed: boolean): number =>
     })
   );
 
-/** Median milliseconds of writing a peer's message for a tick as bytes, as a transport does to send it. */
-const encoding = (): number => {
-  const message: Message.Message = {
-    from: "ada",
-    tick: 120,
-    actions: [{ name: "bench/Move", payload: { dx: 1, dy: 0 } }],
-    hashChecks: [{ tick: 119, hash: 2_654_435_761 }],
-    heard: 118,
-    at: 120,
-    lead: 1,
-  };
-  // A build whose message has no field of this one, as the base of a change
-  // that renames one, would write less of it and be timed on other work. It
-  // throws here, so that bench/compare.ts runs the base's own file instead.
-  const read = Message.decode(Effect.runSync(Message.encode(message)));
-  if (!Exit.isSuccess(read) || !isDeepStrictEqual(read.value, message)) {
-    throw new Error(
-      "This build's Message.decode does not give back the message that messageEncode writes."
-    );
-  }
-  return Effect.runSync(
-    measureEffect(() => Message.encode(message), 50_000, 20_000)
-  );
-};
-
 export const variants: Record<string, Variant> = {
   idle: {
     // The fixed cost Effect adds: ten systems that each fetch a query and the
@@ -753,13 +727,6 @@ export const variants: Record<string, Variant> = {
     unit: "matches",
     label: "a frame of a game at rest: devices, a view, no tick",
     run: () => atRest(),
-  },
-
-  // A peer writes one message for every tick, and its transport sends it.
-  messageEncode: {
-    unit: "matches",
-    label: "Message.encode: a tick's message, one action and a hash check",
-    run: encoding,
   },
 };
 

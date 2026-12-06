@@ -15,7 +15,6 @@ import {
 } from "effect";
 
 import { Intake } from "../src/ActionIntake.ts";
-import * as Build from "../src/App/build.ts";
 import { definedComponent, idOf } from "../src/Ecs/component.ts";
 import {
   World as EcsWorld,
@@ -2232,12 +2231,10 @@ describe("a save loaded in place", () => {
         yield* made.tick(1);
         expect(String(inTick)).toMatch(/load\(\) was called during a tick/);
 
-        const steered = yield* Build.build(Played, start).pipe(
-          Seed.withSeed(21)
-        );
-        steered.take(() => {});
+        const steered = yield* App.steer(Played, start).pipe(Seed.withSeed(21));
+        // @ts-expect-error Save.load takes an app with a tick, and a steered app has none
         expect(yield* thrown(Save.load(steered.app, save))).toThrow(
-          /load\(\) was called on an app that a session has taken over/
+          /load\(\) was called on an app steered with App\.steer/
         );
 
         {

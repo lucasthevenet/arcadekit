@@ -19,6 +19,10 @@
  *   yield* Timeline.keep(app)                     // in Driver.run's ready
  *   yield* Timeline.undo(app)                     // the game before its last turn
  *
+ * A test finds a tick that a rewind doesn't run again the same way, with the
+ * reins of a steered app: `Timeline.rerun` runs the tick twice from one
+ * moment, and names the system after which the two runs differ.
+ *
  * A moment holds what a save holds: the world, with the game's time, the
  * actions queued for the next tick and the events waiting to be read, and
  * what change queries haven't visited yet. It holds more: each singleton the
@@ -34,7 +38,7 @@ import type { Scope } from "effect";
 import * as Action from "./Action.ts";
 import { said } from "./ActionIntake.ts";
 import type * as App from "./App.ts";
-import { moved, partsOf } from "./App/Parts.ts";
+import { Watching, moved, partsOf } from "./App/Parts.ts";
 import { GameTime, READER } from "./App/stage.ts";
 import { placesOf } from "./Ecs/changes.ts";
 import type { SavedChanges } from "./Ecs/changes.ts";
@@ -108,7 +112,7 @@ const between = (app: Game, call: string, rule: string): void => {
  *
  * With `stages`, the moment also holds where the change queries of the frame
  * and input stages had got to, for a rewind that comes before those stages
- * run again. `Session.syncTest` runs each tick twice that way. Without it,
+ * run again. `Timeline.rerun` runs a tick twice that way. Without it,
  * their change queries visit everything again after a rewind, unless the
  * rewind is to run the same ticks again.
  *
@@ -177,7 +181,7 @@ const held = (app: Game, stages: boolean): Exit.Exit<Held, Save.Refused> => {
  * **Gotchas**
  *
  * - State kept outside the world, such as a module's variable that a system
- *   reads, stays as it is. `Session.syncTest` finds a tick that reads such
+ *   reads, stays as it is. `Timeline.rerun` finds a tick that reads such
  *   state.
  * - A `transient` field keeps its value where, since the moment, no loop or
  *   `set` wrote its component and no entity joined or left its table, as in
@@ -227,6 +231,112 @@ const putBack = (app: Game, moment: Moment, again: boolean): void => {
   undrawn.rewound(world.singleton(GameTime).tick, again);
   commands.apply();
 };
+
+/**
+ * Where two runs of one tick first differed, as `Timeline.rerun` found it.
+ *
+ * @category Models
+ */
+export interface Differed {
+  /** The tick that ran twice. */
+  readonly tick: number;
+  /**
+   * The system after which the world's hash first differed. Undefined when it
+   * differed before the first system ran: in the handler of an action queued
+   * for the tick, or in a hook of a state.
+   */
+  readonly system: string | undefined;
+}
+
+/**
+ * Runs a tick of a steered app, puts the game back to the moment before it,
+ * and runs the same tick again from there. It succeeds with where the two
+ * runs first differed, or with undefined when they ran the same. It compares
+ * the world's hash before the first system and after each one, and names the
+ * first system after which the hashes differ, or after which one run went on
+ * and the other had failed.
+ *
+ *   const reins = yield* App.steer(Duel).pipe(Seed.withSeed(1))
+ *   yield* reins.app.input()
+ *   const differed = yield* Timeline.rerun(reins, 1 / 60)   // undefined, or { tick, system }
+ *
+ * The rest of the game sees the tick once, as a rewind with `again` has it:
+ * the frame and input stages hear each event once and see each change once,
+ * and the log holds the tick once. It fails with `Save.Refused` when the game
+ * can't be captured, and the tick doesn't run then. A run can fail and still
+ * hash as the other did, as when the handler of an action queued for the
+ * tick dies, since the tick goes on. When the hashes agree, it fails as the
+ * first run did if that run failed, and otherwise as the second did. It
+ * succeeds with undefined only when both runs succeeded.
+ *
+ * **When to use**
+ *
+ * Use in a test, to find what a tick reads that a rewind doesn't put back:
+ * state kept in a service, a plugin or a module, or a value from outside the
+ * game, such as `Date.now()`. A session that runs ahead runs such a tick
+ * otherwise when it runs it again, and a replay or a load may. It costs a
+ * capture of the game, a second run of the tick, and a world hash before the
+ * first system and after each one. A tick the reins run themselves costs
+ * none of it.
+ *
+ * **Details**
+ *
+ * It takes the reins `App.steer` made, since only they run a steered app's
+ * tick, and only their `tick` tells it the world's hash. A `tick` that tells
+ * it nothing, such as an `app.tick`, runs once, and then it dies. Run it
+ * between ticks: it dies anywhere else.
+ *
+ * @category Running
+ */
+export const rerun = <E>(
+  reins: Pick<App.Reins<E>, "tick"> & { readonly app: Game },
+  delta: number
+): Effect.Effect<Differed | undefined, E | Save.Refused> =>
+  Effect.gen(function* () {
+    const { app } = reins;
+    between(app, "rerun", "A tick is run twice between ticks.");
+    // The world's hash before the first system, and after each one, by
+    // where it was taken. A run that failed has none from there on.
+    const run = Effect.fnUntraced(function* () {
+      const hashes: number[] = [];
+      const systems: (string | undefined)[] = [];
+      const exit = yield* Effect.exit(
+        Effect.provideService(reins.tick(delta), Watching, (system, hash) => {
+          hashes.push(hash);
+          systems.push(system);
+        })
+      );
+      return { exit, hashes, systems };
+    });
+    const moment = yield* held(app, true);
+    const first = yield* run();
+    // A tick of a steered app tells its hash before its first system.
+    if (Exit.isSuccess(first.exit) && first.hashes.length === 0) {
+      throw new Error(
+        "Timeline.rerun() was given a tick that is not its reins'. Give it the reins App.steer returned, whose tick runs the app."
+      );
+    }
+    putBack(app, moment, true);
+    const second = yield* run();
+    const once = first.hashes;
+    const again = second.hashes;
+    const length = Math.min(once.length, again.length);
+    let at = 0;
+    while (at < length && once[at] === again[at]) {
+      at++;
+    }
+    if (at < length || once.length !== again.length) {
+      return {
+        tick: app.time.tick,
+        // Where the two first differ, or where the run that went further
+        // went on to and the other did not.
+        system: (once.length > again.length ? first : second).systems[at],
+      };
+    }
+    // The runs hashed alike, though one may have failed where a tick goes on.
+    yield* Exit.isFailure(first.exit) ? first.exit : second.exit;
+    return undefined;
+  });
 
 /**
  * What a game held at a moment: its tick, and its entities, its singletons
@@ -454,8 +564,8 @@ export const plugin = Plugin.make("arcadekit/Timeline", {
 
 /**
  * What keeping a game's turns needs of an app: an app that ticks by itself.
- * An app a session steps has no `tick`, and a turn it went back would be this
- * machine's alone.
+ * A steered app, as `App.steer` makes it, has no `tick`, and a turn it went
+ * back would move the game behind the back of the code that holds its reins.
  *
  * @category Type-level
  */
@@ -618,8 +728,9 @@ const turnsOf = (app: Game, call: string): Turns => {
  *
  * **Gotchas**
  *
- * - An app a session steps can't be kept: it has no `tick`, and going back
- *   would move this machine's game alone.
+ * - A steered app, as `App.steer` makes it, can't be kept: it has no `tick`,
+ *   and going back would move the game behind the back of the code that
+ *   holds its reins.
  * - A redo goes to the game as it was at the undo, and gives up the ticks
  *   run since, as an undo gives up those run since the turn. What moves at
  *   rest, such as a running timer, is as it was at the undo.

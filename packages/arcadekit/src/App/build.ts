@@ -2,7 +2,7 @@
  * Builds an app from a game and how one run of it starts. It makes the app's
  * world and the stores the world holds for it, loads the save the run
  * continues from, and makes the app's services, runner, inbox and loop.
- * `App.make` makes its app here.
+ * `App.make` and `App.steer` make their apps here.
  */
 import { Context, Effect, Exit, Layer, Metric, Option, Scope } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -16,7 +16,9 @@ import type {
   Game,
   Handlers,
   Plugins,
+  Reins,
   StartOptions,
+  SteerOptions,
   Systems,
   TickError,
 } from "../App.ts";
@@ -39,7 +41,7 @@ import { prepare } from "../StateWorld.ts";
 import { Outlet } from "../ViewServices.ts";
 import * as Inbox from "./Inbox.ts";
 import * as Loop from "./Loop.ts";
-import { hold, moved } from "./Parts.ts";
+import { Watching, hold, moved } from "./Parts.ts";
 import type { Parts } from "./Parts.ts";
 import * as Runner from "./Runner.ts";
 import * as Schedule from "./Schedule.ts";
@@ -47,69 +49,29 @@ import * as Stage from "./stage.ts";
 import { TickDispatcher, TickScheduler } from "./TickScheduler.ts";
 
 /**
- * What the code that took over an app holds: the two operations the app no
- * longer performs for anyone else.
+ * An app as it is built, with its reins. `App.make` returns its `app`, and
+ * `App.steer` the whole of it.
  *
  * @category Models
  */
-export interface Reins<E = never> {
-  /**
-   * Queues an action for the next tick and logs it, as `app.enqueueByName`
-   * does on an app nobody has taken over. It takes the action by name, with
-   * its payload in JSON form, and with its issuer.
-   */
-  readonly deliver: (name: string, payload: unknown, from?: string) => void;
-  /**
-   * Runs one tick, as `app.tick` does on an app nobody has taken over.
-   * `observe` is called with undefined before the tick's systems run, and
-   * with each system's name once that system has run and its commands are
-   * applied.
-   */
-  readonly tick: (
-    delta: number,
-    observe?: (system: string | undefined) => void
-  ) => Effect.Effect<void, E>;
-}
-
-/**
- * An app as it is built, with the way to take it over. `App.make` returns its
- * `app`, and a session takes it over with `take`.
- *
- * @category Models
- */
-export interface Built<E = never, HU = never> {
+export interface Built<E = never, HU = never> extends Reins<E, HU> {
   readonly app: App<E, HU>;
-  /**
-   * Takes over the app, for code that decides on which tick an action is
-   * applied and when a tick runs. A session does, since every peer must apply
-   * the same actions on the same ticks.
-   *
-   * From then on, an action enqueued from outside isn't queued for the next
-   * tick. It is passed to `issued`, by name and with its payload in JSON
-   * form. `issued` gets every action given to `enqueue` or `enqueueByName`,
-   * and every action issued with `Actions.enqueue` in the input or frame
-   * stage, such as from key bindings and UI buttons. What the simulation
-   * issues itself isn't passed on, since every peer's simulation issues it.
-   *
-   * The reins are the only remaining way to queue an action and to run a
-   * tick. The app's `tick`, `dispatch` and `dispatchByName` die from then
-   * on, since each would advance this machine's game and no one else's.
-   * Taking an app over a second time throws.
-   */
-  readonly take: (issued: (name: string, payload: unknown) => void) => Reins<E>;
 }
 
 /**
- * Makes the app of a game, from a seed or from a save, with the way to take it
- * over. The app has a scope of its own, which its `close` closes. When the
- * making fails, that scope is closed at once. It fails with what a plugin's
- * setup fails with, and with `Save.LoadRefused` only when it is given a save.
- * A save is loaded as it is, and a seed given with `Seed.withSeed` is ignored.
- * With no save and no seed, `demand` dies, and otherwise a fresh seed is drawn.
+ * Makes the app of a game, from a seed or from a save, with its reins, as
+ * `App.make` and `App.steer` make theirs. The app has a scope of its own,
+ * which its `close` closes. When the making fails, that scope is closed at
+ * once. It fails with what a plugin's setup fails with, and with
+ * `Save.LoadRefused` only when it is given a save. A save is loaded as it is,
+ * and a seed given with `Seed.withSeed` is ignored. With no save and no seed,
+ * a fresh seed is drawn. A maker that must not start a new game from a seed
+ * drawn at random reads `Seed` itself, as `Test.make` does.
  *
- * `me` is who plays at this machine, by the name its actions are handled
- * with, as the frame and input stages read it with `Me`: a session's `me`,
- * and undefined for an app of its own.
+ * Given `steer`, the app is steered from the moment it is made: only its
+ * reins run a tick, and an action from outside goes where `steer` says, as
+ * `App.SteerOptions` describes. Without it, nothing steers the app, and no
+ * one in particular plays it.
  *
  * @category Constructors
  */
@@ -121,8 +83,7 @@ export const build = <
 >(
   game: Game<S, H, P>,
   start: StartOptions<SV>,
-  me?: string,
-  demand?: SeedDemand
+  steer: Pick<SteerOptions, "issued" | "me"> | undefined
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
@@ -130,16 +91,13 @@ export const build = <
 > =>
   Effect.suspend(() => {
     const scope = Scope.makeUnsafe();
-    return Effect.onError(assemble(game, start, me, demand, scope), (cause) =>
+    return Effect.onError(assemble(game, start, steer, scope), (cause) =>
       Scope.close(scope, Exit.failCause(cause))
     );
   });
 
 const warnFitted = (changes: readonly Save.Change[]): Effect.Effect<void> =>
   changes.length === 0 ? Effect.void : Effect.logWarning(described(changes));
-
-/** Which makers die when a new game is given no seed and no save. */
-type SeedDemand = "Session.make" | "Session.syncTest" | "Test.make";
 
 const secureRandom = Effect.map(
   Effect.serviceOption(SecureRandom.SecureRandom),
@@ -164,13 +122,9 @@ const saveToken: Effect.Effect<string> = Effect.flatMap(
 
 /**
  * The seed a new game starts from. A save carries its own sequence, so the
- * seed is ignored. A session or a test with neither dies. An app or a driver
- * draws a fresh one.
+ * seed is ignored. With neither, a fresh one is drawn.
  */
-const resolveSeed = (
-  hasSave: boolean,
-  demand?: SeedDemand
-): Effect.Effect<number | undefined> =>
+const resolveSeed = (hasSave: boolean): Effect.Effect<number | undefined> =>
   Effect.gen(function* () {
     if (hasSave) {
       return undefined;
@@ -178,13 +132,6 @@ const resolveSeed = (
     const given = yield* Seed;
     if (Option.isSome(given)) {
       return given.value;
-    }
-    if (demand !== undefined) {
-      return yield* Effect.die(
-        new Error(
-          `${demand} was given no seed and no save. Pipe Seed.withSeed(seed) around it.`
-        )
-      );
     }
     const random = yield* secureRandom;
     return yield* random.intBetween(0, Number.MAX_SAFE_INTEGER);
@@ -199,8 +146,7 @@ const assemble = <
 >(
   game: Game<S, H, P>,
   start: StartOptions<SV>,
-  me: string | undefined,
-  demand: SeedDemand | undefined,
+  steer: Pick<SteerOptions, "issued" | "me"> | undefined,
   scope: Scope.Closeable
 ): Effect.Effect<
   Built<TickError<S, P>, AllHandlers<H, P>>,
@@ -209,10 +155,11 @@ const assemble = <
 > =>
   Effect.gen(function* () {
     const { save: given } = start;
-    // A save carries the sequence. With none, the seed was given, or drawn,
-    // or the maker dies for want of one. The frame stage's own generator is
-    // no part of a save, and starts at 0 when the game is loaded.
-    const gameSeed = yield* resolveSeed(given !== undefined, demand);
+    // A save carries the sequence. With none, the seed was given, or drawn.
+    // The frame stage's own generator is no part of a save, and starts at 0
+    // when the game is loaded.
+    const gameSeed = yield* resolveSeed(given !== undefined);
+    const me = steer?.me;
     const seed = gameSeed ?? 0;
     const world = new EcsWorld(gameSeed === undefined ? undefined : { seed });
     world._checkReads = start.verifyFrames === true;
@@ -411,7 +358,7 @@ const assemble = <
           );
           if (inbox.diverted !== undefined) {
             throw new Error(
-              "Save.load() was called on an app that a session has taken over. It would put this machine's game where the other peers' are not. A session's peers start from one save together: make each peer's app from it with App.make(game, { save })."
+              "Save.load() was called on an app steered with App.steer. Only its reins move the game, and a load would move it behind the back of the code that holds them. Start the game from the save instead: make the app from it with App.steer(game, { save })."
             );
           }
           const loaded = Save.fit(game, loading);
@@ -460,7 +407,7 @@ const assemble = <
       Effect.suspend(() => {
         if (inbox.diverted !== undefined) {
           throw new Error(
-            "App.tick was called on an app that a session has taken over. It would move this machine's game a tick ahead of the other peers'. The session steps the app: call the session's tick, or give the session to the driver."
+            "App.tick was called on an app steered with App.steer. Only its reins run a tick, and this one would move the game behind the back of the code that holds them. Step the app through that code: call reins.tick, or the tick of what holds the reins, such as a session, or give that to the driver."
           );
         }
         return then(loop.tick(delta) as Ran);
@@ -546,21 +493,6 @@ const assemble = <
         Effect.suspend(() => inbox.enqueueByName(name, payload, from)),
     };
     hold(app, parts);
-    const take: Built<TickError<S, P>>["take"] = (issued) => {
-      if (inbox.diverted !== undefined) {
-        throw new Error(
-          "An app was taken over that has been taken over already. An app is in one session at a time."
-        );
-      }
-      inbox.diverted = issued;
-      return {
-        deliver: (name, payload, from) => {
-          inbox.deliver(name, payload, from);
-        },
-        tick: (delta, observe) =>
-          Effect.suspend(() => loop.tick(delta, observe) as Ran),
-      };
-    };
 
     // Each plugin's setup runs once, in the same order, with everything in
     // place. Not when loading: the save holds what setup made.
@@ -575,7 +507,36 @@ const assemble = <
     commands.apply();
     // What the setups emitted is of the tick to come.
     events.told(time.tick + 1);
-    return { app, take };
+    if (steer !== undefined) {
+      // From here on, what comes from outside goes where the steering says,
+      // and only the reins run a tick.
+      inbox.diverted =
+        steer.issued ??
+        ((name, payload) => {
+          inbox.deliver(name, payload, me);
+        });
+    }
+    const made: Built<TickError<S, P>, AllHandlers<H, P>> = {
+      app,
+      deliver: (name, payload, from) => {
+        inbox.deliver(name, payload, from);
+      },
+      tick: (delta) =>
+        Effect.flatMap(
+          Watching,
+          (watching) =>
+            loop.tick(
+              delta,
+              watching === undefined
+                ? undefined
+                : (system) => {
+                    watching(system, world._fullHash());
+                  }
+            ) as Ran
+        ),
+      close: app.close,
+    };
+    return made;
   }) as Effect.Effect<
     Built<TickError<S, P>, AllHandlers<H, P>>,
     | Plugin.ErrorOf<P[number]>

@@ -20,18 +20,14 @@ import {
   Stream,
 } from "effect";
 import type { Scope as ScopeType } from "effect";
-import { Socket } from "effect/socket";
 
 import * as Audio from "../src/Browser/Audio.ts";
 import * as Browser from "../src/Browser/Browser.ts";
 import {
   App,
   Assets,
-  Commands,
-  Component,
   Driver,
   Event,
-  Field,
   Input,
   Plugin,
   Query,
@@ -43,12 +39,18 @@ import {
   Time,
   World,
 } from "../src/index.ts";
-import { Message, Session, Transport } from "../src/Net/index.ts";
 import { thrown, unwrap } from "./checks.ts";
+import {
+  Flying,
+  Listened,
+  Ship,
+  hiddenOptions,
+  makePage,
+  makeWorkers,
+  settle,
+} from "./page.ts";
 import * as Menu from "./volumeMenu.ts";
 
-const Ship = Component.define("br/Ship", { x: Field.f32, shots: Field.i32 });
-const Ships = Query.all(Ship).pipe(Query.writes(Ship));
 const Flown = Query.all(Ship);
 
 const run = <A, E>(effect: Effect.Effect<A, E, ScopeType.Scope>) =>
@@ -64,10 +66,6 @@ const open = Effect.flatMap(Sound.Output, (output) => output.open);
 const DEVICES_LET_GO =
   /The page's devices were read after they were let go: the app that listened to them was closed\. They would say nothing for ever/u;
 
-/** Lets what is waiting on a promise or a timer run. */
-const settle = (): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, 0));
-
 /** What a sample says, in a form that compares. */
 const told = (devices: Input.Sample) => ({
   down: Array.from(devices.down).toSorted(),
@@ -77,29 +75,6 @@ const told = (devices: Input.Sample) => ({
   moved: devices.moved.toSorted(),
 });
 
-// A game steered with the keyboard, through the picture in the world.
-const Steer = System.tick("Steer", function* () {
-  const keys = yield* Input.Keyboard;
-  const { delta } = yield* Time;
-  (yield* Query.View(Ships)).each((ship) => {
-    if (keys.down("ArrowLeft")) {
-      ship.x -= 10 * delta;
-    }
-    if (keys.down("ArrowRight")) {
-      ship.x += 10 * delta;
-    }
-    if (keys.pressed("Space")) {
-      ship.shots += 1;
-    }
-  });
-});
-const Flying = Plugin.make("Flying", {
-  plugins: [Input.plugin],
-  systems: [Steer],
-  setup: Effect.map(Commands.spawns(Ship), (commands) => {
-    commands.spawn(Ship.of({ x: 0, shots: 0 }));
-  }),
-});
 const ship = Effect.fnUntraced(function* (app: App.Any) {
   let found = { x: Number.NaN, shots: Number.NaN };
   (yield* app.read(Query.View(Flown))).each((one) => {
@@ -113,49 +88,6 @@ const files = {
   "/cave.png": new Uint8Array([4, 5]),
 };
 
-/** An event target that counts who is listening. */
-class Listened extends EventTarget {
-  readonly listening = new Map<string, number>();
-  box: { left: number; top: number } | undefined;
-
-  override addEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject | null
-  ): void {
-    this.listening.set(type, (this.listening.get(type) ?? 0) + 1);
-    super.addEventListener(type, listener);
-  }
-
-  override removeEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject | null
-  ): void {
-    this.listening.set(type, (this.listening.get(type) ?? 0) - 1);
-    super.removeEventListener(type, listener);
-  }
-
-  get total(): number {
-    let total = 0;
-    for (const count of this.listening.values()) {
-      total += count;
-    }
-    return total;
-  }
-
-  getBoundingClientRect = (): { left: number; top: number } =>
-    this.box ?? { left: 0, top: 0 };
-
-  /** Sends an event with these fields, and says whether its default was prevented. */
-  send(type: string, fields: Record<string, unknown> = {}): boolean {
-    const event = Object.assign(
-      new globalThis.Event(type, { cancelable: true }),
-      fields
-    );
-    this.dispatchEvent(event);
-    return event.defaultPrevented;
-  }
-}
-
 const pad = (
   index: number,
   buttons: boolean[],
@@ -167,63 +99,6 @@ const pad = (
   buttons: buttons.map((pressed) => ({ pressed })),
   axes,
 });
-
-/** Stand-ins for what a page gives a frame loop, and a way to repaint. */
-const makePage = () => {
-  const requested = new Map<number, (now: number) => void>();
-  let ids = 0;
-  const visibility = new Set<() => void>();
-  const document = {
-    visibilityState: "visible",
-    addEventListener(type: string, listener: () => void) {
-      if (type === "visibilitychange") {
-        visibility.add(listener);
-      }
-    },
-    removeEventListener(type: string, listener: () => void) {
-      if (type === "visibilitychange") {
-        visibility.delete(listener);
-      }
-    },
-  };
-  const window = new Listened();
-  vi.stubGlobal("requestAnimationFrame", (callback: (now: number) => void) => {
-    requested.set(++ids, callback);
-    return ids;
-  });
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-    requested.delete(id);
-  });
-  vi.stubGlobal("document", document);
-  // In a page the window is the global object.
-  vi.stubGlobal("addEventListener", window.addEventListener.bind(window));
-  vi.stubGlobal("removeEventListener", window.removeEventListener.bind(window));
-  return {
-    requested,
-    visibility,
-    window,
-    repaint(now: number): void {
-      const due = Array.from(requested.values());
-      requested.clear();
-      for (const callback of due) {
-        callback(now);
-      }
-    },
-    /** The tab goes out of sight, and whoever watches is told. */
-    hide(): void {
-      document.visibilityState = "hidden";
-      for (const listener of Array.from(visibility)) {
-        listener();
-      }
-    },
-    show(): void {
-      document.visibilityState = "visible";
-      for (const listener of Array.from(visibility)) {
-        listener();
-      }
-    },
-  };
-};
 
 describe("a page's display", () => {
   afterEach(() => {
@@ -1442,167 +1317,11 @@ describe("Browser.layer", () => {
   );
 });
 
-/**
- * Stand-ins for the workers a page makes from a script in a Blob URL. Each
- * runs its script, and `fire` fires the timer the script set.
- */
-const makeWorkers = () => {
-  const scripts = new Map<string, string>();
-  const revoked: string[] = [];
-  vi.stubGlobal(
-    "Blob",
-    class {
-      constructor(readonly parts: string[]) {}
-    }
-  );
-  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
-    const url = `blob:page/${scripts.size}`;
-    scripts.set(url, (blob as unknown as { parts: string[] }).parts.join(""));
-    return url;
-  });
-  vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => {
-    revoked.push(url);
-  });
-  class Worker {
-    onmessage: (() => void) | null = null;
-    terminated = false;
-    /** The period of the script's timer, while one is set. */
-    every: number | undefined;
-    private timer: (() => void) | undefined;
-    private readonly receive: (event: { data: unknown }) => void;
-    constructor(readonly url: string) {
-      // The script, with the worker's own postMessage and timer.
-      // oxlint-disable-next-line no-implied-eval -- it runs the page's worker script, as a worker would.
-      this.receive = new Function(
-        "postMessage",
-        "setInterval",
-        "clearInterval",
-        `let onmessage;${scripts.get(url)};return onmessage;`
-      )(
-        () => this.onmessage?.(),
-        (tick: () => void, every: number) => {
-          this.timer = tick;
-          this.every = every;
-        },
-        () => {
-          this.timer = undefined;
-          this.every = undefined;
-        }
-      );
-      made.push(this);
-    }
-    postMessage(data: unknown): void {
-      if (!this.terminated) {
-        this.receive({ data });
-      }
-    }
-    terminate(): void {
-      this.terminated = true;
-      this.timer = undefined;
-    }
-    fire(): void {
-      this.timer?.();
-    }
-  }
-  const made: Worker[] = [];
-  vi.stubGlobal("Worker", Worker);
-  return { made, scripts, revoked };
-};
-
-/**
- * Stand-ins for the page's message channels, whose messages wait until the
- * test delivers them.
- */
-const makeChannels = () => {
-  let posted: (() => void)[] = [];
-  vi.stubGlobal(
-    "MessageChannel",
-    class {
-      readonly port1 = {
-        onmessage: null as (() => void) | null,
-        closed: false,
-        close(): void {
-          this.closed = true;
-        },
-      };
-      readonly port2 = {
-        postMessage: (): void => {
-          posted.push(() => {
-            if (!this.port1.closed) {
-              this.port1.onmessage?.();
-            }
-          });
-        },
-      };
-    }
-  );
-  return {
-    /** Delivers every message posted, and those posted meanwhile. */
-    flush(): void {
-      while (posted.length > 0) {
-        const due = posted;
-        posted = [];
-        for (const deliver of due) {
-          deliver();
-        }
-      }
-    },
-  };
-};
-
-/** A WebSocket that a test opens and speaks through by hand. */
-class StubSocket implements Socket.WebSocketLike {
-  readyState = 0;
-  readonly sent: (string | Uint8Array)[] = [];
-  private readonly listeners = new Map<
-    string,
-    Set<(event: Socket.WebSocketEvent) => void>
-  >();
-  addEventListener(
-    type: string,
-    listener: (event: Socket.WebSocketEvent) => void
-  ): void {
-    const set = this.listeners.get(type) ?? new Set();
-    set.add(listener);
-    this.listeners.set(type, set);
-  }
-  removeEventListener(
-    type: string,
-    listener: (event: Socket.WebSocketEvent) => void
-  ): void {
-    this.listeners.get(type)?.delete(listener);
-  }
-  private emit(type: string, event: Socket.WebSocketEvent): void {
-    for (const listener of this.listeners.get(type) ?? []) {
-      listener(event);
-    }
-  }
-  open(): void {
-    this.readyState = 1;
-    this.emit("open", {});
-  }
-  say(data: Uint8Array): void {
-    this.emit("message", { data });
-  }
-  close(): void {
-    this.readyState = 3;
-  }
-  send(data: string | Uint8Array): void {
-    this.sent.push(data);
-  }
-}
-
 describe("a page that plays on while it is hidden", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
-
-  const options = {
-    gamepads: () => [],
-    sounds: false,
-    whenHidden: "play",
-  } as const;
 
   it.effect(
     "draws on each repaint while shown, on a worker's timer while hidden, and never says it is hidden",
@@ -1625,7 +1344,7 @@ describe("a page that plays on while it is hidden", () => {
               display = yield* Driver.Display;
               return yield* Effect.never;
             })
-          ).pipe(Effect.provide(Browser.layer(options))),
+          ).pipe(Effect.provide(Browser.layer(hiddenOptions))),
           { startImmediately: true }
         );
         const [worker] = workers.made;
@@ -1657,84 +1376,6 @@ describe("a page that plays on while it is hidden", () => {
         expect(workers.revoked).toEqual([worker!.url]);
         expect(page.requested.size).toBe(0);
         expect(page.visibility.size).toBe(0);
-      })
-  );
-
-  it.effect(
-    "tells the other peers each tick, and hears them, over a WebSocket while hidden",
-    () =>
-      Effect.gen(function* () {
-        const page = makePage();
-        page.hide();
-        const workers = makeWorkers();
-        const channels = makeChannels();
-        let now = 0;
-        vi.spyOn(performance, "now").mockImplementation(() => now);
-        const sockets: StubSocket[] = [];
-        let online: { readonly confirmed: number } | undefined;
-        const fiber = yield* Effect.forkChild(
-          Effect.scoped(
-            Effect.gen(function* () {
-              const run = yield* Driver.start(
-                Effect.flatMap(
-                  Session.make(App.define({ plugins: [Flying] }), {
-                    me: "ada",
-                    others: ["grace"],
-                    hz: 60,
-                  }).pipe(Seed.withSeed(1)),
-                  Transport.connect
-                )
-              ).pipe(Seed.withSeed(0));
-              online = run.app;
-              return yield* Effect.never;
-            })
-          ).pipe(
-            Effect.provide(
-              Transport.layerWebSocket("wss://relay.test/rooms/blue/ada")
-            ),
-            Effect.provideService(Socket.WebSocketConstructor, () => {
-              const made = new StubSocket();
-              sockets.push(made);
-              return made;
-            }),
-            Effect.provide(Browser.layer(options))
-          ),
-          { startImmediately: true }
-        );
-        // Dialed in the page's next tasks, as everything below.
-        channels.flush();
-        expect(sockets).toHaveLength(1);
-        const [socket] = sockets;
-        socket!.open();
-        channels.flush();
-        const [worker] = workers.made;
-        // The first frame runs no tick.
-        worker!.fire();
-        channels.flush();
-        // The ticks of the messages sent, which go as bytes.
-        const told = () =>
-          socket!.sent
-            .filter((sent): sent is Uint8Array => typeof sent !== "string")
-            .map((bytes) => unwrap(Message.decode(bytes)).tick);
-        for (let tick = 0; tick < 3; tick++) {
-          socket!.say(
-            yield* Message.encode({ from: "grace", tick, actions: [] })
-          );
-          channels.flush();
-          now += 1000 / 60;
-          worker!.fire();
-          channels.flush();
-          // On the socket as soon as the page's tasks have run, with no
-          // timer of the page's, which a hidden page fires once a second.
-          expect(told()).toEqual(
-            Array.from({ length: tick + 1 }, (_, at) => at)
-          );
-          expect(online!.confirmed).toBe(tick + 1);
-        }
-        // Shown, the page's tasks are timers again, which the test waits for.
-        page.show();
-        yield* Fiber.interrupt(fiber);
-        expect(worker!.terminated).toBe(true);
       })
   );
 });
@@ -2076,44 +1717,6 @@ describe("Browser.runMain", () => {
         expect(made!.time.tick).toBe(2);
       })
   );
-
-  it("tells the other peers over a BroadcastChannel that this one left, before the page goes for good", async () => {
-    const page = makePage();
-    const posted: unknown[] = [];
-    vi.stubGlobal(
-      "BroadcastChannel",
-      class {
-        onmessage: unknown = null;
-        postMessage(data: unknown): void {
-          posted.push(data);
-        }
-        close(): void {}
-      }
-    );
-    Browser.runMain(
-      Driver.run(
-        Effect.flatMap(
-          Session.make(App.define({ plugins: [Flying] }), {
-            me: "ada",
-            others: ["grace"],
-            hz: 60,
-          }).pipe(Seed.withSeed(1)),
-          Transport.connect
-        )
-      ).pipe(
-        Seed.withSeed(0),
-        Effect.provide(Transport.layerBroadcastChannel("room", "ada"))
-      ),
-      { gamepads: () => [], teardown: (_, onExit) => onExit(0) }
-    );
-    await settle();
-    page.repaint(0);
-    expect(posted[0]).toBe(Message.encodeNotice({ joined: "ada" }));
-    expect(posted).not.toContain(Message.encodeNotice({ left: "ada" }));
-    page.window.send("pagehide", { persisted: false });
-    // At once: the page may run nothing after it.
-    expect(posted.at(-1)).toBe(Message.encodeNotice({ left: "ada" }));
-  });
 
   it("ends with what the game fails with, and takes only a game that needs nothing more", async () => {
     class NoCanvas extends Data.TaggedError("NoCanvas")<{}> {}

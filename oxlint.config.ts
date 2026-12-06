@@ -213,7 +213,8 @@ export default defineConfig({
     // An expect that runs on some paths alone passes on the others.
     "vitest/no-conditional-expect": "error",
     // A test that is an Effect is registered with @effect/vitest's it.effect
-    // or it.live, and an expect in it is in a test.
+    // or it.live, or with the `test` that Alchemy's harness,
+    // @alchemy.run/test/Vitest, makes, and an expect in it is in a test.
     "vitest/no-standalone-expect": [
       "error",
       {
@@ -222,6 +223,7 @@ export default defineConfig({
           "it.effect.each",
           "it.live",
           "it.live.each",
+          "test",
         ],
       },
     ],
@@ -270,8 +272,8 @@ export default defineConfig({
         ],
       },
     },
-    // A folder of src/ is PascalCase: a folder of modules, Net/, the app's
-    // runtime, App/, or Util/. A file in one is PascalCase when it is named
+    // A folder of src/ is PascalCase: a folder of modules, Browser/, the
+    // app's runtime, App/, or Util/. A file in one is PascalCase when it is named
     // after a type or a class it exports, src/App/Inbox.ts, and camelCase
     // otherwise, src/App/build.ts, and arcadekit/layout says which.
     // test/Entries.test.ts holds that each entry is named and built as its
@@ -395,9 +397,10 @@ export default defineConfig({
     },
     {
       // What arcadekit computes is the same in every engine, so a tick that
-      // calls it is too. ECMA-262 lets each engine round these functions of
+      // calls it is too, and so is what @arcadekit/net computes beside the
+      // ticks it runs. ECMA-262 lets each engine round these functions of
       // Math, and the operator **, its own way.
-      files: ["packages/arcadekit/src/**"],
+      files: ["packages/arcadekit/src/**", "packages/net/src/**"],
       rules: {
         "no-restricted-properties": [
           "error",

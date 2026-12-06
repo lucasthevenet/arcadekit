@@ -2163,8 +2163,9 @@ const names: Rule = {
 const ofAModule = (specifier: string, from: string, cwd: string): boolean => {
   if (!specifier.startsWith(".")) {
     return (
-      /^(?:arcadekit|@arcadekit\/three)(?:\/|$)/u.test(specifier) &&
-      specifier !== "arcadekit/Ecs"
+      /^(?:arcadekit|@arcadekit\/net|@arcadekit\/three)(?:\/|$)/u.test(
+        specifier
+      ) && specifier !== "arcadekit/Ecs"
     );
   }
   const file = resolveFile(join(dirname(from), specifier));
@@ -2283,7 +2284,7 @@ const noEmptyPayload: Rule = {
 
 /** Where a file of src/ goes, by its subject. */
 const goesBy =
-  "A file goes by its subject: beside the module it serves, named after it, as src/ReplayLayout.ts is; in its module's folder, as src/App/Loop.ts and src/Net/peer.ts are; or in src/Util/ when it has no subject. The exports map, not a folder, keeps a file out of a game's reach.";
+  "A file goes by its subject: beside the module it serves, named after it, as src/ReplayLayout.ts is; in its module's folder, as src/App/Loop.ts and src/App/build.ts are; or in src/Util/ when it has no subject. The exports map, not a folder, keeps a file out of a game's reach.";
 
 /** Whether a module exports a type or a class of this name where it declares it, as `names` reads one. */
 const exportsType = (program: NodeOf<"Program">, name: string): boolean =>
@@ -2303,7 +2304,7 @@ const exportsType = (program: NodeOf<"Program">, name: string): boolean =>
  * such a companion folder does not repeat the folder's name as a prefix, and a
  * file in a folder of src/ is PascalCase when it exports a type or class of its
  * own name, camelCase when it exports none. An entry is a module, and PascalCase
- * whatever it exports, as src/Net/Relay.ts is.
+ * whatever it exports, as src/Browser/Audio.ts is.
  */
 const layout: Rule = {
   meta: {
@@ -2357,7 +2358,7 @@ const layout: Rule = {
         ) {
           context.report({
             node,
-            message: `${file} is index.ts of ${folders[0]}/, a companion folder beside ${folders[0]}.ts, but that index is not an entry of the package's exports. A companion folder has no index.ts; only an entry folder such as Net/ or Browser/ does. ${goesBy}`,
+            message: `${file} is index.ts of ${folders[0]}/, a companion folder beside ${folders[0]}.ts, but that index is not an entry of the package's exports. A companion folder has no index.ts; only an entry folder such as Browser/ does. ${goesBy}`,
           });
           return;
         }

@@ -67,6 +67,7 @@
     "examples/relay": {
       "name": "@arcadekit/example-relay",
       "dependencies": {
+        "@arcadekit/net": "workspace:*",
         "@effect/platform-node": "~4.1.4",
         "arcadekit": "workspace:*",
         "effect": "~4.1.4",
@@ -82,12 +83,12 @@
       "name": "@arcadekit/example-relay-cloudflare",
       "dependencies": {
         "@alchemy.run/cloudflare": "2.0.0-beta.87",
+        "@arcadekit/net": "workspace:*",
         "arcadekit": "workspace:*",
         "effect": "~4.1.4",
       },
       "devDependencies": {
-        "@cloudflare/workers-types": "^5.20261104.1",
-        "@effect/platform-bun": "~4.1.4",
+        "@effect/platform-node": "~4.1.4",
         "@types/node": "^26.6.6",
         "alchemy": "2.0.0-beta.87",
       },
@@ -111,10 +112,8 @@
       "version": "0.7.0",
       "devDependencies": {
         "@effect/platform-browser": "~4.1.4",
-        "@types/ws": "^8.18.2",
         "effect": "~4.1.4",
         "tsx": "^4.23.15",
-        "ws": "^8.23.0",
       },
       "peerDependencies": {
         "@effect/platform-browser": "~4.1.0",
@@ -138,6 +137,31 @@
         "arcadekit": "workspace:^",
         "effect": "~4.1.4",
       },
+    },
+    "packages/net": {
+      "name": "@arcadekit/net",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@alchemy.run/cloudflare": "2.0.0-beta.87",
+        "@alchemy.run/test": "2.0.0-beta.87",
+        "@effect/platform-browser": "~4.1.4",
+        "@types/ws": "^8.18.2",
+        "alchemy": "2.0.0-beta.87",
+        "arcadekit": "workspace:^",
+        "effect": "~4.1.4",
+        "tsx": "^4.23.15",
+        "ws": "^8.23.0",
+      },
+      "peerDependencies": {
+        "@alchemy.run/cloudflare": "^2.0.0-beta.87",
+        "alchemy": "^2.0.0-beta.87",
+        "arcadekit": "workspace:^",
+        "effect": "~4.1.2",
+      },
+      "optionalPeers": [
+        "@alchemy.run/cloudflare",
+        "alchemy",
+      ],
     },
     "packages/three": {
       "name": "@arcadekit/three",
@@ -165,7 +189,9 @@
       "version": "0.0.0",
       "devDependencies": {
         "@alchemy.run/cloudflare": "2.0.0-beta.87",
+        "@alchemy.run/test": "2.0.0-beta.87",
         "@arcadekit/effect-ui": "workspace:*",
+        "@arcadekit/net": "workspace:*",
         "@arcadekit/three": "workspace:*",
         "@astrojs/markdown-satteri": "^0.4.10",
         "@astrojs/starlight": "^0.43.1",
@@ -208,6 +234,8 @@
 
     "@alchemy.run/sql": ["@alchemy.run/sql@2.0.0-beta.87", "", { "peerDependencies": { "@effect/sql-libsql": "^4.1.4", "@effect/sql-mysql2": "^4.1.4", "@effect/sql-pg": "^4.1.4", "alchemy": "2.0.0-beta.87", "effect": "^4.1.4", "mysql2": "^3.24.2", "pg": "^8.22.0" }, "optionalPeers": ["@effect/sql-libsql", "@effect/sql-mysql2", "@effect/sql-pg", "mysql2", "pg"] }, "sha512-vuMfb1hMRe1uZ0sYJFdDDLt4HGY/h/2U5kWIJk/tCG+pBwrE0ipNhdEgyGGuw0LSzDNFUI44rc995LBpg9KRFw=="],
 
+    "@alchemy.run/test": ["@alchemy.run/test@2.0.0-beta.87", "", { "dependencies": { "@effect/platform-bun": "^4.1.4" }, "peerDependencies": { "@effect/vitest": "^4.1.4", "@opentui/core": "^0.6.6", "alchemy": "2.0.0-beta.87", "effect": "^4.1.4", "vitest": "^5.0.4" }, "optionalPeers": ["@effect/vitest", "@opentui/core", "alchemy", "vitest"], "bin": { "alchemy-test": "./bin/alchemy-test.ts" } }, "sha512-DC4K09kM+wwr7QuAe1zuYjFKAKQaHijgbcXMmLbP88uWKVLrJPDCgAN6R1lfhR78O9//oYvCdHLV52wsdOjYZA=="],
+
     "@andrewbranch/untar.js": ["@andrewbranch/untar.js@1.0.4", "", {}, "sha512-pVXSwPsLuw8IGLo2Di0EaOfsk+ntVvpkk942J/sHYIkwvtKUakEcPh7HBgZ6tuimgzKSEHgCvO4XgQ05DEbwDw=="],
 
     "@arcadekit/effect-ui": ["@arcadekit/effect-ui@workspace:packages/effect-ui"],
@@ -223,6 +251,8 @@
     "@arcadekit/example-relay-cloudflare": ["@arcadekit/example-relay-cloudflare@workspace:examples/relay-cloudflare"],
 
     "@arcadekit/example-three": ["@arcadekit/example-three@workspace:examples/three"],
+
+    "@arcadekit/net": ["@arcadekit/net@workspace:packages/net"],
 
     "@arcadekit/three": ["@arcadekit/three@workspace:packages/three"],
 

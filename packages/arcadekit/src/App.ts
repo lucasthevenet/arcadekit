@@ -370,9 +370,9 @@ export interface Any<E = unknown> {
    *
    * `from` names the issuer, for code that brings actions in on someone
    * else's behalf, such as a server for its clients. The handler receives it,
-   * and the log records it. Giving `from` dies on an app that a session has
-   * taken over, where each peer's actions are stamped with that peer's own
-   * name, and from the simulation, whose actions nobody issued.
+   * and the log records it. Giving `from` dies on an app steered with
+   * `App.steer`, whose reins say who issued each action, and from the
+   * simulation, whose actions nobody issued.
    */
   readonly enqueueByName: (
     name: string,
@@ -497,8 +497,8 @@ export interface App<E = never, in out HU = never> extends Any<E> {
    *
    * It is for code outside the simulation, between ticks. It dies during a
    * tick, during the frame or input stage, and from a handler. It also dies
-   * on an app that a session has taken over, where it would advance this
-   * machine's game alone, so use `enqueue` there. It dies, with the
+   * on an app steered with `App.steer`, whose reins alone say on which tick
+   * an action applies, so use `enqueue` there. It dies, with the
    * handler's changes undone, when the handler leaves a fiber running, as
    * `tick` does.
    */
@@ -527,10 +527,11 @@ export interface App<E = never, in out HU = never> extends Any<E> {
    *
    * Where it is run decides whether the action is logged. From outside
    * the simulation, between ticks, the action is input. The log holds it, a
-   * refusal is marked on its log entry, and on an app that a session has
-   * taken over it goes to every peer. From a system, a handler or a plugin's
-   * setup, the action is the simulation's own and isn't logged, since a
-   * replay's own simulation issues it again.
+   * refusal is marked on its log entry, and on an app steered with
+   * `App.steer` it goes to the code that holds the reins, which says on which
+   * tick it applies. From a system, a handler or a plugin's setup, the action
+   * is the simulation's own and isn't logged, since a replay's own simulation
+   * issues it again.
    *
    * It fails with `Action.InvalidPayload`, and queues nothing, when the
    * action's schema does not take the payload of an input action, which
@@ -554,14 +555,13 @@ export interface App<E = never, in out HU = never> extends Any<E> {
 }
 
 /**
- * An app that something else steps, such as a session, which runs a tick
- * when every peer may, or a sync test. It is the app without what would move
- * this machine's game alone: `tick`, `dispatch` and `dispatchByName`. It has
- * no `close` either, because whatever steps it
- * closes it. Its world, time, frame and input stages, log, saves and
- * recordings are an app's. An action given to `enqueue` is applied when
- * whatever steps the app says. Its `enqueueByName` takes no `from`, since
- * whatever steps the app stamps who issued each action.
+ * An app that its maker steps, as `App.steer` hands it out with its reins. It
+ * is the app without what would move the game behind that maker's back:
+ * `tick`, `dispatch` and `dispatchByName`. It has no `close` either, because
+ * whatever steps it closes it. Its world, time, frame and input stages, log,
+ * saves and recordings are an app's. An action given to `enqueue` is applied
+ * when whatever steps the app says. Its `enqueueByName` takes no `from`,
+ * since whatever steps the app stamps who issued each action.
  *
  * @typeParam E what a tick can fail with
  * @typeParam HU the app's handlers, as a union, which say what actions it
@@ -573,12 +573,44 @@ export type Steered<E = never, HU = never> = Omit<
   App<E, HU>,
   "close" | "dispatch" | "dispatchByName" | "tick" | "enqueueByName"
 > & {
-  /** Like `App.enqueueByName`. A session stamps who issued it. */
+  /** Like `App.enqueueByName`. Whatever steps the app stamps who issued it. */
   readonly enqueueByName: (
     name: string,
     payload: unknown
   ) => Effect.Effect<void, Action.InvalidPayload>;
 };
+
+/**
+ * What the code that steps an app holds, as `App.steer` makes it: the app,
+ * and the operations the app performs for no one else.
+ *
+ * @typeParam E what a tick can fail with
+ * @typeParam HU the app's handlers, as a union, which say what actions it
+ *   accepts
+ *
+ * @category Models
+ */
+export interface Reins<E = never, HU = never> {
+  /** The app, to read, to draw and to enqueue on. */
+  readonly app: Steered<E, HU>;
+  /**
+   * Queues an action for the next tick and logs it, as `app.enqueueByName`
+   * does on an app that nothing steers. It takes the action by name, with its
+   * payload in JSON form, and with its issuer.
+   */
+  readonly deliver: (name: string, payload: unknown, from?: string) => void;
+  /**
+   * Runs one tick, which fails and dies as `app.tick` does on an app that
+   * nothing steers. Unlike `app.tick`, it runs nothing after the tick for
+   * code outside the game, such as the save `Save.autosave` takes, since
+   * the code that holds the reins may run the same tick again.
+   * `Timeline.rerun(reins, delta)` runs it twice from one moment in its
+   * place, and names the system after which the two runs differ.
+   */
+  readonly tick: (delta: number) => Effect.Effect<void, E>;
+  /** Closes the app, as `app.close` closes an app that nothing steers. */
+  readonly close: Effect.Effect<void>;
+}
 
 /**
  * What a game is, as `App.define` takes it: its plugins, its own systems and
@@ -748,6 +780,38 @@ export interface StartOptions<SV extends Save.Save | undefined = undefined> {
 }
 
 /**
+ * One run of a game that its maker steps, as `App.steer` takes it: where it
+ * starts and how much it checks of itself, as `App.make` takes them, who
+ * plays at this machine, and what receives the actions issued from outside.
+ *
+ * @category Options
+ */
+export interface SteerOptions<
+  SV extends Save.Save | undefined = undefined,
+> extends StartOptions<SV> {
+  /**
+   * Who plays at this machine, by the name its actions are handled with as
+   * their `from`. The frame and input stages read it with `Me`, and the
+   * input board draws that player's buttons. Undefined for an app that no
+   * one in particular plays.
+   */
+  readonly me?: string;
+  /**
+   * Receives each action issued from outside, by name and with its payload in
+   * JSON form, in place of the queue: every action given to `enqueue` or
+   * `enqueueByName`, and every action issued with `Actions.enqueue` in the
+   * input or frame stage, such as from key bindings and UI buttons. What the
+   * simulation issues itself isn't passed on, since it issues it again
+   * wherever the same ticks run with the same actions. Whoever holds the
+   * reins decides on which tick each applies, and delivers it then.
+   *
+   * Without it, each is queued for the next tick as it is issued, with `me`
+   * as who issued it.
+   */
+  readonly issued?: (name: string, payload: unknown) => void;
+}
+
+/**
  * A frame-stage or input-stage system changed the world, which it must not do.
  * An app made with `verifyFrames` detects it. It is a defect, not a failure to
  * handle. Those stages run between ticks, and a game that depends on having
@@ -866,5 +930,50 @@ export function make<
   External<S, H, P>
 > {
   const given: StartOptions<SV> = start ?? {};
-  return Effect.map(build(game, given), (built) => built.app);
+  return Effect.map(build(game, given, undefined), (built) => built.app);
 }
+
+/**
+ * Makes an app that its maker steps, and hands back its reins. The code that
+ * holds them decides when each tick runs and on which tick each action from
+ * outside applies, such as code that runs one game on several machines, or
+ * that runs each tick twice to check it. It makes the app as `App.make` does,
+ * and fails as it does.
+ *
+ *   const reins = yield* App.steer(Duel, { me: "ada", issued }).pipe(Seed.withSeed(1))
+ *   reins.deliver("duel/Fire", { at: 3 }, "grace")
+ *   yield* reins.tick(1 / 60)
+ *
+ * **Details**
+ *
+ * - The app is steered from the moment it is made. `reins.app` has no
+ *   `tick`, `dispatch` or `dispatchByName`, since each would move the game
+ *   behind the back of the code that holds the reins. Reached all the same,
+ *   each of them dies, and so does `Save.load`.
+ * - `reins.tick` runs the tick alone. The code that holds the reins runs
+ *   `reins.app.input()` before it and `reins.app.frame()` between ticks, as
+ *   a driver does. What `app.tick` runs after a tick for code outside the
+ *   game doesn't run, since the code that holds the reins may run the same
+ *   tick again. `Save.autosave` keeps no save of a steered app, and
+ *   `Timeline.keep` doesn't take one.
+ * - Whoever holds the reins closes the app, with `reins.close`. `reins.app`
+ *   has no `close`.
+ *
+ * @category Constructors
+ */
+export const steer = <
+  S extends Systems = readonly [],
+  H extends Handlers = readonly [],
+  P extends Plugins = readonly [],
+  SV extends Save.Save | undefined = undefined,
+>(
+  game: Game<S, H, P>,
+  options?: SteerOptions<SV>
+): Effect.Effect<
+  Reins<TickError<S, P>, AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  External<S, H, P>
+> => {
+  const given: SteerOptions<SV> = options ?? {};
+  return build(game, given, given);
+};

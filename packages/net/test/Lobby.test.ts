@@ -1,12 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
+import { Driver, Input, Seed, World } from "arcadekit";
+import type { Action } from "arcadekit";
 import { Effect, Fiber, Random, Result, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
-import { Driver, Input, Seed, World } from "../src/index.ts";
-import type { Action } from "../src/index.ts";
-import { Drift, Lobby, Session, Transport } from "../src/Net/index.ts";
-import { thrown } from "./checks.ts";
-import { CoinGame, DELTA, HZ, moves, players } from "./peers.ts";
+import { thrown } from "../../arcadekit/test/checks.ts";
+import { CoinGame, DELTA, HZ, moves } from "../../arcadekit/test/coinGame.ts";
+import { Drift, Lobby, Session, Transport } from "../src/index.ts";
+import { players } from "./peers.ts";
 
 const Settings = Schema.Struct({ map: Schema.String });
 const Hero = Schema.Struct({ hero: Schema.String });

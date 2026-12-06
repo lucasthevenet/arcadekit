@@ -8,9 +8,9 @@ A **lobby** is where the peers of a game meet before it begins. Peers that know 
 ## Meet in a lobby
 
 ```ts
+import { Lobby, Relay, Session, Transport } from "@arcadekit/net";
 import { App, Driver, Plugin } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
-import { Lobby, Relay, Session, Transport } from "arcadekit/Net";
 import { Effect, Schema } from "effect";
 
 const Duel = App.define({ plugins: [Plugin.make("game/Game", {})] });
@@ -59,7 +59,7 @@ Browser.runMain(program, { target: document.querySelector("canvas")! });
 A game where a host opens the room and starts it takes a range of players, and its host calls `lobby.begin()`. The game begins at once with the peers in the lobby, the settings set last and what each player picked, ready or not, and every other peer's `lobby.start` succeeds with the same players, seed, settings and picks:
 
 ```ts
-import { Lobby } from "arcadekit/Net";
+import { Lobby } from "@arcadekit/net";
 import { Effect, Schema } from "effect";
 
 const Settings = Schema.Struct({ map: Schema.String });
@@ -98,7 +98,7 @@ A value that is each player's, such as a hero or the name a player shows, is a p
 The lobby reads what arrives every 20 milliseconds, from the moment the peer joins until the game begins, whether or not anything waits on `lobby.start`. `lobby.members`, `lobby.settings`, `lobby.picks` and `lobby.waitingFor` say what it read last. `lobby.changes` is a Stream of the room, `Lobby.Room`, which holds the four of them: the room now, then the room each time what one of them says changes:
 
 ```ts
-import { Lobby } from "arcadekit/Net";
+import { Lobby } from "@arcadekit/net";
 import { Effect, Stream } from "effect";
 
 const list = document.querySelector("ul")!;
@@ -141,4 +141,4 @@ The game begins on every peer with the same names, seed, settings and picks, bef
 ## Read more
 
 - [Sessions](sessions.md) and [transports and relays](transports-and-relays.md).
-- [`Lobby`](/reference/arcadekit/Net/Lobby) and [`Message`](/reference/arcadekit/Net/Message) in the API reference.
+- [`Lobby`](/reference/net/Lobby) and [`Message`](/reference/net/Message) in the API reference.

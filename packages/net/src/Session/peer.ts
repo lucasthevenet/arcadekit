@@ -1,14 +1,13 @@
+import * as Action from "arcadekit/Action";
+import type * as App from "arcadekit/App";
+import * as Replay from "arcadekit/Replay";
+import type * as Save from "arcadekit/Save";
+import * as Timeline from "arcadekit/Timeline";
 import { Effect, Exit } from "effect";
 
-import * as Action from "../Action.ts";
-import type * as App from "../App.ts";
-import type { Reins } from "../App/build.ts";
-import * as Replay from "../Replay.ts";
-import type * as Save from "../Save.ts";
-import * as Timeline from "../Timeline.ts";
-import * as Drift from "./Drift.ts";
-import type { Issued, Made, Message } from "./Message.ts";
-import type { Session } from "./Session.ts";
+import * as Drift from "../Drift.ts";
+import type { Issued, Made, Message } from "../Message.ts";
+import type { Session } from "../Session.ts";
 
 /**
  * What a peer is told of its game: what it simulates, as `Message.Made`'s
@@ -43,30 +42,20 @@ type Standing =
   | { readonly is: "left"; readonly last: number };
 
 /**
- * What a peer needs from its app. Every app provides it.
+ * Makes the peer of an app from its reins. `issued` holds what this peer
+ * issued from outside and has not put in a message yet: the app was steered
+ * with an `issued` that fills it, and the peer empties it. It is the one
+ * session there is: one that predicts no tick has an `ahead` of 0. Its
+ * `close` closes the app, and its `app` is the reins'.
  *
  * @internal
  */
-export type PeerApp<E> = Pick<
-  App.App<E>,
-  "actionLog" | "close" | "frame" | "input"
-> &
-  Timeline.Game;
-
-/**
- * Makes the peer of an app that has been taken over for it: `take` is given
- * what receives each action issued from outside, and returns the reins of
- * the app. It is the one session there is: one that predicts no tick has an
- * `ahead` of 0. Its `close` closes the app, and its `app` is the app it was
- * given.
- *
- * @internal
- */
-export const build = <E, A extends PeerApp<E>>(
-  app: A,
-  take: (issued: (name: string, payload: unknown) => void) => Reins<E>,
+export const build = <E, HU>(
+  reins: App.Reins<E, HU>,
+  issued: Issued[],
   options: Options
-): Omit<Session<E>, "app"> & { readonly app: A } => {
+): Session<E, HU> => {
+  const { app } = reins;
   const { ahead, alike, delay, game, hz, me: peer } = options;
   if (!Number.isSafeInteger(delay) || delay < 0) {
     throw new Error(
@@ -90,12 +79,6 @@ export const build = <E, A extends PeerApp<E>>(
       `Two peers of a session have the same name: ${peers.join(", ")}, with "${peer}" as me. Give this peer's name as me, and each other peer's once in others.`
     );
   }
-
-  // What this peer issued and has not put in a message yet.
-  let issued: Issued[] = [];
-  const reins = take((name, payload) => {
-    issued.push({ name, payload });
-  });
 
   const start = app.time.tick;
   const made: Made = {
@@ -182,10 +165,7 @@ export const build = <E, A extends PeerApp<E>>(
       // What was issued up to now applies on the last of them. The ones
       // before it, which only a session's first tick has, are empty.
       const final = tick === now + delay;
-      const actions = final ? issued : [];
-      if (final) {
-        issued = [];
-      }
+      const actions = final ? issued.splice(0) : [];
       own.set(tick, actions);
       have.set(peer, tick + 1);
       // The hash checks go with the first message there is to send.
@@ -392,7 +372,7 @@ export const build = <E, A extends PeerApp<E>>(
 
   return {
     app,
-    close: app.close,
+    close: reins.close,
     me: peer,
     peers,
     hz,

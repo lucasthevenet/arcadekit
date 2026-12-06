@@ -18,6 +18,7 @@ export interface ReferencePackage {
 /** The heading each package is listed under in the index, by its folder, in this order. */
 export const PACKAGE_CATEGORIES: Readonly<Record<string, string>> = {
   arcadekit: "Core",
+  net: "Multiplayer",
   three: "Rendering",
   "effect-ui": "UI",
 };
@@ -86,18 +87,6 @@ export const MODULE_GROUPS: Readonly<Record<string, readonly ModuleGroup[]>> = {
     {
       label: "Saves",
       modules: ["Migrate", "Replay", "Save", "Setting", "Timeline"],
-    },
-    {
-      label: "Net",
-      modules: [
-        "Net",
-        "Net/Drift",
-        "Net/Lobby",
-        "Net/Message",
-        "Net/Relay",
-        "Net/Session",
-        "Net/Transport",
-      ],
     },
   ],
   three: [

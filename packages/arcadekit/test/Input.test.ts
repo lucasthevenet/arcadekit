@@ -37,9 +37,17 @@ import {
   World,
 } from "../src/index.ts";
 import type { Rng } from "../src/index.ts";
-import { Session } from "../src/Net/index.ts";
 import { thrown } from "./checks.ts";
-import { network } from "./peers.ts";
+import { Duo, Walk, placesOf } from "./duo.ts";
+import {
+  Controls,
+  Hero,
+  Jump,
+  Move,
+  Platformer,
+  flashes,
+  withSource,
+} from "./platformer.ts";
 
 const Ship = Component.define("in/Ship", { x: Field.f32, shots: Field.i32 });
 const Ships = Query.all(Ship).pipe(Query.writes(Ship));
@@ -55,11 +63,6 @@ const Phase = State.define("in/Phase", ["playing", "paused"]);
 const waitingIn = (save: Save.Save): unknown =>
   readSnapshot(save.world).stores.find((store) => store.name === Event.STORE)
     ?.data;
-
-const withSource =
-  (source: Input.Listener) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.provide(effect, Input.layer(source));
 
 /** What a system of the input stage was told, in a form that compares. */
 const told = (devices: Input.Sample) => ({
@@ -2104,74 +2107,6 @@ describe("the picture of the devices in the world", () => {
         expect(seen).toEqual([4]);
       })
   );
-
-  it.effect(
-    "is shown once by what draws the game in a session that rolls back past what it drew",
-    () =>
-      Effect.gen(function* () {
-        const seen: string[] = [];
-        const Bang = Input.button("in/Bang", ["Space", "KeyB"]);
-        const Flash = System.frame("Flash", function* () {
-          // This machine's keys, and each player's control.
-          const keys = yield* Input.Keyboard;
-          for (const code of ["Space", "KeyB"] as const) {
-            if (keys.pressed(code)) {
-              seen.push(code);
-            }
-          }
-          for (const player of yield* Input.Players) {
-            if ((yield* Input.Read(Bang, player)).pressed) {
-              seen.push(`${player}'s bang`);
-            }
-          }
-        });
-        const source = Input.makeManualSource();
-        const ada = yield* Session.make(
-          App.define({
-            plugins: [Input.controls("in/Bangs", [Bang])],
-            systems: [Flash],
-          }),
-          { me: "ada", others: ["grace"], hz: 60, ahead: 8 }
-        ).pipe(Seed.withSeed(0), withSource(source));
-        const step = Effect.fnUntraced(function* () {
-          expect(yield* ada.tick()).toBe(true);
-          yield* ada.frame(0);
-        });
-        yield* step();
-        source.press("Space");
-        yield* step();
-        yield* step();
-        expect(seen).toEqual(["Space", "ada's bang"]);
-        // Grace moved the pointer on the first tick: ada goes back past the
-        // frames that showed the space bar, and runs its press again.
-        ada.receive({
-          from: "grace",
-          tick: 0,
-          actions: [
-            { name: Input.Report.name, payload: { axes: { PointerX: 5 } } },
-          ],
-        });
-        yield* step();
-        expect(ada.stats.rewinds).toBe(1);
-        expect(seen).toEqual(["Space", "ada's bang"]);
-        // And she pressed B on the second, which ada had drawn without it:
-        // her control, and not ada's keys.
-        ada.receive({
-          from: "grace",
-          tick: 1,
-          actions: [
-            {
-              name: Input.Report.name,
-              payload: { down: ["KeyB", "in/Bang"] },
-            },
-          ],
-        });
-        yield* step();
-        yield* step();
-        expect(ada.stats.rewinds).toBe(2);
-        expect(seen).toEqual(["Space", "ada's bang", "grace's bang"]);
-      })
-  );
 });
 
 describe("controls", () => {
@@ -2802,115 +2737,6 @@ describe("controls", () => {
 });
 
 describe("each player's controls", () => {
-  const Walk = Input.axis("pl/Walk", {
-    negative: ["KeyA"],
-    positive: ["KeyD"],
-  });
-  const Hero = Component.define("pl/Hero", {
-    player: Field.json<string>(""),
-    x: Field.i32,
-  });
-  const Heroes = Query.all(Hero).pipe(Query.writes(Hero));
-  // Each hero walks as its own player's control says.
-  const March = System.tick("pl/March", function* () {
-    const heroes = yield* Query.View(Heroes);
-    for (const player of yield* Input.Players) {
-      const walk = yield* Input.Read(Walk, player);
-      heroes.each((hero) => {
-        if (hero.player === player) {
-          hero.x += walk;
-        }
-      });
-    }
-  });
-  // A hero for ada and one for grace, which march as their players say.
-  const Duo = Plugin.make("pl/Duo", {
-    plugins: [Input.controls("pl/Controls", [Walk])],
-    systems: [March],
-    setup: Effect.map(Commands.spawns(Hero), (commands) => {
-      commands.spawn(Hero.of({ player: "ada", x: 0 }));
-      commands.spawn(Hero.of({ player: "grace", x: 0 }));
-    }),
-  });
-  const placesOf = Effect.fnUntraced(function* (app: Pick<App.Any, "read">) {
-    const places: Record<string, number> = {};
-    (yield* app.read(Query.View(Query.all(Hero)))).each((hero) => {
-      places[hero.player] = hero.x;
-    });
-    return places;
-  });
-
-  it.effect(
-    "move each peer's hero by that peer's keys, alike on every peer of a session that rolls back",
-    () =>
-      Effect.gen(function* () {
-        const net = network(5, { min: 1, max: 4 });
-        // What each peer's frame reads of the control, naming no player.
-        const drawn: number[] = [];
-        const Draw = System.frame("pl/Draw", function* () {
-          drawn.push(yield* Input.Read(Walk));
-        });
-        const Drawn = App.define({ plugins: [Duo], systems: [Draw] });
-        const join = Effect.fnUntraced(function* (me: string, other: string) {
-          const source = Input.makeManualSource();
-          const session = yield* Session.make(Drawn, {
-            me,
-            others: [other],
-            hz: 30,
-            ahead: 8,
-          }).pipe(Seed.withSeed(1), withSource(source));
-          return { me, other, source, session };
-        });
-        const ada = yield* join("ada", "grace");
-        const grace = yield* join("grace", "ada");
-        const peers = [ada, grace];
-        const rounds = Effect.fnUntraced(function* (count: number) {
-          for (let i = 0; i < count; i++) {
-            net.round();
-            for (const peer of peers) {
-              for (const message of net.arrivals(peer.me)) {
-                peer.session.receive(message);
-              }
-              yield* peer.session.tick();
-              yield* net.send([peer.other], peer.session.outgoing());
-            }
-          }
-        });
-        ada.source.press("KeyD");
-        grace.source.press("KeyA");
-        yield* rounds(10);
-        // Each machine draws its own player's.
-        yield* ada.session.frame(0);
-        yield* grace.session.frame(0);
-        expect(drawn).toEqual([1, -1]);
-        ada.source.release("KeyD");
-        grace.source.release("KeyA");
-        yield* rounds(30);
-        // Both at the same tick, and sure of every tick a key went down or
-        // up in.
-        while (ada.session.app.time.tick < grace.session.app.time.tick) {
-          yield* rounds(1);
-        }
-        expect(ada.session.app.time.tick).toBe(grace.session.app.time.tick);
-        expect(ada.session.confirmed).toBeGreaterThan(11);
-        expect(grace.session.confirmed).toBeGreaterThan(11);
-        // Each hero walked right or left as long as its own player held a
-        // key, on both peers, though each heard the other's late.
-        expect(yield* placesOf(ada.session.app)).toEqual({
-          ada: 10,
-          grace: -10,
-        });
-        expect(yield* placesOf(grace.session.app)).toEqual({
-          ada: 10,
-          grace: -10,
-        });
-        expect(ada.session.stats.rewinds).toBeGreaterThan(0);
-        const hash = (peer: typeof ada) =>
-          Effect.map(peer.session.app.read(World), (world) => world.hash());
-        expect(yield* hash(ada)).toBe(yield* hash(grace));
-      })
-  );
-
   it.effect(
     "keep the app's own apart from a player named by whoever brought the report in",
     () =>
@@ -3142,60 +2968,6 @@ describe("an input system", () => {
 });
 
 describe("a platformer", () => {
-  const Jump = Input.button("pf/Jump", ["Space", Input.padButton(0, 0)]);
-  const Move = Input.axis("pf/Move", {
-    negative: ["ArrowLeft", "KeyA"],
-    positive: ["ArrowRight", "KeyD"],
-    pad: Input.padAxis(0, 0),
-  });
-  const Hero = Singleton.define(
-    "pf/Hero",
-    { x: Field.f64, y: Field.f64, rise: Field.f64, jumps: Field.i32 },
-    { x: 0, y: 0, rise: 0, jumps: 0 }
-  );
-  // The rules read what the player does, and no key.
-  const Run = System.tick("pf/Run", function* () {
-    const hero = yield* Singleton.Write(Hero);
-    const { delta } = yield* Time;
-    hero.x += 6 * (yield* Input.Read(Move)) * delta;
-    if ((yield* Input.Read(Jump)).pressed && hero.y === 0) {
-      hero.rise = 12;
-      hero.jumps += 1;
-    }
-    hero.rise -= 30 * delta;
-    hero.y = Math.max(0, hero.y + hero.rise * delta);
-    if (hero.y === 0) {
-      hero.rise = 0;
-    }
-  });
-  // What draws it flashes once for each press of the jump.
-  const flashes: number[] = [];
-  const Flash = System.frame("pf/Flash", function* () {
-    if ((yield* Input.Read(Jump)).pressed) {
-      flashes.push((yield* Frame).count);
-    }
-  });
-  // A settings menu: R, then the key the jump is to be, with the pad's B.
-  const Menu = System.local(() => ({ asking: false }));
-  const Settings = System.input("pf/Settings", function* () {
-    const menu = yield* System.Kept(Menu);
-    const { pressed } = yield* Input.Devices;
-    if (!menu.asking) {
-      menu.asking = pressed.includes("KeyR");
-      return;
-    }
-    const key = pressed.find(Input.isKeyCode);
-    if (key !== undefined) {
-      yield* Input.rebind(Jump, [key, Input.padButton(0, 1)]);
-      menu.asking = false;
-    }
-  });
-  const Controls = Input.controls("pf/Controls", [Jump, Move]);
-  const Platformer = App.define({
-    plugins: [Controls],
-    systems: [Run, Flash, Settings],
-  });
-
   it.effect(
     "is rebound by code outside its systems, as a settings menu is, and keeps its keys in a setting across a reload",
     () =>
@@ -3345,41 +3117,6 @@ describe("a platformer", () => {
         expect(yield* hashOf(again)).toBe(yield* hashOf(game.app));
         const replayed = yield* again.read(Singleton.Read(Hero));
         expect(replayed.jumps).toBe(4);
-      })
-  );
-
-  it.effect(
-    "plays the same when each tick is run again, as a rollback session runs it, and still flashes once a jump",
-    () =>
-      Effect.gen(function* () {
-        flashes.length = 0;
-        const source = Input.makeManualSource();
-        const test = yield* Session.syncTest(Platformer).pipe(
-          Seed.withSeed(3),
-          withSource(source)
-        );
-        const steps = Effect.fnUntraced(function* (count: number) {
-          for (let i = 0; i < count; i++) {
-            yield* test.tick(1 / 60);
-            yield* test.frame();
-          }
-        });
-        source.press("ArrowRight");
-        yield* steps(20);
-        source.release("ArrowRight");
-        source.tap("Space");
-        yield* steps(60);
-        source.tap("KeyR");
-        yield* steps(1);
-        source.tap("KeyX");
-        yield* steps(1);
-        source.tap("KeyX");
-        source.move(Input.padAxis(0, 0), -1);
-        yield* steps(60);
-        // Each tick ran twice to the same hash, system by system.
-        expect(test.checked).toBe(142);
-        const { jumps } = yield* test.app.read(Singleton.Read(Hero));
-        expect([jumps, flashes.length]).toEqual([2, 2]);
       })
   );
 });

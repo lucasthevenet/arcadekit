@@ -1,10 +1,10 @@
+/// <reference types="node" />
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
 import { Effect, Exit, Layer, Schema } from "effect";
 
-import * as Build from "../src/App/build.ts";
 import { partsOf } from "../src/App/Parts.ts";
 import { entityOf, idOf } from "../src/Ecs/component.ts";
 import { World as EcsWorld, readSnapshot } from "../src/Ecs/index.ts";
@@ -33,7 +33,6 @@ import {
   World,
 } from "../src/index.ts";
 import type { Entity, JsonValue } from "../src/index.ts";
-import { Session } from "../src/Net/index.ts";
 import { gameIn, thrown, unwrap } from "./checks.ts";
 import {
   CoinGame,
@@ -46,8 +45,8 @@ import {
   moves,
   steered,
   withApp,
-} from "./peers.ts";
-import type { Game, SteeredGame } from "./peers.ts";
+} from "./coinGame.ts";
+import type { Game } from "./coinGame.ts";
 
 /** A stretch of a game, played by a seed: the same moves for the same seed. */
 const stretch = Effect.fnUntraced(function* (
@@ -630,8 +629,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          const built = yield* Build.build(Ringing, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Ringing, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           yield* app.frame();
@@ -666,8 +665,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          const built = yield* Build.build(Ringing, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Ringing, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           yield* app.frame();
@@ -695,8 +694,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          const built = yield* Build.build(Ringing, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Ringing, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           // Taken before anything between ticks has run.
           const back = yield* session.capture();
@@ -721,8 +720,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Ringing } = listening();
-          const built = yield* Build.build(Ringing, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Ringing, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           yield* app.frame();
@@ -743,8 +742,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Chiming } = listening(Chimed);
-          const built = yield* Build.build(Chiming, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Chiming, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           const back = yield* session.capture();
@@ -769,8 +768,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { heard, game: Chiming } = listening(Chimed);
-          const built = yield* Build.build(Chiming, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(Chiming, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           const { app } = session;
           yield* session.tick(DELTA);
           const back = yield* session.capture();
@@ -794,9 +793,9 @@ describe("what the stages between ticks hear across a rewind", () => {
       Effect.gen(function* () {
         const one = listening();
         const other = listening();
-        const built = yield* Build.build(one.game, {}).pipe(Seed.withSeed(0));
+        const reins = yield* App.steer(one.game, {}).pipe(Seed.withSeed(0));
         const straight = yield* other.make;
-        const session = steered(built);
+        const session = steered(reins);
         const back = session.app;
         yield* session.tick(DELTA);
         yield* back.frame();
@@ -891,8 +890,8 @@ describe("what the stages between ticks hear across a rewind", () => {
       () =>
         Effect.gen(function* () {
           const { game, listen } = kept();
-          const built = yield* Build.build(game, {}).pipe(Seed.withSeed(0));
-          const session = steered(built);
+          const reins = yield* App.steer(game, {}).pipe(Seed.withSeed(0));
+          const session = steered(reins);
           yield* session.tick(DELTA);
           const heard = listen();
           const back = yield* session.capture();
@@ -951,8 +950,8 @@ describe("what the stages between ticks hear across a rewind", () => {
     it.effect("is heard once when a session runs the same ticks again", () =>
       Effect.gen(function* () {
         const { heard, game: Shining } = shining();
-        const built = yield* Build.build(Shining, {}).pipe(Seed.withSeed(0));
-        const session = steered(built);
+        const reins = yield* App.steer(Shining, {}).pipe(Seed.withSeed(0));
+        const session = steered(reins);
         const { app } = session;
         yield* session.tick(DELTA);
         yield* app.frame();
@@ -1105,184 +1104,6 @@ describe("what the stages between ticks visit across a rewind", () => {
           }
         }
         expect(wrong).toEqual([]);
-      })
-  );
-});
-
-describe("Session.syncTest", () => {
-  const Mark = Component.define("vr/Mark", { n: Field.i32 });
-  const Marks = Query.all(Mark);
-  const Steady = System.tick("vr/Steady", function* () {
-    (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: (yield* Time).tick }));
-  });
-  it.effect("names the system that keeps what it reads outside the world", () =>
-    Effect.gen(function* () {
-      let outside = 0;
-      const Leaky = System.tick("vr/Leaky", function* () {
-        outside++;
-        (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: outside }));
-      });
-      const After = System.tick("vr/After", function* () {
-        (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: 0 }));
-      });
-      const test = yield* Session.syncTest(
-        App.define({ systems: [Steady, Leaky, After] })
-      ).pipe(Seed.withSeed(0));
-      const error = yield* Effect.flip(test.tick(DELTA));
-      expect(error).toBeInstanceOf(Session.RewindDiverged);
-      expect(error).toMatchObject({ tick: 1, system: "vr/Leaky" });
-      expect(String((error as Error).message)).toContain(
-        'after system "vr/Leaky" ran'
-      );
-    })
-  );
-
-  it.effect("finds it before the first system, in a handler", () =>
-    Effect.gen(function* () {
-      let outside = 0;
-      const Bump = Action.define("vr/Bump");
-      const bump = Action.handler(Bump, function* () {
-        outside++;
-        (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: outside }));
-      });
-      const test = yield* Session.syncTest(
-        App.define({ systems: [Steady], handlers: [bump] })
-      ).pipe(Seed.withSeed(0));
-      yield* test.tick(DELTA);
-      yield* test.app.enqueue(Bump);
-      const error = yield* Effect.flip(test.tick(DELTA));
-      expect(error).toMatchObject({ tick: 2, system: undefined });
-    })
-  );
-
-  it.effect("names the system that fails on one run and not the other", () =>
-    Effect.gen(function* () {
-      let runs = 0;
-      const Once = System.tick("vr/Once", function* () {
-        runs++;
-        if (runs === 2) {
-          return yield* Effect.fail("the second time");
-        }
-      });
-      const test = yield* Session.syncTest(
-        App.define({ systems: [Steady, Once] })
-      ).pipe(Seed.withSeed(0));
-      const error = yield* Effect.flip(test.tick(DELTA));
-      expect(error).toMatchObject({ tick: 1, system: "vr/Once" });
-    })
-  );
-
-  it.effect(
-    "leaves a game that keeps everything in the world as it would be",
-    () =>
-      Effect.gen(function* () {
-        const stepped = Effect.fnUntraced(function* (test: {
-          readonly app: SteeredGame;
-          readonly tick: (
-            delta: number
-          ) => Effect.Effect<void, Session.RewindDiverged | Save.Refused>;
-          readonly checked: number;
-        }) {
-          const { app } = test;
-          const world = yield* app.read(World);
-          const dice = new EcsWorld({ seed: 11 }).random;
-          const hashes: number[] = [];
-          for (let i = 0; i < 40; i++) {
-            if (dice.int(1, 3) === 1) {
-              yield* app.enqueue(Drop, { by: "ada", value: dice.int(1, 9) });
-            }
-            yield* test.tick(DELTA);
-            hashes.push(world.hash());
-          }
-          return {
-            hashes,
-            recording: yield* Replay.encode(yield* Replay.record(app)),
-            checked: test.checked,
-          };
-        });
-        const played = Effect.fnUntraced(function* (checked: boolean) {
-          return checked
-            ? yield* stepped(
-                yield* Session.syncTest(CoinGame, { hashEvery: 1 }).pipe(
-                  Seed.withSeed(5)
-                )
-              )
-            : yield* withApp(game(5, 1), (app) =>
-                stepped({
-                  app,
-                  tick: (delta) => app.tick(delta),
-                  checked: 0,
-                })
-              );
-        });
-        const checked = yield* played(true);
-        const plain = yield* played(false);
-        expect(checked.checked).toBe(40);
-        expect({ ...checked, checked: 0 }).toEqual(plain);
-      })
-  );
-
-  it.effect("has the stages between ticks see each tick once", () =>
-    Effect.gen(function* () {
-      const Rang = Event.define("vr/Rang", Schema.Struct({ n: Schema.Int }));
-      const New = Query.all(Mark).pipe(Query.added(Mark));
-      const seen = { heard: [] as number[], added: [] as number[] };
-      const keys: number[] = [];
-      const Ring = System.tick("vr/Ring", function* () {
-        (yield* Event.Emitter(Rang)).emit({ n: (yield* Time).tick });
-      });
-      const Draw = System.frame("vr/Draw", function* () {
-        seen.heard.push(
-          ...(yield* Event.Reader(Rang)).read().map((rang) => rang.n)
-        );
-        seen.added.push((yield* Query.View(New)).entities().length);
-      });
-      const Keys = System.input("vr/Keys", function* () {
-        keys.push(...(yield* Event.Reader(Rang)).read().map((rang) => rang.n));
-      });
-      const test = yield* Session.syncTest(
-        App.define({ systems: [Steady, Ring, Draw, Keys] })
-      ).pipe(Seed.withSeed(0));
-      for (let i = 0; i < 3; i++) {
-        yield* test.tick(DELTA);
-        yield* test.frame();
-      }
-      expect(seen).toEqual({ heard: [1, 2, 3], added: [1, 1, 1] });
-      // The input stage runs before each tick: it has heard the first two.
-      expect(keys).toEqual([1, 2]);
-      expect((yield* test.app.read(Query.View(Marks))).count()).toBe(3);
-    })
-  );
-
-  it.effect(
-    "fails with the refusal of a game it can't capture, and takes the app over",
-    () =>
-      Effect.gen(function* () {
-        const Held = Component.define("vr/Held", {
-          thing: Field.json<JsonValue>(null),
-        });
-        const Hold = System.tick("vr/Hold", function* () {
-          (yield* Commands.spawns(Held)).spawn(
-            // @ts-expect-error A function is not JSON.
-            Held.of({ thing: () => 1 })
-          );
-        });
-        const test = yield* Session.syncTest(
-          App.define({ systems: [Hold] })
-        ).pipe(Seed.withSeed(0));
-        expect(
-          yield* thrown<unknown, unknown, never>(
-            // @ts-expect-error the app of a sync test has no tick: the test steps it
-            test.app.tick(DELTA)
-          )
-        ).toThrow(/taken over/u);
-        yield* test.tick(DELTA);
-        const exit = yield* Effect.exit(test.tick(DELTA));
-        expect(Exit.isFailure(exit)).toBe(true);
-        expect(String(Exit.isFailure(exit) ? exit.cause : "")).toMatch(
-          /vr\/Held/u
-        );
-        expect(test.app.time.tick).toBe(1);
       })
   );
 });
@@ -1685,6 +1506,114 @@ describe("the turns of a game kept by Timeline.keep", () => {
           // @ts-expect-error an app a session steps has no tick of its own
           expect(Timeline.keep(steered)).toBeDefined();
         }).pipe(Effect.scoped);
+      })
+  );
+});
+
+describe("a tick run twice from the same moment, by Timeline.rerun", () => {
+  const Mark = Component.define("rr/Mark", { n: Field.i32 });
+  const Steady = System.tick("rr/Steady", function* () {
+    (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: (yield* Time).tick }));
+  });
+
+  it.effect(
+    "names the first system after which the runs differ, or none before the first",
+    () =>
+      Effect.gen(function* () {
+        // What the game reads from outside the world, which no rewind puts back.
+        const outside = { leaking: false, n: 0 };
+        const Leaky = System.tick("rr/Leaky", function* () {
+          if (outside.leaking) {
+            outside.n++;
+          }
+          (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: outside.n }));
+        });
+        const After = System.tick("rr/After", function* () {
+          (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: 0 }));
+        });
+        const Bump = Action.define("rr/Bump");
+        const bump = Action.handler(Bump, function* () {
+          outside.n++;
+          (yield* Commands.spawns(Mark)).spawn(Mark.of({ n: outside.n }));
+        });
+        const reins = yield* App.steer(
+          App.define({ systems: [Steady, Leaky, After], handlers: [bump] })
+        ).pipe(Seed.withSeed(0));
+        expect(yield* Timeline.rerun(reins, DELTA)).toBeUndefined();
+        outside.leaking = true;
+        expect(yield* Timeline.rerun(reins, DELTA)).toEqual({
+          tick: 2,
+          system: "rr/Leaky",
+        });
+        outside.leaking = false;
+        yield* reins.app.enqueue(Bump);
+        expect(yield* Timeline.rerun(reins, DELTA)).toEqual({
+          tick: 3,
+          system: undefined,
+        });
+        expect(reins.app.time.tick).toBe(3);
+      })
+  );
+
+  it.effect("fails as the tick does when both runs fail alike", () =>
+    Effect.gen(function* () {
+      const Failing = System.tick("rr/Failing", function* () {
+        return yield* Effect.fail("always" as const);
+      });
+      const reins = yield* App.steer(
+        App.define({ systems: [Steady, Failing] })
+      ).pipe(Seed.withSeed(0));
+      expect(yield* Effect.exit(Timeline.rerun(reins, DELTA))).toEqual(
+        Exit.fail("always")
+      );
+    })
+  );
+
+  it.effect(
+    "fails as its first run did when that run alone failed and both ran the same",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const Once = Action.define("rr/Once");
+        // It dies before the first system, and the tick goes on.
+        const once = Action.handler(Once, function* () {
+          calls++;
+          if (calls === 1) {
+            return yield* Effect.die(new Error("the first call alone"));
+          }
+        });
+        const reins = yield* App.steer(
+          App.define({ systems: [Steady], handlers: [once] })
+        ).pipe(Seed.withSeed(0));
+        yield* reins.app.enqueue(Once);
+        expect(yield* thrown(Timeline.rerun(reins, DELTA))).toThrow(
+          /the first call alone/u
+        );
+        expect(calls).toBe(2);
+      })
+  );
+
+  it.effect(
+    "hashes the world in its two runs alone, and runs no tick but the reins'",
+    () =>
+      Effect.gen(function* () {
+        const reins = yield* App.steer(CoinGame, { hashEvery: 0 }).pipe(
+          Seed.withSeed(5)
+        );
+        const { app } = reins;
+        const hashed = vi.spyOn(partsOf(app).world, "_fullHash");
+        expect(yield* Timeline.rerun(reins, DELTA)).toBeUndefined();
+        // Before the first system, then after each, in each run.
+        const twice = 2 * (1 + app.systemOrder.length);
+        expect(hashed).toHaveBeenCalledTimes(twice);
+        // A tick that nothing runs twice is hashed by nobody.
+        yield* reins.tick(DELTA);
+        expect(hashed).toHaveBeenCalledTimes(twice);
+        // Code that holds the app alone can't run its tick this way.
+        expect(
+          yield* thrown(Timeline.rerun({ app, tick: () => Effect.void }, DELTA))
+        ).toThrow(/a tick that is not its reins/u);
+        expect(app.time.tick).toBe(2);
       })
   );
 });

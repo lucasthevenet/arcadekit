@@ -1,0 +1,108 @@
+{
+  "name": "@arcadekit/net",
+  "version": "0.0.0",
+  "description": "Plays an arcadekit game on several machines: sessions, lobbies, transports and a relay",
+  "keywords": [
+    "arcadekit",
+    "browser-games",
+    "effect",
+    "game",
+    "gamedev",
+    "multiplayer",
+    "netcode"
+  ],
+  "homepage": "https://arcadekit.dev",
+  "bugs": "https://github.com/lucasthevenet/arcadekit/issues",
+  "license": "MIT",
+  "author": "Lucas Thevenet",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/net"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./Drift": {
+      "source": "./src/Drift.ts",
+      "types": "./dist/Drift.d.ts",
+      "default": "./dist/Drift.js"
+    },
+    "./Lobby": {
+      "source": "./src/Lobby.ts",
+      "types": "./dist/Lobby.d.ts",
+      "default": "./dist/Lobby.js"
+    },
+    "./Message": {
+      "source": "./src/Message.ts",
+      "types": "./dist/Message.d.ts",
+      "default": "./dist/Message.js"
+    },
+    "./Relay": {
+      "source": "./src/Relay.ts",
+      "types": "./dist/Relay.d.ts",
+      "default": "./dist/Relay.js"
+    },
+    "./Relay/Cloudflare": {
+      "source": "./src/Relay/Cloudflare.ts",
+      "types": "./dist/Relay/Cloudflare.d.ts",
+      "default": "./dist/Relay/Cloudflare.js"
+    },
+    "./Session": {
+      "source": "./src/Session.ts",
+      "types": "./dist/Session.d.ts",
+      "default": "./dist/Session.js"
+    },
+    "./Transport": {
+      "source": "./src/Transport.ts",
+      "types": "./dist/Transport.d.ts",
+      "default": "./dist/Transport.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "bun check --no-script -p . && bun check --no-script -p bench",
+    "bench": "tsx --conditions=source bench/net.ts",
+    "bench:compare": "tsx --conditions=source bench/compare.ts"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@alchemy.run/test": "2.0.0-beta.87",
+    "@effect/platform-browser": "~4.1.4",
+    "@types/ws": "^8.18.2",
+    "alchemy": "2.0.0-beta.87",
+    "arcadekit": "workspace:^",
+    "effect": "~4.1.4",
+    "tsx": "^4.23.15",
+    "ws": "^8.23.0"
+  },
+  "peerDependencies": {
+    "@alchemy.run/cloudflare": "^2.0.0-beta.87",
+    "alchemy": "^2.0.0-beta.87",
+    "arcadekit": "workspace:^",
+    "effect": "~4.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "alchemy": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

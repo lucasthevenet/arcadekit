@@ -9,9 +9,9 @@
  * has sent its own and the tick is final, and stops with `Drifted` at the
  * first tick whose hashes differ.
  */
+import type * as Action from "arcadekit/Action";
 import { Data } from "effect";
 
-import type * as Action from "../Action.ts";
 import type { Made } from "./Message.ts";
 
 /**

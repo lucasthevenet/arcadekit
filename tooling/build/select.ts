@@ -34,6 +34,7 @@ export const READS: Readonly<Record<string, readonly RegExp[]>> = {
   // Each globs its package's source, so a new module is in its list.
   "packages/arcadekit/test/Entries.test.ts": [/^packages\/arcadekit\/src\//u],
   "packages/effect-ui/test/Entries.test.ts": [/^packages\/effect-ui\/src\//u],
+  "packages/net/test/Entries.test.ts": [/^packages\/net\/src\//u],
   "packages/three/test/Entries.test.ts": [/^packages\/three\/src\//u],
   "examples/page/src/page.test.ts": [/^examples\/page\/src\//u],
   // Runs the compiler on a game that imports both packages.
@@ -71,6 +72,8 @@ export const READS_ONLY_WHAT_IT_IMPORTS: Readonly<Record<string, string>> = {
   "tooling/lint/plugin.test.ts": "writes the workspaces it lints to a temporary folder",
   "website/src/lib/dead-links.test.ts": "writes the sites it checks to a temporary folder",
   "packages/arcadekit/test/Policy.test.ts": "runs policyGame.ts, which it imports",
+  "packages/net/test/Cloudflare.test.ts":
+    "runs gameRelay.ts, which it imports, in workerd, and writes what Alchemy keeps to a temporary folder",
 };
 
 /**

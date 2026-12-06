@@ -11,9 +11,9 @@
  * the Node relay of `examples/relay`, the Worker of
  * `examples/relay-cloudflare` with `/rooms` after it, or one of your own.
  */
+import { Lobby, Message, Relay, Session, Transport } from "@arcadekit/net";
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
 import { Action, App, Field, Seed, Singleton, World } from "arcadekit";
-import { Lobby, Message, Relay, Session, Transport } from "arcadekit/Net";
 import { Console, Effect, Fiber, Random, Result, Schema } from "effect";
 
 const base = process.argv[2];

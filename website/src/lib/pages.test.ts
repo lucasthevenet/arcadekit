@@ -46,15 +46,26 @@ describe("the site's pages", () => {
     expect(pages.packages.map((page) => [page.file, page.link])).toStrictEqual([
       ["packages/arcadekit/package.json", "/reference/arcadekit"],
       ["packages/effect-ui/package.json", "/reference/effect-ui"],
+      ["packages/net/package.json", "/reference/net"],
       ["packages/three/package.json", "/reference/three"],
     ]);
     expect(pages.packages.map((page) => page.title)).toStrictEqual([
       "arcadekit",
       "@arcadekit/effect-ui",
+      "@arcadekit/net",
       "@arcadekit/three",
     ]);
     expect(pages.packages[1]?.modules).toStrictEqual(["Arcade"]);
     expect(pages.packages[2]?.modules).toStrictEqual([
+      "Drift",
+      "Lobby",
+      "Message",
+      "Relay",
+      "Relay/Cloudflare",
+      "Session",
+      "Transport",
+    ]);
+    expect(pages.packages[3]?.modules).toStrictEqual([
       "Assets",
       "Batch",
       "Camera",
@@ -139,6 +150,7 @@ describe("the sidebar", () => {
     );
     expect(groups.map((group) => group.label)).toStrictEqual([
       "arcadekit",
+      "@arcadekit/net",
       "@arcadekit/three",
       "@arcadekit/effect-ui",
     ]);
@@ -153,7 +165,7 @@ describe("the sidebar", () => {
       },
       { label: "Storage", items: ["reference/arcadekit/Ecs"] },
     ]);
-    expect(groups[1]?.items).toStrictEqual([
+    expect(groups[2]?.items).toStrictEqual([
       { label: "Overview", link: "/reference/three" },
       {
         label: "Core",
