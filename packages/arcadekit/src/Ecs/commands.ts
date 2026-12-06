@@ -78,6 +78,8 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
    * when first needed, so that commands nobody asks pay nothing for it.
    */
   private walked = false;
+  /** The world's `_changes` when `despawns` was last walked. */
+  private walkedAt = 0;
 
   /** Makes an empty buffer for `world`. */
   constructor(readonly world: World) {}
@@ -136,9 +138,13 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
    *
    * The first call works out what the despawns queued so far take with them,
    * as `World.despawn` finds it, and a despawn queued after it is worked out
-   * as it is queued: a call is a lookup.
+   * as it is queued: a call is a lookup. A change of the world's entities
+   * made since has the next call work it out again.
    */
   despawning(entity: Entity | Id): boolean {
+    if (this.walked && this.walkedAt !== this.world._changes) {
+      this.renote();
+    }
     if (!this.walked) {
       this.walk();
     }
@@ -197,9 +203,19 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
     }
   }
 
+  /** Works `despawns` out again from the queue, as the world is now. */
+  private renote(): void {
+    this.despawns.clear();
+    this.walked = false;
+    for (const cmd of this.ops) {
+      this.note(cmd);
+    }
+  }
+
   /** Adds to `despawns` what the despawns queued so far take. */
   private walk(): void {
     this.walked = true;
+    this.walkedAt = this.world._changes;
     // A copy: what a walk adds to the set is walked already.
     for (const queued of Array.from(this.despawns)) {
       this.world._taken(queued, this.despawns);
@@ -249,11 +265,7 @@ export class CommandBuffer<Id extends Entity | Spawned = Entity> {
     // Worked out again from the commands that are left, after what the
     // released spawns took with them.
     if (discarded && this.despawns.size > 0) {
-      this.despawns.clear();
-      this.walked = false;
-      for (const cmd of this.ops) {
-        this.note(cmd);
-      }
+      this.renote();
     }
   }
 
