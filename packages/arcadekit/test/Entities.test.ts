@@ -48,8 +48,6 @@ const xs = (view: Query.ViewOf<typeof Rocks>): number[] => {
   return found.toSorted((a, b) => a - b);
 };
 
-// --- a stage begun by rules that each read what the one before spawned -------
-
 /** A rock one step east of each hero. */
 const placeRocks = (
   entities: ChangingEntities<"en/Rock" | "en/Position">,
@@ -122,10 +120,7 @@ describe("Entities", () => {
             plugins: [Plugin.make("en/Stage", { setup: beginStage(seen) })],
           })
         ).pipe(Seed.withSeed(0));
-        // The first hero by its id, and both by a query, as soon as spawned.
         expect(seen).toEqual([{ x: 0, z: 0 }, 2]);
-        // A rock east of each hero, at 1 and 4, and a shrine wherever no
-        // rock is.
         expect(yield* stageOf(app)).toEqual([
           [1, 4],
           [0, 2, 3, 5],
@@ -239,8 +234,6 @@ describe("Entities", () => {
           }
           return { each, placed };
         });
-        // Applied at the call: each summon is found in the tick it is called.
-        // Its id has no entity before, and has one after.
         const applied = yield* found(true);
         expect(applied.each).toEqual([1, 2, 2, 2]);
         expect(applied.placed).toEqual([
@@ -249,7 +242,6 @@ describe("Entities", () => {
           undefined,
           { x: 11, z: 0 },
         ]);
-        // Left until the system finishes: found a tick late.
         const late = yield* found(false);
         expect(late.each).toEqual([0, 1, 2, 2]);
         expect(late.placed).toEqual([undefined, undefined]);
@@ -351,7 +343,7 @@ describe("Entities", () => {
         );
         Action.handler(
           Build,
-          // @ts-expect-error nor does it despawn at once
+          // @ts-expect-error
           function* () {
             (yield* Entities).despawn(
               (yield* Query.View(Rocks)).entities()[0]!
@@ -363,7 +355,6 @@ describe("Entities", () => {
             Rock,
             Position.of({ x: 7, z: 0 })
           );
-          // Asked for as an option, `Entities` is out of its requirements.
           const entities = Option.getOrThrow(
             yield* Effect.serviceOption(Entities)
           );
@@ -495,17 +486,16 @@ describe("Entities", () => {
       const rock = entities.spawn(Rock, Position.of({ x: 0, z: 0 }));
       // @ts-expect-error Entities.spawns was not given moss
       entities.spawn(Rock, Mossy);
-      // @ts-expect-error nor does it add it
+      // @ts-expect-error
       entities.add(rock, Mossy);
       const bare = yield* Entities;
       // @ts-expect-error yield* Entities despawns and removes
       bare.spawn(Rock);
-      // @ts-expect-error and adds nothing
+      // @ts-expect-error
       bare.add(rock, Mossy);
       bare.remove(rock, Mossy);
       bare.despawn(rock);
     });
-    // A rule typed for what it spawns takes entities that spawn more.
     expectTypeOf<ChangingEntities<"en/Rock" | "en/Position">>().toExtend<
       ChangingEntities<"en/Rock">
     >();

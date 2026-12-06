@@ -434,8 +434,9 @@ export const changed: {
  *
  * - List a system that watches for a component after the systems that spawn or
  *   add it in the same tick, those that ask for it with `Commands.spawns` or
- *   `Entities.spawns`. Otherwise it sees the entities a tick late. `App.define` and `Plugin.make`
- *   refuse a list the other way round. See `System.Misordered`.
+ *   `Entities.spawns`. Otherwise it sees the entities a tick late. `App.define`
+ *   and `Plugin.make` refuse a list the other way round. See
+ *   `System.Misordered`.
  *
  * @category Combinators
  */
