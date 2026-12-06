@@ -36,7 +36,7 @@ import type {
 } from "./Ecs/component.ts";
 import type { AddsOf } from "./Query.ts";
 import { World } from "./Services.ts";
-import type { Sim, Spawning } from "./Services.ts";
+import type { ChangingEntities, Sim, Spawning } from "./Services.ts";
 import { whole } from "./ServicesHanded.ts";
 import {
   defining,
@@ -259,9 +259,20 @@ export const scoped = <V extends string, N extends string, S extends V>(
 };
 
 /**
- * Gives every entity a system's commands spawn the tags of these values of a
- * state, as `State.scoped` returns them, so that they are named once and no
- * spawn leaves them off.
+ * The commands or the entities `State.scoping` was given, which spawn and add
+ * the tags `T` too.
+ */
+type Scoping<H, T extends string> =
+  H extends ChangingEntities<infer C extends string>
+    ? ChangingEntities<C | T>
+    : H extends Spawning<infer C extends string>
+      ? Spawning<C | T>
+      : never;
+
+/**
+ * Gives every entity a system spawns the tags of these values of a state, as
+ * `State.scoped` returns them, so that they are named once and no spawn
+ * leaves them off.
  *
  *   const commands = yield* Commands.spawns(Player, Wall, Coin).pipe(
  *     State.scoping(Phase, "playing", "paused")
@@ -276,28 +287,35 @@ export const scoped = <V extends string, N extends string, S extends V>(
  *
  * **Details**
  *
- * - It pipes on `Commands.spawns`. The commands add, despawn and remove as
+ * - It pipes on `Commands.spawns` and on `Entities.spawns`, and returns what
+ *   it was given. The commands or the entities add, despawn and remove as
  *   they did, and only what they spawn gets the tags.
  * - The tags are in the system's requirements, as those `Commands.spawns`
  *   names, so a system that watches one with `Query.added` is listed after.
  * - A value known only when the system runs, such as the level a state is
  *   in, works as a literal does: `State.scoping(Level, (yield* State.Reader(Level)).value)`.
- * - Piped twice, the commands give the tags of both.
+ * - Piped twice, the commands or the entities give the tags of both.
  *
  * @category Combinators
  */
 export const scoping = <V extends string, N extends string, const S extends V>(
   state: State<V, N>,
   ...values: readonly [S, ...S[]]
-): (<C extends string, E, R>(
-  self: Effect.Effect<Spawning<C>, E, R>
+): (<H extends Spawning<never> | ChangingEntities<never>, E, R>(
+  self: Effect.Effect<H, E, R>
 ) => Effect.Effect<
-  Spawning<C | `${N}.Scoped.${S}`>,
+  Scoping<H, `${N}.Scoped.${S}`>,
   E,
   R | AddsOf<`${N}.Scoped.${S}`>
 >) => {
   const tags = values.map((value) => scoped(state, value));
-  return (self) => Effect.map(self, (commands) => scopingOf(commands, tags));
+  return <H extends Spawning<never> | ChangingEntities<never>, E, R>(
+    self: Effect.Effect<H, E, R>
+  ) =>
+    Effect.map(
+      self,
+      (spawner) => scopingOf(spawner, tags) as Scoping<H, `${N}.Scoped.${S}`>
+    );
 };
 
 /**

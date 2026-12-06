@@ -7,7 +7,8 @@ import type { Spawned } from "./Ecs/Spawned.ts";
 import type { World as EcsWorld } from "./Ecs/World.ts";
 import * as Query from "./Query.ts";
 import { LoadRefused } from "./Save.ts";
-import type { Spawning } from "./Services.ts";
+import type { ChangingEntities, Spawning } from "./Services.ts";
+import { taggingEntities } from "./ServicesHanded.ts";
 import type { Move, Reader, Setter, State } from "./State.ts";
 
 /** A value's tag, and the query of the entities that have it. */
@@ -331,23 +332,27 @@ class Scoping implements Spawning<string> {
 }
 
 /**
- * @internal The same commands, giving what they spawn these tags too, beside
- * those of any scoping they already had.
+ * @internal The same commands or entities, giving what they spawn these tags
+ * too, beside those of any scoping they already had.
  */
 export const scopingOf = (
-  commands: object,
+  spawner: object,
   tags: readonly ComponentDef[]
-): Spawning<string> => {
-  if (commands instanceof Scoping) {
-    return new Scoping(commands.buffer, [
-      ...commands.tags,
-      ...tags.filter((tag) => !commands.tags.includes(tag)),
+): Spawning<string> | ChangingEntities<string> => {
+  if (spawner instanceof Scoping) {
+    return new Scoping(spawner.buffer, [
+      ...spawner.tags,
+      ...tags.filter((tag) => !spawner.tags.includes(tag)),
     ]);
   }
-  if (!(commands instanceof CommandBuffer)) {
+  if (spawner instanceof CommandBuffer) {
+    return new Scoping(spawner, tags);
+  }
+  const entities = taggingEntities(spawner, tags);
+  if (entities === undefined) {
     throw new Error(
-      "State.scoping was given something that is not an app's commands. Pipe it on yield* Commands.spawns(...), in the code of the tick."
+      "State.scoping was given something that is neither an app's commands nor its entities. Pipe it on yield* Commands.spawns(...) or yield* Entities.spawns(...), in the code of the tick."
     );
   }
-  return new Scoping(commands, tags);
+  return entities;
 };

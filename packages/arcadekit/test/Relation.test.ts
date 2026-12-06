@@ -529,6 +529,34 @@ describe("a despawn queued on commands", () => {
     expect(world.entityCount).toBe(0);
   });
 
+  it("says so of what the world has changed since it was first asked", () => {
+    const world = new EcsWorld();
+    const commands = new CommandBuffer(world);
+    const parent = body(world);
+    const kid = childOf(world, parent);
+    const other = body(world);
+    commands.despawn(parent);
+    expect(commands.despawning(kid)).toBe(true);
+
+    const born = world.spawn(Body, ChildOf.of({ target: parent }));
+    expect(commands.despawning(born)).toBe(true);
+    world.add(kid, ChildOf.of({ target: other }));
+    expect(commands.despawning(kid)).toBe(false);
+    world.remove(born, ChildOf);
+    expect(commands.despawning(born)).toBe(false);
+    world.add(other, ChildOf.of({ target: parent }));
+    expect([other, kid].map((entity) => commands.despawning(entity))).toEqual([
+      true,
+      true,
+    ]);
+
+    const all = [parent, kid, other, born];
+    const despawning = all.map((entity) => commands.despawning(entity));
+    expect(despawning).toEqual([true, true, true, false]);
+    commands.apply();
+    expect(all.map((entity) => !world.isAlive(entity))).toEqual(despawning);
+  });
+
   it("says so of an entity that a command queued after it gives a relation to what it takes", () => {
     const world = new EcsWorld();
     const commands = new CommandBuffer(world);

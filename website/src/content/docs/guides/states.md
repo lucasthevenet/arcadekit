@@ -117,7 +117,7 @@ export const Rules = Plugin.make("game/Rules", {
 
 `State.onTransition(Phase, { from, to }, name, body)` is an enter hook of `to` that runs only when the game comes from `from`, one value or a list of them. `StartRun` runs on a move from the menu, and not on a resume from `"paused"`. It never runs on the game's first tick, which comes from no value.
 
-`State.scoping(Phase, "playing", "paused")`, piped on `Commands.spawns`, gives every entity those commands spawn the tags of `"playing"` and `"paused"`, so the run's scope is named once. The hero and the walls stay while the game is paused, and are despawned when it goes back to the menu. Going to `"playing"` from there starts a new run:
+`State.scoping(Phase, "playing", "paused")`, piped on `Commands.spawns`, gives every entity those commands spawn the tags of `"playing"` and `"paused"`, so the run's scope is named once. It pipes on `Entities.spawns` the same way, for a hook that reads back what it spawned. The hero and the walls stay while the game is paused, and are despawned when it goes back to the menu. Going to `"playing"` from there starts a new run:
 
 ```ts title="run.test.ts"
 import { expect, it } from "@effect/vitest";

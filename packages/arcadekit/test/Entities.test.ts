@@ -549,6 +549,177 @@ describe("Entities", () => {
       })
   );
 
+  it.effect(
+    "says false of an add or a remove that changed nothing, and of an add whose target is gone",
+    () =>
+      Effect.gen(function* () {
+        const HeldBy = Component.relation("en/Carried", {
+          onTargetDespawn: "despawn",
+        });
+        const said: unknown[] = [];
+        yield* App.make(
+          App.define({
+            plugins: [
+              Plugin.make("en/Moss", {
+                setup: Effect.gen(function* () {
+                  const entities = yield* Entities.spawns(
+                    Rock,
+                    Mossy,
+                    Position,
+                    HeldBy
+                  );
+                  const world = yield* World;
+                  const hand = entities.spawn(Position.of({ x: 0, z: 0 }));
+                  const rock = entities.spawn(Rock);
+                  const held = entities.spawn(Rock);
+                  said.push(
+                    entities.add(rock, Mossy),
+                    entities.remove(rock, Mossy),
+                    entities.remove(rock, Mossy),
+                    entities.add(held, HeldBy.of({ target: hand })),
+                    entities.despawn(rock),
+                    entities.add(rock, Mossy),
+                    entities.remove(rock, Rock)
+                  );
+                  entities.remove(held, HeldBy);
+                  entities.despawn(hand);
+                  said.push(
+                    entities.add(held, HeldBy.of({ target: hand })),
+                    world.isAlive(held)
+                  );
+                }),
+              }),
+            ],
+          })
+        ).pipe(Seed.withSeed(0));
+        expect(said).toEqual([
+          true,
+          true,
+          false,
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+        ]);
+      })
+  );
+
+  it.effect(
+    "has Commands say an entity is despawning that Entities gave a relation to one that goes",
+    () =>
+      Effect.gen(function* () {
+        const HeldBy = Component.relation("en/Gripped", {
+          onTargetDespawn: "despawn",
+        });
+        const said: unknown[] = [];
+        const app = yield* App.make(
+          App.define({
+            plugins: [
+              Plugin.make("en/Grip", {
+                setup: Effect.gen(function* () {
+                  const entities = yield* Entities.spawns(Hero, Rock, HeldBy);
+                  const commands = yield* Commands;
+                  const hero = entities.spawn(Hero);
+                  const loose = entities.spawn(Rock);
+                  commands.despawn(hero);
+                  said.push(commands.despawning(loose));
+                  const held = entities.spawn(
+                    Rock,
+                    HeldBy.of({ target: hero })
+                  );
+                  entities.add(loose, HeldBy.of({ target: hero }));
+                  said.push(
+                    commands.despawning(held),
+                    commands.despawning(loose)
+                  );
+                  entities.remove(loose, HeldBy);
+                  said.push(commands.despawning(loose));
+                }),
+              }),
+            ],
+          })
+        ).pipe(Seed.withSeed(0));
+        expect(said).toEqual([false, true, true, false]);
+        const world = yield* app.read(World);
+        expect(world.entityCount).toBe(1);
+      })
+  );
+
+  it.effect(
+    "gives what it spawns a state's scope with State.scoping, read back at once and gone when the state is left",
+    () =>
+      Effect.gen(function* () {
+        const Level = State.define("en/Floor", ["menu", "stage"]);
+        const Zone = State.define("en/Zone", ["cave", "peak"]);
+        const stage = State.scoped(Level, "stage");
+        const cave = State.scoped(Zone, "cave");
+        const Go = Action.define("en/Go");
+        const go = Action.handler(Go, function* () {
+          (yield* State.Setter(Level)).set("stage");
+        });
+        const Back = Action.define("en/Back");
+        const back = Action.handler(Back, function* () {
+          (yield* State.Setter(Level)).set("menu");
+        });
+        const seen: unknown[] = [];
+        const Enter = State.onEnter(Level, "stage", "en/Enter", function* () {
+          const entities = yield* Entities.spawns(Rock, Position).pipe(
+            State.scoping(Level, "stage"),
+            State.scoping(Zone, "cave")
+          );
+          expectTypeOf(entities).toEqualTypeOf<
+            ChangingEntities<
+              | "en/Rock"
+              | "en/Position"
+              | "en/Floor.Scoped.stage"
+              | "en/Zone.Scoped.cave"
+            >
+          >();
+          const world = yield* World;
+          const rock = entities.spawn(Rock, Position.of({ x: 1, z: 0 }));
+          entities.add(rock, Position.of({ x: 2, z: 0 }));
+          seen.push(
+            world.has(rock, stage),
+            world.has(rock, cave),
+            (yield* Query.View(Rocks)).count()
+          );
+        });
+        const app = yield* App.make(
+          App.define({ systems: [Enter], handlers: [go, back] })
+        ).pipe(Seed.withSeed(0));
+        const rocks = Effect.gen(function* () {
+          return (yield* app.read(Query.View(Rocks))).count();
+        });
+        yield* app.dispatch(Go);
+        yield* app.tick(1);
+        expect(seen).toEqual([true, true, 1]);
+        expect(yield* rocks).toBe(1);
+        yield* app.dispatch(Back);
+        yield* app.tick(1);
+        expect(yield* rocks).toBe(0);
+      })
+  );
+
+  it("names the scope State.scoping gives in the system's requirements, so a watcher of it is listed after", () => {
+    const Level = State.define("en/Storey", ["menu", "stage"]);
+    const stage = State.scoped(Level, "stage");
+    const Spawn = System.tick("en/Spawn", function* () {
+      (yield* Entities.spawns(Rock).pipe(State.scoping(Level, "stage"))).spawn(
+        Rock
+      );
+    });
+    const Late = System.tick("en/Late", function* () {
+      (yield* Query.View(Query.all().pipe(Query.added(stage)))).count();
+    });
+    App.define(
+      // @ts-expect-error the watcher would see the scoped rock a tick late
+      { systems: [Late, Spawn] }
+    );
+    expect(App.define({ systems: [Spawn, Late] }).systems).toHaveLength(2);
+  });
+
   describe("in a game that spawns, despawns and applies its commands every tick", () => {
     const Grove = Singleton.define(
       "en/Grove",

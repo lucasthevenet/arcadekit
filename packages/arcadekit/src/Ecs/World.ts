@@ -318,6 +318,11 @@ export class World {
 
   /** @internal Depth of query iteration in progress. */
   _iterating = 0;
+  /**
+   * @internal How many times the world's entities have changed, wrapped to 32
+   * bits. What is worked out from who points at whom holds while it stays.
+   */
+  _changes = 0;
   /** The loops whose accessors are out, until the world's entities change. */
   private readonly handedOut: Loop[] = [];
   /**
@@ -3106,6 +3111,7 @@ export class World {
     if (this.handedOut.length > 0) {
       this.retractAccessors();
     }
+    this._changes = (this._changes + 1) | 0;
   }
 
   /** @internal A loop hands out accessors, which the world's next change of its entities retracts. */
