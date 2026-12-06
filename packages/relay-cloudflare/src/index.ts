@@ -7,14 +7,17 @@
  * connects, `Relay.anyone`, and answers nothing else. `@arcadekit/relay-cloudflare/alchemy`
  * declares it with Alchemy, with this module as its main, so a game that
  * needs nothing more writes only its `alchemy.run.ts`. A game that proves
- * who connects, or answers more requests, writes a main module of its own:
+ * who connects, answers more requests or sets the caps of its rooms writes a
+ * main module of its own:
  *
- *   export { RelayRoom } from "@arcadekit/relay-cloudflare";
+ *   export class RelayRoom extends Room {
+ *     static override readonly options = { maxPeers: 16 };
+ *   }
  *   export default relay<Env>({ prove, routes });
  */
 import { relay } from "./Worker.ts";
 
-export { RelayRoom } from "./Room.ts";
+export { RelayRoom, Room } from "./Room.ts";
 export type { Handler, Options } from "./Worker.ts";
 export { relay };
 

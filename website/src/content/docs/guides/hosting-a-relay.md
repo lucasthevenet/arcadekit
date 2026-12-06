@@ -186,12 +186,32 @@ export default Alchemy.Stack(
 - `name` defaults to `"Relay"`, and `main` to the package's own Worker: `relay()`, with no `prove` and no `routes`.
 - The rooms' binding is `RELAY_ROOMS`, a Durable Object namespace of `RelayRoom`.
 
+### Set the caps of the rooms
+
+The rooms of `RelayRoom` take the defaults in the table above: 8 peers, any name, and messages of 65,536 bytes at most. A game that wants other caps writes the Worker's main module, and exports a class of its own as `RelayRoom`, which extends `Room` and sets its `options`:
+
+```ts sketch
+// src/worker.ts
+import { Room, relay } from "@arcadekit/relay-cloudflare";
+
+export class RelayRoom extends Room {
+  static override readonly options = { maxPeers: 16 };
+}
+
+export default relay();
+```
+
+- `options` holds the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the relay uses them.
+- The class keeps the name `RelayRoom`, since the rooms' binding names that class.
+- A game that also proves who connects exports `relay({ prove, routes })` as the default. `Relay("Relay", { main: "./src/worker.ts" })` declares the Worker with the module, as above.
+
 ### How the room works
 
 A host that sleeps between messages calls `join`, `forward`, `joined` and `left` itself, and stores the connected members somewhere durable.
 
 - The room keeps nothing in memory. Cloudflare hibernates a Durable Object between messages while it keeps the object's sockets open. Each socket carries its member as an attachment, which the room reads back on every call. The four functions need nothing more.
 - A peer refused there is rejected with the HTTP status before a socket exists, so it learns only that it didn't connect.
+- The others in a room are told that a peer left when its socket ends: with a close, with no close frame, or with an error, as when the peer breaks the WebSocket protocol or sends a frame larger than workerd reads.
 - The package targets Alchemy 2.0.0-beta.87.
 
 Behind an API Gateway on AWS, a function per event calls the same functions, and a table stores the connected members: `join` and `joined` on connect, `forward` on each message, and `left` on disconnect, with the member's row deleted.

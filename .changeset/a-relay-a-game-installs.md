@@ -22,4 +22,16 @@ export default Alchemy.Stack(
 
 A game that proves who connects, or answers more requests, writes a main module of its own, exports `relay({ prove, routes })` as its default and `RelayRoom` beside it, and passes it as `Relay("Relay", { main, env })`. The front door hands the room the name `prove` gave in a header it sets or removes on every request, so a peer cannot set it.
 
+A game that wants other caps for its rooms than the defaults of `Relay.Options` exports a `RelayRoom` of its own from the same main module, a class that extends `Room` and sets its `options`:
+
+```ts
+import { Room, relay } from "@arcadekit/relay-cloudflare";
+
+export class RelayRoom extends Room {
+  static override readonly options = { maxPeers: 16 };
+}
+
+export default relay();
+```
+
 The package takes `@arcadekit/net` as a peer, so the relay a game deploys runs the `Relay` its pages run. A release of `@arcadekit/net` that breaks its messages releases this package with the new range, and the relay changes once the game deploys it again.

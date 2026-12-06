@@ -32,13 +32,38 @@ const present = (state: DurableObjectState): Present[] =>
 const membersOf = (sockets: readonly Present[]): Relay.Member[] =>
   sockets.map(({ member }) => member);
 
-/** Sends each delivery to the socket of the member it is for. */
+/**
+ * Sends each delivery to the socket of the member it is for. A socket that
+ * has sent its close, as one whose message the room refused, stays listed
+ * until it ends, and a send to it throws. The others still get theirs, and
+ * the room tells them that the peer left when its socket ends.
+ */
 const deliver = (
   deliveries: readonly Relay.Delivery[],
   sockets: readonly Present[]
 ): void => {
   for (const { data, to } of deliveries) {
-    sockets.find(({ member }) => member.peer === to.peer)?.socket.send(data);
+    try {
+      sockets.find(({ member }) => member.peer === to.peer)?.socket.send(data);
+    } catch (error) {
+      // workerd throws a TypeError for a send after close(), and for nothing
+      // else on a socket the room accepted.
+      if (!(error instanceof TypeError)) {
+        throw error;
+      }
+    }
+  }
+};
+
+/** Tells the others in the room that the member of a socket that ended left. */
+const leave = (state: DurableObjectState, socket: WebSocket): void => {
+  const gone: unknown = socket.deserializeAttachment();
+  if (isMember(gone)) {
+    // The others, by name: the socket that ended may still be listed.
+    const others = present(state).filter(
+      ({ member }) => member.peer !== gone.peer
+    );
+    deliver(Relay.left(gone, membersOf(others)), others);
   }
 };
 
@@ -49,18 +74,43 @@ const refusalOf = <A>(failed: Exit.Failure<A, Relay.Refused>): Relay.Refused =>
   );
 
 /**
- * A room of the relay, as a Durable Object. The Worker's main module exports
- * it by this name, `RelayRoom`, beside its default.
+ * The class of a relay's rooms, each a Durable Object that admits peers and
+ * passes on their messages as `Relay.join` and `Relay.forward` do with the
+ * class's `options`: how many peers a room takes, which names it admits, and
+ * the longest message. A game that sets other caps than `RelayRoom`'s
+ * exports a class that extends `Room`, by the name `RelayRoom`, beside its
+ * default:
+ *
+ *   export class RelayRoom extends Room {
+ *     static override readonly options = { maxPeers: 16 };
+ *   }
+ *   export default relay<Env>({ prove });
  *
  * @category Models
  */
-export class RelayRoom extends DurableObject {
+export class Room extends DurableObject {
+  /**
+   * The options of `Relay.join` and `Relay.forward` that the rooms of this
+   * class take. A class that extends `Room` sets its own. Defaults to none,
+   * which leaves each as `Relay.Options` says.
+   */
+  static readonly options: Relay.Options = {};
+
+  /** The options of this room's class, read as Cloudflare makes the room. */
+  private readonly options: Relay.Options;
+
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    this.options = new.target.options;
+  }
+
   override fetch(request: Request): Response {
     const everyone = present(this.ctx);
     const joined = Relay.join(
       request.url,
       provenOf(request),
-      membersOf(everyone)
+      membersOf(everyone),
+      this.options
     );
     if (Exit.isFailure(joined)) {
       // Turned away at the door, with the status and the reason. A page
@@ -89,7 +139,12 @@ export class RelayRoom extends DurableObject {
       return;
     }
     const everyone = present(this.ctx);
-    const deliveries = Relay.forward(from, data, membersOf(everyone));
+    const deliveries = Relay.forward(
+      from,
+      data,
+      membersOf(everyone),
+      this.options
+    );
     if (Exit.isFailure(deliveries)) {
       const refused = refusalOf(deliveries);
       socket.close(refused.code, refused.reason);
@@ -106,15 +161,26 @@ export class RelayRoom extends DurableObject {
     // The others hear first. A peer that dropped with no close frame comes
     // with 1006, a code `close` may not answer with, and a room that closed
     // first would never be told that the peer left.
-    const gone: unknown = socket.deserializeAttachment();
-    if (isMember(gone)) {
-      // The others, by name: the closing socket may still be listed.
-      const others = present(this.ctx).filter(
-        ({ member }) => member.peer !== gone.peer
-      );
-      deliver(Relay.left(gone, membersOf(others)), others);
-    }
+    leave(this.ctx, socket);
     // Nothing to forget: the socket was all there was of the peer.
     socket.close(code, reason);
   }
+
+  /**
+   * A socket whose peer broke the WebSocket protocol, or sent a frame larger
+   * than workerd reads, ends here and not in `webSocketClose`.
+   */
+  override webSocketError(socket: WebSocket): void {
+    leave(this.ctx, socket);
+  }
 }
+
+/**
+ * A room of the relay, as a Durable Object, with the options of `Room`: it
+ * admits 8 peers of any names, and messages of 65,536 bytes at most. The
+ * Worker's main module exports it by this name, `RelayRoom`, beside its
+ * default.
+ *
+ * @category Models
+ */
+export class RelayRoom extends Room {}

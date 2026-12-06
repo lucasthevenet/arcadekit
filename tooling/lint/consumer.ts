@@ -7,7 +7,8 @@
 // entry: the same module at run time, and a value of its module's type (#389).
 //
 // @arcadekit/relay-cloudflare runs in workerd and under the Alchemy CLI, not in this Node: a
-// game's main module and its stack are compiled instead, in relay/, against Cloudflare's types.
+// game's main modules, one with rooms of its own caps, and its stack are compiled instead, in
+// relay/, against Cloudflare's types.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -110,6 +111,18 @@ export default relay<Env>({
 `
 );
 writeFileSync(
+  path.join(relay, "capped.ts"),
+  `import * as Relay from "@arcadekit/net/Relay";
+import { Room, relay } from "@arcadekit/relay-cloudflare";
+
+export class RelayRoom extends Room {
+  static override readonly options: Relay.Options = { maxPeers: 16, peers: ["ada", "grace"], maxLength: 1024 };
+}
+
+export default relay() satisfies ExportedHandler<{ readonly RELAY_ROOMS: DurableObjectNamespace }>;
+`
+);
+writeFileSync(
   path.join(relay, "stack.ts"),
   `import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Relay } from "@arcadekit/relay-cloudflare/alchemy";
@@ -148,7 +161,7 @@ writeFileSync(
       // Alchemy's own declarations are compiled with Node's types, which a Worker has not.
       skipLibCheck: true,
     },
-    files: ["worker.ts", "stack.ts"],
+    files: ["worker.ts", "capped.ts", "stack.ts"],
   })
 );
 

@@ -35,9 +35,11 @@ import { ROOMS, ROOM_CLASS } from "./Worker.ts";
  */
 export interface Props<Env extends Cloudflare.WorkerBindingProps> {
   /**
-   * The Worker's main module, for a game that proves who connects or answers
-   * more requests. It exports `relay(...)` as its default and re-exports
-   * `RelayRoom`. Defaults to the package's own, which proves nothing.
+   * The Worker's main module, for a game that proves who connects, answers
+   * more requests or sets the caps of its rooms. It exports `relay(...)` as
+   * its default and `RelayRoom` beside it: the package's, re-exported, or a
+   * class of its own that extends `Room`. Defaults to the package's own,
+   * which proves nothing.
    */
   readonly main?: string;
   /** More bindings, beside the rooms', for the game's own main module. */
