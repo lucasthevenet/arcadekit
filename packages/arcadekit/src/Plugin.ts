@@ -428,12 +428,14 @@ export const make = <
     /**
      * Services for the whole app, which its frame and input systems require.
      * The code of the tick requires only the built-in services and
-     * resources, since what a service keeps is no part of the world. While
-     * the layer builds, it can read the built-in services and use whatever
-     * the plugins in `plugins` provide. It is built again when a save is
-     * loaded, so `Commands`, `Entities`, `World.writes` and a query that
-     * writes don't compile here: spawn in `setup`. What it acquires is
-     * released when the app is closed.
+     * resources, since what a service keeps is no part of the world. It may
+     * provide a resource made with `Resource.required`, with
+     * `Resource.layer`, and then the app no longer requires it from
+     * outside. While the layer builds, it can read the built-in services and
+     * use whatever the plugins in `plugins` provide. It is built again when
+     * a save is loaded, so `Commands`, `Entities`, `World.writes` and a
+     * query that writes don't compile here: spawn in `setup`. What it
+     * acquires is released when the app is closed.
      */
     readonly layer?: System.LayerGated<L>;
     /**
