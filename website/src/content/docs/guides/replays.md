@@ -59,6 +59,7 @@ Each action holds its payload in JSON form and the tick it arrived at. Actions t
 
 `Replay.verify(recording, game)` makes an app of the game from how the recorded game began, plays the recording in it, and returns the app where the recording ends.
 
+- A recording holds how its game began and the actions, and nothing else that a run was made with. What differs from one run to the next beside the seed, such as the heroes picked, goes in as an action, which the log holds. A value that a layer provided to the game, such as a `Resource`, is provided to the replay again.
 - It takes no seed and no save, so a replay begins as the recorded game did. It also starts from the same state, since a game starts with what its plugins' `setup` spawns, and code outside the game can't spawn anything.
 - Each tick takes the delta it took when recorded, up to the recording's last tick, so a replay can't be given the wrong tick length or stop short.
 - A third argument gives the replay's app the rest of what `App.make` takes, such as `{ hashEvery: 1 }`.

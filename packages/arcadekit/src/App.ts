@@ -616,7 +616,8 @@ export interface Reins<E = never, HU = never> {
 /**
  * What a game is, as `App.define` takes it: its plugins, its own systems and
  * handlers, its version and the migrations of its saves. Nothing here
- * differs from one run of the game to the next.
+ * differs from one run of the game to the next. What does, beside the seed,
+ * such as the heroes picked, goes in as an action, which a recording holds.
  *
  * @category Options
  */

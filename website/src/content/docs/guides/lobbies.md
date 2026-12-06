@@ -130,13 +130,82 @@ export const meet = Effect.gen(function* () {
 
 `lobby.connect(session)` connects the session as `Transport.connect` does, over the lobby's own channel. It hands the session what the other players' sessions sent while this peer was still in the lobby, since a peer that hears the last word begins a moment before the others. A second `Transport.connect` on the program's transport would open a second socket under the same name, which a relay refuses with `Transport.Closed`. `lobby.connect` dies for a session made from anything but the lobby's start.
 
+## Bring the settings and picks into the game
+
+The lobby is outside the game, so the game learns what the peers agreed from an [action](events-and-actions.md), as it learns anything from outside. Each peer issues one action with the settings and its own pick, before it connects its session:
+
+```ts
+import { Lobby, Session } from "@arcadekit/net";
+import { Action, App, Field, Plugin, Seed, Singleton } from "arcadekit";
+import { Effect, Schema } from "effect";
+
+const Settings = Schema.Struct({ map: Schema.String });
+const Kind = Schema.Literals(["knight", "mage"]);
+type Kind = typeof Kind.Type;
+
+// What the game holds of the lobby: the map, and each player's hero by name.
+const Match = Singleton.define(
+  "duel/Match",
+  {
+    map: Field.json<string>(""),
+    heroes: Field.json<Readonly<Record<string, Kind>>>({}),
+  },
+  { map: "", heroes: {} }
+);
+
+class AlreadyIn extends Schema.TaggedError<AlreadyIn>()("AlreadyIn", {}) {}
+const Join = Action.define("duel/Join", {
+  payload: Schema.Struct({ map: Schema.String, hero: Kind }),
+  error: AlreadyIn,
+});
+const join = Action.handler(Join, function* ({ hero, map }, { from = "" }) {
+  const match = yield* Singleton.Write(Match);
+  if (from in match.heroes) {
+    return yield* AlreadyIn.make({});
+  }
+  match.map = map;
+  match.heroes = { ...match.heroes, [from]: hero };
+});
+const Duel = App.define({
+  plugins: [Plugin.make("duel/Rules", { handlers: [join] })],
+});
+
+export const play = Effect.gen(function* () {
+  const lobby = yield* Lobby.join({
+    me: "ada",
+    players: 2,
+    settings: Settings,
+    pick: Schema.Struct({ hero: Kind }),
+  });
+  const { picks, seed, settings, ...peers } = yield* lobby.start;
+  const session = yield* Session.make(Duel, { ...peers, hz: 60 }).pipe(
+    Seed.withSeed(seed)
+  );
+  // This peer's own pick. Every peer applies every peer's.
+  yield* session.app.enqueue(Join, {
+    map: settings.map,
+    hero: picks.get(peers.me)?.hero ?? "knight",
+  });
+  return yield* lobby.connect(session);
+});
+```
+
+Every peer applies each of these actions on the same tick, and the handler reads who issued one from `from`. The log holds them, so a [recording](replays.md) replays the game with nothing given beside it, and a save holds what the handlers wrote.
+
+- Each peer issues its own pick and no other's. `from` is that peer's name on every peer, so no payload says whose hero it is.
+- The lobby agreed on the settings, so every peer's action carries the same ones. The handler writes them each time, and the world is the same after the first.
+- The actions apply on the game's first tick, or `delay` ticks later in a session with a `delay`. A game that must not play before every player is in keeps a [state](states.md) for it, such as `"choosing"`, and its handler enters `"playing"` once each player has joined.
+- A plugin's `setup` runs before any action, so it can't spawn what depends on a pick. Spawn a player's hero in the handler, or in a hook of the state it enters.
+- A game of one begins the same way, with `app.enqueue` on the app it made. See [use the app while it runs](running-a-game.md#use-the-app-while-it-runs).
+- A [`Resource`](plugins.md#configure-a-plugin-with-a-resource) that a layer provides would reach a `setup`, but no recording holds it, and a replay would need the same layer again.
+
 ## What every peer agrees on
 
 The game begins on every peer with the same names, seed, settings and picks, before its first tick, and the sessions check it as they check any game: peers with other names stop with `Drift.Unlike`, and peers with another seed, other settings or other picks with `Drift.Drifted` on the state they begin from. See [detecting drift](detecting-drift.md).
 
 - A peer that joins or leaves in the moment the last player says it is ready can see the lobby otherwise than the others. A player says what it began with as it begins, and a peer that hears it begins with the same, or fails with `Lobby.Full` when it isn't among the players.
 - A player says it again whenever a peer speaks in the lobby or joins the room, for as long as its connection is open. A peer that lost the first saying, because its socket or the player's dropped, begins once the two hear each other again, and doesn't wait in the lobby for a game that began.
-- The lobby is outside the game. Nothing of it is in the world, a save or a replay: a game that uses its settings or picks builds them into the world as it begins, from `start.settings` and `start.picks`.
+- The lobby is outside the game. Nothing of it is in the world, a save or a replay. A game that uses its settings or picks [brings them in with an action](#bring-the-settings-and-picks-into-the-game).
 
 ## Read more
 
