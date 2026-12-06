@@ -180,6 +180,15 @@ const handlers = <R>(
       return {
         fetch: Effect.gen(function* () {
           const request = yield* HttpServerRequest;
+          // A request that opens no socket, as a link preview or a crawler
+          // sends, is no peer: workerd would refuse the socket the room
+          // answers it with, and leave its member in the room.
+          if (request.headers.upgrade?.toLowerCase() !== "websocket") {
+            return HttpServerResponse.text(
+              "A room of a relay for arcadekit games: connect with a WebSocket.",
+              { status: 426 }
+            );
+          }
           const everyone = yield* present;
           const member = yield* join(
             request.url,
@@ -268,7 +277,8 @@ const handlers = <R>(
  * of, as `Cloudflare.DurableObject` takes it. Renaming it later makes a new
  * namespace of rooms. The Worker hands a room each peer's request whole, and
  * the room proves who is asking with `prove`, never from a name the peer
- * chose.
+ * chose. A request that opens no socket, as a link preview or a crawler
+ * sends, is answered with 426 Upgrade Required and takes no seat.
  *
  * @category Constructors
  */
