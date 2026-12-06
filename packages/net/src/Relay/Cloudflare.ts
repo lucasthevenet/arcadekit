@@ -5,11 +5,11 @@
  *
  *   // src/worker.ts
  *   import * as Cloudflare from "@alchemy.run/cloudflare";
- *   import * as CF from "@arcadekit/net/Relay/Cloudflare";
+ *   import { Room } from "@arcadekit/net/Relay/Cloudflare";
  *   import { Effect } from "effect";
  *   import { HttpServerRequest } from "effect/http/HttpServerRequest";
  *
- *   export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
+ *   export class GameRoom extends Room("GameRoom", { maxPeers: 16 }) {}
  *
  *   export default Cloudflare.Worker(
  *     "Relay",
@@ -257,7 +257,7 @@ const handlers = <R>(
  * with the caps of `options`. A game extends it with a class of its own,
  * and binds that class in the Worker it writes:
  *
- *   export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
+ *   export class GameRoom extends Room("GameRoom", { maxPeers: 16 }) {}
  *
  *   // in the Worker's Effect
  *   const rooms = yield* GameRoom;

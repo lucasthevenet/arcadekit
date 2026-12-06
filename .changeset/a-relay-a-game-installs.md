@@ -6,11 +6,11 @@ A game that plays online installs its relay with `@arcadekit/net`, in place of a
 
 ```ts
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as CF from "@arcadekit/net/Relay/Cloudflare";
+import { Room } from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 
-export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
+export class GameRoom extends Room("GameRoom", { maxPeers: 16 }) {}
 
 export default Cloudflare.Worker(
   "Relay",

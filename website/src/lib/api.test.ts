@@ -277,7 +277,7 @@ describe.runIf(built)("a module's page", () => {
     expect(page).toContain("## Constructors\n\n### clip");
   });
 
-  it("imports a module under another name where its own is taken in the files that import it", () => {
+  it("imports a value of a module whose own name is taken in the files that import it", () => {
     const rooms = renderModule(
       readModule(
         REPO_ROOT,
@@ -290,7 +290,7 @@ describe.runIf(built)("a module's page", () => {
       "main"
     );
     expect(rooms).toContain(
-      'import * as CF from "@arcadekit/net/Relay/Cloudflare"'
+      'import { Room } from "@arcadekit/net/Relay/Cloudflare"'
     );
     expect(rooms).not.toContain(
       'import * as Cloudflare from "@arcadekit/net/Relay/Cloudflare"'

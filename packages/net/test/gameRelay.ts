@@ -10,13 +10,13 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as Relay from "../src/Relay.ts";
-import * as CF from "../src/Relay/Cloudflare.ts";
+import { Room } from "../src/Relay/Cloudflare.ts";
 
 /** Rooms with the default caps, which prove nothing of who connects. */
-export class OpenRooms extends CF.Room("OpenRooms") {}
+export class OpenRooms extends Room("OpenRooms") {}
 
 /** Rooms of two peers at most. */
-export class PairRooms extends CF.Room("PairRooms", { maxPeers: 2 }) {}
+export class PairRooms extends Room("PairRooms", { maxPeers: 2 }) {}
 
 /** Each session's token, and the one name it lets its holder play under. */
 export const Sessions = Cloudflare.KV.Namespace("Sessions");
@@ -25,7 +25,7 @@ export const Sessions = Cloudflare.KV.Namespace("Sessions");
  * Rooms that prove who connects: a peer with a token is the name its
  * session holds, and one with none a guest, under any free name.
  */
-export class ProvenRooms extends CF.Room("ProvenRooms", {
+export class ProvenRooms extends Room("ProvenRooms", {
   prove: Effect.gen(function* () {
     const sessions = yield* Cloudflare.KV.ReadNamespace(Sessions);
     return (request: HttpServerRequest) =>

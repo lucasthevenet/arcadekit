@@ -118,11 +118,11 @@ The game's Worker extends the rooms with a class of its own, and sends each peer
 
 ```ts title="src/worker.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as CF from "@arcadekit/net/Relay/Cloudflare";
+import { Room } from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 
-export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
+export class GameRoom extends Room("GameRoom", { maxPeers: 16 }) {}
 
 export default Cloudflare.Worker(
   "Relay",
@@ -169,7 +169,7 @@ export default Alchemy.Stack(
 
 ### Set the caps of the rooms
 
-`CF.Room(name, options)` takes the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the class uses them, and with none it has the defaults: 8 peers, any name, and messages of 65,536 bytes at most.
+`Room(name, options)` takes the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the class uses them, and with none it has the defaults: 8 peers, any name, and messages of 65,536 bytes at most.
 
 `name` names the rooms' binding, and the class Cloudflare makes each room of. Renaming it later starts a new namespace of rooms.
 
@@ -180,14 +180,14 @@ A room proves who connects with `prove`, beside the caps. Alchemy runs it once f
 ```ts
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Relay from "@arcadekit/net/Relay";
-import * as CF from "@arcadekit/net/Relay/Cloudflare";
+import { Room } from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 
 // Each session's token, and the one name it lets its holder play under.
 export const Sessions = Cloudflare.KV.Namespace("Sessions");
 
-export class GameRoom extends CF.Room("GameRoom", {
+export class GameRoom extends Room("GameRoom", {
   maxPeers: 16,
   prove: Effect.gen(function* () {
     const sessions = yield* Cloudflare.KV.ReadNamespace(Sessions);

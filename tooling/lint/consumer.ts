@@ -107,16 +107,16 @@ writeFileSync(
   path.join(cloudflare, "worker.ts"),
   `import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Relay from "@arcadekit/net/Relay";
-import * as CF from "@arcadekit/net/Relay/Cloudflare";
+import { Room } from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 export const Sessions = Cloudflare.KV.Namespace("Sessions");
 
-export class OpenRoom extends CF.Room("OpenRoom") {}
+export class OpenRoom extends Room("OpenRoom") {}
 
-export class GameRoom extends CF.Room("GameRoom", {
+export class GameRoom extends Room("GameRoom", {
   maxPeers: 16,
   peers: ["ada", "grace"],
   maxLength: 1024,
@@ -135,7 +135,7 @@ export class GameRoom extends CF.Room("GameRoom", {
 }) {}
 
 // @ts-expect-error A proof fails with a refusal, or not at all.
-export class Wrong extends CF.Room("Wrong", { prove: Effect.succeed(() => Effect.fail("no")) }) {}
+export class Wrong extends Room("Wrong", { prove: Effect.succeed(() => Effect.fail("no")) }) {}
 
 export default Cloudflare.Worker(
   "Relay",

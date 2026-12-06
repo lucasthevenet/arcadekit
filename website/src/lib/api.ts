@@ -764,12 +764,12 @@ const renderExport = (item: Export, repoUrl: string, branch: string) => {
 };
 
 /**
- * The modules a file imports under another name than their own, as the file that imports one
- * gives its own name to something else: a relay's rooms on Cloudflare are imported beside
- * Alchemy's library, which is `Cloudflare` there.
+ * The modules a file imports a value of, and not as a namespace, and the value: the file
+ * gives the module's own name to something else. A relay's rooms on Cloudflare are imported
+ * beside Alchemy's library, which is `Cloudflare` there.
  */
-const IMPORTED_AS: Readonly<Record<string, string>> = {
-  "@arcadekit/net/Relay/Cloudflare": "CF",
+const IMPORTED_BY_VALUE: Readonly<Record<string, string>> = {
+  "@arcadekit/net/Relay/Cloudflare": "Room",
 };
 
 /**
@@ -795,6 +795,8 @@ export const renderModule = (
       ].join("\n\n")
     );
   const own = module.name.split("/").at(-1);
+  const entry = `${module.packageName}/${module.name}`;
+  const value = IMPORTED_BY_VALUE[entry];
   return [
     ...(module.comment === "" ? [] : [module.comment]),
     [
@@ -802,8 +804,10 @@ export const renderModule = (
       ...(module.givenBy === undefined
         ? []
         : [`import { ${own} } from "${module.givenBy}"`, "// or"]),
-      // A module in a folder is imported by its own name: Audio, of Browser/Audio.
-      `import * as ${IMPORTED_AS[`${module.packageName}/${module.name}`] ?? own} from "${module.packageName}/${module.name}"`,
+      value === undefined
+        ? // A module in a folder is imported by its own name: Audio, of Browser/Audio.
+          `import * as ${own} from "${entry}"`
+        : `import { ${value} } from "${entry}"`,
       "```",
     ].join("\n"),
     ...sections,
