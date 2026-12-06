@@ -118,17 +118,17 @@ The game's Worker extends the rooms with a class of its own, and sends each peer
 
 ```ts title="src/worker.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Relay } from "@arcadekit/net/Relay/Cloudflare";
+import * as CF from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 
-export class GameRelay extends Relay("GameRelay", { maxPeers: 16 }) {}
+export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
 
 export default Cloudflare.Worker(
   "Relay",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const rooms = yield* GameRelay;
+    const rooms = yield* GameRoom;
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
@@ -169,7 +169,7 @@ export default Alchemy.Stack(
 
 ### Set the caps of the rooms
 
-`Relay(name, options)` takes the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the class uses them, and with none it has the defaults: 8 peers, any name, and messages of 65,536 bytes at most.
+`CF.Room(name, options)` takes the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the class uses them, and with none it has the defaults: 8 peers, any name, and messages of 65,536 bytes at most.
 
 `name` names the rooms' binding, and the class Cloudflare makes each room of. Renaming it later starts a new namespace of rooms.
 
@@ -179,15 +179,15 @@ A room proves who connects with `prove`, beside the caps. Alchemy runs it once f
 
 ```ts
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Refused, anyone } from "@arcadekit/net/Relay";
-import { Relay } from "@arcadekit/net/Relay/Cloudflare";
+import * as Relay from "@arcadekit/net/Relay";
+import * as CF from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 
 // Each session's token, and the one name it lets its holder play under.
 export const Sessions = Cloudflare.KV.Namespace("Sessions");
 
-export class GameRelay extends Relay("GameRelay", {
+export class GameRoom extends CF.Room("GameRoom", {
   maxPeers: 16,
   prove: Effect.gen(function* () {
     const sessions = yield* Cloudflare.KV.ReadNamespace(Sessions);
@@ -197,11 +197,11 @@ export class GameRelay extends Relay("GameRelay", {
         const token = searchParams.get("token");
         if (token === null) {
           // A guest, under any free name.
-          return anyone;
+          return Relay.anyone;
         }
         const peer = yield* sessions.get(token).pipe(Effect.orDie);
         if (peer === null) {
-          return yield* new Refused({
+          return yield* new Relay.Refused({
             reason: "not your name",
             message: "No session has that token.",
             status: 401,
@@ -217,7 +217,6 @@ export class GameRelay extends Relay("GameRelay", {
 - The check returns the one name the request may use, or `Relay.anyone` to let it take any free name. The room refuses a peer whose address asks for another name, with the HTTP status 403.
 - A check that fails with a `Relay.Refused` turns the peer away with its status and message.
 - The Worker hands the room the peer's request whole, and the room proves who it is from that request, never from a name the peer chose. A peer gets nothing past the check by what it sends.
-- `Relay` names the rooms here, so a Worker imports what it needs of `@arcadekit/net/Relay` by name.
 
 ### How the room works
 

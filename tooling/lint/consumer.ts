@@ -106,17 +106,17 @@ mkdirSync(cloudflare, { recursive: true });
 writeFileSync(
   path.join(cloudflare, "worker.ts"),
   `import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Refused, anyone } from "@arcadekit/net/Relay";
-import { Relay } from "@arcadekit/net/Relay/Cloudflare";
+import * as Relay from "@arcadekit/net/Relay";
+import * as CF from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 export const Sessions = Cloudflare.KV.Namespace("Sessions");
 
-export class OpenRelay extends Relay("OpenRelay") {}
+export class OpenRoom extends CF.Room("OpenRoom") {}
 
-export class GameRelay extends Relay("GameRelay", {
+export class GameRoom extends CF.Room("GameRoom", {
   maxPeers: 16,
   peers: ["ada", "grace"],
   maxLength: 1024,
@@ -126,23 +126,23 @@ export class GameRelay extends Relay("GameRelay", {
       Effect.gen(function* () {
         const token = new URL(request.url, "https://relay").searchParams.get("token");
         if (token === null) {
-          return anyone;
+          return Relay.anyone;
         }
         const peer = yield* sessions.get(token).pipe(Effect.orDie);
-        return peer ?? (yield* new Refused({ reason: "not your name", message: "No session.", status: 401, code: 1008 }));
+        return peer ?? (yield* new Relay.Refused({ reason: "not your name", message: "No session.", status: 401, code: 1008 }));
       });
   }).pipe(Effect.provide(Cloudflare.KV.ReadNamespaceBinding)),
 }) {}
 
 // @ts-expect-error A proof fails with a refusal, or not at all.
-export class Wrong extends Relay("Wrong", { prove: Effect.succeed(() => Effect.fail("no")) }) {}
+export class Wrong extends CF.Room("Wrong", { prove: Effect.succeed(() => Effect.fail("no")) }) {}
 
 export default Cloudflare.Worker(
   "Relay",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const open = yield* OpenRelay;
-    const game = yield* GameRelay;
+    const open = yield* OpenRoom;
+    const game = yield* GameRoom;
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;

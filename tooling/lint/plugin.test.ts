@@ -737,7 +737,7 @@ new RuleTester().run("entry-imports", plugin.rules["entry-imports"], {
     {
       name: "another entry of @arcadekit/net imports @arcadekit/net/Relay/Cloudflare",
       filename: "packages/net/src/Lobby.ts",
-      code: `import { Relay } from "./Relay/Cloudflare.ts";`,
+      code: `import * as CF from "./Relay/Cloudflare.ts";`,
       errors: 1,
     },
   ],

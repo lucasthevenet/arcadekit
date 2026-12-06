@@ -2,21 +2,21 @@
 "@arcadekit/net": minor
 ---
 
-A game that plays online installs its relay with `@arcadekit/net`, in place of a copy of `examples/relay-cloudflare`. `@arcadekit/net/Relay/Cloudflare` gives `Relay`, which makes the class of a relay's rooms: a Durable Object per room, declared with [Alchemy](https://alchemy.run), that admits peers and passes on their messages as `Relay.join` and `Relay.forward` do. A game extends it with a class of its own, with the caps of `Relay.Options`, and writes the Worker that sends each peer on to its room:
+A game that plays online installs its relay with `@arcadekit/net`, in place of a copy of `examples/relay-cloudflare`. `@arcadekit/net/Relay/Cloudflare` gives `Room`, which makes the class of a relay's rooms: a Durable Object per room, declared with [Alchemy](https://alchemy.run), that admits peers and passes on their messages as `Relay.join` and `Relay.forward` do. A game extends it with a class of its own, with the caps of `Relay.Options`, and writes the Worker that sends each peer on to its room:
 
 ```ts
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Relay } from "@arcadekit/net/Relay/Cloudflare";
+import * as CF from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 
-export class GameRelay extends Relay("GameRelay", { maxPeers: 16 }) {}
+export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
 
 export default Cloudflare.Worker(
   "Relay",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const rooms = yield* GameRelay;
+    const rooms = yield* GameRoom;
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;

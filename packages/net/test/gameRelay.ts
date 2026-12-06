@@ -9,14 +9,14 @@ import { Effect, Random } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { Refused, anyone } from "../src/Relay.ts";
-import { Relay } from "../src/Relay/Cloudflare.ts";
+import * as Relay from "../src/Relay.ts";
+import * as CF from "../src/Relay/Cloudflare.ts";
 
 /** Rooms with the default caps, which prove nothing of who connects. */
-export class OpenRooms extends Relay("OpenRooms") {}
+export class OpenRooms extends CF.Room("OpenRooms") {}
 
 /** Rooms of two peers at most. */
-export class PairRooms extends Relay("PairRooms", { maxPeers: 2 }) {}
+export class PairRooms extends CF.Room("PairRooms", { maxPeers: 2 }) {}
 
 /** Each session's token, and the one name it lets its holder play under. */
 export const Sessions = Cloudflare.KV.Namespace("Sessions");
@@ -25,7 +25,7 @@ export const Sessions = Cloudflare.KV.Namespace("Sessions");
  * Rooms that prove who connects: a peer with a token is the name its
  * session holds, and one with none a guest, under any free name.
  */
-export class ProvenRooms extends Relay("ProvenRooms", {
+export class ProvenRooms extends CF.Room("ProvenRooms", {
   prove: Effect.gen(function* () {
     const sessions = yield* Cloudflare.KV.ReadNamespace(Sessions);
     return (request: HttpServerRequest) =>
@@ -33,11 +33,11 @@ export class ProvenRooms extends Relay("ProvenRooms", {
         const { searchParams } = new URL(request.url, "https://relay");
         const token = searchParams.get("token");
         if (token === null) {
-          return anyone;
+          return Relay.anyone;
         }
         const peer = yield* sessions.get(token).pipe(Effect.orDie);
         if (peer === null) {
-          return yield* new Refused({
+          return yield* new Relay.Refused({
             reason: "not your name",
             message: "No session has that token.",
             status: 401,

@@ -4,20 +4,20 @@
  * to the room its address names, `/rooms/<room>?peer=<name>`.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Relay } from "@arcadekit/net/Relay/Cloudflare";
+import * as CF from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 // One Durable Object per room. Anyone may take any free name: a game that
 // proves who connects passes `prove` beside the caps.
-export class GameRelay extends Relay("GameRelay", { maxPeers: 16 }) {}
+export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
 
 export default Cloudflare.Worker(
   "Relay",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const rooms = yield* GameRelay;
+    const rooms = yield* GameRoom;
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;

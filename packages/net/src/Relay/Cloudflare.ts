@@ -1,21 +1,21 @@
 /**
  * The rooms of a relay on Cloudflare: a Durable Object per room, declared
- * with Alchemy (https://alchemy.run). A game extends `Relay` with a class of
+ * with Alchemy (https://alchemy.run). A game extends `Room` with a class of
  * its own, and writes the Worker that sends each peer on to its room:
  *
  *   // src/worker.ts
  *   import * as Cloudflare from "@alchemy.run/cloudflare";
- *   import { Relay } from "@arcadekit/net/Relay/Cloudflare";
+ *   import * as CF from "@arcadekit/net/Relay/Cloudflare";
  *   import { Effect } from "effect";
  *   import { HttpServerRequest } from "effect/http/HttpServerRequest";
  *
- *   export class GameRelay extends Relay("GameRelay", { maxPeers: 16 }) {}
+ *   export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
  *
  *   export default Cloudflare.Worker(
  *     "Relay",
  *     { main: import.meta.url },
  *     Effect.gen(function* () {
- *       const rooms = yield* GameRelay;
+ *       const rooms = yield* GameRoom;
  *       return {
  *         fetch: Effect.gen(function* () {
  *           const request = yield* HttpServerRequest;
@@ -48,12 +48,12 @@ import { Member, anyone, forward, join, joined, left } from "../Relay.ts";
 import type { Delivery, Options, Proven, Refused } from "../Relay.ts";
 
 /**
- * The options of `Relay`: the caps of `Relay.Options`, which every room of
+ * The options of `Room`: the caps of `Relay.Options`, which every room of
  * the class takes, and how a room proves who connects.
  *
  * @category Options
  */
-export interface RelayOptions<R = never> extends Options {
+export interface RoomOptions<R = never> extends Options {
   /**
    * Proves who a peer is from the request the game's Worker hands the room,
    * such as from a token or a session: the one name it may use, or
@@ -80,7 +80,7 @@ export interface RelayOptions<R = never> extends Options {
  * socket with, and what it does with each socket's events. A Worker reaches
  * it through its `fetch` alone.
  */
-type Room = {
+type Handlers = {
   readonly fetch: Effect.Effect<
     HttpServerResponse.HttpServerResponse,
     never,
@@ -137,10 +137,10 @@ const deliver = (
   );
 
 /** Makes a room, once for the class, and its handlers, each time Cloudflare wakes it. */
-const room = <R>(
-  options: RelayOptions<R>
+const handlers = <R>(
+  options: RoomOptions<R>
 ): Effect.Effect<
-  Effect.Effect<Room, never, RuntimeContext>,
+  Effect.Effect<Handlers, never, RuntimeContext>,
   never,
   R | Cloudflare.DurableObjectState
 > =>
@@ -257,10 +257,10 @@ const room = <R>(
  * with the caps of `options`. A game extends it with a class of its own,
  * and binds that class in the Worker it writes:
  *
- *   export class GameRelay extends Relay("GameRelay", { maxPeers: 16 }) {}
+ *   export class GameRoom extends CF.Room("GameRoom", { maxPeers: 16 }) {}
  *
  *   // in the Worker's Effect
- *   const rooms = yield* GameRelay;
+ *   const rooms = yield* GameRoom;
  *   // in its fetch, for /rooms/<room>?peer=<name>
  *   return yield* rooms.getByName(room).fetch(request);
  *
@@ -272,7 +272,7 @@ const room = <R>(
  *
  * @category Constructors
  */
-export const Relay = <R extends Cloudflare.DurableObjectServices = never>(
+export const Room = <R extends Cloudflare.DurableObjectServices = never>(
   name: string,
-  options: RelayOptions<R> = {}
-) => Cloudflare.DurableObject<Room>()(name, room(options));
+  options: RoomOptions<R> = {}
+) => Cloudflare.DurableObject<Handlers>()(name, handlers(options));
