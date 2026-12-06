@@ -225,7 +225,7 @@ const Wrap = System.tick("game/Wrap", function* () {
 ```
 
 - It throws when the query matches no entity, or more than one, and the error names the query and how many it matched. A game that may have none checks `count()` first.
-- Its accessors write as those of `each` do, and only what `Query.writes` names. They are the view's own, and read and write the entity until the world's entities change, when the system's commands are applied: read them in the system that asked, and ask again in the next. After the change, reading or writing one throws.
+- Its accessors write as those of `each` do, and only what `Query.writes` names. They are the view's own, and read and write the entity until the world's entities change, through `Entities` or when the system's commands are applied: read them before such a change, and ask again after it. After the change, reading or writing one throws.
 - A change query throws, since it has no one entity.
 - A tag is not a term, since it has no data: `Query.all(Position, Player)` doesn't compile. Require it with `Query.with`, as above, or take it as `Query.maybe(Player)` to be told whether an entity has it.
 
@@ -268,7 +268,7 @@ const Blast = System.tick("game/Blast", function* () {
 - It returns `undefined` for an entity the view doesn't match: one that is despawned, or that lacks a component the query asks for. It finds the entity whatever table holds it, and makes no object: a hit costs about a third of what `world.get` and `world.set` cost, which make one per call.
 - Its accessors write as those of `each` do, and only what `Query.writes` names. A write is that entity's: a change query that watches the term visits the entities written and no others, where `eachChunk` hands out rows it can't tell apart.
 - They are the view's own: the next `at` points the same ones at another entity, so read and write what one call hands out before asking for another. They are not the accessors of `each`, so `at` inside a loop of the same view leaves the loop where it was.
-- They read and write the entity until the world's entities change, when the system's commands are applied: read them in the system that asked, and ask again in the next. After the change, reading or writing one throws.
+- They read and write the entity until the world's entities change, through `Entities` or when the system's commands are applied: read them before such a change, and ask again after it. After the change, reading or writing one throws.
 - A change query throws, since it visits only what changed.
 - For a bulk loop over every entity, `each` and `eachChunk` cost far less per entity. Use `at` for the few a system reaches by id.
 

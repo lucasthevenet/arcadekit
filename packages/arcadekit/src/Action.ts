@@ -28,9 +28,10 @@
  * numbers drawn, the commands queued, the events and signals emitted and
  * the actions enqueued. The events the handler read are unread again, and
  * the stages between ticks hear none of what it emitted. A handler spawns
- * and despawns entities through `Commands`, since the `World` it is handed
- * has no `spawn`, and an `EcsWorld`'s `spawn` and similar methods throw while
- * a handler runs.
+ * and despawns entities through `Commands`, whose queue a refusal discards.
+ * A handler that requires `Entities`, which makes those changes at once,
+ * doesn't compile, and an `EcsWorld`'s `spawn` and similar methods throw
+ * while a handler runs.
  *
  * An action's schema validates its payload on every path into the game. It
  * also gives the payload the JSON form that the log, a save and the other
@@ -318,7 +319,7 @@ export function handler<
   A,
 >(
   action: Action<N, P, E>,
-  body: System.TickGated<
+  body: System.HandlerGated<
     Eff,
     (payload: P, origin: Origin) => Generator<Eff, A, never>
   >

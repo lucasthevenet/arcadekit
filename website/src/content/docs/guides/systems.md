@@ -22,10 +22,10 @@ const Movement = System.tick("game/Movement", function* () {
 });
 ```
 
-The body asks for what it needs with `yield*`. A query, a singleton, a state, an event and a signal are plain definitions, and a capability applied to one gives what the system uses: `Query.View(Moving)` a query's view, `Singleton.Read(Score)` and `Singleton.Write(Score)` a singleton's value, `State.Reader(Phase)` and `State.Setter(Phase)` a state, `Event.Reader(Collided)` and `Event.Emitter(Collided)` an event, and `Signal.Reader(Sparked)` and `Signal.Emitter(Sparked)` a signal, which only a system of the frame or the input stage reads. A resource and the services `Time`, `Random`, `Commands` and `World` are yielded as they are. A system of the frame or the input stage can also require a service of your own. Anything a system needs that no plugin provides becomes a requirement of the app, and a missing one is a compile error.
+The body asks for what it needs with `yield*`. A query, a singleton, a state, an event and a signal are plain definitions, and a capability applied to one gives what the system uses: `Query.View(Moving)` a query's view, `Singleton.Read(Score)` and `Singleton.Write(Score)` a singleton's value, `State.Reader(Phase)` and `State.Setter(Phase)` a state, `Event.Reader(Collided)` and `Event.Emitter(Collided)` an event, and `Signal.Reader(Sparked)` and `Signal.Emitter(Sparked)` a signal, which only a system of the frame or the input stage reads. A resource and the services `Time`, `Random`, `Commands`, `Entities` and `World` are yielded as they are. A system of the frame or the input stage can also require a service of your own. Anything a system needs that no plugin provides becomes a requirement of the app, and a missing one is a compile error.
 
 - A system finishes within its tick. A system that waits throws, and the error names it.
-- A system changes which entities exist only through `Commands`.
+- A system changes which entities exist only through `Entities`, at once, and through `Commands`, which a loop queues on. See [create and change entities](components.md#create-and-change-entities).
 - A system reacts to changes with a [change query](queries.md#visit-only-what-changed), not by comparing against a copy it keeps.
 - A system issues actions with the [`Actions` service](events-and-actions.md#issue-an-action-from-the-game). An action issued from a tick isn't logged, because a replay's own systems issue it again.
 
@@ -163,7 +163,7 @@ The error names both systems and says which to list after the other:
 - The check follows the order a tick runs: stage by stage, a plugin's dependencies before the plugin, and plugins before the app's own systems.
 - Hooks, handlers, and systems of the frame and input stages run at another moment. The check doesn't compare them with the tick's systems.
 - Write the list where you give it to `App.define` or `Plugin.make`. Write a system's stage out in `System.inStage`. The compiler can't read the order of a list or a stage held in a variable of a wider type, and refuses it when the order would matter.
-- The compiler learns what a system changes from what it requests: a query that names a component with `Query.writes`, `World.writes`, and `Commands.spawns`. A component an entity gains counts as written, so list a system that watches with `Query.changed` or `Query.added` after the systems that spawn or add the component.
+- The compiler learns what a system changes from what it requests: a query that names a component with `Query.writes`, `World.writes`, `Commands.spawns`, and `Entities.spawns`. A component an entity gains counts as written, so list a system that watches with `Query.changed` or `Query.added` after the systems that spawn or add the component.
 - The check doesn't cover `Query.Removed`. A despawn doesn't say which components its entity had. A system that reads removals therefore reads them a tick late when it is listed ahead of the system that despawns.
 
 ## Place a system in a stage

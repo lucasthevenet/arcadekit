@@ -82,7 +82,7 @@ Other values use a field type that declares how snapshots and the hash treat the
 
 ## Create and change entities
 
-`Hero.of({...})` creates a component value for a spawn. A system, a handler or a plugin's `setup` spawns through `Commands`, which it requests with the components it spawns. Code outside the simulation, such as a test or the entry point, can't change the world. It reads the world with `app.read`, and changes the game with an [action](events-and-actions.md), whose handler makes the change:
+`Hero.of({...})` creates a component value for a spawn. A system, a hook or a plugin's `setup` spawns through `Entities`, which spawns at once, or through `Commands`, which queues the spawn. An action's handler spawns through `Commands` alone. Each is requested with the components it spawns. Code outside the simulation, such as a test or the entry point, can't change the world. It reads the world with `app.read`, and changes the game with an [action](events-and-actions.md), whose handler makes the change:
 
 ```ts
 import {
@@ -126,7 +126,7 @@ const program = Effect.gen(function* () {
 });
 ```
 
-`app.read` runs an effect that requires only what reads: `World`, `Time`, a query that only reads, a singleton or a state. An effect that requires `Commands`, `World.writes` or a query that writes doesn't compile, and the error says to issue an action. The world that `app.read` gives has no `spawn`, `set` or `despawn`, and stays current, so read it once and keep it. Every change from outside is then in the action log, so a [replay](replays.md) reproduces it. See [determinism](../concepts/determinism.md).
+`app.read` runs an effect that requires only what reads: `World`, `Time`, a query that only reads, a singleton or a state. An effect that requires `Commands`, `Entities`, `World.writes` or a query that writes doesn't compile, and the error says to issue an action. The world that `app.read` gives has no `spawn`, `set` or `despawn`, and stays current, so read it once and keep it. Every change from outside is then in the action log, so a [replay](replays.md) reproduces it. See [determinism](../concepts/determinism.md).
 
 An id kept after its entity is despawned [refers to no entity](../concepts/entities-and-systems.md#an-id-is-an-index-and-a-generation), even once its slot is reused.
 
@@ -134,15 +134,19 @@ Inside the simulation, you name the components where you request what changes th
 
 | To | Request | Then |
 | --- | --- | --- |
-| Spawn an entity, or add a component | `yield* Commands.spawns(Bullet, Position)` | `commands.spawn(Bullet, Position.of({ x: 0, y: 0 }))`, `commands.add(entity, Bullet)` |
-| Despawn an entity, or remove a component | `yield* Commands` | `commands.despawn(entity)`, `commands.remove(entity, Bullet)` |
+| Spawn an entity, or add a component, at once | `yield* Entities.spawns(Bullet, Position)` | `entities.spawn(Bullet, Position.of({ x: 0, y: 0 }))`, `entities.add(entity, Bullet)` |
+| Despawn an entity, or remove a component, at once | `yield* Entities` | `entities.despawn(entity)`, `entities.remove(entity, Bullet)` |
+| Queue a spawn or an add, in a loop or a handler | `yield* Commands.spawns(Bullet, Position)` | `commands.spawn(Bullet, Position.of({ x: 0, y: 0 }))`, `commands.add(entity, Bullet)` |
+| Queue a despawn or a remove | `yield* Commands` | `commands.despawn(entity)`, `commands.remove(entity, Bullet)` |
 | Set a component of one entity by id | `yield* World.writes(Health)` | `world.set(target, Health, { hp: 3 })` |
 | Read one entity by id, or a singleton | `yield* World` | `world.get(target, Health)`, `world.has(target, Health)`, `world.isAlive(target)`, `world.live(hero.target)`, `world.singleton(Score)` |
 | Write every entity that matches | A query with [`Query.writes`](queries.md#name-what-a-query-writes) | `view.each((health) => { health.hp -= 1 })` |
 
 - Spawning, adding or setting a component you didn't name doesn't compile, and the error says where to name it.
 - The names tell the compiler what a system changes, so it can [check the order of your systems](systems.md#order-systems).
-- The world a system requests has no `spawn`, `despawn`, `add` or `remove`. The set of entities changes through `Commands` alone, which applies the change when the system finishes. Until then an entity queued to despawn is alive, and `commands.despawning(entity)` says it is queued, as it says of an entity that a [relation](relations.md) despawns with one that is.
+- The world a system requests has no `spawn`, `despawn`, `add` or `remove`. The set of entities changes through `Entities`, at once, and through `Commands`.
+- `Entities` throws inside a loop of a query, since a spawn or a despawn would move the rows the loop visits. An action's handler that requires `Entities` doesn't compile, since a refused action's commands are discarded and a change made at once could not be taken back. In both places, queue the change on `Commands`.
+- `Commands` applies its changes when the system finishes. To read them back in the same system, call `entities.flush()` after the loop. Until they are applied, an entity queued to despawn is alive, and `commands.despawning(entity)` says it is queued, as it says of an entity that a [relation](relations.md) despawns with one that is.
 
 A component added without a value is all zeros, but for the `initial` of each `json`, `schema` and `ref` field and for each `entity` field, which points at no entity, unless the component gives `initial` of its own. A number omitted from a value is 0, never `NaN`, and an entity omitted from one is none. `world.set` writes the fields you pass and leaves the others unchanged. Give `initial` to a component whose zeros are wrong, such as a size. It is the value the component has when added bare:
 
@@ -186,7 +190,7 @@ world.spawn(Rock, Transform3d.Position.of({ x: 4, y: 0, z: 0 })); // at 4
 
 - What a required component requires is filled in too. Of two values for one component, the one given at the spawn wins, then one written in `requires` over one it inherits, then the later.
 - Adding a component the entity already has fills in what it has lost since. Removing a required component is allowed, and leaves the rock without it.
-- `Commands.spawns(Rock)` names what `Rock` requires too, so a system that watches positions is [ordered](systems.md#order-systems) after one that spawns rocks.
+- `Commands.spawns(Rock)` and `Entities.spawns(Rock)` name what `Rock` requires too, so a system that watches positions is [ordered](systems.md#order-systems) after one that spawns rocks.
 - A relation can't be required, since there is no target to fill in, and neither can a singleton.
 - A save holds components and not the rule, so loading one fills nothing in. A replay recorded before a component required something spawns it without, and [drifts](replays.md) from a game that fills it in.
 

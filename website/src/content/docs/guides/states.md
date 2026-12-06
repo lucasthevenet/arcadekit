@@ -65,7 +65,7 @@ There is one transition per tick, and the last request before it wins. Requestin
 
 ## Run a hook on entering or leaving a state
 
-`State.onEnter(Phase, "playing", name, body)` and `State.onExit(Phase, "playing", name, body)` make a system that runs at that moment instead of every tick. Hooks for the same moment run in the order they are listed, and each hook's commands are applied before the next hook runs.
+`State.onEnter(Phase, "playing", name, body)` and `State.onExit(Phase, "playing", name, body)` make a system that runs at that moment instead of every tick. Hooks for the same moment run in the order they are listed, and each hook's commands are applied before the next hook runs. An enter hook that builds a level spawns through `Entities`, so it reads back each part it places and places the next by it.
 
 On the game's first tick, the enter hooks of the initial state run, followed in the same tick by any transition requested before it. A game loaded from a save doesn't run them again, because the save already holds their effects.
 

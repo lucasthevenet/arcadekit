@@ -431,16 +431,18 @@ export const make = <
      * resources, since what a service keeps is no part of the world. While
      * the layer builds, it can read the built-in services and use whatever
      * the plugins in `plugins` provide. It is built again when a save is
-     * loaded, so commands, `World.writes` and a query that writes don't
-     * compile here: spawn in `setup`. What it acquires is released when the
-     * app is closed.
+     * loaded, so `Commands`, `Entities`, `World.writes` and a query that
+     * writes don't compile here: spawn in `setup`. What it acquires is
+     * released when the app is closed.
      */
     readonly layer?: System.LayerGated<L>;
     /**
      * Runs once when a game starts fresh, after every plugin's layer is
-     * built, to spawn the initial entities. It must not wait or leave a fiber
-     * running when it ends, or `App.make` dies. It doesn't run when the app
-     * is loaded from a save, which already holds those entities. It runs as a
+     * built, to spawn the initial entities. Spawned through `Entities`, they
+     * are in the world at once, so the setup reads them back and places more
+     * by them. It must not wait or leave a fiber running when it ends, or
+     * `App.make` dies. It doesn't run when the app is loaded from a save,
+     * which already holds those entities. It runs as a
      * system of the tick does, so real time, `Frame`, sound, a view and the
      * devices don't compile here. An Effect whose requirements are a type
      * parameter bounded by `System.TickServices` passes too, as a helper

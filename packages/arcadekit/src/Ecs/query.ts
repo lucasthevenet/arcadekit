@@ -1411,9 +1411,9 @@ export class QueryView<D extends Terms = Terms> {
    * **Gotchas**
    *
    * The accessors are the view's own, as in `each`: they read and write the
-   * entity until the world's entities change, when the commands are applied.
-   * After that, reading or writing one throws. Ask for it again then, as a
-   * system does every tick.
+   * entity until the world's entities change, through `Entities` or when the
+   * commands are applied. After that, reading or writing one throws. Ask for
+   * it again then, as a system does every tick.
    */
   single(): [...AccessorsOf<D>, entity: Entity] {
     if (this.watching) {
@@ -1470,9 +1470,9 @@ export class QueryView<D extends Terms = Terms> {
    * before asking for another. They are not the accessors of `each`, so `at`
    * inside a loop of the same view leaves the loop where it was.
    *
-   * They read and write the entity until the world's entities change, when
-   * the system's commands are applied. After that, reading or writing one
-   * throws. Ask again then, as a system does every tick.
+   * They read and write the entity until the world's entities change, through
+   * `Entities` or when the system's commands are applied. After that, reading
+   * or writing one throws. Ask again then, as a system does every tick.
    */
   at(entity: Entity.Ref): [...AccessorsOf<D>, entity: Entity] | undefined {
     this.refresh();

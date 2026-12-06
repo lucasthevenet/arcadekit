@@ -27,7 +27,7 @@ import type { World as EcsWorld } from "./Ecs/World.ts";
 import type { ReadingEvents } from "./Event.ts";
 import type { Devices } from "./Input.ts";
 import type { Access, AddsOf, NameOf, WritesOf } from "./Query.ts";
-import { spawning, writing } from "./ServicesHanded.ts";
+import { changing, spawning, writing } from "./ServicesHanded.ts";
 import type * as Singleton from "./Singleton.ts";
 import type { Locals } from "./System.ts";
 
@@ -101,7 +101,8 @@ export interface ReadingWorld extends Pick<
   hash(options?: { readonly time?: boolean }): number;
   /**
    * Returns the entity of an id that `Commands.spawn` returned, once its spawn
-   * is applied, and undefined before. The world's reads take an `Entity`, not
+   * is applied, and undefined before. It is applied when the system finishes,
+   * or at `entities.flush()`. The world's reads take an `Entity`, not
    * a `Spawned` id.
    */
   placed(id: Spawned): Entity | undefined;
@@ -142,8 +143,9 @@ export interface ReadingWorld extends Pick<
  *   for an entity that doesn't have it. A component the world wasn't asked for
  *   doesn't compile, and the error says where to name it. A relation's
  *   `target` doesn't compile either. To change it, add the relation again with
- *   `Commands`.
- * - The set of entities changes through `Commands` alone.
+ *   `Entities` or `Commands`.
+ * - The set of entities changes through `Entities`, at once, and through
+ *   `Commands`, queued.
  *
  * **When to use**
  *
@@ -280,22 +282,26 @@ export class Me extends Context.Service<Me, string | undefined>()(
 ) {}
 
 /**
- * What `spawn` and `add` are told of a component their commands were not asked
- * for. Nothing of a relation given bare: `Targeted` tells that, and two
- * messages would make one `never`. As with `Settable`, `N` is only in the
- * types checked, so that commands that spawn more are commands that spawn
- * less.
+ * What `spawn` and `add` are told of a component the service `S` was not asked
+ * for, `Commands` or `Entities`. Nothing of a relation given bare: `Targeted`
+ * tells that, and two messages would make one `never`. As with `Settable`,
+ * `N` is only in the types checked, so that a service that spawns more is one
+ * that spawns less.
  */
-type Spawnable<I, N extends string> =
+type Spawnable<I, N extends string, S extends string> =
   unknown extends Targeted<I>
     ? [N] extends [never]
-      ? "These commands were asked for with yield* Commands, which despawn and remove. To spawn or add, ask for them with yield* Commands.spawns(...), naming each component this system spawns or adds."
+      ? Bare<S>
       : [(name: N) => void] extends [(name: NameOf<I>) => void]
         ? unknown
-        : Unspawned<NameOf<I>>
+        : Unspawned<NameOf<I>, S>
     : unknown;
-type Unspawned<C extends string> =
-  `Commands.spawns was not given "${C}". Add it where the commands are asked for: yield* Commands.spawns(...), with every component this system spawns or adds.`;
+type Bare<S extends string> =
+  `yield* ${S} despawns and removes. To spawn or add, ask with yield* ${S}.spawns(...), naming each component this system spawns or adds.`;
+type Unspawned<
+  C extends string,
+  S extends string,
+> = `${S}.spawns was not given "${C}". Add it where ${S} is asked for: yield* ${S}.spawns(...), with every component this system spawns or adds.`;
 
 // One component at a time, so that one whose requirements the compiler only
 // knows as `string` doesn't make the union `string` and hide the others'.
@@ -308,11 +314,12 @@ type Filled<D> = D extends unknown
 
 /**
  * The commands of a system or a handler, which change the set of entities.
- * They are queued, and applied when the system or handler finishes. They
- * despawn and remove, and they spawn and add the components named `N`, those
- * that `Commands.spawns` was given. Commands that spawn more are commands
- * that spawn less, so a plain function typed `Spawning<"game/Spark">` takes
- * the commands of any system that spawns sparks, and others.
+ * They are queued, and applied when the system or handler finishes, or at
+ * `entities.flush()`. They despawn and remove, and they spawn and add
+ * the components named `N`, those that `Commands.spawns` was given. Commands
+ * that spawn more are commands that spawn less, so a plain function typed
+ * `Spawning<"game/Spark">` takes the commands of any system that spawns
+ * sparks, and others.
  *
  * @category Models
  */
@@ -320,27 +327,29 @@ export interface Spawning<in N extends string> {
   /**
    * Queues a new entity with these components, and returns its id at once.
    * The id is a `Spawned` id, since the entity is placed when the system
-   * finishes. The commands and a component's value take it, and the world's
-   * reads don't.
+   * finishes, or at `entities.flush()`. The commands and a
+   * component's value take it, and the world's reads don't.
    */
   spawn<const I extends readonly ComponentInput[]>(
     ...inputs: {
-      readonly [K in keyof I]: I[K] & Targeted<I[K]> & Spawnable<I[K], N>;
+      readonly [K in keyof I]: I[K] &
+        Targeted<I[K]> &
+        Spawnable<I[K], N, "Commands">;
     }
   ): Spawned;
   /** Queues a component to add to an entity, or a relation to point elsewhere. */
   add<const I extends ComponentInput>(
     entity: Entity | Spawned,
-    input: I & Targeted<I> & Spawnable<I, N>
+    input: I & Targeted<I> & Spawnable<I, N, "Commands">
   ): void;
   /** Queues an entity to despawn. */
   despawn(entity: Entity | Spawned): void;
   /**
    * Returns whether an entity is queued to despawn, or goes with one that is
-   * through a relation, at any depth. It stays alive until the system or
-   * handler finishes. Who points at whom is read from the world, and not
-   * from the queue: a relation that a command queued before the despawn
-   * adds, points elsewhere or removes counts once the commands are applied.
+   * through a relation, at any depth. It stays alive until the commands are
+   * applied. Who points at whom is read from the world, and not from the
+   * queue: a relation that a command queued before the despawn adds, points
+   * elsewhere or removes counts once the commands are applied.
    */
   despawning(entity: Entity | Spawned): boolean;
   /** Queues a component to remove from an entity. */
@@ -349,7 +358,9 @@ export interface Spawning<in N extends string> {
 
 /**
  * Deferred changes to the set of entities, applied when the current system
- * finishes.
+ * finishes, or earlier at `entities.flush()`. A loop over a query
+ * queues its changes here, since the world can't change under it. Outside a
+ * loop, `Entities` makes the same changes at once.
  *
  *   const commands = yield* Commands
  *   commands.despawn(entity)
@@ -384,6 +395,118 @@ export class Commands extends Context.Service<Commands, Spawning<never>>()(
   > =>
     Effect.map(Effect.service(Commands), (commands) =>
       spawning<NameOf<D[number]>>(commands)
+    );
+}
+
+/**
+ * The entities of a system, a hook or a plugin's setup, which change which
+ * entities exist at once. They despawn and remove, they apply what `Commands`
+ * has queued, and they spawn and add the components named `N`, those that
+ * `Entities.spawns` was given. As with `Spawning`, entities that spawn more
+ * are entities that spawn less, so a plain function typed
+ * `ChangingEntities<"game/Rock">` takes the entities of any system that
+ * spawns rocks, and others:
+ *
+ *   const placeRocks = (entities: ChangingEntities<"game/Rock" | "game/Position">, ...) => { ... }
+ *   placeRocks(yield* Entities.spawns(Rock, Position, Shrine), ...)
+ *
+ * @category Models
+ */
+export interface ChangingEntities<in N extends string> {
+  /**
+   * Spawns an entity with these components, and returns it. It is in the
+   * world when `spawn` returns: the world's reads take it, and a query finds
+   * it.
+   */
+  spawn<const I extends readonly ComponentInput[]>(
+    ...inputs: {
+      readonly [K in keyof I]: I[K] &
+        Targeted<I[K]> &
+        Spawnable<I[K], N, "Entities">;
+    }
+  ): Entity;
+  /** Adds a component to an entity, or points a relation elsewhere. */
+  add<const I extends ComponentInput>(
+    entity: Entity,
+    input: I & Targeted<I> & Spawnable<I, N, "Entities">
+  ): void;
+  /** Removes a component from an entity. */
+  remove(entity: Entity, def: ComponentDef): void;
+  /**
+   * Despawns an entity, and returns false when it was gone already. What
+   * points at it goes with it, or loses the relation, as each relation's
+   * `onTargetDespawn` says.
+   */
+  despawn(entity: Entity): boolean;
+  /**
+   * Applies what `Commands` has queued so far, in the order it was queued.
+   * Then `world.placed` gives the entity of each `Spawned` id it placed.
+   */
+  flush(): void;
+}
+
+/**
+ * Changes which entities exist, at once. An entity is in the world when
+ * `spawn` returns, so the code that spawned it reads it back with
+ * `world.get` and finds it with a query.
+ *
+ *   const entities = yield* Entities.spawns(Rock, Position)
+ *   const world = yield* World
+ *   const rock = entities.spawn(Rock, Position.of({ x: 1, z: 0 }))
+ *   world.get(rock, Position)?.x   // 1
+ *
+ * `yield* Entities` gives the same entities with no `spawn` and no `add`.
+ * They despawn, remove, and apply what `Commands` has queued:
+ *
+ *   const entities = yield* Entities
+ *   entities.despawn(rock)
+ *
+ * Naming the components puts them in the system's requirements, as
+ * `Commands.spawns` does, so a system that watches one with `Query.added` or
+ * `Query.changed` is listed after the systems that spawn it. See
+ * `System.Misordered`.
+ *
+ * **When to use**
+ *
+ * Use where the code goes on to read what it changed: a setup or a hook that
+ * places heroes, then rocks beside the heroes, then shrines clear of the
+ * rocks. A loop over a query can't change the world under itself, so it
+ * queues its changes on `Commands`. Those are applied when the system
+ * finishes, or at `entities.flush()` after the loop, for the same
+ * system to read them back.
+ *
+ * **Gotchas**
+ *
+ * - Each method throws inside a loop of a query, `each` or `eachChunk`,
+ *   whose rows a change would move. Queue the change on `Commands` there.
+ * - An action's handler can't require it, and queues on `Commands`: a refused
+ *   action's commands are discarded, and a change made at once could not be
+ *   taken back.
+ * - A change retracts the accessors that `single()` and `at()` handed out, and
+ *   using one throws. Ask the view again.
+ * - A change through `Entities` is made before anything still queued on
+ *   `Commands`.
+ *
+ * @category Services
+ */
+export class Entities extends Context.Service<
+  Entities,
+  ChangingEntities<never>
+>()("arcadekit/Services.Entities") {
+  /**
+   * Returns the entities with a `spawn` and an `add` for these components.
+   * What the components require is in the system's requirements too, since a
+   * spawn or an add fills it in, and a system that watches it is listed after.
+   */
+  static readonly spawns = <const D extends readonly ComponentDef[]>(
+    ..._defs: D
+  ): Effect.Effect<
+    ChangingEntities<NameOf<D[number]>>,
+    never,
+    Entities | AddsOf<NameOf<D[number]> | Filled<D[number]>>
+  > =>
+    Effect.map(Effect.service(Entities), (entities) =>
+      changing<NameOf<D[number]>>(entities)
     );
 }
 
@@ -457,6 +580,7 @@ export type BuiltIn =
   | Frame
   | Me
   | Commands
+  | Entities
   | Events
   | Actions
   | Random

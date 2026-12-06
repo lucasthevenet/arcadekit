@@ -35,6 +35,7 @@ import type { Access, Adds, Watches, WatchesAdded, Writes } from "./Query.ts";
 import type { Sim } from "./Services.ts";
 import type {
   Commands,
+  Entities,
   Events,
   Frame,
   Random,
@@ -217,6 +218,7 @@ export type TickServices =
   | World
   | Time
   | Commands
+  | Entities
   | Events
   | Actions
   | Random
@@ -231,6 +233,7 @@ type TickBan = Only<TickServices>;
 type FrameBan =
   | Sim
   | Commands
+  | Entities
   | Writes<string>
   | Adds<string>
   | Devices
@@ -239,13 +242,14 @@ type FrameBan =
 type InputBan =
   | Sim
   | Commands
+  | Entities
   | Writes<string>
   | Adds<string>
   | Frame
   | Player
   | Port
   | Scope.Scope;
-type LayerBan = Sim | Commands | Writes<string> | Adds<string>;
+type LayerBan = Sim | Commands | Entities | Writes<string> | Adds<string>;
 
 const TICK_MSG =
   "A tick reads and changes the simulation, and requires only its built-in services, queries, singletons, states, events and resources. Keep the game's state in the world (a cache that is rebuilt in a transient field of a singleton), make configuration a Resource, bring in what a Setting changes of the game with an action, draw and play with System.frame, and read the devices with System.input." as const;
@@ -264,7 +268,8 @@ type Body<Eff, Ban, Msg extends string, A = void> = [
 
 /**
  * `Ok` when a tick may require `Eff`, and the refusal otherwise. `System.tick`,
- * `State.onEnter`, `Action.handler` and a plugin's `setup` use it.
+ * `State.onEnter` and a plugin's `setup` use it, and `HandlerGated` for an
+ * action's handler.
  *
  * @category Type-level
  */
@@ -275,6 +280,25 @@ export type TickGated<
   Body<Eff, TickBan, typeof TICK_MSG> extends () => Generator<Eff, void, never>
     ? Ok
     : Body<Eff, TickBan, typeof TICK_MSG>;
+
+const HANDLER_MSG =
+  "An action's handler changes which entities exist through Commands, and cannot require Entities: a refused action's commands are discarded, and a change Entities made at once could not be taken back." as const;
+
+/**
+ * `Ok` when an action's handler may require `Eff`, and the refusal otherwise.
+ * A handler may require what a tick may, but `Entities`. `Action.handler`
+ * uses it.
+ *
+ * @category Type-level
+ */
+export type HandlerGated<
+  Eff extends Effect.Effect<unknown, unknown, unknown>,
+  Ok,
+> = [Extract<GenServices<Eff>, Entities>] extends [never]
+  ? TickGated<Eff, Ok>
+  : {
+      readonly [K in typeof HANDLER_MSG]: Extract<GenServices<Eff>, Entities>;
+    };
 
 /**
  * The body of a system of the tick.
@@ -340,16 +364,16 @@ export type LayerGated<L extends Layer.Layer<never, unknown, unknown>> =
  * Defines a system of the tick, in the `"update"` stage.
  *
  * The body can require what a tick provides: `World`, `Time`, `Commands`,
- * `Events`, `Actions` and `Random`, the queries, singletons, states, events
- * and resources it yields, the controls that `Input.controls` declares, and
- * `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads`, which `Input.plugin`
- * provides. Anything else does not compile. `Frame`, `Sound`, `View`,
- * `Assets`, `Input.Devices` and `Input.rebind` are real time, and belong to
- * `System.frame` or `System.input`. So does `Me`, which differs from peer to
- * peer while every peer runs the same tick. A service of the game's own would
- * hold what no save, rewind or refused action sees. Keep the game's state in
- * the world, and a cache rebuilt from it in a `Field.transient` field of a
- * singleton.
+ * `Entities`, `Events`, `Actions` and `Random`, the queries, singletons,
+ * states, events and resources it yields, the controls that `Input.controls`
+ * declares, and `Input.Keyboard`, `Input.Pointer` and `Input.Gamepads`, which
+ * `Input.plugin` provides. Anything else does not compile. `Frame`, `Sound`,
+ * `View`, `Assets`, `Input.Devices` and `Input.rebind` are real time, and
+ * belong to `System.frame` or `System.input`. So does `Me`, which differs from
+ * peer to peer while every peer runs the same tick. A service of the game's
+ * own would hold what no save, rewind or refused action sees. Keep the game's
+ * state in the world, and a cache rebuilt from it in a `Field.transient` field
+ * of a singleton.
  *
  * The body is wrapped with `Effect.gen` once, and the same Effect runs on
  * every tick.
@@ -384,10 +408,11 @@ export function tick<
  * between ticks, and leaves the world as it found it.
  *
  * `System.inStage("preFrame")` or `System.inStage("postFrame")` moves it
- * within the frame. Requiring `Commands`, `World.writes`, a writing query,
- * `Event.Emitter`, `State.Setter`, `Singleton.Write`, `Input.Devices` or a
- * `Scope` does not compile. A system has no scope of its own, so what it
- * would open, such as with `Assets.load`, has nowhere to be released.
+ * within the frame. Requiring `Commands`, `Entities`, `World.writes`, a
+ * writing query, `Event.Emitter`, `State.Setter`, `Singleton.Write`,
+ * `Input.Devices` or a `Scope` does not compile. A system has no scope of its
+ * own, so what it would open, such as with `Assets.load`, has nowhere to be
+ * released.
  *
  * @category Constructors
  */
@@ -412,10 +437,10 @@ export function frame<
  * Defines a system of the input stage. It reads `Input.Devices` and enqueues
  * actions just before a tick, and leaves the world as it found it.
  *
- * Requiring `Commands`, `World.writes`, a writing query, `Event.Emitter`,
- * `State.Setter`, `Singleton.Write`, `Frame`, `Sound`, `View` or a
- * `Scope` does not compile. Reading a bundle of `Assets` does, so an input system can issue an
- * action once the assets are there.
+ * Requiring `Commands`, `Entities`, `World.writes`, a writing query,
+ * `Event.Emitter`, `State.Setter`, `Singleton.Write`, `Frame`, `Sound`,
+ * `View` or a `Scope` does not compile. Reading a bundle of `Assets` does, so
+ * an input system can issue an action once the assets are there.
  *
  * @category Constructors
  */
@@ -902,9 +927,9 @@ type Unplaced<U, All> =
  * `Query.added` for spawns and adds.
  *
  * What a system writes, adds and watches is in its requirements, from what it
- * yields: a query, `World.writes` and `Commands.spawns`. Nothing is declared
- * beside them. Hooks and systems of the frame and input stages run at another
- * moment, and are not checked against the tick's.
+ * yields: a query, `World.writes`, `Commands.spawns` and `Entities.spawns`.
+ * Nothing is declared beside them. Hooks and systems of the frame and input
+ * stages run at another moment, and are not checked against the tick's.
  *
  * **Gotchas**
  *

@@ -93,7 +93,8 @@ export type ColumnsOf<C> =
  * - An add fills in only what the entity lacks, so adding the component
  *   again gives back a requirement that was removed. Removing a required
  *   component is allowed, and leaves this one.
- * - `Commands.spawns` names what it fills in, for the order of systems.
+ * - `Commands.spawns` and `Entities.spawns` name what it fills in, for the
+ *   order of systems.
  * - A relation can't be required, and neither can a singleton.
  * - A save holds what was filled in, and loading one fills nothing in. A
  *   replay recorded before a component required something drifts from a
