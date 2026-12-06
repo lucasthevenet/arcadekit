@@ -40,18 +40,25 @@ for peer in effect @effect/platform-browser three @types/three; do
 done
 mkdir -p "$consumer/node_modules/@effect"
 ln -s "$(readlink -f "$root/packages/effect-ui/node_modules/@effect/ui")" "$consumer/node_modules/@effect/ui"
-for peer in alchemy @alchemy.run/cloudflare @cloudflare/workers-types; do
-  mkdir -p "$(dirname "$consumer/node_modules/$peer")"
-  ln -s "$(readlink -f "$root/packages/relay-cloudflare/node_modules/$peer")" "$consumer/node_modules/$peer"
-done
+# Every entry but @arcadekit/net/Relay/Cloudflare loads with no Alchemy installed, as a game that
+# hosts no relay installs none. Then Alchemy, for the game's relay that consumer.ts writes.
 if ! node "$root/tooling/lint/consumer.ts" "$consumer"; then
   failed+=("consumer(run time)")
 fi
+for peer in alchemy @alchemy.run/cloudflare; do
+  mkdir -p "$(dirname "$consumer/node_modules/$peer")"
+  ln -s "$(readlink -f "$root/packages/net/node_modules/$peer")" "$consumer/node_modules/$peer"
+done
+mkdir -p "$consumer/node_modules/@cloudflare"
+ln -s "$(readlink -f "$root/packages/relay-cloudflare/node_modules/@cloudflare/workers-types")" "$consumer/node_modules/@cloudflare/workers-types"
 if ! "$root/node_modules/.bin/tsc" -p "$consumer"; then
   failed+=("consumer(types)")
 fi
 if ! "$root/node_modules/.bin/tsc" -p "$consumer/relay"; then
   failed+=("consumer(relay types)")
+fi
+if ! "$root/node_modules/.bin/tsc" -p "$consumer/cloudflare"; then
+  failed+=("consumer(cloudflare types)")
 fi
 
 if ((${#failed[@]} > 0)); then
