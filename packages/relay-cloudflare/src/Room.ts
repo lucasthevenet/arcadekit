@@ -104,8 +104,8 @@ export class RelayRoom extends DurableObject {
     reason: string
   ): void {
     // The others hear first. A peer that dropped with no close frame comes
-    // with 1006, a code `close` may not answer with: the example's room
-    // closed first, and a dropped peer's room was never told it left.
+    // with 1006, a code `close` may not answer with, and a room that closed
+    // first would never be told that the peer left.
     const gone: unknown = socket.deserializeAttachment();
     if (isMember(gone)) {
       // The others, by name: the closing socket may still be listed.
