@@ -604,7 +604,7 @@ export interface Reins<E = never, HU = never> {
    * nothing steers. Unlike `app.tick`, it runs nothing after the tick for
    * code outside the game, since the code that holds the reins may run the
    * same tick again. `Save.autosave`, which keeps a game's saves after its
-   * ticks, refuses a steered app for it.
+   * ticks, doesn't take a steered app for it.
    * `Timeline.rerun(reins, delta)` runs it twice from one moment in its
    * place, and names the system after which the two runs differ.
    */
@@ -956,7 +956,7 @@ export function make<
  *   a driver does. What `app.tick` runs after a tick for code outside the
  *   game doesn't run, since the code that holds the reins may run the same
  *   tick again. So `Save.autosave` and `Timeline.keep` don't compile given
- *   `reins.app`, and `Save.autosave` reached all the same dies.
+ *   `reins.app`.
  * - The code that holds the reins keeps the game's saves itself: between two
  *   ticks it won't run again, it takes one with `Save.make(reins.app)` and
  *   keeps it with `Save.write`.

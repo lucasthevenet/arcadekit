@@ -155,7 +155,7 @@ The rules ask for a save with the signal `Save.Asked`, which names a slot. `Save
 - A save that can't be taken, or a slot the store can't keep, is logged as an error, and the game goes on. The next ask tries again, and [the slot's status](#tell-the-player-whether-the-game-is-saved) says so meanwhile.
 - A store of the game's own fails with `Save.StoreFailed` when it can't keep a slot. One that throws in its place has a bug, which isn't caught: the tick that asked dies with it, and so does `Driver.run`.
 - A game that nothing autosaves, as a replay or a server, asks and nothing happens.
-- It takes an app that ticks by itself. An app that other code steps, as `App.steer` makes it and a session of `@arcadekit/net` holds, doesn't compile given to it, and dies if it is reached all the same: that code may run a tick again, so nothing runs after its ticks. It keeps the saves itself, with `Save.make` and `Save.write`, between two ticks it won't run again.
+- It takes an app that ticks by itself. An app that other code steps, as `App.steer` makes it and a session of `@arcadekit/net` holds, doesn't compile given to it: that code may run a tick again, so nothing runs after its ticks. It keeps the saves itself, with `Save.make` and `Save.write`, between two ticks it won't run again.
 - It keeps saves for as long as the scope it runs in lasts: in the program's scope, for as long as the game runs.
 
 ## Tell the player whether the game is saved

@@ -2722,7 +2722,7 @@ describe("a save the rules ask for", () => {
   });
 
   it.effect(
-    "is not kept of a steered app, whose reins run nothing after a tick: Save.autosave dies there, and the code that holds the reins keeps the save",
+    "is not kept of a steered app, whose reins run nothing after a tick: Save.autosave doesn't take one, and the code that holds the reins keeps the save",
     () => {
       const slots = Save.makeMemory();
       const Auto = Save.slot("auto");
@@ -2739,11 +2739,10 @@ describe("a save the rules ask for", () => {
       });
       return Effect.gen(function* () {
         const reins = yield* App.steer(Asking).pipe(Seed.withSeed(0));
-        // @ts-expect-error Save.autosave takes an app with a tick, and a steered app has none
-        const refused = yield* thrown(Save.autosave(reins.app));
-        expect(refused).toThrow(
-          "Save.autosave() was called on an app steered with App.steer. Only its reins run a tick, and reins.tick runs nothing after it, since the code that holds them may run the same tick again: no save the game asks for would be kept. Have that code keep them instead: between two ticks it won't run again, take the save with Save.make(reins.app) and keep it with Save.write(slot, save)."
-        );
+        // Save.autosave takes an app with a tick, and a steered app has none.
+        expectTypeOf(reins.app).not.toExtend<
+          Parameters<typeof Save.autosave>[0]
+        >();
         // Nothing keeps its saves, and its UI is told so.
         for (let i = 0; i < 5; i++) {
           yield* reins.tick(1 / 60);
