@@ -7,6 +7,7 @@ import {
   Assets,
   Commands,
   Component,
+  Entities,
   Event,
   Events,
   Field,
@@ -240,10 +241,12 @@ describe("a system's stage", () => {
           Effect.gen(function* () {
             const world = yield* World;
             const commands = yield* Effect.serviceOption(Commands);
+            const entities = yield* Effect.serviceOption(Entities);
             const events = yield* Effect.serviceOption(Events);
             handed.set(place, {
               set: "set" in world,
               commands: Option.isSome(commands),
+              entities: Option.isSome(entities),
               emit: Option.match(events, {
                 onNone: () => false,
                 onSome: (bus) => "emit" in bus || "emit" in bus.handle(Moved),
@@ -269,9 +272,14 @@ describe("a system's stage", () => {
         yield* app.tick(1);
         yield* app.frame();
         yield* app.read(look("read"));
-        const nothing = { set: false, commands: false, emit: false };
+        const nothing = {
+          set: false,
+          commands: false,
+          entities: false,
+          emit: false,
+        };
         expect(Object.fromEntries(handed)).toEqual({
-          tick: { set: true, commands: true, emit: true },
+          tick: { set: true, commands: true, entities: true, emit: true },
           frame: nothing,
           input: nothing,
           read: nothing,

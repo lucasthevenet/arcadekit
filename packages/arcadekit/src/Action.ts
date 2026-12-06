@@ -318,7 +318,7 @@ export function handler<
   A,
 >(
   action: Action<N, P, E>,
-  body: System.TickGated<
+  body: System.HandlerGated<
     Eff,
     (payload: P, origin: Origin) => Generator<Eff, A, never>
   >

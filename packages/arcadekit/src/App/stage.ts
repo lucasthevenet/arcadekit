@@ -25,6 +25,7 @@ import { Board } from "../InputControls.ts";
 import type { Undrawn } from "../InputControls.ts";
 import {
   Commands,
+  Entities,
   Events,
   Frame,
   Me,
@@ -33,7 +34,13 @@ import {
   World,
 } from "../Services.ts";
 import type { FrameState, TimeState } from "../Services.ts";
-import { TIME, handed, hearing, reading } from "../ServicesHanded.ts";
+import {
+  TIME,
+  entitiesOf,
+  handed,
+  hearing,
+  reading,
+} from "../ServicesHanded.ts";
 import * as System from "../System.ts";
 
 /**
@@ -102,6 +109,7 @@ export const tick = (parts: {
     Context.add(World, handed(world)),
     Context.add(Time, time),
     Context.add(Commands, commands),
+    Context.add(Entities, entitiesOf(world, commands)),
     Context.add(Events, events),
     Context.add(Action.Actions, actions),
     Context.add(Random, world.random),
@@ -148,10 +156,10 @@ export class LocalStore {
 /**
  * Makes what the two stages between ticks share from what the app's plugins
  * and its caller provide. It is handed a world that reads, events that read,
- * and no `Commands`: an object of their own each, with nothing that changes
- * the game even to a cast. What is random there comes from a generator of its
- * own, seeded with `seed`, which is no part of the world. An action issued
- * there is input from outside, and `Me` names who issues it.
+ * and no `Commands` or `Entities`: an object of their own each, with nothing
+ * that changes the game even to a cast. What is random there comes from a
+ * generator of its own, seeded with `seed`, which is no part of the world. An
+ * action issued there is input from outside, and `Me` names who issues it.
  *
  * @category Constructors
  */
@@ -181,7 +189,7 @@ export const between = (
     Context.add(Random, random),
     Context.add(EffectRandom.Random, effectRandom(random)),
     Context.add(Me, parts.me),
-    Context.omit(Commands)
+    Context.omit(Commands, Entities)
   );
 };
 

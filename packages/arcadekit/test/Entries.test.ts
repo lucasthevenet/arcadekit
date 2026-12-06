@@ -417,6 +417,7 @@ const byTheApp: readonly unknown[] = [
   Services.Frame,
   Services.Me,
   Services.Commands,
+  Services.Entities,
   Services.Events,
   Services.Random,
   Action.Actions,

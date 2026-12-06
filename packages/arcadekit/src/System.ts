@@ -35,6 +35,7 @@ import type { Access, Adds, Watches, WatchesAdded, Writes } from "./Query.ts";
 import type { Sim } from "./Services.ts";
 import type {
   Commands,
+  Entities,
   Events,
   Frame,
   Random,
@@ -217,6 +218,7 @@ export type TickServices =
   | World
   | Time
   | Commands
+  | Entities
   | Events
   | Actions
   | Random
@@ -231,6 +233,7 @@ type TickBan = Only<TickServices>;
 type FrameBan =
   | Sim
   | Commands
+  | Entities
   | Writes<string>
   | Adds<string>
   | Devices
@@ -239,13 +242,14 @@ type FrameBan =
 type InputBan =
   | Sim
   | Commands
+  | Entities
   | Writes<string>
   | Adds<string>
   | Frame
   | Player
   | Port
   | Scope.Scope;
-type LayerBan = Sim | Commands | Writes<string> | Adds<string>;
+type LayerBan = Sim | Commands | Entities | Writes<string> | Adds<string>;
 
 const TICK_MSG =
   "A tick reads and changes the simulation, and requires only its built-in services, queries, singletons, states, events and resources. Keep the game's state in the world (a cache that is rebuilt in a transient field of a singleton), make configuration a Resource, bring in what a Setting changes of the game with an action, draw and play with System.frame, and read the devices with System.input." as const;
@@ -264,7 +268,8 @@ type Body<Eff, Ban, Msg extends string, A = void> = [
 
 /**
  * `Ok` when a tick may require `Eff`, and the refusal otherwise. `System.tick`,
- * `State.onEnter`, `Action.handler` and a plugin's `setup` use it.
+ * `State.onEnter` and a plugin's `setup` use it, and `HandlerGated` for an
+ * action's handler.
  *
  * @category Type-level
  */
@@ -275,6 +280,25 @@ export type TickGated<
   Body<Eff, TickBan, typeof TICK_MSG> extends () => Generator<Eff, void, never>
     ? Ok
     : Body<Eff, TickBan, typeof TICK_MSG>;
+
+const HANDLER_MSG =
+  "An action's handler changes which entities exist through Commands, and cannot require Entities: a refused action's commands are discarded, and a change Entities made at once could not be taken back." as const;
+
+/**
+ * `Ok` when an action's handler may require `Eff`, and the refusal otherwise.
+ * A handler may require what a tick may, but `Entities`. `Action.handler`
+ * uses it.
+ *
+ * @category Type-level
+ */
+export type HandlerGated<
+  Eff extends Effect.Effect<unknown, unknown, unknown>,
+  Ok,
+> = [Extract<GenServices<Eff>, Entities>] extends [never]
+  ? TickGated<Eff, Ok>
+  : {
+      readonly [K in typeof HANDLER_MSG]: Extract<GenServices<Eff>, Entities>;
+    };
 
 /**
  * The body of a system of the tick.

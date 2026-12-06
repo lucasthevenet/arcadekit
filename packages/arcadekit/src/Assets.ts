@@ -54,6 +54,7 @@ import * as Input from "./Input.ts";
 import * as Plugin from "./Plugin.ts";
 import {
   Commands,
+  Entities,
   Events,
   Frame,
   Random,
@@ -570,6 +571,7 @@ const storeLayer = Layer.effect(
       Time,
       Frame,
       Commands,
+      Entities,
       Events,
       Random,
       Action.Actions,

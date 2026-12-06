@@ -1,17 +1,23 @@
 import { CommandBuffer } from "./Ecs/commands.ts";
 import type {
   ComponentDef,
+  ComponentInput,
   Entity,
   Schema,
   SingletonSpec,
   ValueOf,
 } from "./Ecs/component.ts";
-import type { PatchOf, RelationDef } from "./Ecs/relation.ts";
+import type { PatchOf, RelationDef, Targeted } from "./Ecs/relation.ts";
 import type { Spawned } from "./Ecs/Spawned.ts";
 import type { World as EcsWorld } from "./Ecs/World.ts";
 import type { Reader, ReadingEvents } from "./Event.ts";
 import type { Definition, EventBus } from "./EventBus.ts";
-import type { ReadingWorld, Spawning, WritingWorld } from "./Services.ts";
+import type {
+  ChangingEntities,
+  ReadingWorld,
+  Spawning,
+  WritingWorld,
+} from "./Services.ts";
 import type * as Singleton from "./Singleton.ts";
 
 /**
@@ -133,6 +139,92 @@ export const spawning = <N extends string>(commands: object): Spawning<N> => {
   return commands;
 };
 
+/** What `Entities` refuses, by the method called. */
+type Change = "spawn" | "add" | "remove" | "despawn" | "applyCommands";
+
+/**
+ * The entities as the tick is handed them, by `yield* Entities`: the tick's
+ * handle on the world, which changes which entities exist, and on the app's
+ * commands, which it applies on request. It owns neither.
+ */
+class Changing implements ChangingEntities<string> {
+  readonly #world: EcsWorld;
+  readonly #commands: CommandBuffer<Spawned>;
+
+  constructor(world: EcsWorld, commands: CommandBuffer<Spawned>) {
+    this.#world = world;
+    this.#commands = commands;
+  }
+
+  spawn<const I extends readonly ComponentInput[]>(
+    ...inputs: { readonly [K in keyof I]: I[K] & Targeted<I[K]> }
+  ): Entity {
+    this.#refuse("spawn");
+    return this.#world.spawn(...inputs);
+  }
+
+  add<const I extends ComponentInput>(
+    entity: Entity,
+    input: I & Targeted<I>
+  ): void {
+    this.#refuse("add");
+    this.#world.add(entity, input);
+  }
+
+  remove(entity: Entity, def: ComponentDef): void {
+    this.#refuse("remove");
+    this.#world.remove(entity, def);
+  }
+
+  despawn(entity: Entity): boolean {
+    this.#refuse("despawn");
+    return this.#world.despawn(entity);
+  }
+
+  applyCommands(): void {
+    this.#refuse("applyCommands");
+    this.#commands.apply();
+  }
+
+  /**
+   * Refuses a change where the storage core would, in words for the game:
+   * its own speak of `CommandBuffer`. A frozen world is left to it, since the
+   * stages that freeze one aren't handed `Entities`.
+   */
+  #refuse(change: Change): void {
+    const world = this.#world;
+    if (world._recording) {
+      throw new Error(
+        `Entities.${change}() was called in an action's handler, which changes which entities exist through Commands alone: a refused action's commands are discarded, and a change made at once could not be taken back.`
+      );
+    }
+    if (world._iterating > 0) {
+      throw new Error(
+        change === "applyCommands"
+          ? "Entities.applyCommands() was called while a loop of a query is running, and what Commands has queued would move the rows it visits. Call it after the loop."
+          : `Entities.${change}() was called while a loop of a query is running, and the change would move the rows it visits. Queue it on Commands, and to read it back in this system, call entities.applyCommands() after the loop.`
+      );
+    }
+  }
+}
+
+/**
+ * The same entities, to spawn and add the components named `N`, as
+ * `Entities.spawns` gives them.
+ *
+ * @internal
+ */
+export const changing = <N extends string>(
+  entities: object
+): ChangingEntities<N> => {
+  if (!(entities instanceof Changing)) {
+    throw new Error(
+      "The Entities service was provided something that is not an app's entities. An app provides its own to the code of the tick: ask for them there, with yield* Entities.spawns(...)."
+    );
+  }
+  return entities;
+};
+
 /**
  * Returns the world the tick is handed, for this world.
  *
@@ -140,6 +232,17 @@ export const spawning = <N extends string>(commands: object): Spawning<N> => {
  */
 export const handed = (world: EcsWorld): WritingWorld<never> =>
   new Handed(world);
+
+/**
+ * Returns the entities the tick is handed, for this world and the app's
+ * commands.
+ *
+ * @internal
+ */
+export const entitiesOf = (
+  world: EcsWorld,
+  commands: CommandBuffer<Spawned>
+): ChangingEntities<never> => new Changing(world, commands);
 
 /**
  * Returns the world the frame stage, the input stage and `app.read` are
