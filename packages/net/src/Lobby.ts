@@ -3,6 +3,7 @@
  * who plays, a seed, the game's settings and what each player picked.
  *
  *   const lobby = yield* Lobby.join(room, {
+ *     channel: "match-1",
  *     players: { min: 2, max: 4 },
  *     settings: Schema.Struct({ map: Schema.String }),
  *     pick: Schema.Struct({ hero: Schema.String }),
@@ -128,11 +129,10 @@ export interface Options<
 > {
   /**
    * The name of the lobby's channel in the room. Its session plays on the
-   * channel of this name with `"/session"` after it. Defaults to
-   * `"arcadekit/Lobby"`. A lobby for each match of a room has a name of its
-   * own, so that nothing said in one reaches another.
+   * channel of this name with `"/session"` after it. Each match's lobby takes
+   * a name of its own, so that nothing said in one reaches another.
    */
-  readonly channel?: string;
+  readonly channel: string;
   /**
    * How many peers play: a whole number from 1, or the fewest and the most,
    * `{ min: 2, max: 4 }`. The game begins with whoever is in the lobby, when
@@ -352,7 +352,7 @@ export const join = <
   Effect.gen(function* () {
     const { me } = room;
     // The lobby's channel, by name, and its session's after it.
-    const where = options.channel ?? "arcadekit/Lobby";
+    const where = options.channel;
     const players: Players =
       typeof options.players === "number"
         ? { min: options.players, max: options.players }

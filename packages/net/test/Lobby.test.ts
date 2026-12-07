@@ -15,7 +15,7 @@ const Hero = Schema.Struct({ hero: Schema.String });
 /** A peer in the hub's room, and in the lobby of it. */
 const joined = (hub: Hub.Hub, me: string, players: number | Lobby.Players) =>
   Effect.flatMap(hub.join(me), (room) =>
-    Lobby.join(room, { players, settings: Settings })
+    Lobby.join(room, { channel: "match", players, settings: Settings })
   );
 
 /** Lets the lobbies read what arrived, a step of the network at a time. */
@@ -282,7 +282,11 @@ describe("a lobby", () => {
             ["ada", "edsger", "grace"],
             (me) =>
               Effect.flatMap(hub.join(me), (room) =>
-                Lobby.join(room, { players: { min: 2, max: 4 }, pick: Hero })
+                Lobby.join(room, {
+                  channel: "match",
+                  players: { min: 2, max: 4 },
+                  pick: Hero,
+                })
               )
           );
           const [ada, edsger, grace] = lobbies as [
@@ -340,7 +344,11 @@ describe("a lobby", () => {
           const names = ["ada", "edsger", "grace"];
           const lobbies = yield* Effect.forEach(names, (me) =>
             Effect.flatMap(hub.join(me), (room) =>
-              Lobby.join(room, { players: { min: 2, max: 4 }, pick: Hero })
+              Lobby.join(room, {
+                channel: "match",
+                players: { min: 2, max: 4 },
+                pick: Hero,
+              })
             )
           );
           const [ada, edsger, grace] = lobbies as [
@@ -407,7 +415,10 @@ describe("a lobby", () => {
           expect(
             yield* thrown(
               Effect.flatMap(hub.join("edsger"), (room) =>
-                Lobby.join(room, { players: { min: 3, max: 2 } })
+                Lobby.join(room, {
+                  channel: "match",
+                  players: { min: 3, max: 2 },
+                })
               )
             )
           ).toThrow(/the min no more than the max, and this one is \{ min: 3/u);
@@ -555,7 +566,11 @@ describe("a lobby", () => {
         Effect.gen(function* () {
           const hub = Hub.make();
           const room = yield* hub.join("ada");
-          const ada = yield* Lobby.join(room, { players: 1 });
+          const ada = yield* Lobby.join(room, { channel: "match", players: 1 });
+          // Refused where it is written, and not run: each match's lobby
+          // takes a name of its own.
+          // @ts-expect-error a lobby is given the name of its channel
+          void Lobby.join(room, { players: 1 });
           const alone = yield* Session.make(CoinGame, {
             me: "ada",
             others: [],

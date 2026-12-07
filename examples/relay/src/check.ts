@@ -127,6 +127,7 @@ const check = Effect.gen(function* () {
   for (let i = 0; i < 2; i++) {
     const me = `peer-${(yield* Random.nextIntBetween(0, 2_147_483_647)).toString(36)}`;
     const lobby = yield* Lobby.join(yield* joinAs(me, lobbyRoom), {
+      channel: "check",
       players: 2,
       settings: Settings,
     });

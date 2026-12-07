@@ -29,6 +29,7 @@ const program = Effect.scoped(
     return yield* Driver.run(
       Effect.gen(function* () {
         const lobby = yield* Lobby.join(room, {
+          channel: "match-1",
           players: 2,
           settings: Settings,
         });
@@ -49,7 +50,7 @@ Browser.runMain(program, { target: document.querySelector("canvas")! });
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `channel` | `"arcadekit/Lobby"` | The name of the lobby's channel in the room. Its session plays on the channel of this name with `"/session"` after it. A lobby for each match of a room has a name of its own |
+| `channel` |  | The name of the lobby's channel in the room. Its session plays on the channel of this name with `"/session"` after it. Each match's lobby takes a name of its own |
 | `players` |  | How many peers play: a whole number, or the fewest and the most, `{ min: 2, max: 4 }`. The game begins with whoever is in the lobby, when that many may play |
 | `settings` | none | The schema of the game's settings. With one, the game begins only once a peer has set them. Without one, `start.settings` is `undefined` |
 | `pick` | none | The schema of what each peer picks for itself, such as its hero. With one, the game begins only once every player has picked. Without one, each pick is `undefined` |
@@ -74,6 +75,7 @@ const Hero = Schema.Struct({ hero: Schema.Literals(["knight", "mage"]) });
 export const host = (room: Room.Room) =>
   Effect.gen(function* () {
     const lobby = yield* Lobby.join(room, {
+      channel: "match-1",
       players: { min: 2, max: 4 },
       settings: Settings,
       pick: Hero,
@@ -112,7 +114,7 @@ const list = document.querySelector("ul")!;
 
 export const meet = (room: Room.Room) =>
   Effect.gen(function* () {
-    const lobby = yield* Lobby.join(room, { players: 2 });
+    const lobby = yield* Lobby.join(room, { channel: "match-1", players: 2 });
     yield* Effect.forkScoped(
       Stream.runForEach(lobby.changes, ({ members, waitingFor }) =>
         Effect.sync(() => {
@@ -209,6 +211,7 @@ const Duel = App.define({
 export const play = (room: Room.Room) =>
   Effect.gen(function* () {
     const lobby = yield* Lobby.join(room, {
+      channel: "match-1",
       players: 2,
       settings: Settings,
       pick: Schema.Struct({ hero: Kind }),
