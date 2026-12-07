@@ -218,6 +218,8 @@ describe("a function the package gives, and a method of what it gives", () => {
         | "Message.decode"
         | "Message.decodeEnvelope"
         | "Message.decodeNotice"
+        | "Message.decodePlayed"
+        | "Message.decodeTurn"
         | "Message.encodeEnvelope"
         | "Relay.forward"
         | "Relay.join"
