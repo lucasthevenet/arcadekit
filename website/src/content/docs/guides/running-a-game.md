@@ -134,7 +134,7 @@ A UI built with Effect UI calls none of these itself: [its canvas](ui.md#put-the
 | `resume` | Resumes the run. The time it was paused doesn't count |
 | `paused` | Whether the run is paused |
 | `setAside` | Sets the run aside, for another run to play in its place. No stage runs, the frame stage included, and its music is silenced. See [play a match in a second run](#play-a-match-in-a-second-run) |
-| `bringBack` | Brings back a run set aside, where it stood, and plays its music again |
+| `bringBack` | Brings back a run set aside, where it stood, and plays its music again from its first frame back |
 | `aside` | Whether the run is set aside |
 | `stop` | Stops the loop and closes the app |
 | `join` | Waits for the run to end. It fails with what a tick or a frame fails with, and is interrupted when the run is stopped |
@@ -231,10 +231,12 @@ The match can be a session connected to its peers, which `Driver.start` takes as
 - A run set aside runs no tick, no input stage and no frame stage, so only the match draws on the canvas. Its app stays open, and its world stays as it was.
 - `bringBack` brings it back where it stood, paused if it was. No tick is owed for the time away, and `Frame.time` goes on from where it stopped.
 - It keeps what stopping it would lose, even with a save: what its plugins' layers acquired, such as a renderer, what its frame stage counts, and the fields that no save holds, made with `Field.transient`.
-- It still listens to the devices, and drops what they said while it was aside. A key pressed during the match doesn't reach it when it comes back. A key still held then is held, and was never pressed.
-- It is silent. Its music stops at once when it is set aside, and a cue already sounding plays to its end. Its sound stays open.
-- When it comes back, its music plays again as the game last asked, from the top of the track, even after the match played on the same channel and closed. A track that plays once isn't played again.
+- It still listens to the devices, and drops what they said while it was aside. When it comes back, the game holds what the devices hold then, with no press and no release. A key pressed during the match and still held is held, and was never pressed. A key let go during the match is up, and was never released.
+- It is silent. Every channel it plays stops at once when it is set aside, and a cue already sounding plays to its end. Its sound stays open.
+- From its first frame back, its music plays what the game asks for then, from the top of the track, even after the match played on the same channel and closed. A track that played once isn't played again.
+- Set it aside before the match starts. Setting it aside silences every channel it plays, and both runs play through the page's sound, so once the match plays on a channel they share, such as the `"music"` of `Sound.music`, setting it aside would silence the match's music too.
 - Set aside a run of the program's own, not a session. A session's peers wait for its ticks.
+- Once it has stopped, it is no longer aside, and setting it aside does nothing.
 
 ## Run a game under a Content Security Policy
 

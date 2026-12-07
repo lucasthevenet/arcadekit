@@ -15,6 +15,6 @@ Effect.gen(function* () {
 });
 ```
 
-A run set aside still listens to its devices, and drops what they said while it was aside. It is silent: its music stops when it is set aside, and plays again from the top of the track when it comes back, even after the match played on the same channel. `run.aside` says whether it is set aside.
+A run set aside still listens to its devices, and drops what they said while it was aside. When it comes back, the game holds what the devices hold then, with no press and no release: the input stage reports that with `unseen`, which `Input.Report` now takes. A run set aside is silent: every channel it plays stops when it is set aside, so set it aside before the match starts. From its first frame back, its music plays what the game asks for then, from the top of the track, even after the match played on the same channel. `run.aside` says whether it is set aside, and a run that has stopped isn't.
 
 Nothing breaks.
