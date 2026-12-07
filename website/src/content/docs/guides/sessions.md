@@ -160,6 +160,52 @@ Two machines' clocks never run at quite the same rate. A peer whose clock runs f
 
 A driver runs a session's ticks at half their rate while its `lead` is 2 or more, so the others catch up. A program that steps a session by hand reads `session.lead` and waits a tick itself.
 
+## Let one peer order the game
+
+```ts
+import { Room, Session } from "@arcadekit/net";
+import { Action, App, Plugin, Seed } from "arcadekit";
+import { Effect, Schema } from "effect";
+
+const players = ["ada", "grace"];
+const Move = Action.define("game/Move", {
+  payload: Schema.Struct({ dx: Schema.Int }),
+});
+const move = Action.handler(Move, function* ({ dx }, { from }) {
+  // The server is a peer too, and plays no hero.
+  if (from === undefined || !players.includes(from)) {
+    return;
+  }
+});
+const Duel = App.define({
+  plugins: [Plugin.make("game/Game", { handlers: [move] })],
+});
+
+const program = Effect.gen(function* () {
+  const room = yield* Room.join({
+    relay: "wss://relay.example.com/rooms",
+    room: "blue",
+    me: "ada",
+  });
+  const session = yield* Session.make(Duel, {
+    me: "ada",
+    others: ["grace", "server"], // the server has me: "server", others: ["ada", "grace"]
+    host: "server", // the same on every peer
+    hz: 60,
+  }).pipe(Seed.withSeed(1));
+  return yield* Session.connect(session, room, { channel: "duel" });
+});
+```
+
+With `host`, one peer orders the game instead of every peer: a player's, or a server's that plays nothing. Each other peer sends the host alone what its player issued. The host puts it on the next tick it runs, runs that tick, and sends every peer what the tick held.
+
+- No peer waits for another, and the host waits for nobody. A peer whose socket dropped catches up when it is back, and what its player did meanwhile lands on later ticks. Only a peer whose host stays away fails with `Session.AwayTooLong`.
+- Every tick a peer runs is final. It predicts nothing and never rewinds, so it takes no `delay` and no `ahead`, and a player sees its own move once it has been to the host and back.
+- On each tick of its driver, a peer runs every tick the host has sent that it hasn't run: none, one, or several when it is behind. Its `lead` is 0.
+- Each peer compares its world's hash with the host's, and one that differs stops with `Drift.Drifted`, alone.
+- The relay carries what a peer says to its host to the host alone. A relay deployed with an earlier `@arcadekit/net` refuses the envelope it comes in, as it refuses every session's now: deploy the relay again.
+- A peer of a host can't `leave` yet. `Session.connect` carries what it says, and its own `receive`, `outgoing` and `resend` throw.
+
 ## Keep playing in a background tab
 
 ```ts sketch
