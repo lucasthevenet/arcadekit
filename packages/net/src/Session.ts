@@ -591,7 +591,8 @@ export interface Connected<E = never, HU = never> extends Omit<
    * hear that this peer went. The room stays open, for whatever the program
    * does in it next. Closing the scope the connection was made in does the
    * same, and closing it again does nothing. `Driver.run` closes it when it
-   * ends.
+   * ends. A `tick` or a `leave` after it dies, and says the connection is
+   * closed.
    */
   readonly close: Effect.Effect<void>;
 }

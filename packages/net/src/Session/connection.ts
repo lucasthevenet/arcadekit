@@ -38,6 +38,16 @@ export const connection = <E, HU>(
           return session.close;
         })
       );
+      /** What the connection's calls run first: it dies once it is closed. */
+      const whileOpen = Effect.suspend(() =>
+        open
+          ? Effect.void
+          : Effect.die(
+              new Error(
+                `The connection of "${session.me}" was used after it was closed, by its close or by the scope it was connected in ending. It closed its session and its channel with it: make a session and connect it again, in a scope that lasts as long as the game is played.`
+              )
+            )
+      );
       // Per peer away, the connection's tick it was said to go at.
       const away = new Map<string, number>();
       const allowed = (awayFor / 1000) * session.hz;
@@ -120,8 +130,9 @@ export const connection = <E, HU>(
         receive: session.receive,
         outgoing: session.outgoing,
         resend: session.resend,
-        tick: () => ticking,
+        tick: () => Effect.andThen(whileOpen, ticking),
         leave: Effect.gen(function* () {
+          yield* whileOpen;
           yield* session.leave;
           // A room that closed for good carries nothing more.
           yield* Effect.ignore(

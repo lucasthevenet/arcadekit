@@ -985,6 +985,13 @@ describe("a session connected to a channel", () => {
             ["ada", "grace"],
             ["ada", "grace"],
           ]);
+          // What is closed says so, and names no channel its user never opened.
+          expect(yield* thrown(grace.tick())).toThrow(
+            /connection of "grace" was used after it was closed/
+          );
+          expect(yield* thrown(grace.leave)).toThrow(
+            /connection of "grace" was used after it was closed/
+          );
         })
     );
   }
