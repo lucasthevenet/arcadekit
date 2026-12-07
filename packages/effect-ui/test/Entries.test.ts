@@ -58,21 +58,27 @@ const packagesOf = (text: string): string[] => {
 };
 
 describe("the entries of @arcadekit/effect-ui", () => {
-  it("are the package itself and its module, each named and built as its source is", () => {
+  it("are the package itself and its modules, each named and built as its source is", () => {
     expect(manifest.exports).toEqual({
       ".": {
         source: "./src/index.ts",
         types: "./dist/index.d.ts",
         default: "./dist/index.js",
       },
-      "./Arcade": {
-        source: "./src/Arcade.ts",
-        types: "./dist/Arcade.d.ts",
-        default: "./dist/Arcade.js",
+      "./Bridge": {
+        source: "./src/Bridge.ts",
+        types: "./dist/Bridge.d.ts",
+        default: "./dist/Bridge.js",
+      },
+      "./Canvas": {
+        source: "./src/Canvas.ts",
+        types: "./dist/Canvas.d.ts",
+        default: "./dist/Canvas.js",
       },
     });
-    expect(Object.keys(Main)).toEqual(["Arcade"]);
-    expect(Main.Arcade).toBe(modules["../src/Arcade.ts"]);
+    expect(Object.keys(Main)).toEqual(["Bridge", "Canvas"]);
+    expect(Main.Bridge).toBe(modules["../src/Bridge.ts"]);
+    expect(Main.Canvas).toBe(modules["../src/Canvas.ts"]);
   });
 
   it("imports arcadekit by its entries, Effect and Effect UI, which an app has one of each: all three are peers, and nothing is a dependency", () => {

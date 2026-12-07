@@ -1,6 +1,5 @@
 ---
 "arcadekit": minor
-"@arcadekit/effect-ui": minor
 ---
 
 A new game takes its seed from `Seed.withSeed`, not from a `seed` option.

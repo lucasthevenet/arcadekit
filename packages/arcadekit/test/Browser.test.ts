@@ -1380,6 +1380,116 @@ describe("a page that plays on while it is hidden", () => {
   );
 });
 
+describe("Browser.layerDisplay", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.effect(
+    "keeps a run it is provided to going on a worker's timer while the page is hidden, with the devices of the program around it, which follows a display of its own",
+    () =>
+      Effect.gen(function* () {
+        const page = makePage();
+        const workers = makeWorkers();
+        let now = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => now);
+        // What the rest of the program follows, which the run never asks.
+        const program = Driver.makeManualDisplay();
+        const devices = Input.makeManualSource();
+        let made: App.Any | undefined;
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                App.define({ plugins: [Flying] }),
+                { hz: 60 }
+              ).pipe(
+                Seed.withSeed(0),
+                Effect.provide(Browser.layerDisplay({ whenHidden: "play" }))
+              );
+              made = run.app;
+              return yield* run.join;
+            })
+          ).pipe(
+            Effect.provide(
+              Layer.merge(Driver.layer(program), Input.layer(devices))
+            )
+          ),
+          { startImmediately: true }
+        );
+        const [worker] = workers.made;
+        // Shown: a frame is due on each of the page's repaints.
+        page.repaint(0);
+        devices.press("ArrowRight");
+        page.repaint(1000 / 60);
+        expect(made!.time.tick).toBe(1);
+        expect((yield* ship(made!)).x).toBeCloseTo(10 / 60, 5);
+        // Hidden: the worker's timer calls the frames.
+        page.hide();
+        expect(worker!.every).toBe(1000 / 60);
+        now = 2000 / 60;
+        worker!.fire();
+        now = 3000 / 60;
+        worker!.fire();
+        expect(made!.time.tick).toBe(3);
+        expect(program.pending).toBe(0);
+        page.show();
+        page.repaint(4000 / 60);
+        expect(made!.time.tick).toBe(4);
+        yield* Fiber.interrupt(fiber);
+        expect(worker!.terminated).toBe(true);
+        expect(workers.revoked).toEqual([worker!.url]);
+        expect(page.requested.size).toBe(0);
+        expect(page.visibility.size).toBe(0);
+        expect(program.watching).toBe(0);
+      })
+  );
+
+  it.effect(
+    "is the page's own display with whenHidden pause or none: a hidden page asks for no frame",
+    () =>
+      Effect.gen(function* () {
+        const page = makePage();
+        const program = Driver.makeManualDisplay();
+        let made: App.Any | undefined;
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const run = yield* Driver.start(
+                App.define({ plugins: [Flying] }),
+                { hz: 60 }
+              ).pipe(Seed.withSeed(0), Effect.provide(Browser.layerDisplay()));
+              made = run.app;
+              return yield* run.join;
+            })
+          ).pipe(
+            Effect.provide(
+              Layer.merge(
+                Driver.layer(program),
+                Input.layer(Input.makeManualSource())
+              )
+            )
+          ),
+          { startImmediately: true }
+        );
+        page.repaint(0);
+        page.repaint(1000 / 60);
+        expect(made!.time.tick).toBe(1);
+        page.hide();
+        expect(page.requested.size).toBe(0);
+        page.show();
+        page.repaint(2000 / 60);
+        page.repaint(3000 / 60);
+        expect(made!.time.tick).toBe(2);
+        expect(program.pending).toBe(0);
+        yield* Fiber.interrupt(fiber);
+        expect(page.requested.size).toBe(0);
+        expect(page.visibility.size).toBe(0);
+      })
+  );
+});
+
 /** A page's local storage, which outlives a visit to the page: a reload keeps it. */
 const makeStorage = () => {
   const items = new Map<string, string>();

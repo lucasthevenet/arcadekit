@@ -43,76 +43,107 @@ const PERIOD = 1000 / 60;
  * The page's display with `whenHidden: "play"`. While the page is shown, a
  * frame is due on each repaint. While it is hidden, a frame is due on each
  * tick of a worker's timer, which a hidden page doesn't slow down as it does
- * its own. It is never hidden. The end of its scope stops the worker.
+ * its own. It is never hidden.
+ *
+ * It holds the worker, and listens to the page, while it is used: while a
+ * loop watches it or a frame is asked of it. So it needs no scope, and a run
+ * it is provided to keeps it for as long as the run goes on, whatever the
+ * Effect it was provided to.
  */
-const playing = Effect.acquireRelease(
-  Effect.sync(() => {
+const playing = (): Driver.DisplayShape => {
+  // The callbacks waiting for the next frame, and the repaint asked for
+  // them. A hidden page doesn't repaint: a repaint asked for before it was
+  // hidden comes once it is shown.
+  let waiting: ((now: number) => void)[] = [];
+  let repaint: number | undefined;
+  let watchers = 0;
+  // The worker and its script, while the display is used.
+  let held: { readonly worker: Worker; readonly url: string } | undefined;
+  const ask = (): void => {
+    if (repaint === undefined && waiting.length > 0 && !hidden()) {
+      repaint = requestAnimationFrame((now) => {
+        repaint = undefined;
+        serve(now);
+      });
+    }
+  };
+  const follow = (): void => {
+    held?.worker.postMessage(hidden() ? PERIOD : 0);
+    ask();
+  };
+  const hold = (): void => {
+    if (held !== undefined) {
+      return;
+    }
     const url = URL.createObjectURL(
       new Blob([TICKER], { type: "text/javascript" })
     );
     const worker = new Worker(url);
-    // The callbacks waiting for the next frame, and the repaint asked for
-    // them. A hidden page doesn't repaint: a repaint asked for before it was
-    // hidden comes once it is shown.
-    let waiting: ((now: number) => void)[] = [];
-    let repaint: number | undefined;
-    const serve = (now: number): void => {
-      const due = waiting;
-      waiting = [];
-      for (const callback of due) {
-        callback(now);
-      }
-    };
-    const ask = (): void => {
-      if (repaint === undefined && waiting.length > 0 && !hidden()) {
-        repaint = requestAnimationFrame((now) => {
-          repaint = undefined;
-          serve(now);
-        });
-      }
-    };
-    const follow = (): void => {
-      worker.postMessage(hidden() ? PERIOD : 0);
-      ask();
-    };
     worker.onmessage = () => {
       // A tick posted just before the page was shown comes late.
       if (hidden()) {
         serve(performance.now());
       }
     };
+    held = { worker, url };
     document.addEventListener("visibilitychange", follow);
     follow();
-    const display: Driver.DisplayShape = {
-      request(callback) {
-        waiting.push(callback);
-        ask();
-        return () => {
-          const at = waiting.indexOf(callback);
-          if (at !== -1) {
-            waiting.splice(at, 1);
-          }
-          if (waiting.length === 0 && repaint !== undefined) {
-            cancelAnimationFrame(repaint);
-            repaint = undefined;
-          }
-        };
-      },
-      hidden: () => false,
-      onVisibilityChange: () => () => {},
-    };
-    const stop = (): void => {
-      document.removeEventListener("visibilitychange", follow);
-      if (repaint !== undefined) {
-        cancelAnimationFrame(repaint);
-      }
-      worker.terminate();
-      URL.revokeObjectURL(url);
-    };
-    return { display, stop };
-  }),
-  ({ stop }) => Effect.sync(stop)
-);
+  };
+  const release = (): void => {
+    if (held === undefined || watchers > 0 || waiting.length > 0) {
+      return;
+    }
+    document.removeEventListener("visibilitychange", follow);
+    if (repaint !== undefined) {
+      cancelAnimationFrame(repaint);
+      repaint = undefined;
+    }
+    held.worker.terminate();
+    URL.revokeObjectURL(held.url);
+    held = undefined;
+  };
+  // A callback that asks for the next frame asks in this one, so the worker
+  // is let go only when no one asked again.
+  const serve = (now: number): void => {
+    const due = waiting;
+    waiting = [];
+    for (const callback of due) {
+      callback(now);
+    }
+    release();
+  };
+  return {
+    request(callback) {
+      waiting.push(callback);
+      hold();
+      ask();
+      return () => {
+        const at = waiting.indexOf(callback);
+        if (at !== -1) {
+          waiting.splice(at, 1);
+        }
+        if (waiting.length === 0 && repaint !== undefined) {
+          cancelAnimationFrame(repaint);
+          repaint = undefined;
+        }
+        release();
+      };
+    },
+    hidden: () => false,
+    onVisibilityChange: () => {
+      watchers++;
+      hold();
+      let watching = true;
+      return () => {
+        if (watching) {
+          watching = false;
+          watchers--;
+          release();
+        }
+      };
+    },
+  };
+};
 
 /**
  * Runs `task` in a task of its own, and returns a function that cancels it.
@@ -133,14 +164,18 @@ const immediate = (task: () => void): (() => void) => {
   return () => port1.close();
 };
 
-/** The page's display, and Effect's scheduler, by `whenHidden`. */
-const shown = (options: Options): Layer.Layer<never> =>
+/**
+ * The page's display, and Effect's scheduler, by `whenHidden`:
+ * `Browser.layerDisplay`.
+ *
+ * @internal
+ */
+export const shown = (
+  options: Pick<Options, "whenHidden">
+): Layer.Layer<never> =>
   options.whenHidden === "play"
     ? Layer.mergeAll(
-        Layer.effect(
-          Driver.Display,
-          Effect.map(playing, ({ display }) => display)
-        ),
+        Layer.sync(Driver.Display, playing),
         Layer.succeed(
           Scheduler.Scheduler,
           new Scheduler.MixedScheduler("async", immediate)

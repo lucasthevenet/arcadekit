@@ -193,7 +193,7 @@ const Refusals = System.frame("ui/Refusals", function* () {
 });
 ```
 
-Each refusal is `{ payload, error, from }`: the payload the handler received, an error the action's schema takes, and who issued it. A payload that the action's schema doesn't take never reaches the handler, and isn't among them.
+Each refusal is `{ payload, error, from }`: the payload the handler received, an error the action's schema takes, and who issued it. A payload that the action's schema doesn't take never reaches the handler, and isn't among them. A component of Effect UI hears them through its bridge, with [`rejected`](ui.md#read-views-hear-events-and-send-actions).
 
 `Action.Rejected` is the event of every refusal, whatever the action. It carries the action's name, its payload in JSON form, the error in JSON form with its `_tag`, and `from`. Its error is a refusal the action declares, `Action.InvalidPayload` for a payload the schema doesn't take, or `Action.Unknown` for an action the game has no handler for.
 

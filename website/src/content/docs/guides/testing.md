@@ -147,7 +147,7 @@ To check that a level's assets are released when the level ends, give the level 
 
 `game.ui` is the bridge the app hands its UI, for a game with `View.plugin`, and `undefined` for one without, which then doesn't compile where it is read. The test acts as the UI: it reads views with `get`, a frame after it asks, or as a Stream with `changes`, hears events with `events`, sends actions with `yield* game.ui.send(Start)`, and steps the game.
 
-A UI built with Effect UI is tested with Effect UI's own tests. A Scene renders a component without running its mounts and Commands, and checks what it asked for: `expectMount(Screen.mount({ run, paused: true }))` after a click on Pause, and `resolve(Screen.send(Start), Component.noop)` for a send. A view or an event reaches it as `subscription(key, message)`. See [a UI](ui.md).
+A UI built with Effect UI is tested with Effect UI's own tests. A Scene renders a component without running its mounts and Commands, and checks what it asked for: `expectMount(Screen.mount({ run, paused: true }))` after a click on Pause, and `resolve(Play.Start.make(), Component.noop)` for a send. A view or an event reaches it as `subscription(key, message)`, by the key of its Subscription, such as `game/Play/Hud`. A page's own component also runs, its canvas among it, over a game the test steps, given `Play.layerOf(game.ui)`. See [a UI](ui.md#test-a-page-over-a-game-of-the-test).
 
 ## Check a game against its replay
 

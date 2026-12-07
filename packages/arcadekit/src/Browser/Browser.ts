@@ -123,6 +123,8 @@ export interface Options {
    * - The worker runs a script from a Blob URL. A page whose Content Security
    *   Policy restricts workers must allow `worker-src blob:`.
    * - The page's sound sleeps while the page is hidden, whichever is chosen.
+   * - `Browser.layerDisplay` gives one run a display of its own, for a
+   *   session that plays on in a page whose other runs pause.
    */
   readonly whenHidden?: "pause" | "play";
   /**
@@ -212,6 +214,35 @@ export const layer = <
 >(
   options: Options & { readonly sounds?: S } = {}
 ): Layer.Layer<Heard<S>> => playing(page.layer(options));
+
+/**
+ * Returns a layer that provides a page's display alone, as `Browser.layer`
+ * provides it for the same `whenHidden`: no devices, files or sound. It is
+ * for a run that does what the rest of the program doesn't while the page is
+ * hidden, such as a session that plays on, on a canvas whose solo runs
+ * pause.
+ *
+ *   Driver.start(session).pipe(
+ *     Effect.provide(Browser.layerDisplay({ whenHidden: "play" }))
+ *   )
+ *
+ * **Details**
+ *
+ * - `whenHidden` is as `Options` says. With `"pause"`, the default, it is
+ *   `Browser.display`. With `"play"`, a worker's timer calls the frames while
+ *   the page is hidden, and Effect's scheduler runs what it queues in tasks
+ *   that a `MessageChannel` posts.
+ * - Provided to a run, it is that run's alone. The run keeps the devices,
+ *   the files and the sound of the program around it.
+ * - It holds nothing of its own. With `"play"`, the display makes its worker
+ *   when a run first asks it for a frame, and stops it when no run follows
+ *   it any more, so a run keeps it for as long as the run goes on.
+ *
+ * @category Layers
+ */
+export const layerDisplay = (
+  options: Pick<Options, "whenHidden"> = {}
+): Layer.Layer<never> => page.shown(options);
 
 /**
  * The sheets a page has, by the `sounds` it is given: every one when it has

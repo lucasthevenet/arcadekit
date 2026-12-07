@@ -1,18 +1,21 @@
 /**
- * The canvas the page's runs play on, as an Effect UI service: the game each
- * run plays, how a run starts, and what the canvas gives every run on it.
+ * The canvas the page's runs play on: how a run starts, and what the canvas
+ * gives every run on it. It is where the game is named.
  */
-import { Arcade } from "@arcadekit/effect-ui";
+import { Canvas } from "@arcadekit/effect-ui";
+import { Driver, Seed } from "arcadekit";
 import { Schema } from "effect";
 
 import { Catch, Screen } from "./game.ts";
+import { Play } from "./play.ts";
 
-export class Stage extends Arcade.Canvas<Stage>()("page/Stage", {
-  game: Catch,
+export const Stage = Canvas.make("page/Stage", {
+  bridge: Play,
   // A run is started with its seed. Another seed is another run, on the same
   // canvas.
   args: Schema.Struct({ seed: Schema.Number }),
-  options: ({ seed }) => ({ hz: 60, seed }),
+  start: ({ seed }) =>
+    Driver.start(Catch, { hz: 60 }).pipe(Seed.withSeed(seed)),
   // The canvas's 2D context, made once and drawn on by every run.
   layer: (canvas) => Screen.layer(canvas),
   // The page's keys and gamepads, and the pointer over the canvas.
@@ -20,4 +23,4 @@ export class Stage extends Arcade.Canvas<Stage>()("page/Stage", {
     target: canvas,
     preventDefault: ["ArrowLeft", "ArrowRight", "Space"],
   }),
-}) {}
+});

@@ -6,7 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { Page, PageMessage } from "./page.ts";
-import { Quit, Start } from "./protocol.ts";
+import { Play } from "./play.ts";
 import { Stage } from "./stage.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
@@ -23,17 +23,23 @@ describe("the page", () => {
           .click(button("Play"))
           .expectMount(Stage.mount({ run: { seed: 1 }, paused: false }))
           // What the run says reaches the page as messages.
-          .subscription("menu", PageMessage.ChangedMenu({ phase: "title" }))
           .subscription(
-            "hud",
+            "page/Play/Menu",
+            PageMessage.ChangedMenu({ phase: "title" })
+          )
+          .subscription(
+            "page/Play/Hud",
             PageMessage.ChangedHud({ caught: 0, level: "Absent" })
           )
           // A button sends what a key would, through a Command.
           .click(button("Start"))
-          .resolve(Stage.send(Start), Component.noop)
-          .subscription("menu", PageMessage.ChangedMenu({ phase: "playing" }))
+          .resolve(Play.Start.make(), Component.noop)
           .subscription(
-            "hud",
+            "page/Play/Menu",
+            PageMessage.ChangedMenu({ phase: "playing" })
+          )
+          .subscription(
+            "page/Play/Hud",
             PageMessage.ChangedHud({ caught: 3, level: "Ready" })
           )
           .expect(Locator.text("Caught 3"))
@@ -44,7 +50,7 @@ describe("the page", () => {
           .click(button("Go on"))
           .expectMount(Stage.mount({ run: { seed: 1 }, paused: false }))
           .click(button("Quit"))
-          .resolve(Stage.send(Quit), Component.noop)
+          .resolve(Play.Quit.make(), Component.noop)
           // Another run, with a seed of its own.
           .click(button("New game"))
           .expectMount(Stage.mount({ run: { seed: 2 }, paused: false }))
@@ -71,18 +77,26 @@ describe("the page's UI", () => {
     return found.toSorted();
   };
 
-  it("holds no reference to the world: it imports what it may see and send, and the canvas it plays on", () => {
+  it("holds no reference to the world: it imports its bridge, the protocol's sizes, and the canvas it plays on", () => {
     expect(imported("page.ts")).toEqual([
+      "./play.ts",
       "./protocol.ts",
       "./stage.ts",
       "@effect/ui",
       "@effect/ui/html",
       "effect",
     ]);
+    // The bridge is made of the protocol alone.
+    expect(imported("play.ts")).toEqual([
+      "./protocol.ts",
+      "@arcadekit/effect-ui",
+    ]);
     // The canvas is where the game is named, and nothing else of the page.
     expect(imported("stage.ts")).toEqual([
       "./game.ts",
+      "./play.ts",
       "@arcadekit/effect-ui",
+      "arcadekit",
       "effect",
     ]);
     // And what the page shares with the game is keys: no component, no
