@@ -1,11 +1,10 @@
-import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest";
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import * as Arcadekit from "arcadekit";
-import { Context, Effect } from "effect";
+import { Context } from "effect";
 
 import { entriesOf } from "../../../tooling/lint/entries.ts";
 import type { ReturningExit, Unlisted } from "../../arcadekit/test/exits.ts";
 import * as Main from "../src/index.ts";
-import * as Transport from "../src/Transport.ts";
 
 // Vite gives a test the text of files, and the modules themselves: the
 // sources of the package, and its manifest. Declared here, since the tests
@@ -139,14 +138,7 @@ describe("@arcadekit/net", () => {
       []
     );
     const net = Main as Record<string, unknown>;
-    const names = [
-      "Drift",
-      "Lobby",
-      "Message",
-      "Relay",
-      "Session",
-      "Transport",
-    ];
+    const names = ["Drift", "Lobby", "Message", "Relay", "Room", "Session"];
     for (const name of names) {
       expect(net[name], name).toBe(modules[`../src/${name}.ts`]);
       expect(name in (Arcadekit as Record<string, unknown>), name).toBe(false);
@@ -188,12 +180,6 @@ describe("@arcadekit/net", () => {
   });
 });
 
-// What a program provides from outside an app, with its module's `layer`
-// given the stand-in its module makes for a test. A new service joins it.
-const provided = [
-  [Transport.Transport, Transport.layer(Transport.makeHub().port("ada"))],
-] as const;
-
 /** Every module an entry gives by its own name, as `@arcadekit/net/Session`, and what it exports. */
 const named = subpaths
   .filter((subpath) => /^\.\/[A-Z]\w*$/u.test(subpath))
@@ -203,43 +189,17 @@ const named = subpaths
   }));
 
 describe("a service", () => {
-  it.effect(
-    "is keyed by the entry it is imported from and its name there, and is given by its module's layer in place of its default",
-    () =>
-      Effect.gen(function* () {
-        const names = new Map<unknown, string[]>();
-        for (const { entry, exports } of named) {
-          for (const [name, value] of exports) {
-            if (Context.isKey(value)) {
-              names.set(value, [
-                ...(names.get(value) ?? []),
-                `${entry}.${name}`,
-              ]);
-            }
-          }
-        }
-        expect(names.size).toBe(provided.length);
-        const listed = new Set<unknown>(provided.map(([service]) => service));
-        for (const [service, wanted] of names) {
-          assert(Context.isKey(service));
-          expect(wanted, service.key).toContain(service.key);
-          expect(
-            listed.has(service),
-            `${service.key}: a service a program provides has a layer, X.layer(implementation), and a stand-in, X.make...(): add it to \`provided\` with both.`
-          ).toBe(true);
-        }
-        for (const [service, layer] of provided) {
-          const given: unknown = yield* Effect.provide(
-            Effect.service(service),
-            layer
-          );
-          expect(given, service.key).toBeDefined();
-          expect(given, service.key).not.toBe(
-            Context.isReference(service) ? service.defaultValue() : undefined
-          );
-        }
-      })
-  );
+  it("is none: a room is a value a program joins and hands on, not a service a layer provides", () => {
+    const services = named.flatMap(({ entry, exports }) =>
+      exports
+        .filter(([, value]) => Context.isKey(value))
+        .map(([name]) => `${entry}.${name}`)
+    );
+    expect(
+      services,
+      "A service a program provides is keyed by the entry it is imported from and its name there, and has a layer, X.layer(implementation), and a stand-in, X.make...(): test that the layer gives it in place of its default."
+    ).toEqual([]);
+  });
 });
 
 describe("a function the package gives, and a method of what it gives", () => {
@@ -248,8 +208,9 @@ describe("a function the package gives, and a method of what it gives", () => {
       Unlisted<
         ReturningExit<typeof Main>,
         | "Message.decode"
-        | "Message.decodeAside"
+        | "Message.decodeEnvelope"
         | "Message.decodeNotice"
+        | "Message.encodeEnvelope"
         | "Relay.forward"
         | "Relay.join"
         | "Relay.make().connect"

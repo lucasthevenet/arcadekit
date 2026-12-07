@@ -62,8 +62,8 @@ describe("the site's pages", () => {
       "Message",
       "Relay",
       "Relay/Cloudflare",
+      "Room",
       "Session",
-      "Transport",
     ]);
     expect(pages.packages[3]?.modules).toStrictEqual([
       "Assets",

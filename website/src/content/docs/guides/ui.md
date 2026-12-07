@@ -290,7 +290,7 @@ A co-op game plays on the same canvas as a game alone. In place of `screen.ts`'s
 
 ```ts title="coop.ts"
 import { Canvas } from "@arcadekit/effect-ui";
-import { Relay, Session, Transport } from "@arcadekit/net";
+import { Room, Session } from "@arcadekit/net";
 import { App, Driver, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Effect, Schema } from "effect";
@@ -320,22 +320,18 @@ export const Screen = Canvas.make("game/Screen", {
       case "Coop":
         return Driver.start(
           Effect.gen(function* () {
+            const room = yield* Room.join({
+              relay: "wss://relay.example.com/rooms",
+              room: run.room,
+              me: run.me,
+            });
             const session = yield* Session.make(Arcadia, {
               me: run.me,
               others: run.others,
               hz: 60,
             }).pipe(Seed.withSeed(run.seed));
-            return yield* Transport.connect(session);
-          }).pipe(
-            Effect.provide(
-              Transport.layerWebSocket(
-                Relay.address("wss://relay.example.com/rooms", {
-                  room: run.room,
-                  peer: run.me,
-                })
-              )
-            )
-          )
+            return yield* Session.connect(session, yield* room.channel("game"));
+          })
         ).pipe(Effect.provide(Browser.layerDisplay({ whenHidden: "play" })));
       default:
         return run satisfies never;
@@ -344,9 +340,9 @@ export const Screen = Canvas.make("game/Screen", {
 });
 ```
 
-- The [session](sessions.md), connected to its transport, is what `Driver.start` takes in a game's place. Its bridge is the game's, so the component reads and sends through `Play` as it does for a game alone. An action from one peer's page is applied on every peer.
+- The [session](sessions.md), connected to a channel of its room, is what `Driver.start` takes in a game's place. Its bridge is the game's, so the component reads and sends through `Play` as it does for a game alone. An action from one peer's page is applied on every peer.
 - `Browser.layerDisplay({ whenHidden: "play" })` gives the session the page's display alone: it plays on while its tab is hidden, as [a background tab](sessions.md#keep-playing-in-a-background-tab) does, and a run alone on the same canvas pauses with the page. It keeps the canvas's devices and the page's sound.
-- What ends the game reaches the view as the mount's cause: `TransportLeft`, `TransportClosed`, `DriftDrifted`, `DriftUnlike` and `SaveRefused`, beside what a run alone fails with. `Cause.findErrorOption(cause)` gives the error, and its `_tag` says which.
+- What ends the game reaches the view as the mount's cause: `SessionAwayTooLong`, `RoomClosed`, `DriftDrifted`, `DriftUnlike` and `SaveRefused`, beside what a run alone fails with. `Cause.findErrorOption(cause)` gives the error, and its `_tag` says which.
 - `paused` pauses this peer's driver too. Its peers then see it as away: they wait for it, and list it in `waitingFor`, until it goes on. A pause of a co-op game is an action of the rules, which every peer applies on the same tick.
 - `Screen.follow` reads what is the connection's, such as who the room waits for:
 

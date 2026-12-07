@@ -55,6 +55,23 @@ describe("saving and replaying", () => {
           ],
         });
         expect(hex(yield* Replay.encode(recording))).toBe(recordingBytes);
+
+        // An envelope is read by relays deployed on their own, which a change
+        // of its layout would have to be deployed with.
+        const envelope = {
+          from: "ada",
+          channel: "duel",
+          toggles: 3,
+          bytes: new Uint8Array([1, 2, 255]),
+        };
+        const envelopeBytes =
+          "182158a017ce0d1a41e101046475656c030102ff0603616461";
+        expect(hex(yield* Message.encodeEnvelope(envelope))).toBe(
+          envelopeBytes
+        );
+        expect(Message.decodeEnvelope(bytesOf(envelopeBytes))).toEqual(
+          Exit.succeed(envelope)
+        );
       })
   );
 
@@ -71,7 +88,7 @@ describe("saving and replaying", () => {
   });
 });
 
-describe("Message.encode and Message.encodeAside", () => {
+describe("Message.encode and Message.encodeEnvelope", () => {
   /** A payload that throws when a schema reads it, as a getter of a game's own can. */
   const throwing = (): unknown =>
     Object.defineProperty({}, "x", {
@@ -82,23 +99,18 @@ describe("Message.encode and Message.encodeAside", () => {
     });
 
   it.effect(
-    "write what they are given as it is when the Effect runs, not where they are called",
+    "write a message as it is when the Effect runs, not where it is called",
     () =>
       Effect.gen(function* () {
         const message = { from: "ada", tick: 12, actions: [] };
         const writing = Message.encode(message);
         message.tick = 13;
         expect(unwrap(Message.decode(yield* writing)).tick).toBe(13);
-
-        const aside = { from: "ada", topic: "sc/Topic", body: "before" };
-        const saying = Message.encodeAside(aside);
-        aside.body = "after";
-        expect(unwrap(Message.decodeAside(yield* saying)).body).toBe("after");
       })
   );
 
   it.effect(
-    "refuse a payload or a body that throws when it is read, as one with no JSON form",
+    "refuse a payload that throws when it is read, as one with no JSON form",
     () =>
       Effect.gen(function* () {
         expect(
@@ -114,19 +126,30 @@ describe("Message.encode and Message.encodeAside", () => {
           problem: "not a message",
           message: "bang",
         });
-        expect(
-          yield* Effect.flip(
-            Message.encodeAside({
-              from: "ada",
-              topic: "sc/Topic",
-              body: throwing(),
-            })
-          )
-        ).toMatchObject({
-          _tag: "MessageInvalid",
-          problem: "not an aside",
-          message: "bang",
-        });
       })
   );
+
+  it("refuse an envelope whose count is no whole number, and read none of what an envelope carries", () => {
+    for (const toggles of [-1, 1.5]) {
+      expect(
+        failure(
+          Message.encodeEnvelope({ from: "ada", channel: "duel", toggles })
+        ).problem
+      ).toBe("not an envelope");
+    }
+    const noise = unwrap(
+      Message.encodeEnvelope({
+        from: "ada",
+        channel: "duel",
+        toggles: 1,
+        bytes: new Uint8Array([7]),
+      })
+    );
+    expect(unwrap(Message.decodeEnvelope(noise)).bytes).toEqual(
+      new Uint8Array([7])
+    );
+    expect(failure(Message.decodeEnvelope(new Uint8Array([7]))).problem).toBe(
+      "not an envelope"
+    );
+  });
 });

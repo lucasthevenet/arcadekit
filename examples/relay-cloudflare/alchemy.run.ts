@@ -6,11 +6,9 @@
  *   bun run start             # on this machine, in workerd
  *   bun run alchemy deploy    # to a Cloudflare account
  *
- * It prints the Worker's address. A peer then connects with
+ * It prints the Worker's address. A peer then joins a room of it with
  *
- *   Transport.layerWebSocket(
- *     Relay.address(`${url.replace(/^http/, "ws")}/rooms`, { room, peer })
- *   )
+ *   Room.join({ relay: `${url.replace(/^http/, "ws")}/rooms`, room, me })
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";

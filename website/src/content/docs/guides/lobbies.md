@@ -8,7 +8,7 @@ A **lobby** is where the peers of a game meet before it begins. Peers that know 
 ## Meet in a lobby
 
 ```ts
-import { Lobby, Relay, Session, Transport } from "@arcadekit/net";
+import { Lobby, Room, Session } from "@arcadekit/net";
 import { App, Driver, Plugin } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Effect, Schema } from "effect";
@@ -17,34 +17,39 @@ const Duel = App.define({ plugins: [Plugin.make("game/Game", {})] });
 const Settings = Schema.Struct({ map: Schema.String });
 
 // Only the room is the page's: the peer names itself, and gives no seed.
-const room = new URLSearchParams(location.search).get("room") ?? "lobby";
-const me = crypto.randomUUID().slice(0, 8);
+const name = new URLSearchParams(location.search).get("room") ?? "lobby";
 
-const program = Driver.run(
+const program = Effect.scoped(
   Effect.gen(function* () {
-    const lobby = yield* Lobby.join({ me, players: 2, settings: Settings });
-    yield* lobby.set({ map: "dunes" }); // any peer may, and the last set wins
-    yield* lobby.ready(); // ready for these settings, with whoever is here
-    const start = yield* lobby.start; // { me, others, seed, settings }
-    const session = yield* Session.make(Duel, { ...start, hz: 60 });
-    return yield* lobby.connect(session);
+    const room = yield* Room.join({
+      relay: "wss://relay.example.com/rooms",
+      room: name,
+      me: crypto.randomUUID().slice(0, 8),
+    });
+    return yield* Driver.run(
+      Effect.gen(function* () {
+        const lobby = yield* Lobby.join(room, {
+          players: 2,
+          settings: Settings,
+        });
+        yield* lobby.set({ map: "dunes" }); // any peer may, and the last set wins
+        yield* lobby.ready(); // ready for these settings, with whoever is here
+        const start = yield* lobby.start; // { me, others, seed, settings }
+        const session = yield* Session.make(Duel, { ...start, hz: 60 });
+        return yield* lobby.connect(session);
+      })
+    );
   })
-).pipe(
-  Effect.provide(
-    Transport.layerWebSocket(
-      Relay.address("wss://relay.example.com/rooms", { room, peer: me })
-    )
-  )
 );
 
 Browser.runMain(program, { target: document.querySelector("canvas")! });
 ```
 
-`Lobby.join` listens on the program's transport, and the lobby says what it has to say to the others as a `Message.Aside`, which a relay passes on as it passes on a message. `lobby.start` waits until each peer in the lobby is ready for the settings set last, when `players` lets that many play, and succeeds with what they agreed, in the words `Session.make` takes.
+`Lobby.join(room, options)` opens a channel of its own in the room, and the lobby says what it has to say to the others on it. This peer is the room's `me`. `lobby.start` waits until each peer in the lobby is ready for the settings set last, when `players` lets that many play, and succeeds with what they agreed, in the words `Session.make` takes.
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `me` |  | This peer's name, as its transport gives it to the others |
+| `channel` | `"arcadekit/Lobby"` | The name of the lobby's channel in the room. Its session plays on the channel of this name with `"/session"` after it. A lobby for each match of a room has a name of its own |
 | `players` |  | How many peers play: a whole number, or the fewest and the most, `{ min: 2, max: 4 }`. The game begins with whoever is in the lobby, when that many may play |
 | `settings` | none | The schema of the game's settings. With one, the game begins only once a peer has set them. Without one, `start.settings` is `undefined` |
 | `pick` | none | The schema of what each peer picks for itself, such as its hero. With one, the game begins only once every player has picked. Without one, each pick is `undefined` |
@@ -60,26 +65,27 @@ A game where a host opens the room and starts it takes a range of players, and i
 
 ```ts
 import { Lobby } from "@arcadekit/net";
+import type { Room } from "@arcadekit/net";
 import { Effect, Schema } from "effect";
 
 const Settings = Schema.Struct({ map: Schema.String });
 const Hero = Schema.Struct({ hero: Schema.Literals(["knight", "mage"]) });
 
-export const host = Effect.gen(function* () {
-  const lobby = yield* Lobby.join({
-    me: "ada",
-    players: { min: 2, max: 4 },
-    settings: Settings,
-    pick: Hero,
+export const host = (room: Room.Room) =>
+  Effect.gen(function* () {
+    const lobby = yield* Lobby.join(room, {
+      players: { min: 2, max: 4 },
+      settings: Settings,
+      pick: Hero,
+    });
+    yield* lobby.set({ map: "dunes" });
+    yield* lobby.pick({ hero: "knight" }); // each peer picks its own
+    // Once the player presses Start, with two to four in the room.
+    yield* lobby.begin();
+    const start = yield* lobby.start;
+    start.picks.get(room.me); // { hero: "knight" }
+    return start;
   });
-  yield* lobby.set({ map: "dunes" });
-  yield* lobby.pick({ hero: "knight" }); // each peer picks its own
-  // Once the player presses Start, with two to four in the room.
-  yield* lobby.begin();
-  const start = yield* lobby.start;
-  start.picks.get("ada"); // { hero: "knight" }
-  return start;
-});
 ```
 
 - `lobby.begin()` fails with `Lobby.Refused`, caught by its tag, `"LobbyRefused"`, when the lobby can't begin as it is. Its `reason` says why: `"too few"` or `"too many"` peers are in it, `"no settings"` for a game whose settings nobody has set, or `"no pick"` for a game that takes a pick a peer hasn't made.
@@ -99,28 +105,30 @@ The lobby reads what arrives every 20 milliseconds, from the moment the peer joi
 
 ```ts
 import { Lobby } from "@arcadekit/net";
+import type { Room } from "@arcadekit/net";
 import { Effect, Stream } from "effect";
 
 const list = document.querySelector("ul")!;
 
-export const meet = Effect.gen(function* () {
-  const lobby = yield* Lobby.join({ me: "ada", players: 2 });
-  yield* Effect.forkScoped(
-    Stream.runForEach(lobby.changes, ({ members, waitingFor }) =>
-      Effect.sync(() => {
-        list.replaceChildren(
-          ...members.map((name) => {
-            const item = document.createElement("li");
-            const ready = !waitingFor.includes(name);
-            item.textContent = ready ? `${name}, ready` : name;
-            return item;
-          })
-        );
-      })
-    )
-  );
-  return yield* lobby.start;
-});
+export const meet = (room: Room.Room) =>
+  Effect.gen(function* () {
+    const lobby = yield* Lobby.join(room, { players: 2 });
+    yield* Effect.forkScoped(
+      Stream.runForEach(lobby.changes, ({ members, waitingFor }) =>
+        Effect.sync(() => {
+          list.replaceChildren(
+            ...members.map((name) => {
+              const item = document.createElement("li");
+              const ready = !waitingFor.includes(name);
+              item.textContent = ready ? `${name}, ready` : name;
+              return item;
+            })
+          );
+        })
+      )
+    );
+    return yield* lobby.start;
+  });
 ```
 
 - The Stream ends once the game has begun, or can't.
@@ -128,7 +136,7 @@ export const meet = Effect.gen(function* () {
 
 ## Connect the session through the lobby
 
-`lobby.connect(session)` connects the session as `Transport.connect` does, over the lobby's own channel. It hands the session what the other players' sessions sent while this peer was still in the lobby, since a peer that hears the last word begins a moment before the others. A second `Transport.connect` on the program's transport would open a second socket under the same name, which a relay refuses with `Transport.Closed`. `lobby.connect` dies for a session made from anything but the lobby's start.
+`lobby.connect(session)` opens the session's channel, named after the lobby's, and connects the session to it as `Session.connect` does. A peer that hears the last word begins a moment before the others, and a player whose session comes to the channel late is sent again what the others' sessions said before. `lobby.connect` dies for a session made from anything but the lobby's start.
 
 ## Bring the settings and picks into the game
 
@@ -136,6 +144,7 @@ The lobby is outside the game, so the game learns what the peers agreed from an 
 
 ```ts
 import { Lobby, Session } from "@arcadekit/net";
+import type { Room } from "@arcadekit/net";
 import { Action, App, Field, Plugin, Seed, Singleton } from "arcadekit";
 import { Effect, Schema } from "effect";
 
@@ -170,24 +179,24 @@ const Duel = App.define({
   plugins: [Plugin.make("duel/Rules", { handlers: [join] })],
 });
 
-export const play = Effect.gen(function* () {
-  const lobby = yield* Lobby.join({
-    me: "ada",
-    players: 2,
-    settings: Settings,
-    pick: Schema.Struct({ hero: Kind }),
+export const play = (room: Room.Room) =>
+  Effect.gen(function* () {
+    const lobby = yield* Lobby.join(room, {
+      players: 2,
+      settings: Settings,
+      pick: Schema.Struct({ hero: Kind }),
+    });
+    const { picks, seed, settings, ...peers } = yield* lobby.start;
+    const session = yield* Session.make(Duel, { ...peers, hz: 60 }).pipe(
+      Seed.withSeed(seed)
+    );
+    // This peer's own pick. Every peer applies every peer's.
+    yield* session.app.enqueue(Join, {
+      map: settings.map,
+      hero: picks.get(peers.me)?.hero ?? "knight",
+    });
+    return yield* lobby.connect(session);
   });
-  const { picks, seed, settings, ...peers } = yield* lobby.start;
-  const session = yield* Session.make(Duel, { ...peers, hz: 60 }).pipe(
-    Seed.withSeed(seed)
-  );
-  // This peer's own pick. Every peer applies every peer's.
-  yield* session.app.enqueue(Join, {
-    map: settings.map,
-    hero: picks.get(peers.me)?.hero ?? "knight",
-  });
-  return yield* lobby.connect(session);
-});
 ```
 
 Every peer applies each of these actions on the same tick, and the handler reads who issued one from `from`. The log holds them, so a [recording](replays.md) replays the game with nothing given beside it, and a save holds what the handlers wrote.
@@ -209,5 +218,5 @@ The game begins on every peer with the same names, seed, settings and picks, bef
 
 ## Read more
 
-- [Sessions](sessions.md) and [transports and relays](transports-and-relays.md).
+- [Sessions](sessions.md) and [rooms and relays](transports-and-relays.md).
 - [`Lobby`](/reference/net/Lobby) and [`Message`](/reference/net/Message) in the API reference.

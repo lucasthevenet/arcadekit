@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Session, Transport } from "@arcadekit/net";
+import { Room, Session } from "@arcadekit/net";
 import { Component, Mount, UiSchema } from "@effect/ui";
 import { BrowserHost, Html } from "@effect/ui/html";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
@@ -41,7 +41,7 @@ const Raid = App.define({
   ],
 });
 
-const hub = Transport.makeHub();
+const hub = Room.makeHub();
 const Play = Bridge.make("awake/Play", { Hud });
 // A solo run follows the page as the UI does. A session plays on while the
 // page is hidden: its start gives it a display of its own.
@@ -56,9 +56,14 @@ const Stage = Canvas.make("awake/Stage", {
               Seed.withSeed(1)
             ),
             (session) =>
-              Transport.connect(session).pipe(
-                Effect.provide(Transport.layer(hub.port("ada")))
-              )
+              Effect.gen(function* () {
+                // In the run's scope: a run that ends leaves the room.
+                const room = yield* hub.join("ada");
+                return yield* Session.connect(
+                  session,
+                  yield* room.channel("game")
+                );
+              })
           )
         ).pipe(Effect.provide(Browser.layerDisplay({ whenHidden: "play" })))
       : Driver.start(Raid, { hz: 60 }).pipe(Seed.withSeed(1)),

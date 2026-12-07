@@ -9,15 +9,13 @@
  * what it sent until every other peer has it. A peer that leaves the game
  * says so in its last message, `last`, and sends none after it.
  *
- * A transport carries messages as the bytes `Message.encode` writes, and a
- * relay passes them on unchanged. Neither needs a session, a peer or an app.
+ * A session writes its messages as the bytes `Message.encode` writes, and
+ * says them on a channel of a room. On the wire, each goes in an `Envelope`:
+ * who sends it, the channel's name, and the bytes, which a relay passes on
+ * unread. Neither the relay nor the room needs a session, a peer or an app.
  * A relay also tells a room who joined it and who left it, with a `Notice`,
- * which it sends as text: a message comes as bytes and a notice as text, so
+ * which it sends as text: an envelope comes as bytes and a notice as text, so
  * what carries them tells the two apart.
- *
- * What peers say to each other that isn't the game's, such as what a lobby
- * agrees on before the game begins, is an `Aside`. It goes as bytes too,
- * which a relay passes on as it passes on a message.
  */
 import { Cause, Data, Effect, Exit, Schema } from "effect";
 import { SchemaBinary } from "effect/encoding";
@@ -126,9 +124,10 @@ export type Made = NonNullable<Message["made"]>;
 
 /**
  * What a relay tells the members of a room: that a peer joined it, again or
- * for the first time, or that it left. A peer that joins is told who is
- * there already, with a `joined` for each. `Transport.layerBroadcastChannel`
- * says the same of its own peer, and tells no peer who is there.
+ * for the first time, or that it left. A peer that joins is told first that
+ * it joined, which is how it knows the relay let it in, then who is there
+ * already, with a `joined` for each. A room's channel says the same of the
+ * peers that open it and go from it.
  *
  * @category Models
  */
@@ -144,34 +143,42 @@ const NoticeSchema = Schema.fromJsonString(
 );
 
 /**
- * What a peer says to the others that isn't the game's: its name, what it is
- * about, and a body in JSON form, which whatever reads it checks. A session
- * never sees one: `Transport.connect` drops it. `Lobby` speaks this way.
+ * What goes on the wire between a peer and a relay: who sends it, the
+ * channel it is for, where the sender is on that channel, and what it says
+ * there. A relay reads `from`, to hold the sender to its name, and nothing
+ * else. What a session or a lobby says is in `bytes`, which only the peers
+ * with the channel open read.
  *
  * @category Schemas
  */
-export const Aside = Schema.Struct({
-  /** The peer that says it. */
+export const Envelope = Schema.Struct({
+  /** The peer that sends it, which a relay holds it to. */
   from: Schema.String,
-  /** What it is about, prefixed as a name is: `"arcadekit/Lobby"`. */
-  topic: Schema.String,
-  /** What it says, in JSON form. */
-  body: Schema.Unknown,
+  /** The name of the channel it is for. */
+  channel: Schema.String,
+  /**
+   * How many times the sender has opened or closed the channel: odd while it
+   * has it open, and even once it has closed it. A greater count stands for
+   * a smaller one, in whatever order they arrive.
+   */
+  toggles: Count,
+  /** What the sender says on the channel. Omitted when it only says where it is. */
+  bytes: Schema.optionalKey(Schema.Uint8Array),
 });
 
-export type Aside = typeof Aside.Type;
+export type Envelope = typeof Envelope.Type;
 
-const asideCodec = SchemaBinary.toCodec(Aside, { fingerprint: true });
+const envelopeCodec = SchemaBinary.toCodec(Envelope, { fingerprint: true });
 
 /**
  * A message that can't be written as bytes, or bytes or text that aren't a
- * message, an aside or a notice. `problem` names which: `"not a message"`,
- * `"not an aside"` or `"not a notice"`.
+ * message, an envelope or a notice. `problem` names which: `"not a message"`,
+ * `"not an envelope"` or `"not a notice"`.
  *
  * @category Errors
  */
 export class Invalid extends Data.TaggedError("MessageInvalid")<{
-  readonly problem: "not a message" | "not an aside" | "not a notice";
+  readonly problem: "not a message" | "not an envelope" | "not a notice";
   readonly message: string;
 }> {}
 
@@ -229,30 +236,33 @@ export const decode = (bytes: Uint8Array): Exit.Exit<Message, Invalid> =>
   );
 
 /**
- * Encodes an aside in bytes, in a buffer of their own, as `Message.encode`
- * does a message. Fails with `Message.Invalid`, `"not an aside"`, when its
- * body has no JSON form.
+ * Encodes an envelope in bytes, in a buffer of their own, as
+ * `Message.encode` does a message. Fails with `Message.Invalid`,
+ * `"not an envelope"`, when it is given what isn't one: a count that is not a
+ * whole number, 0 or more.
  *
  * @category Codecs
  */
-export const encodeAside = (
-  aside: Aside
-): Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> =>
-  Effect.suspend(() => Schema.encodeEffect(asideCodec)(aside)).pipe(
-    Effect.map((bytes) => bytes.slice()),
-    Effect.catchCause((cause) => Effect.fail(invalid("not an aside", cause)))
-  );
+export const encodeEnvelope = (
+  envelope: Envelope
+): Exit.Exit<Uint8Array<ArrayBuffer>, Invalid> =>
+  Exit.mapBoth(Schema.encodeExit(envelopeCodec)(envelope), {
+    onFailure: (error) => invalid("not an envelope", Cause.fail(error)),
+    onSuccess: (bytes) => bytes.slice(),
+  });
 
 /**
- * Decodes an aside from bytes, and fails with `Message.Invalid`,
- * `"not an aside"`, on bytes that aren't one, a message's among them. It
- * checks the aside's own structure, and not its body.
+ * Decodes an envelope from bytes, and fails with `Message.Invalid`,
+ * `"not an envelope"`, on bytes that aren't one, whole and nothing more. It
+ * reads none of the bytes the envelope carries.
  *
  * @category Codecs
  */
-export const decodeAside = (bytes: Uint8Array): Exit.Exit<Aside, Invalid> =>
-  Exit.mapError(Schema.decodeUnknownExit(asideCodec)(bytes), (error) =>
-    invalid("not an aside", Cause.fail(error))
+export const decodeEnvelope = (
+  bytes: Uint8Array
+): Exit.Exit<Envelope, Invalid> =>
+  Exit.mapError(Schema.decodeUnknownExit(envelopeCodec)(bytes), (error) =>
+    invalid("not an envelope", Cause.fail(error))
   );
 
 /**

@@ -93,7 +93,7 @@ const syncing = (checked: boolean): number =>
     })
   );
 
-/** Median milliseconds of writing a peer's message for a tick as bytes, as a transport does to send it. */
+/** Median milliseconds of writing a peer's message for a tick as bytes, as a session does to send it. */
 const encoding = (): number => {
   const message: Message.Message = {
     from: "ada",
@@ -132,7 +132,7 @@ export const variants: Record<string, Variant> = {
     run: () => syncing(false),
   },
 
-  // A peer writes one message for every tick, and its transport sends it.
+  // A peer writes one message for every tick, and its room sends it.
   messageEncode: {
     unit: "matches",
     label: "Message.encode: a tick's message, one action and a hash check",

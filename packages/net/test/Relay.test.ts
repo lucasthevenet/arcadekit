@@ -7,14 +7,14 @@ import {
   it,
 } from "@effect/vitest";
 import { Driver, Input, Seed, World } from "arcadekit";
-import { Cause, Effect, Exit, Fiber, Option, Scope } from "effect";
+import { Cause, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 import { WebSocketServer } from "ws";
 
 import { thrown } from "../../arcadekit/test/checks.ts";
 import { CoinGame, HZ, moves, purseOf } from "../../arcadekit/test/coinGame.ts";
-import { Message, Relay, Session, Transport } from "../src/index.ts";
+import { Message, Relay, Room, Session } from "../src/index.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
@@ -23,28 +23,40 @@ const message = (from: string, tick: number, value = 0): Message.Message => ({
   tick,
   actions: value === 0 ? [] : [{ name: "ls/Tip", payload: { amount: value } }],
 });
-const bytes = (
-  from: string,
-  tick: number,
-  value = 0
-): Effect.Effect<Uint8Array<ArrayBuffer>, Message.Invalid> =>
-  Message.encode(message(from, tick, value));
+
+/** An envelope on a room's channel "game", from `from`, that carries `said`. */
+const sealed = (from: string, said?: Uint8Array) =>
+  Message.encodeEnvelope({
+    from,
+    channel: "game",
+    toggles: 1,
+    ...(said === undefined ? {} : { bytes: said }),
+  });
+
+/** What a member sends the relay: an envelope that carries a message of the game. */
+const bytes = (from: string, tick: number, value = 0) =>
+  Effect.gen(function* () {
+    return yield* sealed(
+      from,
+      yield* Message.encode(message(from, tick, value))
+    );
+  });
 const notice = (told: Message.Notice): string => Message.encodeNotice(told);
 
-/** The messages among what arrived, without the relay's notices. */
-const messagesIn = (
-  arrived: readonly (Message.Message | Message.Aside | Message.Notice)[]
-): Message.Message[] =>
-  arrived.filter((one): one is Message.Message => "tick" in one);
+/** What a peer said on a channel, as the channel hands it on. */
+const said = (from: string, ...values: number[]): Room.Said => ({
+  from,
+  bytes: new Uint8Array(values),
+});
 
-/** A peer whose session is joined to a transport, which steps it. */
+/** A peer whose session is connected to a channel of its room, which steps it. */
 interface Seat extends Peer {
-  readonly connected: Transport.Connected<
+  readonly connected: Session.Connected<
     Effect.Error<ReturnType<Peer["session"]["tick"]>>
   >;
 }
 
-/** A peer of the game, joined to the room "match" of the relay at `url`. */
+/** A peer of the game, in the room "match" of the relay at `url`, playing on its channel "game". */
 const seatAt = (url: string, name: string) =>
   Effect.gen(function* () {
     const source = Input.makeManualSource();
@@ -54,14 +66,9 @@ const seatAt = (url: string, name: string) =>
       others: ["ada", "grace"].filter((other) => other !== name),
       hz: HZ,
     }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
+    const room = yield* Room.join({ relay: url, room: "match", me: name });
     const connected = yield* Effect.acquireRelease(
-      Transport.connect(session).pipe(
-        Effect.provide(
-          Transport.layerWebSocket(
-            Relay.address(url, { room: "match", peer: name })
-          )
-        )
-      ),
+      Session.connect(session, yield* room.channel("game")),
       (made) => made.close
     );
     const seat: Seat = {
@@ -297,12 +304,15 @@ describe("what a member sent", () => {
     "is passed on as the bytes it came in, unchanged, whether in a buffer of their own or a view of a larger one",
     () =>
       Effect.gen(function* () {
-        const sent = yield* Message.encode({
-          ...message("ada", 0, 3),
-          hashChecks: [{ tick: 0, hash: 7 }],
-          made: { game: 3, hz: HZ, peers: ["ada", "grace"], start: 0 },
-          heard: 0,
-        });
+        const sent = yield* sealed(
+          "ada",
+          yield* Message.encode({
+            ...message("ada", 0, 3),
+            hashChecks: [{ tick: 0, hash: 7 }],
+            made: { game: 3, hz: HZ, peers: ["ada", "grace"], start: 0 },
+            heard: 0,
+          })
+        );
         const kept = sent.slice();
         const framed = new Uint8Array(sent.byteLength + 8);
         framed.set(sent, 4);
@@ -335,7 +345,7 @@ describe("what a member sent", () => {
           new Relay.Refused({
             reason: "speaks for another",
             message:
-              '"ada" sent a message that says it is from "grace". A peer speaks for itself.',
+              '"ada" sent an envelope that says it is from "grace". A peer speaks for itself.',
             status: 403,
             code: 1008,
           })
@@ -343,7 +353,7 @@ describe("what a member sent", () => {
       })
   );
 
-  it.effect("is refused when it is not a message, text or bytes", () =>
+  it.effect("is refused when it is not an envelope, text or bytes", () =>
     Effect.gen(function* () {
       const sent = yield* bytes("ada", 1);
       for (const [what, data] of [
@@ -352,8 +362,9 @@ describe("what a member sent", () => {
         ["a message as text", JSON.stringify(message("ada", 1))],
         ["no bytes", new Uint8Array()],
         ["noise", new Uint8Array([7, 7, 7, 7])],
-        ["a message cut short", sent.subarray(0, -1)],
-        ["a message padded", new Uint8Array([...sent, 0, 0])],
+        ["a message in no envelope", yield* Message.encode(message("ada", 1))],
+        ["an envelope cut short", sent.subarray(0, -1)],
+        ["an envelope padded", new Uint8Array([...sent, 0, 0])],
       ] as const) {
         const refused = refusal(Relay.forward(ada, data, [ada, grace]));
         expect(refused.reason, what).toBe("not a message");
@@ -363,39 +374,50 @@ describe("what a member sent", () => {
   );
 
   it.effect(
-    "is passed on when it is an aside, as a message is, and refused in another's name",
+    "is passed on whatever its envelope carries, bytes that are no message or none, and refused in another's name",
     () =>
       Effect.gen(function* () {
-        const said: Message.Aside = {
-          from: "ada",
-          topic: "arcadekit/Lobby",
-          body: { n: 0, part: 7 },
-        };
-        const sent = yield* Message.encodeAside(said);
-        expect(Relay.forward(ada, sent, [ada, grace, linus])).toEqual(
-          Exit.succeed([{ to: grace, data: sent }])
+        // What a channel says is the channel's: the relay reads the
+        // envelope, and nothing in it.
+        const noise = yield* sealed("ada", new Uint8Array([7, 7, 7]));
+        expect(Exit.isFailure(Message.decode(new Uint8Array([7, 7, 7])))).toBe(
+          true
         );
-        expect(Message.decodeAside(sent)).toEqual(Exit.succeed(said));
-        // An aside is no message, and a message no aside.
-        expect(Exit.isFailure(Message.decode(sent))).toBe(true);
-        expect(
-          Exit.isFailure(
-            Message.decodeAside(yield* Message.encode(message("ada", 0)))
-          )
-        ).toBe(true);
-        const forged = yield* Message.encodeAside({ ...said, from: "grace" });
+        const opened = yield* sealed("ada");
+        for (const sent of [noise, opened]) {
+          expect(Relay.forward(ada, sent, [ada, grace, linus])).toEqual(
+            Exit.succeed([{ to: grace, data: sent }])
+          );
+        }
+        expect(Message.decodeEnvelope(noise)).toEqual(
+          Exit.succeed({
+            from: "ada",
+            channel: "game",
+            toggles: 1,
+            bytes: new Uint8Array([7, 7, 7]),
+          })
+        );
+        // The same, in grace's name.
+        const forged = yield* sealed("grace", new Uint8Array([7, 7, 7]));
         expect(refusal(Relay.forward(ada, forged, [ada, grace])).reason).toBe(
           "speaks for another"
         );
+        expect(
+          refusal(Relay.forward(ada, yield* sealed("grace"), [ada, grace]))
+            .reason
+        ).toBe("speaks for another");
       })
   );
 
   it.effect("is refused when it is longer than the relay takes, in bytes", () =>
     Effect.gen(function* () {
-      const long = yield* Message.encode({
-        ...message("ada", 1),
-        actions: [{ name: "ls/Tip", payload: "é".repeat(200) }],
-      });
+      const long = yield* sealed(
+        "ada",
+        yield* Message.encode({
+          ...message("ada", 1),
+          actions: [{ name: "ls/Tip", payload: "é".repeat(200) }],
+        })
+      );
       const most = { maxLength: long.byteLength };
       expect(Exit.isSuccess(Relay.forward(ada, long, [ada, grace], most))).toBe(
         true
@@ -416,10 +438,13 @@ describe("what a member sent", () => {
       );
       // 65,536 bytes, unless told.
       expect(Exit.isSuccess(Relay.forward(ada, long, [ada, grace]))).toBe(true);
-      const huge = yield* Message.encode({
-        ...message("ada", 1),
-        actions: [{ name: "ls/Tip", payload: "x".repeat(65_536) }],
-      });
+      const huge = yield* sealed(
+        "ada",
+        yield* Message.encode({
+          ...message("ada", 1),
+          actions: [{ name: "ls/Tip", payload: "x".repeat(65_536) }],
+        })
+      );
       expect(refusal(Relay.forward(ada, huge, [ada, grace])).reason).toBe(
         "too long"
       );
@@ -428,10 +453,11 @@ describe("what a member sent", () => {
 });
 
 describe("who joins a room and who leaves it", () => {
-  it("is told to every other member of the room, and the one who joins is told who is there", () => {
+  it("is told to every other member of the room, and the one who joins is told it is in, then who is there", () => {
     expect(Relay.joined(edsger, [ada, grace, linus, edsger])).toEqual([
       { to: ada, data: notice({ joined: "edsger" }) },
       { to: grace, data: notice({ joined: "edsger" }) },
+      { to: edsger, data: notice({ joined: "edsger" }) },
       { to: edsger, data: notice({ joined: "ada" }) },
       { to: edsger, data: notice({ joined: "grace" }) },
     ]);
@@ -439,12 +465,14 @@ describe("who joins a room and who leaves it", () => {
       { to: ada, data: notice({ left: "edsger" }) },
       { to: grace, data: notice({ left: "edsger" }) },
     ]);
-    // Alone in the room, nobody is told anything.
-    expect(Relay.joined(linus, [ada, linus])).toEqual([]);
+    // Alone in the room, it is told only that it is in.
+    expect(Relay.joined(linus, [ada, linus])).toEqual([
+      { to: linus, data: notice({ joined: "linus" }) },
+    ]);
     expect(Relay.left(linus, [ada])).toEqual([]);
   });
 
-  it("can't be said by a member: a notice is not a message", () => {
+  it("can't be said by a member: a notice is not an envelope", () => {
     expect(
       refusal(Relay.forward(ada, notice({ left: "grace" }), [ada, grace]))
         .reason
@@ -492,18 +520,26 @@ describe("a relay that keeps its rooms itself", () => {
       expect(second.receive(yield* bytes("grace", 0))).toEqual(Exit.void);
       expect(third.receive(yield* bytes("linus", 0))).toEqual(Exit.void);
       expect(got).toEqual({
-        ada: [notice({ joined: "grace" }), yield* bytes("grace", 0)],
-        grace: [notice({ joined: "ada" }), fromAda],
-        linus: [],
+        ada: [
+          notice({ joined: "ada" }),
+          notice({ joined: "grace" }),
+          yield* bytes("grace", 0),
+        ],
+        grace: [
+          notice({ joined: "grace" }),
+          notice({ joined: "ada" }),
+          fromAda,
+        ],
+        linus: [notice({ joined: "linus" })],
       });
-      const passed = got.grace![1];
+      const passed = got.grace![2];
       assert(passed instanceof Uint8Array);
       expect(passed.buffer).toBe(fromAda.buffer);
       // A refusal is the host's to act on: nothing is sent.
       expect(refusal(first.receive(yield* bytes("grace", 1))).reason).toBe(
         "speaks for another"
       );
-      expect(got.grace).toHaveLength(2);
+      expect(got.grace).toHaveLength(3);
     })
   );
 
@@ -525,13 +561,19 @@ describe("a relay that keeps its rooms itself", () => {
     // The old connection's close, come late, says nothing of the new one.
     first.close();
     expect(got).toEqual({
-      ada: [notice({ joined: "grace" }), notice({ joined: "grace" })],
+      ada: [
+        notice({ joined: "ada" }),
+        notice({ joined: "grace" }),
+        notice({ joined: "ada" }),
+        notice({ joined: "grace" }),
+      ],
       grace: [
+        notice({ joined: "grace" }),
         notice({ joined: "ada" }),
         notice({ left: "ada" }),
         notice({ joined: "ada" }),
       ],
-      linus: [],
+      linus: [notice({ joined: "linus" })],
     });
     again.close();
     expect(got.grace!.at(-1)).toBe(notice({ left: "ada" }));
@@ -580,7 +622,11 @@ describe("a relay that keeps its rooms itself", () => {
       expect(
         refusal(first.receive(yield* bytes("ada", 1, 123_456))).reason
       ).toBe("too long");
-      expect(sent).toEqual([notice({ joined: "ada" }), yield* bytes("ada", 0)]);
+      expect(sent).toEqual([
+        notice({ joined: "grace" }),
+        notice({ joined: "ada" }),
+        yield* bytes("ada", 0),
+      ]);
     })
   );
 
@@ -714,68 +760,78 @@ const settle = Effect.fnUntraced(function* (one: Seat, two: Seat, least = 0) {
   return still;
 });
 
-/** What a transport fails with once its socket has closed, or undefined while it is open. */
-const closedOf = (transport: Transport.Listener) =>
-  Effect.match(transport.receive(), {
+/** What a channel fails with once its room's socket has closed, or undefined while it is open. */
+const closedOf = (channel: Room.Channel) =>
+  Effect.match(channel.receive(), {
     onFailure: (closed) => closed,
     onSuccess: () => undefined,
   });
 
-/** Waits until a transport's socket has closed, and gives what it fails with. */
-const whenClosed = (transport: Transport.Listener, what: string) =>
+/** Waits until a channel's room has closed for good, and gives what it fails with. */
+const whenClosed = (channel: Room.Channel, what: string) =>
   Effect.gen(function* () {
     yield* waitUntil(
-      Effect.map(closedOf(transport), (closed) => closed !== undefined),
+      Effect.map(closedOf(channel), (closed) => closed !== undefined),
       what
     );
-    return (yield* closedOf(transport))!;
+    return (yield* closedOf(channel))!;
   });
 
-describe("the transport between machines, a WebSocket to a relay", () => {
+/** Joins a member's room of the relay at `url`. */
+const joinAt = (url: string, member: Relay.Member, reconnectFor?: number) =>
+  Room.join({
+    relay: url,
+    room: member.room,
+    me: member.peer,
+    ...(reconnectFor === undefined ? {} : { reconnectFor }),
+  });
+
+describe("a room of a relay, over a WebSocket", () => {
   let stop: (() => Promise<void>) | undefined;
   afterEach(async () => {
     await stop?.();
     stop = undefined;
   });
 
-  /** A peer's transport, in a scope the test closes. */
-  const listenOn = (url: string, options?: Transport.WebSocketOptions) =>
-    Transport.listen.pipe(
-      Effect.provide(Transport.layerWebSocket(url, options))
-    );
-
   it.effect(
-    "carries a message to the other peers of the room, and what was sent before it opened",
+    "carries what a peer says on a channel to the others in its room with the channel open",
     () =>
       Effect.gen(function* () {
         const served = yield* Effect.promise(() => serve());
         stop = served.stop;
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const one = yield* listenOn(Relay.address(served.url, ada));
-            const two = yield* listenOn(Relay.address(served.url, grace));
-            const elsewhere = yield* listenOn(Relay.address(served.url, linus));
-            // Sent at once, before either socket has had the time to open.
-            yield* one.send(message("ada", 0, 3));
-            yield* one.send(message("ada", 1));
-            yield* two.send(message("grace", 0));
-            const heard: Record<string, Message.Message[]> = {
+            const one = yield* (yield* joinAt(served.url, ada)).channel("game");
+            const two = yield* (yield* joinAt(served.url, grace)).channel(
+              "game"
+            );
+            const elsewhere = yield* (yield* joinAt(served.url, linus)).channel(
+              "game"
+            );
+            yield* one.send(new Uint8Array([0, 3]));
+            yield* one.send(new Uint8Array([1]));
+            yield* two.send(new Uint8Array([5]));
+            const heard: Record<string, (Room.Said | Message.Notice)[]> = {
               ada: [],
               grace: [],
               linus: [],
             };
+            const saidTo = (name: string) =>
+              heard[name]!.filter((one) => "bytes" in one);
             yield* waitUntil(
               Effect.gen(function* () {
-                heard.ada!.push(...messagesIn(yield* one.receive()));
-                heard.grace!.push(...messagesIn(yield* two.receive()));
-                heard.linus!.push(...messagesIn(yield* elsewhere.receive()));
-                return heard.grace!.length === 2 && heard.ada!.length === 1;
+                heard.ada!.push(...(yield* one.receive()));
+                heard.grace!.push(...(yield* two.receive()));
+                heard.linus!.push(...(yield* elsewhere.receive()));
+                return (
+                  saidTo("grace").length === 2 && saidTo("ada").length === 1
+                );
               }),
-              "the messages arrived"
+              "what they said arrived"
             );
             expect(heard).toEqual({
-              ada: [message("grace", 0)],
-              grace: [message("ada", 0, 3), message("ada", 1)],
+              ada: [{ joined: "grace" }, said("grace", 5)],
+              grace: [{ joined: "ada" }, said("ada", 0, 3), said("ada", 1)],
               linus: [],
             });
             expect(served.relay.members("blue")).toEqual([ada, grace]);
@@ -784,6 +840,71 @@ describe("the transport between machines, a WebSocket to a relay", () => {
         // Their scope closed, and their sockets with it: the room is empty.
         yield* Effect.promise(() =>
           until(() => served.relay.rooms === 0, "the relay saw them leave")
+        );
+      })
+  );
+
+  it.effect(
+    "holds two rooms at once, and nothing said in one arrives in the other",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            // Ada and grace are in a party and in a match at once, and talk on
+            // a channel of the same name in each.
+            const open = (room: string, peer: string) =>
+              Effect.flatMap(joinAt(served.url, { room, peer }), (joined) =>
+                joined.channel("game")
+              );
+            const party = {
+              ada: yield* open("party", "ada"),
+              grace: yield* open("party", "grace"),
+            };
+            const match = {
+              ada: yield* open("match", "ada"),
+              grace: yield* open("match", "grace"),
+            };
+            yield* party.ada.send(new Uint8Array([1]));
+            yield* match.ada.send(new Uint8Array([2]));
+            yield* party.grace.send(new Uint8Array([3]));
+            yield* match.grace.send(new Uint8Array([4]));
+            const heard = new Map<Room.Channel, Room.Said[]>(
+              [party.ada, party.grace, match.ada, match.grace].map(
+                (channel) => [channel, []]
+              )
+            );
+            yield* waitUntil(
+              Effect.gen(function* () {
+                for (const [channel, saids] of heard) {
+                  for (const one of yield* channel.receive()) {
+                    if ("bytes" in one) {
+                      saids.push(one);
+                    }
+                  }
+                }
+                return Array.from(heard.values()).every(
+                  (saids) => saids.length > 0
+                );
+              }),
+              "each heard the other in each room"
+            );
+            // Anything more would be what was said in the other room.
+            yield* Effect.promise(() => later(30));
+            for (const [channel, saids] of heard) {
+              saids.push(
+                ...(yield* channel.receive()).filter(
+                  (one): one is Room.Said => "bytes" in one
+                )
+              );
+            }
+            expect(heard.get(party.grace)).toEqual([said("ada", 1)]);
+            expect(heard.get(match.grace)).toEqual([said("ada", 2)]);
+            expect(heard.get(party.ada)).toEqual([said("grace", 3)]);
+            expect(heard.get(match.ada)).toEqual([said("grace", 4)]);
+            expect(served.relay.rooms).toBe(2);
+          })
         );
       })
   );
@@ -907,29 +1028,26 @@ describe("the transport between machines, a WebSocket to a relay", () => {
               hz: HZ,
               ahead: 0,
             }).pipe(Seed.withSeed(5));
+            const room = yield* joinAt(served.url, ada);
             const connected = yield* Effect.acquireRelease(
-              Transport.connect(session).pipe(
-                Effect.provide(
-                  Transport.layerWebSocket(Relay.address(served.url, ada))
-                )
-              ),
+              Session.connect(session, yield* room.channel("game")),
               (made) => made.close
             );
-            // Grace comes, and goes for good: her transport gives up at once.
+            // Grace comes, and goes for good: her room gives up at once.
             yield* Effect.scoped(
               Effect.gen(function* () {
-                const visitor = yield* listenOn(
-                  Relay.address(served.url, grace),
-                  {
-                    reconnectFor: 0,
-                  }
-                );
+                const visitor = yield* (yield* joinAt(
+                  served.url,
+                  grace,
+                  0
+                )).channel("game");
                 yield* waitUntil(
                   Effect.gen(function* () {
                     yield* connected.tick();
-                    return served.relay.members("blue").length === 2;
+                    const arrived = yield* visitor.receive();
+                    return arrived.some((one) => "joined" in one);
                   }),
-                  "grace is in"
+                  "ada and grace are on the channel"
                 );
                 served.drop("grace");
                 yield* whenClosed(visitor, "grace gave up");
@@ -943,6 +1061,7 @@ describe("the transport between machines, a WebSocket to a relay", () => {
               "ada was told"
             );
             expect(connected.away).toEqual(["grace"]);
+            expect(room.members).toEqual(["ada"]);
             // Ada waits for her, with what she has to say kept.
             expect(session.waitingFor).toEqual(["grace"]);
             expect(session.stats.unheard).toBeGreaterThan(0);
@@ -959,62 +1078,69 @@ describe("the transport between machines, a WebSocket to a relay", () => {
         stop = served.stop;
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const honest = yield* listenOn(Relay.address(served.url, grace));
-            const liar = yield* listenOn(Relay.address(served.url, ada));
-            yield* liar.send(message("ada", 0));
-            // In grace's name.
-            yield* liar.send(message("grace", 0, 99));
-            yield* Effect.promise(() =>
-              until(() => served.closes.length === 1, "the relay refused it")
+            const honest = yield* (yield* joinAt(served.url, grace)).channel(
+              "game"
             );
+            // A peer that writes envelopes of its own, as no room does: one
+            // as itself, then one in grace's name.
+            const mine = yield* sealed("ada", new Uint8Array([0]));
+            const forged = yield* sealed("grace", new Uint8Array([99]));
+            const liar = new WebSocket(Relay.address(served.url, ada));
+            const ended = yield* Effect.promise(
+              () =>
+                new Promise<{ code: number; reason: string }>((resolve) => {
+                  liar.addEventListener("message", (event) => {
+                    if (event.data === notice({ joined: "ada" })) {
+                      liar.send(mine);
+                      liar.send(forged);
+                    }
+                  });
+                  liar.addEventListener("close", (event) => {
+                    resolve({ code: event.code, reason: event.reason });
+                  });
+                })
+            );
+            expect(ended).toEqual({ code: 1008, reason: "speaks for another" });
             expect(served.closes).toEqual([{ peer: "ada", code: 1008 }]);
             yield* Effect.promise(() => later(20));
-            // The message it sent as itself came through, and the other did
-            // not. Once the relay closed it, it is gone from the room.
+            // What it said as itself came through, and the other did not.
+            // Once the relay closed it, it is gone from the room.
             expect(yield* honest.receive()).toEqual([
               { joined: "ada" },
-              message("ada", 0),
+              said("ada", 0),
               { left: "ada" },
             ]);
-            // Its own transport says what became of it.
-            const closed = new Transport.Closed({
-              url: Relay.address(served.url, ada),
-              code: 1008,
-              reason: "speaks for another",
-            });
-            expect(yield* closedOf(liar)).toEqual(closed);
-            expect(yield* Effect.flip(liar.send(message("ada", 1)))).toEqual(
-              closed
-            );
           })
         );
       })
   );
 
-  it.effect("says why when the relay would not let it in", () =>
-    Effect.gen(function* () {
-      const served = yield* Effect.promise(() => serve());
-      stop = served.stop;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const first = yield* listenOn(Relay.address(served.url, ada));
-          yield* Effect.promise(() =>
-            until(() => served.relay.members("blue").length === 1, "ada is in")
-          );
-          const second = yield* listenOn(Relay.address(served.url, ada));
-          const closed = yield* whenClosed(
-            second,
-            "the second was turned away"
-          );
-          expect(closed).toBeInstanceOf(Transport.Closed);
-          expect(closed.message).toBe(
-            `The transport's socket to ${Relay.address(served.url, ada)} is closed (code 1008: name taken). Every message has to arrive, so the game cannot go on over it.`
-          );
-          // The first is none the worse.
-          expect(yield* first.receive()).toEqual([]);
-        })
-      );
-    })
+  it.effect(
+    "fails to join, and says why, when the relay would not let it in",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const first = yield* joinAt(served.url, ada);
+            const closed = yield* Effect.flip(joinAt(served.url, ada));
+            expect(closed).toEqual(
+              new Room.Closed({
+                url: Relay.address(served.url, ada),
+                code: 1008,
+                reason: "name taken",
+              })
+            );
+            expect(closed.message).toBe(
+              `The room's socket to ${Relay.address(served.url, ada)} is closed (code 1008: name taken). Every message has to arrive, so nothing can go on over it.`
+            );
+            // The first is none the worse.
+            expect(first.members).toEqual(["ada"]);
+            expect(served.relay.members("blue")).toEqual([ada]);
+          })
+        );
+      })
   );
 
   it.effect(
@@ -1048,60 +1174,52 @@ describe("the transport between machines, a WebSocket to a relay", () => {
         ).toBeGreaterThan(123);
         yield* Effect.scoped(
           Effect.gen(function* () {
-            yield* listenOn(Relay.address(served.url, long));
-            yield* Effect.promise(() =>
-              until(() => served.relay.rooms === 1, "the first is in")
+            yield* joinAt(served.url, long);
+            const taken = yield* Effect.flip(joinAt(served.url, long));
+            const nowhere = yield* Effect.flip(
+              Room.join({ relay: served.url, room: "blue", me: "" })
             );
-            const taken = yield* listenOn(Relay.address(served.url, long));
-            const nowhere = yield* listenOn(`${served.url}/blue`);
-            expect((yield* whenClosed(taken, "it was closed")).reason).toBe(
-              "name taken"
-            );
-            expect((yield* whenClosed(nowhere, "it was closed")).reason).toBe(
-              "not an address"
-            );
+            expect(taken.reason).toBe("name taken");
+            expect(nowhere.reason).toBe("not an address");
             // The server is still there for whoever comes next.
-            const next = yield* listenOn(Relay.address(served.url, ada));
-            yield* Effect.promise(() =>
-              until(() => served.relay.rooms === 2, "the next is in")
-            );
-            expect(yield* next.receive()).toEqual([]);
+            const next = yield* joinAt(served.url, ada);
+            expect(served.relay.rooms).toBe(2);
+            expect(next.members).toEqual(["ada"]);
           })
         );
       })
   );
 
   it.effect(
-    "says so when it is used after its connection was closed, or the scope it was listened on in",
+    "stays open when the session's connection is closed, and says so when a channel is used after the room was let go",
     () =>
       Effect.gen(function* () {
         const served = yield* Effect.promise(() => serve());
         stop = served.stop;
-        const url = Relay.address(served.url, ada);
         const session = yield* Session.make(CoinGame, {
           me: "ada",
           others: ["grace"],
           hz: HZ,
         }).pipe(Seed.withSeed(5));
-        const connected = yield* Transport.connect(session).pipe(
-          Effect.provide(Transport.layerWebSocket(url))
-        );
-        yield* Effect.promise(() =>
-          until(() => served.relay.members("blue").length === 1, "ada is in")
-        );
+        const stay = yield* Scope.make();
+        const room = yield* joinAt(served.url, ada).pipe(Scope.provide(stay));
+        const channel = yield* room.channel("game");
+        const connected = yield* Session.connect(session, channel);
         yield* connected.close;
+        // Closing the session leaves the room, and its channel, to the
+        // program.
+        yield* Effect.promise(() => later(20));
+        expect(served.relay.members("blue")).toEqual([ada]);
+        yield* channel.send(new Uint8Array([0]));
+        yield* Scope.close(stay, Exit.void);
         yield* Effect.promise(() =>
           until(() => served.relay.members("blue").length === 0, "ada has left")
         );
-        expect(yield* thrown(connected.tick())).toThrow(
+        expect(yield* thrown(channel.send(new Uint8Array([1])))).toThrow(
           new RegExp(
-            `The transport to ${url.replaceAll(/[.?]/gu, "\\$&")} was used after it was let go, and its socket closed: the connection Transport\\.connect made was closed`,
+            `The channel "game" was used after its room, the room "blue" of ${served.url.replaceAll(/[.?]/gu, "\\$&")}, was let go`,
             "u"
           )
-        );
-        const kept = yield* Effect.scoped(listenOn(url));
-        expect(yield* thrown(kept.send(message("ada", 0)))).toThrow(
-          /or the scope Transport\.listen ran in had ended/u
         );
       })
   );
@@ -1158,14 +1276,18 @@ class Stub implements Socket.WebSocketLike {
   }
 }
 
-describe("the transport between machines, when its socket drops", () => {
-  const url = "ws://relay.test/rooms/blue/ada";
+describe("a room of a relay, when its socket drops", () => {
+  const url = Relay.address("ws://relay.test/rooms", ada);
 
-  /** A relay made of stubs: each socket the transport dials is kept, and is born closed while the relay is down. */
-  const stubbed = (options?: Transport.WebSocketOptions) => {
+  /** A relay made of stubs: each socket the room dials is kept, and is born closed while the relay is down. */
+  const stubbed = (options: { readonly reconnectFor?: number } = {}) => {
     const relay = { down: false, dialed: [] as Stub[] };
-    const listen = Transport.listen.pipe(
-      Effect.provide(Transport.layerWebSocket(url, options)),
+    const joining = Room.join({
+      relay: "ws://relay.test/rooms",
+      room: "blue",
+      me: "ada",
+      ...options,
+    }).pipe(
       Effect.provideService(Socket.WebSocketConstructor, () => {
         const stub = new Stub(relay.down);
         relay.dialed.push(stub);
@@ -1173,29 +1295,71 @@ describe("the transport between machines, when its socket drops", () => {
       })
     );
     const last = (): Stub => relay.dialed.at(-1)!;
-    return { relay, listen, last };
+    /** Joins, with the relay letting ada in on the first socket. */
+    const join = Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(joining, {
+        startImmediately: true,
+      });
+      yield* TestClock.adjust(0);
+      last().open();
+      yield* TestClock.adjust(0);
+      last().say(notice({ joined: "ada" }));
+      return yield* Fiber.join(fiber);
+    });
+    return { relay, joining, join, last };
   };
 
   const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
     Effect.scoped(program).pipe(Effect.provide(TestClock.layer()));
 
   it.effect(
+    "is joined once the relay says it let this peer in, and not when its socket opens",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { joining, last } = stubbed();
+          const fiber = yield* Effect.forkChild(joining, {
+            startImmediately: true,
+          });
+          yield* TestClock.adjust(0);
+          last().open();
+          yield* TestClock.adjust(0);
+          expect(fiber.pollUnsafe()).toBeUndefined();
+          // The relay says it let ada in, then who else is there.
+          last().say(notice({ joined: "ada" }));
+          last().say(notice({ joined: "grace" }));
+          const room = yield* Fiber.join(fiber);
+          expect(room.me).toBe("ada");
+          yield* TestClock.adjust(0);
+          expect(room.members).toEqual(["ada", "grace"]);
+        })
+      )
+  );
+
+  it.effect(
     "connects again, waiting longer each time up to two seconds, and sends what was sent meanwhile once it does",
     () =>
       run(
         Effect.gen(function* () {
-          const { relay, listen, last } = stubbed();
-          const transport = yield* listen;
-          yield* transport.send(message("ada", 0));
-          yield* TestClock.adjust(0);
+          const { relay, join, last } = stubbed();
+          const room = yield* join;
           const first = last();
-          first.open();
+          const channel = yield* room.channel("game");
+          yield* channel.send(new Uint8Array([0]));
           yield* TestClock.adjust(0);
-          expect(first.sent).toEqual([yield* bytes("ada", 0)]);
+          expect(first.sent).toEqual([
+            yield* sealed("ada"),
+            yield* sealed("ada", new Uint8Array([0])),
+          ]);
           first.say(notice({ joined: "grace" }));
+          expect(room.members).toEqual(["ada", "grace"]);
+          yield* TestClock.adjust(0);
+          // Grace hears where ada is on the channel.
+          expect(first.sent.at(-1)).toEqual(yield* sealed("ada"));
           first.drop();
           relay.down = true;
-          yield* transport.send(message("ada", 1));
+          yield* TestClock.adjust(0);
+          yield* channel.send(new Uint8Array([1]));
           const dialedAt = [50, 150, 350, 750, 1550, 3150, 5150, 7150];
           let now = 0;
           for (const [i, at] of dialedAt.entries()) {
@@ -1210,8 +1374,10 @@ describe("the transport between machines, when its socket drops", () => {
           const again = last();
           again.open();
           yield* TestClock.adjust(0);
-          expect(again.sent).toEqual([yield* bytes("ada", 1)]);
-          expect(yield* transport.receive()).toEqual([{ joined: "grace" }]);
+          // What ada said while the socket was down.
+          expect(again.sent).toEqual([
+            yield* sealed("ada", new Uint8Array([1])),
+          ]);
           expect(first.closedWith).toEqual([1000]);
         })
       )
@@ -1222,12 +1388,14 @@ describe("the transport between machines, when its socket drops", () => {
     () =>
       run(
         Effect.gen(function* () {
-          const { relay, listen, last } = stubbed({ reconnectFor: 1000 });
-          const transport = yield* listen;
-          yield* TestClock.adjust(0);
+          const { relay, join, last } = stubbed({ reconnectFor: 1000 });
+          const room = yield* join;
           for (let drops = 0; drops < 3; drops++) {
-            last().open();
-            yield* TestClock.adjust(0);
+            if (drops > 0) {
+              last().open();
+              yield* TestClock.adjust(0);
+              last().say(notice({ joined: "ada" }));
+            }
             last().say(notice({ joined: "grace" }));
             last().drop();
             relay.down = true;
@@ -1237,7 +1405,7 @@ describe("the transport between machines, when its socket drops", () => {
             yield* TestClock.adjust(1);
             expect(relay.dialed.length).toBe(dialed + 1);
             yield* TestClock.adjust(950);
-            expect(yield* transport.receive()).toEqual([{ joined: "grace" }]);
+            expect(room.members).toEqual(["ada", "grace"]);
             // The relay is back for the next try, 1,550 ms after the drop.
             relay.down = false;
             yield* TestClock.adjust(550);
@@ -1251,21 +1419,22 @@ describe("the transport between machines, when its socket drops", () => {
     () =>
       run(
         Effect.gen(function* () {
-          const { relay, listen, last } = stubbed({ reconnectFor: 1000 });
-          const transport = yield* listen;
-          yield* TestClock.adjust(0);
-          last().open();
-          yield* TestClock.adjust(0);
+          const { relay, join, last } = stubbed({ reconnectFor: 1000 });
+          const room = yield* join;
+          const channel = yield* room.channel("game");
           last().drop();
           relay.down = true;
           yield* TestClock.adjust(1000);
-          expect(yield* closedOf(transport)).toBeUndefined();
+          expect(yield* closedOf(channel)).toBeUndefined();
           yield* TestClock.adjust(1000);
-          expect(yield* closedOf(transport)).toEqual(
-            new Transport.Closed({ url, code: 1006, reason: "" })
+          const closed = new Room.Closed({ url, code: 1006, reason: "" });
+          expect(yield* closedOf(channel)).toEqual(closed);
+          expect(yield* Effect.flip(channel.send(new Uint8Array([0])))).toEqual(
+            closed
           );
-          expect(yield* Effect.flip(transport.send(message("ada", 0)))).toEqual(
-            new Transport.Closed({ url, code: 1006, reason: "" })
+          // Who is in the room can't be known any more.
+          expect(yield* Effect.flip(Stream.runDrain(room.changes))).toEqual(
+            closed
           );
           const dialed = relay.dialed.length;
           yield* TestClock.adjust(10_000);
@@ -1277,16 +1446,13 @@ describe("the transport between machines, when its socket drops", () => {
   it.effect("never connects again with a reconnectFor of 0", () =>
     run(
       Effect.gen(function* () {
-        const { relay, listen, last } = stubbed({ reconnectFor: 0 });
-        const transport = yield* listen;
-        yield* TestClock.adjust(0);
-        last().open();
-        yield* TestClock.adjust(0);
+        const { relay, join, last } = stubbed({ reconnectFor: 0 });
+        const channel = yield* (yield* join).channel("game");
         last().say(notice({ joined: "grace" }));
         last().drop(1001, "going away");
         yield* TestClock.adjust(0);
-        expect(yield* closedOf(transport)).toEqual(
-          new Transport.Closed({ url, code: 1001, reason: "going away" })
+        expect(yield* closedOf(channel)).toEqual(
+          new Room.Closed({ url, code: 1001, reason: "going away" })
         );
         yield* TestClock.adjust(10_000);
         expect(relay.dialed.length).toBe(1);
@@ -1294,15 +1460,17 @@ describe("the transport between machines, when its socket drops", () => {
     )
   );
 
-  it.effect("gives up at once on a relay it never reached", () =>
+  it.effect("fails to join, at once, a relay it never reached", () =>
     run(
       Effect.gen(function* () {
-        const { relay, listen } = stubbed();
+        const { relay, joining } = stubbed();
         relay.down = true;
-        const transport = yield* listen;
+        const refused = yield* Effect.forkChild(Effect.flip(joining), {
+          startImmediately: true,
+        });
         yield* TestClock.adjust(0);
-        expect(yield* closedOf(transport)).toEqual(
-          new Transport.Closed({ url, code: 1006, reason: "" })
+        expect(yield* Fiber.join(refused)).toEqual(
+          new Room.Closed({ url, code: 1006, reason: "" })
         );
         yield* TestClock.adjust(60_000);
         expect(relay.dialed.length).toBe(1);
@@ -1315,11 +1483,9 @@ describe("the transport between machines, when its socket drops", () => {
     () =>
       run(
         Effect.gen(function* () {
-          const { relay, listen, last } = stubbed();
-          const transport = yield* listen;
-          yield* TestClock.adjust(0);
-          last().open();
-          yield* TestClock.adjust(0);
+          const { relay, join, last } = stubbed();
+          const room = yield* join;
+          const channel = yield* room.channel("game");
           last().say(notice({ joined: "grace" }));
           last().drop();
           yield* TestClock.adjust(50);
@@ -1330,32 +1496,33 @@ describe("the transport between machines, when its socket drops", () => {
           expect(relay.dialed.length).toBe(3);
           last().open();
           yield* TestClock.adjust(0);
+          last().say(notice({ joined: "ada" }));
           last().say(notice({ joined: "grace" }));
           yield* TestClock.adjust(0);
-          expect(yield* transport.receive()).toEqual([
-            { joined: "grace" },
-            { joined: "grace" },
-          ]);
+          expect(room.members).toEqual(["ada", "grace"]);
           // Refused for any other reason, it gives up.
           last().drop(1008, "speaks for another");
           yield* TestClock.adjust(0);
-          expect(yield* closedOf(transport)).toEqual(
-            new Transport.Closed({
+          expect(yield* closedOf(channel)).toEqual(
+            new Room.Closed({
               url,
               code: 1008,
               reason: "speaks for another",
             })
           );
 
+          // The first time, the name is someone else's: it doesn't join.
           const second = stubbed();
-          const taken = yield* second.listen;
+          const taken = yield* Effect.forkChild(Effect.flip(second.joining), {
+            startImmediately: true,
+          });
           yield* TestClock.adjust(0);
           second.last().open();
           yield* TestClock.adjust(0);
           second.last().drop(1008, "name taken");
           yield* TestClock.adjust(0);
-          expect(yield* closedOf(taken)).toEqual(
-            new Transport.Closed({ url, code: 1008, reason: "name taken" })
+          expect(yield* Fiber.join(taken)).toEqual(
+            new Room.Closed({ url, code: 1008, reason: "name taken" })
           );
           yield* TestClock.adjust(10_000);
           expect(second.relay.dialed.length).toBe(1);
@@ -1364,12 +1531,13 @@ describe("the transport between machines, when its socket drops", () => {
   );
 
   it.effect(
-    "fails Driver.run of the game with Transport.Closed, which the program catches by its tag",
+    "fails Driver.run of the game with Room.Closed, which the program catches by its tag",
     () =>
       run(
         Effect.gen(function* () {
           const display = Driver.makeManualDisplay();
-          const dialed: Stub[] = [];
+          const { relay, join, last } = stubbed();
+          const channel = yield* (yield* join).channel("game");
           const online = Driver.run(
             Effect.flatMap(
               Session.make(CoinGame, {
@@ -1377,26 +1545,16 @@ describe("the transport between machines, when its socket drops", () => {
                 others: ["grace"],
                 hz: HZ,
               }).pipe(Seed.withSeed(5)),
-              (session) => Transport.connect(session)
+              (session) => Session.connect(session, channel)
             )
           ).pipe(
             Seed.withSeed(0),
-            Effect.catchTag("TransportClosed", (closed) =>
-              Effect.succeed(closed)
-            ),
-            Effect.provide(Transport.layerWebSocket(url)),
-            Effect.provideService(Socket.WebSocketConstructor, () => {
-              const stub = new Stub(false);
-              dialed.push(stub);
-              return stub;
-            }),
+            Effect.catchTag("RoomClosed", (closed) => Effect.succeed(closed)),
             Effect.provideService(Driver.Display, display)
           );
           const fiber = yield* Effect.forkChild(online, {
             startImmediately: true,
           });
-          yield* TestClock.adjust(0);
-          dialed.at(-1)!.open();
           yield* TestClock.adjust(0);
           let now = 0;
           for (let i = 0; i < 5; i++) {
@@ -1404,19 +1562,18 @@ describe("the transport between machines, when its socket drops", () => {
             now += 1000 / 30;
           }
           // The relay refuses it, and a new socket would be refused too.
-          dialed.at(-1)!.drop(1008, "speaks for another");
+          last().drop(1008, "speaks for another");
           yield* TestClock.adjust(0);
           display.frame(now);
           expect(yield* Fiber.join(fiber)).toEqual(
-            new Transport.Closed({
+            new Room.Closed({
               url,
               code: 1008,
               reason: "speaks for another",
             })
           );
-          // The run closed the connection as it ended, and with it the socket.
           expect(display.pending).toBe(0);
-          expect(dialed).toHaveLength(1);
+          expect(relay.dialed).toHaveLength(1);
         })
       )
   );

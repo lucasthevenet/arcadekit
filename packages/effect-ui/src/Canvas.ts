@@ -88,7 +88,7 @@ export interface Definition<
   readonly args: A;
   /**
    * Makes the run that `args` names: any Effect that hands back a run, as
-   * `Driver.start` does, of a game, of a session connected to its transport,
+   * `Driver.start` does, of a game, of a session connected to its room,
    * or of a replay. The bridge of its app takes every action of the
    * protocol.
    */

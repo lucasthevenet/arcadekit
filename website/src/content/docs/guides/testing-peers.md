@@ -8,17 +8,13 @@ description: "Test a game of several peers in one process, over a network in mem
 ## Connect several peers
 
 ```ts sketch
-const hub = Transport.makeHub({ delay: { min: 0, max: 4 }, seed: 1 });
+const hub = Room.makeHub({ delay: { min: 0, max: 4 }, seed: 1 });
+const adaRoom = yield * hub.join("ada");
+const graceRoom = yield * hub.join("grace");
 const ada =
-  yield *
-  Transport.connect(adaSession).pipe(
-    Effect.provide(Transport.layer(hub.port("ada")))
-  );
+  yield * Session.connect(adaSession, yield * adaRoom.channel("duel"));
 const grace =
-  yield *
-  Transport.connect(graceSession).pipe(
-    Effect.provide(Transport.layer(hub.port("grace")))
-  );
+  yield * Session.connect(graceSession, yield * graceRoom.channel("duel"));
 for (let i = 0; i < 600; i++) {
   hub.step();
   yield * ada.tick();
@@ -40,7 +36,7 @@ expect(adaWorld.hash()).toBe(graceWorld.hash());
 expect(adaApp.actionLog).toEqual(graceApp.actionLog);
 ```
 
-`Transport.makeHub({ delay, seed })` is an in-memory network. Nothing is lost, and nothing moves until the test calls `hub.step()`. Each message stays in flight for its delay, a number or a range, so messages can overtake each other. The same seed always produces the same network.
+`Room.makeHub({ delay, seed })` is an in-memory network, and `hub.join(peer)` joins its one room as that peer. Nothing is lost, and nothing moves until the test calls `hub.step()`. Each message stays in flight for its delay, a number or a range, so messages can overtake each other. The same seed always produces the same network.
 
 `hub.disconnect(peer)` cuts a peer off, as a socket that drops. What is on its way to the peer or from it is lost, and the others are told it left. `hub.reconnect(peer)` brings it back and tells every peer, as a relay does, so the sessions send again what was lost.
 
@@ -66,4 +62,4 @@ The rest of the game sees each tick once: the frame and input stages, the action
 ## Read more
 
 - [Sessions](sessions.md), and [detecting drift](detecting-drift.md) between peers.
-- [Transports and relays](transports-and-relays.md), what carries messages between machines.
+- [Rooms and relays](transports-and-relays.md), what carries messages between machines.

@@ -39,13 +39,13 @@ Actions the simulation issues itself with `Actions`, such as a bot's move, aren'
 
 Every peer's log is an ordinary log, identical entry for entry across peers. [`Replay.verify`](../guides/replays.md) plays it back as a single-player game.
 
-A session holds no socket and no timer. It receives the messages that arrived and returns the ones to send. A `Transport` carries them, between tabs with a `BroadcastChannel`, or between machines through a relay.
+A session holds no socket and no timer. It receives the messages that arrived and returns the ones to send. A channel of a `Room` carries them, between tabs with a `BroadcastChannel`, or between machines through a relay.
 
 ## Only a relay vouches for who issued an action
 
 A handler receives the peer that issued an action, `{ from }`, beside the payload. The session stamps `from` from the message the action arrived in, so a move can't claim to be another peer's.
 
-`from` is the sender the message names, and only a relay vouches for it, by holding each peer to the name it connected under. Through a `BroadcastChannel`, or a transport of your own, a peer can send a message in another peer's name. The peers that accepted the message and the impersonated peer then hold different games, and stop as drifted peers. Impersonation is detected, not prevented.
+`from` is the sender the message names, and only a relay vouches for it, by holding each peer to the name it connected under. Through a `BroadcastChannel`, or a wire of your own, a peer can send a message in another peer's name. The peers that accepted the message and the impersonated peer then hold different games, and stop as drifted peers. Impersonation is detected, not prevented.
 
 ## Peers that drift apart stop
 
@@ -64,7 +64,7 @@ A peer **leaves** with `leave`. Its last message says that it is its last, and c
 Each tick needs a message from every peer, so a session depends on every peer for the whole game:
 
 - The peers are fixed when the session is made. No peer joins later. A peer can [leave](#a-peer-can-leave), but one that stops without leaving, such as one whose tab closed, is waited for, and after `awayFor` the game ends for every peer.
-- Every message must arrive. A lost message leaves a tick that no peer can confirm, and the game stops for everyone. [Transports and relays](../guides/transports-and-relays.md) shows how a session sends again what a dropped socket lost.
+- Every message must arrive. A lost message leaves a tick that no peer can confirm, and the game stops for everyone. [Rooms and relays](../guides/transports-and-relays.md) shows how a session sends again what a dropped socket lost.
 - A session can't rest. The other peers wait for its message on every tick, so it ticks at its `hz` even when nothing moves. `ticks: "whenNeeded"` is for single-player games.
 - A page pauses while it is hidden, so the others wait for a peer whose player shows another tab, unless the page [keeps playing in a background tab](../guides/sessions.md#keep-playing-in-a-background-tab).
 - Peers that were not made alike, or that drift apart, stop, since they no longer play one game.
@@ -73,5 +73,5 @@ Each tick needs a message from every peer, so a session depends on every peer fo
 
 ## Read more
 
-- [Sessions](../guides/sessions.md), [detecting drift](../guides/detecting-drift.md), and [transports and relays](../guides/transports-and-relays.md).
-- [`@arcadekit/net`](/reference/net): [`Session`](/reference/net/Session), [`Transport`](/reference/net/Transport) and [`Relay`](/reference/net/Relay) in the API reference.
+- [Sessions](../guides/sessions.md), [detecting drift](../guides/detecting-drift.md), and [rooms and relays](../guides/transports-and-relays.md).
+- [`@arcadekit/net`](/reference/net): [`Session`](/reference/net/Session), [`Room`](/reference/net/Room) and [`Relay`](/reference/net/Relay) in the API reference.

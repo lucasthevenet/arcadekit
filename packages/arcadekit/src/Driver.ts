@@ -67,7 +67,7 @@ export interface Tickable<E = never> {
 
 /**
  * Anything that ticks at an `hz` of its own: a session, or a session
- * connected to a transport. A driver runs it at `hz` ticks a second, and
+ * connected to a room. A driver runs it at `hz` ticks a second, and
  * takes neither `hz` nor `ticks` for it.
  *
  * @typeParam E what its tick or its frame stage fails with
@@ -559,7 +559,7 @@ const loop = Effect.fnUntraced(function* <E>(pace: Pace<E>) {
  * A session runs the ticks due at its own `hz`, and `frames` takes neither
  * `hz` nor `ticks` for it:
  *
- *   yield* Driver.frames(yield* Transport.connect(session))
+ *   yield* Driver.frames(yield* Session.connect(session, channel))
  *
  * - The first frame draws the game as it is and runs no tick. Time is
  *   measured from it.
@@ -596,7 +596,7 @@ export function frames<E>(
 
 /**
  * What `Driver.run` closes when it ends, beside the app it makes: a session,
- * or a session connected to a transport.
+ * or a session connected to a room.
  *
  * @category Models
  */
@@ -662,12 +662,12 @@ const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
  * Outside a page, the display is a timer, so
  * `NodeRuntime.runMain(Driver.run(...))` runs the same game under Node.
  *
- * Given an effect that makes a session connected to its transport, it runs
- * at the session's own `hz`, and takes neither `hz` nor `ticks`. It
+ * Given an effect that makes a session connected to a channel of its room,
+ * it runs at the session's own `hz`, and takes neither `hz` nor `ticks`. It
  * closes the connection when it ends, and the connection's `close` closes
  * the session. It fails with what the session's tick fails with: what the
  * game's systems fail with, `Drift.Unlike`, `Drift.Drifted`,
- * `Save.Refused`, `Transport.Left` and `Transport.Closed`.
+ * `Save.Refused`, `Session.AwayTooLong` and `Room.Closed`.
  *
  * @category Running
  */
@@ -716,7 +716,7 @@ export function run<
  * What `Driver.start` hands back: the app it made, and what a UI needs to
  * pause, resume and stop the run.
  *
- * @typeParam A the app, or the session connected to its transport
+ * @typeParam A the app, or the session connected to its room
  * @typeParam E what a tick or a frame fails with
  * @typeParam U its bridge, or `undefined` for a game without `View.plugin`
  *
@@ -866,7 +866,7 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  *   its own app. Pausing or stopping one leaves the others as they are.
  *
  * It fails with what making the app fails with. Given an effect that makes a
- * session connected to its transport, it runs the session at its own `hz`,
+ * session connected to its room, it runs the session at its own `hz`,
  * as `Driver.run` does, and takes neither `hz` nor `ticks`.
  *
  * @category Running

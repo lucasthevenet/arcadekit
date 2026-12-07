@@ -1,7 +1,7 @@
 {
   "name": "@arcadekit/net",
   "version": "0.0.0",
-  "description": "Plays an arcadekit game on several machines: sessions, lobbies, transports and a relay",
+  "description": "Plays an arcadekit game on several machines: sessions, lobbies, rooms and a relay",
   "keywords": [
     "arcadekit",
     "browser-games",
@@ -57,15 +57,15 @@
       "types": "./dist/Relay/Cloudflare.d.ts",
       "default": "./dist/Relay/Cloudflare.js"
     },
+    "./Room": {
+      "source": "./src/Room.ts",
+      "types": "./dist/Room.d.ts",
+      "default": "./dist/Room.js"
+    },
     "./Session": {
       "source": "./src/Session.ts",
       "types": "./dist/Session.d.ts",
       "default": "./dist/Session.js"
-    },
-    "./Transport": {
-      "source": "./src/Transport.ts",
-      "types": "./dist/Transport.d.ts",
-      "default": "./dist/Transport.js"
     }
   },
   "publishConfig": {
