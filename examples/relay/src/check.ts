@@ -1,9 +1,10 @@
 /**
  * Checks a relay, wherever it runs: two peers of a small game play through
  * it and have to end on the same world, two peers that know only the room
- * meet in its lobby, agree on a map and a seed, and play the same game, the
- * relay has to refuse a name that is taken and an envelope in another's
- * name, and it has to tell a room who joined it and who left.
+ * meet in its lobby, agree on a map and a seed, and play the same game, what
+ * a peer says to one other has to reach that one alone, the relay has to
+ * refuse a name that is taken and an envelope in another's name, and it has
+ * to tell a room who joined it and who left.
  *
  *   bun run --cwd examples/relay check ws://localhost:8787
  *
@@ -212,6 +213,40 @@ const check = Effect.gen(function* () {
   yield* Console.log(
     `✓ two peers that knew only the room met in its lobby, agreed on a map and the seed ${one.seed}, and played ${a.session.app.time.tick} ticks of the same game`
   );
+
+  // --- what is said to one peer reaches it alone -------------------------------
+  const whispers = `${room}-whispers`;
+  const [speaker, listener, bystander] = yield* Effect.forEach(
+    ["ada", "grace", "edsger"],
+    (peer) =>
+      Effect.flatMap(joinAs(peer, whispers), (joined) =>
+        joined.channel("check")
+      )
+  );
+  const bytesOf = (from: Room.Channel) =>
+    Effect.map(from.receive(), (arrived) =>
+      arrived.flatMap((one) => ("bytes" in one ? [one.bytes[0]] : []))
+    );
+  yield* speaker!.send(new Uint8Array([1]), { to: "grace" });
+  yield* speaker!.send(new Uint8Array([2]));
+  const heard: (number | undefined)[] = [];
+  const overheard: (number | undefined)[] = [];
+  for (let i = 0; i < 400 && (heard.length < 2 || overheard.length < 1); i++) {
+    heard.push(...(yield* bytesOf(listener!)));
+    overheard.push(...(yield* bytesOf(bystander!)));
+    yield* wait(10);
+  }
+  // Long enough for a whisper that went astray to arrive.
+  yield* wait(100);
+  overheard.push(...(yield* bytesOf(bystander!)));
+  if (heard.join() !== "1,2" || overheard.join() !== "2") {
+    return yield* Effect.die(
+      new Error(
+        `what ada said to grace alone did not reach her alone: grace heard ${heard.join()} and edsger ${overheard.join()}`
+      )
+    );
+  }
+  yield* Console.log("✓ what a peer said to one other reached that one alone");
 
   // --- a name that is taken ---------------------------------------------------
   // A host either closes the socket and says why, or turns the request

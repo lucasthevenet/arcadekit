@@ -11,6 +11,7 @@
  *   room.members                                // ["ada", "grace"]
  *   const channel = yield* room.channel("duel")
  *   yield* channel.send(bytes)                  // to everyone with "duel" open
+ *   yield* channel.send(bytes, { to: "grace" }) // to grace alone
  *   yield* channel.receive()                    // what they said, and who came and went
  *
  * A room is a value, which lasts as long as the scope it is joined in. It
@@ -102,10 +103,16 @@ export interface Room {
  */
 export interface Channel {
   /**
-   * Sends bytes to every other peer in the room that has this channel open.
-   * The room reads nothing of them.
+   * Sends bytes to every other peer in the room that has this channel open,
+   * or, with `to`, to that peer alone. The room reads nothing of them. A
+   * relay and a hub carry them to that peer alone, and a room that every
+   * frame reaches, such as the tabs' `BroadcastChannel`, drops them on
+   * arrival at every other.
    */
-  readonly send: (bytes: Uint8Array) => Effect.Effect<void, Closed>;
+  readonly send: (
+    bytes: Uint8Array,
+    options?: { readonly to?: string }
+  ) => Effect.Effect<void, Closed>;
   /**
    * Returns what arrived on this channel since the last call, in arrival
    * order, and removes it: what another peer said, and a notice of each peer
@@ -226,10 +233,16 @@ const make = (
     };
     yield* Effect.addFinalizer(() => Effect.sync(() => finish(Exit.void)));
 
-    const say = (channel: string, toggles: number, bytes?: Uint8Array) => {
+    const say = (
+      channel: string,
+      toggles: number,
+      bytes?: Uint8Array,
+      to?: string
+    ) => {
       if (ended === undefined) {
         const envelope = Message.encodeEnvelope({
           from: me,
+          ...(to === undefined ? {} : { to }),
           channel,
           toggles,
           ...(bytes === undefined ? {} : { bytes }),
@@ -276,7 +289,7 @@ const make = (
         // said before it went was forgotten when the room heard it left.
         members.add(notice.joined);
         for (const [name, open] of channels) {
-          say(name, open.toggles);
+          say(name, open.toggles, undefined, notice.joined);
         }
       }
       for (const listener of Array.from(listeners)) {
@@ -301,9 +314,14 @@ const make = (
       if (Exit.isFailure(envelope)) {
         return;
       }
-      const { from, channel, toggles, bytes } = envelope.value;
+      const { from, to, channel, toggles, bytes } = envelope.value;
       const open = channels.get(channel);
-      if (from === me || open === undefined) {
+      // For another member: a carrier that reaches everyone brought it.
+      if (
+        from === me ||
+        open === undefined ||
+        (to !== undefined && to !== me)
+      ) {
         return;
       }
       const known = open.heard.get(from) ?? 0;
@@ -315,9 +333,9 @@ const make = (
       if (toggles > known) {
         open.heard.set(from, toggles);
         if (toggles % 2 === 1) {
-          // Came to the channel: it hears that this peer is on it too.
+          // Came to the channel: it alone hears that this peer is on it too.
           open.inbox.push({ joined: from });
-          say(channel, open.toggles);
+          say(channel, open.toggles, undefined, from);
         } else if (known % 2 === 1) {
           open.inbox.push({ left: from });
         }
@@ -414,10 +432,12 @@ const make = (
                     })
                 ),
                 (open): Channel => ({
-                  send: (bytes) =>
+                  send: (bytes, options) =>
                     Effect.andThen(
                       use(name, open),
-                      Effect.sync(() => say(name, open.toggles, bytes))
+                      Effect.sync(() =>
+                        say(name, open.toggles, bytes, options?.to)
+                      )
                     ),
                   receive: () =>
                     Effect.andThen(

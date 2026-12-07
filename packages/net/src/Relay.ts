@@ -2,11 +2,11 @@
  * Relays pass a game's messages between peers on different machines.
  *
  * Each peer opens a WebSocket to the relay, at an address that names a room and
- * the peer. The relay forwards what one peer sends to the others in its room.
- * It runs no game and keeps no game state: each thing a peer sends is a
- * `Message.Envelope`, of which it reads only who sent it, and it forwards the
- * envelope's bytes unchanged. What it tells a room itself, who joined and who
- * left, it sends as text.
+ * the peer. The relay forwards what one peer sends to the others in its room,
+ * or to the one member it is for. It runs no game and keeps no game state:
+ * each thing a peer sends is a `Message.Envelope`, of which it reads only who
+ * sent it and whom it is for, and it forwards the envelope's bytes unchanged.
+ * What it tells a room itself, who joined and who left, it sends as text.
  *
  * The relay is a handler, not a server: plain functions that decide what to
  * do with a connection and with what it sends. Whatever accepts the sockets,
@@ -263,12 +263,13 @@ export const join = (
 
 /**
  * Decides what to do with what a member sent: the bytes to forward to every
- * other member of its room.
+ * other member of its room, or to the one member the envelope is for, its
+ * `to`. An envelope for a peer that isn't in the room reaches nobody.
  *
  * The forwarded bytes are the very bytes the member sent, unchanged, once the
  * relay has decoded them as a `Message.Envelope`. It reads who the envelope
- * is from, and none of the bytes it carries, so a room's channels may say
- * anything. It refuses text, since an envelope comes as bytes, bytes that
+ * is from and whom it is for, and none of the bytes it carries, so a room's
+ * channels may say anything. It refuses text, since an envelope comes as bytes, bytes that
  * aren't an envelope, whole and nothing more, an envelope longer than
  * `maxLength` bytes, and one that claims to be from anyone but the member
  * that sent it. The host then closes the socket with the refusal's `code`.
@@ -318,9 +319,14 @@ export const forward = (
       1008
     );
   }
+  const { to } = envelope.value;
   const deliveries: Delivery[] = [];
   for (const member of present) {
-    if (member.room === from.room && member.peer !== from.peer) {
+    if (
+      member.room === from.room &&
+      member.peer !== from.peer &&
+      (to === undefined || member.peer === to)
+    ) {
       deliveries.push({ to: member, data: bytes });
     }
   }

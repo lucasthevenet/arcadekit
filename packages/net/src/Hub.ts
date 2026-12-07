@@ -12,7 +12,7 @@
  *   hub.inFlight                              // what is still on its way
  */
 import { Rng } from "arcadekit/Ecs";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import type { Scope } from "effect";
 
 import * as Message from "./Message.ts";
@@ -36,7 +36,7 @@ export interface Options {
 
 /**
  * An in-memory room for tests: every peer joins it, and what one sends
- * reaches every other, as through a relay.
+ * reaches every other, or the one it is for, as through a relay.
  *
  * @category Models
  */
@@ -181,8 +181,17 @@ export const make = (options: Options = {}): Hub => {
                 if (cut.has(me)) {
                   return;
                 }
+                // As a relay reads it: whom it is for, and nothing else.
+                const envelope = Message.decodeEnvelope(bytes);
+                const to = Exit.isSuccess(envelope)
+                  ? envelope.value.to
+                  : undefined;
                 for (const other of present.keys()) {
-                  if (other !== me && !cut.has(other)) {
+                  if (
+                    other !== me &&
+                    !cut.has(other) &&
+                    (to === undefined || other === to)
+                  ) {
                     flights.push({
                       at: now + (min === max ? min : dice.int(min, max)),
                       order: sent++,

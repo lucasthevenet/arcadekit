@@ -300,6 +300,41 @@ describe("what a member sent", () => {
   );
 
   it.effect(
+    "is passed on to the one member it is for alone, to nobody when that member isn't in its room, and refused in another's name",
+    () =>
+      Effect.gen(function* () {
+        const to = (from: string, peer: string) =>
+          Message.encodeEnvelope({
+            from,
+            to: peer,
+            channel: "game",
+            toggles: 1,
+            bytes: new Uint8Array([7]),
+          });
+        const sent = yield* to("ada", "edsger");
+        expect(Relay.forward(ada, sent, [ada, grace, linus, edsger])).toEqual(
+          Exit.succeed([{ to: edsger, data: sent }])
+        );
+        // Linus is in another room, and ada is the one who sent it.
+        for (const peer of ["linus", "ada", "cy"]) {
+          expect(
+            Relay.forward(ada, yield* to("ada", peer), [
+              ada,
+              grace,
+              linus,
+              edsger,
+            ])
+          ).toEqual(Exit.succeed([]));
+        }
+        expect(
+          refusal(
+            Relay.forward(ada, yield* to("grace", "edsger"), [ada, grace])
+          ).reason
+        ).toBe("speaks for another");
+      })
+  );
+
+  it.effect(
     "is passed on as the bytes it came in, unchanged, whether in a buffer of their own or a view of a larger one",
     () =>
       Effect.gen(function* () {
@@ -1354,8 +1389,15 @@ describe("a room of a relay, when its socket drops", () => {
           first.say(notice({ joined: "grace" }));
           expect(room.members).toEqual(["ada", "grace"]);
           yield* TestClock.adjust(0);
-          // Grace hears where ada is on the channel.
-          expect(first.sent.at(-1)).toEqual(yield* sealed("ada"));
+          // Grace alone hears where ada is on the channel.
+          expect(first.sent.at(-1)).toEqual(
+            yield* Message.encodeEnvelope({
+              from: "ada",
+              to: "grace",
+              channel: "game",
+              toggles: 1,
+            })
+          );
           first.drop();
           relay.down = true;
           yield* TestClock.adjust(0);

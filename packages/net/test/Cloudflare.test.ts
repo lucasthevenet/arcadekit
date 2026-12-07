@@ -470,6 +470,61 @@ test(
 );
 
 test(
+  "an envelope for one member reaches it alone, and one for it in another's name closes its sender's socket",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const room = "whispers";
+      const grace = yield* join(yield* addressOf("open", room, "grace"));
+      const edsger = yield* join(yield* addressOf("open", room, "edsger"));
+      const ada = yield* join(yield* addressOf("open", room, "ada"));
+      yield* hears(grace, { joined: "edsger" }, { joined: "ada" });
+      yield* hears(edsger, { joined: "ada" });
+      const envelope = (from: string, value: number) =>
+        Message.encodeEnvelope({
+          from,
+          to: "edsger",
+          channel: "game",
+          toggles: 1,
+          bytes: new Uint8Array([value]),
+        });
+      const toEdsger = yield* envelope("ada", 1);
+      const toAll = yield* Message.encodeEnvelope({
+        from: "ada",
+        channel: "game",
+        toggles: 1,
+        bytes: new Uint8Array([2]),
+      });
+      ada.socket.send(toEdsger);
+      ada.socket.send(toAll);
+      expect(
+        yield* until(
+          () => [...edsger.passed],
+          (passed) => passed.length >= 2
+        )
+      ).toEqual([toEdsger, toAll]);
+      expect(
+        yield* until(
+          () => [...grace.passed],
+          (passed) => passed.length >= 1
+        )
+      ).toEqual([toAll]);
+
+      ada.socket.send(yield* envelope("grace", 3));
+      expect(
+        yield* until(
+          () => ada.closed,
+          (closed) => closed !== undefined
+        )
+      ).toEqual({ code: 1008, reason: "speaks for another" });
+      yield* hears(edsger, { left: "ada" });
+      expect(edsger.passed).toEqual([toEdsger, toAll]);
+      expect(grace.passed).toEqual([toAll]);
+    })
+  ),
+  60_000
+);
+
+test(
   "a room of two peers refuses a third, with the status and the message of Relay.join",
   Effect.scoped(
     Effect.gen(function* () {
