@@ -122,33 +122,35 @@ const played = <
 
 const Jump = Input.button("run/Jump", ["Space"]);
 const Controls = Input.controls("run/Controls", [Jump]);
-const Heard = Action.define("run/Heard");
+const Heard = Action.define("run/Heard", {
+  payload: Schema.Struct({ keys: Schema.Array(Schema.String) }),
+});
 
 /**
  * Starts a game whose player jumps with Space, on a display and devices of
  * its own. Each tick says what Space and the jump did, as `t2 Space:DP
  * Jump:DP`: down, or `-`, then pressed and released. Its input stage issues
- * `Heard` when a key is pressed, and `heard` says at which ticks it was
- * applied.
+ * `Heard` with the keys pressed, and `heard` lists them as it is applied.
  */
 const startJumping = Effect.fnUntraced(function* () {
   const display = Driver.makeManualDisplay();
   const keys = Input.makeManualSource();
   const seen: string[] = [];
-  const heard: number[] = [];
+  const heard: string[] = [];
   const said = (down: boolean, pressed: boolean, released: boolean) =>
     `${down ? "D" : "-"}${pressed ? "P" : ""}${released ? "R" : ""}`;
   const Game = App.define({
     plugins: [Controls],
     handlers: [
-      Action.handler(Heard, function* () {
-        heard.push((yield* Time).tick);
+      Action.handler(Heard, function* ({ keys }) {
+        heard.push(keys.join(" "));
       }),
     ],
     systems: [
       System.input("run/Hear", function* () {
-        if ((yield* Input.Devices).pressed.length > 0) {
-          (yield* Action.Actions).enqueue(Heard);
+        const { pressed } = yield* Input.Devices;
+        if (pressed.length > 0) {
+          (yield* Action.Actions).enqueue(Heard, { keys: pressed });
         }
       }),
       System.tick("run/Read", function* () {
@@ -1333,6 +1335,37 @@ describe("Driver.start", () => {
         turn(display, 2, 2000 / 60);
         expect(pressed).toEqual([false, false, false]);
         expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "rebinds a run set aside with no input stage run: a key pressed meanwhile is held when it comes back and never pressed, nothing is issued for it, and the new bindings count",
+    () =>
+      Effect.gen(function* () {
+        const { display, heard, keys, run, seen } = yield* startJumping();
+        turn(display, 2);
+        yield* run.setAside;
+        keys.press("Space");
+        yield* Input.settingsOf(run.app, Controls).rebind(Jump, [
+          "Space",
+          "KeyK",
+        ]);
+        yield* run.bringBack;
+        turn(display, 2, 2000 / 60);
+        expect(heard).toEqual([]);
+        // K jumps from then on.
+        keys.release("Space");
+        turn(display, 1, 4000 / 60);
+        keys.press("KeyK");
+        turn(display, 1, 5000 / 60);
+        expect(seen).toEqual([
+          "t1 Space:- Jump:-",
+          "t2 Space:D Jump:D",
+          "t3 Space:D Jump:D",
+          "t4 Space:-R Jump:-R",
+          "t5 Space:- Jump:DP",
+        ]);
+        expect(heard).toEqual(["KeyK"]);
       }).pipe(Effect.scoped)
   );
 

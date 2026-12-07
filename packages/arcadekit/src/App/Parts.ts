@@ -53,9 +53,11 @@ export interface Parts {
   /** What the app's frame and input systems keep, its settings among them. */
   readonly locals: LocalStore;
   /**
-   * Tells the app whether its run is set aside, as `Driver.start` does, and
-   * runs none of its stages meanwhile. Brought back, the app drops what its
-   * devices said meanwhile. Each of `Asides` does its part.
+   * Tells the app whether its run is set aside, as `Driver.start` does, which
+   * runs none of its stages meanwhile. Its input stage runs nothing then,
+   * whoever asks for it, as a `rebind` of `Input.settingsOf` does. Brought
+   * back, the app drops what its devices said meanwhile. Each of `Asides`
+   * does its part.
    */
   readonly aside: (aside: boolean) => void;
 }

@@ -330,8 +330,11 @@ const assemble = <
       delta?: number
     ): Effect.Effect<void, TickError<S, P>> =>
       Effect.suspend(() => loop.frame(alpha, delta) as Ran);
+    // Whether the app's run is set aside: its input stage runs nothing then,
+    // whoever asks for it.
+    let aside = false;
     const input = (): Effect.Effect<void, TickError<S, P>> =>
-      Effect.suspend(() => loop.input() as Ran);
+      Effect.suspend(() => (aside ? Exit.void : (loop.input() as Ran)));
     const after: Parts["after"] = new Set();
     const parts: Parts = {
       world,
@@ -343,13 +346,14 @@ const assemble = <
       before,
       undrawn,
       locals,
-      aside: (aside) => {
-        if (!aside) {
+      aside: (now) => {
+        aside = now;
+        if (!now) {
           // What the devices said while the run was aside is no one's.
           listener.sample();
         }
         for (const told of asides) {
-          told(aside);
+          told(now);
         }
       },
       save: () =>

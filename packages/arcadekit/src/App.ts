@@ -338,7 +338,8 @@ export interface Any<E = unknown> {
    * `Actions.enqueue` is logged and applied at the start of the next tick. A
    * driver and a session call `input` just before each tick, and a tick
    * doesn't call it. A replay doesn't call it either, since its log holds the
-   * actions.
+   * actions. While its run is set aside, as `Driver.start`'s `setAside` does,
+   * it runs nothing.
    *
    * The world is frozen while the stage runs, as for `frame`. It fails with
    * what a system fails with, and dies when one leaves a fiber running, as

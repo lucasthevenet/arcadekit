@@ -1155,8 +1155,8 @@ export interface Settings<N extends string, E = never> {
    * Changes what a control is bound to in the app. Between ticks, the app
    * first reads the devices, as its input stage does: what the player did
    * until then counts with the bindings it was done under, and the new
-   * bindings count from the next sample. It fails with what the input stage
-   * fails with.
+   * bindings count from the next sample. An app whose run is set aside reads
+   * nothing. It fails with what the input stage fails with.
    */
   readonly rebind: <M extends N, B>(
     control: Control<M, unknown, B>,
@@ -1191,7 +1191,9 @@ export interface Settings<N extends string, E = never> {
  *   until then counts with the bindings it was done under: a menu that
  *   binds K on its keydown doesn't jump when the player lets go of K before
  *   the next sample, and a tap of Space just before the menu binds K is a
- *   jump. It fails with what the input stage fails with.
+ *   jump. A run set aside with `Driver.start`'s `setAside` reads nothing,
+ *   and its game's input systems don't run: the new bindings count from its
+ *   first sample back. It fails with what the input stage fails with.
  * - `bindingsOf` gives plain data. A store keeps it with `JSON.stringify`,
  *   and gives it back to the next run's app with `rebind`.
  * - It throws for an app that wasn't made with the plugin.
