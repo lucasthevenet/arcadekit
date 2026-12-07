@@ -13,4 +13,4 @@ What breaks:
 - `Transport.Left` is `Session.AwayTooLong`, caught by its tag, `"SessionAwayTooLong"`, and `Transport.Closed` is `Room.Closed`, `"RoomClosed"`.
 - `Lobby.join({ me, ...options })` is `Lobby.join(room, options)`, with `me` the room's. It speaks on a channel of its own, `"arcadekit/Lobby"` or the `channel` it is given, and `lobby.connect(session)` plays the session on a second one.
 - `Message.Aside`, `Message.encodeAside` and `Message.decodeAside` are gone: a channel's name does what an aside's topic did. `Message.Envelope`, `Message.encodeEnvelope` and `Message.decodeEnvelope` are what a room sends.
-- A relay of this version refuses what a peer of an earlier one sends, and an earlier relay never lets a peer of this one in. Deploy the game's relay again with its pages.
+- A relay of this version refuses what a peer of an earlier one sends. An earlier relay never says it let a peer of this one in, so `Room.join` to it waits for ever. Deploy the game's relay again with its pages.

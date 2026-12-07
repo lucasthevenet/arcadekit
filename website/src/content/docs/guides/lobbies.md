@@ -138,6 +138,33 @@ export const meet = (room: Room.Room) =>
 
 `lobby.connect(session)` opens the session's channel, named after the lobby's, and connects the session to it as `Session.connect` does. A peer that hears the last word begins a moment before the others, and a player whose session comes to the channel late is sent again what the others' sessions said before. `lobby.connect` dies for a session made from anything but the lobby's start.
 
+## Play the next match in the same room
+
+A room outlives its matches. Each match meets in a lobby with a channel of its own:
+
+```ts
+import { Lobby } from "@arcadekit/net";
+import type { Room } from "@arcadekit/net";
+import { Effect } from "effect";
+
+// A lobby, and the session it connects, on channels named after the match.
+const match = (room: Room.Room, name: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const lobby = yield* Lobby.join(room, { channel: name, players: 2 });
+      return yield* lobby.start;
+    })
+  );
+
+export const twice = (room: Room.Room) =>
+  Effect.gen(function* () {
+    yield* match(room, "match-1");
+    yield* match(room, "match-2");
+  });
+```
+
+A name is one conversation. A peer still in the first match, its lobby and session open, goes on speaking under that match's names, and a lobby of the second under the same name would hear it: it would begin with the first match's players, or fail with `Lobby.Full`.
+
 ## Bring the settings and picks into the game
 
 The lobby is outside the game, so the game learns what the peers agreed from an [action](events-and-actions.md), as it learns anything from outside. Each peer issues one action with the settings and its own pick, before it connects its session:

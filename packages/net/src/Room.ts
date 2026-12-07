@@ -614,6 +614,9 @@ const endOf = (
  *   the close code and the relay's reason, once the socket closes for good:
  *   when the relay closed it for any other reason, or when it could not
  *   connect again in time. `changes` fails with it too.
+ * - A relay of an earlier `@arcadekit/net` never says it let this peer in,
+ *   so `Room.join` to one waits for ever. A game deploys its relay again
+ *   with its pages.
  *
  * It opens its sockets with the `Socket.WebSocketConstructor` of
  * `effect/socket` where one is provided, and otherwise with the standard
