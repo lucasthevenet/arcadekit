@@ -78,6 +78,18 @@
  *
  *   yield* session.app.enqueue(Leave)   // the game's own action for it
  *   yield* session.leave                // its last message says so
+ *
+ * With `host`, one peer orders the game instead, a player's or a server's:
+ * each other peer sends the host what its player issued, and the host runs
+ * each tick with it and sends every peer what the tick held. No peer waits
+ * for another, and the host waits for nobody. `Options.host` says how.
+ *
+ *   const session = yield* Session.make(Duel, {
+ *     me: "ada",
+ *     others: ["grace", "server"],
+ *     host: "server",
+ *     hz: 60,
+ *   }).pipe(Seed.withSeed(1))
  */
 import * as App from "arcadekit/App";
 import type { Paced } from "arcadekit/Driver";
@@ -92,6 +104,7 @@ import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";
 import type * as Room from "./Room.ts";
 import { connection } from "./Session/connection.ts";
+import { build as buildHosted } from "./Session/host.ts";
 import { build as buildPeer } from "./Session/peer.ts";
 import { add, addString, finish } from "./Util/hash.ts";
 
@@ -125,6 +138,31 @@ export interface Options<
    * `Driver.run` takes it for a game of one.
    */
   readonly hz: number;
+  /**
+   * The peer that orders the game's actions, one of `me` and `others`, the
+   * same on every peer. Without it, every peer orders them.
+   *
+   * Each other peer sends the host alone what its player issued. The host
+   * puts each action on the next tick it runs, runs it, and sends every peer
+   * what the tick held, so a tick it has sent is final. The host never
+   * waits, and no peer waits for another: a peer the host doesn't hear from
+   * catches up when it is back, and what its player did meanwhile lands on
+   * later ticks. A peer runs no tick the host hasn't sent, so its player
+   * sees a move once the host has sent it back, and it takes no `delay` and
+   * no `ahead`.
+   *
+   * A peer runs, on each `tick`, every tick the host has sent it that it
+   * hasn't run: none when nothing came, one in step, several when it is
+   * behind. A driver steps it at its `hz`, as any session, and its `lead`
+   * is 0, so the driver never slows it down.
+   *
+   * A server under Node is a host with no player, and one of the peers all
+   * the same: each player names it among its `others`, and the server names
+   * every player among its own. The game learns who plays as it does in any
+   * session. A handler is told who issued an action, `from`, and refuses
+   * one from a peer that doesn't play, the server among them.
+   */
+  readonly host?: NoInfer<Me | Others[number]>;
   /**
    * What the game's data is, as the game names it: a hash of its content, or
    * the id of its build. Give it when a tick reads data the world doesn't
@@ -263,6 +301,8 @@ export interface Session<E = never, HU = never> extends Paced<
    * other peer has heard them. Leaving again does nothing.
    * `Session.Connected`'s `leave` also waits until the others have heard
    * them.
+   *
+   * A session a host orders can't leave yet, and dies: close its connection.
    */
   readonly leave: Effect.Effect<void>;
   /**
@@ -272,6 +312,10 @@ export interface Session<E = never, HU = never> extends Paced<
    * without it makes the next tick go back and run again from there. What a
    * first message says its peer was made with is compared with what this one
    * was made with, whoever sent it.
+   *
+   * A session a host orders says what isn't a `Message.Message`, and only
+   * `Session.connect` carries it: its `receive`, `outgoing` and `resend`
+   * throw.
    */
   readonly receive: (message: Message.Message) => void;
   /**
@@ -316,14 +360,18 @@ export interface Session<E = never, HU = never> extends Paced<
    * Every later tick fails with it.
    */
   readonly drifted: Drift.Unlike | Drift.Drifted | undefined;
-  /** The peers whose message the next tick is still waiting for. */
+  /**
+   * The peers whose message the next tick is still waiting for. In a session
+   * a host orders, the host, until its turn for the next tick comes, and
+   * nobody on the host.
+   */
   readonly waitingFor: readonly string[];
   /**
    * The number of final ticks: every peer's messages for them have arrived, and
    * the game has run with them. Later ticks are predictions, and may be
    * resimulated differently. The frame stage draws and plays every tick as
    * it runs, final or not: a system of it that must show only what is final
-   * checks this.
+   * checks this. In a session a host orders, every tick that ran is final.
    */
   readonly confirmed: number;
   /**
@@ -333,7 +381,7 @@ export interface Session<E = never, HU = never> extends Paced<
    * takes cancels out. It is below 0 when every other peer is ahead. A driver
    * runs a session's ticks at half their rate while its lead is 2 or more, so
    * that a peer whose clock runs fast neither waits for the others nor makes
-   * them go back.
+   * them go back. It is 0 in a session a host orders.
    */
   readonly lead: number;
   /** What a debug overlay shows of how the session is doing. */
@@ -496,13 +544,30 @@ export const make = <
         Effect.onError(
           Effect.sync(
             (): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
-              const ahead = options.ahead ?? 8;
-              return buildPeer(reins, issued, {
+              const told = {
                 game: simulates(game, reins.app.systemOrder),
                 alike: options.alike,
                 me: options.me,
                 others: options.others,
                 hz: options.hz,
+              };
+              if (options.host !== undefined) {
+                if (
+                  options.delay !== undefined ||
+                  options.ahead !== undefined
+                ) {
+                  throw new Error(
+                    "A session ordered by a host runs only the ticks its host sent, so it takes no delay and no ahead."
+                  );
+                }
+                return buildHosted(reins, issued, {
+                  ...told,
+                  host: options.host,
+                });
+              }
+              const ahead = options.ahead ?? 8;
+              return buildPeer(reins, issued, {
+                ...told,
                 // A session that predicts nothing would wait for the network
                 // on every tick with no delay.
                 delay: options.delay ?? (ahead === 0 ? 2 : 0),
@@ -567,7 +632,8 @@ export interface Connected<E = never, HU = never> extends Omit<
    * The peers the channel has said went from it, or from the room, and that
    * haven't come back, in order of name. The session waits for them, for as
    * long as `awayFor` says, so tell the player. A peer that left the game
-   * with `leave` isn't waited for, and isn't among them.
+   * with `leave` isn't waited for, and isn't among them. In a session a host
+   * orders, only the host is waited for, and the host waits for nobody.
    */
   readonly away: readonly string[];
   /**
@@ -623,7 +689,8 @@ export interface ConnectOptions {
  * back within `awayFor`. The tick that finds it fails with this error and
  * its driver stops, instead of the game waiting for ever for peers that are
  * gone. A peer that left the game with `leave` is not waited for, and isn't
- * named here.
+ * named here. In a session a host orders, a peer fails with it when its host
+ * is away, and the host never does.
  *
  * @category Errors
  */
@@ -658,7 +725,9 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
  *
  * It reads each message from the bytes `Message.encode` writes, and drops
  * what isn't one, and a message that names another sender than the one the
- * relay vouched for.
+ * relay vouched for. A session a host orders says the bytes
+ * `Message.encodePlayed` writes to its host alone, and the host says the
+ * bytes `Message.encodeTurn` writes to every peer.
  *
  * The connection stands in for the session, and holds its channel, which it
  * opens in a scope of its own. Its `close` closes the session and the
