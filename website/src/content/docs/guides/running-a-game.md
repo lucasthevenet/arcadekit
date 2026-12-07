@@ -133,6 +133,9 @@ A UI built with Effect UI calls none of these itself: [its canvas](ui.md#put-the
 | `pause` | Pauses the run. No tick runs, and neither does the input stage. The frame stage runs each frame |
 | `resume` | Resumes the run. The time it was paused doesn't count |
 | `paused` | Whether the run is paused |
+| `setAside` | Sets the run aside, for another run to play in its place. No stage runs, the frame stage included. See [play a match in a second run](#play-a-match-in-a-second-run) |
+| `bringBack` | Brings back a run set aside, where it stood |
+| `aside` | Whether the run is set aside |
 | `stop` | Stops the loop and closes the app |
 | `join` | Waits for the run to end. It fails with what a tick or a frame fails with, and is interrupted when the run is stopped |
 
@@ -187,6 +190,50 @@ The two runs share the page's devices and its sound:
 - To give the demo devices of its own, provide `Browser.layer` to its `Driver.start` with options of its own, as above. A game gets what is provided nearest to it. With its own `window`, the demo hears a key only while the focus is in its element, and the pointer only as it moves over its element. With its own `target`, a press counts only on its canvas, measured from there. `gamepads: () => []` leaves the gamepads to the game.
 - Both play through the page's sound, the one that `Browser.runMain` provides: one audio context, which opens with the first app that has `Sound.plugin` and closes with the last. With `sounds: false`, the demo's own layer opens no second one, and the demo plays through the page's sound.
 - Pausing a run doesn't quiet the page's sound. Its music goes on until the run resumes and the game changes it, or the run stops.
+
+## Play a match in a second run
+
+A program runs its own game first, such as a menu or free play. Its player then plays a match, in a second run, and comes back after it. A paused run still draws each frame, so a paused menu would draw over the match. Set the program's own run aside instead, and bring it back when the match ends:
+
+```ts
+import { App, Driver, Plugin, Seed } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect } from "effect";
+
+const Game = Plugin.make("game/Game", {});
+const FreePlay = App.define({ plugins: [Game] });
+const Match = App.define({ plugins: [Game] });
+
+Browser.runMain(
+  Effect.scoped(
+    Effect.gen(function* () {
+      const own = yield* Driver.start(FreePlay, { hz: 60 }).pipe(
+        Seed.withSeed(1)
+      );
+      // A minute in, the player plays a match of five minutes.
+      yield* Effect.sleep("1 minute");
+      yield* own.setAside;
+      const match = yield* Driver.start(Match, { hz: 60 }).pipe(
+        Seed.withSeed(2)
+      );
+      yield* Effect.sleep("5 minutes");
+      yield* match.stop;
+      yield* own.bringBack;
+      return yield* own.join;
+    })
+  ),
+  { target: document.querySelector("canvas")! }
+);
+```
+
+The match can be a session connected to its peers, which `Driver.start` takes as it takes a game.
+
+- A run set aside runs no tick, no input stage and no frame stage, so only the match draws on the canvas. Its app stays open, and its world stays as it was.
+- `bringBack` brings it back where it stood, paused if it was. No tick is owed for the time away, and `Frame.time` goes on from where it stopped.
+- It keeps what stopping it would lose, even with a save: what its plugins' layers acquired, such as a renderer, what its frame stage counts, and the fields that no save holds, made with `Field.transient`.
+- It still listens to the devices, and drops what they said while it was aside. A key pressed during the match doesn't reach it when it comes back. A key still held then is held, and was never pressed.
+- Its sound stays open, and the music it last played goes on under the match, until the run comes back and the game changes it, or the run stops.
+- Set aside a run of the program's own, not a session. A session's peers wait for its ticks.
 
 ## Run a game under a Content Security Policy
 
