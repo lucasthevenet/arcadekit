@@ -133,8 +133,8 @@ A UI built with Effect UI calls none of these itself: [its canvas](ui.md#put-the
 | `pause` | Pauses the run. No tick runs, and neither does the input stage. The frame stage runs each frame |
 | `resume` | Resumes the run. The time it was paused doesn't count |
 | `paused` | Whether the run is paused |
-| `setAside` | Sets the run aside, for another run to play in its place. No stage runs, the frame stage included. See [play a match in a second run](#play-a-match-in-a-second-run) |
-| `bringBack` | Brings back a run set aside, where it stood |
+| `setAside` | Sets the run aside, for another run to play in its place. No stage runs, the frame stage included, and its music is silenced. See [play a match in a second run](#play-a-match-in-a-second-run) |
+| `bringBack` | Brings back a run set aside, where it stood, and plays its music again |
 | `aside` | Whether the run is set aside |
 | `stop` | Stops the loop and closes the app |
 | `join` | Waits for the run to end. It fails with what a tick or a frame fails with, and is interrupted when the run is stopped |
@@ -232,7 +232,8 @@ The match can be a session connected to its peers, which `Driver.start` takes as
 - `bringBack` brings it back where it stood, paused if it was. No tick is owed for the time away, and `Frame.time` goes on from where it stopped.
 - It keeps what stopping it would lose, even with a save: what its plugins' layers acquired, such as a renderer, what its frame stage counts, and the fields that no save holds, made with `Field.transient`.
 - It still listens to the devices, and drops what they said while it was aside. A key pressed during the match doesn't reach it when it comes back. A key still held then is held, and was never pressed.
-- Its sound stays open, and the music it last played goes on under the match, until the run comes back and the game changes it, or the run stops.
+- It is silent. Its music stops at once when it is set aside, and a cue already sounding plays to its end. Its sound stays open.
+- When it comes back, its music plays again as the game last asked, from the top of the track, even after the match played on the same channel and closed. A track that plays once isn't played again.
 - Set aside a run of the program's own, not a session. A session's peers wait for its ticks.
 
 ## Run a game under a Content Security Policy
