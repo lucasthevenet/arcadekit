@@ -474,6 +474,27 @@ test(
 );
 
 test(
+  "a request that opens no socket, as a link preview sends, is answered 426 and takes no seat and no name",
+  Effect.scoped(
+    Effect.gen(function* () {
+      const room = "previewed";
+      const { url } = yield* stack;
+      const response = yield* HttpClient.get(
+        Relay.address(`${url}/pairs`, { room, peer: "ghost" })
+      );
+      expect(response.status).toBe(426);
+      // A room of two still admits two, one of them under the name asked for.
+      const ghost = yield* join(yield* addressOf("pairs", room, "ghost"));
+      yield* join(yield* addressOf("pairs", room, "ada"));
+      expect(yield* hears(ghost, { joined: "ada" })).toEqual([
+        notice({ joined: "ada" }),
+      ]);
+    })
+  ),
+  60_000
+);
+
+test(
   "a second peer of a taken name, and an address with no name, are refused with the status and the message of Relay.join",
   Effect.scoped(
     Effect.gen(function* () {

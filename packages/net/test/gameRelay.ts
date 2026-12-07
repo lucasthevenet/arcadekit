@@ -73,10 +73,8 @@ export default Cloudflare.Worker(
             .pipe(Effect.orDie);
           return HttpServerResponse.text(token);
         }
-        if (
-          !(route === "open" || route === "pairs" || route === "proven") ||
-          request.headers.upgrade !== "websocket"
-        ) {
+        // A room answers a request that opens no socket itself.
+        if (!(route === "open" || route === "pairs" || route === "proven")) {
           return HttpServerResponse.text(
             "Connect to /<open|pairs|proven>/<room>?peer=<name> with a WebSocket.",
             { status: 426 }

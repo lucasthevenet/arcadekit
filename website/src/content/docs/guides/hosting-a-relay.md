@@ -224,6 +224,7 @@ A host that sleeps between messages calls `join`, `forward`, `joined` and `left`
 
 - The room keeps nothing in memory. Cloudflare hibernates a Durable Object between messages while it keeps the object's sockets open. Each socket carries its member as an attachment, which the room reads back on every call. The four functions need nothing more.
 - A peer refused there is rejected with the HTTP status before a socket exists, so it learns only that it didn't connect.
+- A request that opens no socket, as a link preview or a crawler sends, is answered with 426 Upgrade Required before `join` runs, so it takes no seat and no name.
 - The others in a room are told that a peer left when its socket ends: with a close, with no close frame, or with an error, as when the peer breaks the WebSocket protocol or sends a frame larger than workerd reads.
 - A peer whose socket has closed while the room still lists it gets nothing, and the others still get what is theirs.
 - The entry targets Alchemy 2.0.0-beta.87. `alchemy` and `@alchemy.run/cloudflare` are optional peers of `@arcadekit/net`, which no other entry of it imports, so a game that hosts no relay installs neither.

@@ -7,7 +7,6 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Room } from "@arcadekit/net/Relay/Cloudflare";
 import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 // One Durable Object per room. Anyone may take any free name: a game that
 // proves who connects passes `prove` beside the caps.
@@ -21,12 +20,6 @@ export default Cloudflare.Worker(
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
-        if (request.headers.upgrade !== "websocket") {
-          return HttpServerResponse.text(
-            "This is a relay for arcadekit games. Connect to /rooms/<room>?peer=<name> with a WebSocket.",
-            { status: 426 }
-          );
-        }
         // One object per room, by the room's name: the last part of the path.
         const { pathname } = new URL(request.url, "https://relay");
         const room = pathname.split("/").findLast((part) => part !== "") ?? "";
