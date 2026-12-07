@@ -3,7 +3,7 @@ import { Effect, Fiber, Layer } from "effect";
 import * as Assets from "../Assets.ts";
 import * as Driver from "../Driver.ts";
 import * as Sound from "../Sound.ts";
-import { Entry, soundsOf } from "../SoundSheet.ts";
+import { Entry, passesTo, soundsOf } from "../SoundSheet.ts";
 import type { ContextLike, MediaLike } from "./Audio.ts";
 import type { Options } from "./Browser.ts";
 import { decodeOffline, describe } from "./decode.ts";
@@ -474,7 +474,7 @@ export const layerSound = (
               music: (channel, track, options) =>
                 use().music(channel, track, options),
             };
-            Sound.passesTo.set(speaker, hold.page.speaker);
+            passesTo.set(speaker, hold.page.speaker);
             return speaker;
           }
         ),

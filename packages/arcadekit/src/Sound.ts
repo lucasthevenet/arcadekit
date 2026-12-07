@@ -73,7 +73,7 @@ import type * as Event from "./Event.ts";
 import * as Plugin from "./Plugin.ts";
 import { Events, Frame, Random } from "./Services.ts";
 import type * as Signal from "./Signal.ts";
-import { Entry, playing, soundsOf } from "./SoundSheet.ts";
+import { Entry, passesTo, playing, soundsOf } from "./SoundSheet.ts";
 import type { Pace } from "./SoundSheet.ts";
 import * as System from "./System.ts";
 import { make as makeSystem } from "./SystemBuild.ts";
@@ -781,15 +781,6 @@ interface Sent {
   bus: Bus;
 }
 
-/**
- * Of a speaker that passes what it is told on to one that others pass on to
- * too, that one: each speaker that `Audio.layerSound` opens passes on to the
- * page's. Their channels are the same.
- *
- * @internal
- */
-export const passesTo = new WeakMap<Speaker, Speaker>();
-
 // Of each speaker that plays, by the channel, what last told it what the
 // channel plays: the record of one player's. A player silences only what it
 // told last.
@@ -1177,9 +1168,10 @@ export const plugin = Plugin.make("arcadekit/Sound", {
  *   open from one app to the next, and its music plays on while they come
  *   and go.
  * - An app that plays on one of its channels takes the channel over, and
- *   silences it when the app is closed: give its music a channel of its own.
- * - When the scope closes, it silences every channel it plays, and lets go
- *   of the output.
+ *   silences it when the app is closed, unless this player has told the
+ *   channel something since: give its music a channel of its own.
+ * - When the scope closes, it silences every channel it plays, but for one
+ *   an app has told something since, and lets go of the output.
  *
  * @category Services
  */

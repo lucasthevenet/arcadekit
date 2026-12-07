@@ -62,8 +62,8 @@ Browser.runMain(main, { sounds: [Menu] });
 - Its `music(channel, track, options)` tells the page of a change only, so a page can set it each time its screen changes. A later track takes over from an earlier one, fading over `fade` seconds.
 - It plays through the page's audio, which the apps made under the page share. A player opened for the program's lifetime keeps that audio open between them, and its music plays on while runs come and go. Without one, the audio closes with the last app, and the page waits for another touch.
 - Its [buses](sound.md#set-how-loud-each-kind-of-sound-is) are its own, as each app's are. A menu that sets how loud the music and the effects are sets this player's buses with `volume`, and a run's frame system sets the run's from the same settings.
-- An app that plays on one of its channels takes the channel over, and silences it when the app is closed. Give the page's music a channel of its own, such as `"score"` here, apart from the `"music"` channel of `Sound.music`.
-- When its scope closes, it silences every channel it plays and lets go of the page's audio.
+- An app that plays on one of its channels takes the channel over, and silences it when the app is closed, unless the player has set the channel since. Give the page's music a channel of its own, such as `"score"` here, apart from the `"music"` channel of `Sound.music`.
+- When its scope closes, it silences every channel it plays, but for one an app has set since, and lets go of the page's audio.
 
 ## Play a level's own sounds
 

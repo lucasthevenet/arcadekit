@@ -1,6 +1,6 @@
 import type { Layer } from "effect";
 
-import type { Clip, Plays, Sheet } from "./Sound.ts";
+import type { Clip, Plays, Sheet, Speaker } from "./Sound.ts";
 
 /**
  * How often a sound of a cue sheet starts, and how each start varies, as its
@@ -40,6 +40,15 @@ export class Entry {
  * @internal
  */
 export const soundsOf = new WeakMap<Sheet, Readonly<Record<string, Clip>>>();
+
+/**
+ * Of a speaker that passes what it is told on to one that others pass on to
+ * too, that one: each speaker that `Audio.layerSound` opens passes on to the
+ * page's. Their channels are the same.
+ *
+ * @internal
+ */
+export const passesTo = new WeakMap<Speaker, Speaker>();
 
 /**
  * Says of a layer that what it provides plays the sheets of `P`. `Plays`
