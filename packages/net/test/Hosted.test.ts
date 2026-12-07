@@ -17,10 +17,12 @@ import {
   HZ,
   Purse,
   Tip,
+  Whisper,
   moves,
 } from "../../arcadekit/test/coinGame.ts";
 import type { Parts } from "../../arcadekit/test/coinGame.ts";
-import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
+import { Drift, Hub, Message, Relay, Room, Session } from "../src/index.ts";
+import { FRAME } from "../src/Session/frame.ts";
 
 /** A peer of a game a host orders, connected to the channel "arena" of its room. */
 interface Seat {
@@ -70,6 +72,40 @@ const counted = (
     })),
 });
 
+/**
+ * A room whose channels hand `Relay.forward`, with a relay's default options,
+ * each frame they send in the envelope the room sends it in, and add to
+ * `refused` what the relay would refuse.
+ */
+const relayed = (room: Room.Room, refused: string[]): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      receive: channel.receive,
+      send: (bytes, options) =>
+        Effect.gen(function* () {
+          const envelope = yield* Effect.orDie(
+            Message.encodeEnvelope({
+              from: room.me,
+              ...(options?.to === undefined ? {} : { to: options.to }),
+              channel: name,
+              toggles: 1,
+              bytes,
+            })
+          );
+          const me = { room: "blue", peer: room.me };
+          if (Exit.isFailure(Relay.forward(me, envelope, [me]))) {
+            refused.push(`${room.me}: ${envelope.length} bytes`);
+          }
+          return yield* channel.send(bytes, options);
+        }),
+    })),
+});
+
 /** Peers of the coin game, which `host` orders, each in the hub's room. */
 const seated = (
   hub: Hub.Hub,
@@ -80,12 +116,18 @@ const seated = (
     readonly awayFor?: number;
     /** What arrives for one peer, changed: by name. */
     readonly arrived?: Readonly<Record<string, Arrived>>;
+    /** Where to add each frame a relay would refuse, if anywhere. */
+    readonly refused?: string[];
+    /** The channel they play on: "arena" by default. */
+    readonly channel?: string;
+    /** The peers to seat: every one by default. */
+    readonly seats?: readonly string[];
   } = {}
 ): Effect.Effect<Seat[], never, Scope.Scope> =>
   Effect.gen(function* () {
     const count = options.count ?? { carried: 0 };
     const seats: Seat[] = [];
-    for (const name of names) {
+    for (const name of options.seats ?? names) {
       const session = yield* Session.make(CoinGame, {
         hashEvery: 1,
         me: name,
@@ -96,19 +138,64 @@ const seated = (
         Seed.withSeed(5),
         Effect.provide(Input.layer(Input.makeManualSource()))
       );
+      const joined = yield* hub.join(name);
       const room = counted(
-        yield* hub.join(name),
+        options.refused === undefined
+          ? joined
+          : relayed(joined, options.refused),
         count,
         options.arrived?.[name]
       );
       const connected = yield* Session.connect(session, room, {
-        channel: "arena",
+        channel: options.channel ?? "arena",
         ...(options.awayFor === undefined ? {} : { awayFor: options.awayFor }),
       });
       seats.push({ name, session, connected });
     }
     return seats;
   });
+
+/** Steps the hub and then each of `seats`, `steps` times. */
+const play = Effect.fnUntraced(function* (
+  hub: Hub.Hub,
+  seats: readonly Seat[],
+  steps: number
+) {
+  for (let step = 0; step < steps; step++) {
+    hub.step();
+    for (const seat of seats) {
+      yield* seat.connected.tick();
+    }
+  }
+});
+
+/** The values of the drops a peer issued, as a log has them, in its order. */
+const dropsBy = (log: readonly Action.LogEntry[], name: string) =>
+  moves(log)
+    .filter((entry) => entry.from === name && entry.name === Drop.name)
+    .map((entry) => (entry.payload as typeof Drop.codec.Type).value);
+
+/** A whisper `length` characters long that starts with its number. */
+const whisper = (at: number, length: number): typeof Whisper.codec.Type => ({
+  to: String(at).padEnd(length, "."),
+});
+
+/** The numbers of the whispers a peer issued, as a log has them, in its order. */
+const whispersBy = (log: readonly Action.LogEntry[], name: string) =>
+  moves(log)
+    .filter((entry) => entry.from === name && entry.name === Whisper.name)
+    .map((entry) =>
+      Number.parseInt((entry.payload as typeof Whisper.codec.Type).to)
+    );
+
+/** A name as long as a relay lets a peer's be, 64 characters, most of 3 bytes. */
+const long = (name: string) => name.padEnd(64, "€");
+
+/** The name of a channel 1,024 bytes long, the longest a host's peers play on. */
+const LONG_CHANNEL = `${"€".repeat(341)}a`;
+
+/** The numbers from 0 up to `count`, but not it. */
+const upTo = (count: number) => Array.from({ length: count }, (_, at) => at);
 
 /** Each seat's player does something at random, now and then. */
 const players = (seed: number) => {
@@ -472,6 +559,313 @@ describe("a session ordered by a host", () => {
   );
 
   it.effect(
+    "keeps each frame within what a relay takes when its host stalls while its players play on, and puts what came on the turns after, each player's in the order it was issued",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const names = ["server", "ada", "grace", "linus", "edsger"].map(long);
+        const refused: string[] = [];
+        const seats = yield* seated(hub, names, names[0]!, {
+          refused,
+          channel: LONG_CHANNEL,
+        });
+        const [server, ...players] = seats as [Seat, ...Seat[]];
+        // Fifty seconds in which the server runs no tick (a hitch, a hidden
+        // tab, a laptop's lid), while each player moves once a tick.
+        for (let step = 0; step < 1500; step++) {
+          hub.step();
+          for (const player of players) {
+            yield* player.session.app.enqueue(Drop, { by: "ada", value: step });
+            yield* player.connected.tick();
+          }
+        }
+        hub.step();
+        yield* server.connected.tick();
+        // Its first turn carries what fits of 6,000 moves, some of each player's.
+        const first = moves(server.session.app.actionLog);
+        expect(first.length).toBeLessThan(6000);
+        expect(new Set(first.map((entry) => entry.from))).toEqual(
+          new Set(names.slice(1))
+        );
+        yield* play(hub, seats, 60);
+        yield* caughtUp(hub, server, seats);
+        expect(refused).toEqual([]);
+        for (const player of players) {
+          expect(dropsBy(server.session.app.actionLog, player.name)).toEqual(
+            upTo(1500)
+          );
+        }
+        expectSameAsHost(yield* stand(server, players));
+      }).pipe(Effect.scoped),
+    120_000
+  );
+
+  it.effect(
+    "keeps each frame within what a relay takes when a peer comes back after two minutes cut off, and sends again what its player did in several",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const names = ["arena", "ada", "grace"].map(long);
+        const refused: string[] = [];
+        const seats = yield* seated(hub, names, names[0]!, {
+          refused,
+          channel: LONG_CHANNEL,
+          awayFor: 240_000,
+        });
+        const [host, , grace] = seats as [Seat, Seat, Seat];
+        hub.disconnect(grace.name);
+        // Two minutes in which grace's player moves once a tick.
+        for (let step = 0; step < 3600; step++) {
+          hub.step();
+          yield* grace.session.app.enqueue(Drop, { by: "ada", value: step });
+          for (const seat of seats) {
+            yield* seat.connected.tick();
+          }
+        }
+        hub.reconnect(grace.name);
+        // Its host has what it sends again at once, and puts it on its turns.
+        yield* play(hub, seats, 2);
+        expect(
+          dropsBy(host.session.app.actionLog, grace.name).length
+        ).toBeGreaterThan(0);
+        yield* play(hub, seats, 16);
+        expect(refused).toEqual([]);
+        expect(dropsBy(host.session.app.actionLog, grace.name)).toEqual(
+          upTo(3600)
+        );
+      }).pipe(Effect.scoped),
+    120_000
+  );
+
+  it.effect(
+    "fails a peer that issues an action larger than a turn carries, naming it and its size, and sends nothing of it",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const seats = yield* seated(hub, ["arena", "ada", "grace"], "arena");
+        const [host, ada, grace] = seats as [Seat, Seat, Seat];
+        yield* play(hub, seats, 3);
+        yield* grace.session.app.enqueue(Whisper, whisper(0, FRAME));
+        expect(yield* thrown(grace.connected.tick())).toThrow(
+          /An action of "ls\/Whisper" that "grace" issued takes \d+ bytes on a turn/u
+        );
+        yield* play(hub, [host, ada], 3);
+        expect(host.session.stats.held).toBe(0);
+        expect(whispersBy(host.session.app.actionLog, "grace")).toEqual([]);
+        // The host's own fails it the same, before its tick runs.
+        const tick = host.session.app.time.tick;
+        yield* host.session.app.enqueue(Whisper, whisper(1, FRAME));
+        expect(yield* thrown(host.connected.tick())).toThrow(
+          /An action of "ls\/Whisper" that "arena" issued takes \d+ bytes on a turn/u
+        );
+        expect(host.session.app.time.tick).toBe(tick);
+        yield* play(hub, [ada], 3);
+        expect(ada.session.app.time.tick).toBe(tick);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "shares each turn among the peers with something waiting, so that one that issues a great deal holds up no other",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const seats = yield* seated(hub, ["arena", "ada", "grace"], "arena");
+        const [host, ada, grace] = seats as [Seat, Seat, Seat];
+        yield* play(hub, seats, 2);
+        // Forty whispers at once, which a turn carries three of.
+        for (let at = 0; at < 40; at++) {
+          yield* ada.session.app.enqueue(Whisper, whisper(at, 20_000));
+        }
+        // The tick each of grace's tips goes on: the next the host runs.
+        const next: number[] = [];
+        for (let step = 0; step < 30; step++) {
+          hub.step();
+          for (const seat of seats) {
+            if (seat === grace && step < 12) {
+              next.push(host.session.app.time.tick);
+              yield* grace.session.app.enqueue(Tip, { amount: 1 });
+            }
+            yield* seat.connected.tick();
+          }
+        }
+        const log = moves(host.session.app.actionLog);
+        expect(
+          log.filter((entry) => entry.from === "grace").map(({ tick }) => tick)
+        ).toEqual(next);
+        const whispered = log.filter((entry) => entry.name === Whisper.name);
+        expect(whispered.at(-1)!.tick).toBeGreaterThan(next.at(-1)!);
+        expect(whispersBy(host.session.app.actionLog, "ada")).toEqual(upTo(40));
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "goes round the peers from one further along each turn, so that each of several that issue a great deal has a share",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const seats = yield* seated(
+          hub,
+          ["arena", "ada", "edsger", "grace"],
+          "arena"
+        );
+        const [host, ...players] = seats as [Seat, ...Seat[]];
+        yield* play(hub, seats, 2);
+        // Ten whispers each, which a turn carries two of.
+        for (const player of players) {
+          for (let at = 0; at < 10; at++) {
+            yield* player.session.app.enqueue(Whisper, whisper(at, 25_000));
+          }
+        }
+        yield* play(hub, seats, 30);
+        const whispered = moves(host.session.app.actionLog).filter(
+          (entry) => entry.name === Whisper.name
+        );
+        const first = whispered[0]!.tick;
+        expect(
+          new Set(
+            whispered
+              .filter(({ tick }) => tick < first + 3)
+              .map((entry) => entry.from)
+          )
+        ).toEqual(new Set(["ada", "edsger", "grace"]));
+        for (const player of players) {
+          expect(whispersBy(host.session.app.actionLog, player.name)).toEqual(
+            upTo(10)
+          );
+        }
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "holds at most sixteen frames of what one peer issued, and takes the rest as the peer sends it again, no more than that at once",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        // How many frames reach the host in a step.
+        let arriving = 0;
+        const seats = yield* seated(hub, ["arena", "ada"], "arena", {
+          arrived: {
+            arena: (said) => {
+              arriving++;
+              return Effect.succeed(said);
+            },
+          },
+        });
+        const [host, ada] = seats as [Seat, Seat];
+        yield* play(hub, seats, 2);
+        // 3.2 megabytes at once, which ada sends three whispers a frame.
+        for (let at = 0; at < 160; at++) {
+          yield* ada.session.app.enqueue(Whisper, whisper(at, 20_000));
+        }
+        let most = 0;
+        const frames: number[] = [];
+        for (let step = 0; step < 250; step++) {
+          arriving = 0;
+          yield* play(hub, seats, 1);
+          most = Math.max(most, host.session.stats.held);
+          frames.push(arriving);
+        }
+        expect(most * 20_000).toBeLessThanOrEqual(16 * FRAME);
+        expect(whispersBy(host.session.app.actionLog, "ada")).toEqual(
+          upTo(160)
+        );
+        // All at once when issued, and then no more than the host holds of
+        // it: 49 whispers, in 17 frames.
+        expect(frames[1]).toBe(54);
+        expect(Math.max(...frames.slice(2))).toBe(17);
+      }).pipe(Effect.scoped),
+    60_000
+  );
+
+  it.effect(
+    "holds at most four frames of what a peer sent ahead of what it is missing, and takes it all once the rest comes",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make();
+        // Mallory is a peer of the game that writes what it sends itself.
+        const [host] = (yield* seated(
+          hub,
+          ["arena", "ada", "mallory"],
+          "arena",
+          {
+            seats: ["arena", "ada"],
+          }
+        )) as [Seat];
+        const mallory = yield* (yield* hub.join("mallory")).channel("arena");
+        const played = (first: number) =>
+          Effect.flatMap(
+            Effect.orDie(
+              Message.encodePlayed({
+                first,
+                actions: upTo(5).map((at) => ({
+                  name: Whisper.name,
+                  payload: whisper(first + at, 10_000),
+                })),
+                heard: 0,
+              })
+            ),
+            (bytes) => mallory.send(bytes, { to: "arena" })
+          );
+        // Thirty whispers numbered from 100, ahead of the hundred before them.
+        for (let first = 100; first < 130; first += 5) {
+          yield* played(first);
+        }
+        hub.step();
+        yield* host.connected.tick();
+        expect(host.session.stats.held).toBeGreaterThan(0);
+        expect(host.session.stats.held * 10_000).toBeLessThanOrEqual(4 * FRAME);
+        // Then every one, in order.
+        for (let first = 0; first < 130; first += 5) {
+          yield* played(first);
+          hub.step();
+          yield* host.connected.tick();
+        }
+        for (let step = 0; step < 10; step++) {
+          hub.step();
+          yield* host.connected.tick();
+        }
+        expect(whispersBy(host.session.app.actionLog, "mallory")).toEqual(
+          upTo(130)
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "catches up a peer far behind four turns a call, so that it still draws as it does",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const seats = yield* seated(hub, ["arena", "ada", "grace"], "arena");
+        const [host, ada, grace] = seats as [Seat, Seat, Seat];
+        hub.disconnect("grace");
+        yield* play(hub, seats, 600);
+        hub.reconnect("grace");
+        // How many turns each of grace's calls ran.
+        const ran: number[] = [];
+        for (
+          let step = 0;
+          step < 300 &&
+          grace.session.app.time.tick < host.session.app.time.tick;
+          step++
+        ) {
+          hub.step();
+          for (const seat of seats) {
+            const before = seat.session.app.time.tick;
+            yield* seat.connected.tick();
+            if (seat === grace) {
+              ran.push(seat.session.app.time.tick - before);
+            }
+          }
+        }
+        expect(Math.max(...ran)).toBe(4);
+        expect(ran.length).toBeGreaterThan(150);
+        yield* caughtUp(hub, host, seats);
+        expectSameAsHost(yield* stand(host, [ada, grace]));
+      }).pipe(Effect.scoped),
+    60_000
+  );
+
+  it.effect(
     "is made with a host among its peers, with no delay and no ahead",
     () =>
       Effect.gen(function* () {
@@ -493,6 +887,13 @@ describe("a session ordered by a host", () => {
         expect(yield* made({ host: "grace", delay: 2 })).toThrow(
           /no delay and no ahead/u
         );
+        // Its first turn says what it was made with, its peers among it.
+        expect(
+          yield* made({
+            host: "grace",
+            others: ["grace", ...upTo(330).map((at) => long(String(at)))],
+          })
+        ).toThrow(/its first turn takes \d+ bytes/u);
         const session = yield* Session.make(CoinGame, {
           me: "ada",
           others: ["grace"],
@@ -515,6 +916,13 @@ describe("a session ordered by a host", () => {
           host: "linus",
           hz: HZ,
         });
-      })
+        // A channel whose name is too long for a relay to take a whole turn.
+        const room = yield* Hub.make().join("ada");
+        expect(
+          yield* thrown(
+            Session.connect(session, room, { channel: `${LONG_CHANNEL}a` })
+          )
+        ).toThrow(/1025 bytes/u);
+      }).pipe(Effect.scoped)
   );
 });

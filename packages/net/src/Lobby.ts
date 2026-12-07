@@ -815,6 +815,7 @@ export const join = <
           }
           return connection(
             session,
+            `${where}/session`,
             Effect.map(
               room.channel(`${where}/session`),
               (played): Rooms.Channel => ({

@@ -151,10 +151,21 @@ export interface Options<
    * sees a move once the host has sent it back, and it takes no `delay` and
    * no `ahead`.
    *
-   * A peer runs, on each `tick`, every tick the host has sent it that it
-   * hasn't run: none when nothing came, one in step, several when it is
-   * behind. A driver steps it at its `hz`, as any session, and its `lead`
-   * is 0, so the driver never slows it down.
+   * A peer runs, on each `tick`, the ticks the host has sent it that it
+   * hasn't run, four at most: none when nothing came, one in step, two or
+   * three a frame or two late. One far behind runs four for each the host
+   * runs, so it catches up three ticks a tick, a second of play in a third
+   * of one, and draws its frames all the while. A driver steps it at its
+   * `hz`, as any session, and its `lead` is 0, so the driver never slows it
+   * down.
+   *
+   * Each frame it sends is 61,440 bytes at most, so that a relay takes it.
+   * A turn carries what fits of what came, a share for each peer with
+   * something waiting, and the rest goes on the next ticks, each peer's in
+   * the order it issued it. The host holds 16 frames at most of what one
+   * peer sent that isn't on a turn yet, 4 of them of actions that came
+   * ahead of one it is missing, and takes no more from that peer past them:
+   * a peer sends again, once a second, what it doesn't find on a turn.
    *
    * A server under Node is a host with no player, and one of the peers all
    * the same: each player names it among its `others`, and the server names
@@ -511,6 +522,11 @@ const simulates = (
  * - It throws when the options can't describe a game: a name given twice that
  *   the compiler knows only as `string`, a `delay` or an `ahead` that isn't a
  *   whole number of ticks, or an `hz` that isn't a finite number above 0.
+ *   Given a `host`, it throws when what it was made with is too much for
+ *   one frame, which the host's first turn says: some 300 peers, with names
+ *   as long as a relay lets them be.
+ * - A session a host orders dies when its player issues an action too large
+ *   for a turn alone, near 61,440 bytes, and sends nothing of it.
  * - A payload its schema rejects has no JSON form to send. Only the issuing
  *   peer refuses it, and the others never see it.
  * - Each peer is given its own game, seed, `alike`, `hz` and names. Its
@@ -743,7 +759,8 @@ export interface ConnectOptions {
   /**
    * The name of the channel of the room the session plays on, which the
    * connection opens and closes. Each session in a room has a name of its
-   * own.
+   * own. A session a host orders plays on one of 1,024 bytes at most, so
+   * that a relay takes each of its frames, and dies given a longer one.
    */
   readonly channel: string;
   /**
@@ -817,7 +834,12 @@ export const connect = <E, HU>(
   room: Room.Room,
   options: ConnectOptions
 ): Effect.Effect<Connected<E, HU>, never, Scope.Scope> =>
-  connection(session, room.channel(options.channel), options.awayFor);
+  connection(
+    session,
+    options.channel,
+    room.channel(options.channel),
+    options.awayFor
+  );
 
 /**
  * A tick ran differently the second time from the same moment, as
