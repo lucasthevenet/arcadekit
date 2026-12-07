@@ -13,6 +13,7 @@
  *
  * - `Room`: where a program meets other peers, with a channel for each
  *   thing that speaks there.
+ * - `Hub`: a room in memory, for tests, with no socket.
  * - `Lobby`: where peers agree on who plays, a seed and settings first.
  * - `Session`: one peer of a game, with the app it makes and steps.
  * - `Relay`: the rules of a server that passes messages on between peers.
@@ -20,6 +21,7 @@
  * - `Drift`: peers that are no longer playing the same game.
  */
 export * as Drift from "./Drift.ts";
+export * as Hub from "./Hub.ts";
 export * as Lobby from "./Lobby.ts";
 export * as Message from "./Message.ts";
 export * as Relay from "./Relay.ts";

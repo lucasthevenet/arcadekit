@@ -6,20 +6,20 @@ import { TestClock } from "effect/testing";
 
 import { thrown } from "../../arcadekit/test/checks.ts";
 import { CoinGame, DELTA, HZ, moves } from "../../arcadekit/test/coinGame.ts";
-import { Drift, Lobby, Room, Session } from "../src/index.ts";
+import { Drift, Hub, Lobby, Session } from "../src/index.ts";
 import { players } from "./peers.ts";
 
 const Settings = Schema.Struct({ map: Schema.String });
 const Hero = Schema.Struct({ hero: Schema.String });
 
 /** A peer in the hub's room, and in the lobby of it. */
-const joined = (hub: Room.Hub, me: string, players: number | Lobby.Players) =>
+const joined = (hub: Hub.Hub, me: string, players: number | Lobby.Players) =>
   Effect.flatMap(hub.join(me), (room) =>
     Lobby.join(room, { players, settings: Settings })
   );
 
 /** Lets the lobbies read what arrived, a step of the network at a time. */
-const wait = Effect.fnUntraced(function* (hub: Room.Hub, steps = 10) {
+const wait = Effect.fnUntraced(function* (hub: Hub.Hub, steps = 10) {
   for (let i = 0; i < steps; i++) {
     hub.step();
     yield* TestClock.adjust("20 millis");
@@ -44,7 +44,7 @@ const fromStart = <const Others extends readonly string[]>(
 
 /** Plays the started peers to rest, and returns each world's hash. */
 const play = Effect.fnUntraced(function* (
-  hub: Room.Hub,
+  hub: Hub.Hub,
   lobbies: readonly Lobby.Lobby<typeof Settings.Type>[],
   starts: readonly Lobby.Start<typeof Settings.Type>[]
 ) {
@@ -122,7 +122,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub({ delay: { min: 0, max: 2 }, seed: 4 });
+          const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 4 });
           const ada = yield* joined(hub, "ada", 2);
           const grace = yield* joined(hub, "grace", 2);
           const starting = [
@@ -182,7 +182,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub({ delay: { min: 0, max: 3 }, seed: 8 });
+          const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 8 });
           const ada = yield* joined(hub, "ada", 3);
           const grace = yield* joined(hub, "grace", 3);
           const linus = yield* joined(hub, "linus", 3);
@@ -236,7 +236,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub({ delay: { min: 0, max: 2 }, seed: 5 });
+          const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 5 });
           const lobbies = yield* Effect.forEach(
             ["ada", "edsger", "grace"],
             (name) => joined(hub, name, { min: 2, max: 4 })
@@ -277,7 +277,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub({ delay: { min: 0, max: 2 }, seed: 6 });
+          const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 6 });
           const lobbies = yield* Effect.forEach(
             ["ada", "edsger", "grace"],
             (me) =>
@@ -336,7 +336,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub({ delay: { min: 0, max: 2 }, seed: 7 });
+          const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 7 });
           const names = ["ada", "edsger", "grace"];
           const lobbies = yield* Effect.forEach(names, (me) =>
             Effect.flatMap(hub.join(me), (room) =>
@@ -391,7 +391,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub();
+          const hub = Hub.make();
           const two = { min: 2, max: 2 };
           const ada = yield* joined(hub, "ada", two);
           const tooFew = yield* Effect.flip(ada.begin());
@@ -420,7 +420,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub();
+          const hub = Hub.make();
           const ada = yield* joined(hub, "ada", 2);
           const heard: unknown[] = [];
           const reading = yield* Effect.forkChild(
@@ -465,7 +465,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub();
+          const hub = Hub.make();
           const ada = yield* joined(hub, "ada", 2);
           const reading = yield* Effect.forkChild(
             Stream.runCollect(ada.changes),
@@ -511,7 +511,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub();
+          const hub = Hub.make();
           const ada = yield* joined(hub, "ada", 2);
           const grace = yield* joined(hub, "grace", 2);
           const starting = [
@@ -553,7 +553,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub();
+          const hub = Hub.make();
           const room = yield* hub.join("ada");
           const ada = yield* Lobby.join(room, { players: 1 });
           const alone = yield* Session.make(CoinGame, {
@@ -596,7 +596,7 @@ describe("a lobby", () => {
           // that agree on two maps.
           const startIn = (map: string) =>
             Effect.gen(function* () {
-              const hub = Room.makeHub();
+              const hub = Hub.make();
               const lobbies = yield* Effect.forEach(["ada", "grace"], (name) =>
                 joined(hub, name, 2).pipe(Random.withSeed(name))
               );
@@ -617,7 +617,7 @@ describe("a lobby", () => {
           expect(again[0]!.seed).toBe(dunes[0]!.seed);
           expect(lakes[0]!.seed).not.toBe(dunes[0]!.seed);
           // Ada plays on the dunes, and grace by the lakes.
-          const hub = Room.makeHub();
+          const hub = Hub.make();
           const sessions = yield* Effect.forEach(
             [dunes[0]!, lakes[1]!],
             (start) =>
@@ -652,7 +652,7 @@ describe("a lobby", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const hub = Room.makeHub({ delay: 1 });
+          const hub = Hub.make({ delay: 1 });
           const ada = yield* joined(hub, "ada", 2);
           const grace = yield* joined(hub, "grace", 2);
           const graceStarts = yield* Effect.forkChild(grace.start);

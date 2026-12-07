@@ -37,6 +37,11 @@
       "types": "./dist/Drift.d.ts",
       "default": "./dist/Drift.js"
     },
+    "./Hub": {
+      "source": "./src/Hub.ts",
+      "types": "./dist/Hub.d.ts",
+      "default": "./dist/Hub.js"
+    },
     "./Lobby": {
       "source": "./src/Lobby.ts",
       "types": "./dist/Lobby.d.ts",

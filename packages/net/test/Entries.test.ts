@@ -138,7 +138,15 @@ describe("@arcadekit/net", () => {
       []
     );
     const net = Main as Record<string, unknown>;
-    const names = ["Drift", "Lobby", "Message", "Relay", "Room", "Session"];
+    const names = [
+      "Drift",
+      "Hub",
+      "Lobby",
+      "Message",
+      "Relay",
+      "Room",
+      "Session",
+    ];
     for (const name of names) {
       expect(net[name], name).toBe(modules[`../src/${name}.ts`]);
       expect(name in (Arcadekit as Record<string, unknown>), name).toBe(false);

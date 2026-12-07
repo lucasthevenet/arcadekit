@@ -8,7 +8,7 @@ description: "Test a game of several peers in one process, over a network in mem
 ## Connect several peers
 
 ```ts sketch
-const hub = Room.makeHub({ delay: { min: 0, max: 4 }, seed: 1 });
+const hub = Hub.make({ delay: { min: 0, max: 4 }, seed: 1 });
 const adaRoom = yield * hub.join("ada");
 const graceRoom = yield * hub.join("grace");
 const ada =
@@ -36,7 +36,7 @@ expect(adaWorld.hash()).toBe(graceWorld.hash());
 expect(adaApp.actionLog).toEqual(graceApp.actionLog);
 ```
 
-`Room.makeHub({ delay, seed })` is an in-memory network, and `hub.join(peer)` joins its one room as that peer. Nothing is lost, and nothing moves until the test calls `hub.step()`. Each message stays in flight for its delay, a number or a range, so messages can overtake each other. The same seed always produces the same network.
+`Hub.make({ delay, seed })` is an in-memory network, and `hub.join(peer)` joins its one room as that peer. Nothing is lost, and nothing moves until the test calls `hub.step()`. Each message stays in flight for its delay, a number or a range, so messages can overtake each other. The same seed always produces the same network.
 
 `hub.disconnect(peer)` cuts a peer off, as a socket that drops. What is on its way to the peer or from it is lost, and the others are told it left. `hub.reconnect(peer)` brings it back and tells every peer, as a relay does, so the sessions send again what was lost.
 

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Drift, Room, Session } from "@arcadekit/net";
+import { Drift, Hub, Room, Session } from "@arcadekit/net";
 import { Component, Mount, UiSchema } from "@effect/ui";
 import { BrowserHost, Html } from "@effect/ui/html";
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
@@ -81,7 +81,7 @@ const Raid = App.define({ plugins: [View.plugin, Rules] });
 // --- the page's own: where a peer's room comes from --------------------------------
 
 /** The room's network, which the page provides around its components. */
-class Net extends Context.Service<Net, Room.Hub>()("coop/Net") {}
+class Net extends Context.Service<Net, Hub.Hub>()("coop/Net") {}
 
 /** What the canvas's layer made, as a renderer would be: once per canvas. */
 const made = { layers: 0 };
@@ -260,7 +260,7 @@ describe("a canvas that plays a solo run, then a co-op run", () => {
     () =>
       Effect.gen(function* () {
         const display = Driver.makeManualDisplay();
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         let now = 0;
         const scope = yield* Scope.make();
         const page = Effect.fnUntraced(function* () {

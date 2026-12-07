@@ -58,6 +58,7 @@ describe("the site's pages", () => {
     expect(pages.packages[1]?.modules).toStrictEqual(["Bridge", "Canvas"]);
     expect(pages.packages[2]?.modules).toStrictEqual([
       "Drift",
+      "Hub",
       "Lobby",
       "Message",
       "Relay",

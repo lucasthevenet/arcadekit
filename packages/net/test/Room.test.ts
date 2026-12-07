@@ -29,7 +29,7 @@ import {
   moves,
   setGlitch,
 } from "../../arcadekit/test/coinGame.ts";
-import { Drift, Message, Room, Session } from "../src/index.ts";
+import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
@@ -111,7 +111,7 @@ const seated = (
 
 /** Steps every seat to the same tick, the ones behind first. */
 const evened = Effect.fnUntraced(function* (
-  hub: Room.Hub,
+  hub: Hub.Hub,
   seats: readonly Seat[]
 ) {
   for (
@@ -134,7 +134,7 @@ describe("a hub, the network in memory", () => {
     "carries what a peer says on a channel to every other peer with it open, and not back",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         const rooms = yield* Effect.forEach(
           ["ada", "grace", "edsger"],
           (name) => hub.join(name)
@@ -177,7 +177,7 @@ describe("a hub, the network in memory", () => {
     "keeps what is said on one channel from another, and drops what arrives for a channel a peer doesn't have open",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         const ada = yield* hub.join("ada");
         const grace = yield* hub.join("grace");
         const adaDuel = yield* ada.channel("duel");
@@ -207,7 +207,7 @@ describe("a hub, the network in memory", () => {
     "tells the others when a peer closes a channel, opens it again, and leaves the room",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub({ delay: 1 });
+        const hub = Hub.make({ delay: 1 });
         const ada = yield* hub.join("ada");
         const duel = yield* ada.channel("duel");
         const stay = yield* Scope.make();
@@ -241,7 +241,7 @@ describe("a hub, the network in memory", () => {
     "opens a channel once per name, and dies when one is used after its scope",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         const ada = yield* hub.join("ada");
         yield* ada.channel("duel");
         expect(yield* thrown(ada.channel("duel"))).toThrow(
@@ -264,7 +264,7 @@ describe("a hub, the network in memory", () => {
     "says who is in the room, and each time that changes, until the room is let go",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         const seen: (readonly string[])[] = [];
         const stay = yield* Scope.make();
         const ada = yield* hub.join("ada").pipe(Scope.provide(stay));
@@ -290,7 +290,7 @@ describe("a hub, the network in memory", () => {
 
   it.effect("reaches a peer only from the moment it opens the channel", () =>
     Effect.gen(function* () {
-      const hub = Room.makeHub();
+      const hub = Hub.make();
       const ada = yield* (yield* hub.join("ada")).channel("duel");
       yield* ada.send(bytes(0));
       const grace = yield* (yield* hub.join("grace")).channel("duel");
@@ -306,7 +306,7 @@ describe("a hub, the network in memory", () => {
     "keeps what is said on its way for as many steps as its delay",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub({ delay: 2 });
+        const hub = Hub.make({ delay: 2 });
         const ada = yield* (yield* hub.join("ada")).channel("duel");
         const grace = yield* (yield* hub.join("grace")).channel("duel");
         // A step for each to hear the other came, and one for the answers.
@@ -335,7 +335,7 @@ describe("a hub, the network in memory", () => {
         const run = (seed: number) =>
           Effect.scoped(
             Effect.gen(function* () {
-              const hub = Room.makeHub({ delay: { min: 0, max: 6 }, seed });
+              const hub = Hub.make({ delay: { min: 0, max: 6 }, seed });
               const ada = yield* (yield* hub.join("ada")).channel("duel");
               const grace = yield* (yield* hub.join("grace")).channel("duel");
               const order: number[] = [];
@@ -373,7 +373,7 @@ describe("a hub, the network in memory", () => {
     "loses what is on its way to and from a peer it cuts off, and tells the others, until it comes back",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub({ delay: 1 });
+        const hub = Hub.make({ delay: 1 });
         const [ada, grace, edsger] = (yield* Effect.forEach(
           ["ada", "grace", "edsger"],
           (name) =>
@@ -428,7 +428,7 @@ describe("a hub, the network in memory", () => {
 
   it("refuses a delay that is no number of steps", () => {
     for (const delay of [-1, 1.5, { min: 3, max: 2 }, { min: -1, max: 2 }]) {
-      expect(() => Room.makeHub({ delay })).toThrow(
+      expect(() => Hub.make({ delay })).toThrow(
         /A hub's delay is a whole number of steps/u
       );
     }
@@ -610,7 +610,7 @@ describe("a session connected to a channel", () => {
 
   it.effect("is handed what arrived, steps, and sends what it has to say", () =>
     Effect.gen(function* () {
-      const hub = Room.makeHub();
+      const hub = Hub.make();
       const grace = yield* (yield* hub.join("grace")).channel("game");
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -647,7 +647,7 @@ describe("a session connected to a channel", () => {
     "drops a message that names another player than the one the room vouches for",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         const grace = yield* (yield* hub.join("grace")).channel("game");
         const edsger = yield* hub.join("edsger");
         const [ada] = (yield* seated(
@@ -680,7 +680,7 @@ describe("a session connected to a channel", () => {
     () =>
       Effect.gen(function* () {
         for (const ahead of [undefined, 8]) {
-          const hub = Room.makeHub({ delay: { min: 0, max: 4 }, seed: 7 });
+          const hub = Hub.make({ delay: { min: 0, max: 4 }, seed: 7 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               const seats = yield* seated(
@@ -736,7 +736,7 @@ describe("a session connected to a channel", () => {
     () =>
       Effect.gen(function* () {
         for (const ahead of [undefined, 8]) {
-          const hub = Room.makeHub({ delay: { min: 0, max: 3 }, seed: 4 });
+          const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 4 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               // Grace is in the room, and doesn't have the game's channel
@@ -801,7 +801,7 @@ describe("a session connected to a channel", () => {
     () =>
       Effect.gen(function* () {
         for (const ahead of [undefined, 8]) {
-          const hub = Room.makeHub({ delay: { min: 0, max: 3 }, seed: 9 });
+          const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 9 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               const seats = yield* seated(
@@ -877,7 +877,7 @@ describe("a session connected to a channel", () => {
     "fails the tick with the peers that stayed away longer than awayFor",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         yield* Effect.scoped(
           Effect.gen(function* () {
             const [ada, grace] = (yield* seated(
@@ -936,7 +936,7 @@ describe("a session connected to a channel", () => {
         // it would have said its own hash in: unless that tick sends as it
         // fails, the first never hears it, and waits.
         for (const delay of [0, { min: 0, max: 3 }]) {
-          const hub = Room.makeHub({ delay, seed: 3 });
+          const hub = Hub.make({ delay, seed: 3 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               const seats = yield* seated(
@@ -978,7 +978,7 @@ describe("a session connected to a channel", () => {
         const play = (slowed: boolean) =>
           Effect.scoped(
             Effect.gen(function* () {
-              const hub = Room.makeHub({ delay: 1 });
+              const hub = Hub.make({ delay: 1 });
               const [ada, grace] = (yield* seated(
                 ["ada", "grace"],
                 (name) => hub.join(name),
@@ -1065,7 +1065,7 @@ describe("a session connected to a channel", () => {
         const play = (ending: "away" | "drifted") =>
           Effect.scoped(
             Effect.gen(function* () {
-              const hub = Room.makeHub();
+              const hub = Hub.make();
               const display = Driver.makeManualDisplay();
               const [grace] = (yield* seated(
                 ["grace"],
@@ -1154,7 +1154,7 @@ describe("a session connected to a channel", () => {
     () =>
       Effect.gen(function* () {
         for (const ahead of [undefined, 8]) {
-          const hub = Room.makeHub({ delay: { min: 0, max: 3 }, seed: 5 });
+          const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 5 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               const seats = yield* seated(
@@ -1252,7 +1252,7 @@ describe("a session connected to a channel", () => {
     "lets a peer leave a game of two, and the other plays on alone",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub({ delay: 1 });
+        const hub = Hub.make({ delay: 1 });
         yield* Effect.scoped(
           Effect.gen(function* () {
             const [ada, grace] = (yield* seated(
@@ -1303,7 +1303,7 @@ describe("a session connected to a channel", () => {
     "stops waiting for a peer that does not come back within awayFor, which then waits for the one that left",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         yield* Effect.scoped(
           Effect.gen(function* () {
             const [ada, grace] = (yield* seated(
@@ -1359,7 +1359,7 @@ describe("a session connected to a channel", () => {
 
   it.effect("draws the game through the session", () =>
     Effect.gen(function* () {
-      const hub = Room.makeHub();
+      const hub = Hub.make();
       const session = yield* Session.make(CoinGame, {
         hashEvery: 1,
         me: "ada",
@@ -1391,7 +1391,7 @@ describe("a session connected to a channel", () => {
         expectTypeOf<
           Effect.Services<ReturnType<typeof Session.connect>>
         >().toEqualTypeOf<never>();
-        const hub = Room.makeHub();
+        const hub = Hub.make();
         const channel = yield* (yield* hub.join("ada")).channel("game");
         const session = yield* Session.make(CoinGame, {
           hashEvery: 1,

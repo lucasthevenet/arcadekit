@@ -16,7 +16,7 @@ There is no default room. A multiplayer game without one doesn't compile, so eve
 | `Room.joinBroadcastChannel(name, { me })` | The tabs, windows and workers of one browser, with no server |
 | `Room.join({ relay, room, me })` | Machines, through a relay |
 | `Room.fromWire(wire, { me })` | Anything that carries bytes and text, such as a data channel or a port |
-| `Room.makeHub(options)` | Peers in one test, in memory. See [testing several peers](testing-peers.md#connect-several-peers) |
+| `Hub.make(options)` | Peers in one test, in memory. See [testing several peers](testing-peers.md#connect-several-peers) |
 
 A room must deliver every message, in any order. The session drops duplicates. It also keeps what it sent until every other peer has said it heard it, and sends it again when its channel says a peer came to it, so a socket that drops and connects again, or a peer that opens the channel late, loses nothing.
 

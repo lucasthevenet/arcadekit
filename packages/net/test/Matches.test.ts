@@ -4,7 +4,7 @@ import { Effect, Exit, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 
 import { CoinGame, DELTA, HZ } from "../../arcadekit/test/coinGame.ts";
-import { Lobby, Room, Session } from "../src/index.ts";
+import { Hub, Lobby, Room, Session } from "../src/index.ts";
 import { players } from "./peers.ts";
 
 const Settings = Schema.Struct({ map: Schema.String });
@@ -14,7 +14,7 @@ const Settings = Schema.Struct({ map: Schema.String });
  * each step, for a game a peer plays all the while.
  */
 const wait = <E = never>(
-  hub: Room.Hub,
+  hub: Hub.Hub,
   meanwhile: Effect.Effect<void, E> = Effect.void
 ) =>
   Effect.gen(function* () {
@@ -27,7 +27,7 @@ const wait = <E = never>(
 
 /** Sets the settings, and makes each lobby ready for them. */
 const agree = <E = never>(
-  hub: Room.Hub,
+  hub: Hub.Hub,
   lobbies: readonly Lobby.Lobby<typeof Settings.Type>[],
   settings: typeof Settings.Type,
   meanwhile: Effect.Effect<void, E> = Effect.void
@@ -72,7 +72,7 @@ type Seat = Effect.Success<ReturnType<typeof seat>>;
 
 /** Steps two seats to the same tick, the one behind first, with every message in. */
 const evened = Effect.fnUntraced(function* (
-  hub: Room.Hub,
+  hub: Hub.Hub,
   one: Seat,
   two: Seat
 ) {
@@ -95,7 +95,7 @@ const evened = Effect.fnUntraced(function* (
  * in a lobby, play, and go back to the menu.
  */
 const match = (
-  hub: Room.Hub,
+  hub: Hub.Hub,
   rooms: readonly Room.Room[],
   name: string,
   tail: number
@@ -146,7 +146,7 @@ describe("a room a program joins while its game runs", () => {
     "holds two matches, each on channels of its own, with a local game before, between and after them",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub({ delay: { min: 0, max: 3 }, seed: 3 });
+        const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 3 });
         // The game the program runs from its first frame: the menu, free play.
         const menu = yield* Effect.acquireRelease(
           App.make(CoinGame, {}).pipe(
@@ -191,7 +191,7 @@ describe("a room a program joins while its game runs", () => {
     "begins the next match on channels of its own while a peer still plays the last",
     () =>
       Effect.gen(function* () {
-        const hub = Room.makeHub({ delay: { min: 0, max: 3 }, seed: 3 });
+        const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 3 });
         const [ada, grace, edsger] = [
           yield* hub.join("ada"),
           yield* hub.join("grace"),

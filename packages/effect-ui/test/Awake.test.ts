@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Room, Session } from "@arcadekit/net";
+import { Hub, Session } from "@arcadekit/net";
 import { Component, Mount, UiSchema } from "@effect/ui";
 import { BrowserHost, Html } from "@effect/ui/html";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
@@ -41,7 +41,7 @@ const Raid = App.define({
   ],
 });
 
-const hub = Room.makeHub();
+const hub = Hub.make();
 const Play = Bridge.make("awake/Play", { Hud });
 // A solo run follows the page as the UI does. A session plays on while the
 // page is hidden: its start gives it a display of its own.
