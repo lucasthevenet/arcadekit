@@ -120,6 +120,59 @@ const played = <
     })
   );
 
+const Jump = Input.button("run/Jump", ["Space"]);
+const Controls = Input.controls("run/Controls", [Jump]);
+const Heard = Action.define("run/Heard");
+
+/**
+ * Starts a game whose player jumps with Space, on a display and devices of
+ * its own. Each tick says what Space and the jump did, as `t2 Space:DP
+ * Jump:DP`: down, or `-`, then pressed and released. Its input stage issues
+ * `Heard` when a key is pressed, and `heard` says at which ticks it was
+ * applied.
+ */
+const startJumping = Effect.fnUntraced(function* () {
+  const display = Driver.makeManualDisplay();
+  const keys = Input.makeManualSource();
+  const seen: string[] = [];
+  const heard: number[] = [];
+  const said = (down: boolean, pressed: boolean, released: boolean) =>
+    `${down ? "D" : "-"}${pressed ? "P" : ""}${released ? "R" : ""}`;
+  const Game = App.define({
+    plugins: [Controls],
+    handlers: [
+      Action.handler(Heard, function* () {
+        heard.push((yield* Time).tick);
+      }),
+    ],
+    systems: [
+      System.input("run/Hear", function* () {
+        if ((yield* Input.Devices).pressed.length > 0) {
+          (yield* Action.Actions).enqueue(Heard);
+        }
+      }),
+      System.tick("run/Read", function* () {
+        const keyboard = yield* Input.Keyboard;
+        const jump = yield* Input.Read(Jump);
+        const space = said(
+          keyboard.down("Space"),
+          keyboard.pressed("Space"),
+          keyboard.released("Space")
+        );
+        seen.push(
+          `t${(yield* Time).tick} Space:${space} Jump:${said(jump.held, jump.pressed, jump.released)}`
+        );
+      }),
+    ],
+  });
+  const run = yield* Driver.start(Game, { hz: 60 }).pipe(
+    Seed.withSeed(0),
+    Effect.provide(Input.layer(keys)),
+    Effect.provideService(Driver.Display, display)
+  );
+  return { display, heard, keys, run, seen };
+});
+
 describe("Driver.run", () => {
   it.effect(
     "makes the app, follows the display, and leaves nothing running when it is interrupted",
@@ -1280,6 +1333,33 @@ describe("Driver.start", () => {
         turn(display, 2, 2000 / 60);
         expect(pressed).toEqual([false, false, false]);
         expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "brings back a run that isn't aside to no effect: a tap waiting for the next sample is heard",
+    () =>
+      Effect.gen(function* () {
+        const { display, keys, run, seen } = yield* startJumping();
+        turn(display, 2);
+        keys.tap("Space");
+        yield* run.bringBack;
+        turn(display, 1, 2000 / 60);
+        expect(seen).toEqual(["t1 Space:- Jump:-", "t2 Space:-PR Jump:-PR"]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "hears a key pressed once the run is brought back, before its first frame back, as pressed",
+    () =>
+      Effect.gen(function* () {
+        const { display, keys, run, seen } = yield* startJumping();
+        turn(display, 2);
+        yield* run.setAside;
+        yield* run.bringBack;
+        keys.press("Space");
+        turn(display, 1, 2000 / 60);
+        expect(seen).toEqual(["t1 Space:- Jump:-", "t2 Space:DP Jump:DP"]);
       }).pipe(Effect.scoped)
   );
 
