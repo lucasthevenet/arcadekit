@@ -17,4 +17,4 @@ Effect.gen(function* () {
 
 A run set aside still listens to its devices, and drops what they said while it was aside. When it comes back, the game holds what the devices hold then, with no press and no release: the input stage reports that with `unseen`, which `Input.Report` now takes. A run set aside is silent: every channel it plays stops when it is set aside. From its first frame back, its music plays what the game asks for then, from the top of the track, even after the match played on the same channel. An app's player, and `Sound.openPlayer`'s, now silences only the channels it told last, when it is closed or set aside: a run brought back before the match stops plays on when the match stops, and one set aside after the match played on their channel leaves the match's music playing. `run.aside` says whether it is set aside, and a run that has stopped isn't.
 
-Nothing breaks.
+Nothing breaks in a game's code. `unseen` widens `Input.Report`, so a build from before this change refuses a recording or a peer's report that carries it.
