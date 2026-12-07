@@ -41,4 +41,4 @@ A tick of 300 damage numbers and 300 sounds as signals, with the frame that read
 
 - An `Event.Emitter` emits and has no `read`. A system that emits an event and reads it too asks for both, `Event.Emitter(Hit)` and `Event.Reader(Hit)`, which share where it has read to.
 - The kit's definitions that only the views hear are signals: `Action.rejected(action)` and `Save.Asked`. A frame system reads a refusal with `Signal.Reader(Action.rejected(action))`, and the rules ask for a save with `Signal.Emitter(Save.Asked)`. The code of the tick that asks for a signal's reader throws, and the error says what to do.
-- `Sound.on`, a bridge's `ui.events` and an `Arcade.Canvas`'s `events` take either kind.
+- `Sound.on`, a bridge's `ui.events` and the `on` of an entry of `Arcade.make` take either kind.

@@ -1,6 +1,6 @@
 # @arcadekit/effect-ui
 
-Plays [arcadekit](https://www.npmjs.com/package/arcadekit) games in an [Effect UI](https://github.com/Effect-TS/ui) app. A canvas that a component draws hosts the runs: it owns its renderer for as long as it lives, a run starts on it and is replaced on it, and the run's views, events and actions reach the UI as Subscriptions and Commands.
+Plays [arcadekit](https://www.npmjs.com/package/arcadekit) games in an [Effect UI](https://github.com/Effect-TS/ui) app. A bridge made of what the UI and the game share hands the run's views and events to the UI as Subscriptions, and sends its actions as Commands. A canvas that a component draws plays whatever run its `start` makes, a game alone, a session with other machines or a replay: it owns its renderer for as long as it lives, and a run starts on it and is replaced on it.
 
 > @arcadekit/effect-ui is alpha, and so is Effect UI, which is published as snapshots only: a minor version may break its interface, and the changelog says how.
 

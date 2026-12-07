@@ -525,8 +525,9 @@ export interface Canvas<Key extends string, A, S, B, ROut, E, RIn> {
  *   unmounts the canvas. It is stopped, and its app closed, when it goes.
  * - `paused` pauses and resumes the run's driver: no tick runs while it is
  *   paused, and its frame stage goes on drawing. A session's driver pauses
- *   too, and its peers then see this one as away: a co-op pause is an
- *   action of the rules, which every peer applies on the same tick.
+ *   too, and its peers then see this one as away: they wait for it until it
+ *   goes on. A co-op pause is an action of the rules, which every peer
+ *   applies on the same tick.
  * - A run listens to the devices `devices` gives, the canvas by default.
  *   They are made first, and the canvas's layer is made with them, so a
  *   layer that wraps `Input.Source` wraps the canvas's.

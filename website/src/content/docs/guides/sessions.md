@@ -179,6 +179,7 @@ A page pauses its frame loop while it is hidden, as when its player shows anothe
 - The frame stage runs in each frame, though nobody sees it. The page's sound sleeps until the page is shown again.
 - A timer of the game's own, such as `Effect.sleep`, still fires at most once a second while the page is hidden.
 - The worker runs a script from a Blob URL. A page whose Content Security Policy restricts workers must allow `worker-src blob:`.
+- `Browser.layerDisplay({ whenHidden: "play" })` is this display alone, given to one run, and leaves the rest of the page as it is. A session that plays on [the canvas of a UI](ui.md#play-a-session-on-the-canvas), beside runs that pause with the page, is started under it.
 
 A single-player game leaves the option out, and pauses while nobody sees it.
 

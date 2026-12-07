@@ -147,21 +147,23 @@ A settings menu runs in the page's UI, outside every system. It rebinds through 
 ```ts
 import { Arcade } from "@arcadekit/effect-ui";
 import { Command } from "@effect/ui";
-import { App, Input, Setting } from "arcadekit";
+import { App, Driver, Input, Seed, Setting, View } from "arcadekit";
 import { Effect, Schema } from "effect";
 
 const Jump = Input.button("game/Jump", ["Space", Input.padButton(0, 0)]);
 const Controls = Input.controls("game/Controls", [Jump]);
-const Game = App.define({ plugins: [Controls] });
+const Game = App.define({ plugins: [View.plugin, Controls] });
 
 // The keys the player chose, in the bindings' JSON form.
 const JumpKeys = Setting.define("game/JumpKeys", Jump.schema, Jump.bindings);
 
-export class Screen extends Arcade.Canvas<Screen>()("game/Screen", {
-  game: Game,
+export const Play = Arcade.make("game/Play", {});
+
+export const Screen = Arcade.canvas("game/Screen", {
+  bridge: Play,
   args: Schema.Struct({ seed: Schema.Number }),
-  options: ({ seed }) => ({ hz: 60, seed }),
-}) {}
+  start: ({ seed }) => Driver.start(Game, { hz: 60 }).pipe(Seed.withSeed(seed)),
+});
 
 /**
  * Rebinds the jump on the run that plays now, and keeps the keys. Given no
@@ -173,11 +175,11 @@ export class BindJump extends Command.Service<BindJump>()("game/BindJump", {
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const screen = yield* Screen;
+      const stage = yield* Effect.context<Arcade.Stage<"game/Play">>();
       const store = yield* Setting.Store;
       return ({ keys }: { readonly keys: Input.ButtonBindings | null }) =>
         Effect.gen(function* () {
-          const run = yield* Effect.provideService(Screen.run, Screen, screen);
+          const run = yield* Effect.provide(Screen.run, stage);
           const settings = Input.settingsOf(run.app, Controls);
           if (keys === null) {
             const kept = yield* Effect.orElseSucceed(
@@ -199,7 +201,7 @@ The component that owns the canvas issues `BindJump.make({ keys: null })` as it 
 - `Input.settingsOf(app, Controls)` gives `rebind` and `bindingsOf` to code outside the game's systems. It takes only the controls the plugin declares, and throws for an app made without the plugin. They are the bindings `Input.rebind` changes from a system: what one changes, the other reads.
 - `rebind` between ticks has the app read the devices first, as its input stage does, and the game's input systems run then. What the player did until then counts with the bindings it was done under. A menu that binds K on its keydown doesn't jump when the player lets go of K before the next sample, and a tap of Space just before the menu binds K is a jump. The page hears a key on the window. A menu of Effect UI listens on the document, before the page does, so the next sample says the key was tapped once it is bound.
 - `Jump.schema` is the schema of the control's bindings. A setting of it keeps them as JSON. A kept text that names no key fails the read with `Setting.Invalid`, and `Effect.orElseSucceed` puts the bindings the control was declared with in its place.
-- The button runs its Effect in a Command, as the [settings](settings.md#define-a-setting-and-read-it-between-ticks) slider does. `Screen.run` waits for the run on the canvas.
+- The button runs its Effect in a Command, as the [settings](settings.md#define-a-setting-and-read-it-between-ticks) slider does. `Screen.run` waits for the run on the canvas, on the stage the Command's layer was made with.
 - The bindings stay outside the world: rebinding changes no save, no hash and no log.
 
 ## Navigate a menu with no run
