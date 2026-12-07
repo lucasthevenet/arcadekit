@@ -60,12 +60,13 @@ describe("saving and replaying", () => {
         // of its layout would have to be deployed with.
         const envelope = {
           from: "ada",
+          to: "grace",
           channel: "duel",
           toggles: 3,
           bytes: new Uint8Array([1, 2, 255]),
         };
         const envelopeBytes =
-          "182158a017ce0d1a41e101046475656c030102ff0603616461";
+          "1e2178932a1aef0a42d703046475656c056772616365030102ff0603616461";
         expect(hex(yield* Message.encodeEnvelope(envelope))).toBe(
           envelopeBytes
         );

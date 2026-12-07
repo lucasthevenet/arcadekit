@@ -143,17 +143,23 @@ const NoticeSchema = Schema.fromJsonString(
 );
 
 /**
- * What goes on the wire between a peer and a relay: who sends it, the
- * channel it is for, where the sender is on that channel, and what it says
- * there. A relay reads `from`, to hold the sender to its name, and nothing
- * else. What a session or a lobby says is in `bytes`, which only the peers
- * with the channel open read.
+ * What goes on the wire between a peer and a relay: who sends it, the one
+ * member it is for if it is for one alone, the channel it is for, where the
+ * sender is on that channel, and what it says there. A relay reads `from`,
+ * to hold the sender to its name, and `to`, to pass it to that member
+ * alone, and nothing else. What a session or a lobby says is in `bytes`,
+ * which only the peers with the channel open read.
  *
  * @category Schemas
  */
 export const Envelope = Schema.Struct({
   /** The peer that sends it, which a relay holds it to. */
   from: Schema.String,
+  /**
+   * The one member of the room it is for. Omitted when it is for every
+   * other member with the channel open.
+   */
+  to: Schema.optionalKey(Schema.String),
   /** The name of the channel it is for. */
   channel: Schema.String,
   /**
