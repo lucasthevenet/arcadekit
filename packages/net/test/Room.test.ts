@@ -551,6 +551,42 @@ describe("a room over a wire", () => {
       })
   );
 
+  it.effect(
+    "drops what a peer said on a channel before it closed it and opened it again, when that arrives last",
+    () =>
+      Effect.gen(function* () {
+        let deliver: (data: string | Uint8Array) => void = () => {};
+        const wire: Room.Wire = {
+          send: () => {},
+          listen(onData) {
+            deliver = onData;
+            return () => {};
+          },
+        };
+        const room = yield* Room.fromWire(wire, { me: "ada" });
+        const duel = yield* room.channel("duel");
+        const grace = (toggles: number, ...values: number[]) =>
+          Message.encodeEnvelope({
+            from: "grace",
+            channel: "duel",
+            toggles,
+            ...(values.length === 0 ? {} : { bytes: bytes(...values) }),
+          });
+        // Grace opens the channel and says 1, closes it, opens it again and
+        // says 2. Her 1 is late, and arrives last.
+        deliver(yield* grace(1));
+        deliver(yield* grace(2));
+        deliver(yield* grace(3, 2));
+        deliver(yield* grace(1, 1));
+        expect(yield* duel.receive()).toEqual([
+          { joined: "grace" },
+          { left: "grace" },
+          { joined: "grace" },
+          said("grace", 2),
+        ]);
+      })
+  );
+
   it.effect("dies when a channel is used after its room was let go", () =>
     Effect.gen(function* () {
       const wire: Room.Wire = { send: () => {}, listen: () => () => {} };

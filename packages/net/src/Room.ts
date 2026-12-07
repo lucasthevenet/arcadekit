@@ -81,8 +81,10 @@ export interface Room {
    * scope closes. The others with that channel open are told this peer came
    * to it, and then that it went. A channel closed may be opened again under
    * its name, for a peer that comes back to it: a name is one conversation,
-   * and two of them in one room have two names. It dies only when this room
-   * has a channel of that name open.
+   * and two of them in one room have two names. What a peer still in the
+   * earlier conversation says under that name is heard in the new one, so a
+   * new match takes a new name. It dies only when this room has a channel of
+   * that name open.
    */
   readonly channel: (
     name: string
@@ -306,6 +308,11 @@ const make = (
         return;
       }
       const known = open.heard.get(from) ?? 0;
+      // Said before the peer closed the channel and opened it again: that
+      // conversation is over.
+      if (toggles < known) {
+        return;
+      }
       if (toggles > known) {
         open.heard.set(from, toggles);
         if (toggles % 2 === 1) {
