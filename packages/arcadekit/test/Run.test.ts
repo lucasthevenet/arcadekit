@@ -993,19 +993,293 @@ describe("Driver.start", () => {
           { channel: "music", track: undefined, fade: 0 },
         ]);
 
-        // Back, its theme plays again, though the game asks for nothing new.
+        // Back, its theme plays again from its first frame, though the game
+        // asks for nothing new.
         yield* own.bringBack;
-        expect(told()).toEqual([{ channel: "music", track: "theme", fade: 0 }]);
-        turn(display, 2, 5000 / 60);
         expect(told()).toEqual([]);
+        turn(display, 2, 5000 / 60);
+        expect(told()).toEqual([
+          { channel: "music", track: "theme", fade: 0.5 },
+        ]);
         expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
 
-        // Stopped while it is aside, it leaves the match's music playing.
+        // Stopped while it is aside, it leaves the match's music playing,
+        // and is aside no more.
         yield* own.setAside;
         yield* start(scored("run/Fight", "fight"));
         turn(display, 1, 7000 / 60);
         yield* own.stop;
         expect(Object.fromEntries(sound.playing)).toEqual({ music: "fight" });
+        expect(own.aside).toBe(false);
+        yield* own.setAside;
+        expect(own.aside).toBe(false);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "tells the output once of the track the game asks for when the run comes back, though an action changed it just before the run was set aside",
+    () =>
+      Effect.gen(function* () {
+        const Tracks = Sound.sheet("run/Songs", {
+          theme: "/theme.ogg",
+          fight: "/fight.ogg",
+        });
+        const Song = Singleton.define(
+          "run/Song",
+          { fight: Field.bool },
+          { fight: false }
+        );
+        const Fight = Action.define("run/Fight");
+        const Game = App.define({
+          plugins: [Sound.plugin, Assets.plugin],
+          handlers: [
+            Action.handler(Fight, function* () {
+              (yield* Singleton.Write(Song)).fight = true;
+            }),
+          ],
+          systems: [
+            Sound.music("run/Score", function* () {
+              const { theme, fight } = yield* Sound.Clips(Tracks);
+              return (yield* Singleton.Read(Song)).fight ? fight : theme;
+            }),
+          ],
+        });
+        const display = Driver.makeManualDisplay();
+        const sound = Sound.makeRecorder();
+        const told = () =>
+          sound.scored
+            .splice(0)
+            .map(({ channel, track, fade }) => ({ channel, track, fade }));
+        const run = yield* Driver.start(Game, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Sound.layer(sound)),
+          Effect.provideService(Driver.Display, display)
+        );
+        turn(display, 2);
+        expect(told()).toEqual([
+          { channel: "music", track: "theme", fade: 0.5 },
+        ]);
+
+        // The fight begins between two frames, and the run is set aside
+        // before one draws it.
+        yield* run.app.dispatch(Fight);
+        yield* run.setAside;
+        expect(told()).toEqual([
+          { channel: "music", track: undefined, fade: 0 },
+        ]);
+        yield* run.bringBack;
+        turn(display, 2, 2000 / 60);
+        expect(told()).toEqual([
+          { channel: "music", track: "fight", fade: 0.5 },
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "plays each track again when the run comes back, but for one it played once",
+    () =>
+      Effect.gen(function* () {
+        const Tracks = Sound.sheet("run/Tunes", {
+          theme: "/theme.ogg",
+          fanfare: "/fanfare.ogg",
+        });
+        const Game = App.define({
+          plugins: [Sound.plugin, Assets.plugin],
+          systems: [
+            System.frame("run/Score", function* () {
+              const { theme, fanfare } = yield* Sound.Clips(Tracks);
+              const player = yield* Sound.Player;
+              player.music("music", theme, { fade: 0 });
+              player.music("win", fanfare, { fade: 0, once: true });
+            }),
+          ],
+        });
+        const display = Driver.makeManualDisplay();
+        const sound = Sound.makeRecorder();
+        const told = () =>
+          sound.scored
+            .splice(0)
+            .map(({ channel, track, fade }) => ({ channel, track, fade }));
+        const run = yield* Driver.start(Game, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Sound.layer(sound)),
+          Effect.provideService(Driver.Display, display)
+        );
+        turn(display, 2);
+        expect(told()).toEqual([
+          { channel: "music", track: "theme", fade: 0 },
+          { channel: "win", track: "fanfare", fade: 0 },
+        ]);
+        yield* run.setAside;
+        expect(told()).toEqual([
+          { channel: "music", track: undefined, fade: 0 },
+          { channel: "win", track: undefined, fade: 0 },
+        ]);
+        yield* run.bringBack;
+        turn(display, 2, 2000 / 60);
+        expect(told()).toEqual([{ channel: "music", track: "theme", fade: 0 }]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "with no devices, a key reported from elsewhere stays held under Driver.start",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const down: boolean[] = [];
+        const Game = App.define({
+          plugins: [Input.plugin],
+          systems: [
+            System.tick("Hold", function* () {
+              down.push((yield* Input.Keyboard).down("Space"));
+            }),
+          ],
+        });
+        const run = yield* Driver.start(Game, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provideService(Driver.Display, display)
+        );
+        yield* run.app.dispatch(Input.Report, { down: ["Space"] });
+        turn(display, 3);
+        expect(down).toEqual([true, true]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "a key pressed while aside, still held when it comes back, is never pressed",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const pressed: boolean[] = [];
+        const Game = App.define({
+          plugins: [Input.plugin],
+          systems: [
+            System.tick("Jump", function* () {
+              pressed.push((yield* Input.Keyboard).pressed("Space"));
+            }),
+          ],
+        });
+        const run = yield* Driver.start(Game, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Input.layer(keys)),
+          Effect.provideService(Driver.Display, display)
+        );
+        turn(display, 2);
+        yield* run.setAside;
+        keys.press("Space");
+        yield* run.bringBack;
+        turn(display, 2, 2000 / 60);
+        expect(pressed).toEqual([false, false, false]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "a run brought back holds the keys held then, and lets go of those let go while it was aside, pressing and releasing none",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const Jump = Input.button("run/Jump", ["Space"]);
+        const seen: string[] = [];
+        const Game = App.define({
+          plugins: [Input.controls("run/Controls", [Jump])],
+          systems: [
+            System.tick("Read", function* () {
+              const keyboard = yield* Input.Keyboard;
+              const jump = yield* Input.Read(Jump);
+              const keys = ["KeyA", "Space"] as const;
+              const said: [string, boolean][] = [
+                ["KeyA", keyboard.down("KeyA")],
+                ["Space", keyboard.down("Space")],
+                ["Jump", jump.held],
+                [
+                  "pressed",
+                  keys.some((key) => keyboard.pressed(key)) || jump.pressed,
+                ],
+                [
+                  "released",
+                  keys.some((key) => keyboard.released(key)) || jump.released,
+                ],
+              ];
+              seen.push(
+                said
+                  .filter(([, on]) => on)
+                  .map(([name]) => name)
+                  .join(" ")
+              );
+            }),
+          ],
+        });
+        const run = yield* Driver.start(Game, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Input.layer(keys)),
+          Effect.provideService(Driver.Display, display)
+        );
+        keys.press("KeyA");
+        turn(display, 2);
+        yield* run.setAside;
+        keys.release("KeyA");
+        keys.press("Space");
+        yield* run.bringBack;
+        turn(display, 2, 2000 / 60);
+        // Let go of after it came back, a key is released as ever.
+        keys.release("Space");
+        keys.press("KeyA");
+        turn(display, 1, 4000 / 60);
+        expect(seen).toEqual([
+          "KeyA pressed",
+          "Space Jump",
+          "Space Jump",
+          "KeyA pressed released",
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "sets a session aside as it sets a game aside, with the sound and the devices the session was made with",
+    () =>
+      Effect.gen(function* () {
+        const Tracks = Sound.sheet("run/Online", { theme: "/theme.ogg" });
+        const pressed: boolean[] = [];
+        const Game = App.define({
+          plugins: [Input.plugin, Sound.plugin, Assets.plugin],
+          systems: [
+            System.tick("Jump", function* () {
+              pressed.push((yield* Input.Keyboard).pressed("Space"));
+            }),
+            Sound.music("run/Score", function* () {
+              return (yield* Sound.Clips(Tracks)).theme;
+            }),
+          ],
+        });
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const sound = Sound.makeRecorder();
+        // A session of one peer, which is given its sound and its devices
+        // where it is made.
+        const online = Effect.map(App.make(Game), (app) => ({
+          app,
+          hz: 60,
+          tick: () => Effect.andThen(app.input(), app.tick(1 / 60)),
+          frame: app.frame,
+          close: Effect.void,
+        })).pipe(
+          Effect.provide(Layer.merge(Input.layer(keys), Sound.layer(sound)))
+        );
+        const run = yield* Driver.start(online).pipe(
+          Seed.withSeed(0),
+          Effect.provideService(Driver.Display, display)
+        );
+        turn(display, 2);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+        yield* run.setAside;
+        expect(Object.fromEntries(sound.playing)).toEqual({});
+        keys.press("Space");
+        yield* run.bringBack;
+        turn(display, 2, 2000 / 60);
+        expect(pressed).toEqual([false, false, false]);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
       }).pipe(Effect.scoped)
   );
 

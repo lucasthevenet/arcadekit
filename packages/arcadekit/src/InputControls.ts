@@ -85,6 +85,10 @@ export interface Reported {
   readonly down?: readonly string[];
   readonly tapped?: readonly string[];
   readonly axes?: Readonly<Record<string, number>>;
+  readonly unseen?: {
+    readonly up?: readonly string[];
+    readonly down?: readonly string[];
+  };
 }
 
 /**
@@ -176,6 +180,12 @@ export class Board extends Context.Service<
      * not applied yet, so the world is behind by these.
      */
     readonly waiting: { tick: number; payloads: Reported[] };
+    /**
+     * Whether the app's run was brought back from aside since the input
+     * stage last read the devices: what the next read finds changed and the
+     * sample doesn't say went down or up changed while the run was aside.
+     */
+    back: boolean;
     /** Declares controls, and returns the tick's view of each. */
     readonly declare: <C extends AnyControl>(
       controls: readonly C[]
@@ -364,6 +374,21 @@ export const nextButtons = (
       changed = true;
     }
   }
+  // Up or down, and neither released nor pressed in any tick.
+  for (const code of payload.unseen?.up ?? []) {
+    const marks = after[code];
+    if (marks !== undefined && marks[0] === 1) {
+      after[code] = [0, marks[1], marks[2]];
+      changed = true;
+    }
+  }
+  for (const code of payload.unseen?.down ?? []) {
+    const marks = after[code];
+    if (marks === undefined || marks[0] === 0) {
+      after[code] = [1, marks?.[1] ?? NEVER, marks?.[2] ?? NEVER];
+      changed = true;
+    }
+  }
   // In order of code: two games that hold the same buttons hold the same data.
   return changed ? sorted(after) : undefined;
 };
@@ -482,6 +507,50 @@ export const difference = (
     ...(moves === undefined ? {} : { axes: moves }),
   };
 };
+
+/**
+ * Returns what `difference` reported, with the buttons that went down or up
+ * and that neither the devices nor the controls say went so since the last
+ * sample moved to `unseen`: what changed while the app's run was set aside.
+ *
+ * @internal
+ */
+export const unseenIn = (
+  reported: Reported,
+  devices: Changes,
+  controls: Changes | undefined
+): Reported => {
+  const went = (code: string, way: "pressed" | "released"): boolean =>
+    devices[way].includes(code) || controls?.[way].includes(code) === true;
+  const { down = [], up = [], ...rest } = reported;
+  const seen = {
+    up: up.filter((code) => went(code, "released")),
+    down: down.filter((code) => went(code, "pressed")),
+  };
+  const unseen = {
+    up: up.filter((code) => !went(code, "released")),
+    down: down.filter((code) => !went(code, "pressed")),
+  };
+  return {
+    ...rest,
+    ...listed(seen),
+    ...(unseen.up.length + unseen.down.length > 0
+      ? { unseen: listed(unseen) }
+      : {}),
+  };
+};
+
+/** The lists of buttons up and down that hold any. */
+const listed = ({
+  up,
+  down,
+}: {
+  readonly up: readonly string[];
+  readonly down: readonly string[];
+}): Pick<Reported, "up" | "down"> => ({
+  ...(up.length > 0 ? { up } : {}),
+  ...(down.length > 0 ? { down } : {}),
+});
 
 const clamp = (value: number): number => Math.max(-1, Math.min(1, value));
 

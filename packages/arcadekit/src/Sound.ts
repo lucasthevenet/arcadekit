@@ -66,13 +66,13 @@
 import { Context, Effect, Layer } from "effect";
 import type { Scope } from "effect";
 
+import { Asides } from "./App/Parts.ts";
 import * as Assets from "./Assets.ts";
 import type { Rng } from "./Ecs/random.ts";
 import type * as Event from "./Event.ts";
 import * as Plugin from "./Plugin.ts";
 import { Events, Frame, Random } from "./Services.ts";
 import type * as Signal from "./Signal.ts";
-import { silent } from "./SoundAside.ts";
 import { Entry, playing, soundsOf } from "./SoundSheet.ts";
 import type { Pace } from "./SoundSheet.ts";
 import * as System from "./System.ts";
@@ -394,6 +394,13 @@ export interface OutputShape {
    */
   readonly open: Effect.Effect<Speaker, never, Scope.Scope>;
 }
+
+const silent: Speaker = {
+  play(_cue, _options, ended) {
+    ended();
+  },
+  music() {},
+};
 
 const nowhere: OutputShape = { open: Effect.succeed(silent) };
 
@@ -804,14 +811,16 @@ const tell = (
   speaker.music(channel, track, { volume, fade: at, once });
 };
 
-/** Silences every channel a player plays: what goes leaves nothing playing in a speaker that stays. */
-const silence = (speaker: Speaker, channels: Map<string, Sent>): void => {
+/** Silences every channel a player plays, in a speaker that stays. */
+const silence = (
+  speaker: Speaker,
+  channels: ReadonlyMap<string, Sent>
+): void => {
   for (const [channel, told] of channels) {
     if (told.track !== undefined) {
       speaker.music(channel, undefined, { volume: 0, fade: 0, once: false });
     }
   }
-  channels.clear();
 };
 
 /** A bus's volume, refused when it is below silence or no number. */
@@ -855,9 +864,22 @@ const playerLayer = Layer.effect(
       bus: Bus
     ) =>
       `"${nameOf(track)}"${volume === 1 ? "" : ` at ${volume}`}${once ? ", once" : ""}${bus === MusicBus ? "" : ` on the bus "${bus.name}"`}`;
+    // Whether its app's run was set aside since a frame last told the
+    // speaker anything: the speaker plays nothing of it.
+    let silenced = false;
+    (yield* Asides)?.add((aside) => {
+      if (aside && !silenced) {
+        silenced = true;
+        silence(speaker, channels);
+      }
+    });
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        silence(speaker, channels);
+        // What goes leaves nothing playing in a speaker that stays.
+        if (!silenced) {
+          silence(speaker, channels);
+        }
+        channels.clear();
         asked.clear();
       })
     );
@@ -975,16 +997,24 @@ const playerLayer = Layer.effect(
         jitters = false;
       },
       flush(random) {
+        // Brought back, each channel plays again what it is asked to now,
+        // but for the track it played once.
+        const again = silenced;
+        silenced = false;
         for (const [channel, told] of channels) {
           // Not said this frame, a channel keeps what it plays, at its bus's
           // volume of now.
           const track = told.said ? told.next : told.track;
-          if (track === undefined && told.track === undefined) {
-            continue;
-          }
           const base = told.said ? told.nextVolume : told.base;
           const once = told.said ? told.nextOnce : told.once;
           const bus = told.said ? told.nextBus : told.bus;
+          if (again && !(once && told.once && told.track === track)) {
+            told.track = undefined;
+            told.volume = 0;
+          }
+          if (track === undefined && told.track === undefined) {
+            continue;
+          }
           tell(
             speaker,
             channel,
@@ -1068,6 +1098,10 @@ const Flush = System.frame("arcadekit/Sound.Flush", function* () {
  * and holds nothing against the next. It opens `Sound.Output` when the app is
  * made, wherever the output was provided. When the app is closed, every
  * playing channel is silenced at once, and the plugin lets go of the speaker.
+ * When its run is set aside, as `Driver.start`'s `setAside` does, every
+ * playing channel is silenced at once too. From its first frame back, each
+ * channel plays what is asked of it then, from the top of the track, unless
+ * that is a track it played once.
  *
  * @category Plugins
  */
@@ -1125,7 +1159,10 @@ export const openPlayer: Effect.Effect<PlayerShape, never, Scope.Scope> =
     const busVolume = (bus: Bus): number => buses.get(bus) ?? 1;
     const channels = new Map<string, Sent>();
     yield* Effect.addFinalizer(() =>
-      Effect.sync(() => silence(speaker, channels))
+      Effect.sync(() => {
+        silence(speaker, channels);
+        channels.clear();
+      })
     );
     return {
       audible: speaker !== silent,

@@ -50,7 +50,7 @@ import type { Scope } from "effect";
 
 import * as Action from "./Action.ts";
 import type * as App from "./App.ts";
-import { partsOf } from "./App/Parts.ts";
+import { Asides, partsOf } from "./App/Parts.ts";
 import * as Field from "./Field.ts";
 import {
   Board,
@@ -72,6 +72,7 @@ import {
   padButtonCode,
   pointerCode,
   touchCodes,
+  unseenIn,
   withHolding,
 } from "./InputControls.ts";
 import type {
@@ -1257,6 +1258,16 @@ const ReportSchema = Schema.Struct({
   tapped: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The axes that moved, and their new values. */
   axes: Schema.optionalKey(Schema.Record(Schema.String, Schema.Finite)),
+  /**
+   * Buttons that went up and down where the game didn't see them: up or down
+   * from then on, and never released or pressed.
+   */
+  unseen: Schema.optionalKey(
+    Schema.Struct({
+      up: Schema.optionalKey(Schema.Array(Schema.String)),
+      down: Schema.optionalKey(Schema.Array(Schema.String)),
+    })
+  ),
 });
 
 /**
@@ -1278,9 +1289,14 @@ const ReportSchema = Schema.Struct({
  * their own, and one report changes no other's.
  *
  * The lists apply in the order they are declared: `up`, then `down`, then
- * `tapped`. A held button in both `up` and `down` was released and pressed
- * again, and is held. A held button in both `up` and `tapped` went up, then was
- * pressed and released again.
+ * `tapped`, then those of `unseen`. A held button in both `up` and `down` was
+ * released and pressed again, and is held. A held button in both `up` and
+ * `tapped` went up, then was pressed and released again.
+ *
+ * The input stage reports `unseen` the first time it reads the devices after
+ * the app's run was brought back from aside, as `Driver.start` sets one
+ * aside: what the devices hold then, and the world doesn't, becomes what the
+ * world holds, with no press and no release.
  *
  * @category Actions
  */
@@ -1360,7 +1376,8 @@ const ReadDevices = System.input("arcadekit/Input.Read", function* () {
     return;
   }
   const devices = yield* Devices;
-  const { controls, held, sampling, waiting } = yield* Board;
+  const board = yield* Board;
+  const { controls, held, sampling, waiting } = board;
   const { tick } = yield* Time;
   let { axes, buttons } = held;
   // Read twice with no tick between, the state is what the world holds and
@@ -1378,7 +1395,14 @@ const ReadDevices = System.input("arcadekit/Input.Read", function* () {
     sampling.begin(controls, yield* System.Kept(Rebound), devices);
     said = controlsIn(controls, sampling, devices);
   }
-  const payload = difference(buttons, axes, devices, said);
+  let payload = difference(buttons, axes, devices, said);
+  if (board.back) {
+    // Brought back from aside: what the sample doesn't say went down or up
+    // did while the game wasn't there to see it.
+    board.back = false;
+    payload =
+      payload === undefined ? undefined : unseenIn(payload, devices, said);
+  }
   if (payload !== undefined) {
     waiting.payloads.push(payload);
     (yield* Action.Actions).enqueue(Report, payload);
@@ -1660,6 +1684,7 @@ const board = Layer.effectContext(
       sampling,
       held: holdingOf(me),
       waiting: { tick: NEVER, payloads: [] },
+      back: false,
       declare: <C extends AnyControl>(declared: readonly C[]) => {
         for (const control of declared) {
           for (const key of keysOf(control)) {
@@ -1694,6 +1719,11 @@ const board = Layer.effectContext(
         }, controls);
       },
     };
+    (yield* Asides)?.add((aside) => {
+      if (!aside) {
+        shape.back = true;
+      }
+    });
     const tick = ticked();
     return Context.make(Keyboard, tick.keyboard).pipe(
       Context.add(Pointer, tick.pointer),

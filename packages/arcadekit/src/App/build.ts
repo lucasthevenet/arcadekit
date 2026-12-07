@@ -41,7 +41,7 @@ import { prepare } from "../StateWorld.ts";
 import { Outlet } from "../ViewServices.ts";
 import * as Inbox from "./Inbox.ts";
 import * as Loop from "./Loop.ts";
-import { Watching, hold, moved } from "./Parts.ts";
+import { Asides, Watching, hold, moved } from "./Parts.ts";
 import type { Parts } from "./Parts.ts";
 import * as Runner from "./Runner.ts";
 import * as Schedule from "./Schedule.ts";
@@ -227,8 +227,11 @@ const assemble = <
         layer = Layer.provideMerge(plugin.layer, layer);
       }
     }
+    // What the plugins do when the app's run is set aside and brought back.
+    const asides: Set<(aside: boolean) => void> = new Set();
     const built = yield* Layer.buildWithScope(layer, scope).pipe(
-      Effect.provideService(Local, me)
+      Effect.provideService(Local, me),
+      Effect.provideService(Asides, asides)
     );
     // Everything the caller provided (their services, resource overrides) is
     // captured once here and handed to every system and handler, with the
@@ -340,6 +343,15 @@ const assemble = <
       before,
       undrawn,
       locals,
+      aside: (aside) => {
+        if (!aside) {
+          // What the devices said while the run was aside is no one's.
+          listener.sample();
+        }
+        for (const told of asides) {
+          told(aside);
+        }
+      },
       save: () =>
         Effect.suspend(() => {
           runner.whileIdle(

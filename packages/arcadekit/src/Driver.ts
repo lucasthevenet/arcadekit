@@ -30,11 +30,9 @@ import type { Scope } from "effect";
 
 import type * as Action from "./Action.ts";
 import * as App from "./App.ts";
-import * as Input from "./Input.ts";
+import { partsOf } from "./App/Parts.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
-import * as Sound from "./Sound.ts";
-import { asideOf } from "./SoundAside.ts";
 import type * as View from "./View.ts";
 import { Ui } from "./ViewServices.ts";
 
@@ -770,22 +768,25 @@ export interface Running<A, E = never, U = undefined> {
    * Sets the run aside, for another run to play in its place. A run set
    * aside runs no tick, no input stage and no frame stage, so it draws
    * nothing. Its app stays open and its world stays as it was. It still
-   * listens to its devices. Its sound stays open, and its music is silenced
-   * at once; a cue that sounds plays to its end. Setting aside a run set
-   * aside does nothing.
+   * listens to its devices. Its sound stays open, and every channel it plays
+   * is silenced at once, so set it aside before the other run plays on a
+   * channel they share. A cue that sounds plays to its end. Setting aside a
+   * run set aside, or one that has stopped, does nothing.
    */
   readonly setAside: Effect.Effect<void>;
   /**
    * Brings back a run set aside, where it stood: paused if it was, with no
    * tick owed for the time away, and `Frame.time` going on from where it
-   * stopped. What its devices said while it was aside is dropped, so a key
-   * pressed then is held, if it still is, and never pressed. Its music plays
-   * again as the game last asked, from the top of the track, even if another
-   * run played on its channel meanwhile. A track that plays once is not
-   * played again. Bringing back a run that isn't aside does nothing.
+   * stopped. What its devices said while it was aside is dropped, and the
+   * game holds what they hold now, with no press and no release: a key
+   * pressed then is held, if it still is, and never pressed, and a key let go
+   * then is up, and never released. From its first frame back, its music
+   * plays what the game asks for then, from the top of the track, even if
+   * another run played on its channel meanwhile. A track that played once
+   * isn't played again. Bringing back a run that isn't aside does nothing.
    */
   readonly bringBack: Effect.Effect<void>;
-  /** Whether the run is set aside. */
+  /** Whether the run is set aside. A run that has stopped isn't. */
   readonly aside: boolean;
   /**
    * Stops the run, as closing the scope it was started in does: the loop
@@ -812,6 +813,19 @@ type SessionBridge<A> = A extends {
   : undefined;
 
 /**
+ * Tells the app a run plays whether the run is set aside: the app the run
+ * made, or a session's. Its parts do the rest. A session with no app of the
+ * kit's is told nothing.
+ */
+const tellAside = (target: object, aside: boolean): void => {
+  const app =
+    "phase" in target ? target : "app" in target ? target.app : undefined;
+  if (typeof app === "object" && app !== null) {
+    partsOf(app).aside(aside);
+  }
+};
+
+/**
  * Runs what `made` makes as `runMade` does, in a fiber of the scope, and
  * hands back the run once its app is made, with the bridge its app handed
  * its UI.
@@ -827,11 +841,6 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
       const hold = { paused: false, aside: false };
       // What the app hands its UI as it is made, with `View.plugin`.
       let ui: unknown;
-      // The devices its app listens to, whose word a run brought back drops.
-      const source = yield* Input.Source;
-      const listeners: Input.Listener[] = [];
-      // Its sound, which a run set aside silences.
-      const sound = asideOf(yield* Sound.Output);
       // The app, or why it wasn't made, which the start succeeds or fails
       // with. The run itself fails only as a tick or a frame does.
       const making = yield* Deferred.make<A, E>();
@@ -841,13 +850,6 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
             Effect.provideService(Ui, (bridge) => {
               ui = bridge;
             }),
-            Effect.provideService(Input.Source, {
-              listen: Effect.map(source.listen, (listener) => {
-                listeners.push(listener);
-                return listener;
-              }),
-            }),
-            Effect.provideService(Sound.Output, sound.output),
             Effect.onExit((exit) => Deferred.done(making, exit)),
             Effect.catchCause(() => Effect.interrupt)
           ),
@@ -856,8 +858,12 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
         ),
         { startImmediately: true }
       );
-      // A run forked into a scope that is closed already never starts.
-      fiber.addObserver(() => Deferred.doneUnsafe(making, Effect.interrupt));
+      // A run forked into a scope that is closed already never starts. A run
+      // that has ended is no longer aside.
+      fiber.addObserver(() => {
+        hold.aside = false;
+        Deferred.doneUnsafe(making, Effect.interrupt);
+      });
       const app = yield* Effect.onInterrupt(
         restore(Deferred.await(making)),
         () => Fiber.interrupt(fiber)
@@ -875,20 +881,15 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
           return hold.paused;
         },
         setAside: Effect.sync(() => {
-          if (!hold.aside) {
+          if (!hold.aside && fiber.pollUnsafe() === undefined) {
             hold.aside = true;
-            sound.setAside();
+            tellAside(app, true);
           }
         }),
         bringBack: Effect.sync(() => {
           if (hold.aside) {
             hold.aside = false;
-            sound.bringBack();
-            // A sample taken and dropped: the next one says what changed
-            // from now on.
-            for (const listener of listeners) {
-              listener.sample();
-            }
+            tellAside(app, false);
           }
         }),
         get aside() {
@@ -938,12 +939,12 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  * - Runs started in one scope run side by side, each with its own loop and
  *   its own app. Pausing or stopping one leaves the others as they are.
  * - A paused run still draws. A program that plays a match in a second run
- *   sets its own aside, so that only the match draws, and brings it back
- *   after. A run set aside runs no stage at all and is silent. It comes back
- *   where it stood, with what its plugins' layers acquired, its frame
- *   stage's time and the fields no save holds, and its music plays again.
- *   A session's peers wait for its ticks, so the run to set aside is the
- *   program's own.
+ *   sets its own aside before the match starts, so that only the match
+ *   draws, and brings it back after. A run set aside runs no stage at all
+ *   and is silent. It comes back where it stood, with what its plugins'
+ *   layers acquired, its frame stage's time and the fields no save holds,
+ *   and its music plays again. A session's peers wait for its ticks, so the
+ *   run to set aside is the program's own.
  *
  * It fails with what making the app fails with. Given an effect that makes a
  * session connected to its transport, it runs the session at its own `hz`,
