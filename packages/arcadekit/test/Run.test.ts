@@ -16,6 +16,7 @@ import * as Browser from "../src/Browser/Browser.ts";
 import {
   Action,
   App,
+  Assets,
   Commands,
   Component,
   Driver,
@@ -832,6 +833,113 @@ describe("Driver.start", () => {
         expect(display.pending).toBe(0);
         expect(display.watching).toBe(0);
       })
+  );
+
+  it.effect(
+    "sets the program's own run aside while a match plays, so that one run draws each frame, and brings it back where it stood",
+    () =>
+      Effect.gen(function* () {
+        const drew: string[] = [];
+        const counts: number[] = [];
+        const notes: (string | undefined)[] = [];
+        const jumps: boolean[] = [];
+        const log: string[] = [];
+        // A field no save holds, as a sprite's.
+        const Note = Component.define("run/Note", {
+          text: Field.transient<string>(),
+        });
+        const Tracks = Sound.sheet("run/Tracks", { theme: "/theme.ogg" });
+        const Menu = Plugin.make("run/Menu", {
+          layer: Layer.effectDiscard(
+            Effect.acquireRelease(
+              Effect.sync(() => log.push("renderer made")),
+              () => Effect.sync(() => log.push("renderer let go"))
+            )
+          ),
+          setup: Effect.map(Commands.spawns(Note), (commands) => {
+            commands.spawn(Note.of({ text: "made at setup" }));
+          }),
+        });
+        const FreePlay = App.define({
+          plugins: [Menu, Input.plugin, Sound.plugin, Assets.plugin],
+          systems: [
+            System.tick("run/Jump", function* () {
+              jumps.push((yield* Input.Keyboard).pressed("Space"));
+            }),
+            System.frame("run/DrawMenu", function* () {
+              drew.push("menu");
+              counts.push((yield* Frame).count);
+              (yield* Query.View(Query.all(Note))).each(({ text }) => {
+                notes.push(text);
+              });
+            }),
+            Sound.music("run/Score", function* () {
+              return (yield* Sound.Clips(Tracks)).theme;
+            }),
+          ],
+        });
+        const Match = App.define({
+          systems: [
+            System.frame("run/DrawMatch", function* () {
+              drew.push("match");
+            }),
+          ],
+        });
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const sound = Sound.makeRecorder();
+        const own = yield* Driver.start(FreePlay, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Layer.merge(Input.layer(keys), Sound.layer(sound))),
+          Effect.provideService(Driver.Display, display)
+        );
+        turn(display, 3);
+        expect(own.app.time.tick).toBe(2);
+
+        // The match begins, and the program's own run is set aside.
+        yield* own.setAside;
+        yield* own.setAside;
+        expect(own.aside).toBe(true);
+        const match = yield* Driver.start(Match, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provideService(Driver.Display, display)
+        );
+        keys.tap("Space");
+        turn(display, 60, 3000 / 60);
+        expect(own.app.time.tick).toBe(2);
+        // The sound stays open, and the music it last played goes on.
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+
+        // The match ends, and the run comes back.
+        yield* match.stop;
+        yield* own.bringBack;
+        expect(own.aside).toBe(false);
+        turn(display, 2, 63000 / 60);
+        expect(drew).toEqual([
+          ...Array<string>(3).fill("menu"),
+          ...Array<string>(60).fill("match"),
+          ...Array<string>(2).fill("menu"),
+        ]);
+        // A tick for each frame back, and none for the second away.
+        expect(own.app.time.tick).toBe(4);
+        // The key tapped while it was aside never reaches it.
+        expect(jumps).toEqual([false, false, false, false]);
+        // Its frame stage, its layer and what no save holds are as it left
+        // them.
+        expect(counts).toEqual([1, 2, 3, 4, 5]);
+        expect(notes).toEqual(Array<string>(5).fill("made at setup"));
+        expect(log).toEqual(["renderer made"]);
+
+        // A run paused when it is set aside comes back paused.
+        yield* own.pause;
+        yield* own.setAside;
+        yield* own.bringBack;
+        yield* own.bringBack;
+        expect(own.paused).toBe(true);
+        turn(display, 2, 65000 / 60);
+        expect(own.app.time.tick).toBe(4);
+        expect(counts.length).toBe(7);
+      }).pipe(Effect.scoped)
   );
 
   it.effect(

@@ -30,6 +30,7 @@ import type { Scope } from "effect";
 
 import type * as Action from "./Action.ts";
 import * as App from "./App.ts";
+import * as Input from "./Input.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
 import type * as View from "./View.ts";
@@ -151,8 +152,18 @@ interface Pace<E> {
   readonly maxSteps: number;
   readonly whenNeeded: boolean;
   readonly lead: () => number;
-  /** Whether the run is paused, which runs frames and no tick. */
-  readonly paused?: () => boolean;
+  /** Whether the run is paused or set aside, which `Driver.start` says. */
+  readonly hold?: Hold;
+}
+
+/**
+ * Whether a run is paused, which runs frames and no tick, and whether it is
+ * set aside, which runs neither. The two are apart: a paused run set aside
+ * comes back paused.
+ */
+interface Hold {
+  readonly paused: boolean;
+  readonly aside: boolean;
 }
 
 /** The lead at which a driver runs a session's ticks at half their rate. */
@@ -194,13 +205,18 @@ const stepper = <E>({
   maxSteps,
   whenNeeded,
   lead,
-  paused,
+  hold,
 }: Pace<E>): ((realDelta: number) => Effect.Effect<number, E>) => {
   let accumulator = 0;
   // Whether the call before this one found the game at rest.
   let resting = false;
   return Effect.fnUntraced(function* (realDelta: number) {
-    if (paused?.() === true) {
+    if (hold?.aside === true) {
+      // Neither the time away nor the frame: the run comes back where it
+      // stood.
+      return 0;
+    }
+    if (hold?.paused === true) {
       // The time paused is not owed, and the frame stays where it was
       // between two ticks.
       if (app.frame !== undefined) {
@@ -607,12 +623,12 @@ export interface Closes {
 
 /**
  * Runs what `made` makes until interrupted, and closes it however it ends.
- * While `paused` says so, it runs frames and no tick.
+ * While `hold` says so, it runs frames and no tick, or nothing.
  */
 const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
   made: Effect.Effect<A, E, R>,
   options: StepOptions | PacedOptions | undefined,
-  paused: () => boolean = () => false
+  hold: Hold = { paused: false, aside: false }
 ): Effect.Effect<never, E | E3, Exclude<R, Scope.Scope>> =>
   // Closed however the loop ends, with nothing between the making and it
   // that an interruption could slip into.
@@ -620,7 +636,7 @@ const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
     Effect.uninterruptibleMask((restore) =>
       Effect.flatMap(restore(made), (target) =>
         Effect.ensuring(
-          restore(loop({ ...paceOf(target, options), paused })),
+          restore(loop({ ...paceOf(target, options), hold })),
           target.close
         )
       )
@@ -749,6 +765,24 @@ export interface Running<A, E = never, U = undefined> {
   /** Whether the run is paused. */
   readonly paused: boolean;
   /**
+   * Sets the run aside, for another run to play in its place. A run set
+   * aside runs no tick, no input stage and no frame stage, so it draws
+   * nothing. Its app stays open and its world stays as it was. It still
+   * listens to its devices, and its sound stays open, with the music it last
+   * played. Setting aside a run set aside does nothing.
+   */
+  readonly setAside: Effect.Effect<void>;
+  /**
+   * Brings back a run set aside, where it stood: paused if it was, with no
+   * tick owed for the time away, and `Frame.time` going on from where it
+   * stopped. What its devices said while it was aside is dropped, so a key
+   * pressed then is held, if it still is, and never pressed. Bringing back a
+   * run that isn't aside does nothing.
+   */
+  readonly bringBack: Effect.Effect<void>;
+  /** Whether the run is set aside. */
+  readonly aside: boolean;
+  /**
    * Stops the run, as closing the scope it was started in does: the loop
    * stops, and the app is closed. Stopping a run that has stopped does
    * nothing.
@@ -785,9 +819,12 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
   // between the fork and the wait that an interruption could slip into.
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      let paused = false;
+      const hold = { paused: false, aside: false };
       // What the app hands its UI as it is made, with `View.plugin`.
       let ui: unknown;
+      // The devices its app listens to, whose word a run brought back drops.
+      const source = yield* Input.Source;
+      const listeners: Input.Listener[] = [];
       // The app, or why it wasn't made, which the start succeeds or fails
       // with. The run itself fails only as a tick or a frame does.
       const making = yield* Deferred.make<A, E>();
@@ -797,11 +834,17 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
             Effect.provideService(Ui, (bridge) => {
               ui = bridge;
             }),
+            Effect.provideService(Input.Source, {
+              listen: Effect.map(source.listen, (listener) => {
+                listeners.push(listener);
+                return listener;
+              }),
+            }),
             Effect.onExit((exit) => Deferred.done(making, exit)),
             Effect.catchCause(() => Effect.interrupt)
           ),
           options,
-          () => paused
+          hold
         ),
         { startImmediately: true }
       );
@@ -815,13 +858,29 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
         app,
         ui: ui as U,
         pause: Effect.sync(() => {
-          paused = true;
+          hold.paused = true;
         }),
         resume: Effect.sync(() => {
-          paused = false;
+          hold.paused = false;
         }),
         get paused() {
-          return paused;
+          return hold.paused;
+        },
+        setAside: Effect.sync(() => {
+          hold.aside = true;
+        }),
+        bringBack: Effect.sync(() => {
+          if (hold.aside) {
+            hold.aside = false;
+            // A sample taken and dropped: the next one says what changed
+            // from now on.
+            for (const listener of listeners) {
+              listener.sample();
+            }
+          }
+        }),
+        get aside() {
+          return hold.aside;
         },
         stop: Fiber.interrupt(fiber),
         join: Fiber.join(fiber),
@@ -838,6 +897,8 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  *   const run = yield* Driver.start(Duel, { hz: 60 }).pipe(Seed.withSeed(1))
  *   yield* run.pause
  *   yield* run.resume
+ *   yield* run.setAside    // another run plays on its canvas
+ *   yield* run.bringBack
  *   yield* run.stop
  *
  * It takes the options of `Driver.run`.
@@ -864,6 +925,12 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  *   fails or dies with it. Nothing else reports it.
  * - Runs started in one scope run side by side, each with its own loop and
  *   its own app. Pausing or stopping one leaves the others as they are.
+ * - A paused run still draws. A program that plays a match in a second run
+ *   sets its own aside, so that only the match draws, and brings it back
+ *   after. A run set aside runs no stage at all, and comes back where it
+ *   stood, with what its plugins' layers acquired, its frame stage's time
+ *   and the fields no save holds. A session's peers wait for its ticks, so
+ *   the run to set aside is the program's own.
  *
  * It fails with what making the app fails with. Given an effect that makes a
  * session connected to its transport, it runs the session at its own `hz`,
