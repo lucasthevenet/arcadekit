@@ -1,5 +1,6 @@
 import type * as App from "arcadekit/App";
 import { Effect, Exit } from "effect";
+import type { Schema } from "effect";
 
 import * as Drift from "../Drift.ts";
 import * as Message from "../Message.ts";
@@ -7,6 +8,7 @@ import type { Issued, Made, Played, Turn } from "../Message.ts";
 import type { Hosted } from "../Session.ts";
 import { hold } from "./connection.ts";
 import type { Said, Wire } from "./connection.ts";
+import { FRAME, playedLength, turnLength } from "./frame.ts";
 import { begun, madeOf, recorded } from "./peer.ts";
 import type { Options as PeerOptions } from "./peer.ts";
 
@@ -23,6 +25,97 @@ export interface Options extends Omit<PeerOptions, "delay" | "ahead"> {
 
 /** An action on a turn: who issued it, its name, and its payload. */
 type Ordered = Turn["actions"][number];
+
+/** An action on a turn, and the most bytes it takes there. */
+interface Sized {
+  readonly action: Ordered;
+  readonly size: number;
+}
+
+/** The greatest tick a frame says, and hash: those that take the most bytes. */
+const MOST = Number.MAX_SAFE_INTEGER;
+const MOST_HASH = 4_294_967_295;
+
+/** Bytes to spare beyond what the parts of a frame take each alone. */
+const SLACK = 8;
+
+/**
+ * The length of a frame of counts, hashes and names alone, which a session
+ * can always write; were it not, `otherwise`, which keeps each frame within
+ * `FRAME` all the same.
+ */
+const known = (
+  length: Exit.Exit<number, Schema.SchemaError>,
+  otherwise: number
+): number => (Exit.isSuccess(length) ? length.value : otherwise);
+
+/**
+ * The most bytes a turn takes but for its actions: its tick and two hash
+ * checks, and on the first turn what its host was made with, `made`.
+ */
+const headOf = (made?: Made): number =>
+  known(
+    turnLength({
+      tick: MOST,
+      actions: [],
+      hashChecks: [
+        { tick: MOST, hash: MOST_HASH },
+        { tick: MOST, hash: MOST_HASH },
+      ],
+      ...(made === undefined ? {} : { made }),
+    }),
+    FRAME
+  ) + SLACK;
+
+/** The most bytes of actions a turn after the first carries. */
+const ACTIONS = FRAME - headOf();
+
+/** The most bytes what a peer sends its host takes but for its actions. */
+const PLAYED_HEAD =
+  known(playedLength({ first: MOST, actions: [], heard: MOST }), FRAME) + SLACK;
+
+const EMPTY = known(turnLength({ tick: 0, actions: [] }), 0);
+
+/**
+ * An action, and what it adds to a turn of its own. Beside others on a turn
+ * it adds no more, since a turn writes a string it repeats once, and to
+ * what a peer sends its host, which doesn't say who issued it, less. Fails
+ * on a payload that isn't in its JSON form.
+ */
+const sizeOf = (action: Ordered): Exit.Exit<Sized, Schema.SchemaError> =>
+  Exit.map(turnLength({ tick: 0, actions: [action] }), (length) => ({
+    action,
+    size: length - EMPTY,
+  }));
+
+/**
+ * The most bytes of one peer's actions the host holds, of what came that it
+ * hasn't put on a turn: sixteen frames. Past it, the host takes nothing more
+ * that the peer sends until it has put some on turns, and the peer sends
+ * the rest again.
+ */
+const HOLD = 16 * FRAME;
+
+/**
+ * Of those, the most bytes of actions that came ahead of one of the peer's
+ * that the host is missing: four frames. Past it, the host takes no more of
+ * them, and the peer sends them again after the one it is missing.
+ */
+const AHEAD = 4 * FRAME;
+
+/**
+ * The most of the host's turns a peer runs in one tick. A peer one or two
+ * turns behind, as one is whose clock runs a little slower or faster than
+ * its host's, runs them all at once; one far behind runs four for each the
+ * host runs, and its frames go on drawing.
+ */
+const CATCH_UP = 4;
+
+/** What a session dies with when its player issues more than a turn carries. */
+const tooLarge = (me: string, { action, size }: Sized): Error =>
+  new Error(
+    `An action of "${action.name}" that "${me}" issued takes ${size} bytes on a turn, and a turn of a session a host orders carries ${ACTIONS} bytes of actions at most, so that a relay takes it. Issue it as several smaller actions.`
+  );
 
 /**
  * What the host does, and what one other peer does: its tick, what its
@@ -50,10 +143,74 @@ const writing =
 const turns = writing(Message.encodeTurn);
 const plays = writing(Message.encodePlayed);
 
+/** What the host holds of the actions of one peer, itself among them. */
+interface Sender {
+  /** The number of the peer's next action to queue. */
+  next: number;
+  /** What goes on the next turns, in the order the peer issued it. */
+  readonly queue: Sized[];
+  /** What came ahead of the action numbered `next`, by number. */
+  readonly ahead: Map<number, Sized>;
+  /** The bytes `queue` and `ahead` take together, and `ahead` alone. */
+  bytes: number;
+  bytesAhead: number;
+}
+
+/** Queues `sized` as the sender's next action, then those that came ahead of it. */
+const queue = (sender: Sender, sized: Sized): void => {
+  sender.queue.push(sized);
+  sender.next++;
+  for (
+    let early = sender.ahead.get(sender.next);
+    early !== undefined;
+    early = sender.ahead.get(sender.next)
+  ) {
+    sender.ahead.delete(sender.next++);
+    sender.bytesAhead -= early.size;
+    sender.queue.push(early);
+  }
+};
+
 /**
- * The host: it puts what each peer issued on the next tick it runs, once
- * and in the order the peer issued it, runs the tick, and sends every peer
- * what the tick held. It never waits.
+ * Takes from the senders' queues what fits on a turn, `room` bytes: an
+ * action from each sender in `order` with something queued, then another
+ * from each, and so on, so that each has a share. A sender whose next
+ * action doesn't fit gives way to the others.
+ */
+const share = (order: readonly Sender[], room: number): Ordered[] => {
+  const taken: Ordered[] = [];
+  const counts = new Map<Sender, number>();
+  let left = room;
+  let open = order.filter((sender) => sender.queue.length > 0);
+  while (open.length > 0) {
+    const still: Sender[] = [];
+    for (const sender of open) {
+      const count = counts.get(sender) ?? 0;
+      const { action, size } = sender.queue[count]!;
+      if (size <= left) {
+        left -= size;
+        taken.push(action);
+        counts.set(sender, count + 1);
+        if (count + 1 < sender.queue.length) {
+          still.push(sender);
+        }
+      }
+    }
+    open = still;
+  }
+  for (const [sender, count] of counts) {
+    for (const { size } of sender.queue.splice(0, count)) {
+      sender.bytes -= size;
+    }
+  }
+  return taken;
+};
+
+/**
+ * The host: it puts what each peer issued on the next ticks it runs, once
+ * and in the order the peer issued it, as much as a frame carries and a
+ * share for each peer with something waiting, runs the tick, and sends
+ * every peer what the tick held. It never waits.
  */
 const hosting = <E, HU>(
   reins: App.Reins<E, HU>,
@@ -64,26 +221,30 @@ const hosting = <E, HU>(
   const { app } = reins;
   const { peers, start } = made;
   const delta = 1 / made.hz;
-  // Per other peer, the number of its next action to put on a tick, those
-  // of its actions that came ahead of it, and the first tick it has said it
-  // is missing a turn for.
-  const next = new Map<string, number>();
-  const early = new Map<string, Map<number, Issued>>();
+  // Per peer, the host among them, what it holds of its actions, in the
+  // order of the peers' names, which each turn's share goes round from one
+  // further along.
+  const senders = new Map(
+    peers.map((name): [string, Sender] => [
+      name,
+      { next: 0, queue: [], ahead: new Map(), bytes: 0, bytesAhead: 0 },
+    ])
+  );
+  const order = Array.from(senders.values());
+  const own = senders.get(me)!;
+  // Per other peer, the first tick it has said it is missing a turn for.
   const heard = new Map<string, number>();
   for (const name of peers) {
     if (name !== me) {
-      next.set(name, 0);
-      early.set(name, new Map());
       heard.set(name, start);
     }
   }
-  // What goes on the next tick, in the order it came.
-  let queued: Ordered[] = [];
   // The turns some other peer hasn't said it has, by tick.
   const kept = new Map<number, Turn>();
   let outbox: Turn[] = [];
   // The hash of the state the game began in, once taken.
   let first: number | undefined;
+  const firstHead = headOf(made);
 
   /** No longer keeps the turns every other peer has. */
   const forget = (): void => {
@@ -101,13 +262,23 @@ const hosting = <E, HU>(
     if (first === undefined) {
       first = yield* begun(app);
     }
-    // The devices next: what the host's own player issues goes on this tick.
+    // The devices next: what the host's own player issues goes on a turn
+    // as what the others issue does.
     yield* app.input();
     for (const action of issued.splice(0)) {
-      queued.push({ from: me, ...action });
+      // A session writes every payload in its JSON form.
+      const sized = yield* Effect.orDie(sizeOf({ from: me, ...action }));
+      if (sized.size > ACTIONS) {
+        return yield* Effect.die(tooLarge(me, sized));
+      }
+      own.bytes += sized.size;
+      queue(own, sized);
     }
-    const actions = queued;
-    queued = [];
+    const at = now % order.length;
+    const actions = share(
+      [...order.slice(at), ...order.slice(0, at)],
+      now === start ? FRAME - firstHead : ACTIONS
+    );
     for (const action of actions) {
       reins.deliver(action.name, action.payload, action.from);
     }
@@ -140,11 +311,11 @@ const hosting = <E, HU>(
     wire: {
       hear(from, bytes) {
         // Only another peer of the game says what it played.
-        const waiting = early.get(from);
+        const sender = from === me ? undefined : senders.get(from);
         const played =
-          waiting === undefined ? undefined : Message.decodePlayed(bytes);
+          sender === undefined ? undefined : Message.decodePlayed(bytes);
         if (
-          waiting === undefined ||
+          sender === undefined ||
           played === undefined ||
           Exit.isFailure(played)
         ) {
@@ -155,21 +326,29 @@ const hosting = <E, HU>(
           heard.set(from, had);
           forget();
         }
-        let wanted = next.get(from)!;
         for (const [at, action] of actions.entries()) {
-          if (number + at >= wanted) {
-            waiting.set(number + at, action);
+          const numbered = number + at;
+          if (numbered < sender.next || sender.ahead.has(numbered)) {
+            continue;
+          }
+          const measured = sizeOf({ from, ...action });
+          const early = numbered > sender.next;
+          if (
+            Exit.isFailure(measured) ||
+            sender.bytes + measured.value.size > HOLD ||
+            (early && sender.bytesAhead + measured.value.size > AHEAD)
+          ) {
+            break;
+          }
+          const sized = measured.value;
+          sender.bytes += sized.size;
+          if (early) {
+            sender.ahead.set(numbered, sized);
+            sender.bytesAhead += sized.size;
+          } else {
+            queue(sender, sized);
           }
         }
-        for (
-          let action = waiting.get(wanted);
-          action !== undefined;
-          action = waiting.get(wanted)
-        ) {
-          waiting.delete(wanted++);
-          queued.push({ from, ...action });
-        }
-        next.set(from, wanted);
         return true;
       },
       outgoing: () =>
@@ -196,9 +375,9 @@ const hosting = <E, HU>(
     waitingFor: () => [],
     drifted: () => undefined,
     held: () => {
-      let count = queued.length;
-      for (const waiting of early.values()) {
-        count += waiting.size;
+      let count = 0;
+      for (const sender of order) {
+        count += sender.queue.length + sender.ahead.size;
       }
       return count;
     },
@@ -232,17 +411,55 @@ const following = <E, HU>(
   const early = new Map<number, Turn>();
   // What this peer issued that it hasn't found on a turn yet, and how many
   // of its actions it has found on turns: the number of the first of them.
-  let unsure: Issued[] = [];
+  const unsure: Sized[] = [];
   let found = 0;
-  // The tick it last told its host it had every turn before.
+  // The tick it last told its host it had every turn before, and the tick
+  // it last sent again what it hasn't found.
   let told = made.start;
+  let resent = made.start;
   let outbox: Played[] = [];
   let started = false;
 
-  /** Says to the host what it issued from `first` on, and how far it has the turns. */
-  const say = (first: number, actions: readonly Issued[]): void => {
+  /**
+   * Says to the host what it issued from number `first` on, in as many
+   * frames as that takes, and how far it has the turns.
+   */
+  const say = (first: number, actions: readonly Sized[]): void => {
     told = app.time.tick;
-    outbox.push({ first, actions, heard: told });
+    let at = 0;
+    do {
+      let room = FRAME - PLAYED_HEAD;
+      let end = at;
+      while (end < actions.length && actions[end]!.size <= room) {
+        room -= actions[end]!.size;
+        end++;
+      }
+      // Each action fits a frame of its own, as it fits a turn.
+      end = Math.max(end, at + 1);
+      outbox.push({
+        first: first + at,
+        actions: actions
+          .slice(at, end)
+          .map(({ action: { name, payload } }) => ({ name, payload })),
+        heard: told,
+      });
+      at = end;
+    } while (at < actions.length);
+  };
+
+  /**
+   * Says again what it issued from the first action it hasn't found on a
+   * turn, as much as its host holds of a peer.
+   */
+  const again = (): void => {
+    resent = app.time.tick;
+    let room = HOLD;
+    let end = 0;
+    while (end < unsure.length && unsure[end]!.size <= room) {
+      room -= unsure[end]!.size;
+      end++;
+    }
+    say(found, unsure.slice(0, end));
   };
 
   const tick = Effect.gen(function* () {
@@ -251,15 +468,24 @@ const following = <E, HU>(
       drift.took(app.time.tick, yield* begun(app));
     }
     yield* app.input();
-    const fresh = issued.splice(0);
+    // A session writes every payload in its JSON form.
+    const fresh = yield* Effect.orDie(
+      Effect.forEach(issued.splice(0), (action) =>
+        sizeOf({ from: me, ...action })
+      )
+    );
+    const large = fresh.find(({ size }) => size > ACTIONS);
+    if (large !== undefined) {
+      return yield* Effect.die(tooLarge(me, large));
+    }
     if (fresh.length > 0) {
       say(found + unsure.length, fresh);
-      unsure = [...unsure, ...fresh];
+      unsure.push(...fresh);
     }
-    let ran = false;
+    let ran = 0;
     for (
       let turn = early.get(app.time.tick);
-      turn !== undefined && drift.drifted === undefined;
+      turn !== undefined && ran < CATCH_UP && drift.drifted === undefined;
       turn = early.get(app.time.tick)
     ) {
       const now = turn.tick;
@@ -267,7 +493,7 @@ const following = <E, HU>(
       for (const action of turn.actions) {
         reins.deliver(action.name, action.payload, action.from);
         if (action.from === me) {
-          unsure = unsure.slice(1);
+          unsure.shift();
           found++;
         }
       }
@@ -283,17 +509,27 @@ const following = <E, HU>(
       drift.compare(app.time.tick, app.time.tick);
       // Its own hashes go to nobody: the host has the hashes that count.
       drift.unsent();
-      ran = true;
+      ran++;
       yield* exit;
     }
-    // Now and then, so the host lets go of what this peer has.
-    if (app.time.tick - told >= made.hz) {
+    // Once a second, again what its host may not have taken, or how far it
+    // has the turns, so that its host lets go of what it has.
+    if (unsure.length > 0 && app.time.tick - resent >= made.hz) {
+      again();
+    } else if (app.time.tick - told >= made.hz) {
       say(found + unsure.length, []);
     }
     if (drift.drifted !== undefined) {
       return yield* Exit.fail(drift.drifted);
     }
-    return ran;
+    return ran > 0;
+  });
+
+  /** What it has to say since the last call, for its host alone. */
+  const sending = Effect.suspend(() => {
+    const said = outbox;
+    outbox = [];
+    return plays(said, host);
   });
 
   return {
@@ -314,20 +550,14 @@ const following = <E, HU>(
         }
         return true;
       },
-      outgoing: () =>
-        Effect.suspend(() => {
-          const sending = outbox;
-          outbox = [];
-          return plays(sending, host);
-        }),
+      outgoing: () => sending,
       again: (came) =>
         Effect.suspend(() => {
-          if (!came.includes(host)) {
-            return Effect.succeed([]);
+          if (came.includes(host)) {
+            // Everything the host may not have put on a tick, again.
+            again();
           }
-          // Everything the host may not have put on a tick, again.
-          told = app.time.tick;
-          return plays([{ first: found, actions: unsure, heard: told }], host);
+          return sending;
         }),
       awaits: (peer) => peer === host,
     },
@@ -358,6 +588,12 @@ export const build = <E, HU>(
   if (!made.peers.includes(host)) {
     throw new Error(
       `A session's host is one of its peers, and "${host}" is not one of the peers, ${made.peers.join(", ")}. Give every peer the same host, one of me and others.`
+    );
+  }
+  const head = headOf(made);
+  if (head > FRAME) {
+    throw new Error(
+      `A session a host orders says what it was made with on its first turn, and its first turn takes ${head} bytes with no action on it, more than the ${FRAME} a relay is sent at once. Make it with fewer peers, or shorter names.`
     );
   }
   const role =

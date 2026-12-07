@@ -4,6 +4,7 @@ import * as Message from "../Message.ts";
 import type * as Room from "../Room.ts";
 import { AwayTooLong } from "../Session.ts";
 import type { Connected, Hosted, Session } from "../Session.ts";
+import { CHANNEL } from "./frame.ts";
 
 /** Orders names by code unit, which is the same on every machine. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -83,8 +84,8 @@ const everyPeer = <E, HU>(session: Session<E, HU>): Wire => {
 };
 
 /**
- * Connects a session to the channel `opening` opens, which it opens in a
- * scope of the connection's own, within the current one. Closing the
+ * Connects a session to the channel `opening` opens, `name`, which it opens
+ * in a scope of the connection's own, within the current one. Closing the
  * connection, or the current scope, whichever comes first, closes the
  * session and then the channel, and the other then does nothing.
  * `Session.connect` and `lobby.connect` give it the channel to open, and
@@ -94,6 +95,7 @@ const everyPeer = <E, HU>(session: Session<E, HU>): Wire => {
  */
 export const connection = <E, HU>(
   session: Session<E, HU> | Hosted<E, HU>,
+  name: string,
   opening: Effect.Effect<Room.Channel, never, Scope.Scope>,
   awayFor = 60_000
 ): Effect.Effect<Connected<E, HU>, never, Scope.Scope> =>
@@ -101,13 +103,21 @@ export const connection = <E, HU>(
   Effect.uninterruptible(
     Effect.gen(function* () {
       // A session a host orders that Session.make didn't make has no wire.
+      const hosted = wires.get(session);
       const wire =
-        wires.get(session) ??
-        ("receive" in session ? everyPeer(session) : undefined);
+        hosted ?? ("receive" in session ? everyPeer(session) : undefined);
       if (wire === undefined) {
         return yield* Effect.die(
           new Error(
             `Session.connect was given a session of "${session.me}" that a host orders and that Session.make didn't make. Connect the one Session.make makes.`
+          )
+        );
+      }
+      const length = new TextEncoder().encode(name).length;
+      if (hosted !== undefined && length > CHANNEL) {
+        return yield* Effect.die(
+          new Error(
+            `The channel of a session a host orders has a name of ${CHANNEL} bytes at most, so that a relay takes each of its frames, and "${name.slice(0, 16)}…" takes ${length} bytes. Give it a shorter name.`
           )
         );
       }
