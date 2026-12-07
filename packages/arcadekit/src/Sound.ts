@@ -72,6 +72,7 @@ import type * as Event from "./Event.ts";
 import * as Plugin from "./Plugin.ts";
 import { Events, Frame, Random } from "./Services.ts";
 import type * as Signal from "./Signal.ts";
+import { silent } from "./SoundAside.ts";
 import { Entry, playing, soundsOf } from "./SoundSheet.ts";
 import type { Pace } from "./SoundSheet.ts";
 import * as System from "./System.ts";
@@ -393,13 +394,6 @@ export interface OutputShape {
    */
   readonly open: Effect.Effect<Speaker, never, Scope.Scope>;
 }
-
-const silent: Speaker = {
-  play(_cue, _options, ended) {
-    ended();
-  },
-  music() {},
-};
 
 const nowhere: OutputShape = { open: Effect.succeed(silent) };
 

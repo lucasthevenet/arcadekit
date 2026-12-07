@@ -907,8 +907,8 @@ describe("Driver.start", () => {
         keys.tap("Space");
         turn(display, 60, 3000 / 60);
         expect(own.app.time.tick).toBe(2);
-        // The sound stays open, and the music it last played goes on.
-        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+        // Its music is silent.
+        expect(Object.fromEntries(sound.playing)).toEqual({});
 
         // The match ends, and the run comes back.
         yield* match.stop;
@@ -939,6 +939,73 @@ describe("Driver.start", () => {
         turn(display, 2, 65000 / 60);
         expect(own.app.time.tick).toBe(4);
         expect(counts.length).toBe(7);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "silences a run set aside, and plays its music again when it comes back, after the match played and closed on the same channel",
+    () =>
+      Effect.gen(function* () {
+        const Tracks = Sound.sheet("run/Score", {
+          theme: "/theme.ogg",
+          fight: "/fight.ogg",
+        });
+        const scored = (name: string, track: "theme" | "fight") =>
+          App.define({
+            plugins: [Sound.plugin, Assets.plugin],
+            systems: [
+              Sound.music(name, function* () {
+                return (yield* Sound.Clips(Tracks))[track];
+              }),
+            ],
+          });
+        const display = Driver.makeManualDisplay();
+        const sound = Sound.makeRecorder();
+        const told = () =>
+          sound.scored
+            .splice(0)
+            .map(({ channel, track, fade }) => ({ channel, track, fade }));
+        const start = (app: ReturnType<typeof scored>) =>
+          Driver.start(app, { hz: 60 }).pipe(
+            Seed.withSeed(0),
+            Effect.provide(Sound.layer(sound)),
+            Effect.provideService(Driver.Display, display)
+          );
+        const own = yield* start(scored("run/Theme", "theme"));
+        turn(display, 2);
+        expect(told()).toEqual([
+          { channel: "music", track: "theme", fade: 0.5 },
+        ]);
+
+        // Set aside, its theme stops at once, with no other music to take
+        // over from it.
+        yield* own.setAside;
+        expect(told()).toEqual([
+          { channel: "music", track: undefined, fade: 0 },
+        ]);
+        const match = yield* start(scored("run/Fight", "fight"));
+        turn(display, 3, 2000 / 60);
+        expect(told()).toEqual([
+          { channel: "music", track: "fight", fade: 0.5 },
+        ]);
+        yield* match.stop;
+        expect(told()).toEqual([
+          { channel: "music", track: undefined, fade: 0 },
+        ]);
+
+        // Back, its theme plays again, though the game asks for nothing new.
+        yield* own.bringBack;
+        expect(told()).toEqual([{ channel: "music", track: "theme", fade: 0 }]);
+        turn(display, 2, 5000 / 60);
+        expect(told()).toEqual([]);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+
+        // Stopped while it is aside, it leaves the match's music playing.
+        yield* own.setAside;
+        yield* start(scored("run/Fight", "fight"));
+        turn(display, 1, 7000 / 60);
+        yield* own.stop;
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "fight" });
       }).pipe(Effect.scoped)
   );
 

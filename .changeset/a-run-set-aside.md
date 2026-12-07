@@ -15,6 +15,6 @@ Effect.gen(function* () {
 });
 ```
 
-A run set aside still listens to its devices, and drops what they said while it was aside. Its sound stays open, and the music it last played goes on. `run.aside` says whether it is set aside.
+A run set aside still listens to its devices, and drops what they said while it was aside. It is silent: its music stops when it is set aside, and plays again from the top of the track when it comes back, even after the match played on the same channel. `run.aside` says whether it is set aside.
 
 Nothing breaks.

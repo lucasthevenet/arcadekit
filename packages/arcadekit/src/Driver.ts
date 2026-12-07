@@ -33,6 +33,8 @@ import * as App from "./App.ts";
 import * as Input from "./Input.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
+import * as Sound from "./Sound.ts";
+import { asideOf } from "./SoundAside.ts";
 import type * as View from "./View.ts";
 import { Ui } from "./ViewServices.ts";
 
@@ -768,16 +770,19 @@ export interface Running<A, E = never, U = undefined> {
    * Sets the run aside, for another run to play in its place. A run set
    * aside runs no tick, no input stage and no frame stage, so it draws
    * nothing. Its app stays open and its world stays as it was. It still
-   * listens to its devices, and its sound stays open, with the music it last
-   * played. Setting aside a run set aside does nothing.
+   * listens to its devices. Its sound stays open, and its music is silenced
+   * at once; a cue that sounds plays to its end. Setting aside a run set
+   * aside does nothing.
    */
   readonly setAside: Effect.Effect<void>;
   /**
    * Brings back a run set aside, where it stood: paused if it was, with no
    * tick owed for the time away, and `Frame.time` going on from where it
    * stopped. What its devices said while it was aside is dropped, so a key
-   * pressed then is held, if it still is, and never pressed. Bringing back a
-   * run that isn't aside does nothing.
+   * pressed then is held, if it still is, and never pressed. Its music plays
+   * again as the game last asked, from the top of the track, even if another
+   * run played on its channel meanwhile. A track that plays once is not
+   * played again. Bringing back a run that isn't aside does nothing.
    */
   readonly bringBack: Effect.Effect<void>;
   /** Whether the run is set aside. */
@@ -825,6 +830,8 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
       // The devices its app listens to, whose word a run brought back drops.
       const source = yield* Input.Source;
       const listeners: Input.Listener[] = [];
+      // Its sound, which a run set aside silences.
+      const sound = asideOf(yield* Sound.Output);
       // The app, or why it wasn't made, which the start succeeds or fails
       // with. The run itself fails only as a tick or a frame does.
       const making = yield* Deferred.make<A, E>();
@@ -840,6 +847,7 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
                 return listener;
               }),
             }),
+            Effect.provideService(Sound.Output, sound.output),
             Effect.onExit((exit) => Deferred.done(making, exit)),
             Effect.catchCause(() => Effect.interrupt)
           ),
@@ -867,11 +875,15 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
           return hold.paused;
         },
         setAside: Effect.sync(() => {
-          hold.aside = true;
+          if (!hold.aside) {
+            hold.aside = true;
+            sound.setAside();
+          }
         }),
         bringBack: Effect.sync(() => {
           if (hold.aside) {
             hold.aside = false;
+            sound.bringBack();
             // A sample taken and dropped: the next one says what changed
             // from now on.
             for (const listener of listeners) {
@@ -927,10 +939,11 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  *   its own app. Pausing or stopping one leaves the others as they are.
  * - A paused run still draws. A program that plays a match in a second run
  *   sets its own aside, so that only the match draws, and brings it back
- *   after. A run set aside runs no stage at all, and comes back where it
- *   stood, with what its plugins' layers acquired, its frame stage's time
- *   and the fields no save holds. A session's peers wait for its ticks, so
- *   the run to set aside is the program's own.
+ *   after. A run set aside runs no stage at all and is silent. It comes back
+ *   where it stood, with what its plugins' layers acquired, its frame
+ *   stage's time and the fields no save holds, and its music plays again.
+ *   A session's peers wait for its ticks, so the run to set aside is the
+ *   program's own.
  *
  * It fails with what making the app fails with. Given an effect that makes a
  * session connected to its transport, it runs the session at its own `hz`,
