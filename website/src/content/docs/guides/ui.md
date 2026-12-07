@@ -231,15 +231,58 @@ Browser.runMain(Layer.launch(Main));
 A component reads the run through its `subscriptions`, and acts on it in its `update`, as `match.ts` above does. Each follows the stage from one run to the next:
 
 - `Play.Hud.watch(f)` is a Subscription: the view's value now, then each new value, as messages. A new run's view starts at its initial value. With `{ every }`, it hands at most one value a period, the latest. A HUD that changes every frame is read a few times a second: a page shows on the canvas what changes every frame.
+- `Play.Hud.query()` is an entry of the component's `queries`: its view reads the value, and its Model keeps none of it, as [below](#show-a-view-without-keeping-it-in-the-model).
 - `Play.Ended.on(f)` is a Subscription of each event, once, in the frame after the tick that emitted it, as [below](#hear-the-games-events). A signal is heard the same way.
 - `Play.NewGame.make(payload)` is a Command that sends the action to the run, which `$.run` issues. It waits for a run. Its args are the action's name and payload, so the message log and a story read them. It sends nothing back, and dies on a payload that the action's schema refuses: the type checks its shape, and the UI checks the rest, such as an integer, before it sends.
 - `Play.NewGame.rejected(f)` is a Subscription of each refusal of the action by its handler: its payload, its error, typed, and who sent it, as a message. See [read the refusals of an action](events-and-actions.md#read-the-refusals-of-an-action).
 - `Screen.follow(name, (run) => stream, f)` is a Subscription of what is the run's and not its game's, such as the peers [a session](#play-a-session-on-the-canvas) waits for. `run` is what `start` hands back.
 - `Screen.run` is the run that plays now, for a `Command.Service` of the game's own, such as one that [rebinds a control](input.md#keep-the-players-keys-from-a-settings-menu). It waits for a run.
 
-A Subscription's key is the bridge's key and the entry's name, such as `game/Play/Hud`, and `game/Play/NewGame/rejected` for the refusals. A view is watched while a Subscription reads it, and only then. While no run plays, the Subscriptions send nothing.
+A Subscription's key is the bridge's key and the entry's name, such as `game/Play/Hud`, and `game/Play/NewGame/rejected` for the refusals. A view is watched while a Subscription or a query reads it, and only then. While no run plays, the Subscriptions send nothing.
 
 What a run does from its first tick, `start` does as it makes the run, such as sending its first action: `Driver.start(Arcadia, { hz: 60 }).pipe(Effect.tap((run) => run.ui.send(NewGame)))`.
+
+## Show a view without keeping it in the Model
+
+A component that only shows a view lists it in its `queries`, and reads it in its view. No message carries the value, and the Model keeps none of it:
+
+```ts title="score.ts"
+import { Html } from "@effect/ui/html";
+import { Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+
+import { Play } from "./play.ts";
+
+export const Score = Html.component({
+  name: "Score",
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  queries: { hud: Play.Hud.query({ every: "100 millis" }) },
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  view: (h) =>
+    h.p.children(
+      AsyncResult.match(h.queries.hud, {
+        onInitial: () => "",
+        onFailure: () => "",
+        onSuccess: ({ value }) => `Score ${value.score}, ${value.lives} lives`,
+      })
+    ),
+});
+```
+
+- `Play.Hud.query(options)` is the entry: a stream query of Effect UI and its args. `h.queries.hud` is its `AsyncResult`, typed as the view's value, and the component renders again when it changes.
+- The value follows the stage, as a Subscription does: a new run's view starts at its initial value. While no run plays, it is the view's initial value.
+- With `{ every }`, it hands at most one value a period, the latest, as `watch` does.
+- The component reads the stage of the component above it that provides `Play.layer`, so `Score` goes anywhere under `Match`, as `Score(h, {})`.
+- The game computes the view while a component reads it, and stops when the last one goes.
+
+Watch a view when its value changes what the component does, such as a menu's phase that picks the screen: `update` gets a message, and the message log shows it. Query a view that the component only shows.
+
+**Gotchas**
+
+- A view's query is one entry of the cache of a mounted root, for each `every`. Two stages of one bridge that are mounted side by side in one root read the same entry, the stage of the component that read it first. `watch` reads each component's own stage.
 
 ## Play a session on the canvas
 

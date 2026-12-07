@@ -21,13 +21,15 @@
  *   Play.Hud.watch((hud) => Msg.ChangedHud(hud), { every: "100 millis" })
  *   Play.Ended.on(({ score }) => Msg.Ended({ score }))
  *   $.run(Play.Start.make())
+ *   // Or a view in its `queries`, read in its view with nothing in the Model.
+ *   queries: { hud: Play.Hud.query() }
  *
- * The UI reads a run through Subscriptions and acts on it through Commands,
- * so no DOM callback holds the run, and nothing runs an Effect by hand. The
- * bridge names no game: a solo run, a session connected to its peers, a
- * replay or the game of a test plays where any other does.
+ * The UI reads a run through Subscriptions and queries, and acts on it through
+ * Commands, so no DOM callback holds the run, and nothing runs an Effect by
+ * hand. The bridge names no game: a solo run, a session connected to its
+ * peers, a replay or the game of a test plays where any other does.
  */
-import { Command, Mount, Subscription } from "@effect/ui";
+import { Command, Mount, Query, Subscription } from "@effect/ui";
 import type { Component } from "@effect/ui";
 import type * as Action from "arcadekit/Action";
 import * as Browser from "arcadekit/Browser/Browser";
@@ -39,6 +41,7 @@ import type * as View from "arcadekit/View";
 import {
   Cause,
   Context,
+  Duration,
   Effect,
   Exit,
   Layer,
@@ -47,7 +50,7 @@ import {
   Stream,
   SubscriptionRef,
 } from "effect";
-import type { Duration, Scope } from "effect";
+import type { Scope } from "effect";
 
 declare const Types: unique symbol;
 
@@ -84,12 +87,45 @@ export interface Stage<Key extends string> {
   readonly "~@arcadekit/effect-ui/Stage": Key;
 }
 
+/** The args of a view's query: its period in milliseconds, when it has one. */
+const Reading = Schema.Struct({ every: Schema.optionalKey(Schema.Number) });
+
+/**
+ * A view as an entry of a component's `queries`: a stream query of Effect UI,
+ * and its args.
+ *
+ * @category Models
+ */
+export interface ViewQuery<Key extends string, V> {
+  readonly query: Query.StreamService<
+    Stage<Key>,
+    string,
+    typeof Reading,
+    Schema.Codec<V>,
+    Schema.Never
+  >;
+  readonly args: () => (typeof Reading)["Type"];
+}
+
 /**
  * A view of the protocol, on the bridge.
  *
  * @category Models
  */
 export interface ViewEntry<Key extends string, V> {
+  /**
+   * The view as an entry of a component's `queries`: the component's view
+   * reads the value, and its Model keeps none of it.
+   *
+   *   queries: { hud: Play.Hud.query({ every: "100 millis" }) }
+   *   view: (h) => AsyncResult.match(h.queries.hud, { ... })
+   *
+   * The value is the view's initial one while no run plays. With `every`, at
+   * most one value a period, the latest.
+   */
+  readonly query: (options?: {
+    readonly every?: Duration.Input;
+  }) => ViewQuery<Key, V>;
   /**
    * The view as a Subscription: its value now, then each new value, as
    * messages. With `every`, at most one a period, the latest: a HUD that
@@ -248,20 +284,23 @@ const atMost =
  *
  *   const Play = Arcade.make("page/Play", { Menu, Hud, Caught, Start, Quit })
  *   Play.Hud.watch((hud) => Msg.ChangedHud(hud), { every: "100 millis" })
+ *   queries: { hud: Play.Hud.query({ every: "100 millis" }) }
  *   Play.Caught.on(({ stars }) => Msg.Caught({ stars }))
  *   Play.Start.make()
  *   Play.Start.rejected(({ error }) => Msg.Refused({ reason: error._tag }))
  *
  * Each entry of the protocol is a view, an event, a signal or an action, and
- * the bridge has a member of the same name for it: `watch` for a view, `on`
- * for an event or a signal, and `make` and `rejected` for an action.
+ * the bridge has a member of the same name for it: `watch` and `query` for a
+ * view, `on` for an event or a signal, and `make` and `rejected` for an
+ * action.
  *
  * **Details**
  *
  * - The bridge names no game and no run. A canvas whose definition names it
  *   plays runs on its stage, and its Subscriptions and Commands reach the run
  *   that plays now, from one run to the next. While no run plays, the
- *   Subscriptions send nothing, and `make` waits.
+ *   Subscriptions send nothing, a view's query holds its initial value, and
+ *   `make` waits.
  * - `layer` is the stage's service, one per component instance. `layerOf`
  *   is the same over a bridge a test holds, such as the one `Test.make`
  *   hands back: a canvas mounted on it plays nothing and makes no layer, and
@@ -271,6 +310,13 @@ const atMost =
  *   watches a view once.
  * - No entry is named `layer` or `layerOf`, the names of the bridge's own
  *   members: the compiler refuses it.
+ *
+ * **Gotchas**
+ *
+ * - A view's query is one entry of the cache of a mounted root, for each
+ *   `every`. Two stages of the bridge that are mounted side by side in one
+ *   root read the same entry, the stage of the component that read it first.
+ *   `watch` reads each component's own stage.
  *
  * @category Constructors
  */
@@ -313,8 +359,9 @@ export const make = <const Key extends string, const P extends Protocol>(
           )
     )
   );
+  const queryLayers: Layer.Layer<Stage<Key>, never, Stage<Key>>[] = [];
   const stageWith = (first: Option.Option<Shown>): Layer.Layer<Stage<Key>> =>
-    sendLayer.pipe(
+    Layer.mergeAll(sendLayer, ...queryLayers).pipe(
       Layer.provideMerge(
         Layer.effect(
           Tag,
@@ -350,22 +397,50 @@ export const make = <const Key extends string, const P extends Protocol>(
           ),
       };
     } else {
+      // Next to the source, which keeps only its latest while a period runs.
+      const read = (shown: Shown, every: Duration.Input | undefined) =>
+        every === undefined
+          ? shown.ui.changes(entry)
+          : atMost(every)(shown.ui.changes(entry));
+      const Reads = Query.StreamService<Stage<Key>>()(`${key}/${name}/query`, {
+        args: Reading,
+        success: Schema.Unknown,
+        // A view is computed while it is read, and only then.
+        idleTimeToLive: 0,
+      });
+      queryLayers.push(
+        Reads.toLayer(
+          Effect.map(
+            Effect.service(Tag),
+            (slot) =>
+              ({ every }) =>
+                SubscriptionRef.changes(slot.current).pipe(
+                  Stream.switchMap((current) =>
+                    Option.isSome(current)
+                      ? read(current.value, every)
+                      : Stream.succeed(entry.initial)
+                  )
+                )
+          )
+        )
+      );
       entries[name] = {
+        query: (options?: { readonly every?: Duration.Input }) => {
+          const every = options?.every;
+          // Data, as the cache keys an entry by its args: `100` and
+          // `"100 millis"` are one entry.
+          const args =
+            every === undefined ? {} : { every: Duration.toMillis(every) };
+          return { query: Reads, args: () => args };
+        },
         watch: <M>(
           f: (value: unknown) => M,
           options?: { readonly every?: Duration.Input }
-        ) => {
-          const every = options?.every;
-          return Subscription.make(
+        ) =>
+          Subscription.make(
             `${key}/${name}`,
-            follow((shown) => {
-              const values = shown.ui.changes(entry);
-              // Next to the source, which keeps only its latest while the
-              // period runs.
-              return every === undefined ? values : atMost(every)(values);
-            }).pipe(Stream.map(f))
-          );
-        },
+            follow((shown) => read(shown, options?.every)).pipe(Stream.map(f))
+          ),
       };
     }
   }

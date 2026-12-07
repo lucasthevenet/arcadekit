@@ -7,12 +7,13 @@
 `Arcade.make(key, protocol)` makes the bridge of what the UI and the game share, with no game and no DOM: a member for each view, event, signal and action of the protocol, by its name.
 
 - `Play.Hud.watch(f, { every })` is a Subscription of a view: its value now, then each new value, as messages, and with `every` at most one a period, the latest.
+- `Play.Hud.query({ every })` is an entry of a component's `queries`: its view reads the value as `h.queries.hud`, with nothing in the Model. While no run plays, the value is the view's initial one. The game computes the view while a component reads it. A view's query is one entry of a mounted root, so two stages of one bridge side by side in one root read the same one.
 - `Play.Caught.on(f)` is a Subscription of an event or a signal, each once.
 - `Play.Start.make(payload)` is a Command that sends an action to the run that plays. It waits for a run, sends nothing back, and dies on a payload the action's schema refuses.
 - `Play.Start.rejected(f)` is a Subscription of the action's refusals by its handler, with the payload and the error typed.
 - `Play.layer` is the stage the runs play on, one per component instance. `Play.layerOf(game.ui)` puts a test's game on it, so a page's own component runs over a game the test steps.
 
-The Subscriptions and Commands follow the stage from one run to the next. An entry named `layer` or `layerOf` doesn't compile.
+The Subscriptions, queries and Commands follow the stage from one run to the next. An entry named `layer` or `layerOf` doesn't compile.
 
 `Arcade.canvas(name, { bridge, args, start, layer, devices, backdrop })` makes the mount of a canvas that plays runs on the bridge's stage:
 
