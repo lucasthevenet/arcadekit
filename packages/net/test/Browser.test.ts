@@ -42,7 +42,6 @@ describe("a page that plays on while it is hidden", () => {
                 room: "blue",
                 me: "ada",
               });
-              const channel = yield* room.channel("game");
               const run = yield* Driver.start(
                 Effect.flatMap(
                   Session.make(App.define({ plugins: [Flying] }), {
@@ -50,7 +49,8 @@ describe("a page that plays on while it is hidden", () => {
                     others: ["grace"],
                     hz: 60,
                   }).pipe(Seed.withSeed(1)),
-                  (session) => Session.connect(session, channel)
+                  (session) =>
+                    Session.connect(session, room, { channel: "game" })
                 )
               ).pipe(Seed.withSeed(0));
               online = run.app;
@@ -149,7 +149,6 @@ describe("Browser.runMain", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const room = yield* Room.joinBroadcastChannel("room", { me: "ada" });
-          const channel = yield* room.channel("game");
           return yield* Driver.run(
             Effect.flatMap(
               Session.make(App.define({ plugins: [Flying] }), {
@@ -157,7 +156,7 @@ describe("Browser.runMain", () => {
                 others: ["grace"],
                 hz: 60,
               }).pipe(Seed.withSeed(1)),
-              (session) => Session.connect(session, channel)
+              (session) => Session.connect(session, room, { channel: "game" })
             )
           );
         })

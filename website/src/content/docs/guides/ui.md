@@ -330,7 +330,7 @@ export const Screen = Canvas.make("game/Screen", {
               others: run.others,
               hz: 60,
             }).pipe(Seed.withSeed(run.seed));
-            return yield* Session.connect(session, yield* room.channel("game"));
+            return yield* Session.connect(session, room, { channel: "game" });
           })
         ).pipe(Effect.provide(Browser.layerDisplay({ whenHidden: "play" })));
       default:

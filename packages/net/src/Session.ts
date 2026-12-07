@@ -57,12 +57,11 @@
  * `Session.syncTest` finds such a tick in a test, with no second peer.
  *
  * A session holds no socket and no timer. A channel of a room carries its
- * messages, as the bytes `Message.encode` writes, and `Session.connect` joins
- * the two:
+ * messages, as the bytes `Message.encode` writes, and `Session.connect` opens
+ * one and joins the two:
  *
  *   const room = yield* Room.join({ relay, room: "blue", me: "ada" })
- *   const channel = yield* room.channel("duel")
- *   yield* Driver.frames(yield* Session.connect(session, channel))
+ *   yield* Driver.frames(yield* Session.connect(session, room, { channel: "duel" }))
  *
  * Every message says how far its peer has heard the others, so a session
  * keeps what it sent until every other peer has heard it, and `resend`
@@ -86,11 +85,13 @@ import * as Plugin from "arcadekit/Plugin";
 import type * as Save from "arcadekit/Save";
 import * as Seed from "arcadekit/Seed";
 import * as Timeline from "arcadekit/Timeline";
-import { Data, Effect, Exit, Option } from "effect";
+import { Data, Effect, Option } from "effect";
+import type { Scope } from "effect";
 
 import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";
 import type * as Room from "./Room.ts";
+import { connection } from "./Session/connection.ts";
 import { build as buildPeer } from "./Session/peer.ts";
 import { add, addString, finish } from "./Util/hash.ts";
 
@@ -208,7 +209,7 @@ type Distinct<Me extends string, Others extends readonly string[]> = [
  * One peer of a multiplayer game, with its app: what a driver steps, and
  * what a channel carries messages for. A driver steps it at its own `hz`,
  * and takes neither `hz` nor `ticks` for it:
- * `Driver.frames(yield* Session.connect(session, channel))`.
+ * `Driver.frames(yield* Session.connect(session, room, { channel: "duel" }))`.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
@@ -586,9 +587,11 @@ export interface Connected<E = never, HU = never> extends Omit<
    */
   readonly leave: Effect.Effect<boolean>;
   /**
-   * Closes the session it connected. The channel and its room stay open, for
-   * whatever the program does in the room next. Closing it again does
-   * nothing. `Driver.run` closes it when it ends.
+   * Closes the session it connected, then its channel, so the others on it
+   * hear that this peer went. The room stays open, for whatever the program
+   * does in it next. Closing the scope the connection was made in does the
+   * same, and closing it again does nothing. `Driver.run` closes it when it
+   * ends.
    */
   readonly close: Effect.Effect<void>;
 }
@@ -599,6 +602,12 @@ export interface Connected<E = never, HU = never> extends Omit<
  * @category Options
  */
 export interface ConnectOptions {
+  /**
+   * The name of the channel of the room the session plays on, which the
+   * connection opens and closes. Each session in a room has a name of its
+   * own.
+   */
+  readonly channel: string;
   /**
    * How long a peer may be away, in milliseconds of the connection's ticks,
    * before a tick fails with `Session.AwayTooLong`. Defaults to 60,000,
@@ -629,15 +638,14 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
 }
 
 /**
- * Connects a session to a channel of a room, and returns what a driver steps
- * in the session's place. Each tick of the result passes the session every
- * message that has arrived on the channel, runs the session's tick, and
- * sends what the session produced, whether the tick ran, waited or failed.
- * So a session that stops because the peers drifted apart tells the others
- * first.
+ * Connects a session to a channel of a room, which it opens, and returns what
+ * a driver steps in the session's place. Each tick of the result passes the
+ * session every message that has arrived on the channel, runs the session's
+ * tick, and sends what the session produced, whether the tick ran, waited or
+ * failed. So a session that stops because the peers drifted apart tells the
+ * others first.
  *
- *   const channel = yield* room.channel("duel")
- *   yield* Driver.frames(yield* Session.connect(session, channel))
+ *   yield* Driver.frames(yield* Session.connect(session, room, { channel: "duel" }))
  *
  * When the channel says a peer came to it, as one that opened it late or
  * came back after its socket dropped, the session sends again what some
@@ -651,154 +659,24 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
  * what isn't one, and a message that names another sender than the one the
  * relay vouched for.
  *
- * The connection stands in for the session. Its `close` closes the session
- * and leaves the channel and the room open, and `Driver.run` closes it when
- * it ends. Each session is given a channel of its own: two sessions in one
- * room play on two channels.
+ * The connection stands in for the session, and holds its channel, which it
+ * opens in a scope of its own. Its `close` closes the session and the
+ * channel, and so does closing the scope it was made in, whichever comes
+ * first. The room stays open. So the others on the channel hear that this
+ * peer went, however its connection ends: one that never said `leave` is
+ * away, then `Session.AwayTooLong`. `Driver.run` closes it when it ends.
+ * Each session is given a channel of its own: two sessions in one room play
+ * on two names. It dies, as `room.channel` does, when the room has a channel
+ * of that name open.
  *
  * @category Running
  */
 export const connect = <E, HU>(
   session: Session<E, HU>,
-  channel: Room.Channel,
-  options: ConnectOptions = {}
-): Effect.Effect<Connected<E, HU>> =>
-  Effect.sync(() => connected(session, channel, options.awayFor ?? 60_000));
-
-/** A session joined to a channel. */
-const connected = <E, HU>(
-  session: Session<E, HU>,
-  channel: Room.Channel,
-  awayFor: number
-): Connected<E, HU> => {
-  // Per peer away, the connection's tick it was said to go at.
-  const away = new Map<string, number>();
-  const allowed = (awayFor / 1000) * session.hz;
-  let ticks = 0;
-  const names = (peers: Iterable<string>): string[] =>
-    Array.from(peers).toSorted(byCode);
-  // Whether the connection is open: `leave` stops waiting once it isn't.
-  let open = true;
-  const sendAll = Effect.fnUntraced(function* (
-    messages: readonly Message.Message[]
-  ) {
-    for (const message of messages) {
-      // A session writes every tick and hash as a whole number and every
-      // payload in its JSON form, so one that isn't a message is a defect.
-      yield* channel.send(yield* Effect.orDie(Message.encode(message)));
-    }
-  });
-  /**
-   * Hands the session what arrived, and returns whether a peer came to the
-   * channel, for what some peer hasn't heard to be sent again.
-   */
-  const hear = Effect.gen(function* () {
-    let again = false;
-    for (const arrived of yield* channel.receive()) {
-      if ("bytes" in arrived) {
-        const message = Message.decode(arrived.bytes);
-        // The relay vouches for who sent the bytes, and not what they say.
-        if (Exit.isSuccess(message) && message.value.from === arrived.from) {
-          // Whoever speaks is there, whatever the channel said before.
-          away.delete(arrived.from);
-          session.receive(message.value);
-        }
-      } else if ("joined" in arrived) {
-        away.delete(arrived.joined);
-        again = true;
-      } else if (!away.has(arrived.left)) {
-        away.set(arrived.left, ticks);
-      }
-    }
-    // A peer that left the game is not waited for.
-    for (const peer of session.left) {
-      away.delete(peer);
-    }
-    return again;
-  });
-  const ticking = Effect.gen(function* () {
-    const again = yield* hear;
-    const gone = session.left.includes(session.me)
-      ? []
-      : names(
-          Array.from(away)
-            .filter(([, since]) => ticks - since >= allowed)
-            .map(([peer]) => peer)
-        );
-    if (gone.length > 0) {
-      return yield* new AwayTooLong({ peers: gone, awayFor });
-    }
-    ticks++;
-    if (again) {
-      yield* sendAll(session.resend());
-    }
-    // What the session produced is sent whether its tick ran, waited or
-    // failed. A tick that failed fails with its own error, sent or not.
-    const ticked = yield* Effect.exit(session.tick());
-    const sent = yield* Effect.exit(sendAll(session.outgoing()));
-    if (Exit.isFailure(ticked)) {
-      return yield* ticked;
-    }
-    yield* sent;
-    return ticked.value;
-  });
-  return {
-    app: session.app,
-    me: session.me,
-    peers: session.peers,
-    hz: session.hz,
-    delay: session.delay,
-    ahead: session.ahead,
-    receive: session.receive,
-    outgoing: session.outgoing,
-    resend: session.resend,
-    tick: () => ticking,
-    leave: Effect.gen(function* () {
-      yield* session.leave;
-      // A room that closed for good carries nothing more.
-      yield* Effect.ignore(
-        Effect.gen(function* () {
-          yield* sendAll(session.outgoing());
-          for (
-            let waited = 0;
-            open && session.stats.unheard > 0 && waited < allowed;
-            waited++
-          ) {
-            yield* Effect.sleep(1000 / session.hz);
-            if (open && (yield* hear)) {
-              yield* sendAll(session.resend());
-            }
-          }
-        })
-      );
-      return session.stats.unheard === 0;
-    }),
-    frame: session.frame,
-    get drifted() {
-      return session.drifted;
-    },
-    get waitingFor() {
-      return session.waitingFor;
-    },
-    get confirmed() {
-      return session.confirmed;
-    },
-    get lead() {
-      return session.lead;
-    },
-    stats: session.stats,
-    get away() {
-      return names(away.keys());
-    },
-    get left() {
-      return session.left;
-    },
-    close: Effect.suspend(() => {
-      open = false;
-      return session.close;
-    }),
-  };
-};
+  room: Room.Room,
+  options: ConnectOptions
+): Effect.Effect<Connected<E, HU>, never, Scope.Scope> =>
+  connection(session, room.channel(options.channel), options.awayFor);
 
 /**
  * A tick ran differently the second time from the same moment, as

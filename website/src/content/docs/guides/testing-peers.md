@@ -11,10 +11,9 @@ description: "Test a game of several peers in one process, over a network in mem
 const hub = Hub.make({ delay: { min: 0, max: 4 }, seed: 1 });
 const adaRoom = yield * hub.join("ada");
 const graceRoom = yield * hub.join("grace");
-const ada =
-  yield * Session.connect(adaSession, yield * adaRoom.channel("duel"));
+const ada = yield * Session.connect(adaSession, adaRoom, { channel: "duel" });
 const grace =
-  yield * Session.connect(graceSession, yield * graceRoom.channel("duel"));
+  yield * Session.connect(graceSession, graceRoom, { channel: "duel" });
 for (let i = 0; i < 600; i++) {
   hub.step();
   yield * ada.tick();

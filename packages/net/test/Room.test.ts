@@ -75,7 +75,7 @@ const seated = (
   names: readonly string[],
   join: (name: string) => Effect.Effect<Room.Room, never, Scope.Scope>,
   ahead: number | undefined,
-  options?: Session.ConnectOptions,
+  options?: Omit<Session.ConnectOptions, "channel">,
   playing: readonly string[] = names
 ) =>
   Effect.gen(function* () {
@@ -89,13 +89,11 @@ const seated = (
         hz: HZ,
         ahead: ahead ?? 0,
       }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
-      const room = yield* join(name);
-      const channel = yield* room.channel("game");
       // Held in the scope of the program, which closes it.
-      const connected = yield* Effect.acquireRelease(
-        Session.connect(session, channel, options),
-        (made) => made.close
-      );
+      const connected = yield* Session.connect(session, yield* join(name), {
+        ...options,
+        channel: "game",
+      });
       seats.push({
         name,
         app: session.app,
@@ -928,6 +926,111 @@ describe("a session connected to a channel", () => {
       })
   );
 
+  for (const ending of ["its close", "its scope"] as const) {
+    it.effect(
+      `closes its channel with ${ending}, so the others find a peer that stopped without leave away, then away too long`,
+      () =>
+        Effect.gen(function* () {
+          const hub = Hub.make();
+          const rooms: Room.Room[] = [];
+          const [ada] = (yield* seated(
+            ["ada"],
+            (name) =>
+              Effect.tap(hub.join(name), (room) =>
+                Effect.sync(() => rooms.push(room))
+              ),
+            undefined,
+            { awayFor: 1000 },
+            ["ada", "grace"]
+          )) as [Seat];
+          // Grace stays in the room: only her game stops.
+          rooms.push(yield* hub.join("grace"));
+          const playing = yield* Scope.make();
+          const session = yield* Session.make(CoinGame, {
+            me: "grace",
+            others: ["ada"],
+            hz: HZ,
+            ahead: 0,
+          }).pipe(
+            Seed.withSeed(5),
+            Effect.provide(Input.layer(Input.makeManualSource()))
+          );
+          const grace = yield* Session.connect(session, rooms[1]!, {
+            channel: "game",
+            awayFor: 1000,
+          }).pipe(Scope.provide(playing));
+          for (let i = 0; i < 10; i++) {
+            hub.step();
+            yield* ada.connected.tick();
+            yield* grace.tick();
+          }
+          expect(ada.app.time.tick).toBeGreaterThan(5);
+          yield* ending === "its close"
+            ? grace.close
+            : Scope.close(playing, Exit.void);
+          // A second is 30 ticks of 1 / 30: the tick that hears she went,
+          // and 29 more.
+          for (let i = 0; i < 30; i++) {
+            hub.step();
+            yield* ada.connected.tick();
+          }
+          expect(ada.connected.away).toEqual(["grace"]);
+          const ticked = yield* Effect.result(ada.connected.tick());
+          expect(
+            Result.isFailure(ticked) ? ticked.failure : "it did not fail"
+          ).toEqual(
+            new Session.AwayTooLong({ peers: ["grace"], awayFor: 1000 })
+          );
+          expect(rooms.map((room) => room.members)).toEqual([
+            ["ada", "grace"],
+            ["ada", "grace"],
+          ]);
+        })
+    );
+  }
+
+  for (const driver of ["run", "start"] as const) {
+    it.effect(
+      `is closed when the run of Driver.${driver} that made it ends, so the others on its channel hear it went, and its room stays`,
+      () =>
+        Effect.gen(function* () {
+          const hub = Hub.make();
+          const display = Driver.makeManualDisplay();
+          const grace = yield* (yield* hub.join("grace")).channel("game");
+          const room = yield* hub.join("ada");
+          // As a game's page makes it: the run's scope holds the connection.
+          const making = Effect.gen(function* () {
+            const session = yield* Session.make(CoinGame, {
+              me: "ada",
+              others: ["grace"],
+              hz: HZ,
+            }).pipe(Seed.withSeed(5));
+            return yield* Session.connect(session, room, { channel: "game" });
+          });
+          const end =
+            driver === "run"
+              ? Fiber.interrupt(
+                  yield* Effect.forkChild(
+                    Driver.run(making).pipe(
+                      Effect.provideService(Driver.Display, display)
+                    ),
+                    { startImmediately: true }
+                  )
+                )
+              : (yield* Driver.start(making).pipe(
+                  Effect.provideService(Driver.Display, display)
+                )).stop;
+          yield* TestClock.adjust(0);
+          hub.step();
+          expect(yield* grace.receive()).toEqual([{ joined: "ada" }]);
+          yield* end;
+          hub.step();
+          expect(yield* grace.receive()).toEqual([{ left: "ada" }]);
+          expect(room.members).toEqual(["ada", "grace"]);
+        })
+    );
+  }
+
   it.effect(
     "sends a stopped session's last word, so that every peer stops",
     () =>
@@ -1078,9 +1181,7 @@ describe("a session connected to a channel", () => {
               const fiber = yield* Effect.forkChild(
                 Effect.scoped(
                   Effect.gen(function* () {
-                    const channel = yield* (yield* hub.join("ada")).channel(
-                      "game"
-                    );
+                    const room = yield* hub.join("ada");
                     const run = yield* Driver.start(
                       Effect.flatMap(
                         Session.make(CoinGame, {
@@ -1091,7 +1192,10 @@ describe("a session connected to a channel", () => {
                           ahead: 0,
                         }).pipe(Seed.withSeed(5)),
                         (session) =>
-                          Session.connect(session, channel, { awayFor: 1000 })
+                          Session.connect(session, room, {
+                            channel: "game",
+                            awayFor: 1000,
+                          })
                       )
                     ).pipe(Seed.withSeed(0));
                     online = run.app;
@@ -1376,7 +1480,8 @@ describe("a session connected to a channel", () => {
               drawn++;
             }),
         },
-        yield* (yield* hub.join("ada")).channel("game")
+        yield* hub.join("ada"),
+        { channel: "game" }
       );
       yield* Driver.fixedStep(connected)(DELTA);
       expect(drawn).toBe(1);
@@ -1385,14 +1490,14 @@ describe("a session connected to a channel", () => {
   );
 
   it.effect(
-    "asks for no service and no scope: the channel it is handed is the room's",
+    "asks for no service, and for the scope it closes its channel in",
     () =>
       Effect.gen(function* () {
         expectTypeOf<
           Effect.Services<ReturnType<typeof Session.connect>>
-        >().toEqualTypeOf<never>();
+        >().toEqualTypeOf<Scope.Scope>();
         const hub = Hub.make();
-        const channel = yield* (yield* hub.join("ada")).channel("game");
+        const room = yield* hub.join("ada");
         const session = yield* Session.make(CoinGame, {
           hashEvery: 1,
           me: "ada",
@@ -1400,8 +1505,15 @@ describe("a session connected to a channel", () => {
           hz: HZ,
           ahead: 0,
         }).pipe(Seed.withSeed(5));
-        const made = yield* Session.connect(session, channel);
+        const made = yield* Session.connect(session, room, { channel: "game" });
         expect(yield* made.tick()).toBe(true);
+        // A name is one conversation: the session has it open.
+        expect(yield* thrown(room.channel("game"))).toThrow(
+          /The room has a channel named "game" open already/u
+        );
+        expect(
+          yield* thrown(Session.connect(session, room, { channel: "game" }))
+        ).toThrow(/The room has a channel named "game" open already/u);
       })
   );
 });
@@ -1440,7 +1552,7 @@ const waitUntil = <E>(
 
 /** A session connected to a channel, whose game's systems fail with `NoSuchCoin`, as a type. */
 declare const failing: Session.Connected<NoSuchCoin>;
-declare const channel: Room.Channel;
+declare const room: Room.Room;
 
 describe("a session connected to a channel, as a type", () => {
   it("is run by Driver.run, which fails with what its tick fails with, each by its tag", () => {
@@ -1465,7 +1577,7 @@ describe("a session connected to a channel, as a type", () => {
             others: ["grace"],
             hz: HZ,
           }).pipe(Seed.withSeed(5)),
-          (session) => Session.connect(session, channel)
+          (session) => Session.connect(session, room, { channel: "game" })
         )
       ).pipe(Seed.withSeed(0));
     expectTypeOf<Effect.Error<ReturnType<typeof online>>>().toEqualTypeOf<
@@ -1491,10 +1603,9 @@ describe("the room of the tabs, a BroadcastChannel", () => {
       const room = yield* Room.joinBroadcastChannel(nextRoom(), {
         me: "grace",
       });
-      const connected = yield* Session.connect(
-        session,
-        yield* room.channel("game")
-      );
+      const connected = yield* Session.connect(session, room, {
+        channel: "game",
+      });
       // Nobody hears her, and her connection closes while she waits.
       const leaving = yield* Effect.forkChild(connected.leave, {
         startImmediately: true,
@@ -1647,7 +1758,7 @@ describe("the room of the tabs, a BroadcastChannel", () => {
   );
 
   it.effect(
-    "closes the session it connected, and leaves the channel and the room open",
+    "closes the session it connected and its channel, and leaves the room open",
     () =>
       Effect.gen(function* () {
         const name = nextRoom();
@@ -1666,17 +1777,14 @@ describe("the room of the tabs, a BroadcastChannel", () => {
           ),
         });
         const room = yield* Room.joinBroadcastChannel(name, { me: "ada" });
-        const channel = yield* room.channel("game");
-        const connected = yield* Effect.scoped(
-          Effect.flatMap(
-            Session.make(App.define({ plugins: [Held] }), {
-              me: "ada",
-              others: ["grace"],
-              hz: HZ,
-            }).pipe(Seed.withSeed(5)),
-            (session) => Session.connect(session, channel)
-          )
-        );
+        const session = yield* Session.make(App.define({ plugins: [Held] }), {
+          me: "ada",
+          others: ["grace"],
+          hz: HZ,
+        }).pipe(Seed.withSeed(5));
+        const connected = yield* Session.connect(session, room, {
+          channel: "game",
+        });
         expect(yield* connected.tick()).toBe(true);
         yield* Effect.promise(() =>
           until(
@@ -1687,11 +1795,26 @@ describe("the room of the tabs, a BroadcastChannel", () => {
         expect(log).toEqual(["acquired"]);
         yield* connected.close;
         expect(log).toEqual(["acquired", "released"]);
+        // The others hear that ada went from the channel.
+        const gone = yield* Message.encodeEnvelope({
+          from: "ada",
+          channel: "game",
+          toggles: 2,
+        });
+        yield* Effect.promise(() =>
+          until(
+            () => heard.some((one) => String(one) === String(gone)),
+            "ada's channel closed"
+          )
+        );
+        expect(heard.at(-1)).toEqual(gone);
         // Closing it again does nothing.
         yield* connected.close;
         expect(log).toEqual(["acquired", "released"]);
-        // The channel is open for whatever the program does next.
+        // The room is open for whatever the program does next, and so is the
+        // channel's name.
         const before = heard.length;
+        const channel = yield* room.channel("game");
         yield* channel.send(bytes(1));
         yield* Effect.promise(() =>
           until(() => heard.length > before, "ada's word was heard")

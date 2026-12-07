@@ -623,10 +623,10 @@ describe("a lobby", () => {
             (start) =>
               Effect.gen(function* () {
                 const session = yield* fromStart(start, 1);
-                const room = yield* hub.join(start.me);
                 return yield* Session.connect(
                   session,
-                  yield* room.channel("game")
+                  yield* hub.join(start.me),
+                  { channel: "game" }
                 );
               })
           );

@@ -76,7 +76,7 @@ export interface Hub {
  *
  *   const hub = Hub.make({ delay: { min: 0, max: 4 }, seed: 1 })
  *   const room = yield* hub.join("ada")
- *   const ada = yield* Session.connect(session, yield* room.channel("duel"))
+ *   const ada = yield* Session.connect(session, room, { channel: "duel" })
  *   hub.step()
  *   yield* ada.tick()
  *

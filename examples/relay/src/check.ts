@@ -72,11 +72,9 @@ const check = Effect.gen(function* () {
       hz: 30,
     }).pipe(Seed.withSeed(0));
     // Held in the check's scope, which closes each when the check ends.
-    const joined = yield* joinAs(peer);
-    const connected = yield* Effect.acquireRelease(
-      Session.connect(session, yield* joined.channel("check")),
-      (made) => made.close
-    );
+    const connected = yield* Session.connect(session, yield* joinAs(peer), {
+      channel: "check",
+    });
     seats.push({ peer, app: session.app, session, connected });
   }
   const [ada, grace] = seats as [(typeof seats)[0], (typeof seats)[0]];
@@ -180,10 +178,7 @@ const check = Effect.gen(function* () {
     }).pipe(Seed.withSeed(seed));
     played.push({
       session,
-      connected: yield* Effect.acquireRelease(
-        lobby.connect(session),
-        (made) => made.close
-      ),
+      connected: yield* lobby.connect(session),
     });
   }
   for (let round = 0; round < 40; round++) {

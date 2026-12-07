@@ -54,7 +54,8 @@ import type { Scope } from "effect";
 import { SchemaBinary } from "effect/encoding";
 
 import type * as Rooms from "./Room.ts";
-import * as Session from "./Session.ts";
+import type * as Session from "./Session.ts";
+import { connection } from "./Session/connection.ts";
 import { add, addString, finish } from "./Util/hash.ts";
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -288,13 +289,17 @@ export interface Lobby<A, P = undefined> {
    */
   readonly changes: Stream.Stream<Room<A, P>>;
   /**
-   * Opens the session's channel in the current scope, and connects a session
-   * made from the start to it, as `Session.connect` does. It dies before the
-   * start, and for a session whose names aren't the start's.
+   * Connects a session made from the start to the session's channel, as
+   * `Session.connect` does, and reads the lobby's words between the
+   * session's, to say again what this peer began with to a peer that asks.
+   * Closing the connection, or the current scope, closes the session's
+   * channel. The lobby's channel stays open until the lobby's scope closes.
+   * It dies before the start, and for a session whose names aren't the
+   * start's.
    */
   readonly connect: <E, HU>(
     session: Session.Session<E, HU>,
-    options?: Session.ConnectOptions
+    options?: Omit<Session.ConnectOptions, "channel">
   ) => Effect.Effect<Session.Connected<E, HU>, never, Scope.Scope>;
 }
 
@@ -808,24 +813,28 @@ export const join = <
               )
             );
           }
-          return Effect.flatMap(room.channel(`${where}/session`), (played) => {
-            const handed: Rooms.Channel = {
-              send: played.send,
-              receive: () =>
-                Effect.flatMap(listener.receive(), (words) => {
-                  // A peer that speaks in the lobby, or comes to it, may
-                  // not have heard what this one began with.
-                  const asked = words.some(
-                    (one) => "bytes" in one || "joined" in one
-                  );
-                  return Effect.andThen(
-                    asked ? sayBegun : Effect.void,
-                    played.receive()
-                  );
-                }),
-            };
-            return Session.connect(session, handed, connectOptions);
-          });
+          return connection(
+            session,
+            Effect.map(
+              room.channel(`${where}/session`),
+              (played): Rooms.Channel => ({
+                send: played.send,
+                receive: () =>
+                  Effect.flatMap(listener.receive(), (words) => {
+                    // A peer that speaks in the lobby, or comes to it, may
+                    // not have heard what this one began with.
+                    const asked = words.some(
+                      (one) => "bytes" in one || "joined" in one
+                    );
+                    return Effect.andThen(
+                      asked ? sayBegun : Effect.void,
+                      played.receive()
+                    );
+                  }),
+              })
+            ),
+            connectOptions?.awayFor
+          );
         }),
     };
   });

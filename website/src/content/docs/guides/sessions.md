@@ -108,7 +108,6 @@ const program = Effect.scoped(
       room: "blue",
       me: "ada",
     });
-    const channel = yield* room.channel("duel");
     const run = yield* Driver.start(
       Effect.gen(function* () {
         const session = yield* Session.make(Duel, {
@@ -116,7 +115,7 @@ const program = Effect.scoped(
           others: ["grace"],
           hz: 60,
         }).pipe(Seed.withSeed(1));
-        return yield* Session.connect(session, channel);
+        return yield* Session.connect(session, room, { channel: "duel" });
       })
     );
     const online = run.app;
@@ -147,11 +146,11 @@ const program = Effect.scoped(
 Browser.runMain(program, { target: document.querySelector("canvas")! });
 ```
 
-`Session.connect` connects the session to a channel of a [room](transports-and-relays.md) and returns the session connected, which a driver steps in the session's place. The driver ticks it `hz` times a second, the rate every peer is made with, and draws the game through it. A driver of a session takes neither `hz` nor `ticks`, and giving it either doesn't compile.
+`Session.connect` opens a channel of a [room](transports-and-relays.md), connects the session to it, and returns the session connected, which a driver steps in the session's place. The driver ticks it `hz` times a second, the rate every peer is made with, and draws the game through it. A driver of a session takes neither `hz` nor `ticks`, and giving it either doesn't compile.
 
 - The connection is the session and more: its `app`, `waitingFor`, `confirmed`, `drifted` and `stats` are the session's, and `away` lists the peers the channel said left. `Driver.start` hands it back as `run.app`, where a page reads what to show the player.
 - What ends the game is a failure of the run's `join`, caught by its tag: `"DriftDrifted"` and `"DriftUnlike"` for peers that are [no longer playing one game](detecting-drift.md), `"SessionAwayTooLong"` for a peer that stayed away, `"RoomClosed"` for a socket closed for good, and `"SaveRefused"` for a game that can't be captured.
-- Its `close` closes the session, and leaves the channel and the room open. The run closes it when it ends, as it closes an app.
+- Its `close` closes the session and its channel, so the other peers hear that this one went, and leaves the room open. The run closes it when it ends, as it closes an app.
 - Key presses, the UI and `session.app.enqueue` all feed this peer's next message, as in a single-player game.
 - `session.tick()` takes no delta. Each tick simulates `1 / hz` seconds.
 
@@ -250,7 +249,6 @@ const program = Effect.scoped(
       room: "blue",
       me: "ada",
     });
-    const channel = yield* room.channel("raid");
     const run = yield* Driver.start(
       Effect.gen(function* () {
         const session = yield* Session.make(Raid, {
@@ -258,7 +256,7 @@ const program = Effect.scoped(
           others: ["edsger", "grace"],
           hz: 60,
         }).pipe(Seed.withSeed(1));
-        return yield* Session.connect(session, channel);
+        return yield* Session.connect(session, room, { channel: "raid" });
       })
     );
     // Ten minutes in, this peer leaves.

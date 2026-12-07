@@ -7,7 +7,7 @@ A **room** is where a program meets the other peers, since a session holds no so
 
 ## Connect a session to a channel
 
-`Session.connect(session, channel)` returns what a driver steps in the session's place. Each tick, it passes the session what arrived on the channel, runs the session's tick, and sends what the session produced. It sends even when the tick waited or failed, so a session that stops because the peers drifted apart tells the others first.
+`Session.connect(session, room, { channel })` opens a channel of the room under that name, and returns what a driver steps in the session's place. Each tick, it passes the session what arrived on the channel, runs the session's tick, and sends what the session produced. It sends even when the tick waited or failed, so a session that stops because the peers drifted apart tells the others first.
 
 There is no default room. A multiplayer game without one doesn't compile, so every way of reaching the other peers is a choice you make.
 
@@ -20,7 +20,7 @@ There is no default room. A multiplayer game without one doesn't compile, so eve
 
 A room must deliver every message, in any order. The session drops duplicates. It also keeps what it sent until every other peer has said it heard it, and sends it again when its channel says a peer came to it, so a socket that drops and connects again, or a peer that opens the channel late, loses nothing.
 
-A room is open for as long as the scope it is joined in, and a channel for as long as the scope it is opened in. A channel used after that dies and says so. The connection's `close` closes the session and leaves the channel and the room open, and `Driver.run` closes the connection when it ends, so a room outlives the sessions played in it. Each session plays on a channel of its own: what is said on one never reaches another. A program that sends and receives itself opens a channel of its own, and calls its `send` and `receive`.
+A room is open for as long as the scope it is joined in, and a channel for as long as the scope it is opened in. A channel used after that dies and says so. The connection holds its channel: its `close` closes the session and the channel, and so does closing the scope it was made in, so the others on the channel hear that the peer went however its game ends. `Driver.run` closes the connection when it ends. The room stays open, so a room outlives the sessions played in it. Each session plays on a channel of its own: what is said on one never reaches another. A program that sends and receives itself opens a channel of its own, and calls its `send` and `receive`.
 
 ## Connect peers within one browser
 
@@ -48,7 +48,6 @@ const program = Effect.scoped(
       room: "blue",
       me: "ada",
     });
-    const channel = yield* room.channel("game");
     return yield* Driver.run(
       Effect.gen(function* () {
         const session = yield* Session.make(App.define({ plugins: [Game] }), {
@@ -56,7 +55,7 @@ const program = Effect.scoped(
           others: ["grace"],
           hz: 60,
         }).pipe(Seed.withSeed(1));
-        return yield* Session.connect(session, channel);
+        return yield* Session.connect(session, room, { channel: "game" });
       })
     );
   })
@@ -78,7 +77,7 @@ When the socket drops, the game goes on:
 - The room connects again, waiting longer each time, up to two seconds. What the session sends meanwhile is buffered.
 - The relay tells the room the peer joined again, and tells the peer who is there. Each channel hears the peers on it come back, every session then sends again what some peer hasn't heard, and the game continues where it was.
 - While a peer is gone, the others wait for it. `connected.away` lists the peers the channel said went from it and that haven't come back. Show that list to the player.
-- They wait for as long as `Session.connect(session, channel, { awayFor })` says, in milliseconds, 60,000 by default. Then the tick fails with `Session.AwayTooLong`, naming the peers that stayed away, and the driver stops and fails with it, so a program catches it by its tag.
+- They wait for as long as `Session.connect(session, room, { channel, awayFor })` says, in milliseconds, 60,000 by default. Then the tick fails with `Session.AwayTooLong`, naming the peers that stayed away, and the driver stops and fails with it, so a program catches it by its tag.
 - A peer that [left the game](sessions.md#leave-a-game) with `leave` isn't waited for. It is never in `away`, and its socket closing fails no tick.
 
 The game ends for that peer when the socket closes for good: when it never opened, when the relay refused it, or when it couldn't connect again within `reconnectFor`. From then on, `send` and `receive` fail with `Room.Closed`, so the next tick fails, and the driver stops and fails with it, so a program catches it by its tag, `"RoomClosed"`. The error carries the close code and the relay's reason, such as `"name taken"` when the peer's name is already in the room. While the room connects again, it tries a taken name again, since the relay may not have seen the old socket close yet.

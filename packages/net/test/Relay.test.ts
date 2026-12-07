@@ -67,10 +67,9 @@ const seatAt = (url: string, name: string) =>
       hz: HZ,
     }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
     const room = yield* Room.join({ relay: url, room: "match", me: name });
-    const connected = yield* Effect.acquireRelease(
-      Session.connect(session, yield* room.channel("game")),
-      (made) => made.close
-    );
+    const connected = yield* Session.connect(session, room, {
+      channel: "game",
+    });
     const seat: Seat = {
       name,
       app: session.app,
@@ -1029,10 +1028,9 @@ describe("a room of a relay, over a WebSocket", () => {
               ahead: 0,
             }).pipe(Seed.withSeed(5));
             const room = yield* joinAt(served.url, ada);
-            const connected = yield* Effect.acquireRelease(
-              Session.connect(session, yield* room.channel("game")),
-              (made) => made.close
-            );
+            const connected = yield* Session.connect(session, room, {
+              channel: "game",
+            });
             // Grace comes, and goes for good: her room gives up at once.
             yield* Effect.scoped(
               Effect.gen(function* () {
@@ -1203,13 +1201,15 @@ describe("a room of a relay, over a WebSocket", () => {
         }).pipe(Seed.withSeed(5));
         const stay = yield* Scope.make();
         const room = yield* joinAt(served.url, ada).pipe(Scope.provide(stay));
-        const channel = yield* room.channel("game");
-        const connected = yield* Session.connect(session, channel);
+        const connected = yield* Session.connect(session, room, {
+          channel: "game",
+        });
         yield* connected.close;
-        // Closing the session leaves the room, and its channel, to the
-        // program.
+        // Closing the session's connection closes its channel, and leaves
+        // the room to the program, which may open the channel again.
         yield* Effect.promise(() => later(20));
         expect(served.relay.members("blue")).toEqual([ada]);
+        const channel = yield* room.channel("game");
         yield* channel.send(new Uint8Array([0]));
         yield* Scope.close(stay, Exit.void);
         yield* Effect.promise(() =>
@@ -1537,7 +1537,7 @@ describe("a room of a relay, when its socket drops", () => {
         Effect.gen(function* () {
           const display = Driver.makeManualDisplay();
           const { relay, join, last } = stubbed();
-          const channel = yield* (yield* join).channel("game");
+          const room = yield* join;
           const online = Driver.run(
             Effect.flatMap(
               Session.make(CoinGame, {
@@ -1545,7 +1545,7 @@ describe("a room of a relay, when its socket drops", () => {
                 others: ["grace"],
                 hz: HZ,
               }).pipe(Seed.withSeed(5)),
-              (session) => Session.connect(session, channel)
+              (session) => Session.connect(session, room, { channel: "game" })
             )
           ).pipe(
             Seed.withSeed(0),

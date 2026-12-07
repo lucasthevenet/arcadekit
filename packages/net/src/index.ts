@@ -5,7 +5,7 @@
  *
  *   const room = yield* Room.join({ relay, room: "blue", me })
  *   const session = yield* Session.make(Duel, { me, others, hz: 60 }).pipe(Seed.withSeed(seed))
- *   yield* Driver.frames(yield* Session.connect(session, yield* room.channel("duel")))
+ *   yield* Driver.frames(yield* Session.connect(session, room, { channel: "duel" }))
  *
  * Each module is also an entry of its own, such as `@arcadekit/net/Session`,
  * for a program that wants only that module. A relay server imports

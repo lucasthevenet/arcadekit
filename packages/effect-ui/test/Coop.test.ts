@@ -132,12 +132,10 @@ const Stage = Canvas.make("coop/Stage", {
               hz: 60,
               ahead: 0,
             }).pipe(Seed.withSeed(run.seed));
-            const room = yield* hub.join(run.me);
-            return yield* Session.connect(
-              session,
-              yield* room.channel("coop/Raid"),
-              { awayFor: 300 }
-            );
+            return yield* Session.connect(session, yield* hub.join(run.me), {
+              channel: "coop/Raid",
+              awayFor: 300,
+            });
           })
         );
       default:

@@ -559,7 +559,7 @@ const loop = Effect.fnUntraced(function* <E>(pace: Pace<E>) {
  * A session runs the ticks due at its own `hz`, and `frames` takes neither
  * `hz` nor `ticks` for it:
  *
- *   yield* Driver.frames(yield* Session.connect(session, channel))
+ *   yield* Driver.frames(yield* Session.connect(session, room, { channel: "duel" }))
  *
  * - The first frame draws the game as it is and runs no tick. Time is
  *   measured from it.
@@ -665,7 +665,7 @@ const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
  * Given an effect that makes a session connected to a channel of its room,
  * it runs at the session's own `hz`, and takes neither `hz` nor `ticks`. It
  * closes the connection when it ends, and the connection's `close` closes
- * the session. It fails with what the session's tick fails with: what the
+ * the session and its channel. It fails with what the session's tick fails with: what the
  * game's systems fail with, `Drift.Unlike`, `Drift.Drifted`,
  * `Save.Refused`, `Session.AwayTooLong` and `Room.Closed`.
  *

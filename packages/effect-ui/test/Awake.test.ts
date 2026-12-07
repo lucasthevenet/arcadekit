@@ -58,11 +58,9 @@ const Stage = Canvas.make("awake/Stage", {
             (session) =>
               Effect.gen(function* () {
                 // In the run's scope: a run that ends leaves the room.
-                const room = yield* hub.join("ada");
-                return yield* Session.connect(
-                  session,
-                  yield* room.channel("game")
-                );
+                return yield* Session.connect(session, yield* hub.join("ada"), {
+                  channel: "game",
+                });
               })
           )
         ).pipe(Effect.provide(Browser.layerDisplay({ whenHidden: "play" })))
