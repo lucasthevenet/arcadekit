@@ -107,7 +107,7 @@ Nothing happens while the body returns the same thing. When it returns a differe
 - `{ track: fanfare, once: true }` plays to its end and stops. It still counts as what the channel is playing. It doesn't restart while the body returns the same thing, and a different track fades it out if it hasn't ended. Once the body has returned something else in between, it plays again from the start.
 - The body can read anything a frame system can: singletons, states, queries, events, signals and assets. When sound goes nowhere, the body doesn't run at all.
 - Under `System.runIf`, a music system that doesn't run counts as returning silence. A level's music fades out with its configured fade when the game leaves the level, unless another system on its channel plays. When the system runs again, the body's track plays from its start.
-- When the app is closed, `Sound.plugin` silences every playing channel at once.
+- When the app is closed, `Sound.plugin` silences every channel it plays at once, but for one that another app or player told something since.
 
 ### Play music on several channels
 

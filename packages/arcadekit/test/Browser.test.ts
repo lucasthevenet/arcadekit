@@ -3632,6 +3632,53 @@ describe("a page's sound", () => {
   );
 
   it.effect(
+    "plays on what a player of the program's own told a channel last, when the app it took the channel back from is closed",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        const audio = makeAudio();
+        const provided = yield* Effect.scoped(
+          Layer.build(
+            Audio.layerSound([Coins, Menu.Sfx], {
+              window: page,
+              audio: () => audio,
+              decode: decodeInto([]),
+            })
+          )
+        ).pipe(
+          Effect.provideService(Driver.Display, Driver.makeManualDisplay()),
+          Effect.provide(Assets.layer(Assets.makeMemory(sounds)))
+        );
+        const program = Scope.makeUnsafe();
+        const sound = yield* Sound.openPlayer.pipe(
+          Scope.provide(program),
+          Effect.provideContext(provided)
+        );
+        const { coin } = yield* Effect.provideContext(
+          Sound.Clips(Coins),
+          provided
+        );
+        yield* Effect.promise(() => settle());
+        page.send("pointerdown");
+        // The app plays its theme on "music", and the program's own player
+        // takes the channel back.
+        const app = yield* App.make(Menu.Game).pipe(
+          Seed.withSeed(0),
+          Effect.provideContext(provided)
+        );
+        yield* app.frame();
+        sound.music("music", coin);
+        const [theme, ours] = audio.loops;
+        expect(theme?.buffer).toEqual({ samples: 5 });
+        expect(ours?.buffer).toEqual({ samples: 3 });
+        yield* app.close;
+        expect(ours?.stopped).toBeUndefined();
+        yield* Scope.close(program, Exit.void);
+        expect(ours?.stopped).toBe(0);
+      })
+  );
+
+  it.effect(
     "plays a sheet it was given, at the volumes of the buses a frame system sets: the music at half and the effects silent while both play",
     () =>
       Effect.gen(function* () {

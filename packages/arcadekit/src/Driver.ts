@@ -769,9 +769,9 @@ export interface Running<A, E = never, U = undefined> {
    * aside runs no tick, no input stage and no frame stage, so it draws
    * nothing. Its app stays open and its world stays as it was. It still
    * listens to its devices. Its sound stays open, and every channel it plays
-   * is silenced at once, so set it aside before the other run plays on a
-   * channel they share. A cue that sounds plays to its end. Setting aside a
-   * run set aside, or one that has stopped, does nothing.
+   * is silenced at once, but for one the other run has played on since. A
+   * cue that sounds plays to its end. Setting aside a run set aside, or one
+   * that has stopped, does nothing.
    */
   readonly setAside: Effect.Effect<void>;
   /**
@@ -782,8 +782,9 @@ export interface Running<A, E = never, U = undefined> {
    * pressed then is held, if it still is, and never pressed, and a key let go
    * then is up, and never released. From its first frame back, its music
    * plays what the game asks for then, from the top of the track, even if
-   * another run played on its channel meanwhile. A track that played once
-   * isn't played again. Bringing back a run that isn't aside does nothing.
+   * another run played on its channel meanwhile, and that run stopping later
+   * leaves it playing. A track that played once isn't played again. Bringing
+   * back a run that isn't aside does nothing.
    */
   readonly bringBack: Effect.Effect<void>;
   /** Whether the run is set aside. A run that has stopped isn't. */

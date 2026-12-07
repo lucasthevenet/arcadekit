@@ -469,11 +469,13 @@ export const layerSound = (
               }
               return hold.page.speaker;
             };
-            return {
+            const speaker: Sound.Speaker = {
               play: (cue, options, ended) => use().play(cue, options, ended),
               music: (channel, track, options) =>
                 use().music(channel, track, options),
             };
+            Sound.passesTo.set(speaker, hold.page.speaker);
+            return speaker;
           }
         ),
       };

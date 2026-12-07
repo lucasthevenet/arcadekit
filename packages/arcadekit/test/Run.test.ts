@@ -1397,6 +1397,48 @@ describe("Driver.start", () => {
   );
 
   it.effect(
+    "plays the music of a run brought back under the last frames of the match, which the match leaves playing when it stops",
+    () =>
+      Effect.gen(function* () {
+        const Tracks = Sound.sheet("run/Finale", {
+          theme: "/theme.ogg",
+          fight: "/fight.ogg",
+        });
+        const scored = (name: string, track: "theme" | "fight") =>
+          App.define({
+            plugins: [Sound.plugin, Assets.plugin],
+            systems: [
+              Sound.music(name, function* () {
+                return (yield* Sound.Clips(Tracks))[track];
+              }),
+            ],
+          });
+        const display = Driver.makeManualDisplay();
+        const sound = Sound.makeRecorder();
+        const start = (app: ReturnType<typeof scored>) =>
+          Driver.start(app, { hz: 60 }).pipe(
+            Seed.withSeed(0),
+            Effect.provide(Sound.layer(sound)),
+            Effect.provideService(Driver.Display, display)
+          );
+        const own = yield* start(scored("run/Theme", "theme"));
+        turn(display, 2);
+        yield* own.setAside;
+        const match = yield* start(scored("run/Fight", "fight"));
+        turn(display, 2, 2000 / 60);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "fight" });
+
+        // The menu fades in under the match's last frames.
+        yield* own.bringBack;
+        turn(display, 2, 4000 / 60);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+        yield* match.stop;
+        turn(display, 2, 6000 / 60);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "runs a demo beside a game on one page: given a page of its own, the demo hears only that page, and both are heard through the sound around them",
     () =>
       Effect.gen(function* () {

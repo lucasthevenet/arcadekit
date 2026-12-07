@@ -782,6 +782,30 @@ interface Sent {
 }
 
 /**
+ * Of a speaker that passes what it is told on to one that others pass on to
+ * too, that one: each speaker that `Audio.layerSound` opens passes on to the
+ * page's. Their channels are the same.
+ *
+ * @internal
+ */
+export const passesTo = new WeakMap<Speaker, Speaker>();
+
+// Of each speaker that plays, by the channel, what last told it what the
+// channel plays: the record of one player's. A player silences only what it
+// told last.
+const lastTold = new WeakMap<Speaker, Map<string, Sent>>();
+
+const toldOf = (speaker: Speaker): Map<string, Sent> => {
+  const plays = passesTo.get(speaker) ?? speaker;
+  let told = lastTold.get(plays);
+  if (told === undefined) {
+    told = new Map();
+    lastTold.set(plays, told);
+  }
+  return told;
+};
+
+/**
  * Tells the speaker what a channel plays now, at `volume`, its bus's
  * included, if that is a change, and fading over `fade` unless only the bus
  * moved.
@@ -809,16 +833,23 @@ const tell = (
   told.once = once;
   told.bus = bus;
   speaker.music(channel, track, { volume, fade: at, once });
+  toldOf(speaker).set(channel, told);
 };
 
-/** Silences every channel a player plays, in a speaker that stays. */
+/**
+ * Silences every channel a player plays, in a speaker that stays, but for
+ * one that another player has told something since: what plays there is that
+ * one's.
+ */
 const silence = (
   speaker: Speaker,
   channels: ReadonlyMap<string, Sent>
 ): void => {
+  const last = toldOf(speaker);
   for (const [channel, told] of channels) {
-    if (told.track !== undefined) {
+    if (told.track !== undefined && last.get(channel) === told) {
       speaker.music(channel, undefined, { volume: 0, fade: 0, once: false });
+      last.delete(channel);
     }
   }
 };
@@ -868,17 +899,16 @@ const playerLayer = Layer.effect(
     // speaker anything: the speaker plays nothing of it.
     let silenced = false;
     (yield* Asides)?.add((aside) => {
-      if (aside && !silenced) {
+      if (aside) {
         silenced = true;
         silence(speaker, channels);
       }
     });
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        // What goes leaves nothing playing in a speaker that stays.
-        if (!silenced) {
-          silence(speaker, channels);
-        }
+        // What goes leaves nothing of its own playing in a speaker that
+        // stays.
+        silence(speaker, channels);
         channels.clear();
         asked.clear();
       })
@@ -1097,11 +1127,12 @@ const Flush = System.frame("arcadekit/Sound.Flush", function* () {
  * frame with nothing requested: what a failed frame requested is never played,
  * and holds nothing against the next. It opens `Sound.Output` when the app is
  * made, wherever the output was provided. When the app is closed, every
- * playing channel is silenced at once, and the plugin lets go of the speaker.
+ * channel it plays is silenced at once, and the plugin lets go of the speaker.
  * When its run is set aside, as `Driver.start`'s `setAside` does, every
- * playing channel is silenced at once too. From its first frame back, each
- * channel plays what is asked of it then, from the top of the track, unless
- * that is a track it played once.
+ * channel it plays is silenced at once too. A channel that another app or
+ * player told something since plays that one's, and is left to it. From its
+ * first frame back, each channel plays what is asked of it then, from the top
+ * of the track, unless that is a track it played once.
  *
  * @category Plugins
  */

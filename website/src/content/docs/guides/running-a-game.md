@@ -234,7 +234,7 @@ The match can be a session connected to its peers, which `Driver.start` takes as
 - It still listens to the devices, and drops what they said while it was aside. When it comes back, the game holds what the devices hold then, with no press and no release. A key pressed during the match and still held is held, and was never pressed. A key let go during the match is up, and was never released.
 - It is silent. Every channel it plays stops at once when it is set aside, and a cue already sounding plays to its end. Its sound stays open.
 - From its first frame back, its music plays what the game asks for then, from the top of the track, even after the match played on the same channel and closed. A track that played once isn't played again.
-- Set it aside before the match starts. Setting it aside silences every channel it plays, and both runs play through the page's sound, so once the match plays on a channel they share, such as the `"music"` of `Sound.music`, setting it aside would silence the match's music too.
+- Each run silences only what it last told the page's sound. Set aside once the match plays on a channel they share, such as the `"music"` of `Sound.music`, it leaves the match's music playing. Brought back before the match stops, as a menu that fades in under the match's last second, its music takes the channel over from its first frame back, and plays on when the match stops.
 - Set aside a run of the program's own, not a session. A session's peers wait for its ticks.
 - Once it has stopped, it is no longer aside, and setting it aside does nothing.
 
