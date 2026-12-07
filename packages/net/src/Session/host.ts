@@ -4,7 +4,7 @@ import { Effect, Exit } from "effect";
 import * as Drift from "../Drift.ts";
 import * as Message from "../Message.ts";
 import type { Issued, Made, Played, Turn } from "../Message.ts";
-import type { Session } from "../Session.ts";
+import type { Hosted } from "../Session.ts";
 import { hold } from "./connection.ts";
 import type { Said, Wire } from "./connection.ts";
 import { begun, madeOf, recorded } from "./peer.ts";
@@ -343,8 +343,7 @@ const following = <E, HU>(
  * Makes the peer of an app, from its reins, for a game that `options.host`
  * orders: the host itself, or one of the others. `issued` holds what this
  * peer issued from outside and has not sent yet, as for a peer of a game
- * every peer orders. Its connection carries what it says, and its
- * `receive`, `outgoing` and `resend` die.
+ * every peer orders. Its connection carries what it says.
  *
  * @internal
  */
@@ -352,7 +351,7 @@ export const build = <E, HU>(
   reins: App.Reins<E, HU>,
   issued: Issued[],
   options: Options
-): Session<E, HU> => {
+): Hosted<E, HU> => {
   const { app } = reins;
   const { host, me } = options;
   const made = madeOf(options, app.time.tick);
@@ -365,12 +364,7 @@ export const build = <E, HU>(
     me === host
       ? hosting(reins, issued, made, me)
       : following(reins, issued, made, me, host);
-  const unspoken = (): never => {
-    throw new Error(
-      `A session ordered by a host says what isn't a Message.Message, to its host alone or to one peer. Connect it to a channel of a room with Session.connect, which carries what it says.`
-    );
-  };
-  const session: Session<E, HU> = {
+  const session: Hosted<E, HU> = {
     app,
     close: reins.close,
     me,
@@ -384,9 +378,6 @@ export const build = <E, HU>(
         `A session ordered by a host has no leave: close its connection. The host plays on without a peer that went, and the peers of a host that went stop with Session.AwayTooLong.`
       )
     ),
-    receive: unspoken,
-    outgoing: unspoken,
-    resend: unspoken,
     tick: () => role.tick,
     get drifted() {
       return role.drifted();

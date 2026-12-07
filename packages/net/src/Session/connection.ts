@@ -3,7 +3,7 @@ import { Effect, Exit, Scope } from "effect";
 import * as Message from "../Message.ts";
 import type * as Room from "../Room.ts";
 import { AwayTooLong } from "../Session.ts";
-import type { Connected, Session } from "../Session.ts";
+import type { Connected, Hosted, Session } from "../Session.ts";
 
 /** Orders names by code unit, which is the same on every machine. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -42,8 +42,8 @@ export interface Wire {
 const wires = new WeakMap<object, Wire>();
 
 /**
- * Keeps the wire of a session that says what isn't a `Message.Message`, for
- * its connection to carry.
+ * Keeps the wire of a session that `Session.make` made, for its connection
+ * to carry.
  *
  * @internal
  */
@@ -93,16 +93,26 @@ const everyPeer = <E, HU>(session: Session<E, HU>): Wire => {
  * @internal
  */
 export const connection = <E, HU>(
-  session: Session<E, HU>,
+  session: Session<E, HU> | Hosted<E, HU>,
   opening: Effect.Effect<Room.Channel, never, Scope.Scope>,
   awayFor = 60_000
 ): Effect.Effect<Connected<E, HU>, never, Scope.Scope> =>
   // Nothing an interruption could slip between the channel and its closing.
   Effect.uninterruptible(
     Effect.gen(function* () {
+      // A session a host orders that Session.make didn't make has no wire.
+      const wire =
+        wires.get(session) ??
+        ("receive" in session ? everyPeer(session) : undefined);
+      if (wire === undefined) {
+        return yield* Effect.die(
+          new Error(
+            `Session.connect was given a session of "${session.me}" that a host orders and that Session.make didn't make. Connect the one Session.make makes.`
+          )
+        );
+      }
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
       const channel = yield* Scope.provide(opening, scope);
-      const wire = wires.get(session) ?? everyPeer(session);
       // Whether the connection is open: `leave` stops waiting once it isn't.
       let open = true;
       // Run before the channel closes, since it was added after it opened.
@@ -194,9 +204,6 @@ export const connection = <E, HU>(
         hz: session.hz,
         delay: session.delay,
         ahead: session.ahead,
-        receive: session.receive,
-        outgoing: session.outgoing,
-        resend: session.resend,
         tick: () => Effect.andThen(whileOpen, ticking),
         leave: Effect.gen(function* () {
           yield* whileOpen;
