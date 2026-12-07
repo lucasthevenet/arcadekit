@@ -145,7 +145,7 @@ const Settings = System.input("game/Settings", function* () {
 A settings menu runs in the page's UI, outside every system. It rebinds through `Input.settingsOf`, and keeps the keys in a [setting](settings.md), which the next visit to the page reads when the game starts:
 
 ```ts
-import { Arcade } from "@arcadekit/effect-ui";
+import { Bridge, Canvas } from "@arcadekit/effect-ui";
 import { Command } from "@effect/ui";
 import { App, Driver, Input, Seed, Setting, View } from "arcadekit";
 import { Effect, Schema } from "effect";
@@ -157,9 +157,9 @@ const Game = App.define({ plugins: [View.plugin, Controls] });
 // The keys the player chose, in the bindings' JSON form.
 const JumpKeys = Setting.define("game/JumpKeys", Jump.schema, Jump.bindings);
 
-export const Play = Arcade.make("game/Play", {});
+export const Play = Bridge.make("game/Play", {});
 
-export const Screen = Arcade.canvas("game/Screen", {
+export const Screen = Canvas.make("game/Screen", {
   bridge: Play,
   args: Schema.Struct({ seed: Schema.Number }),
   start: ({ seed }) => Driver.start(Game, { hz: 60 }).pipe(Seed.withSeed(seed)),
@@ -175,7 +175,7 @@ export class BindJump extends Command.Service<BindJump>()("game/BindJump", {
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const stage = yield* Effect.context<Arcade.Stage<"game/Play">>();
+      const stage = yield* Effect.context<Bridge.Stage<"game/Play">>();
       const store = yield* Setting.Store;
       return ({ keys }: { readonly keys: Input.ButtonBindings | null }) =>
         Effect.gen(function* () {

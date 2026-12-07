@@ -31,10 +31,15 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./Arcade": {
-      "source": "./src/Arcade.ts",
-      "types": "./dist/Arcade.d.ts",
-      "default": "./dist/Arcade.js"
+    "./Bridge": {
+      "source": "./src/Bridge.ts",
+      "types": "./dist/Bridge.d.ts",
+      "default": "./dist/Bridge.js"
+    },
+    "./Canvas": {
+      "source": "./src/Canvas.ts",
+      "types": "./dist/Canvas.d.ts",
+      "default": "./dist/Canvas.js"
     }
   },
   "publishConfig": {

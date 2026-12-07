@@ -17,7 +17,7 @@ import { Effect, Exit, Schema, Scope } from "effect";
 import type { Duration } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
-import { Arcade } from "../src/index.ts";
+import { Bridge, Canvas } from "../src/index.ts";
 
 // --- a game that counts its ticks ---------------------------------------------------
 
@@ -52,12 +52,12 @@ const Count = App.define({
   ],
 });
 
-const Play = Arcade.make("query/Play", { Hud, Bonus });
+const Play = Bridge.make("query/Play", { Hud, Bonus });
 
 /** How many runs the canvas started. */
 let started = 0;
 
-const Screen = Arcade.canvas("query/Screen", {
+const Screen = Canvas.make("query/Screen", {
   bridge: Play,
   args: Schema.Struct({ seed: Schema.Number }),
   start: ({ seed }) =>

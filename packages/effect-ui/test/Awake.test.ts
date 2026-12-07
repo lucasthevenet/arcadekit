@@ -17,7 +17,7 @@ import * as Browser from "arcadekit/Browser/Browser";
 import { Cause, Effect, Exit, Schema, Scope } from "effect";
 
 import { makeWorkers } from "../../arcadekit/test/page.ts";
-import { Arcade } from "../src/index.ts";
+import { Bridge, Canvas } from "../src/index.ts";
 
 const Hud = View.define("awake/Hud", { beats: 0 });
 const Table = Singleton.define(
@@ -42,10 +42,10 @@ const Raid = App.define({
 });
 
 const hub = Transport.makeHub();
-const Play = Arcade.make("awake/Play", { Hud });
+const Play = Bridge.make("awake/Play", { Hud });
 // A solo run follows the page as the UI does. A session plays on while the
 // page is hidden: its start gives it a display of its own.
-const Stage = Arcade.canvas("awake/Stage", {
+const Stage = Canvas.make("awake/Stage", {
   bridge: Play,
   args: Schema.Struct({ coop: Schema.Boolean }),
   start: ({ coop }) =>

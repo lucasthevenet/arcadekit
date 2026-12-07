@@ -9,7 +9,7 @@ A game's menus and heads-up display are built with [Effect UI](https://github.co
 npm install @arcadekit/effect-ui https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82
 ```
 
-arcadekit itself depends on no UI library. Under the binding, a run hands its UI a **bridge** of Streams and Effects, which [a UI of another library](#the-bridge) reads as well.
+arcadekit itself depends on no UI library. Under the binding, a run hands its UI a bridge of its own, `run.ui`, of Streams and Effects, which [a UI of another library](#the-runs-bridge) reads as well.
 
 ## Define the protocol
 
@@ -89,14 +89,14 @@ The system compares values field by field, at any depth. The body can return a n
 ## Make the bridge
 
 ```ts title="play.ts"
-import { Arcade } from "@arcadekit/effect-ui";
+import { Bridge } from "@arcadekit/effect-ui";
 
 import { Ended, Hud, NewGame } from "./protocol.ts";
 
-export const Play = Arcade.make("game/Play", { Hud, Ended, NewGame });
+export const Play = Bridge.make("game/Play", { Hud, Ended, NewGame });
 ```
 
-`Arcade.make(key, protocol)` makes the bridge of the protocol: a member for each entry, by the name the UI calls it, `Play.Hud`, `Play.Ended` and `Play.NewGame`. A component [reads and acts](#read-views-hear-events-and-send-actions) through them.
+`Bridge.make(key, protocol)` makes the bridge of the protocol: a member for each entry, by the name the UI calls it, `Play.Hud`, `Play.Ended` and `Play.NewGame`. A component [reads and acts](#read-views-hear-events-and-send-actions) through them.
 
 - The bridge names no game and no run. A component that reads it reads whatever run plays on its stage, from one run to the next.
 - An entry is a view, an event, a signal or an action, and the bridge tells them apart.
@@ -104,10 +104,10 @@ export const Play = Arcade.make("game/Play", { Hud, Ended, NewGame });
 
 ## Put the runs on a canvas
 
-A run plays on a canvas that a component draws. `Arcade.canvas` makes the mount of that canvas: the bridge its runs are read through, what a run starts with, how it starts, and what the canvas gives every run on it, such as its renderer.
+A run plays on a canvas that a component draws. `Canvas.make` makes the mount of that canvas: the bridge its runs are read through, what a run starts with, how it starts, and what the canvas gives every run on it, such as its renderer.
 
 ```ts title="screen.ts"
-import { Arcade } from "@arcadekit/effect-ui";
+import { Canvas } from "@arcadekit/effect-ui";
 import { App, Driver, Seed } from "arcadekit";
 import { Schema } from "effect";
 
@@ -116,7 +116,7 @@ import { Play } from "./play.ts";
 
 export const Arcadia = App.define({ plugins: [Game] });
 
-export const Screen = Arcade.canvas("game/Screen", {
+export const Screen = Canvas.make("game/Screen", {
   bridge: Play,
   args: Schema.Struct({ seed: Schema.Number }),
   start: ({ seed }) =>
@@ -289,7 +289,7 @@ Watch a view when its value changes what the component does, such as a menu's ph
 A co-op game plays on the same canvas as a game alone. In place of `screen.ts`'s, the canvas's `start` makes either, by what the run is:
 
 ```ts title="coop.ts"
-import { Arcade } from "@arcadekit/effect-ui";
+import { Canvas } from "@arcadekit/effect-ui";
 import { Relay, Session, Transport } from "@arcadekit/net";
 import { App, Driver, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
@@ -310,7 +310,7 @@ const Run = Schema.Union([
   }),
 ]);
 
-export const Screen = Arcade.canvas("game/Screen", {
+export const Screen = Canvas.make("game/Screen", {
   bridge: Play,
   args: Run,
   start: (run) => {
@@ -400,16 +400,16 @@ it.live("plays the page over a game the test steps", () =>
 
 A Scene of Effect UI's tests a component without running its mounts and Commands: it checks what the component asked for, `expectMount(Screen.mount({ run, paused: true }))` after a click on Pause, and `resolve(Play.NewGame.make(), Component.noop)` for a send. A view or an event reaches it as `subscription("game/Play/Hud", message)`. See [testing](testing.md#act-as-the-ui).
 
-## The bridge
+## The run's bridge
 
-Under these, a run's **bridge** connects it to its UI. `Driver.start` hands it back as `run.ui`, and `Test.make` as `game.ui`. A UI of your own, built with another library, reads the game through it:
+Under `Bridge.make`, a run's own bridge connects it to its UI. `Driver.start` hands it back as `run.ui`, and `Test.make` as `game.ui`. A UI of your own, built with another library, reads the game through it:
 
 - `ui.changes(view)` is a Stream of the view's value now, then each new value, for as long as the Stream runs. A reader that falls behind the frames gets the latest value, and none of those it missed.
 - `ui.events(event)` is a Stream of each event of the kind, once. It takes a signal as well.
 - `ui.send(action, payload)` is an Effect that requests an action, issued by `View.plugin` in the input stage before the next tick, logged, and applied or refused by its handler as one an input system issues for a key. A replay therefore needs no UI. It fails with `Action.InvalidPayload` for a payload that the action's schema doesn't take, and nothing is issued.
 - `ui.get(view)` reads the value last published. It returns the same object until the value changes. A view that nothing reads is computed in the frame after `get` reads it, so `get` returns it a frame late.
 
-A bridge sends the actions of the game it was made for, and no other: one that the game has no handler for doesn't compile. Once `send` has taken an action, the UI isn't told its outcome. A refusal by the handler is a signal, which a frame system reads with `Signal.Reader(Action.rejected(action))`, typed, and publishes as a view. See [read the refusals of an action](events-and-actions.md#read-the-refusals-of-an-action). A bridge refuses two different views with the same name.
+A run's bridge sends the actions of the game it was made for, and no other: one that the game has no handler for doesn't compile. Once `send` has taken an action, the UI isn't told its outcome. A refusal by the handler is a signal, which a frame system reads with `Signal.Reader(Action.rejected(action))`, typed, and publishes as a view. See [read the refusals of an action](events-and-actions.md#read-the-refusals-of-an-action). A bridge refuses two different views with the same name.
 
 A game without `View.plugin` has no bridge: its `run.ui` is `undefined`, and its type says so. Without a UI, as on a server, in a replay, and in most tests, nothing is published and no view is computed. Given the same actions, a game with a UI and the same game without one have the same hash, log, and saved world.
 
@@ -419,7 +419,7 @@ A view shows how the game is. A fact of the run that the UI reacts to once, such
 
 - Each event is handed once, in the frame after the tick that emitted it, however many ticks ran since the frame before, oldest first. Nothing is handed when the reading starts, since an event has no value to start from.
 - Reading that starts between two frames hears what the ticks since the frame before emitted. An event of an earlier frame never reaches it.
-- While nothing reads an event, the bridge reads none of it, and keeps none for a reader to come.
+- While nothing reads an event, the run's bridge reads none of it, and keeps none for a reader to come.
 - The events are handed at the end of the frame stage, once the frame's views are published, so a view the UI reads already shows the frame an event is of.
 - Every event is kept until its reader takes it, so a reader that is behind loses none.
 
@@ -471,5 +471,5 @@ A Stream of `ui.events` hands each event once too. An event that a tick run agai
 
 - [`View`](/reference/arcadekit/View) in the API reference.
 - [`examples/page`](../../../../../examples/page) builds its page with Effect UI: a bridge made of its protocol (`play.ts`), a canvas that plays its runs (`stage.ts`), and a component that starts, holds and replaces them (`page.ts`). The page imports nothing from the game but `protocol.ts`, the bridge and the canvas.
-- [`Arcade`](/reference/effect-ui/Arcade) in the API reference.
+- [`Bridge`](/reference/effect-ui/Bridge) and [`Canvas`](/reference/effect-ui/Canvas) in the API reference.
 - [Testing](testing.md#act-as-the-ui) a game through its bridge.

@@ -2,10 +2,13 @@
  * The `@arcadekit/effect-ui` entry point, which plays arcadekit games in an
  * Effect UI app.
  *
- *   import { Arcade } from "@arcadekit/effect-ui"
+ *   import { Bridge, Canvas } from "@arcadekit/effect-ui"
  *
- * The module has its own entry point too, `@arcadekit/effect-ui/Arcade`.
+ * `Bridge` makes what the UI and the game share, and `Canvas` the canvas that
+ * plays runs on a bridge's stage. Each module has its own entry point too,
+ * such as `@arcadekit/effect-ui/Bridge`.
  * `arcadekit`, `effect` and `@effect/ui` are peer dependencies, so an app has
  * one copy of each.
  */
-export * as Arcade from "./Arcade.ts";
+export * as Bridge from "./Bridge.ts";
+export * as Canvas from "./Canvas.ts";

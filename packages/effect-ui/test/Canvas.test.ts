@@ -26,7 +26,7 @@ import {
   Scope,
 } from "effect";
 
-import { Arcade } from "../src/index.ts";
+import { Bridge, Canvas } from "../src/index.ts";
 
 // --- a game, and what it tells the test -------------------------------------------
 
@@ -157,9 +157,9 @@ const Run = Schema.Struct({
   bonus: Schema.Boolean,
 });
 
-const Play = Arcade.make("ui/Play", { Hud, Scored, Bonus, Jam });
+const Play = Bridge.make("ui/Play", { Hud, Scored, Bonus, Jam });
 
-const Screen = Arcade.canvas("ui/Screen", {
+const Screen = Canvas.make("ui/Screen", {
   bridge: Play,
   args: Run,
   start: ({ seed, bonus }) =>
@@ -182,7 +182,7 @@ const Screen = Arcade.canvas("ui/Screen", {
 class Gift extends Command.Service<Gift>()("ui/Gift") {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const stage = yield* Effect.context<Arcade.Stage<"ui/Play">>();
+      const stage = yield* Effect.context<Bridge.Stage<"ui/Play">>();
       return () =>
         Screen.run.pipe(
           Effect.flatMap((run) => run.ui.send(Bonus)),
@@ -293,7 +293,7 @@ const makeFrames = () => {
   return { display, turn };
 };
 
-describe("Arcade.canvas", () => {
+describe("Canvas.make", () => {
   it.live(
     "hosts runs on one canvas with one layer: a backdrop with no run, a run whose views, events and sends reach the UI, paused while the view says, replaced by the next, and all closed with the canvas",
     () =>
@@ -422,7 +422,7 @@ describe("Arcade.canvas", () => {
   );
 });
 
-describe("Arcade.make's layerOf", () => {
+describe("Bridge.make's layerOf", () => {
   it.live(
     "runs a page's own component, its canvas's mount among it, over the game a test steps: a view a tick publishes reaches the model, and a Command reaches the game",
     () =>
@@ -503,8 +503,8 @@ const Chairs = App.define({
 // The same rules, with nothing the UI can read.
 const Blind = App.define({ handlers: Chairs.handlers });
 
-const Seats = Arcade.make("ui/Seats", { Seat, Claim });
-const Hall = Arcade.canvas("ui/Hall", {
+const Seats = Bridge.make("ui/Seats", { Seat, Claim });
+const Hall = Canvas.make("ui/Hall", {
   bridge: Seats,
   args: Schema.Struct({ blind: Schema.Boolean }),
   start: ({ blind }) =>
@@ -625,9 +625,9 @@ describe("a run with no bridge", () => {
   );
 });
 
-describe("Arcade.make", () => {
+describe("Bridge.make", () => {
   it("names no entry as one of the bridge's own members", () => {
-    const Named = Arcade.make("ui/Named", { Hud, Bonus });
+    const Named = Bridge.make("ui/Named", { Hud, Bonus });
     expect(Object.keys(Named).toSorted()).toEqual([
       "Bonus",
       "Hud",
@@ -635,7 +635,7 @@ describe("Arcade.make", () => {
       "layerOf",
     ]);
     // @ts-expect-error the bridge's own layer has the name
-    Arcade.make("ui/Layered", { layer: Hud });
+    Bridge.make("ui/Layered", { layer: Hud });
     // @ts-expect-error the protocol names no Jam
     expect(Named.Jam).toBeUndefined();
   });

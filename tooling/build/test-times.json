@@ -64,7 +64,7 @@
   "packages/arcadekit/test/Vec2.test.ts": 0.21,
   "packages/arcadekit/test/View.test.ts": 0.21,
   "packages/arcadekit/test/Writes.test.ts": 0.05,
-  "packages/effect-ui/test/Arcade.test.ts": 0.64,
+  "packages/effect-ui/test/Canvas.test.ts": 0.64,
   "packages/effect-ui/test/Entries.test.ts": 0,
   "packages/three/test/Assets.test.ts": 0.31,
   "packages/three/test/Entries.test.ts": 0.08,

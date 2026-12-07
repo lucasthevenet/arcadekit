@@ -27,7 +27,7 @@ import {
   Stream,
 } from "effect";
 
-import { Arcade } from "../src/index.ts";
+import { Bridge, Canvas } from "../src/index.ts";
 
 // --- the rules: a beat that every peer counts, held by an action of the game ------
 
@@ -100,7 +100,7 @@ class Paint extends Context.Service<
 }
 
 // The UI's side of the rules, whoever runs them.
-const Play = Arcade.make("coop/Play", { Hud, Tap, Hold });
+const Play = Bridge.make("coop/Play", { Hud, Tap, Hold });
 
 /** What names a run on the page's canvas: a game alone, or one of a room. */
 const Run = Schema.Union([
@@ -113,7 +113,7 @@ const Run = Schema.Union([
 ]);
 
 // One canvas: a solo run of the game, and a co-op run of the same game.
-const Stage = Arcade.canvas("coop/Stage", {
+const Stage = Canvas.make("coop/Stage", {
   bridge: Play,
   args: Run,
   start: (run) => {
@@ -363,8 +363,8 @@ describe("a canvas that plays a solo run, then a co-op run", () => {
     // @ts-expect-error the protocol names no Stray
     expect(Play.Stray).toBeUndefined();
     // A canvas plays only a game that handles every action of its bridge.
-    const Strays = Arcade.make("coop/Strays", { Hud, Stray });
-    Arcade.canvas("coop/StrayStage", {
+    const Strays = Bridge.make("coop/Strays", { Hud, Stray });
+    Canvas.make("coop/StrayStage", {
       bridge: Strays,
       args: Schema.Struct({}),
       // @ts-expect-error the game has no handler for Stray
@@ -373,7 +373,7 @@ describe("a canvas that plays a solo run, then a co-op run", () => {
     type Mounted = ReturnType<typeof Stage.mount>;
     // What `start` needs, the mount requires, beside the stage.
     expectTypeOf<Needs<Mounted>>().toEqualTypeOf<
-      Net | Arcade.Stage<"coop/Play">
+      Net | Bridge.Stage<"coop/Play">
     >();
     // What a session's run ends with, the mount hands the view. A solo run
     // of the game ends with nothing of its own.

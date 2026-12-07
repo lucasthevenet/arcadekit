@@ -55,7 +55,7 @@ describe("the site's pages", () => {
       "@arcadekit/net",
       "@arcadekit/three",
     ]);
-    expect(pages.packages[1]?.modules).toStrictEqual(["Arcade"]);
+    expect(pages.packages[1]?.modules).toStrictEqual(["Bridge", "Canvas"]);
     expect(pages.packages[2]?.modules).toStrictEqual([
       "Drift",
       "Lobby",

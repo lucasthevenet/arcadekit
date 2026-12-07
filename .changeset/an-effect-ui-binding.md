@@ -4,7 +4,7 @@
 
 `@arcadekit/effect-ui` is a new package: it plays arcadekit games in an Effect UI app. A run of a game alone, a session with other machines, a replay and a test's game are read the same way.
 
-`Arcade.make(key, protocol)` makes the bridge of what the UI and the game share, with no game and no DOM: a member for each view, event, signal and action of the protocol, by its name.
+`Bridge.make(key, protocol)` makes the bridge of what the UI and the game share, with no game and no DOM: a member for each view, event, signal and action of the protocol, by its name.
 
 - `Play.Hud.watch(f, { every })` is a Subscription of a view: its value now, then each new value, as messages, and with `every` at most one a period, the latest.
 - `Play.Hud.query({ every })` is an entry of a component's `queries`: its view reads the value as `h.queries.hud`, with nothing in the Model. While no run plays, the value is the view's initial one. The game computes the view while a component reads it. A view's query is one entry of a mounted root, so two stages of one bridge side by side in one root read the same one.
@@ -15,7 +15,7 @@
 
 The Subscriptions, queries and Commands follow the stage from one run to the next. An entry named `layer` or `layerOf` doesn't compile.
 
-`Arcade.canvas(name, { bridge, args, start, layer, devices, backdrop })` makes the mount of a canvas that plays runs on the bridge's stage:
+`Canvas.make(name, { bridge, args, start, layer, devices, backdrop })` makes the mount of a canvas that plays runs on the bridge's stage:
 
 - `start(args)` is any Effect that hands back a run, as `Driver.start` does: a game alone, with `Seed.withSeed`, or a session connected to its transport, in a `switch` over the args. Its run's bridge takes every action of the protocol, or it doesn't compile. A run whose game lists no `View.plugin` ends at once with a defect that names the canvas.
 - `Stage.mount({ run, paused })` goes on the canvas a component draws. The canvas makes its `layer`, such as its renderer, once, and keeps it for as long as it lives. It plays the run that `run` names, paused while `paused`, and a new `run` replaces the run with another on the same canvas and layer. With `run` null, it plays the `backdrop`, if any. It hands the view the cause of each run that ends, typed by what `start`, the run, the layer and the backdrop fail with, and requires what `start` needs beside what the layer gives.
