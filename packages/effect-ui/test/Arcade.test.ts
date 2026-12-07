@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Component, Mount, UiSchema } from "@effect/ui";
+import { Command, Component, Mount, UiSchema } from "@effect/ui";
 import { BrowserHost, Html } from "@effect/ui/html";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -9,8 +9,10 @@ import {
   Event,
   Field,
   Plugin,
+  Seed,
   Singleton,
   System,
+  Test,
   View,
 } from "arcadekit";
 import {
@@ -34,9 +36,19 @@ const Bonus = Action.define("ui/Bonus");
 const Jam = Action.define("ui/Jam");
 class Jammed extends Data.TaggedError("Jammed")<{}> {}
 
-/** What the canvas's layer and the games opened, and what is open now. */
-const open = { layers: 0, layersMade: 0, apps: 0, appsMade: 0, skies: 0 };
-let frames = 0;
+/**
+ * What the canvas's layer and the games opened, what is open now, and the
+ * frames drawn, from the start of a test.
+ */
+const open = {
+  layers: 0,
+  layersMade: 0,
+  apps: 0,
+  appsMade: 0,
+  skies: 0,
+  frames: 0,
+};
+const counted0 = { ...open };
 
 /** What a canvas gives every run on it, as a renderer would. */
 class Paint extends Context.Service<
@@ -80,7 +92,7 @@ const Count = System.tick("ui/Count", function* () {
 
 const Draw = System.frame("ui/Draw", function* () {
   yield* Paint;
-  frames++;
+  open.frames++;
 });
 
 const counted = (name: string, each: () => void, after: () => void) =>
@@ -139,10 +151,23 @@ const Sky = App.define({
   systems: [Draw],
 });
 
-class Screen extends Arcade.Canvas<Screen>()("ui/Screen", {
-  game: Catch,
-  args: Schema.Struct({ seed: Schema.Number }),
-  options: ({ seed }) => ({ hz: 60, seed }),
+/** What a run is started with: its seed, and whether it begins with a bonus. */
+const Run = Schema.Struct({
+  seed: Schema.Number,
+  bonus: Schema.Boolean,
+});
+
+const Play = Arcade.make("ui/Play", { Hud, Scored, Bonus, Jam });
+
+const Screen = Arcade.canvas("ui/Screen", {
+  bridge: Play,
+  args: Run,
+  start: ({ seed, bonus }) =>
+    Driver.start(Catch, { hz: 60 }).pipe(
+      Seed.withSeed(seed),
+      // A run's first action is its start's to send, before any tick.
+      Effect.tap((run) => (bonus ? run.ui.send(Bonus) : Effect.void))
+    ),
   layer: Paint.layer,
   // Devices of its own, which the test leaves alone.
   devices: (canvas) => ({
@@ -150,25 +175,39 @@ class Screen extends Arcade.Canvas<Screen>()("ui/Screen", {
     window: new EventTarget(),
     gamepads: () => [],
   }),
-  backdrop: { game: Sky, options: { hz: 60 } },
-}) {}
+  backdrop: Driver.start(Sky, { hz: 60 }),
+});
+
+/** A Command of the page's own, which reaches the run on the canvas. */
+class Gift extends Command.Service<Gift>()("ui/Gift") {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const stage = yield* Effect.context<Arcade.Stage<"ui/Play">>();
+      return () =>
+        Screen.run.pipe(
+          Effect.flatMap((run) => run.ui.send(Bonus)),
+          Effect.provide(stage),
+          Effect.orDie
+        );
+    })
+  );
+}
 
 // --- the component that owns the canvas -------------------------------------------
 
-const Run = Schema.NullOr(Schema.Struct({ seed: Schema.Number }));
-
 const Message = UiSchema.TaggedEnum({
-  ChangedRun: { run: Run },
+  ChangedRun: { run: Schema.NullOr(Run) },
   ChangedPaused: { paused: Schema.Boolean },
   ChangedHud: { ticks: Schema.Number, score: Schema.Number },
   Scored: { score: Schema.Number },
   ClickedBonus: {},
+  ClickedGift: {},
   ClickedJam: {},
   FailedRun: { reason: Schema.String },
 });
 
 const Model = Schema.Struct({
-  run: Run,
+  run: Schema.NullOr(Run),
   paused: Schema.Boolean,
   ticks: Schema.Number,
   score: Schema.Number,
@@ -198,16 +237,15 @@ const MatchView = Html.component({
     ChangedHud: ($, { ticks, score }) =>
       $.evolve({ ticks, score, huds: (n) => n + 1 }),
     Scored: ($, { score }) => $.evolve({ heard: (all) => [...all, score] }),
-    ClickedBonus: ($) => $.run(Screen.send(Bonus)),
-    ClickedJam: ($) => $.run(Screen.send(Jam)),
+    ClickedBonus: ($) => $.run(Play.Bonus.make()),
+    ClickedGift: ($) => $.run(Gift.make()),
+    ClickedJam: ($) => $.run(Play.Jam.make()),
     FailedRun: ($, { reason }) =>
       $.evolve({ failures: (all) => [...all, reason] }),
   },
   subscriptions: () => [
-    Screen.view("hud", Hud, (hud) => Message.ChangedHud(hud), {
-      every: "40 millis",
-    }),
-    Screen.events("scored", Scored, ({ score }) => Message.Scored({ score })),
+    Play.Hud.watch((hud) => Message.ChangedHud(hud), { every: "40 millis" }),
+    Play.Scored.on(({ score }) => Message.Scored({ score })),
   ],
   view: (h, model) =>
     h.canvas.onMount(
@@ -217,7 +255,11 @@ const MatchView = Html.component({
     ),
 });
 
-const Match = Component.provide(MatchView, Screen.layer, { local: true });
+const Match = Component.provide(
+  MatchView,
+  Gift.layer.pipe(Layer.provideMerge(Play.layer)),
+  { local: true }
+);
 
 // --- the test ---------------------------------------------------------------------
 
@@ -235,22 +277,29 @@ const until = (holds: () => boolean, what: string) =>
     }
   });
 
-describe("Arcade.Canvas", () => {
+/** A page whose display the test advances, and a way to turn its frames. */
+const makeFrames = () => {
+  const display = Driver.makeManualDisplay();
+  let now = 0;
+  // Frames one at a time, as a page has them: the runs' loops ask for the
+  // next on the UI's scheduler, after the frame before.
+  const turn = Effect.fnUntraced(function* (count: number) {
+    for (let i = 0; i < count; i++) {
+      yield* until(() => display.pending > 0, "a frame asked for");
+      display.frame(now);
+      now += 1000 / 60;
+    }
+  });
+  return { display, turn };
+};
+
+describe("Arcade.canvas", () => {
   it.live(
     "hosts runs on one canvas with one layer: a backdrop with no run, a run whose views, events and sends reach the UI, paused while the view says, replaced by the next, and all closed with the canvas",
     () =>
       Effect.gen(function* () {
-        const display = Driver.makeManualDisplay();
-        let now = 0;
-        // Frames one at a time, as a page has them: the runs' loops ask for
-        // the next on the UI's scheduler, after the frame before.
-        const turn = Effect.fnUntraced(function* (count: number) {
-          for (let i = 0; i < count; i++) {
-            yield* until(() => display.pending > 0, "a frame asked for");
-            display.frame(now);
-            now += 1000 / 60;
-          }
-        });
+        Object.assign(open, counted0);
+        const { display, turn } = makeFrames();
         const scope = yield* Scope.make();
         const container = document.createElement("div");
         document.body.append(container);
@@ -262,7 +311,7 @@ describe("Arcade.Canvas", () => {
         state = () => ({
           model: model(),
           open,
-          frames,
+          frames: open.frames,
           pending: display.pending,
         });
 
@@ -275,10 +324,10 @@ describe("Arcade.Canvas", () => {
         yield* turn(3);
         // A frame's loop goes on after the display hands it the frame, and
         // may finish it on a later task: wait for its drawing, not assume it.
-        yield* until(() => frames === 3, "three frames drawn");
+        yield* until(() => open.frames === 3, "three frames drawn");
 
         // A run replaces the backdrop on the same canvas and layer.
-        root.send(Message.ChangedRun({ run: { seed: 1 } }));
+        root.send(Message.ChangedRun({ run: { seed: 1, bonus: false } }));
         yield* until(
           () => open.apps === 1 && display.pending === 1,
           "the first run"
@@ -306,10 +355,10 @@ describe("Arcade.Canvas", () => {
         // Paused, no tick runs, and the frame stage still draws.
         root.send(Message.ChangedPaused({ paused: true }));
         yield* Effect.sleep("50 millis");
-        const drawn = frames;
+        const drawn = open.frames;
         yield* turn(30);
         yield* until(
-          () => frames === drawn + 30,
+          () => open.frames === drawn + 30,
           "30 frames drawn while paused"
         );
         expect(model().ticks).toBe(13);
@@ -320,7 +369,7 @@ describe("Arcade.Canvas", () => {
 
         // A new run: the old app is closed, the new one starts at 0, on the
         // same layer.
-        root.send(Message.ChangedRun({ run: { seed: 2 } }));
+        root.send(Message.ChangedRun({ run: { seed: 2, bonus: false } }));
         yield* until(
           () => open.appsMade === 2 && display.pending === 1,
           "the second run"
@@ -330,6 +379,13 @@ describe("Arcade.Canvas", () => {
         yield* until(() => model().ticks === 3, "the second run's HUD");
         expect(model().heard).toEqual([1]);
 
+        // A Command of the page's own reaches the run that plays now.
+        root.send(Message.ClickedGift());
+        yield* Effect.sleep("50 millis");
+        yield* turn(1);
+        yield* until(() => model().heard.length === 2, "the gift");
+        expect(model().heard).toEqual([1, 11]);
+
         // A run that fails is reported, and the canvas hosts the next.
         root.send(Message.ClickedJam());
         yield* Effect.sleep("50 millis");
@@ -337,9 +393,20 @@ describe("Arcade.Canvas", () => {
         yield* until(() => model().failures.length === 1, "the failure");
         expect(model().failures[0]).toContain("Jammed");
         expect(open.apps).toBe(0);
-        root.send(Message.ChangedRun({ run: { seed: 3 } }));
-        yield* until(() => open.apps === 1, "the third run");
+
+        // The update that names a run can't send its first action, and the
+        // run's start can: its bonus is applied on its first tick.
+        root.send(Message.ChangedRun({ run: { seed: 3, bonus: true } }));
+        yield* until(
+          () => open.appsMade === 3 && display.pending === 1,
+          "the third run"
+        );
         expect(open.layersMade).toBe(1);
+        // The first frame runs no tick, and the second runs the first.
+        yield* turn(2);
+        yield* until(() => model().ticks === 1, "the third run's first tick");
+        expect(model().score).toBe(10);
+        expect(model().heard).toEqual([10]);
 
         // Back to no run: the backdrop again.
         root.send(Message.ChangedRun({ run: null }));
@@ -353,4 +420,223 @@ describe("Arcade.Canvas", () => {
         expect(display.watching).toBe(0);
       })
   );
+});
+
+describe("Arcade.make's layerOf", () => {
+  it.live(
+    "runs a page's own component, its canvas's mount among it, over the game a test steps: a view a tick publishes reaches the model, and a Command reaches the game",
+    () =>
+      Effect.gen(function* () {
+        Object.assign(open, counted0);
+        // The page's game, stepped by the test, with a stand-in renderer.
+        const game = yield* Test.make(Catch).pipe(
+          Seed.withSeed(1),
+          Effect.provideService(Paint, {
+            canvas: document.createElement("canvas"),
+          })
+        );
+        const Tested = Component.provide(
+          MatchView,
+          Gift.layer.pipe(Layer.provideMerge(Play.layerOf(game.ui))),
+          { local: true }
+        );
+        const scope = yield* Scope.make();
+        const container = document.createElement("div");
+        document.body.append(container);
+        const root = yield* BrowserHost.mountEffect(Tested, {}, container).pipe(
+          Scope.provide(scope)
+        );
+        const model = () => root.model()!;
+        state = () => ({ model: model(), open });
+
+        // The view names a run, and the canvas plays nothing: no layer, no
+        // app of its own, no backdrop.
+        root.send(Message.ChangedRun({ run: { seed: 1, bonus: false } }));
+        yield* Effect.sleep("60 millis");
+        expect(open).toMatchObject({ layersMade: 0, appsMade: 1, skies: 0 });
+
+        for (let i = 0; i < 3; i++) {
+          yield* game.step();
+        }
+        yield* until(() => model().ticks === 3, "the HUD of three ticks");
+        expect(model()).toMatchObject({ score: 1, heard: [1] });
+
+        root.send(Message.ClickedBonus());
+        yield* Effect.sleep("30 millis");
+        yield* game.step();
+        yield* until(() => model().heard.length === 2, "the bonus");
+        expect(model().heard).toEqual([1, 11]);
+
+        yield* Scope.close(scope, Exit.void);
+        yield* game.app.close;
+        expect(open.apps).toBe(0);
+      })
+  );
+});
+
+// --- a refusal, and a game with no bridge -------------------------------------------
+
+class Taken extends Schema.TaggedError<Taken>()("Taken", {}) {}
+const Seat = View.define("ui/Seat", { taken: false });
+const Claim = Action.define("ui/Claim", {
+  payload: Schema.Struct({ who: Schema.String }),
+  error: Taken,
+});
+const Chair = Singleton.define("ui/Chair", { taken: Field.i32 }, { taken: 0 });
+const Chairs = App.define({
+  plugins: [View.plugin],
+  handlers: [
+    Action.handler(Claim, function* () {
+      const chair = yield* Singleton.Write(Chair);
+      if (chair.taken === 1) {
+        return yield* Taken.make();
+      }
+      chair.taken = 1;
+    }),
+  ],
+  systems: [
+    View.publish(Seat, function* () {
+      return { taken: (yield* Singleton.Read(Chair)).taken === 1 };
+    }),
+  ],
+});
+// The same rules, with nothing the UI can read.
+const Blind = App.define({ handlers: Chairs.handlers });
+
+const Seats = Arcade.make("ui/Seats", { Seat, Claim });
+const Hall = Arcade.canvas("ui/Hall", {
+  bridge: Seats,
+  args: Schema.Struct({ blind: Schema.Boolean }),
+  start: ({ blind }) =>
+    blind
+      ? Driver.start(Blind, { hz: 60 }).pipe(Seed.withSeed(1))
+      : Driver.start(Chairs, { hz: 60 }).pipe(Seed.withSeed(1)),
+  devices: (canvas) => ({
+    target: canvas,
+    window: new EventTarget(),
+    gamepads: () => [],
+  }),
+});
+
+const HallMessage = UiSchema.TaggedEnum({
+  ChangedBlind: { blind: Schema.Boolean },
+  ChangedSeat: { taken: Schema.Boolean },
+  ClickedClaim: { who: Schema.String },
+  Refused: { who: Schema.String, reason: Schema.String },
+  Ended: { reason: Schema.String },
+});
+const HallView = Html.component({
+  name: "Hall",
+  model: Schema.Struct({
+    blind: Schema.Boolean,
+    taken: Schema.Boolean,
+    refused: Schema.Array(Schema.String),
+    ended: Schema.Array(Schema.String),
+  }),
+  message: HallMessage,
+}).make({
+  init: () => ({ blind: false, taken: false, refused: [], ended: [] }),
+  update: {
+    ChangedBlind: ($, { blind }) => $.evolve({ blind }),
+    ChangedSeat: ($, { taken }) => $.evolve({ taken }),
+    ClickedClaim: ($, { who }) => $.run(Seats.Claim.make({ who })),
+    Refused: ($, { who, reason }) =>
+      $.evolve({ refused: (all) => [...all, `${who}: ${reason}`] }),
+    Ended: ($, { reason }) => $.evolve({ ended: (all) => [...all, reason] }),
+  },
+  subscriptions: () => [
+    Seats.Seat.watch(({ taken }) => HallMessage.ChangedSeat({ taken })),
+    Seats.Claim.rejected(({ payload, error }) =>
+      HallMessage.Refused({ who: payload.who, reason: error._tag })
+    ),
+  ],
+  view: (h, model) =>
+    h.canvas.onMount(
+      Hall.mount({ run: { blind: model.blind } }).pipe(
+        Mount.map((cause) => HallMessage.Ended({ reason: Cause.pretty(cause) }))
+      )
+    ),
+});
+const HallPage = Component.provide(HallView, Seats.layer, { local: true });
+
+describe("a bridge's action", () => {
+  it.live(
+    "hands the UI each refusal of an action by its handler as a message, with its payload and its error",
+    () =>
+      Effect.gen(function* () {
+        const { display, turn } = makeFrames();
+        const scope = yield* Scope.make();
+        const container = document.createElement("div");
+        document.body.append(container);
+        const root = yield* BrowserHost.mountEffect(
+          HallPage,
+          {},
+          container
+        ).pipe(Effect.provide(Driver.layer(display)), Scope.provide(scope));
+        const model = () => root.model()!;
+        state = () => ({ model: model(), pending: display.pending });
+
+        root.send(HallMessage.ClickedClaim({ who: "ada" }));
+        yield* Effect.sleep("30 millis");
+        yield* turn(2);
+        yield* until(() => model().taken, "ada's seat");
+        expect(model().refused).toEqual([]);
+
+        // The seat is taken: grace's claim is refused, and the UI hears it.
+        root.send(HallMessage.ClickedClaim({ who: "grace" }));
+        yield* Effect.sleep("30 millis");
+        yield* turn(2);
+        yield* until(() => model().refused.length === 1, "grace's refusal");
+        expect(model().refused).toEqual(["grace: Taken"]);
+
+        yield* Scope.close(scope, Exit.void);
+        expect(display.pending).toBe(0);
+      })
+  );
+});
+
+describe("a run with no bridge", () => {
+  it.live(
+    "ends at once, with a defect that names the canvas and says its game lists no View.plugin",
+    () =>
+      Effect.gen(function* () {
+        const { display } = makeFrames();
+        const scope = yield* Scope.make();
+        const container = document.createElement("div");
+        document.body.append(container);
+        const root = yield* BrowserHost.mountEffect(
+          HallPage,
+          {},
+          container
+        ).pipe(Effect.provide(Driver.layer(display)), Scope.provide(scope));
+        const model = () => root.model()!;
+        state = () => ({ model: model(), pending: display.pending });
+
+        root.send(HallMessage.ChangedBlind({ blind: true }));
+        yield* until(() => model().ended.length === 1, "the blind run's end");
+        expect(model().ended[0]).toContain(
+          `The run on canvas "ui/Hall" has no bridge: its game lists no View.plugin`
+        );
+        // Nothing of it plays: no frame is asked for.
+        expect(display.pending).toBe(0);
+
+        yield* Scope.close(scope, Exit.void);
+      })
+  );
+});
+
+describe("Arcade.make", () => {
+  it("names no entry as one of the bridge's own members", () => {
+    const Named = Arcade.make("ui/Named", { Hud, Bonus });
+    expect(Object.keys(Named).toSorted()).toEqual([
+      "Bonus",
+      "Hud",
+      "layer",
+      "layerOf",
+    ]);
+    // @ts-expect-error the bridge's own layer has the name
+    Arcade.make("ui/Layered", { layer: Hud });
+    // @ts-expect-error the protocol names no Jam
+    expect(Named.Jam).toBeUndefined();
+  });
 });

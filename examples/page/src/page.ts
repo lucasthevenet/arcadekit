@@ -3,24 +3,16 @@
  * the menu and the heads-up display.
  *
  * The Model says which run plays and whether it is paused, and the canvas
- * follows it. The views and events of the run reach the page as messages,
- * and its buttons act on the run through Commands. Nothing here holds the
- * app, and nothing runs an Effect by hand.
+ * follows it. The views and events of whichever run plays reach the page as
+ * messages through its bridge, and its buttons act on that run through
+ * Commands. Nothing here holds the app, and nothing runs an Effect by hand.
  */
 import { Component, Mount, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Cause, Schema } from "effect";
 
-import {
-  Caught,
-  HEIGHT,
-  Hud,
-  Menu,
-  Quit,
-  Start,
-  TogglePause,
-  WIDTH,
-} from "./protocol.ts";
+import { Play } from "./play.ts";
+import { HEIGHT, WIDTH } from "./protocol.ts";
 import { Stage } from "./stage.ts";
 
 export const PageModel = Schema.Struct({
@@ -78,9 +70,9 @@ const PageView = Html.component({
       }),
     ClickedLeave: ($) => $.evolve({ run: null, phase: "title" }),
     // What the keys do, sent as the keys send it.
-    ClickedStart: ($) => $.run(Stage.send(Start)),
-    ClickedTogglePause: ($) => $.run(Stage.send(TogglePause)),
-    ClickedQuit: ($) => $.run(Stage.send(Quit)),
+    ClickedStart: ($) => $.run(Play.Start.make()),
+    ClickedTogglePause: ($) => $.run(Play.TogglePause.make()),
+    ClickedQuit: ($) => $.run(Play.Quit.make()),
     // The page's own pause: no tick, and the canvas still drawn.
     ClickedHold: ($) => $.evolve({ paused: (paused) => !paused }),
     ChangedMenu: ($, { phase }) => $.evolve({ phase }),
@@ -88,25 +80,18 @@ const PageView = Html.component({
     Caught: ($, { stars }) => $.evolve({ catches: stars }),
     FailedRun: ($, { reason }) => $.evolve({ failure: reason, run: null }),
   },
-  subscriptions: ({ model }) =>
-    model.run === null
-      ? []
-      : [
-          Stage.view("menu", Menu, ({ phase }) =>
-            PageMessage.ChangedMenu({ phase })
-          ),
-          // The display is read ten times a second at most: a page shows
-          // what changes every frame on the canvas.
-          Stage.view(
-            "hud",
-            Hud,
-            ({ caught, level }) => PageMessage.ChangedHud({ caught, level }),
-            { every: "100 millis" }
-          ),
-          Stage.events("caught", Caught, ({ stars }) =>
-            PageMessage.Caught({ stars })
-          ),
-        ],
+  // They follow the canvas from run to run, and hear nothing while no run
+  // plays.
+  subscriptions: () => [
+    Play.Menu.watch(({ phase }) => PageMessage.ChangedMenu({ phase })),
+    // The display is read ten times a second at most: a page shows what
+    // changes every frame on the canvas.
+    Play.Hud.watch(
+      ({ caught, level }) => PageMessage.ChangedHud({ caught, level }),
+      { every: "100 millis" }
+    ),
+    Play.Caught.on(({ stars }) => PageMessage.Caught({ stars })),
+  ],
   view: (h, model) =>
     h.main.children(
       h.canvas
@@ -162,5 +147,5 @@ const PageView = Html.component({
     ),
 });
 
-/** The page, with a canvas of its own per instance. */
-export const Page = Component.provide(PageView, Stage.layer, { local: true });
+/** The page, with a stage of its own per instance. */
+export const Page = Component.provide(PageView, Play.layer, { local: true });

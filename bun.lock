@@ -127,6 +127,7 @@
       "name": "@arcadekit/effect-ui",
       "version": "0.0.0",
       "devDependencies": {
+        "@arcadekit/net": "workspace:^",
         "@effect/platform-browser": "~4.1.4",
         "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
         "arcadekit": "workspace:^",
