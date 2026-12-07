@@ -56,6 +56,39 @@ describe("saving and replaying", () => {
         });
         expect(hex(yield* Replay.encode(recording))).toBe(recordingBytes);
 
+        // What the peers of a session ordered by a host say.
+        const played = {
+          first: 7,
+          actions: [{ name: "g/Move", payload: { dx: 1 } }],
+          heard: 10,
+        };
+        const playedBytes =
+          "2021998c253e55295cf20e1401120003107b226478223a317d0c672f4d6f766514";
+        expect(hex(yield* Message.encodePlayed(played))).toBe(playedBytes);
+        expect(Message.decodePlayed(bytesOf(playedBytes))).toEqual(
+          Exit.succeed(played)
+        );
+        const turn = {
+          tick: 12,
+          actions: [{ from: "bob", name: "g/Move", payload: { dx: 1 } }],
+          hashChecks: [{ tick: 13, hash: 4_294_967_295 }],
+          made: message.made,
+        };
+        const turnBytes =
+          "4521ddd39ff6065e833d03180c010a0003021a0afeffffff1f1801160007107b226478223a317d0c672f4d6f766506626f62130109020361646103626f62c601027631017800";
+        expect(hex(yield* Message.encodeTurn(turn))).toBe(turnBytes);
+        expect(Message.decodeTurn(bytesOf(turnBytes))).toEqual(
+          Exit.succeed(turn)
+        );
+        // Each is read only as itself.
+        expect(Exit.isFailure(Message.decodeTurn(bytesOf(playedBytes)))).toBe(
+          true
+        );
+        expect(Exit.isFailure(Message.decodePlayed(bytesOf(turnBytes)))).toBe(
+          true
+        );
+        expect(Exit.isFailure(Message.decode(bytesOf(turnBytes)))).toBe(true);
+
         // An envelope is read by relays deployed on their own, which a change
         // of its layout would have to be deployed with.
         const envelope = {
