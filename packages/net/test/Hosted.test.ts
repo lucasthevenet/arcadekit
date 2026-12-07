@@ -25,7 +25,7 @@ import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
 /** A peer of a game a host orders, connected to the channel "arena" of its room. */
 interface Seat {
   readonly name: string;
-  readonly session: Session.Session<Parts["e"], Parts["hu"]>;
+  readonly session: Session.Hosted<Parts["e"], Parts["hu"]>;
   readonly connected: Session.Connected<Parts["e"], Parts["hu"]>;
 }
 
@@ -501,8 +501,12 @@ describe("a session ordered by a host", () => {
         }).pipe(Seed.withSeed(5));
         expect([session.delay, session.ahead, session.lead]).toEqual([0, 0, 0]);
         expect(session.waitingFor).toEqual(["grace"]);
-        // What it says is carried by a channel, and not in a Message.
-        expect(() => session.outgoing()).toThrow(/Session\.connect/u);
+        // Its connection carries what it says: it says no Message itself.
+        expect(session).not.toHaveProperty("receive");
+        // @ts-expect-error a session a host orders receives no Message
+        void session.receive;
+        // @ts-expect-error nor has one to send
+        void session.outgoing;
         // A host the compiler knows is none of the peers doesn't compile.
         void Session.make(CoinGame, {
           me: "ada",

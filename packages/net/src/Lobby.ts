@@ -298,7 +298,7 @@ export interface Lobby<A, P = undefined> {
    * start's.
    */
   readonly connect: <E, HU>(
-    session: Session.Session<E, HU>,
+    session: Session.Session<E, HU> | Session.Hosted<E, HU>,
     options?: Omit<Session.ConnectOptions, "channel">
   ) => Effect.Effect<Session.Connected<E, HU>, never, Scope.Scope>;
 }

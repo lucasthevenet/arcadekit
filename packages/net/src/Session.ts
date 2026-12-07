@@ -303,6 +303,7 @@ export interface Session<E = never, HU = never> extends Paced<
    * them.
    *
    * A session a host orders can't leave yet, and dies: close its connection.
+   * Its peers come and go as later releases say.
    */
   readonly leave: Effect.Effect<void>;
   /**
@@ -312,10 +313,6 @@ export interface Session<E = never, HU = never> extends Paced<
    * without it makes the next tick go back and run again from there. What a
    * first message says its peer was made with is compared with what this one
    * was made with, whoever sent it.
-   *
-   * A session a host orders says what isn't a `Message.Message`, and only
-   * `Session.connect` carries it: its `receive`, `outgoing` and `resend`
-   * throw.
    */
   readonly receive: (message: Message.Message) => void;
   /**
@@ -418,6 +415,23 @@ export interface Session<E = never, HU = never> extends Paced<
   readonly close: Effect.Effect<void>;
 }
 
+/**
+ * One peer of a game that one of its peers orders, its host, as
+ * `Session.make` makes it when given `host`: the host itself, or one of the
+ * others. It is what a `Session` is, with no `receive`, `outgoing` or
+ * `resend`: what it says isn't a `Message.Message`, and only its connection
+ * carries it. A driver steps it as it steps a `Session`:
+ * `Driver.frames(yield* Session.connect(session, room, { channel: "arena" }))`.
+ *
+ * @typeParam E What a tick of its app can fail with.
+ * @typeParam HU The actions its handlers accept.
+ * @category Models
+ */
+export interface Hosted<E = never, HU = never> extends Omit<
+  Session<E, HU>,
+  "receive" | "outgoing" | "resend"
+> {}
+
 /** Orders text by code unit, which is the same on every machine. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -481,7 +495,10 @@ const simulates = (
 /**
  * Makes a session and the app it steps. Every peer of the game makes its
  * session alike: with the same game, the same seed or save, the same
- * `alike`, the same `hz` and the same names.
+ * `alike`, the same `hz`, the same names and the same `host`, or none.
+ * Given a `host`, it makes a `Session.Hosted`, and otherwise a
+ * `Session.Session`. Given options the compiler can't tell have a `host`,
+ * it makes either.
  *
  * The session begins at whatever tick its app does, so a game can continue
  * from a save every peer loaded. It fails with what `App.make` fails with.
@@ -510,7 +527,41 @@ const simulates = (
  *
  * @category Constructors
  */
-export const make = <
+export function make<
+  S extends App.Systems = readonly [],
+  H extends App.Handlers = readonly [],
+  P extends App.Plugins = readonly [],
+  SV extends Save.Save | undefined = undefined,
+  Me extends string = string,
+  const Others extends readonly string[] = readonly string[],
+>(
+  game: App.Game<S, H, P>,
+  options: Options<SV, Me, Others> & {
+    readonly host?: undefined;
+  } & Distinct<Me, Others>
+): Effect.Effect<
+  Session<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P>
+>;
+export function make<
+  S extends App.Systems = readonly [],
+  H extends App.Handlers = readonly [],
+  P extends App.Plugins = readonly [],
+  SV extends Save.Save | undefined = undefined,
+  Me extends string = string,
+  const Others extends readonly string[] = readonly string[],
+>(
+  game: App.Game<S, H, P>,
+  options: Options<SV, Me, Others> & {
+    readonly host: NoInfer<Me | Others[number]>;
+  } & Distinct<Me, Others>
+): Effect.Effect<
+  Hosted<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P>
+>;
+export function make<
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
@@ -521,11 +572,26 @@ export const make = <
   game: App.Game<S, H, P>,
   options: Options<SV, Me, Others> & Distinct<Me, Others>
 ): Effect.Effect<
-  Session<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  | Session<App.TickError<S, P>, App.AllHandlers<H, P>>
+  | Hosted<App.TickError<S, P>, App.AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
-> =>
-  Effect.suspend(() => {
+>;
+export function make<
+  S extends App.Systems,
+  H extends App.Handlers,
+  P extends App.Plugins,
+  SV extends Save.Save | undefined,
+>(
+  game: App.Game<S, H, P>,
+  options: Options<SV>
+): Effect.Effect<
+  | Session<App.TickError<S, P>, App.AllHandlers<H, P>>
+  | Hosted<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P>
+> {
+  return Effect.suspend(() => {
     // What this peer issued and has not put in a message yet.
     const issued: Message.Issued[] = [];
     return Effect.flatMap(
@@ -543,7 +609,9 @@ export const make = <
         // Options that describe no game throw, and the app made for them goes.
         Effect.onError(
           Effect.sync(
-            (): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
+            ():
+              | Session<App.TickError<S, P>, App.AllHandlers<H, P>>
+              | Hosted<App.TickError<S, P>, App.AllHandlers<H, P>> => {
               const told = {
                 game: simulates(game, reins.app.systemOrder),
                 alike: options.alike,
@@ -579,6 +647,7 @@ export const make = <
         )
     );
   });
+}
 
 /**
  * Makes the app of a maker that starts a new game only from the seed it was
@@ -606,14 +675,16 @@ const seeded = <A, E, R>(
  * A session connected to a channel of a room: the session, which a driver
  * steps, and who the channel has said is away. A program that runs it with
  * `Driver.run` is handed it in `ready`, and reads from it what a player is
- * shown: its app, `waitingFor`, `away`, `drifted` and `confirmed`.
+ * shown: its app, `waitingFor`, `away`, `drifted` and `confirmed`. It is the
+ * same for both kinds of session, and has no `receive`, `outgoing` or
+ * `resend`, since it says what the session says itself.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
  * @category Models
  */
 export interface Connected<E = never, HU = never> extends Omit<
-  Session<E, HU>,
+  Hosted<E, HU>,
   "tick" | "leave"
 > {
   /**
@@ -725,7 +796,7 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
  *
  * It reads each message from the bytes `Message.encode` writes, and drops
  * what isn't one, and a message that names another sender than the one the
- * relay vouched for. A session a host orders says the bytes
+ * relay vouched for. A `Session.Hosted` says the bytes
  * `Message.encodePlayed` writes to its host alone, and the host says the
  * bytes `Message.encodeTurn` writes to every peer.
  *
@@ -742,7 +813,7 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
  * @category Running
  */
 export const connect = <E, HU>(
-  session: Session<E, HU>,
+  session: Session<E, HU> | Hosted<E, HU>,
   room: Room.Room,
   options: ConnectOptions
 ): Effect.Effect<Connected<E, HU>, never, Scope.Scope> =>
