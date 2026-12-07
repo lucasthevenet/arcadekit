@@ -644,26 +644,32 @@ describe("a session connected to a channel", () => {
   );
 
   it.effect(
-    "drops a message that names another sender than the one the room vouches for",
+    "drops a message that names another player than the one the room vouches for",
     () =>
       Effect.gen(function* () {
         const hub = Room.makeHub();
         const grace = yield* (yield* hub.join("grace")).channel("game");
+        const edsger = yield* hub.join("edsger");
         const [ada] = (yield* seated(
           ["ada"],
           (name) => hub.join(name),
           undefined,
           undefined,
-          ["ada", "grace"]
+          ["ada", "edsger", "grace"]
         )) as [Seat];
-        // Grace speaks for edsger, and for herself.
-        for (let tick = 0; tick <= 2; tick++) {
-          yield* grace.send(yield* Message.encode(message("edsger", tick)));
-        }
-        yield* ada.connected.tick();
-        expect(ada.session.waitingFor).toEqual(["grace"]);
+        // Grace speaks for herself, and for edsger, a player who says nothing.
         for (let tick = 0; tick <= 2; tick++) {
           yield* grace.send(yield* Message.encode(message("grace", tick)));
+          yield* grace.send(yield* Message.encode(message("edsger", tick)));
+        }
+        for (let i = 0; i < 3; i++) {
+          expect(yield* ada.connected.tick()).toBe(false);
+        }
+        expect(ada.session.waitingFor).toEqual(["edsger"]);
+        // Edsger speaks for himself.
+        const game = yield* edsger.channel("game");
+        for (let tick = 0; tick <= 2; tick++) {
+          yield* game.send(yield* Message.encode(message("edsger", tick)));
         }
         expect(yield* ada.connected.tick()).toBe(true);
       })
