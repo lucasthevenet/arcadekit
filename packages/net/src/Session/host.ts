@@ -111,6 +111,14 @@ const AHEAD = 4 * FRAME;
  */
 const CATCH_UP = 4;
 
+/**
+ * How many seconds of its ticks a peer that hears turns from a peer other
+ * than its host, and none from its host, waits for its host's before it
+ * stops with `Drift.Unlike`: time for a host that began a little after the
+ * other.
+ */
+const DOUBT = 3;
+
 /** What a session dies with when its player issues more than a turn carries. */
 const tooLarge = (me: string, { action, size }: Sized): Error =>
   new Error(
@@ -419,6 +427,12 @@ const following = <E, HU>(
   let resent = made.start;
   let outbox: Played[] = [];
   let started = false;
+  // Whether its host has sent it a turn; and if not, the first turn that
+  // says what its host was made with from another peer, which orders a game
+  // too, and how many ticks this peer has waited since for its own host's.
+  let hosted = false;
+  let other: { readonly from: string; readonly made: Made } | undefined;
+  let waited = 0;
 
   /**
    * Says to the host what it issued from number `first` on, in as many
@@ -466,6 +480,15 @@ const following = <E, HU>(
     if (!started) {
       started = true;
       drift.took(app.time.tick, yield* begun(app));
+    }
+    // Another peer orders a game, and its own host none: once its host had
+    // the time to begin, the two disagree on who orders it.
+    if (other !== undefined && !hosted && ++waited >= DOUBT * made.hz) {
+      drift.told(other.from, other.made);
+    }
+    const stopped = drift.drifted;
+    if (stopped !== undefined) {
+      return yield* Exit.fail(stopped);
     }
     yield* app.input();
     // A session writes every payload in its JSON form.
@@ -536,10 +559,30 @@ const following = <E, HU>(
     tick,
     wire: {
       hear(from, bytes) {
-        const turn = from === host ? Message.decodeTurn(bytes) : undefined;
-        if (turn === undefined || Exit.isFailure(turn)) {
+        const turn = Message.decodeTurn(bytes);
+        if (Exit.isFailure(turn)) {
+          // A host made with no host says a Message instead, and in its
+          // first what it was made with.
+          const message = from === host ? Message.decode(bytes) : undefined;
+          if (
+            message === undefined ||
+            Exit.isFailure(message) ||
+            message.value.made === undefined
+          ) {
+            return false;
+          }
+          drift.told(host, message.value.made);
+          return true;
+        }
+        if (from !== host) {
+          // Another peer orders a game: what it was made with, for if this
+          // peer's host never does.
+          if (turn.value.made !== undefined) {
+            other ??= { from, made: turn.value.made };
+          }
           return false;
         }
+        hosted = true;
         const { hashChecks, made: theirs, tick: at } = turn.value;
         if (theirs !== undefined) {
           drift.told(host, theirs);
@@ -584,7 +627,7 @@ export const build = <E, HU>(
 ): Hosted<E, HU> => {
   const { app } = reins;
   const { host, me } = options;
-  const made = madeOf(options, app.time.tick);
+  const made: Made = { ...madeOf(options, app.time.tick), host };
   if (!made.peers.includes(host)) {
     throw new Error(
       `A session's host is one of its peers, and "${host}" is not one of the peers, ${made.peers.join(", ")}. Give every peer the same host, one of me and others.`
