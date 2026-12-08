@@ -55,8 +55,8 @@ export const hold = (session: object, wire: Wire): void => {
 /**
  * The wire of a session that every peer orders: what its own calls say,
  * each to every other peer, and every peer that hasn't left awaited. A turn
- * that says what its host was made with goes to `told`: a peer that hears
- * one disagrees with that host on who orders the game.
+ * from a peer it awaits that says what that peer was made with goes to
+ * `told`: the two disagree on who orders the game.
  *
  * @internal
  */
@@ -73,12 +73,19 @@ export const everyPeer = <E, HU>(
         to: undefined,
       }))
     );
+  const awaits = (peer: string): boolean =>
+    !session.left.includes(session.me) && !session.left.includes(peer);
   return {
     hear(from, bytes) {
       const message = Message.decode(bytes);
       if (Exit.isFailure(message)) {
         const turn = Message.decodeTurn(bytes);
-        if (Exit.isFailure(turn) || turn.value.made === undefined) {
+        if (
+          Exit.isFailure(turn) ||
+          turn.value.made === undefined ||
+          !session.peers.includes(from) ||
+          !awaits(from)
+        ) {
           return false;
         }
         told?.(from, turn.value.made);
@@ -93,8 +100,7 @@ export const everyPeer = <E, HU>(
     },
     outgoing: () => Effect.suspend(() => said(session.outgoing())),
     again: () => Effect.suspend(() => said(session.resend())),
-    awaits: (peer) =>
-      !session.left.includes(session.me) && !session.left.includes(peer),
+    awaits,
   };
 };
 
@@ -170,8 +176,16 @@ export const connection = <E, HU>(
               )
             )
       );
-      // Per peer away, the connection's tick it was said to go at.
-      const away = new Map<string, number>();
+      // Per peer away, the connection's tick it was said to go at. A peer of
+      // a session a host orders waits for its host from the first tick: one
+      // that never comes is away as one that went.
+      const away = new Map<string, number>(
+        "receive" in session
+          ? []
+          : session.peers
+              .filter((peer) => peer !== session.me && wire.awaits(peer))
+              .map((peer) => [peer, 0])
+      );
       const allowed = (awayFor / 1000) * session.hz;
       let ticks = 0;
       const names = (peers: Iterable<string>): string[] =>

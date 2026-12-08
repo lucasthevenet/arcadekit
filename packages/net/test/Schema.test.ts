@@ -80,6 +80,15 @@ describe("saving and replaying", () => {
         expect(Message.decodeTurn(bytesOf(turnBytes))).toEqual(
           Exit.succeed(turn)
         );
+        // A peer that isn't the host answers a Played with what it was made
+        // with alone.
+        const made = turn.made;
+        const madeBytes =
+          "20215502fb5f293357530309020361646103626f62c60102763101780003626f62";
+        expect(hex(yield* Message.encodeMade(made))).toBe(madeBytes);
+        expect(Message.decodeMade(bytesOf(madeBytes))).toEqual(
+          Exit.succeed(made)
+        );
         // Each is read only as itself.
         expect(Exit.isFailure(Message.decodeTurn(bytesOf(playedBytes)))).toBe(
           true
@@ -88,6 +97,16 @@ describe("saving and replaying", () => {
           true
         );
         expect(Exit.isFailure(Message.decode(bytesOf(turnBytes)))).toBe(true);
+        for (const other of [messageBytes, playedBytes, turnBytes]) {
+          expect(Exit.isFailure(Message.decodeMade(bytesOf(other)))).toBe(true);
+        }
+        expect(Exit.isFailure(Message.decode(bytesOf(madeBytes)))).toBe(true);
+        expect(Exit.isFailure(Message.decodePlayed(bytesOf(madeBytes)))).toBe(
+          true
+        );
+        expect(Exit.isFailure(Message.decodeTurn(bytesOf(madeBytes)))).toBe(
+          true
+        );
 
         // An envelope is read by relays deployed on their own, which a change
         // of its layout would have to be deployed with.

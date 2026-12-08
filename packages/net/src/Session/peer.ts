@@ -113,8 +113,9 @@ type Standing =
  * with an `issued` that fills it, and the peer empties it. It is the one
  * session there is: one that predicts no tick has an `ahead` of 0. Its
  * `close` closes the app, and its `app` is the reins'. Its connection
- * carries its messages, and stops it with `Drift.Unlike` on a turn of a
- * host, which orders a game this peer was made to order with the others.
+ * carries its messages, and stops it with `Drift.Unlike` on a turn from
+ * one of its peers, which orders a game as a host that this peer was made
+ * to order with the others.
  *
  * @internal
  */
