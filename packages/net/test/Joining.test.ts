@@ -2989,14 +2989,19 @@ describe("the save a peer that joins is sent", () => {
     "goes on to a peer as it loads, whatever a word under an earlier ask of its name says it has, which a crash left on the wire",
     () =>
       Effect.gen(function* () {
-        // A save of a few pieces, one every other tick, and a way to say
-        // what Ada's ask before this one said.
+        // A save of more than two windows, one piece every other tick, so
+        // that the host sends what is past the first as she says she has
+        // it, and a way to say what Ada's ask before this one said.
         const hub = Hub.make({ delay: 1 });
         const said: Uint8Array[] = [];
         let channel: Room.Channel | undefined;
         const host = yield* hosting(hub, "arena", { awayFor: 2000 });
-        yield* host.app.enqueue(Pile, { count: 20_000 });
+        yield* host.app.enqueue(Pile, { count: 160_000 });
         yield* host.tick();
+        const of = Math.ceil(
+          Save.encode(yield* Save.make(host.app)).length / PIECE
+        );
+        expect(of).toBeGreaterThan(32);
         const room = slowly(saying(yield* hub.join("ada"), said), 2);
         const ada = {
           ...room,
@@ -3029,11 +3034,8 @@ describe("the save a peer that joins is sent", () => {
         let told = false;
         for (let step = 0; done === undefined; step++) {
           expect(step).toBeLessThan(10 * HZ);
-          if (
-            !told &&
-            kit(host.app.actionLog, Session.Joined.name).includes("ada")
-          ) {
-            // Her ask before said it has all of a save, as it loads this one.
+          if (!told && room.pieces() === 1) {
+            // Her ask before said it has all of a save, as she loads this one.
             told = true;
             const { id } = askIn(said);
             yield* channel!.send(
@@ -3049,7 +3051,7 @@ describe("the save a peer that joins is sent", () => {
           yield* Effect.yieldNow;
         }
         expect(told).toBe(true);
-        expect(room.pieces()).toBeGreaterThan(1);
+        expect(room.pieces()).toBe(of);
         expect(failure(done)).toBeUndefined();
         expect(leaving(host.app.actionLog)).toEqual([]);
       }).pipe(Effect.scoped)
