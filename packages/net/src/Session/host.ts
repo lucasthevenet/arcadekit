@@ -98,19 +98,19 @@ export const sizeOf = (action: Ordered): Exit.Exit<Sized, Schema.SchemaError> =>
 
 /**
  * The most bytes of one peer's actions the host holds, of what came that it
- * hasn't put on a turn: sixteen frames. A peer sends no more than that of
- * what it hasn't found on a turn. Past it, the host takes nothing more that
- * the peer sends until it has put some on turns, and the peer sends the
- * rest again.
+ * hasn't put on a turn, in order or ahead of one it is missing: sixteen
+ * frames. Past it, the host takes nothing more that the peer sends until it
+ * has put some on turns, and the peer sends the rest again.
+ *
+ * A peer sends no more than this of its actions, counted from the first it
+ * hasn't found on a turn. The host has put on turns every action the peer
+ * has found there, so all it holds of the peer lies within those bytes, and
+ * the action it is missing always has room. Both reckon an action's bytes with
+ * `sizeOf`, from the same name and payload. A peer that writes its own
+ * frames and fills this with actions ahead of one it never sends holds up
+ * its own actions alone.
  */
 const HOLD = 16 * FRAME;
-
-/**
- * Of those, the most bytes of actions that came ahead of one of the peer's
- * that the host is missing: four frames. Past it, the host takes no more of
- * them, and the peer sends them again after the one it is missing.
- */
-const AHEAD = 4 * FRAME;
 
 /**
  * The most of the host's turns a peer runs in one tick. A peer one or two
@@ -161,9 +161,8 @@ interface Sender {
   readonly queue: Sized[];
   /** What came ahead of the action numbered `next`, by number. */
   readonly ahead: Map<number, Sized>;
-  /** The bytes `queue` and `ahead` take together, and `ahead` alone. */
+  /** The bytes `queue` and `ahead` take together: for another peer, `HOLD` at most. */
   bytes: number;
-  bytesAhead: number;
 }
 
 /** Queues `sized` as the sender's next action, then those that came ahead of it. */
@@ -176,7 +175,6 @@ const queue = (sender: Sender, sized: Sized): void => {
     early = sender.ahead.get(sender.next)
   ) {
     sender.ahead.delete(sender.next++);
-    sender.bytesAhead -= early.size;
     sender.queue.push(early);
   }
 };
@@ -237,7 +235,7 @@ const hosting = <E, HU>(
   const senders = new Map(
     peers.map((name): [string, Sender] => [
       name,
-      { next: 0, queue: [], ahead: new Map(), bytes: 0, bytesAhead: 0 },
+      { next: 0, queue: [], ahead: new Map(), bytes: 0 },
     ])
   );
   const order = Array.from(senders.values());
@@ -342,19 +340,16 @@ const hosting = <E, HU>(
             continue;
           }
           const measured = sizeOf({ from, ...action });
-          const early = numbered > sender.next;
           if (
             Exit.isFailure(measured) ||
-            sender.bytes + measured.value.size > HOLD ||
-            (early && sender.bytesAhead + measured.value.size > AHEAD)
+            sender.bytes + measured.value.size > HOLD
           ) {
             break;
           }
           const sized = measured.value;
           sender.bytes += sized.size;
-          if (early) {
+          if (numbered > sender.next) {
             sender.ahead.set(numbered, sized);
-            sender.bytesAhead += sized.size;
           } else {
             queue(sender, sized);
           }

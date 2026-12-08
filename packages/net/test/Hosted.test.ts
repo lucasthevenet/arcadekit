@@ -141,6 +141,51 @@ const twice = (seed: number) => {
   };
 };
 
+/**
+ * A room whose channels bring one frame in four that arrives twice, and hold
+ * one in three back for one to four receives, as `dice` say.
+ */
+const unsteady = (room: Room.Room, dice: Rng): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => {
+      let receives = 0;
+      let held: { readonly at: number; readonly said: Room.Said }[] = [];
+      return {
+        send: channel.send,
+        receive: () =>
+          Effect.map(channel.receive(), (all) => {
+            receives++;
+            const now: (Room.Said | Message.Notice)[] = [];
+            for (const one of all) {
+              if (!("bytes" in one)) {
+                now.push(one);
+                continue;
+              }
+              for (
+                let copies = dice.int(0, 3) === 0 ? 2 : 1;
+                copies > 0;
+                copies--
+              ) {
+                if (dice.int(0, 2) === 0) {
+                  held.push({ at: receives + dice.int(1, 4), said: one });
+                } else {
+                  now.push(one);
+                }
+              }
+            }
+            const due = held.filter(({ at }) => at <= receives);
+            held = held.filter(({ at }) => at > receives);
+            return [...now, ...due.map(({ said }) => said)];
+          }),
+      };
+    }),
+});
+
 /** A room whose channels add the bytes of each frame they send to `sent`, by its peer. */
 const counting = (room: Room.Room, sent: Map<string, number>): Room.Room => ({
   me: room.me,
@@ -176,6 +221,8 @@ const seated = (
     readonly seats?: readonly string[];
     /** Where to add the bytes each peer sends, by name, if anywhere. */
     readonly sent?: Map<string, number>;
+    /** What each peer's room is changed into, if anything. */
+    readonly around?: (room: Room.Room) => Room.Room;
   } = {}
 ): Effect.Effect<Seat[], never, Scope.Scope> =>
   Effect.gen(function* () {
@@ -199,8 +246,9 @@ const seated = (
           ? counted
           : relayed(counted, options.refused);
       const arrived = options.arrived?.[name];
-      const room =
+      const changed =
         arrived === undefined ? relaying : changing(relaying, arrived);
+      const room = options.around?.(changed) ?? changed;
       const connected = yield* Session.connect(session, room, {
         channel: options.channel ?? "arena",
         ...(options.awayFor === undefined ? {} : { awayFor: options.awayFor }),
@@ -327,19 +375,25 @@ const LONG_CHANNEL = `${"€".repeat(341)}a`;
 const upTo = (count: number) => Array.from({ length: count }, (_, at) => at);
 
 /**
- * The host of a game "mallory" plays, a peer that writes what it sends
- * itself; `send`, which sends the host whispers numbered from `first`, of
- * `lengths` characters, each in a frame of its own; and `step`, which steps
- * the hub and then the host.
+ * The host and ada, peers of a game "mallory" plays, a peer that writes what
+ * it sends itself; `send`, which sends the host whispers numbered from
+ * `first`, of `lengths` characters, each in a frame of its own; and `step`,
+ * which steps the hub and then the host and ada.
  */
 const malloryOf = Effect.fnUntraced(function* () {
   const hub = Hub.make();
-  const [host] = (yield* seated(hub, ["arena", "ada", "mallory"], "arena", {
-    seats: ["arena", "ada"],
-  })) as [Seat];
+  const [host, ada] = (yield* seated(
+    hub,
+    ["arena", "ada", "mallory"],
+    "arena",
+    {
+      seats: ["arena", "ada"],
+    }
+  )) as [Seat, Seat];
   const mallory = yield* (yield* hub.join("mallory")).channel("arena");
   return {
     host,
+    ada,
     send: (first: number, lengths: readonly number[]) =>
       Effect.forEach(
         lengths,
@@ -358,12 +412,7 @@ const malloryOf = Effect.fnUntraced(function* () {
           ),
         { discard: true }
       ),
-    step: Effect.fnUntraced(function* (steps: number) {
-      for (let step = 0; step < steps; step++) {
-        hub.step();
-        yield* host.connected.tick();
-      }
-    }),
+    step: (steps: number) => play(hub, [host, ada], steps),
   };
 });
 
@@ -1140,31 +1189,60 @@ describe("a session ordered by a host", () => {
   );
 
   it.effect(
-    "holds four frames of what a peer sent ahead of one it is missing, 245,760 bytes, and takes nothing more ahead of it",
+    "holds what a peer sent ahead of one it is missing within the same sixteen frames, so that the one it is missing has room when it comes",
     () =>
       Effect.gen(function* () {
-        // Eight whispers of 30,720 bytes on a turn, numbered from 1, ahead of
-        // the one numbered 0: 245,760 bytes.
-        const exactly = Array.from({ length: 8 }, () => 30_680);
+        // Thirty-one whispers of 30,720 bytes on a turn, numbered from 1,
+        // ahead of the one numbered 0: with it, 983,040 bytes.
+        const exactly = Array.from({ length: 31 }, () => 30_680);
         const most = yield* malloryOf();
-        yield* most.send(1, [...exactly, 30_680]);
+        yield* most.send(1, exactly);
         yield* most.step(1);
-        expect(most.host.session.stats.held).toBe(8);
+        expect(most.host.session.stats.held).toBe(31);
         yield* most.send(0, [30_680]);
-        yield* most.step(20);
+        yield* most.step(40);
         expect(whispersBy(most.host.session.app.actionLog, "mallory")).toEqual(
-          upTo(9)
+          upTo(32)
         );
-        // A byte more than 245,760, and it holds one fewer.
+        // A byte more than 983,040, and the one it is missing has no room.
         const over = yield* malloryOf();
         yield* over.send(1, [...exactly.slice(1), 30_681]);
-        yield* over.step(1);
-        expect(over.host.session.stats.held).toBe(7);
+        yield* over.send(0, [30_680]);
+        yield* over.step(40);
+        expect(over.host.session.stats.held).toBe(31);
+        expect(whispersBy(over.host.session.app.actionLog, "mallory")).toEqual(
+          []
+        );
       }).pipe(Effect.scoped)
   );
 
   it.effect(
-    "holds at most four frames of what a peer sent ahead of what it is missing, and takes it all once the rest comes",
+    "holds up the actions of a peer alone when it fills what the host holds of it with actions ahead of one it never sends",
+    () =>
+      Effect.gen(function* () {
+        const { host, ada, send, step } = yield* malloryOf();
+        // Thirty-two whispers numbered from 1, 983,040 bytes, and never the
+        // one numbered 0.
+        yield* send(
+          1,
+          Array.from({ length: 32 }, () => 30_680)
+        );
+        for (let at = 0; at < 30; at++) {
+          yield* send(33 + at, [10]);
+          yield* host.session.app.enqueue(Drop, { by: "ada", value: at });
+          yield* ada.session.app.enqueue(Drop, { by: "ada", value: at });
+          yield* step(1);
+        }
+        yield* step(5);
+        expect(host.session.stats.held).toBe(32);
+        expect(whispersBy(host.session.app.actionLog, "mallory")).toEqual([]);
+        expect(dropsBy(host.session.app.actionLog, "arena")).toEqual(upTo(30));
+        expect(dropsBy(host.session.app.actionLog, "ada")).toEqual(upTo(30));
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "holds what a peer sent ahead of what it is missing, and takes it all once the rest comes",
     () =>
       Effect.gen(function* () {
         const hub = Hub.make();
@@ -1198,8 +1276,7 @@ describe("a session ordered by a host", () => {
         }
         hub.step();
         yield* host.connected.tick();
-        expect(host.session.stats.held).toBeGreaterThan(0);
-        expect(host.session.stats.held * 10_000).toBeLessThanOrEqual(4 * FRAME);
+        expect(host.session.stats.held).toBe(30);
         // Then every one, in order.
         for (let first = 0; first < 130; first += 5) {
           yield* played(first);
@@ -1214,6 +1291,55 @@ describe("a session ordered by a host", () => {
           upTo(130)
         );
       }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "fills each turn with what a peer that issues more than a turn carries sent, over a wire that brings some frames twice and holds some back",
+    () =>
+      Effect.gen(function* () {
+        for (const seed of [1, 2, 3]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: { min: 0, max: 4 }, seed });
+              const dice = new Rng(seed);
+              const seats = yield* seated(
+                hub,
+                ["arena", "ada", "grace"],
+                "arena",
+                { around: (room) => unsteady(room, dice) }
+              );
+              const [host, , grace] = seats as [Seat, Seat, Seat];
+              // Thirty whispers a tick, where a turn carries twenty, so that
+              // she has more than her host holds of her from the first second.
+              let issued = 0;
+              let before = 0;
+              for (let step = 0; step < 400; step++) {
+                for (let at = 0; at < 30; at++) {
+                  yield* grace.session.app.enqueue(
+                    Whisper,
+                    whisper(issued++, 3000)
+                  );
+                }
+                yield* play(hub, seats, 1);
+                if (step === 99) {
+                  before = whispersBy(
+                    host.session.app.actionLog,
+                    "grace"
+                  ).length;
+                }
+              }
+              // Each of the 300 turns after the first hundred is full.
+              const landed = whispersBy(host.session.app.actionLog, "grace");
+              expect(
+                (landed.length - before) / (300 * 20),
+                `seed ${seed}`
+              ).toBeGreaterThan(0.95);
+              expect(landed).toEqual(upTo(landed.length));
+            })
+          );
+        }
+      }),
+    60_000
   );
 
   it.effect(
@@ -1689,115 +1815,136 @@ describe("a session ordered by a host", () => {
 });
 
 describe("the bytes a session a host orders reckons a frame takes", () => {
-  it("reckons no turn, and nothing a peer sends its host, smaller than it is, whatever its actions", () => {
-    const dice = new Rng(725);
-    const characters = ["a", "é", "€", "𝄞", " ", "0", '"'];
-    const text = (length: number) =>
-      Array.from(
-        { length },
-        () => characters[dice.int(0, characters.length - 1)]
-      ).join("");
-    const payload = (depth: number): unknown => {
-      const roll = dice.int(0, 9);
-      if (depth > 2 || roll < 2) {
-        return dice.int(-1e9, 1e9) / (roll === 0 ? 7 : 1);
-      } else if (roll === 2) {
-        return dice.int(0, 1) === 0;
-      } else if (roll === 3) {
-        return null;
-      } else if (roll < 6) {
-        return text(dice.int(0, roll === 5 ? 3000 : 20));
-      } else if (roll < 8) {
-        return Array.from({ length: dice.int(0, 4) }, () => payload(depth + 1));
-      }
-      return Object.fromEntries(
-        Array.from({ length: dice.int(0, 4) }, () => [
-          text(dice.int(0, 6)),
-          payload(depth + 1),
-        ])
-      );
-    };
-    /** A whole number up to the greatest a frame says. */
-    const large = () =>
-      dice.int(0, 2_097_151) * 4_294_967_296 + dice.int(0, 4_294_967_295);
-    /** What `exit` holds, or a failure of the test. */
-    const sure = <A>(exit: Exit.Exit<A, unknown>): A => {
-      if (Exit.isFailure(exit)) {
-        throw new Error("A length the test asked for failed.");
-      }
-      return exit.value;
-    };
-    // The size of each action, by what it is: many are alike.
-    const sizes = new Map<string, number>();
-    const measured = (action: Message.Turn["actions"][number]) => {
-      const key = JSON.stringify(action);
-      const size = sizes.get(key) ?? sure(sizeOf(action)).size;
-      sizes.set(key, size);
-      return size;
-    };
-    for (let round = 0; round < 60; round++) {
-      const mode = round % 3;
-      // Up to 64 peers, with names up to 64 characters; or one, "a".
-      const peers =
-        mode === 0
-          ? Array.from(
-              { length: dice.int(1, 64) },
-              (_, at) => `${text(dice.int(0, 60))}${at}`
-            )
-          : ["a"];
-      const distinct = dice.int(64, 8200);
-      const made: Message.Made = {
-        game: dice.int(0, 4_294_967_295),
-        hz: dice.int(1, 240) / 7,
-        peers,
-        start: large(),
-        host: peers[0]!,
-      };
-      const first = dice.int(0, 3) === 0;
-      const head = headOf(first ? made : undefined);
-      // As the host fills a turn: what fits, of what comes. Payloads of any
-      // kind; or small ones, so that a turn carries thousands; or a great
-      // many names of actions, then empty ones, which a turn writes again
-      // by where it first wrote them.
-      const actions: Message.Turn["actions"][number][] = [];
-      let sum = 0;
-      for (let tries = 0; tries < 8000; tries++) {
-        const action = {
-          from: peers[dice.int(0, peers.length - 1)]!,
-          name:
-            mode === 2
-              ? tries < distinct
-                ? String(tries)
-                : ""
-              : `game/${text(dice.int(0, mode === 1 ? 1 : 12))}`,
-          payload: mode === 0 ? payload(0) : dice.int(0, 9),
+  it.effect(
+    "reckons no turn, and nothing a peer sends its host, smaller than it is, and each action on the host as on its peer, whatever its actions",
+    () =>
+      Effect.gen(function* () {
+        const dice = new Rng(725);
+        const characters = ["a", "é", "€", "𝄞", " ", "0", '"'];
+        const text = (length: number) =>
+          Array.from(
+            { length },
+            () => characters[dice.int(0, characters.length - 1)]
+          ).join("");
+        const payload = (depth: number): unknown => {
+          const roll = dice.int(0, 9);
+          if (depth > 2 || roll < 2) {
+            return dice.int(-1e9, 1e9) / (roll === 0 ? 7 : 1);
+          } else if (roll === 2) {
+            return dice.int(0, 1) === 0;
+          } else if (roll === 3) {
+            return null;
+          } else if (roll < 6) {
+            return text(dice.int(0, roll === 5 ? 3000 : 20));
+          } else if (roll < 8) {
+            return Array.from({ length: dice.int(0, 4) }, () =>
+              payload(depth + 1)
+            );
+          }
+          return Object.fromEntries(
+            Array.from({ length: dice.int(0, 4) }, () => [
+              text(dice.int(0, 6)),
+              payload(depth + 1),
+            ])
+          );
         };
-        const size = measured(action);
-        if (head + sum + size <= FRAME) {
-          sum += size;
-          actions.push(action);
+        /** A whole number up to the greatest a frame says. */
+        const large = () =>
+          dice.int(0, 2_097_151) * 4_294_967_296 + dice.int(0, 4_294_967_295);
+        /** What `exit` holds, or a failure of the test. */
+        const sure = <A>(exit: Exit.Exit<A, unknown>): A => {
+          if (Exit.isFailure(exit)) {
+            throw new Error("A length the test asked for failed.");
+          }
+          return exit.value;
+        };
+        // The size of each action, by what it is: many are alike.
+        const sizes = new Map<string, number>();
+        const measured = (action: Message.Turn["actions"][number]) => {
+          const key = JSON.stringify(action);
+          const size = sizes.get(key) ?? sure(sizeOf(action)).size;
+          sizes.set(key, size);
+          return size;
+        };
+        for (let round = 0; round < 60; round++) {
+          const mode = round % 3;
+          // Up to 64 peers, with names up to 64 characters; or one, "a".
+          const peers =
+            mode === 0
+              ? Array.from(
+                  { length: dice.int(1, 64) },
+                  (_, at) => `${text(dice.int(0, 60))}${at}`
+                )
+              : ["a"];
+          const distinct = dice.int(64, 8200);
+          const made: Message.Made = {
+            game: dice.int(0, 4_294_967_295),
+            hz: dice.int(1, 240) / 7,
+            peers,
+            start: large(),
+            host: peers[0]!,
+          };
+          const first = dice.int(0, 3) === 0;
+          const head = headOf(first ? made : undefined);
+          // As the host fills a turn: what fits, of what comes. Payloads of any
+          // kind; or small ones, so that a turn carries thousands; or a great
+          // many names of actions, then empty ones, which a turn writes again
+          // by where it first wrote them.
+          const actions: Message.Turn["actions"][number][] = [];
+          let sum = 0;
+          for (let tries = 0; tries < 8000; tries++) {
+            const action = {
+              from: peers[dice.int(0, peers.length - 1)]!,
+              name:
+                mode === 2
+                  ? tries < distinct
+                    ? String(tries)
+                    : ""
+                  : `game/${text(dice.int(0, mode === 1 ? 1 : 12))}`,
+              payload: mode === 0 ? payload(0) : dice.int(0, 9),
+            };
+            const size = measured(action);
+            if (head + sum + size <= FRAME) {
+              sum += size;
+              actions.push(action);
+            }
+          }
+          const turn = sure(
+            turnLength({
+              tick: large(),
+              actions,
+              hashChecks: Array.from({ length: dice.int(0, 2) }, () => ({
+                tick: large(),
+                hash: dice.int(0, 4_294_967_295),
+              })),
+              ...(first ? { made } : {}),
+            })
+          );
+          expect(turn).toBeLessThanOrEqual(head + sum);
+          const said: Message.Played = {
+            first: large(),
+            actions: actions.map(({ name, payload }) => ({ name, payload })),
+            heard: large(),
+          };
+          expect(sure(playedLength(said))).toBeLessThanOrEqual(
+            PLAYED_HEAD + sum
+          );
+          // The host reckons each action it reads as the peer that sent it did.
+          const read = sure(
+            Message.decodePlayed(
+              yield* Effect.orDie(Message.encodePlayed(said))
+            )
+          );
+          expect(
+            read.actions.reduce(
+              (bytes, action, at) =>
+                bytes +
+                sure(sizeOf({ from: actions[at]!.from, ...action })).size,
+              0
+            )
+          ).toBe(sum);
         }
-      }
-      const turn = sure(
-        turnLength({
-          tick: large(),
-          actions,
-          hashChecks: Array.from({ length: dice.int(0, 2) }, () => ({
-            tick: large(),
-            hash: dice.int(0, 4_294_967_295),
-          })),
-          ...(first ? { made } : {}),
-        })
-      );
-      expect(turn).toBeLessThanOrEqual(head + sum);
-      const played = sure(
-        playedLength({
-          first: large(),
-          actions: actions.map(({ name, payload }) => ({ name, payload })),
-          heard: large(),
-        })
-      );
-      expect(played).toBeLessThanOrEqual(PLAYED_HEAD + sum);
-    }
-  }, 120_000);
+      }),
+    120_000
+  );
 });
