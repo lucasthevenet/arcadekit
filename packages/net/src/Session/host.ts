@@ -296,8 +296,6 @@ interface Pending {
   asked: number;
   /** Whether `admit` has begun for it. */
   begun: boolean;
-  /** The `admit` that runs for it, while it does. */
-  fiber: Fiber.Fiber<void> | undefined;
   /** Whether `admit` let it in, so that it waits for a turn. */
   admitted: boolean;
 }
@@ -411,6 +409,9 @@ export const order = <E, HU>(
   // on a turn, and how each `admit` ended.
   const pending = new Map<string, Pending>();
   const decided: Decided[] = [];
+  // Per name, the `admit` that runs for it, until its fiber has ended,
+  // interrupted or not: the next for the name begins on a tick after.
+  const admitting = new Map<string, { fiber: Fiber.Fiber<void> | undefined }>();
   // Per name, the ask it refused, and the ask it let in and has let go of
   // since: a copy of either is answered as it was, until `awayFor` after the
   // host last heard of it.
@@ -727,7 +728,6 @@ export const order = <E, HU>(
       hello,
       asked: calls,
       begun: false,
-      fiber: undefined,
       admitted: false,
     });
     there(from);
@@ -830,20 +830,22 @@ export const order = <E, HU>(
       queue(own, sized);
     }
     // Who asked is decided on beside the ticks, while its peer asks: one
-    // that stopped asking for `awayFor` is forgotten, and its `admit` with it.
+    // that stopped asking for `awayFor` is forgotten, and its `admit` is
+    // interrupted. The name's next ask waits until that `admit` has ended.
     const { admit } = options;
     for (const [peer, ask] of pending) {
       if (ask.admitted) {
         continue;
       }
+      const running = admitting.get(peer);
       if (calls - ask.asked >= allowed) {
         pending.delete(peer);
-        if (ask.fiber !== undefined) {
-          yield* options.fork(Fiber.interrupt(ask.fiber));
+        if (ask.begun && running?.fiber !== undefined) {
+          yield* options.fork(Fiber.interrupt(running.fiber));
         }
         continue;
       }
-      if (ask.begun) {
+      if (ask.begun || running !== undefined) {
         continue;
       }
       ask.begun = true;
@@ -851,11 +853,23 @@ export const order = <E, HU>(
       if (admit === undefined) {
         decided.push({ peer, id, exit: Exit.void });
       } else {
-        ask.fiber = yield* options.fork(
+        const runs: { fiber: Fiber.Fiber<void> | undefined } = {
+          fiber: undefined,
+        };
+        admitting.set(peer, runs);
+        runs.fiber = yield* options.fork(
           Effect.flatMap(admit({ peer, hello, watch }), (exit) =>
             Effect.sync(() => {
               decided.push({ peer, id, exit });
             })
+          ).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (admitting.get(peer) === runs) {
+                  admitting.delete(peer);
+                }
+              })
+            )
           )
         );
       }
@@ -866,7 +880,6 @@ export const order = <E, HU>(
         // Forgotten since.
         continue;
       }
-      ask.fiber = undefined;
       if (Exit.isSuccess(exit)) {
         ask.admitted = true;
         coming.push({ joined: peer, id, watch: ask.watch });

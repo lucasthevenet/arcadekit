@@ -980,9 +980,12 @@ export interface HostOptions<
    * runs it once: the same refusal, until it has heard none for `awayFor`.
    * Once the peer has stopped asking for `awayFor`, as a join that is
    * interrupted stops at once, the host interrupts it and forgets the ask,
-   * so the name is free again. One that lets in a peer that stopped asking
-   * just before comes in all the same: the host issues `Session.Joined` from
-   * it, then `Session.Left`, vanished, within `awayFor`.
+   * and the name is free on the tick after it has ended. One the game made
+   * uninterruptible ends when it returns, and an ask of its name waits until
+   * then: one that never returns holds its name for good. One that lets in a
+   * peer that stopped asking just before comes in all the same: the host
+   * issues `Session.Joined` from it, then `Session.Left`, vanished, within
+   * `awayFor`.
    *
    * One that dies refuses the peer with no reason, a `Session.JoinRefused`
    * whose `refusal` is undefined, and the host logs the defect.

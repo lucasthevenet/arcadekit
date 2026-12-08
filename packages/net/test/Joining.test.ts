@@ -641,6 +641,83 @@ describe("the host's admit", () => {
   );
 
   it.effect(
+    "runs one admit at a time for a name even when admit can't be interrupted: a name whose peer stopped asking and asks anew waits until the admit that runs for it has ended, and is free the tick after",
+    () =>
+      Effect.gen(function* () {
+        const awayFor = 2000;
+        for (let gap = 0; gap <= 200; gap += 5) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              let running = 0;
+              let most = 0;
+              const begins: number[] = [];
+              const ends: number[] = [];
+              // Five seconds, which the host's interruption doesn't stop.
+              const host = yield* doorman(
+                hub,
+                ({ app }) =>
+                  Effect.uninterruptible(
+                    Effect.gen(function* () {
+                      begins.push(app.time.tick);
+                      running++;
+                      most = Math.max(most, running);
+                      yield* Effect.sleep("5 seconds");
+                      running--;
+                      ends.push(app.time.tick);
+                      return true;
+                    })
+                  ),
+                awayFor
+              );
+              // Ada asks, gives up, and asks anew `gap` steps after.
+              const first = yield* Effect.forkChild(
+                Effect.scoped(ticketed(hub, "ada", "t"))
+              );
+              let second: Exit.Exit<Walker, unknown> | undefined;
+              let asked = 0;
+              for (let step = 0; second === undefined; step++) {
+                expect(step, `gap ${gap}`).toBeLessThan(10 + gap + 20 * HZ);
+                if (step === 10) {
+                  yield* Fiber.interrupt(first);
+                }
+                if (step === 10 + gap) {
+                  asked = host.app.time.tick;
+                  yield* Effect.forkChild(
+                    Effect.flatMap(
+                      Effect.exit(ticketed(hub, "ada", "t")),
+                      (exit) =>
+                        Effect.sync(() => {
+                          second = exit;
+                        })
+                    )
+                  );
+                }
+                hub.step();
+                yield* Effect.orDie(host.tick());
+                yield* TestClock.adjust(1000 / HZ);
+                yield* Effect.yieldNow;
+              }
+              expect(most, `gap ${gap}`).toBe(1);
+              expect(begins, `gap ${gap}`).toHaveLength(2);
+              expect(Exit.isSuccess(second!), `gap ${gap}`).toBe(true);
+              // Asked anew before the first ended, the next begins on the
+              // tick after it ended.
+              expect(begins[1]! - ends[0]!, `gap ${gap}`).toBe(
+                asked < ends[0]! ? 1 : begins[1]! - ends[0]!
+              );
+              expect(begins[1]!, `gap ${gap}`).toBeGreaterThan(ends[0]!);
+              expect(kit(host.app.actionLog, Session.Joined.name)).toEqual([
+                "arena",
+                "ada",
+              ]);
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
     "says a refusal again to the copy of the ask it refused that comes once a second, so a refusal lost to a cut still comes, and runs admit once",
     () =>
       Effect.gen(function* () {
