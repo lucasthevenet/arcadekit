@@ -18,7 +18,8 @@ Give the page every sheet the game plays from. A game whose systems ask for the 
 - Music is never late, because it describes what should be playing. A track requested before the first interaction, or before its file has loaded, starts as soon as it can.
 - A sound whose file couldn't be fetched or decoded is logged once, with its name, and plays nothing.
 - Each cue and track plays at the volume `Sound.Player` gives it, its [bus's](sound.md#set-how-loud-each-kind-of-sound-is) volume included.
-- While the page is hidden, its audio is suspended, music included, as the frame loop is. The audio resumes when the page is visible again.
+- While the page is hidden, its audio sleeps, music included, as the frame loop rests. The audio wakes when the page is visible again, and the music goes on where it was: an app tells it nothing again.
+- A run whose display hides while the page's audio is awake, as a run [set aside](running-a-game.md#play-a-match-in-a-second-run) does, silences what it plays at once. From its first frame back, its music plays again from the top of the track, but for a track it played once.
 - A page without sounds of its own still has audio, for its levels' clips. `sounds: false` turns audio off. The page creates no audio context, `audible` on `Sound.Player` is false, and a game may play from any sheet.
 - When the last app or player that plays through the page's sound is closed, or the page closes, the audio context closes and pending requests are cancelled. An app made after that opens the page's sound again, and the page waits for another touch. A player opened for the program's lifetime keeps it open from one app to the next.
 - An app or a player that plays after it was closed throws, with an error that says so.
@@ -62,8 +63,9 @@ Browser.runMain(main, { sounds: [Menu] });
 - Its `music(channel, track, options)` tells the page of a change only, so a page can set it each time its screen changes. A later track takes over from an earlier one, fading over `fade` seconds.
 - It plays through the page's audio, which the apps made under the page share. A player opened for the program's lifetime keeps that audio open between them, and its music plays on while runs come and go. Without one, the audio closes with the last app, and the page waits for another touch.
 - Its [buses](sound.md#set-how-loud-each-kind-of-sound-is) are its own, as each app's are. A menu that sets how loud the music and the effects are sets this player's buses with `volume`, and a run's frame system sets the run's from the same settings.
-- An app that plays on one of its channels takes the channel over, and silences it when the app is closed. Give the page's music a channel of its own, such as `"score"` here, apart from the `"music"` channel of `Sound.music`.
-- When its scope closes, it silences every channel it plays and lets go of the page's audio.
+- It follows no display: a hidden page or a run set aside leaves what it plays as it is, and its music sleeps and wakes with the page's audio.
+- An app that plays on one of its channels takes the channel over, and silences it when the app is closed, unless the player has set the channel since: the page's audio drops a silence from whoever didn't set a channel last. Give the page's music a channel of its own, such as `"score"` here, apart from the `"music"` channel of `Sound.music`.
+- When its scope closes, it silences every channel it plays, but for one an app has set since, and lets go of the page's audio.
 
 ## Play a level's own sounds
 

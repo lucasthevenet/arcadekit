@@ -155,6 +155,10 @@ export const stream = (url: string): Sound.Clip => audio.stream(url);
  *   audio is suspended, music included, and it resumes when the page is
  *   visible again. The frame loop is paused then, and a frozen game should be
  *   silent. `Browser.layer` provides the page's display.
+ * - Each app and player that opens it plays through a speaker of its own,
+ *   which says it is `asleep` while the audio is suspended so: an app whose
+ *   display hides then leaves its music to wait. A silence that one of them
+ *   tells a channel another told something since is dropped.
  * - A page without Web Audio plays nothing.
  *
  * @category Layers

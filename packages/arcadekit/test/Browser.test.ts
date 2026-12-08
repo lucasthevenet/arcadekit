@@ -2888,6 +2888,59 @@ describe("a page's sound", () => {
   );
 
   it.effect(
+    "keeps the music of a run where it was while the tab is hidden, and starts none again when it is shown",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        const audio = makeAudio();
+        const display = Driver.makeManualDisplay();
+        const provided = yield* Layer.build(
+          Audio.layerSound([Coins, Menu.Sfx], {
+            window: page,
+            audio: () => audio,
+            decode: decodeInto([]),
+          })
+        ).pipe(
+          Effect.provideService(Driver.Display, display),
+          Effect.provide(Assets.layer(Assets.makeMemory(sounds)))
+        );
+        yield* Effect.promise(() => settle());
+        page.send("pointerdown");
+        yield* Driver.start(Menu.Game, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provideContext(provided),
+          Effect.provideService(Driver.Display, display)
+        );
+        yield* Effect.promise(() => settle());
+        page.send("pointerdown");
+        yield* Effect.promise(() => settle());
+        const frames = (from: number): void => {
+          for (let frame = 0; frame < 3; frame++) {
+            display.frame(from + (frame * 1000) / 60);
+          }
+        };
+        frames(0);
+        yield* Effect.promise(() => settle());
+        const playing = (): readonly (readonly [
+          unknown,
+          number | undefined,
+        ])[] => audio.loops.map((loop) => [loop.buffer, loop.stopped]);
+        const before = playing();
+        expect(before.length).toBe(1);
+        expect(before[0]![1]).toBeUndefined();
+        // The page's audio sleeps with the tab, which the run's player is
+        // told by the speaker: it silences nothing.
+        display.hide();
+        expect(audio.suspended).toBe(1);
+        expect(playing()).toEqual(before);
+        // Shown again, the same source plays on: none is started from the top.
+        display.show();
+        frames(5000);
+        expect(playing()).toEqual(before);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "sleeps while the page is hidden, music and all, and wakes when it is seen again",
     () =>
       Effect.gen(function* () {
@@ -3628,6 +3681,53 @@ describe("a page's sound", () => {
         expect(audio.closed).toBe(1);
         expect(page.total).toBe(0);
         expect(() => sound.play(coin)).toThrow(LET_GO);
+      })
+  );
+
+  it.effect(
+    "plays on what a player of the program's own told a channel last, when the app it took the channel back from is closed",
+    () =>
+      Effect.gen(function* () {
+        const page = new Listened();
+        const audio = makeAudio();
+        const provided = yield* Effect.scoped(
+          Layer.build(
+            Audio.layerSound([Coins, Menu.Sfx], {
+              window: page,
+              audio: () => audio,
+              decode: decodeInto([]),
+            })
+          )
+        ).pipe(
+          Effect.provideService(Driver.Display, Driver.makeManualDisplay()),
+          Effect.provide(Assets.layer(Assets.makeMemory(sounds)))
+        );
+        const program = Scope.makeUnsafe();
+        const sound = yield* Sound.openPlayer.pipe(
+          Scope.provide(program),
+          Effect.provideContext(provided)
+        );
+        const { coin } = yield* Effect.provideContext(
+          Sound.Clips(Coins),
+          provided
+        );
+        yield* Effect.promise(() => settle());
+        page.send("pointerdown");
+        // The app plays its theme on "music", and the program's own player
+        // takes the channel back.
+        const app = yield* App.make(Menu.Game).pipe(
+          Seed.withSeed(0),
+          Effect.provideContext(provided)
+        );
+        yield* app.frame();
+        sound.music("music", coin);
+        const [theme, ours] = audio.loops;
+        expect(theme?.buffer).toEqual({ samples: 5 });
+        expect(ours?.buffer).toEqual({ samples: 3 });
+        yield* app.close;
+        expect(ours?.stopped).toBeUndefined();
+        yield* Scope.close(program, Exit.void);
+        expect(ours?.stopped).toBe(0);
       })
   );
 

@@ -3,7 +3,7 @@ import { Effect, Fiber, Layer } from "effect";
 import * as Assets from "../Assets.ts";
 import * as Driver from "../Driver.ts";
 import * as Sound from "../Sound.ts";
-import { Entry, soundsOf } from "../SoundSheet.ts";
+import { Entry, handOut, soundsOf } from "../SoundSheet.ts";
 import type { ContextLike, MediaLike } from "./Audio.ts";
 import type { Options } from "./Browser.ts";
 import { decodeOffline, describe } from "./decode.ts";
@@ -461,18 +461,21 @@ export const layerSound = (
               })
           ),
           (hold): Sound.Speaker => {
+            const own = handOut(hold.page.speaker);
             const use = (): Sound.Speaker => {
               if (!hold.open) {
                 throw new Error(
                   "The page's sound was played after it was let go: what opened it, an app or Sound.openPlayer, was closed. Nothing would be heard: play it through one that is open."
                 );
               }
-              return hold.page.speaker;
+              return own;
             };
             return {
               play: (cue, options, ended) => use().play(cue, options, ended),
               music: (channel, track, options) =>
                 use().music(channel, track, options),
+              // The page's audio sleeps while the page's display is hidden.
+              asleep: display.hidden,
             };
           }
         ),

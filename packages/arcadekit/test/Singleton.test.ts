@@ -22,6 +22,7 @@ import {
   Replay,
   Save,
   Seed,
+  Sim,
   Singleton,
   System,
   Timeline,
@@ -127,6 +128,37 @@ describe("a singleton", () => {
         expect(world.singleton(Turn)).toBe(turn);
         expect(yield* app.read(Singleton.Read(Turn))).toBe(turn);
         expect({ ...turn }).toEqual({ player: 1, round: 0 });
+      })
+  );
+
+  it.effect(
+    "is written only by a system of the tick: an effect that writes it requires Sim, which only a system takes away",
+    () =>
+      Effect.gen(function* () {
+        const write = Singleton.Write(Turn);
+        expectTypeOf<Effect.Services<typeof write>>().toEqualTypeOf<
+          World | Sim
+        >();
+        const Mover = System.tick("sg/Mover", function* () {
+          (yield* write).round += 1;
+        });
+        expectTypeOf(Mover.run).toEqualTypeOf<
+          Effect.Effect<void, never, World>
+        >();
+        const app = yield* App.make(App.define({ plugins: [] })).pipe(
+          Seed.withSeed(0)
+        );
+        const outside = () =>
+          // @ts-expect-error code outside the game writes with an action
+          app.read(write);
+        expect(outside).toBeTypeOf("function");
+        // With the world provided, it still requires Sim.
+        const provided = Effect.provideService(
+          write,
+          World,
+          yield* app.read(World)
+        );
+        expectTypeOf<Effect.Services<typeof provided>>().toEqualTypeOf<Sim>();
       })
   );
 
