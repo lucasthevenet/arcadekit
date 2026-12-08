@@ -106,6 +106,23 @@ describe("saving and replaying", () => {
         expect(Message.decodeEnvelope(bytesOf(envelopeBytes))).toEqual(
           Exit.succeed(envelope)
         );
+
+        // One with no `to` is for everyone in the room, and a relay sends it
+        // to every peer but its sender.
+        const everyone = {
+          from: "ada",
+          channel: "duel",
+          toggles: 3,
+          bytes: new Uint8Array([1, 2, 255]),
+        };
+        const everyoneBytes =
+          "182178932a1aef0a42d702046475656c030102ff0603616461";
+        expect(hex(yield* Message.encodeEnvelope(everyone))).toBe(
+          everyoneBytes
+        );
+        expect(Message.decodeEnvelope(bytesOf(everyoneBytes))).toEqual(
+          Exit.succeed(everyone)
+        );
       })
   );
 
