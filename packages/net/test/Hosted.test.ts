@@ -140,6 +140,24 @@ const twice = (seed: number) => {
   };
 };
 
+/** A room whose channels add the bytes of each frame they send to `sent`, by its peer. */
+const counting = (room: Room.Room, sent: Map<string, number>): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      receive: channel.receive,
+      send: (bytes, options) =>
+        Effect.suspend(() => {
+          sent.set(room.me, (sent.get(room.me) ?? 0) + bytes.length);
+          return channel.send(bytes, options);
+        }),
+    })),
+});
+
 /** Peers of the coin game, which `host` orders, each in a room `rooms` joins. */
 const seated = (
   rooms: Pick<Hub.Hub, "join">,
@@ -155,6 +173,8 @@ const seated = (
     readonly channel?: string;
     /** The peers to seat: every one by default. */
     readonly seats?: readonly string[];
+    /** Where to add the bytes each peer sends, by name, if anywhere. */
+    readonly sent?: Map<string, number>;
   } = {}
 ): Effect.Effect<Seat[], never, Scope.Scope> =>
   Effect.gen(function* () {
@@ -171,10 +191,12 @@ const seated = (
         Effect.provide(Input.layer(Input.makeManualSource()))
       );
       const joined = yield* rooms.join(name);
+      const counted =
+        options.sent === undefined ? joined : counting(joined, options.sent);
       const relaying =
         options.refused === undefined
-          ? joined
-          : relayed(joined, options.refused);
+          ? counted
+          : relayed(counted, options.refused);
       const arrived = options.arrived?.[name];
       const room =
         arrived === undefined ? relaying : changing(relaying, arrived);
@@ -824,6 +846,48 @@ describe("a session ordered by a host", () => {
         expect(dropsBy(host.session.app.actionLog, grace.name)).toEqual(
           upTo(3600)
         );
+      }).pipe(Effect.scoped),
+    120_000
+  );
+
+  it.effect(
+    "sends again only what is on no turn it has, so that a peer back from two minutes cut off has every action on a turn within a second",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const sent = new Map<string, number>();
+        const seats = yield* seated(hub, ["arena", "ada", "grace"], "arena", {
+          awayFor: 240_000,
+          sent,
+        });
+        const [host, , grace] = seats as [Seat, Seat, Seat];
+        hub.disconnect("grace");
+        // Two minutes in which grace's player whispers 300 bytes a tick, more
+        // than her host holds of a peer at once.
+        for (let step = 0; step < 3600; step++) {
+          hub.step();
+          yield* grace.session.app.enqueue(Whisper, whisper(step, 300));
+          for (const seat of seats) {
+            yield* seat.connected.tick();
+          }
+        }
+        const before = sent.get("grace")!;
+        hub.reconnect("grace");
+        let steps = 0;
+        for (
+          ;
+          steps < 600 &&
+          whispersBy(host.session.app.actionLog, "grace").length < 3600;
+          steps++
+        ) {
+          yield* play(hub, seats, 1);
+        }
+        expect(whispersBy(host.session.app.actionLog, "grace")).toEqual(
+          upTo(3600)
+        );
+        expect(steps).toBeLessThanOrEqual(HZ);
+        // About what her player issued, once.
+        expect(sent.get("grace")! - before).toBeLessThan(2 * 3600 * 300);
       }).pipe(Effect.scoped),
     120_000
   );
