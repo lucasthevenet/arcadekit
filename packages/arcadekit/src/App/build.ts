@@ -22,6 +22,7 @@ import type {
   Systems,
   TickError,
 } from "../App.ts";
+import { Display, followers, following } from "../DriverDisplay.ts";
 import { CommandBuffer } from "../Ecs/commands.ts";
 import type { Spawned } from "../Ecs/Spawned.ts";
 import { World as EcsWorld } from "../Ecs/World.ts";
@@ -229,15 +230,20 @@ const assemble = <
     }
     // What the plugins do when the app's run is set aside and brought back.
     const asides: Set<(aside: boolean) => void> = new Set();
+    // The display of the run that plays the app, which the app's plugins and
+    // systems read as `Driver.Display`.
+    const shown = following();
     const built = yield* Layer.buildWithScope(layer, scope).pipe(
       Effect.provideService(Local, me),
-      Effect.provideService(Asides, asides)
+      Effect.provideService(Asides, asides),
+      Effect.provideService(Display, shown.display)
     );
     // Everything the caller provided (their services, resource overrides) is
     // captured once here and handed to every system and handler, with the
     // app's own scope in place of any the caller had.
     const provided = (yield* Effect.context<External<S, H, P>>()).pipe(
-      Context.add(Scope.Scope, scope)
+      Context.add(Scope.Scope, scope),
+      Context.add(Display, shown.display)
     );
     const runner = new Runner.Runner(
       dispatcher,
@@ -509,6 +515,7 @@ const assemble = <
         Effect.suspend(() => inbox.enqueueByName(name, payload, from)),
     };
     hold(app, parts);
+    followers.set(app, shown.follow);
 
     // Each plugin's setup runs once, in the same order, with everything in
     // place. Not when loading: the save holds what setup made.

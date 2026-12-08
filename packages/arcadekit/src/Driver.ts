@@ -31,6 +31,7 @@ import type { Scope } from "effect";
 import type * as Action from "./Action.ts";
 import * as App from "./App.ts";
 import { partsOf } from "./App/Parts.ts";
+import * as DriverDisplay from "./DriverDisplay.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
 import type * as View from "./View.ts";
@@ -375,19 +376,6 @@ export interface DisplayShape {
 }
 
 /**
- * A display for environments without a screen: a 60 frames per second timer,
- * never hidden. It holds no state.
- */
-const timerDisplay: DisplayShape = {
-  request(callback) {
-    const id = setTimeout(() => callback(performance.now()), 1000 / 60);
-    return () => clearTimeout(id);
-  },
-  hidden: () => false,
-  onVisibilityChange: () => () => {},
-};
-
-/**
  * The screen a frame loop follows. Nothing has to provide it. By default it
  * is a timer at 60 frames per second, the only display under Node, in a
  * worker or on a server. A page provides `Browser.display`, which follows
@@ -400,10 +388,7 @@ const timerDisplay: DisplayShape = {
  *
  * @category Services
  */
-export const Display: Context.Reference<DisplayShape> =
-  Context.Reference<DisplayShape>("arcadekit/Driver.Display", {
-    defaultValue: () => timerDisplay,
-  });
+export const Display: Context.Reference<DisplayShape> = DriverDisplay.Display;
 
 /**
  * Returns a layer that provides a display, such as `Driver.makeManualDisplay()`
@@ -494,9 +479,35 @@ export const makeManualDisplay = (): ManualDisplay => {
   };
 };
 
-/** Returns what `frames` returns for a pace. */
-const loop = Effect.fnUntraced(function* <E>(pace: Pace<E>) {
-  const display = yield* Display;
+/**
+ * What points the app a loop plays at the loop's display: the app's own, or
+ * a session's app's. Nothing does for what has no app of the kit's.
+ */
+const followerOf = (
+  played: object
+): ((run: DisplayShape | undefined) => void) | undefined => {
+  const app: unknown = "app" in played ? played.app : undefined;
+  return (
+    DriverDisplay.followers.get(played) ??
+    (typeof app === "object" && app !== null
+      ? DriverDisplay.followers.get(app)
+      : undefined)
+  );
+};
+
+/**
+ * Returns what `frames` returns for a pace, which plays `played`, an app or a
+ * session, on the display of its run: `run`, or one of its own made from the
+ * display provided.
+ */
+const loop = Effect.fnUntraced(function* <E>(
+  pace: Pace<E>,
+  played: object,
+  run?: DisplayShape
+) {
+  // The loop and the app it plays watch the run's display, which watches the
+  // display provided while they do.
+  const display = run ?? DriverDisplay.ownDisplay(yield* Display).display;
   const advance = stepper(pace);
   // When the frame before this one was, or undefined when time starts
   // over: at the first frame, and after the tab was hidden.
@@ -543,6 +554,9 @@ const loop = Effect.fnUntraced(function* <E>(pace: Pace<E>) {
       ask();
     }
   });
+  // The app watches the run's display for as long as the loop plays it.
+  const follow = followerOf(played);
+  follow?.(display);
   return yield* Effect.ensuring(
     Effect.forever(
       Effect.flatMap(next, (now) => {
@@ -553,7 +567,10 @@ const loop = Effect.fnUntraced(function* <E>(pace: Pace<E>) {
       // The display paces the loop: the next frame is asked for in this one.
       { disableYield: true }
     ),
-    Effect.sync(unwatch)
+    Effect.sync(() => {
+      unwatch();
+      follow?.(undefined);
+    })
   );
 });
 
@@ -607,7 +624,7 @@ export function frames<E>(
   target: Tickable<E> | Paced<E>,
   options?: StepOptions | PacedOptions
 ): Effect.Effect<never, E> {
-  return loop(paceOf(target, options));
+  return loop(paceOf(target, options), target);
 }
 
 /**
@@ -636,7 +653,7 @@ const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
     Effect.uninterruptibleMask((restore) =>
       Effect.flatMap(restore(made), (target) =>
         Effect.ensuring(
-          restore(loop({ ...paceOf(target, options), hold })),
+          restore(loop({ ...paceOf(target, options), hold }, target)),
           target.close
         )
       )
