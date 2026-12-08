@@ -1,13 +1,12 @@
-import * as Action from "arcadekit/Action";
 import type * as App from "arcadekit/App";
 import * as Replay from "arcadekit/Replay";
 import type * as Save from "arcadekit/Save";
-import * as Timeline from "arcadekit/Timeline";
 import { Effect, Exit } from "effect";
 
 import * as Drift from "../Drift.ts";
 import type { Issued, Message } from "../Message.ts";
 import type { Session } from "../Session.ts";
+import { recorded, rollback } from "./Rollback.ts";
 
 /**
  * What a peer is told of its game: what it simulates, as `Message.Made`'s
@@ -59,23 +58,6 @@ const madeOf = (
     peers,
     start,
   };
-};
-
-/**
- * Returns the hash check an app's log recorded at the tick the app is at,
- * if it recorded one there: after a tick, the one its `hashEvery` asked for.
- *
- * @internal
- */
-export const recorded = (
-  app: Pick<App.Any, "actionLog" | "time">
-): number | undefined => {
-  const last = app.actionLog.at(-1);
-  return last !== undefined &&
-    Action.isHashCheck(last) &&
-    last.tick === app.time.tick
-    ? last.hash
-    : undefined;
 };
 
 /**
@@ -233,12 +215,12 @@ export const build = <E, HU>(
 
   // --- prediction: ticks run before every peer's message was in -------------
   // The game as it was before each such tick, to go back to.
-  const moments = new Map<number, Timeline.Moment>();
+  const timeline = rollback(reins, delta, (tick, hash) => {
+    drift.took(tick, hash);
+  });
   // The earliest tick that ran without a message which has come since,
   // with actions in it: the game is wrong from there.
   let wrong: number | undefined;
-  let rewinds = 0;
-  let resimulated = 0;
 
   // --- drift: the peers compare the hash checks their logs record ----------
   const drift = Drift.make({ peer, made, peers, start });
@@ -255,33 +237,26 @@ export const build = <E, HU>(
     }
   };
 
-  /** Runs one tick with the actions known for it. */
-  const run = Effect.fnUntraced(function* (tick: number) {
+  /**
+   * Runs the tick the app is at with the actions known for it. A peer that
+   * has not said is run as if it had nothing to say, and the game is kept as
+   * it was, to go back to if it had.
+   */
+  const run = Effect.suspend(() => {
+    const tick = app.time.tick;
     let whole = true;
     for (const next of have.values()) {
       whole &&= next > tick;
     }
-    if (whole) {
-      moments.delete(tick);
-    } else {
-      // A peer has not said: the tick is run as if it had nothing to say,
-      // and the game is kept as it was, to go back to if it had.
-      moments.set(tick, yield* Timeline.capture(app));
-    }
-    // Every peer applies the tick's actions in the same order: peer by
-    // peer in order of name, and each peer's in the order it issued them.
-    for (const name of peers) {
-      for (const action of held.get(name)!.get(tick) ?? []) {
-        reins.deliver(action.name, action.payload, name);
+    return timeline.run(whole, () => {
+      // Every peer applies the tick's actions in the same order: peer by
+      // peer in order of name, and each peer's in the order it issued them.
+      for (const name of peers) {
+        for (const action of held.get(name)!.get(tick) ?? []) {
+          reins.deliver(action.name, action.payload, name);
+        }
       }
-    }
-    const exit = yield* Effect.exit(reins.tick(delta));
-    // The hash check the tick recorded, if it did.
-    const hash = recorded(app);
-    if (hash !== undefined) {
-      drift.took(app.time.tick, hash);
-    }
-    return yield* exit;
+    });
   });
 
   /** Releases what no tick will need again. */
@@ -295,11 +270,7 @@ export const build = <E, HU>(
         turns.delete(tick);
       }
     }
-    for (const tick of moments.keys()) {
-      if (tick < final) {
-        moments.delete(tick);
-      }
-    }
+    timeline.prune(final);
   };
 
   /** No longer keeps what every other peer still playing has heard. */
@@ -356,19 +327,7 @@ export const build = <E, HU>(
       // that tick, and forward again with what is known now.
       const from = wrong;
       wrong = undefined;
-      yield* Timeline.rewind(app, moments.get(from)!, { again: true });
-      rewinds++;
-      for (let tick = from; tick < now; tick++) {
-        const exit = yield* Effect.exit(run(tick));
-        resimulated++;
-        if (Exit.isFailure(exit)) {
-          failed ??= Exit.failCause(exit.cause);
-          if (app.time.tick === tick) {
-            // The tick did not run at all: it could not be captured.
-            return yield* failed;
-          }
-        }
-      }
+      failed = yield* timeline.back(from, now, Effect.as(run, true));
     }
     compare();
     prune();
@@ -390,7 +349,7 @@ export const build = <E, HU>(
     if (now - known() >= ahead) {
       return false;
     }
-    const exit = yield* Effect.exit(run(now));
+    const exit = yield* Effect.exit(run);
     if (Exit.isFailure(exit) && app.time.tick === now) {
       return yield* Exit.failCause(exit.cause);
     }
@@ -517,7 +476,7 @@ export const build = <E, HU>(
         return count;
       },
       get kept() {
-        return moments.size;
+        return timeline.kept;
       },
       get unheard() {
         return kept.size;
@@ -526,10 +485,10 @@ export const build = <E, HU>(
         return drift.unanswered;
       },
       get rewinds() {
-        return rewinds;
+        return timeline.rewinds;
       },
       get resimulated() {
-        return resimulated;
+        return timeline.resimulated;
       },
       saves: 0,
     },

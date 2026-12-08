@@ -18,7 +18,7 @@ import {
   refusedLength,
   turnLength,
 } from "./frame.ts";
-import { recorded } from "./peer.ts";
+import { recorded } from "./Rollback.ts";
 
 /** An action on a turn: who issued it, its name, and its payload. */
 type Ordered = Turn["actions"][number];
