@@ -21,7 +21,15 @@ import {
   moves,
 } from "../../arcadekit/test/coinGame.ts";
 import type { Parts } from "../../arcadekit/test/coinGame.ts";
-import { Drift, Hub, Message, Relay, Room, Session } from "../src/index.ts";
+import {
+  Drift,
+  Hub,
+  Lobby,
+  Message,
+  Relay,
+  Room,
+  Session,
+} from "../src/index.ts";
 import { FRAME } from "../src/Session/frame.ts";
 
 /** A peer of a game a host orders, connected to the channel "arena" of its room. */
@@ -1203,6 +1211,48 @@ describe("a session ordered by a host", () => {
             Session.connect(session, room, { channel: `${LONG_CHANNEL}a` })
           )
         ).toThrow(/1025 bytes/u);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "bounds the name of its channel alone, and of a lobby's that connects it, by the session's, and a session every peer orders plays on any",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make();
+        // A session every peer orders plays on a name of 2,000 bytes.
+        const every = yield* Session.make(CoinGame, {
+          me: "ada",
+          others: [],
+          hz: HZ,
+        }).pipe(Seed.withSeed(5));
+        const played = yield* Session.connect(every, yield* hub.join("ada"), {
+          channel: `${"€".repeat(666)}ab`,
+        });
+        expect(yield* played.tick()).toBe(true);
+        // A session a host orders that a lobby connects plays on the lobby's
+        // channel with "/session" after it.
+        const hosted = Effect.fnUntraced(function* (
+          me: string,
+          length: number
+        ) {
+          const lobby = yield* Lobby.join(yield* hub.join(me), {
+            channel: `${"€".repeat(338)}${"a".repeat(length - 1014)}`,
+            players: 1,
+          });
+          yield* lobby.ready();
+          const start = yield* lobby.start;
+          const session = yield* Session.make(CoinGame, {
+            me: start.me,
+            others: start.others,
+            host: start.me,
+            hz: HZ,
+          }).pipe(Seed.withSeed(start.seed));
+          return yield* lobby.connect(session);
+        });
+        expect(yield* (yield* hosted("grace", 1016)).tick()).toBe(true);
+        expect(yield* thrown(hosted("edsger", 1017))).toThrow(
+          /A lobby's channel, "€€€€€€€€€€€€€€€€…", takes 1017 bytes/u
+        );
       }).pipe(Effect.scoped)
   );
 });

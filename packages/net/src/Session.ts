@@ -103,7 +103,8 @@ import type { Scope } from "effect";
 import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";
 import type * as Room from "./Room.ts";
-import { connection } from "./Session/connection.ts";
+import { connection, overlong } from "./Session/connection.ts";
+import { CHANNEL } from "./Session/frame.ts";
 import { build as buildHosted } from "./Session/host.ts";
 import { build as buildPeer } from "./Session/peer.ts";
 import { add, addString, finish } from "./Util/hash.ts";
@@ -841,12 +842,17 @@ export const connect = <E, HU>(
   room: Room.Room,
   options: ConnectOptions
 ): Effect.Effect<Connected<E, HU>, never, Scope.Scope> =>
-  connection(
-    session,
-    options.channel,
-    room.channel(options.channel),
-    options.awayFor
-  );
+  Effect.suspend(() => {
+    const { channel } = options;
+    const length = overlong(session, channel);
+    return length === undefined
+      ? connection(session, room.channel(channel), options.awayFor)
+      : Effect.die(
+          new Error(
+            `The channel of a session a host orders has a name of ${CHANNEL} bytes at most, so that a relay takes each of its frames, and "${channel.slice(0, 16)}…" takes ${length} bytes. Give it a shorter name.`
+          )
+        );
+  });
 
 /**
  * A tick ran differently the second time from the same moment, as

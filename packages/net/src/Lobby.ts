@@ -56,8 +56,12 @@ import { SchemaBinary } from "effect/encoding";
 
 import type * as Rooms from "./Room.ts";
 import type * as Session from "./Session.ts";
-import { connection } from "./Session/connection.ts";
+import { connection, overlong } from "./Session/connection.ts";
+import { CHANNEL } from "./Session/frame.ts";
 import { add, addString, finish } from "./Util/hash.ts";
+
+/** What a lobby's session's channel has after the lobby's own. */
+const SESSION = "/session";
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -130,7 +134,10 @@ export interface Options<
   /**
    * The name of the lobby's channel in the room. Its session plays on the
    * channel of this name with `"/session"` after it. Each match's lobby takes
-   * a name of its own, so that nothing said in one reaches another.
+   * a name of its own, so that nothing said in one reaches another. A
+   * session a host orders plays on a name of 1,024 bytes at most, so a lobby
+   * that connects one takes a name of 1,016 bytes at most, and
+   * `lobby.connect` dies for a longer one.
    */
   readonly channel: string;
   /**
@@ -813,11 +820,18 @@ export const join = <
               )
             );
           }
+          const length = overlong(session, where, CHANNEL - SESSION.length);
+          if (length !== undefined) {
+            return Effect.die(
+              new Error(
+                `A lobby's channel, "${where.slice(0, 16)}…", takes ${length} bytes, and a session a host orders plays on it with "${SESSION}" after it, which a relay takes each frame on only when the lobby's takes ${CHANNEL - SESSION.length} bytes at most. Give the lobby a shorter channel.`
+              )
+            );
+          }
           return connection(
             session,
-            `${where}/session`,
             Effect.map(
-              room.channel(`${where}/session`),
+              room.channel(`${where}${SESSION}`),
               (played): Rooms.Channel => ({
                 send: played.send,
                 receive: () =>
