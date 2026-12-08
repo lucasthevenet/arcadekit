@@ -5,8 +5,9 @@ import type * as Drift from "../Drift.ts";
 import * as Message from "../Message.ts";
 import type * as Room from "../Room.ts";
 import { AwayTooLong } from "../Session.ts";
-import type { Connected, Session } from "../Session.ts";
+import type { Connected, Hosting, OpenOptions, Session } from "../Session.ts";
 import { CHANNEL } from "./frame.ts";
+import type { Door, Hosted } from "./host.ts";
 
 /** Orders names by code unit, which is the same on every machine. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -131,16 +132,27 @@ export const connection = <E, HU>(
     Effect.gen(function* () {
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
       const channel = yield* Scope.provide(opening, scope);
+      // Run before the channel closes, since it was added after it opened.
+      yield* Scope.addFinalizer(scope, session.close);
       return yield* link(session, everyPeer(session), channel, scope, awayFor);
     })
+  );
+
+/** What a call on a connection that was closed dies with. */
+const usedClosed = (me: string): Effect.Effect<never> =>
+  Effect.die(
+    new Error(
+      `The connection of "${me}" was used after it was closed, by its close or by the scope it was connected in ending. It closed its session and its channel with it: make a session and connect it again, in a scope that lasts as long as the game is played.`
+    )
   );
 
 /**
  * Joins a session to a channel its connection has opened in `scope`, and
  * returns the connection. Closing the connection, or `scope`, whichever comes
- * first, closes the session, then whatever `scope` closes, the channel among
- * it. `away` holds the peers the channel has said are away already, by the
- * connection's tick they went at, 0.
+ * first, closes whatever `scope` closes, the channel among it: the session
+ * too, once the caller adds its `close` to `scope`. `away` holds the peers
+ * the channel has said are away already, by the connection's tick they went
+ * at, 0.
  *
  * @internal
  */
@@ -155,23 +167,15 @@ export const link = <E, HU, X>(
   Effect.gen(function* () {
     // Whether the connection is open: `leave` stops waiting once it isn't.
     let open = true;
-    // Run before the channel closes, since it was added after it opened.
     yield* Scope.addFinalizer(
       scope,
-      Effect.suspend(() => {
+      Effect.sync(() => {
         open = false;
-        return session.close;
       })
     );
     /** What the connection's calls run first: it dies once it is closed. */
     const whileOpen = Effect.suspend(() =>
-      open
-        ? Effect.void
-        : Effect.die(
-            new Error(
-              `The connection of "${session.me}" was used after it was closed, by its close or by the scope it was connected in ending. It closed its session and its channel with it: make a session and connect it again, in a scope that lasts as long as the game is played.`
-            )
-          )
+      open ? Effect.void : usedClosed(session.me)
     );
     // Per peer away, the connection's tick it was said to go at.
     const allowed = (awayFor / 1000) * session.hz;
@@ -308,4 +312,227 @@ export const link = <E, HU, X>(
       close: Scope.close(scope, Exit.void),
     };
     return connected;
+  });
+
+/**
+ * The host's connection as `hosting` makes it: a `Session.Hosting` whose
+ * tick fails with what a connection's does, `Room.Closed` among it, for a
+ * game made for its room.
+ *
+ * @internal
+ */
+export type Host<E, HU> = Omit<Hosting<E, HU>, "tick"> &
+  Pick<Connected<E, HU>, "tick">;
+
+/**
+ * Makes the door of an opening from what `open` is given, and dies when it
+ * describes none: a channel's name or an `alike` too long for a frame.
+ *
+ * @internal
+ */
+export type Opens<E, HU> = <Hello, Refusal, R>(
+  options: OpenOptions<Hello, Refusal, R, E, HU>
+) => Effect.Effect<Door, never, R>;
+
+/** A channel of a room the host's game is open on, and its connection to it. */
+interface Opening<E, HU> {
+  readonly room: Room.Room;
+  readonly name: string;
+  readonly channel: Room.Channel;
+  readonly scope: Scope.Closeable;
+  readonly connected: Connected<E, HU>;
+  /** Whether the room closed for good under it: it ends after the tick that found it. */
+  readonly lost: () => boolean;
+}
+
+/**
+ * A channel that takes its room's closing for good as `lose` says, in place
+ * of failing with `Room.Closed`: what it sends then goes nowhere, and it
+ * hears nothing more.
+ */
+const keeping = (channel: Room.Channel, lose: () => void): Room.Channel => ({
+  send: (bytes, options) =>
+    Effect.catchTag(channel.send(bytes, options), "RoomClosed", () =>
+      Effect.sync(lose)
+    ),
+  receive: () =>
+    Effect.catchTag(channel.receive(), "RoomClosed", () =>
+      Effect.sync(() => {
+        lose();
+        return [];
+      })
+    ),
+});
+
+/**
+ * The connection of the host of a game, which it begins alone, with no
+ * channel: its tick runs the game's. `open` opens a channel of a room in a
+ * scope of its own within `scope`, and links the game to it, as a game a
+ * host orders is linked, until `shut` lets go of every peer and closes it.
+ * Closing the connection, or `scope`, closes the channel, then the game's
+ * app. A game made `forGood` for its room fails with `Room.Closed` once the
+ * room closes for good; any other goes on alone, as after `shut`.
+ *
+ * @internal
+ */
+export const hosting = <E, HU>(
+  hosted: Hosted<E, HU>,
+  scope: Scope.Closeable,
+  door: Opens<E, HU>,
+  forGood: boolean
+): Effect.Effect<Host<E, HU>> =>
+  Effect.gen(function* () {
+    const { session } = hosted;
+    // Whether the connection is open, whether its player left, and the
+    // channel the game is open on, if it is.
+    let open = true;
+    let ended = false;
+    let opening: Opening<E, HU> | undefined;
+    // Run after each channel it opens closes, since those are added after.
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.suspend(() => {
+        open = false;
+        return session.close;
+      })
+    );
+    const whileOpen = Effect.suspend(() =>
+      open ? Effect.void : usedClosed(session.me)
+    );
+    /** Goes on alone, after saying its farewell if told to, and closes the channel. */
+    const alone = (now: Opening<E, HU>, farewell: boolean) =>
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          opening = undefined;
+          const said = yield* hosted.shut;
+          if (farewell) {
+            for (const { bytes, to } of said) {
+              yield* Effect.ignore(
+                now.channel.send(bytes, to === undefined ? undefined : { to })
+              );
+            }
+          }
+          yield* Scope.close(now.scope, Exit.void);
+        })
+      );
+    const host: Host<E, HU> = {
+      app: session.app,
+      me: session.me,
+      get peers() {
+        return session.peers;
+      },
+      hz: session.hz,
+      delay: session.delay,
+      ahead: session.ahead,
+      get room() {
+        return opening?.room;
+      },
+      tick: () =>
+        Effect.andThen(
+          whileOpen,
+          Effect.suspend(() => {
+            const now = opening;
+            if (now === undefined) {
+              return session.tick();
+            }
+            return Effect.onExit(now.connected.tick(), () =>
+              now.lost() ? alone(now, false) : Effect.void
+            );
+          })
+        ),
+      open: (room, options) =>
+        Effect.gen(function* () {
+          yield* whileOpen;
+          if (ended) {
+            return yield* Effect.die(
+              new Error(
+                `The game of "${session.me}" ended when its host left it with leave, and nobody can come into it. Begin another with Session.alone.`
+              )
+            );
+          }
+          if (opening !== undefined) {
+            return yield* Effect.die(
+              new Error(
+                `The game of "${session.me}" is open to others already, on the channel "${opening.name.slice(0, 16)}" of its room. Shut it before it opens again.`
+              )
+            );
+          }
+          if (room.me !== session.me) {
+            return yield* Effect.die(
+              new Error(
+                `A host opens its game on a room under the name it began the game with: the game was begun as "${session.me}", and the room knows this peer as "${room.me}". Join the room as "${session.me}".`
+              )
+            );
+          }
+          const opened = yield* door(options);
+          // Nothing an interruption could slip between the channel and its
+          // closing.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              const within = yield* Scope.fork(scope, "sequential");
+              const channel = yield* Scope.provide(
+                room.channel(options.channel),
+                within
+              );
+              let lost = false;
+              const connected = yield* link(
+                session,
+                hosted.open(opened),
+                forGood
+                  ? channel
+                  : keeping(channel, () => {
+                      lost = true;
+                    }),
+                within,
+                opened.awayFor
+              );
+              opening = {
+                room,
+                name: options.channel,
+                channel,
+                scope: within,
+                connected,
+                lost: () => lost,
+              };
+            })
+          );
+        }),
+      shut: Effect.andThen(
+        whileOpen,
+        Effect.suspend(() =>
+          opening === undefined ? Effect.void : alone(opening, true)
+        )
+      ),
+      leave: Effect.andThen(
+        whileOpen,
+        Effect.suspend(() => {
+          ended = true;
+          return opening === undefined
+            ? Effect.as(hosted.leave, true)
+            : opening.connected.leave;
+        })
+      ),
+      frame: session.frame,
+      get drifted() {
+        return session.drifted;
+      },
+      get waitingFor() {
+        return session.waitingFor;
+      },
+      get confirmed() {
+        return session.confirmed;
+      },
+      get lead() {
+        return session.lead;
+      },
+      stats: session.stats,
+      get away() {
+        return opening?.connected.away ?? [];
+      },
+      get left() {
+        return session.left;
+      },
+      close: Scope.close(scope, Exit.void),
+    };
+    return host;
   });

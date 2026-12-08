@@ -301,19 +301,30 @@ interface Decided {
 }
 
 /**
- * What the host is told of its game: who it is, what its game is, whether
- * its player plays, how long a peer may say nothing, the actions the game
- * handles, how to read a peer's hello and write a refusal, the game's
- * `admit` with all it needs, and how to run it beside the ticks.
+ * What the host is told of its game as it begins it, alone: who it is, the
+ * ticks a second, whether its player plays, and the actions the game
+ * handles.
  *
  * @internal
  */
 export interface HostOptions {
   readonly me: string;
-  readonly made: Made;
+  readonly hz: number;
   readonly plays: boolean;
-  readonly awayFor: number;
   readonly handles: ReadonlySet<string>;
+}
+
+/**
+ * What the host is told as it opens its game to others: what it says it was
+ * made with, how long a peer may say nothing, how to read a peer's hello and
+ * write a refusal, the game's `admit` with all it needs, and how to run it
+ * beside the ticks.
+ *
+ * @internal
+ */
+export interface Door {
+  readonly made: Made;
+  readonly awayFor: number;
   /** Reads a peer's hello from its JSON text, as its ask carries it. */
   readonly hello:
     | ((said: Uint8Array | undefined) => Exit.Exit<unknown, unknown>)
@@ -448,14 +459,40 @@ interface Ordering<E, HU, X = never> {
 }
 
 /**
- * The host: it begins its game alone and lets in the peers that ask, as
- * `admit` says. It puts what each peer in its game issued on the tick the
- * peer named for it, when that one is still to come and a second at most
- * away, and otherwise on the next tick it runs, once and in the order the
- * peer issued it, as much as a frame carries and a share for each peer with
- * something waiting, runs the tick, and sends every peer what the tick held.
- * It tells each peer that runs ahead of it how early its words come. It
- * never waits.
+ * The game a host orders, from `order`: the session a connection steps,
+ * alone or open to others, and how it opens and shuts.
+ *
+ * @internal
+ */
+export interface Hosted<E, HU> {
+  readonly session: Steps<E, HU>;
+  /**
+   * Opens the game to others as `door` says, and returns what carries what
+   * it hears and says while it is open.
+   */
+  readonly open: (door: Door) => Wire;
+  /**
+   * Shuts it again: it lets go of every peer in its game, and issues
+   * `Session.Left` from each, vanished, on its next tick, refuses the asks
+   * it decides on, and forgets what it kept for them. It succeeds with what
+   * it says to them as it goes: that each in its game is gone, and each
+   * that asks is refused. Shutting a game that isn't open does nothing.
+   */
+  readonly shut: Effect.Effect<readonly Said[]>;
+  /** Ends the game, as the wire's `leave` does: alone, it says nothing. */
+  readonly leave: Effect.Effect<void>;
+}
+
+/**
+ * The host: it begins its game alone, and once it is open to others lets in
+ * the peers that ask, as `admit` says. It puts what each peer in its game
+ * issued on the tick the peer named for it, when that one is still to come
+ * and a second at most away, and otherwise on the next tick it runs, once
+ * and in the order the peer issued it, as much as a frame carries and a
+ * share for each peer with something waiting, runs the tick, and sends
+ * every peer what the tick held. It tells each peer that runs ahead of it
+ * how early its words come. It never waits. Alone, it runs its own player's
+ * actions on its ticks as it would with others, and makes no turn.
  *
  * @internal
  */
@@ -463,14 +500,15 @@ export const order = <E, HU>(
   reins: App.Reins<E, HU>,
   issued: Issued[],
   options: HostOptions
-): Ordering<E, HU> => {
+): Hosted<E, HU> => {
   const { app } = reins;
-  const { awayFor, handles, made, me, plays: playing } = options;
-  const { hz } = made;
+  const { handles, hz, me, plays: playing } = options;
   const delta = 1 / hz;
+  // What it was opened with, while it is open to others.
+  let door: Door | undefined;
   // How many of its ticks a peer in the game may get nowhere for, and a
-  // peer that asks may stop asking for.
-  const allowed = (awayFor / 1000) * hz;
+  // peer that asks may stop asking for, as its door says.
+  let allowed = 0;
   // The most ticks it holds an action whose peer named a tick still to
   // come, past the tick it came on: a second's.
   const far = Math.max(1, Math.ceil(hz));
@@ -767,7 +805,8 @@ export const order = <E, HU>(
   };
 
   /** Takes a peer's ask to come in, or a copy of one the host has heard. */
-  const asked = (from: string, ask: Message.Ask): void => {
+  const asked = (opened: Door, from: string, ask: Message.Ask): void => {
+    const { made } = opened;
     if (
       ask.game !== made.game ||
       ask.hz !== made.hz ||
@@ -814,8 +853,8 @@ export const order = <E, HU>(
       return;
     }
     let hello: unknown;
-    if (options.hello !== undefined) {
-      const read = options.hello(ask.hello);
+    if (opened.hello !== undefined) {
+      const read = opened.hello(ask.hello);
       if (Exit.isFailure(read)) {
         refuse(from, ask.id, undefined);
         return;
@@ -909,32 +948,16 @@ export const order = <E, HU>(
     return { actions, size };
   };
 
-  const tick = Effect.gen(function* () {
-    calls++;
-    if (ended !== undefined) {
-      return false;
-    }
-    const now = app.time.tick;
-    // The devices next: what the host's own player issues goes on a turn
-    // as what the others issue does.
-    yield* app.input();
-    for (const action of issued.splice(0)) {
-      // A server is in the game for nobody, and the kit alone issues its own.
-      if (!playing || kit(action.name)) {
-        continue;
-      }
-      // A session writes every payload in its JSON form.
-      const sized = yield* Effect.orDie(sizeOf({ from: me, ...action }));
-      if (sized.size > ACTIONS) {
-        return yield* Effect.die(tooLarge(me, sized));
-      }
-      own.bytes += sized.size;
-      queue(own, sized);
-    }
+  /**
+   * What the host does on each tick while it is open, before it runs the
+   * tick: it decides on who asked, lets go of who got nowhere, and does what
+   * it does once a second, and a few times a second, as `opened` says.
+   */
+  const doorway = Effect.fnUntraced(function* (opened: Door, now: number) {
     // Who asked is decided on beside the ticks, while its peer asks: one
     // that stopped asking for `awayFor` is forgotten, and its `admit` is
     // interrupted. The name's next ask waits until that `admit` has ended.
-    const { admit } = options;
+    const { admit } = opened;
     for (const [peer, ask] of pending) {
       if (ask.admitted) {
         continue;
@@ -943,7 +966,7 @@ export const order = <E, HU>(
       if (calls - ask.asked >= allowed) {
         pending.delete(peer);
         if (ask.begun && running?.fiber !== undefined) {
-          yield* options.fork(Fiber.interrupt(running.fiber));
+          yield* opened.fork(Fiber.interrupt(running.fiber));
         }
         continue;
       }
@@ -959,7 +982,7 @@ export const order = <E, HU>(
           fiber: undefined,
         };
         admitting.set(peer, runs);
-        runs.fiber = yield* options.fork(
+        runs.fiber = yield* opened.fork(
           Effect.flatMap(admit({ peer, hello, watch }), (exit) =>
             Effect.sync(() => {
               decided.push({ peer, id, exit });
@@ -992,9 +1015,9 @@ export const order = <E, HU>(
       }
       const error = Exit.findErrorOption(exit);
       const written =
-        Option.isNone(error) || options.refusal === undefined
+        Option.isNone(error) || opened.refusal === undefined
           ? undefined
-          : options.refusal(error.value);
+          : opened.refusal(error.value);
       const refusal =
         written === undefined || Exit.isFailure(written)
           ? undefined
@@ -1066,6 +1089,33 @@ export const order = <E, HU>(
         }
       }
     }
+  });
+
+  const tick = Effect.gen(function* () {
+    calls++;
+    if (ended !== undefined) {
+      return false;
+    }
+    const now = app.time.tick;
+    // The devices next: what the host's own player issues goes on a turn
+    // as what the others issue does.
+    yield* app.input();
+    for (const action of issued.splice(0)) {
+      // A server is in the game for nobody, and the kit alone issues its own.
+      if (!playing || kit(action.name)) {
+        continue;
+      }
+      // A session writes every payload in its JSON form.
+      const sized = yield* Effect.orDie(sizeOf({ from: me, ...action }));
+      if (sized.size > ACTIONS) {
+        return yield* Effect.die(tooLarge(me, sized));
+      }
+      own.bytes += sized.size;
+      queue(own, sized);
+    }
+    if (door !== undefined) {
+      yield* doorway(door, now);
+    }
     const first = comings(now, ACTIONS);
     // Its own share, then each other peer's, in the order of their names,
     // going round from one further along each turn.
@@ -1118,6 +1168,11 @@ export const order = <E, HU>(
     const exit = yield* Effect.exit(reins.tick(delta));
     if (Exit.isFailure(exit) && app.time.tick === now) {
       return yield* Exit.failCause(exit.cause);
+    }
+    if (door === undefined) {
+      // Alone, nobody is sent the turn: nothing makes one.
+      yield* exit;
+      return true;
     }
     // A tick that ran is final, failed or not: every peer runs it the same.
     const hash = recorded(app);
@@ -1194,7 +1249,17 @@ export const order = <E, HU>(
     return saying(each);
   };
 
-  const wire: Wire = {
+  const leave = Effect.sync(() => {
+    if (ended === undefined) {
+      ended = app.time.tick;
+      loads.clear();
+      members.clear();
+      kept.clear();
+    }
+  });
+
+  /** What carries what the host hears and says while it is open as `opened` says. */
+  const wireOf = (opened: Door): Wire => ({
     hear(from, bytes) {
       if (ended !== undefined) {
         return false;
@@ -1223,7 +1288,7 @@ export const order = <E, HU>(
           if (Exit.isFailure(ask)) {
             return false;
           }
-          asked(from, ask.value);
+          asked(opened, from, ask.value);
           return true;
         }
         case undefined:
@@ -1265,7 +1330,7 @@ export const order = <E, HU>(
           }),
           ...parted.map(({ missed, peer }) => turns(missed, peer)),
           turns(sending),
-          ...asking.map((peer) => answers([made], peer)),
+          ...asking.map((peer) => answers([opened.made], peer)),
           ...refusal.map(({ peer, refused }) => refusals([refused], peer)),
           ...gone.map(({ id, peer }) =>
             gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
@@ -1318,17 +1383,58 @@ export const order = <E, HU>(
         return saying(each);
       }),
     awaits: () => false,
-    leave: Effect.sync(() => {
-      if (ended === undefined) {
-        ended = app.time.tick;
-        loads.clear();
-        members.clear();
-        kept.clear();
-      }
-    }),
+    leave,
     left: () => ended !== undefined,
     ticksAsItLeaves: false,
-  };
+  });
+
+  const shut = Effect.suspend(() => {
+    if (door === undefined) {
+      return Effect.succeed([]);
+    }
+    const { fork } = door;
+    door = undefined;
+    const tick = app.time.tick;
+    // Each in its game is gone, under the ask it came in with, as is each
+    // that left and waits for the turn that holds its going, and each that
+    // asks is refused, with no reason.
+    const farewell = saying([
+      ...Array.from(members, ([peer, { id }]) => gones([{ tick, id }], peer)),
+      ...Array.from(quit.keys(), (peer) =>
+        gones([{ tick, id: lost.get(peer)!.id }], peer)
+      ),
+      ...Array.from(pending, ([peer, { id }]) => refusals([{ id }], peer)),
+    ]);
+    for (const [peer, member] of members) {
+      drop(peer, member, true);
+    }
+    // Who was let in and isn't on a turn yet comes in no more.
+    for (let at = coming.length - 1; at >= 0; at--) {
+      const next = coming[at]!;
+      if ("joined" in next && next.joined !== me) {
+        coming.splice(at, 1);
+      }
+    }
+    pending.clear();
+    quit.clear();
+    kept.clear();
+    saving = [];
+    outbox = [];
+    answering = [];
+    refusing = [];
+    going = [];
+    pacing = [];
+    loaded = [];
+    parting = [];
+    // An admit that runs ends beside the ticks: the name's next ask, on
+    // another opening, waits until it has.
+    return Effect.andThen(
+      Effect.forEach(admitting.values(), ({ fiber }) =>
+        fiber === undefined ? Effect.void : fork(Fiber.interrupt(fiber))
+      ),
+      farewell
+    );
+  });
 
   const session: Steps<E, HU> = {
     app,
@@ -1375,7 +1481,16 @@ export const order = <E, HU>(
     },
     frame: app.frame,
   };
-  return { session, wire };
+  return {
+    session,
+    open: (opened) => {
+      door = opened;
+      allowed = (opened.awayFor / 1000) * hz;
+      return wireOf(opened);
+    },
+    shut,
+    leave,
+  };
 };
 
 /**
