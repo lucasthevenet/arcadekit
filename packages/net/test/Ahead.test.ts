@@ -494,6 +494,54 @@ describe("a peer of a host that runs ahead", () => {
   );
 
   it.effect(
+    "keeps its pace when its words take 1 to 6 steps each way at random, running no tick on fewer than one call in fourteen, though most of its actions come too late for the ticks they named",
+    () =>
+      Effect.gen(function* () {
+        let idle = 0;
+        for (let seed = 1; seed <= 5; seed++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: { min: 1, max: 6 }, seed });
+              const seats = yield* seated(hub, ["arena", "ada"], "arena", {
+                ahead: 8,
+              });
+              const [host, ada] = seats as [Seat, Seat];
+              yield* play(hub, seats, 3 * HZ);
+              const issued: (readonly [number, number])[] = [];
+              for (let value = 0; value < 600; value++) {
+                hub.step();
+                yield* host.connected.tick();
+                const tick = ada.connected.app.time.tick;
+                yield* ada.connected.app.enqueue(Drop, { by: "ada", value });
+                yield* ada.connected.tick();
+                issued.push([value, tick]);
+                if (ada.connected.app.time.tick === tick) {
+                  idle++;
+                }
+              }
+              yield* play(hub, seats, HZ);
+              yield* settle(hub, host, seats);
+              // Each lands once and in order, on the tick it named or on
+              // the host's next: 487 to 509 of the 600 on the next, since a
+              // trip there and back takes up to 12 ticks, and it runs 8 at
+              // most past the turns it has.
+              const landed = dropsOn(host.connected.app.actionLog, "ada");
+              expect(
+                landed.map(([value]) => value),
+                `seed ${seed}`
+              ).toEqual(upTo(600));
+              expectSure(host, ada);
+            })
+          );
+        }
+        // 37 to 46 of each 600 calls run none, as it gives up a lead, or
+        // waits for a turn 8 ticks behind it.
+        expect(idle).toBeLessThanOrEqual(204);
+      }),
+    120_000
+  );
+
+  it.effect(
     "keeps a moment for no more ticks than it may run ahead, and goes back no further, though its host's turns come out of order and some twice",
     () =>
       Effect.gen(function* () {
