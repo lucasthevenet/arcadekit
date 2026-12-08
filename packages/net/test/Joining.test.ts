@@ -3,12 +3,14 @@
  * each through `Session.Joined` and `Session.Left`, which the host issues.
  */
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Replay, Seed, World } from "arcadekit";
-import type { Action, Save } from "arcadekit";
+import { Replay, Save, Seed, World } from "arcadekit";
+import type { Action } from "arcadekit";
+import { Rng } from "arcadekit/Ecs";
 import { Effect, Exit, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
+import { PIECE } from "../src/Session/frame.ts";
 import {
   HZ,
   Hall,
@@ -20,13 +22,26 @@ import {
   entered,
   expectAsHost,
   hosting,
+  joining,
   kit,
   level,
   walk,
   where,
 } from "./hallway.ts";
-import { failure, opening, saying, until } from "./hosts.ts";
+import type { Walker } from "./hallway.ts";
+import {
+  changing,
+  counting,
+  failure,
+  opening,
+  relayed,
+  saying,
+  until,
+} from "./hosts.ts";
 import type { Rooms } from "./hosts.ts";
+
+/** A name as long as a relay lets a peer's be, 64 characters, most of 3 bytes. */
+const long = (name: string) => name.padEnd(64, "€");
 
 describe("a peer that joins a game a host began alone", () => {
   it.effect(
@@ -102,6 +117,81 @@ describe("a peer that joins a game a host began alone", () => {
         expect(kit(host.app.actionLog, Tap.name)).toEqual(["ada"]);
         expect((yield* host.app.read(World)).singleton(Hall).in).toBe(1);
       }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "lets in 48 peers that ask within a second of each other, with names as long as a relay lets them be, over a hub that delays and reorders, each ending on the host's tick, hash and log, in frames a relay takes",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: { min: 0, max: 6 }, seed: 48 });
+        const refused: string[] = [];
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) => relayed(room, refused)),
+        };
+        const host = yield* hosting(rooms, long("arena"));
+        const names = Array.from({ length: 48 }, (_, at) => long(`p${at}`));
+        // Each asks on a tick of the same second, its own, as the dice say.
+        const dice = new Rng(48);
+        const asks = names.map(() => dice.int(0, HZ - 1));
+        const done = new Map<string, Exit.Exit<Walker, unknown>>();
+        const inside: { readonly walker: Walker; readonly start: number }[] =
+          [];
+        let tapped = 0;
+        let step = 0;
+        for (; inside.length < names.length; step++) {
+          expect(step, "steps until every peer is in").toBeLessThan(10 * HZ);
+          for (const [at, name] of names.entries()) {
+            if (asks[at] === step) {
+              yield* Effect.forkChild(
+                Effect.flatMap(
+                  Effect.exit(joining(rooms, name, long("arena"))),
+                  (exit) => Effect.sync(() => done.set(name, exit))
+                )
+              );
+            }
+          }
+          hub.step();
+          yield* host.app.enqueue(Tap, { value: 1 });
+          yield* Effect.orDie(host.tick());
+          for (const { walker } of inside) {
+            if (dice.int(0, 9) === 0) {
+              tapped++;
+              yield* walker.app.enqueue(Tap, { value: 1 });
+            }
+            yield* Effect.orDie(walker.tick());
+          }
+          for (const [name, exit] of done) {
+            expect(failure(exit), name).toBe(undefined);
+            if (Exit.isSuccess(exit)) {
+              const walker = exit.value;
+              inside.push({ walker, start: walker.app.time.tick });
+            }
+            done.delete(name);
+          }
+          yield* TestClock.adjust(1000 / HZ);
+          yield* Effect.yieldNow;
+        }
+        // Every one is in within two seconds of the first ask.
+        expect(step).toBeLessThanOrEqual(2 * HZ);
+        yield* walk(hub, [host, ...inside.map(({ walker }) => walker)], HZ);
+        yield* level(
+          hub,
+          host,
+          inside.map(({ walker }) => walker)
+        );
+        for (const { start, walker } of inside) {
+          expectAsHost(yield* beside(host, walker, start));
+        }
+        expect(new Set(kit(host.app.actionLog, Session.Joined.name))).toEqual(
+          new Set([long("arena"), ...names])
+        );
+        expect((yield* host.app.read(World)).singleton(Hall).in).toBe(49);
+        // The host tapped on each step everyone came in over.
+        expect(kit(host.app.actionLog, Tap.name).length).toBe(step + tapped);
+        expect(refused).toEqual([]);
+      }).pipe(Effect.scoped),
+    60_000
   );
 });
 
@@ -462,6 +552,34 @@ describe("a peer that leaves a game a host orders, or vanishes from it", () => {
   );
 
   it.effect(
+    "ends the leave of a peer the host forgot while it was away with false, as soon as the host says so, and its tick then fails with Session.Dropped",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* hosting(hub, "arena", { awayFor: 2000 });
+        const [ada] = yield* entered(hub, [host], "arena", ["ada"], {
+          awayFor: 4000,
+        });
+        yield* walk(hub, [host, ada!], 5);
+        hub.disconnect("ada");
+        yield* walk(hub, [host], 3 * HZ);
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "ada", vanished: true },
+        ]);
+        hub.reconnect("ada");
+        yield* ada!.app.enqueue(Tap, { value: 1 });
+        const [left] = yield* until(hub, [host], [ada!.leave]);
+        expect(left!.exit).toEqual(Exit.succeed(false));
+        // A trip there and back, not the four seconds ada waits at most.
+        expect(left!.step).toBeLessThanOrEqual(5);
+        expect(failure(yield* Effect.exit(ada!.tick()))).toEqual(
+          new Session.Dropped({ peer: "ada", host: "arena" })
+        );
+        expect(kit(host.app.actionLog, Tap.name)).toEqual([]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "issues Session.Left from a peer that comes in again after a crash, vanished, and then Session.Joined",
     () =>
       Effect.gen(function* () {
@@ -488,6 +606,43 @@ describe("a peer that leaves a game a host orders, or vanishes from it", () => {
           vanished: 1,
         });
       }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "issues Session.Left from a peer that crashed before Session.Joined from it again, whether its ask comes before, as or after the host stops waiting for it",
+    () =>
+      Effect.gen(function* () {
+        // The host waits two seconds; ada comes back from a little before to
+        // a little after, one tick apart.
+        for (let back = 2 * HZ - 10; back <= 2 * HZ + 10; back++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const host = yield* hosting(hub, "arena", { awayFor: 2000 });
+              const crashing = yield* Scope.make();
+              yield* entered(hub, [host], "arena", ["ada"]).pipe(
+                Scope.provide(crashing)
+              );
+              yield* Scope.close(crashing, Exit.void);
+              yield* walk(hub, [host], back);
+              yield* entered(hub, [host], "arena", ["ada"]);
+              yield* walk(hub, [host], 5);
+              const told = host.app.actionLog.flatMap((entry) =>
+                "name" in entry && entry.from === "ada" ? [entry.name] : []
+              );
+              expect(told, `back after ${back} ticks`).toEqual([
+                Session.Joined.name,
+                Session.Left.name,
+                Session.Joined.name,
+              ]);
+              expect(
+                (yield* host.app.read(World)).singleton(Hall).in,
+                `back after ${back} ticks`
+              ).toBe(2);
+            })
+          );
+        }
+      })
   );
 
   it.effect(
@@ -602,5 +757,69 @@ describe("a peer that leaves a game a host orders, or vanishes from it", () => {
         expect(kit(host.app.actionLog, Tap.name)).toEqual(["ada"]);
         expect((yield* host.app.read(World)).singleton(Hall).in).toBe(2);
       }).pipe(Effect.scoped)
+  );
+});
+
+describe("the save a peer that joins is sent", () => {
+  it.effect(
+    "goes in pieces within what a relay takes, 16 at most ahead of what the peer has, for a save of 300 KB and one of 3.2 MB, and the host lets go of it once the peer has it",
+    () =>
+      Effect.gen(function* () {
+        // A pebble takes 16 bytes of a save.
+        for (const count of [19_000, 200_000]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const refused: string[] = [];
+              const sent = new Map<string, number>();
+              // The pieces that arrived for ada, by the step they came on.
+              const pieces = new Map<number, number>();
+              let step = 0;
+              const rooms = {
+                join: (name: string) =>
+                  Effect.map(hub.join(name), (room) => {
+                    const relaying = relayed(counting(room, sent), refused);
+                    return name === "ada"
+                      ? changing(relaying, (said) =>
+                          Effect.sync(() => {
+                            if (
+                              Exit.isSuccess(Message.decodePiece(said.bytes))
+                            ) {
+                              pieces.set(step, (pieces.get(step) ?? 0) + 1);
+                            }
+                            return said;
+                          })
+                        )
+                      : relaying;
+                  }),
+                step: () => {
+                  step++;
+                  hub.step();
+                },
+              };
+              const host = yield* hosting(rooms, "arena");
+              yield* host.app.enqueue(Pile, { count });
+              yield* walk(rooms, [host], 2);
+              const size = Save.encode(yield* Save.make(host.app)).length;
+              expect(size).toBeGreaterThan(count * 16);
+              const before = sent.get("arena") ?? 0;
+              const [ada] = yield* entered(rooms, [host], "arena", ["ada"]);
+              const start = ada!.app.time.tick;
+              // What the host sent while ada came in: the save, and its turns.
+              expect((sent.get("arena") ?? 0) - before).toBeGreaterThan(size);
+              expect(Math.max(...pieces.values())).toBeLessThanOrEqual(16);
+              expect(
+                Array.from(pieces.values()).reduce((sum, one) => sum + one)
+              ).toBe(Math.ceil(size / PIECE));
+              yield* walk(rooms, [host, ada!], 5);
+              expect(host.stats.saves).toBe(0);
+              yield* level(rooms, host, [ada!]);
+              expectAsHost(yield* beside(host, ada!, start));
+              expect(refused).toEqual([]);
+            })
+          );
+        }
+      }),
+    120_000
   );
 });

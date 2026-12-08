@@ -38,6 +38,7 @@ import {
   players,
   seated,
   stand,
+  unsteady,
   until,
 } from "./hosts.ts";
 import type { Arrived, Seat } from "./hosts.ts";
@@ -84,51 +85,6 @@ const twice = (seed: number) => {
     },
   };
 };
-
-/**
- * A room whose channels bring one frame in four that arrives twice, and hold
- * one in three back for one to four receives, as `dice` say.
- */
-const unsteady = (room: Room.Room, dice: Rng): Room.Room => ({
-  me: room.me,
-  get members() {
-    return room.members;
-  },
-  changes: room.changes,
-  channel: (name) =>
-    Effect.map(room.channel(name), (channel) => {
-      let receives = 0;
-      let held: { readonly at: number; readonly said: Room.Said }[] = [];
-      return {
-        send: channel.send,
-        receive: () =>
-          Effect.map(channel.receive(), (all) => {
-            receives++;
-            const now: (Room.Said | Message.Notice)[] = [];
-            for (const one of all) {
-              if (!("bytes" in one)) {
-                now.push(one);
-                continue;
-              }
-              for (
-                let copies = dice.int(0, 3) === 0 ? 2 : 1;
-                copies > 0;
-                copies--
-              ) {
-                if (dice.int(0, 2) === 0) {
-                  held.push({ at: receives + dice.int(1, 4), said: one });
-                } else {
-                  now.push(one);
-                }
-              }
-            }
-            const due = held.filter(({ at }) => at <= receives);
-            held = held.filter(({ at }) => at > receives);
-            return [...now, ...due.map(({ said }) => said)];
-          }),
-      };
-    }),
-});
 
 /** The values of the drops a peer issued, as a log has them, in its order. */
 const dropsBy = (log: readonly Action.LogEntry[], name: string) =>

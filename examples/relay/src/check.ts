@@ -3,8 +3,9 @@
  * it and have to end on the same world, two peers that know only the room
  * meet in its lobby, agree on a map and a seed, and play the same game, what
  * a peer says to one other has to reach that one alone, the relay has to
- * refuse a name that is taken and an envelope in another's name, and it has
- * to tell a room who joined it and who left.
+ * refuse a name that is taken and an envelope in another's name, it has to
+ * tell a room who joined it and who left, and a peer has to join a game a
+ * host began, whose save of 300 KB, then of 3.2 MB, it carries in pieces.
  *
  *   bun run --cwd examples/relay check ws://localhost:8787
  *
@@ -14,7 +15,17 @@
  */
 import { Lobby, Message, Relay, Room, Session } from "@arcadekit/net";
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
-import { Action, App, Field, Seed, Singleton, World } from "arcadekit";
+import {
+  Action,
+  App,
+  Commands,
+  Component,
+  Field,
+  Save,
+  Seed,
+  Singleton,
+  World,
+} from "arcadekit";
 import { Console, Effect, Exit, Fiber, Random, Schema, Stream } from "effect";
 
 const base = process.argv[2];
@@ -60,6 +71,80 @@ const until = (holds: () => boolean, what: string) =>
     if (!holds()) {
       return yield* Effect.die(new Error(`the relay never did this: ${what}`));
     }
+  });
+
+/** A pebble on the floor of a game whose save a test makes grow. */
+const Pebble = Component.define("check/Pebble", { value: Field.i32 });
+const Pile = Action.define("check/Pile", {
+  payload: Schema.Struct({ count: Schema.Int }),
+});
+const pile = Action.handler(Pile, function* ({ count }) {
+  const spawns = yield* Commands.spawns(Pebble);
+  for (let at = 0; at < count; at++) {
+    spawns.spawn(Pebble.of({ value: at }));
+  }
+});
+const Heap = App.define({ handlers: [pile] });
+
+/**
+ * A host begins a game of `count` pebbles, 16 bytes of its save each, and a
+ * peer joins it through the relay, which carries the save in pieces of a
+ * frame: both end on the same world.
+ */
+const joinsHeap = (count: number) =>
+  Effect.gen(function* () {
+    const heap = `${room}-heap-${count}`;
+    const host = yield* Session.host(Heap, yield* joinAs("arena", heap), {
+      channel: "check",
+      hz: 30,
+    }).pipe(Seed.withSeed(0));
+    yield* host.app.enqueue(Pile, { count });
+    yield* host.tick();
+    const size = Save.encode(yield* Save.make(host.app)).length;
+    // The host ticks at its rate while the peer joins.
+    let ticking = true;
+    const hosting = yield* Effect.forkChild(
+      Effect.gen(function* () {
+        while (ticking) {
+          yield* host.tick();
+          yield* wait(1000 / 30);
+        }
+      })
+    );
+    const began = performance.now();
+    const ada = yield* Session.join(Heap, yield* joinAs("ada", heap), {
+      channel: "check",
+      host: "arena",
+      hz: 30,
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: "60 seconds",
+        orElse: () =>
+          Effect.die(new Error(`a peer never joined a save of ${size} bytes`)),
+      })
+    );
+    const took = performance.now() - began;
+    ticking = false;
+    yield* Fiber.join(hosting);
+    for (let i = 0; i < 400 && ada.app.time.tick < host.app.time.tick; i++) {
+      yield* ada.tick();
+      yield* wait(5);
+    }
+    const hashOf = (app: typeof host.app) =>
+      Effect.map(app.read(World), (world) => world.hash());
+    if (
+      ada.app.time.tick !== host.app.time.tick ||
+      (yield* hashOf(ada.app)) !== (yield* hashOf(host.app))
+    ) {
+      return yield* Effect.die(
+        new Error(
+          `a peer that joined a save of ${size} bytes did not end on its host's world: ticks ${ada.app.time.tick} and ${host.app.time.tick}`
+        )
+      );
+    }
+    yield* Console.log(
+      `✓ a peer joined a host's game through it, with a save of ${size} bytes, in ${Math.round(took)} ms`
+    );
   });
 
 const check = Effect.gen(function* () {
@@ -349,6 +434,11 @@ const check = Effect.gen(function* () {
   yield* Console.log(
     `✓ the room was told that a peer joined it and left it (${seen.map((members) => `[${members.join(", ")}]`).join(", then ")})`
   );
+
+  // --- a peer joins a host's game whose save is larger than a frame -----------
+  for (const count of [19_000, 200_000]) {
+    yield* Effect.scoped(joinsHeap(count));
+  }
   yield* Console.log(`The relay at ${base} does what a relay does.`);
 });
 

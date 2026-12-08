@@ -360,6 +360,9 @@ export const order = <E, HU>(
   >();
   const answered = new Map<string, number>();
   const told = new Map<string, number>();
+  // Per peer that left and waits for the turn that holds its going, the
+  // call it went at: what it says for `awayFor` after isn't a stranger's.
+  const quit = new Map<string, number>();
   // The turns some peer in the game hasn't said it has, by tick.
   const kept = new Map<number, Turn>();
   let outbox: Turn[] = [];
@@ -401,13 +404,21 @@ export const order = <E, HU>(
 
   /**
    * Forgets a peer in the game, and issues `Session.Left` from it, for a
-   * game that handles it and a peer that played.
+   * game that handles it and a peer that played: before `Session.Joined`
+   * from its name again, if that waits to go on a turn.
    */
   const drop = (peer: string, member: Member, vanished: boolean): void => {
     members.delete(peer);
     loads.delete(peer);
+    quit.delete(peer);
     if (!member.watch && handles.has(Left.name)) {
-      coming.push({ left: peer, vanished });
+      const again = coming.findIndex(
+        (next) => "joined" in next && next.joined === peer
+      );
+      coming.splice(again === -1 ? coming.length : again, 0, {
+        left: peer,
+        vanished,
+      });
     }
     forget();
   };
@@ -427,7 +438,7 @@ export const order = <E, HU>(
     const member = members.get(from);
     if (member === undefined) {
       // Not one of the game: one the host forgot, or a stranger.
-      if (due(told, from)) {
+      if (!quit.has(from) && due(told, from)) {
         going.push(from);
       }
       return;
@@ -692,6 +703,11 @@ export const order = <E, HU>(
           refused.delete(peer);
         }
       }
+      for (const [peer, at] of quit) {
+        if (calls - at >= allowed) {
+          quit.delete(peer);
+        }
+      }
     }
     const first = comings(now, ACTIONS);
     // Its own share, then each other peer's, in the order of their names,
@@ -720,7 +736,12 @@ export const order = <E, HU>(
         member.sender.queue.length === 0
       ) {
         drop(peer, member, false);
-        going.push(peer);
+        if (member.watch || !handles.has(Left.name)) {
+          // Nothing on a turn says it went: this does.
+          going.push(peer);
+        } else {
+          quit.set(peer, calls);
+        }
       }
     }
     for (const action of actions) {
@@ -1224,7 +1245,9 @@ export const follow = <E, HU>(
         if (gone.value.tick >= start && !left && dropped === undefined) {
           if (leaving && !waitsForLeft) {
             left = true;
-          } else if (!leaving) {
+          } else {
+            // Its host forgot it, as it left or not: one that waits for
+            // the turn that holds its going isn't told when it goes.
             dropped = new Dropped({ peer: me, host });
           }
         }

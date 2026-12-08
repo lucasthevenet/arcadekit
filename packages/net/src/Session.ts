@@ -668,7 +668,9 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * of it: until it runs the turn that holds `Session.Left` from it, for a
    * game that handles it, or until the host says it no longer counts it,
    * for one that doesn't. It succeeds with whether the host did, within
-   * `awayFor`. Its tick after that runs nothing.
+   * `awayFor`. Its tick after that runs nothing. A host that forgot it while
+   * it was away says so when it hears it, and then it succeeds with false at
+   * once, and its tick fails with `Session.Dropped`.
    *
    * The host's `leave` ends the game for every peer: it tells each that it
    * no longer counts it, whose tick then fails with `Session.Dropped`, and
