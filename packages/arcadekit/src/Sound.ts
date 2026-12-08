@@ -383,8 +383,9 @@ export interface Speaker {
    * Whether it sleeps now, as a page's audio does while the page is hidden:
    * what it plays waits, and goes on where it was when it wakes. Absent, it
    * never sleeps. An app's player reads it as the app's `Driver.Display`
-   * hides: a speaker asleep keeps what it plays, and one awake is told to
-   * silence it.
+   * hides: a speaker that fell asleep since the app's last frame keeps what
+   * it plays, and any other is told to silence it, awake or asleep already
+   * while the app's frames went on, as under a display its tab doesn't hide.
    */
   readonly asleep?: () => boolean;
 }
@@ -1130,11 +1131,12 @@ const Flush = System.frame("arcadekit/Sound.Flush", function* () {
  * When the app's `Driver.Display` hides, as a run set aside hides it, every
  * channel it plays is silenced at once too, unless its speaker is asleep, as
  * a hidden page's audio is: what it plays then waits, and goes on where it
- * was. A speaker that wakes while the display is still hidden is silenced
- * then. A channel that another app or player told something since plays that
- * one's, and is left to it. Shown again after it was silenced, from its next
- * frame each channel plays what is asked of it then, from the top of the
- * track, unless that is a track it played once.
+ * was. Still hidden when the display next says it changed, with the speaker
+ * awake by then, as a run set aside is when its tab is shown again, it is
+ * silenced then. A channel that another app or player told something since
+ * plays that one's, and is left to it. Shown again after it was silenced,
+ * from its next frame each channel plays what is asked of it then, from the
+ * top of the track, unless that is a track it played once.
  *
  * @category Plugins
  */
