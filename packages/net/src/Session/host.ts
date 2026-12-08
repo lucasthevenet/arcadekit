@@ -408,13 +408,15 @@ const following = <E, HU>(
       drift.left(name);
     }
   }
-  // The host's turns that came before this peer could run them, by tick.
+  // The host's turns that came before this peer could run them, by tick,
+  // and the first tick it is missing the turn for: it has every one before.
   const early = new Map<number, Turn>();
-  // What this peer issued that it hasn't found on a turn yet, and how many
-  // of its actions it has found on turns: the number of the first of them.
+  let through = made.start;
+  // What this peer issued that it hasn't found on a turn it has yet, and
+  // how many of its actions it has found on them: the number of the first.
   const unsure: Sized[] = [];
   let found = 0;
-  // The tick it last told its host it had every turn before, and the tick
+  // The tick it last told its host how far it has the turns, and the tick
   // it last sent again what it hasn't found.
   let told = made.start;
   let resent = made.start;
@@ -448,7 +450,7 @@ const following = <E, HU>(
         actions: actions
           .slice(at, end)
           .map(({ action: { name, payload } }) => ({ name, payload })),
-        heard: told,
+        heard: through,
       });
       at = end;
     } while (at < actions.length);
@@ -504,10 +506,6 @@ const following = <E, HU>(
       early.delete(now);
       for (const action of turn.actions) {
         reins.deliver(action.name, action.payload, action.from);
-        if (action.from === me) {
-          unsure.shift();
-          found++;
-        }
       }
       const exit = yield* Effect.exit(reins.tick(delta));
       if (Exit.isFailure(exit) && app.time.tick === now) {
@@ -615,6 +613,21 @@ const following = <E, HU>(
         if (at >= app.time.tick && !early.has(at)) {
           early.set(at, turn.value);
           drift.heard(host, at, hashChecks ?? []);
+        }
+        // What of its own the turns it now has in order carry is on a turn,
+        // whether it has run them or not, and it sends that no more.
+        for (
+          let next = early.get(through);
+          next !== undefined;
+          next = early.get(through)
+        ) {
+          for (const action of next.actions) {
+            if (action.from === me) {
+              unsure.shift();
+              found++;
+            }
+          }
+          through++;
         }
         return true;
       },
