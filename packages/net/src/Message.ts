@@ -17,7 +17,8 @@
  * `Refused`, or sends it a save of its game in pieces, `Piece`, and the
  * newcomer says how many it has, `Have`. Then the peer sends its host alone
  * what its player issued, `Played`, and the host sends every peer what each
- * tick held, `Turn`. A peer asked that isn't the host, or a host whose game
+ * tick held, `Turn`, and tells a peer that runs ahead of it how early its
+ * words come, `Pace`. A peer asked that isn't the host, or a host whose game
  * the asker's isn't, answers with what it was made with, `Made`, and a host
  * tells a peer it no longer counts in its game that it is `Gone`. Each has
  * its own `encode` and `decode` here.
@@ -161,8 +162,10 @@ export type Made = typeof Made.Type;
 /**
  * What a peer of a session ordered by a host sends its host alone: what its
  * player issued since it last sent it, numbered, and how far it has the
- * host's turns. The host puts each action on the next tick it runs, once,
- * whatever order its messages arrive in and however often.
+ * host's turns. A peer that runs ahead of its host says the tick it is at,
+ * and each action names the tick it applied it on. The host puts each action
+ * on the tick it names, or on the next tick it runs when that one has
+ * passed, once, whatever order its messages arrive in and however often.
  *
  * @category Schemas
  */
@@ -174,14 +177,26 @@ export const Played = Schema.Struct({
    * host hasn't put on a tick.
    */
   first: Count,
-  /** The actions, in the order the peer issued them. */
-  actions: Schema.Array(Action),
+  /**
+   * The actions, in the order the peer issued them. Each names the tick
+   * `ago` ticks before `at`: 0, and omitted, for what the peer issued on the
+   * tick it is at. A peer that says no `at` names no tick.
+   */
+  actions: Schema.Array(
+    Schema.Struct({ ...Action.fields, ago: Schema.optionalKey(Count) })
+  ),
   /**
    * The first tick the peer is missing the host's turn for: it has every
    * turn before it. The host keeps its turns until every peer has said it
    * has them, and sends them again from here to a peer that comes back.
    */
   heard: Count,
+  /**
+   * The tick the peer was about to run when it sent this, past the turns it
+   * has when it runs ahead of its host. The host says how early it came,
+   * `Pace`. Omitted by a peer that runs no tick its host hasn't sent.
+   */
+  at: Schema.optionalKey(Count),
   /**
    * Whether the peer leaves: these are the last of its actions, and it
    * issues none after them. Once the host has put them all on turns, it
@@ -343,6 +358,28 @@ export const Gone = Schema.Struct({
 export type Gone = typeof Gone.Type;
 
 /**
+ * What the host of a game says to a peer that runs ahead of it, to that peer
+ * alone, once in each quarter of a second in which the peer said where it
+ * is: how early the least early of those words came, in ticks before the
+ * tick it said it was at, by the host's clock. The peer
+ * runs ahead by as much as its words take to arrive, and a little more, so
+ * that the host puts what it issues on the tick it names.
+ *
+ * @category Schemas
+ */
+export const Pace = Schema.Struct({
+  /** The tick the word said the peer was at, its `at`. */
+  tick: Count,
+  /**
+   * How many ticks before that tick the host heard it: 0 when it came as the
+   * host was about to run it, and below 0 when the host had run it already.
+   */
+  early: Schema.Int,
+});
+
+export type Pace = typeof Pace.Type;
+
+/**
  * What a relay tells the members of a room: that a peer joined it, again or
  * for the first time, or that it left. A peer that joins is told first that
  * it joined, which is how it knows the relay let it in, then who is there
@@ -362,6 +399,7 @@ const refusedCodec = SchemaBinary.toCodec(Refused, { fingerprint: true });
 const pieceCodec = SchemaBinary.toCodec(Piece, { fingerprint: true });
 const haveCodec = SchemaBinary.toCodec(Have, { fingerprint: true });
 const goneCodec = SchemaBinary.toCodec(Gone, { fingerprint: true });
+const paceCodec = SchemaBinary.toCodec(Pace, { fingerprint: true });
 
 const NoticeSchema = Schema.fromJsonString(
   Schema.Union([
@@ -650,6 +688,27 @@ export const encodeGone: (
  */
 export const decodeGone: (bytes: Uint8Array) => Exit.Exit<Gone, Invalid> =
   reading(Schema.decodeUnknownExit(goneCodec));
+
+/**
+ * Encodes how early a peer's word came to its host in bytes, as
+ * `Message.encode` does a message, and fails as it does.
+ *
+ * @category Codecs
+ */
+export const encodePace: (
+  pace: Pace
+) => Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> = writing(
+  Schema.encodeEffect(paceCodec)
+);
+
+/**
+ * Decodes how early a peer's word came to its host from bytes, as
+ * `Message.decode` does a message, and fails as it does.
+ *
+ * @category Codecs
+ */
+export const decodePace: (bytes: Uint8Array) => Exit.Exit<Pace, Invalid> =
+  reading(Schema.decodeUnknownExit(paceCodec));
 
 /**
  * Encodes an envelope in bytes, in a buffer of their own, as

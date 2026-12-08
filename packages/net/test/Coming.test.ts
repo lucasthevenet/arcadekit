@@ -33,7 +33,9 @@ import {
   Tap,
   beside,
   expectAsHost,
+  expectSureAsHost,
   level,
+  sureBeside,
 } from "./hallway.ts";
 import type { Walker } from "./hallway.ts";
 import { failure, framed, unsteady } from "./hosts.ts";
@@ -186,6 +188,7 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
         ).toBe(true);
       };
       const dice = new Rng(seed);
+      const paces = new Rng(seed * 7919 + 1);
       const hub = Hub.make({ delay: { min: 0, max: dice.int(1, 4) }, seed });
       const over: string[] = [];
       let rooms = 0;
@@ -259,6 +262,10 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
               const scope = yield* Scope.make();
               const watch = dice.int(1, 5) === 1;
               const ticket = dice.int(0, 9);
+              // None past the turns it has, one, a little, as many as by
+              // default, or twice that, from dice of their own: a watcher
+              // runs none.
+              const ahead = [0, 1, 2, 8, 16][paces.int(0, 4)]!;
               const asking: Place = {
                 at: "joining",
                 scope,
@@ -283,6 +290,7 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
                           entry: Ticket,
                           hello: { ticket },
                           watch,
+                          ahead,
                         })
                       ),
                       scope
@@ -428,7 +436,18 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
           if (place.at !== "in") {
             continue;
           }
+          const { ahead } = place.walker;
+          const { rewinds, resimulated } = place.walker.stats;
           const exit = yield* Effect.exit(place.walker.tick());
+          // It keeps a moment for no more ticks than it may run ahead, and
+          // a call goes back once at most, and no further.
+          const { stats } = place.walker;
+          const said = `seed ${seed}, ${name}, step ${step}`;
+          expect(stats.kept, said).toBeLessThanOrEqual(ahead);
+          expect(stats.rewinds - rewinds, said).toBeLessThanOrEqual(1);
+          expect(stats.resimulated - resimulated, said).toBeLessThanOrEqual(
+            ahead * (stats.rewinds - rewinds)
+          );
           if (Exit.isFailure(exit)) {
             const still = place.cut !== undefined;
             if (failure(exit) instanceof Session.AwayTooLong) {
@@ -463,7 +482,12 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
         inside.map(({ walker }) => walker)
       );
       for (const { start, walker } of inside) {
-        expectAsHost(yield* beside(host, walker, start));
+        if (walker.ahead === 0) {
+          expectAsHost(yield* beside(host, walker, start));
+        } else {
+          // One that runs ahead is sure of every tick up to the host's.
+          expectSureAsHost(sureBeside(host, walker, start));
+        }
       }
       expect(over, `seed ${seed}`).toEqual([]);
       // The host keeps the turns that a peer in its game that got somewhere

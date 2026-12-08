@@ -85,7 +85,11 @@
  * for another, and the host waits for nobody. The host begins alone, with
  * `Session.host`, and every other peer comes in with `Session.join`, at its
  * first tick or at any later one, and goes when it likes. The game hears it
- * through two actions, `Session.Joined` and `Session.Left`.
+ * through two actions, `Session.Joined` and `Session.Left`. Each other peer
+ * runs ahead of the host's turns with what its own player issued, so that
+ * its player sees each of its moves on the next tick, and names the tick to
+ * the host, which puts the move there. A turn that holds another player's
+ * move sends it back, as above.
  *
  *   const live = yield* Session.host(Arena, room, { channel: "arena", hz: 30 })
  *     .pipe(Seed.withSeed(1))
@@ -273,7 +277,11 @@ export interface Session<E = never, HU = never> extends Paced<
   readonly hz: number;
   /** How many ticks pass between issuing an action and applying it. */
   readonly delay: number;
-  /** How many ticks the session may run past what every peer has sent. */
+  /**
+   * How many ticks the session may run past what every peer has sent. On a
+   * peer that joined a host, how many it may run past the turns its host
+   * sent, and 0 on the host, which runs each tick once.
+   */
   readonly ahead: number;
   /**
    * The peers that have left the game with `leave`, in order of name: this
@@ -352,8 +360,9 @@ export interface Session<E = never, HU = never> extends Paced<
   readonly drifted: Drift.Unlike | Drift.Drifted | undefined;
   /**
    * The peers whose message the next tick is still waiting for. In a game a
-   * host orders, the host, until its turn for the next tick comes, and
-   * nobody on the host.
+   * host orders, nobody on the host, and on a peer that joined it, the host,
+   * once the peer runs `ahead` ticks past the first turn it is missing,
+   * until that turn comes.
    */
   readonly waitingFor: readonly string[];
   /**
@@ -361,7 +370,12 @@ export interface Session<E = never, HU = never> extends Paced<
    * the game has run with them. Later ticks are predictions, and may be
    * resimulated differently. The frame stage draws and plays every tick as
    * it runs, final or not: a system of it that must show only what is final
-   * checks this. In a game a host orders, every tick that ran is final.
+   * checks this. In a game a host orders, every tick the host ran is final.
+   * A peer that joined it is sure of each tick it ran with its host's turn,
+   * up to the first it ran before the turn came, or ran with other actions
+   * than the turn holds. It compares its world's hashes with its host's up
+   * to there alone, so a guess its host's turn then undoes never stops it
+   * with `Drift.Drifted`.
    */
   readonly confirmed: number;
   /**
@@ -371,7 +385,9 @@ export interface Session<E = never, HU = never> extends Paced<
    * takes cancels out. It is below 0 when every other peer is ahead. A driver
    * runs a session's ticks at half their rate while its lead is 2 or more, so
    * that a peer whose clock runs fast neither waits for the others nor makes
-   * them go back. It is 0 in a game a host orders.
+   * them go back. It is 0 in a game a host orders, so a driver never slows a
+   * peer of it down: one that runs ahead of its host keeps its own pace, by
+   * what its host says of how early its words come.
    */
   readonly lead: number;
   /** What a debug overlay shows of how the session is doing. */
@@ -690,7 +706,11 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * it issued before it is on the turns, before its going. A peer cut off
    * as that turn was on its way is sent it again when it is back on its
    * channel, with the turns before it that it hadn't said it has: its host
-   * keeps them for its own `awayFor` after the peer went. False means the
+   * keeps them for its own `awayFor` after the peer went. One that ran
+   * ahead of its host stands then just after the last tick it ran as its
+   * host did: the tick that holds its going, for a game that handles it,
+   * and otherwise the last turn it has. The ticks it guessed past that one
+   * never happened, and are gone from its world. False means the
    * peer did not hear the host do it within `awayFor`: the host may still
    * have. It is false too when the `Session.Left` it runs says it vanished:
    * the host had let it go. Its tick after that runs nothing. A host that
@@ -1221,6 +1241,19 @@ export interface JoinOptions<Hello = undefined, Refusal = never> extends Omit<
    */
   readonly watch?: boolean;
   /**
+   * How many ticks it may run past the first turn of its host's it is
+   * missing, with what its own player issued for them, so that its player
+   * sees each of its moves on the next tick. 8 by default, which puts each
+   * move on the tick it names while its words and its host's turns take 8
+   * ticks or less there and back, from the tick each is sent on to the tick
+   * the other end reads it: 267 ms at 30 ticks a second. The slowest trip
+   * counts, not the average. It is also the furthest a turn sends it back,
+   * and the most moments it keeps for that, whatever order the turns come
+   * in. With 0 it runs only the turns its host sent, captures nothing and
+   * never goes back. A watcher runs only those, whatever it is given.
+   */
+  readonly ahead?: number;
+  /**
    * How long, in milliseconds, it waits for its host: for a word as it
    * asks, which the host says once a second, for the next piece of its
    * save, and, once it is in, while its host is away. 60,000 by default.
@@ -1252,14 +1285,36 @@ type Greeting<Hello> = undefined extends Hello
  * frames of what it hasn't found on a turn, more as it finds them, and all
  * of it again when its host comes back to the channel, or a second after its
  * host's turns last carried any of it. It says how far it has the turns once
- * a second, whatever its player issues. It runs no tick the host hasn't
- * sent, so its player sees a move once the host has sent it back, and runs
- * on each `tick` four at most of the turns it has: one in step, two or three
- * a frame or two late, four for each the host runs when far behind, drawing
- * its frames all the while. Its `lead` is 0, so a driver never slows it
- * down. A world whose hash differs from its host's stops it with
- * `Drift.Drifted`, and its host is gone when its tick fails with
- * `Session.Dropped` or `Session.AwayTooLong`.
+ * a second, whatever its player issues.
+ *
+ * It runs up to `ahead` ticks past the first turn of its host's it is
+ * missing, 8 by default, with what its own player issued for them, so that
+ * its player sees each of its moves on the next tick, as with one player. It
+ * names to its host the tick it applied each action on, and leads its host
+ * by as many ticks as its words take to arrive and one more, as its host
+ * says how early they come, so that its host puts each action on the tick
+ * it named. It runs one tick a `tick` as a rule, two or more while it gains
+ * a lead, none on every other one while it gives one up, and four at most,
+ * its host's turns first. A turn that holds what it didn't run that tick
+ * with, another player's move most often, sends it back to before that
+ * tick, and it runs the ticks since again, as a session every peer orders
+ * does. When its words and its host's turns take more than `ahead` ticks
+ * there and back, from the tick each is sent on to the tick the other end
+ * reads it, its moves come too late for the ticks it named: its host puts
+ * each on the next tick it runs, and the peer goes back for it. The slowest
+ * trip counts: over a wire that held each frame 1 to 6 ticks at random, 487
+ * to 509 of 600 moves came too late. A recording of it holds its host's
+ * turns up to `confirmed`, and its own guesses past it, as it ran them, and
+ * plays back alone with `Replay.verify`.
+ *
+ * With `ahead: 0` it runs no tick the host hasn't sent, so its player sees a
+ * move once the host has sent it back, and runs on each `tick` four at most
+ * of the turns it has: one in step, two or three a frame or two late, four
+ * for each the host runs when far behind, drawing its frames all the while.
+ * Its `lead` is 0 either way, so a driver never slows it down. A world whose
+ * hash differs from its host's at a tick it is sure of, by `confirmed`,
+ * stops it with `Drift.Drifted`, and its host is gone when its tick fails
+ * with `Session.Dropped` or `Session.AwayTooLong`.
  *
  * It fails with `Session.JoinRefused` when the host refuses it, with
  * `Drift.Unlike` when the host's game is another, runs at another `hz` or
@@ -1272,13 +1327,21 @@ type Greeting<Hello> = undefined extends Hello
  * **Gotchas**
  *
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
- *   when its channel's name takes more than 1,024 bytes, and, before it
- *   sends anything, when its `alike` makes its ask, or what it says it was
- *   made with, take more than a frame, about 61,400 bytes less what its
- *   host's name takes, and when its hello makes an ask of more than a frame:
- *   about 61,400 bytes in its JSON form, less what `alike` takes.
+ *   when its `ahead` isn't a whole number of ticks, 0 or more, when its
+ *   channel's name takes more than 1,024 bytes, and, before it sends
+ *   anything, when its `alike` makes its ask, or what it says it was made
+ *   with, take more than a frame, about 61,400 bytes less what its host's
+ *   name takes, and when its hello makes an ask of more than a frame: about
+ *   61,400 bytes in its JSON form, less what `alike` takes.
  * - Its tick dies when its player issues an action too large for a turn
  *   alone, and sends nothing of it.
+ * - A peer that runs ahead captures its game before each tick it runs
+ *   without its host's turn, and runs ticks again when it goes back, as a
+ *   session every peer orders does. Its tick fails with `Save.Refused` on a
+ *   game a save can't capture, and a game that reads what a save doesn't
+ *   hold runs again otherwise and stops it with `Drift.Drifted`:
+ *   `Session.syncTest` finds such a tick. Join such a game with `ahead: 0`,
+ *   and one whose tick costs too much to run several times a frame.
  * - It waits on the clock for the host's answer and the save, so a test that
  *   joins with a `TestClock` moves the clock while the host ticks.
  *
@@ -1308,6 +1371,14 @@ export const join = <
   Effect.gen(function* () {
     const { channel, host: by, hz } = options;
     yield* within(channel, hz);
+    const ahead = options.ahead ?? 8;
+    if (!Number.isSafeInteger(ahead) || ahead < 0) {
+      return yield* Effect.die(
+        new Error(
+          `How far a peer of a host runs ahead is a whole number of ticks, 0 or more, and this one is ${ahead}.`
+        )
+      );
+    }
     const awayFor = options.awayFor ?? 60_000;
     const { entry: given } = options;
     const made: Message.Made = {
@@ -1384,6 +1455,7 @@ export const join = <
               id: ask.id,
               made,
               watch: options.watch ?? false,
+              ahead,
               handles: new Set(handledBy(game)),
               turns: loaded.turns,
             });

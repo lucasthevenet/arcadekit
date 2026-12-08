@@ -292,6 +292,11 @@ export interface Seating {
   readonly sent?: Map<string, number>;
   /** What each peer's room is changed into, if anything. */
   readonly around?: (room: Room.Room) => Room.Room;
+  /**
+   * How many ticks each peer that joins runs past the turns it has: 0, none,
+   * by default, so that each runs the host's turns alone.
+   */
+  readonly ahead?: number;
 }
 
 /** The room `name` joins, changed as `options` say. */
@@ -342,6 +347,7 @@ export const joining = (
       host,
       hz: HZ,
       hashEvery: 1,
+      ahead: options.ahead ?? 0,
       ...(options.awayFor === undefined ? {} : { awayFor: options.awayFor }),
       ...(options.watch === undefined ? {} : { watch: options.watch }),
     }).pipe(Effect.provide(Input.layer(Input.makeManualSource())));

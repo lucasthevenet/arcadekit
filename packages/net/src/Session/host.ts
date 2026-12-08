@@ -18,7 +18,7 @@ import {
   refusedLength,
   turnLength,
 } from "./frame.ts";
-import { recorded } from "./peer.ts";
+import { recorded, rollback } from "./Rollback.ts";
 
 /** An action on a turn: who issued it, its name, and its payload. */
 type Ordered = Turn["actions"][number];
@@ -26,12 +26,14 @@ type Ordered = Turn["actions"][number];
 /**
  * An action on a turn, and the most bytes it takes there. One the kit alone
  * issues, which came in a peer's actions, is `forged`: it counts among what
- * the peer issued, and goes on no turn.
+ * the peer issued, and goes on no turn. One whose peer named a tick still to
+ * come goes on no turn before that `tick`.
  */
 interface Sized {
   readonly action: Ordered;
   readonly size: number;
   readonly forged?: true;
+  readonly tick?: number;
 }
 
 /** The greatest tick a frame says, and hash: those that take the most bytes. */
@@ -80,9 +82,41 @@ const ACTIONS = FRAME - TURN_HEAD;
  */
 export const PLAYED_HEAD =
   known(
-    playedLength({ first: MOST, actions: [], heard: MOST, last: true }),
+    playedLength({
+      first: MOST,
+      actions: [],
+      heard: MOST,
+      at: MOST,
+      last: true,
+    }),
     FRAME
   ) + SLACK;
+
+/** An action as a peer sends it to its host, for `AGO`. */
+const plain = { name: "", payload: 0 };
+
+/**
+ * The most bytes that naming a tick before the one it is at adds to an
+ * action, of what a peer sends its host: its `ago`, and the row of another
+ * shape it is written in.
+ *
+ * @internal
+ */
+export const AGO =
+  known(
+    playedLength({
+      first: 0,
+      actions: [{ ...plain, ago: MOST }, plain],
+      heard: 0,
+      at: MOST,
+    }),
+    FRAME
+  ) -
+  known(
+    playedLength({ first: 0, actions: [plain, plain], heard: 0, at: MOST }),
+    0
+  ) +
+  SLACK;
 
 const EMPTY = known(turnLength({ tick: 0, actions: [] }), 0);
 
@@ -166,6 +200,7 @@ const answers = writing(Message.encodeMade);
 const refusals = writing(Message.encodeRefused);
 const pieces = writing(Message.encodePiece);
 const gones = writing(Message.encodeGone);
+const paces = writing(Message.encodePace);
 
 /** Writes what each of `said` says, to whom it says it, one after another. */
 const saying = (
@@ -210,17 +245,26 @@ const queue = (sender: Sender, sized: Sized): void => {
   }
 };
 
+/** Whether `sized` may go on the turn of the tick `now`: its tick has come. */
+const ready = (sized: Sized | undefined, now: number): boolean =>
+  sized !== undefined && (sized.tick === undefined || sized.tick <= now);
+
 /**
- * Takes from the senders' queues what fits on a turn, `room` bytes: an
- * action from each sender in `order` with something queued, then another
- * from each, and so on, so that each has a share. A sender whose next
- * action doesn't fit gives way to the others.
+ * Takes from the senders' queues what fits on the turn of the tick `now`,
+ * `room` bytes: an action from each sender in `order` with something due,
+ * then another from each, and so on, so that each has a share. A sender
+ * whose next action doesn't fit, or names a tick still to come, gives way to
+ * the others, and what it issued after waits behind it.
  */
-const share = (order: readonly Sender[], room: number): Ordered[] => {
+const share = (
+  order: readonly Sender[],
+  room: number,
+  now: number
+): Ordered[] => {
   const taken: Ordered[] = [];
   const counts = new Map<Sender, number>();
   let left = room;
-  let open = order.filter((sender) => sender.queue.length > 0);
+  let open = order.filter((sender) => ready(sender.queue[0], now));
   while (open.length > 0) {
     const still: Sender[] = [];
     for (const sender of open) {
@@ -230,7 +274,7 @@ const share = (order: readonly Sender[], room: number): Ordered[] => {
         left -= size;
         taken.push(action);
         counts.set(sender, count + 1);
-        if (count + 1 < sender.queue.length) {
+        if (ready(sender.queue[count + 1], now)) {
           still.push(sender);
         }
       }
@@ -323,6 +367,16 @@ interface Member {
   readonly sender: Sender;
   /** How many actions it issued in all, once it has said it leaves. */
   last: number | undefined;
+  /**
+   * The greatest tick it has said it was at, as it runs ahead: a word that
+   * says no more came behind a newer one, or again.
+   */
+  at: number;
+  /**
+   * How early the word came that came least early, of those that said a
+   * tick it hadn't said before since the host last told it: its pace.
+   */
+  pace: Message.Pace | undefined;
 }
 
 /** A peer that left, and waits for the turn that holds its going. */
@@ -395,10 +449,13 @@ interface Ordering<E, HU, X = never> {
 
 /**
  * The host: it begins its game alone and lets in the peers that ask, as
- * `admit` says. It puts what each peer in its game issued on the next ticks
- * it runs, once and in the order the peer issued it, as much as a frame
- * carries and a share for each peer with something waiting, runs the tick,
- * and sends every peer what the tick held. It never waits.
+ * `admit` says. It puts what each peer in its game issued on the tick the
+ * peer named for it, when that one is still to come and a second at most
+ * away, and otherwise on the next tick it runs, once and in the order the
+ * peer issued it, as much as a frame carries and a share for each peer with
+ * something waiting, runs the tick, and sends every peer what the tick held.
+ * It tells each peer that runs ahead of it how early its words come. It
+ * never waits.
  *
  * @internal
  */
@@ -414,6 +471,12 @@ export const order = <E, HU>(
   // How many of its ticks a peer in the game may get nowhere for, and a
   // peer that asks may stop asking for.
   const allowed = (awayFor / 1000) * hz;
+  // The most ticks it holds an action whose peer named a tick still to
+  // come, past the tick it came on: a second's.
+  const far = Math.max(1, Math.ceil(hz));
+  // How many of its ticks pass between two words to a peer of how early
+  // its own came: a quarter of a second's.
+  const report = Math.max(1, Math.round(hz / 4));
   const own = sender();
   const members = new Map<string, Member>();
   const loads = new Map<string, Load>();
@@ -449,6 +512,7 @@ export const order = <E, HU>(
   let refusing: { readonly peer: string; readonly refused: Message.Refused }[] =
     [];
   let going: { readonly peer: string; readonly id?: number }[] = [];
+  let pacing: { readonly peer: string; readonly pace: Message.Pace }[] = [];
   // The peers that came in on the tick that runs, for its save, and those
   // whose save is whole, for the turns from the first each is missing.
   let saving: { readonly peer: string; readonly id: number }[] = [];
@@ -623,20 +687,30 @@ export const order = <E, HU>(
       }
       return;
     }
-    const { actions, first: number } = played;
+    const { actions, at, first: number } = played;
+    const now = app.time.tick;
+    if (at !== undefined && at > member.at) {
+      // How early the first word of a tick came: one that came behind a
+      // newer one, or again, says nothing of the pace.
+      member.at = at;
+      const early = at - now;
+      if (member.pace === undefined || early < member.pace.early) {
+        member.pace = { tick: at, early };
+      }
+    }
     if (played.last === true) {
       member.last = number + actions.length;
     }
     const { sender } = member;
-    for (const [at, action] of actions.entries()) {
-      const numbered = number + at;
+    for (const [index, action] of actions.entries()) {
+      const numbered = number + index;
       if (member.last !== undefined && numbered >= member.last) {
         break;
       }
       if (numbered < sender.next || sender.ahead.has(numbered)) {
         continue;
       }
-      const ordered = { from, ...action };
+      const ordered = { from, name: action.name, payload: action.payload };
       const measured: Exit.Exit<Sized, unknown> = kit(action.name)
         ? Exit.succeed({ action: ordered, size: 0, forged: true })
         : sizeOf(ordered);
@@ -646,7 +720,13 @@ export const order = <E, HU>(
       ) {
         break;
       }
-      const sized = measured.value;
+      // The tick it names, when it is still to come: a second at most
+      // after the tick it came on.
+      const named = at === undefined ? now : at - (action.ago ?? 0);
+      const sized =
+        named > now
+          ? { ...measured.value, tick: Math.min(named, now + far) }
+          : measured.value;
       sender.bytes += sized.size;
       if (numbered > sender.next) {
         sender.ahead.set(numbered, sized);
@@ -820,6 +900,8 @@ export const order = <E, HU>(
           loaded: now + 1,
           sender: sender(),
           last: undefined,
+          at: -1,
+          pace: undefined,
         });
         saving.push({ peer, id });
       }
@@ -974,6 +1056,16 @@ export const order = <E, HU>(
         }
       }
     }
+    // A few times a second, to each peer that runs ahead and spoke since,
+    // how early its words came.
+    if (calls % report === 0) {
+      for (const [peer, member] of members) {
+        if (member.pace !== undefined) {
+          pacing.push({ peer, pace: member.pace });
+          member.pace = undefined;
+        }
+      }
+    }
     const first = comings(now, ACTIONS);
     // Its own share, then each other peer's, in the order of their names,
     // going round from one further along each turn.
@@ -990,7 +1082,8 @@ export const order = <E, HU>(
       ...first.actions,
       ...share(
         [...round.slice(at), ...round.slice(0, at)],
-        ACTIONS - first.size
+        ACTIONS - first.size,
+        now
       ),
     ];
     // A peer that leaves goes once all it issued is on the turns.
@@ -1155,12 +1248,14 @@ export const order = <E, HU>(
         const gone = going;
         const whole = loaded;
         const parted = parting;
+        const paced = pacing;
         outbox = [];
         answering = [];
         refusing = [];
         going = [];
         loaded = [];
         parting = [];
+        pacing = [];
         const tick = app.time.tick;
         return saying([
           sendable(),
@@ -1175,6 +1270,7 @@ export const order = <E, HU>(
           ...gone.map(({ id, peer }) =>
             gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
           ),
+          ...paced.map(({ pace, peer }) => paces([pace], peer)),
         ]);
       }),
     again: (came) =>
@@ -1283,10 +1379,28 @@ export const order = <E, HU>(
 };
 
 /**
+ * How many ticks before its host runs a tick a peer that runs ahead aims for
+ * what it says on that tick to come, and how many either way of it the words
+ * may come before it runs faster or slower.
+ */
+const AIM = 1;
+const SPAN = 1;
+
+/**
+ * An action this peer issued that it hasn't found on a turn: the tick it
+ * applied it on, which it `named` to its host, and its payload as its host
+ * applies it, in the JSON it is sent in, for a peer that runs ahead.
+ */
+interface Unsure extends Sized {
+  readonly named: number;
+  readonly text: string;
+}
+
+/**
  * What a peer that joined a host is told of its game: who it is, its host,
- * the ask its host let in, what it was made with, whether it watches, the
- * actions its game handles, and the host's turns that came while it loaded
- * its save.
+ * the ask its host let in, what it was made with, whether it watches, how
+ * many ticks it may run past the turns it has, the actions its game handles,
+ * and the host's turns that came while it loaded its save.
  *
  * @internal
  */
@@ -1296,6 +1410,7 @@ export interface FollowOptions {
   readonly id: number;
   readonly made: Made;
   readonly watch: boolean;
+  readonly ahead: number;
   readonly handles: ReadonlySet<string>;
   readonly turns: ReadonlyMap<number, Turn>;
 }
@@ -1303,8 +1418,15 @@ export interface FollowOptions {
 /**
  * A peer that joined a host, from the save its app was made from: it sends
  * its host what its player issued, and runs each turn the host sent, in
- * order, as it has them. It runs no tick the host hasn't sent, and compares
- * its hashes with the host's.
+ * order, and compares its hashes with the host's.
+ *
+ * With an `ahead` above 0 it runs up to that many ticks past the first turn
+ * it is missing, with what its own player issued for them, and names to its
+ * host the tick it applied each action on. It leads its host by as many
+ * ticks as its words take to arrive, and one more, as its host says how
+ * early they come, so that its host puts each action on the tick it named.
+ * A turn that holds what it didn't run a tick with sends it back to before
+ * that tick, to run it again. A watcher runs no tick the host hasn't sent.
  *
  * @internal
  */
@@ -1315,6 +1437,8 @@ export const follow = <E, HU>(
 ): Ordering<E, HU, Dropped> => {
   const { app } = reins;
   const { handles, host, id, made, me, watch } = options;
+  // A watcher issues nothing, so it has nothing to see sooner.
+  const ahead = watch ? 0 : options.ahead;
   const { hz } = made;
   const delta = 1 / hz;
   // The tick its save is at: it has every turn before, in its world.
@@ -1328,13 +1452,21 @@ export const follow = <E, HU>(
     peers: [host, me].toSorted(byCode),
     start,
   });
-  // The host's turns that came before this peer could run them, by tick,
-  // and the first tick it is missing the turn for: it has every one before.
-  const early = new Map<number, Turn>();
+  // The game as it was before each tick it ran unsure of, to go back to.
+  const timeline = rollback(reins, delta, (tick, hash) => {
+    drift.took(tick, hash);
+  });
+  // The host's turns that a tick may still run with, by tick, and the first
+  // tick it is missing the turn for: it has every one before.
+  const turns = new Map<number, Turn>();
   let through = start;
+  // What of its own it ran each tick with that it had no turn for, until
+  // the turn comes; and the first tick it ran otherwise than its host did.
+  const guessed = new Map<number, readonly Unsure[]>();
+  let wrong: number | undefined;
   // What this peer issued that it hasn't found on a turn it has yet, and
   // how many of its actions it has found on them: the number of the first.
-  const unsure: Sized[] = [];
+  const unsure: Unsure[] = [];
   let found = 0;
   // How many of those it has said since it last said them all again, and
   // the bytes they take: no more than its host holds of a peer.
@@ -1343,6 +1475,8 @@ export const follow = <E, HU>(
   // How many times it was called to tick, ran or not: its clock, which
   // counts a second as its driver does, whether turns come or not.
   let calls = 0;
+  // The tick it was at as its last call began: what it says it is at.
+  let frontier = start;
   // The call it last said anything to its host at. The call its word of
   // each second was last due at, or it said everything again at. The call
   // it last found an action on a turn or said them all again at. And the
@@ -1351,15 +1485,30 @@ export const follow = <E, HU>(
   let told = 0;
   let resent = 0;
   let spoke = 0;
+  // The tick its last word said it was at.
+  let saidAt = -1;
   let outbox: Played[] = [];
+  // How many ticks past one a call it runs to lead its host as it should,
+  // or, below 0, how many calls it runs none on, every other call; and
+  // whether it ran none on the last.
+  let owed = 0;
+  let rested = false;
+  // The first tick a word of how early its words come tells it anything
+  // of: it changed its pace on the one before. Since which call each such
+  // word has said its words come too early, and how early at least.
+  let settled = start;
+  let calm: { readonly since: number; readonly least: number } | undefined;
   // Per peer that takes it for a host, the call it last answered at, and
   // those to answer next.
   const answered = new Map<string, number>();
   let answering: string[] = [];
   // Whether it leaves, whether its host has taken all it issued, and
-  // whether its host no longer counts it.
+  // whether its host no longer counts it. Once its host has taken all it
+  // issued, it goes back to the last turn it has before it stops, when it
+  // ran past it, `settling`.
   let leaving = false;
   let left = false;
+  let settling = false;
   let dropped: Dropped | undefined;
   // It leaves on the turn that holds `Session.Left` from it, not vanished,
   // for a game that handles it, and otherwise once its host says it no
@@ -1368,35 +1517,51 @@ export const follow = <E, HU>(
   // whether it leaves or not.
   const waitsForLeft = !watch && handles.has(Left.name);
 
+  /** The first tick it may not be sure of: it ran each before as its host did. */
+  const confirmed = (): number =>
+    Math.min(app.time.tick, through, wrong ?? Number.POSITIVE_INFINITY);
+
+  /** The bytes an action takes in what it says, at the tick it is at. */
+  const cost = ({ named, size }: Unsure): number =>
+    ahead > 0 && named < frontier ? size + AGO : size;
+
   /**
    * Says to the host what it issued from number `first` on, in as many
    * frames as that takes, and how far it has the turns. The frame that ends
-   * with the last it issued says so once it leaves.
+   * with the last it issued says so once it leaves. One that runs ahead
+   * says the tick it is at, and how many ticks before it each action was
+   * applied, when it was.
    */
-  const say = (first: number, actions: readonly Sized[]): void => {
+  const say = (first: number, actions: readonly Unsure[]): void => {
     said = calls;
     reported = through;
-    let at = 0;
+    saidAt = frontier;
+    let index = 0;
     do {
       let room = FRAME - PLAYED_HEAD;
-      let end = at;
-      while (end < actions.length && actions[end]!.size <= room) {
-        room -= actions[end]!.size;
+      let end = index;
+      while (end < actions.length && cost(actions[end]!) <= room) {
+        room -= cost(actions[end]!);
         end++;
       }
       // Each action fits a frame of its own, as it fits a turn.
-      end = Math.max(end, at + 1);
+      end = Math.max(end, index + 1);
       const last = leaving && first + end >= found + unsure.length;
       outbox.push({
-        first: first + at,
+        first: first + index,
         actions: actions
-          .slice(at, end)
-          .map(({ action: { name, payload } }) => ({ name, payload })),
+          .slice(index, end)
+          .map(({ action: { name, payload }, named }) =>
+            ahead > 0 && named < frontier
+              ? { name, payload, ago: frontier - named }
+              : { name, payload }
+          ),
         heard: through,
+        ...(ahead > 0 ? { at: frontier } : {}),
         ...(last ? { last: true as const } : {}),
       });
-      at = end;
-    } while (at < actions.length);
+      index = end;
+    } while (index < actions.length);
   };
 
   /**
@@ -1427,30 +1592,84 @@ export const follow = <E, HU>(
     }
   };
 
+  /** Whether a turn holds just what this peer ran its tick with, `mine`. */
+  const same = (actions: Turn["actions"], mine: readonly Unsure[]): boolean =>
+    actions.length === mine.length &&
+    actions.every((action, index) => {
+      const { action: guess, text } = mine[index]!;
+      return (
+        action.from === me &&
+        action.name === guess.name &&
+        JSON.stringify(action.payload) === text
+      );
+    });
+
   /** Takes a turn of its host's. */
   const heard = (turn: Turn): void => {
-    const { hashChecks, tick: at } = turn;
-    if (at >= app.time.tick && !early.has(at)) {
-      early.set(at, turn);
-      drift.heard(host, at, hashChecks ?? []);
+    const { hashChecks, tick } = turn;
+    if (tick < through || turns.has(tick)) {
+      return;
+    }
+    turns.set(tick, turn);
+    drift.heard(host, tick, hashChecks ?? []);
+    // A tick it ran without it, with other actions than it holds.
+    const mine = guessed.get(tick);
+    if (mine !== undefined) {
+      guessed.delete(tick);
+      if (!same(turn.actions, mine)) {
+        wrong = Math.min(wrong ?? tick, tick);
+      }
     }
     // What of its own the turns it now has in order carry is on a turn,
     // whether it has run them or not, and it sends that no more.
     for (
-      let next = early.get(through);
+      let next = turns.get(through);
       next !== undefined;
-      next = early.get(through)
+      next = turns.get(through)
     ) {
       for (const action of next.actions) {
-        if (action.from === me && !kit(action.name)) {
+        if (action.from !== me) {
+          continue;
+        }
+        if (!kit(action.name)) {
           out -= sent > 0 ? unsure[0]!.size : 0;
           sent = Math.max(0, sent - 1);
           unsure.shift();
           found++;
           resent = calls;
+        } else if (action.name === Left.name && through < app.time.tick) {
+          // It ran its going unsure of the turns before: again, sure of
+          // them, to stop on it.
+          wrong = Math.min(wrong ?? through, through);
         }
       }
       through++;
+    }
+  };
+
+  /** Takes a word of how early its words come to its host. */
+  const paced = ({ early, tick }: Message.Pace): void => {
+    // One said of a word from before it last changed its pace says how it
+    // was, and one that comes as it changes it, nothing new.
+    if (ahead === 0 || owed !== 0 || tick < settled) {
+      return;
+    }
+    if (early < AIM - SPAN) {
+      // Late: its host ran the tick, or was about to, so faster at once.
+      owed = AIM - early;
+      calm = undefined;
+    } else if (early > AIM + SPAN) {
+      // Early for a second on end: slower, as the earliest of it says.
+      const since = calm?.since ?? calls;
+      const least = Math.min(calm?.least ?? early, early);
+      if (calls - since >= hz) {
+        owed = AIM - least;
+        calm = undefined;
+      } else {
+        calm = { since, least };
+      }
+    } else {
+      calm = undefined;
     }
   };
 
@@ -1479,50 +1698,180 @@ export const follow = <E, HU>(
     if (large !== undefined) {
       return yield* Effect.die(tooLarge(me, large));
     }
-    unsure.push(...fresh);
+    for (const sized of fresh) {
+      unsure.push({
+        ...sized,
+        named: app.time.tick,
+        text: ahead > 0 ? JSON.stringify(sized.action.payload) : "",
+      });
+    }
   });
 
-  const tick = Effect.gen(function* () {
-    calls++;
-    if (dropped !== undefined) {
-      return yield* Exit.fail(dropped);
+  /**
+   * Queues a turn of its host's for the tick the app is at, `sure` when it
+   * has every turn before it.
+   */
+  const apply = (turn: Turn, sure: boolean): void => {
+    for (const action of turn.actions) {
+      reins.deliver(action.name, action.payload, action.from);
+      if (action.from === me && action.name === Left.name) {
+        if (
+          leaving &&
+          (action.payload as { readonly vanished?: unknown } | null)
+            ?.vanished === false
+        ) {
+          // It stops on its going once it ran every tick before it as its
+          // host did, and runs it again then if it wasn't.
+          if (sure) {
+            left = true;
+          }
+        } else {
+          dropped = new Dropped({ peer: me, host });
+        }
+      }
     }
-    const stopped = drift.drifted;
+  };
+
+  /**
+   * Runs the tick the app is at: with its host's turn, when it has it, and
+   * otherwise with what its player issued for it, or issued before and its
+   * host put on none of the turns it has. Succeeds with whether to run on.
+   */
+  const step: Effect.Effect<boolean, E | Save.Refused> = Effect.suspend(() => {
+    const tick = app.time.tick;
+    const turn = turns.get(tick);
+    if (turn === undefined) {
+      const mine = unsure.filter(
+        ({ named }) => Math.max(named, through) === tick
+      );
+      guessed.set(tick, mine);
+      return Effect.as(
+        timeline.run(false, () => {
+          for (const { action, text } of mine) {
+            reins.deliver(action.name, JSON.parse(text), me);
+          }
+        }),
+        true
+      );
+    }
+    guessed.delete(tick);
+    // It is sure of a tick once it has every turn up to it.
+    const sure = tick < through;
+    return Effect.map(
+      timeline.run(sure, () => apply(turn, sure)),
+      () => !left && dropped === undefined
+    );
+  });
+
+  /**
+   * Compares the hashes of the ticks it ran as its host did with its host's,
+   * and lets go of what no tick runs with again, up to `compared`: the first
+   * tick it may not be sure of, as it last did.
+   */
+  let compared = start;
+  const settle = (): void => {
+    const final = confirmed();
+    drift.compare(final, app.time.tick);
+    // Its own hashes go to nobody: the host has the hashes that count.
+    drift.unsent();
+    for (; compared < final; compared++) {
+      turns.delete(compared);
+      guessed.delete(compared);
+    }
+    timeline.prune(final);
+  };
+
+  /** Why it stopped, once it has: its host let go of it, or it drifted. */
+  const ended = (): Dropped | Drift.Unlike | Drift.Drifted | undefined =>
+    dropped ?? drift.drifted;
+
+  /**
+   * Keeps its lead after a call that ran `ran` ticks past the one it began
+   * at, `capped` when it stopped at `ahead` ticks past the turns it has.
+   */
+  const pace = (ran: number, capped: boolean): void => {
+    if (owed > 0) {
+      // As far ahead as it may: it leads its host by as much as it can.
+      owed = capped ? 0 : Math.max(0, owed - Math.max(0, ran - 1));
+    } else if (owed < 0) {
+      if (ran === 0) {
+        owed++;
+        rested = true;
+      } else {
+        rested = false;
+        // Behind its host's turns, it has no lead to give up.
+        if (app.time.tick <= through) {
+          owed = 0;
+        }
+      }
+    }
+    if (owed >= 0) {
+      rested = false;
+    }
+    if (ran !== 1 || capped) {
+      settled = app.time.tick;
+    }
+  };
+
+  /**
+   * After a second with none of its actions found, says again what its host
+   * may not have taken, if its host has sent a turn since: while its host is
+   * away, what it says is lost or waits in its room until the socket is
+   * back, and it says it all again when its host comes back. And once a
+   * second how far it has the turns, so that its host lets go of what it has
+   * and knows it is there: on the call a second after the last such word,
+   * whatever its player issued between, or as soon as it has a second's
+   * more turns, as it catches up. What it said on that call already says
+   * it. One that runs ahead says where it is, too, once it runs at its pace
+   * again after it changed it, for its host to say how early that comes.
+   */
+  const speak = (): void => {
+    if (unsure.length > 0 && calls - resent >= hz && spoke > resent) {
+      again();
+    } else if (calls - told >= hz || through - reported >= hz) {
+      told = calls;
+      if (said < calls) {
+        say(found + sent, []);
+      }
+    } else if (ahead > 0 && saidAt < settled && settled <= frontier) {
+      say(found + sent, []);
+    }
+  };
+
+  /**
+   * A call of a peer that runs nothing ahead, as each was before a peer
+   * could: it runs the turns it has, in order and sure of each, up to four,
+   * and has nothing to go back over, guess or pace, so that it costs what it
+   * did then. Succeeds with whether it ran a tick.
+   */
+  const follows: Effect.Effect<
+    boolean,
+    E | Drift.Unlike | Drift.Drifted | Save.Refused | Dropped
+  > = Effect.gen(function* () {
+    calls++;
+    const stopped = ended();
     if (stopped !== undefined) {
       return yield* Exit.fail(stopped);
     }
     if (left) {
       return false;
     }
+    frontier = app.time.tick;
     yield* app.input();
     yield* gather;
     feed();
     let ran = 0;
     for (
-      let turn = early.get(app.time.tick);
+      let turn = turns.get(app.time.tick);
       turn !== undefined &&
       ran < CATCH_UP &&
       drift.drifted === undefined &&
       !left &&
       dropped === undefined;
-      turn = early.get(app.time.tick)
+      turn = turns.get(app.time.tick)
     ) {
-      const now = turn.tick;
-      early.delete(now);
-      for (const action of turn.actions) {
-        reins.deliver(action.name, action.payload, action.from);
-        if (action.from === me && action.name === Left.name) {
-          if (
-            leaving &&
-            (action.payload as { readonly vanished?: unknown } | null)
-              ?.vanished === false
-          ) {
-            left = true;
-          } else {
-            dropped = new Dropped({ peer: me, host });
-          }
-        }
-      }
+      const now = app.time.tick;
+      apply(turn, true);
       const exit = yield* Effect.exit(reins.tick(delta));
       if (Exit.isFailure(exit) && app.time.tick === now) {
         return yield* Exit.failCause(exit.cause);
@@ -1531,30 +1880,137 @@ export const follow = <E, HU>(
       if (hash !== undefined) {
         drift.took(app.time.tick, hash);
       }
-      // Every tick it runs is final, and compared as soon as it has run.
-      drift.compare(app.time.tick, app.time.tick);
-      // Its own hashes go to nobody: the host has the hashes that count.
-      drift.unsent();
+      settle();
       ran++;
       yield* exit;
     }
-    // After a second with none of its actions found, again what its host
-    // may not have taken, if its host has sent a turn since: while its host
-    // is away, what it says is lost or waits in its room until the socket is
-    // back, and it says it all again when its host comes back. And once a
-    // second how far it has the turns, so that its host lets go of what it
-    // has and knows it is there: on the call a second after the last such
-    // word, whatever its player issued between, or as soon as it has a
-    // second's more turns, as it catches up. What it said on that call
-    // already says it.
-    if (unsure.length > 0 && calls - resent >= hz && spoke > resent) {
-      again();
-    } else if (calls - told >= hz || through - reported >= hz) {
-      told = calls;
-      if (said < calls) {
-        say(found + sent, []);
-      }
+    speak();
+    if (drift.drifted !== undefined) {
+      return yield* Exit.fail(drift.drifted);
     }
+    return ran > 0;
+  });
+
+  /**
+   * A call of a peer that runs ahead: it goes back first when a turn says
+   * it should, runs the turns it has and the ticks past them it may, and
+   * keeps its pace. Succeeds with whether it ran a tick.
+   */
+  const tick: Effect.Effect<
+    boolean,
+    E | Drift.Unlike | Drift.Drifted | Save.Refused | Dropped
+  > = Effect.gen(function* () {
+    calls++;
+    const stopped = ended();
+    if (stopped !== undefined) {
+      return yield* Exit.fail(stopped);
+    }
+    if (left) {
+      return false;
+    }
+    let failed: Exit.Exit<never, E | Save.Refused> | undefined;
+    // Ticks it runs again, or turns that made it sure of more of those it
+    // ran, have hashes to compare before it runs on.
+    const goesBack = settling || wrong !== undefined;
+    if (settling) {
+      // It stops on the last turn it has, as its host ran it.
+      const from = Math.min(wrong ?? through, through);
+      wrong = undefined;
+      if (from < app.time.tick) {
+        failed = yield* timeline.back(
+          from,
+          Math.min(app.time.tick, through),
+          step
+        );
+      }
+      left = true;
+    } else if (wrong !== undefined) {
+      // A turn came for a tick that ran otherwise. Back to before that
+      // tick, and forward again with what it has now.
+      const from = wrong;
+      wrong = undefined;
+      failed = yield* timeline.back(from, app.time.tick, step);
+    }
+    if (goesBack || confirmed() !== compared) {
+      settle();
+    }
+    // Going back may have run the turn its host let go of it on, and found
+    // a hash unlike its host's.
+    const back = ended();
+    if (back !== undefined) {
+      return yield* Exit.fail(back);
+    }
+    if (failed !== undefined) {
+      return yield* failed;
+    }
+    if (left) {
+      return false;
+    }
+    frontier = app.time.tick;
+    yield* app.input();
+    yield* gather;
+    feed();
+    // The turns it has, four at most, and, for one that runs ahead, the
+    // ticks past them it may run: one a call, more while it leads its host
+    // by too little, and none on every other call while by too much. It
+    // runs no tick `ahead` or more past the first it is missing the turn
+    // for, though it has that tick's turn.
+    const most =
+      ahead === 0
+        ? 0
+        : owed < 0
+          ? rested
+            ? 1
+            : 0
+          : 1 + Math.min(owed, CATCH_UP - 1);
+    let ran = 0;
+    let past = 0;
+    let capped = false;
+    while (
+      ran < CATCH_UP &&
+      drift.drifted === undefined &&
+      !left &&
+      dropped === undefined
+    ) {
+      const now = app.time.tick;
+      const turn = turns.get(now);
+      if (turn === undefined && past >= most) {
+        break;
+      }
+      // Capped only when it stops short of a tick it would run.
+      if (now - through >= ahead) {
+        capped = ahead > 0;
+        break;
+      }
+      let exit: Exit.Exit<unknown, E | Save.Refused>;
+      if (turn !== undefined && now < through) {
+        // A tick it is sure of runs with its host's turn alone, as a peer
+        // that runs nothing ahead runs each, and keeps nothing to go back
+        // to: what it kept of this tick before, `settle` lets go of.
+        apply(turn, true);
+        exit = yield* Effect.exit(reins.tick(delta));
+        const hash = recorded(app);
+        if (hash !== undefined) {
+          drift.took(app.time.tick, hash);
+        }
+      } else {
+        if (turn === undefined) {
+          past++;
+        }
+        exit = yield* Effect.exit(step);
+      }
+      if (Exit.isFailure(exit) && app.time.tick === now) {
+        return yield* Exit.failCause(exit.cause);
+      }
+      // Every tick it ran as its host did is compared as soon as it is.
+      settle();
+      ran++;
+      yield* exit;
+    }
+    if (ahead > 0) {
+      pace(ran, capped);
+    }
+    speak();
     if (drift.drifted !== undefined) {
       return yield* Exit.fail(drift.drifted);
     }
@@ -1600,15 +2056,26 @@ export const follow = <E, HU>(
         heard(turn.value);
         return true;
       }
+      const pace = Message.decodePace(bytes);
+      if (Exit.isSuccess(pace)) {
+        paced(pace.value);
+        return true;
+      }
       const gone = Message.decodeGone(bytes);
       if (Exit.isSuccess(gone)) {
         // Said under another ask, or to one of its name that came in before
         // it, it isn't for it.
         const { id: under, tick } = gone.value;
         const mine = under === undefined ? tick >= start : under === id;
-        if (mine && !left && dropped === undefined) {
+        if (mine && !left && !settling && dropped === undefined) {
           if (leaving && !waitsForLeft && unsure.length === 0) {
-            left = true;
+            // Once it ran no tick past the turns it has, and each as its
+            // host did, it stops where it is.
+            if (app.time.tick <= through && wrong === undefined) {
+              left = true;
+            } else {
+              settling = true;
+            }
           } else {
             // Its host forgot it, as it left or not: one that waits for
             // the turn that holds its going isn't told when it goes.
@@ -1635,6 +2102,7 @@ export const follow = <E, HU>(
         : // What its player issued before it left goes too.
           Effect.map(gather, () => {
             leaving = true;
+            frontier = app.time.tick;
             // How many it issued in all, which the host takes all of first.
             feed();
             say(found + unsure.length, []);
@@ -1651,35 +2119,42 @@ export const follow = <E, HU>(
     peers: [host, me].toSorted(byCode),
     hz,
     delay: 0,
-    ahead: 0,
+    ahead,
     get left() {
       return left ? [me] : [];
     },
-    tick: () => tick,
+    tick: () => (ahead === 0 ? follows : tick),
     get drifted() {
       return drift.drifted;
     },
     get waitingFor() {
-      return early.has(app.time.tick) || left ? [] : [host];
+      // The next tick waits for the turn it is missing once it runs as far
+      // past it as it may.
+      return left || app.time.tick - through < ahead ? [] : [host];
     },
-    // It runs only ticks the host has run: every one is final.
     get confirmed() {
-      return app.time.tick;
+      return confirmed();
     },
     lead: 0,
     stats: {
       get held() {
-        return early.size;
+        return turns.size;
       },
-      kept: 0,
+      get kept() {
+        return timeline.kept;
+      },
       get unheard() {
         return unsure.length;
       },
       get unanswered() {
         return drift.unanswered;
       },
-      rewinds: 0,
-      resimulated: 0,
+      get rewinds() {
+        return timeline.rewinds;
+      },
+      get resimulated() {
+        return timeline.resimulated;
+      },
       saves: 0,
     },
     frame: app.frame,
