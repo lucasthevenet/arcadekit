@@ -67,12 +67,13 @@ import { Context, Effect, Layer } from "effect";
 import type { Scope } from "effect";
 
 import * as Assets from "./Assets.ts";
+import { Display } from "./DriverDisplay.ts";
 import type { Rng } from "./Ecs/random.ts";
 import type * as Event from "./Event.ts";
 import * as Plugin from "./Plugin.ts";
 import { Events, Frame, Random } from "./Services.ts";
 import type * as Signal from "./Signal.ts";
-import { Entry, playing, soundsOf } from "./SoundSheet.ts";
+import { Entry, handOut, playing, soundsOf } from "./SoundSheet.ts";
 import type { Pace } from "./SoundSheet.ts";
 import * as System from "./System.ts";
 import { make as makeSystem } from "./SystemBuild.ts";
@@ -378,6 +379,15 @@ export interface Speaker {
       readonly once: boolean;
     }
   ) => void;
+  /**
+   * Whether it sleeps now, as a page's audio does while the page is hidden:
+   * what it plays waits, and goes on where it was when it wakes. Absent, it
+   * never sleeps. An app's player reads it as the app's `Driver.Display`
+   * hides: a speaker that fell asleep since the app's last frame keeps what
+   * it plays, and any other is told to silence it, awake or asleep already
+   * while the app's frames went on, as under a display its tab doesn't hide.
+   */
+  readonly asleep?: () => boolean;
 }
 
 /**
@@ -389,7 +399,10 @@ export interface Speaker {
 export interface OutputShape {
   /**
    * Opens a speaker in the current scope, and lets go of it when that scope
-   * closes.
+   * closes. An output that those who open it all play into one place, as a
+   * page's audio, drops a silence one of them tells a channel that another
+   * told something since: what plays there is the other's. `Sound.layer`
+   * and `Audio.layerSound` do.
    */
   readonly open: Effect.Effect<Speaker, never, Scope.Scope>;
 }
@@ -431,7 +444,8 @@ export const Output: Context.Reference<OutputShape> =
 /**
  * Returns a layer that provides a speaker made by hand, open already, such as
  * `Sound.makeRecorder()`. A speaker is given a sound's clip, and has every
- * sheet, so the layer provides the `Sound.Plays` of each.
+ * sheet, so the layer provides the `Sound.Plays` of each. Every app and
+ * player that opens it plays into it, as into a page's audio.
  *
  *   App.make(game).pipe(Effect.provide(Sound.layer(sound)))
  *
@@ -439,7 +453,7 @@ export const Output: Context.Reference<OutputShape> =
  */
 export const layer = (speaker: Speaker): Layer.Layer<Plays<string>> =>
   playing<Plays<string>>(
-    Layer.succeed(Output, { open: Effect.succeed(speaker) })
+    Layer.succeed(Output, { open: Effect.sync(() => handOut(speaker)) })
   );
 
 /**
@@ -810,14 +824,16 @@ const tell = (
   speaker.music(channel, track, { volume, fade: at, once });
 };
 
-/** Silences every channel a player plays: what goes leaves nothing playing in a speaker that stays. */
-const silence = (speaker: Speaker, channels: Map<string, Sent>): void => {
+/** Silences every channel a player plays, in a speaker that stays. */
+const silence = (
+  speaker: Speaker,
+  channels: ReadonlyMap<string, Sent>
+): void => {
   for (const [channel, told] of channels) {
     if (told.track !== undefined) {
       speaker.music(channel, undefined, { volume: 0, fade: 0, once: false });
     }
   }
-  channels.clear();
 };
 
 /** A bus's volume, refused when it is below silence or no number. */
@@ -861,9 +877,38 @@ const playerLayer = Layer.effect(
       bus: Bus
     ) =>
       `"${nameOf(track)}"${volume === 1 ? "" : ` at ${volume}`}${once ? ", once" : ""}${bus === MusicBus ? "" : ` on the bus "${bus.name}"`}`;
+    // Whether the app's display was hidden since a frame last told the
+    // speaker anything, and the speaker told to play nothing of it.
+    let silenced = false;
+    // Whether the speaker was awake when a frame last told it anything.
+    let awake = true;
+    const display = yield* Display;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        display.onVisibilityChange(() => {
+          // Hidden as its speaker falls asleep, as a hidden page's does, what
+          // it plays waits there, and goes on where it was. Hidden otherwise,
+          // as a run set aside is, or once the speaker wakes, it stops.
+          if (
+            display.hidden() &&
+            !silenced &&
+            !(awake && speaker.asleep?.() === true)
+          ) {
+            silenced = true;
+            silence(speaker, channels);
+          }
+        })
+      ),
+      (unwatch) => Effect.sync(unwatch)
+    );
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        silence(speaker, channels);
+        // What goes leaves nothing playing in a speaker that stays, and
+        // what was silenced plays nothing already.
+        if (!silenced) {
+          silence(speaker, channels);
+        }
+        channels.clear();
         asked.clear();
       })
     );
@@ -981,16 +1026,25 @@ const playerLayer = Layer.effect(
         jitters = false;
       },
       flush(random) {
+        // Shown again after it was silenced, each channel plays again what it
+        // is asked to now, but for the track it played once.
+        const again = silenced;
+        silenced = false;
+        awake = speaker.asleep?.() !== true;
         for (const [channel, told] of channels) {
           // Not said this frame, a channel keeps what it plays, at its bus's
           // volume of now.
           const track = told.said ? told.next : told.track;
-          if (track === undefined && told.track === undefined) {
-            continue;
-          }
           const base = told.said ? told.nextVolume : told.base;
           const once = told.said ? told.nextOnce : told.once;
           const bus = told.said ? told.nextBus : told.bus;
+          if (again && !(once && told.once && told.track === track)) {
+            told.track = undefined;
+            told.volume = 0;
+          }
+          if (track === undefined && told.track === undefined) {
+            continue;
+          }
           tell(
             speaker,
             channel,
@@ -1073,7 +1127,16 @@ const Flush = System.frame("arcadekit/Sound.Flush", function* () {
  * frame with nothing requested: what a failed frame requested is never played,
  * and holds nothing against the next. It opens `Sound.Output` when the app is
  * made, wherever the output was provided. When the app is closed, every
- * playing channel is silenced at once, and the plugin lets go of the speaker.
+ * channel it plays is silenced at once, and the plugin lets go of the speaker.
+ * When the app's `Driver.Display` hides, as a run set aside hides it, every
+ * channel it plays is silenced at once too, unless its speaker is asleep, as
+ * a hidden page's audio is: what it plays then waits, and goes on where it
+ * was. Still hidden when the display next says it changed, with the speaker
+ * awake by then, as a run set aside is when its tab is shown again, it is
+ * silenced then. A channel that another app or player told something since
+ * plays that one's, and is left to it. Shown again after it was silenced,
+ * from its next frame each channel plays what is asked of it then, from the
+ * top of the track, unless that is a track it played once.
  *
  * @category Plugins
  */
@@ -1118,9 +1181,13 @@ export const plugin = Plugin.make("arcadekit/Sound", {
  *   open from one app to the next, and its music plays on while they come
  *   and go.
  * - An app that plays on one of its channels takes the channel over, and
- *   silences it when the app is closed: give its music a channel of its own.
- * - When the scope closes, it silences every channel it plays, and lets go
- *   of the output.
+ *   silences it when the app is closed, unless this player has told the
+ *   channel something since: give its music a channel of its own.
+ * - It follows no display, since no run plays it: a hidden tab or a run set
+ *   aside leaves what it plays as it is. Under a page, the page's audio
+ *   sleeps while the page is hidden, and its music with it.
+ * - When the scope closes, it silences every channel it plays, but for one
+ *   an app has told something since, and lets go of the output.
  *
  * @category Services
  */
@@ -1131,7 +1198,10 @@ export const openPlayer: Effect.Effect<PlayerShape, never, Scope.Scope> =
     const busVolume = (bus: Bus): number => buses.get(bus) ?? 1;
     const channels = new Map<string, Sent>();
     yield* Effect.addFinalizer(() =>
-      Effect.sync(() => silence(speaker, channels))
+      Effect.sync(() => {
+        silence(speaker, channels);
+        channels.clear();
+      })
     );
     return {
       audible: speaker !== silent,

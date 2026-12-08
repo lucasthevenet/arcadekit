@@ -22,6 +22,7 @@ import type {
   Systems,
   TickError,
 } from "../App.ts";
+import { Display, followers, following, whenShown } from "../DriverDisplay.ts";
 import { CommandBuffer } from "../Ecs/commands.ts";
 import type { Spawned } from "../Ecs/Spawned.ts";
 import { World as EcsWorld } from "../Ecs/World.ts";
@@ -227,14 +228,22 @@ const assemble = <
         layer = Layer.provideMerge(plugin.layer, layer);
       }
     }
+    // The display of the run that plays the app, which the app's plugins and
+    // systems read as `Driver.Display`.
+    const shown = following(yield* Display);
     const built = yield* Layer.buildWithScope(layer, scope).pipe(
-      Effect.provideService(Local, me)
+      Effect.provideService(Local, me),
+      Effect.provideService(Display, shown.display)
     );
     // Everything the caller provided (their services, resource overrides) is
     // captured once here and handed to every system and handler, with the
-    // app's own scope in place of any the caller had.
+    // app's own scope in place of any the caller had, and the display of the
+    // app's run in place of the one the app was made with: a system reads the
+    // display its plugins' layers read. For an app made with no display
+    // provided, it is one service more in what each system runs with.
     const provided = (yield* Effect.context<External<S, H, P>>()).pipe(
-      Context.add(Scope.Scope, scope)
+      Context.add(Scope.Scope, scope),
+      Context.add(Display, shown.display)
     );
     const runner = new Runner.Runner(
       dispatcher,
@@ -258,6 +267,12 @@ const assemble = <
       Context.get(context, Input.Source).listen,
       scope
     );
+    // Shown again, what the devices said while the app's display was hidden
+    // is no one's.
+    const unwatch = whenShown(shown.display, () => {
+      listener.sample();
+    });
+    yield* Scope.addFinalizer(scope, Effect.sync(unwatch));
 
     const spans = new Loop.Spans(context);
     const before: Parts["before"] = new Set();
@@ -327,8 +342,12 @@ const assemble = <
       delta?: number
     ): Effect.Effect<void, TickError<S, P>> =>
       Effect.suspend(() => loop.frame(alpha, delta) as Ran);
+    // While the app's display is hidden, its input stage runs nothing,
+    // whoever asks for it.
     const input = (): Effect.Effect<void, TickError<S, P>> =>
-      Effect.suspend(() => loop.input() as Ran);
+      Effect.suspend(() =>
+        shown.display.hidden() ? Exit.void : (loop.input() as Ran)
+      );
     const after: Parts["after"] = new Set();
     const parts: Parts = {
       world,
@@ -493,6 +512,7 @@ const assemble = <
         Effect.suspend(() => inbox.enqueueByName(name, payload, from)),
     };
     hold(app, parts);
+    followers.set(app, shown.follow);
 
     // Each plugin's setup runs once, in the same order, with everything in
     // place. Not when loading: the save holds what setup made.

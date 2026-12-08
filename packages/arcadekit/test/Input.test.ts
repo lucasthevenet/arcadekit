@@ -2107,6 +2107,101 @@ describe("the picture of the devices in the world", () => {
         expect(seen).toEqual([4]);
       })
   );
+
+  it.effect(
+    "applies what went unseen after the other lists: a button down there is held and never pressed, one up there is up and never released, and one that is so already writes nothing",
+    () =>
+      Effect.gen(function* () {
+        let seen = "";
+        const Look = System.tick("Look", function* () {
+          const keys = yield* Input.Keyboard;
+          const said = (code: "KeyA" | "KeyB") =>
+            `${code}:${keys.down(code) ? "D" : "-"}${keys.pressed(code) ? "P" : ""}${keys.released(code) ? "R" : ""}`;
+          seen = `${said("KeyA")} ${said("KeyB")}`;
+        });
+        const app = yield* App.make(
+          App.define({ plugins: [Input.plugin], systems: [Look] })
+        ).pipe(Seed.withSeed(0));
+        yield* app.dispatch(Input.Report, { down: ["KeyA"] });
+        yield* app.tick(1);
+        expect(seen).toBe("KeyA:DP KeyB:-");
+        yield* app.dispatch(Input.Report, {
+          unseen: { up: ["KeyA"], down: ["KeyB"] },
+        });
+        yield* app.tick(1);
+        expect(seen).toBe("KeyA:- KeyB:D");
+        // Said of buttons that are so already, it writes nothing.
+        const before = yield* hashOf(app);
+        yield* app.dispatch(Input.Report, {
+          unseen: { up: ["KeyA", "KeyZ"], down: ["KeyB"] },
+        });
+        expect(yield* hashOf(app)).toBe(before);
+        // After `up`: let go of, then held again where the game didn't see.
+        yield* app.dispatch(Input.Report, {
+          up: ["KeyB"],
+          unseen: { down: ["KeyB"] },
+        });
+        yield* app.tick(1);
+        expect(seen).toBe("KeyA:- KeyB:DR");
+        for (const payload of [
+          { unseen: { down: "KeyA" } },
+          { unseen: { up: [1] } },
+          { unseen: ["KeyA"] },
+        ]) {
+          const exit = yield* Effect.exit(
+            app.dispatchByName("arcadekit/Input.Report", payload)
+          );
+          expect(Exit.isFailure(exit), JSON.stringify(payload)).toBe(true);
+        }
+      })
+  );
+
+  it.effect(
+    "is in a recording as what went unseen while the tab was hidden, so a replay holds what the game held, with no shot for a press it didn't see",
+    () =>
+      Effect.gen(function* () {
+        const source = Input.makeManualSource();
+        const display = Driver.makeManualDisplay();
+        const { recording, played } = yield* Effect.gen(function* () {
+          const run = yield* Driver.start(App.define({ plugins: [Flying] }), {
+            hz: 10,
+            hashEvery: 1,
+          }).pipe(
+            Seed.withSeed(0),
+            Effect.provideService(Driver.Display, display)
+          );
+          display.frame(0);
+          source.press("ArrowRight");
+          display.frame(100);
+          display.hide();
+          source.release("ArrowRight");
+          source.press("ArrowLeft");
+          source.press("Space");
+          display.show();
+          // The first frame back runs no tick.
+          for (const now of [200, 300, 400]) {
+            display.frame(now);
+          }
+          expect(reports(run.app)).toEqual([
+            { down: ["ArrowRight"] },
+            { unseen: { up: ["ArrowRight"], down: ["ArrowLeft", "Space"] } },
+          ]);
+          return {
+            recording: yield* Replay.record(run.app),
+            played: yield* ship(run.app),
+          };
+        }).pipe(withSource(source), Effect.scoped);
+        // Right for a tick, left for two, and Space never pressed.
+        expect(played.x).toBeCloseTo(-1, 5);
+        expect(played.shots).toBe(0);
+        const again = yield* Replay.verify(
+          recording,
+          App.define({ plugins: [Flying] }),
+          { hashEvery: 1 }
+        );
+        expect(yield* ship(again)).toEqual(played);
+      })
+  );
 });
 
 describe("controls", () => {
