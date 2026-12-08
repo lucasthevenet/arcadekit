@@ -8,9 +8,10 @@ import { Rng } from "arcadekit/Ecs";
 import { Cause, Effect, Exit, Fiber, Logger, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 
-import { thrown } from "../../arcadekit/test/checks.ts";
+import { thrown, unwrap } from "../../arcadekit/test/checks.ts";
 import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
 import { FRAME, MOST_ID, PIECE } from "../src/Session/frame.ts";
+import { asking } from "../src/Session/join.ts";
 import {
   HZ,
   Hall,
@@ -2485,6 +2486,269 @@ describe("the save a peer that joins is sent", () => {
               expect(refused).toEqual([]);
             })
           );
+        }
+      }),
+    120_000
+  );
+});
+
+/**
+ * A room whose channels hold back each piece of a save that arrives until
+ * `turns` of the host's turns have arrived after the first, and hand them
+ * on with what arrives then.
+ */
+const overtaken = (room: Room.Room, turns: number): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => {
+      let held: Room.Said[] | undefined;
+      let passed = 0;
+      return {
+        send: channel.send,
+        receive: () =>
+          Effect.map(channel.receive(), (all) => {
+            const now: (Room.Said | Message.Notice)[] = [];
+            for (const one of all) {
+              if ("bytes" in one && held !== undefined && passed < turns) {
+                if (Exit.isSuccess(Message.decodePiece(one.bytes))) {
+                  held.push(one);
+                  continue;
+                }
+                if (Exit.isSuccess(Message.decodeTurn(one.bytes))) {
+                  passed++;
+                }
+              } else if (
+                "bytes" in one &&
+                held === undefined &&
+                Exit.isSuccess(Message.decodePiece(one.bytes))
+              ) {
+                held = [one];
+                continue;
+              }
+              now.push(one);
+            }
+            if (held !== undefined && passed >= turns && held.length > 0) {
+              now.push(...held.splice(0));
+            }
+            return now;
+          }),
+      };
+    }),
+});
+
+describe("the turns a peer that joins is sent after its save", () => {
+  it.effect(
+    "hold none as it asks, then from a piece on those from its save's tick alone, and its last word says how far it has them",
+    () =>
+      Effect.gen(function* () {
+        // A save of two pieces, whose pieces say it is of tick 5,000.
+        const host = yield* hosting(Hub.make(), "arena");
+        const bytes = Save.encode(yield* Save.make(host.app));
+        const half = Math.ceil(bytes.length / 2);
+        const made = { game: 1, hz: HZ, host: "arena" };
+        const id = 7;
+        const heard: Room.Said[] = [];
+        const said: Uint8Array[] = [];
+        const channel: Room.Channel = {
+          send: (bytes) =>
+            Effect.sync(() => {
+              said.push(bytes);
+            }),
+          receive: () => Effect.sync(() => heard.splice(0)),
+        };
+        const from = (bytes: Uint8Array): Room.Said => ({
+          from: "arena",
+          bytes,
+        });
+        const turn = (tick: number) =>
+          Effect.map(
+            Effect.orDie(Message.encodeTurn({ tick, actions: [] })),
+            from
+          );
+        const piece = (at: number) =>
+          Effect.map(
+            Effect.orDie(
+              Message.encodePiece({
+                id,
+                at,
+                of: 2,
+                tick: 5000,
+                bytes:
+                  at === 0 ? bytes.subarray(0, half) : bytes.subarray(half),
+              })
+            ),
+            from
+          );
+        let done:
+          | Exit.Exit<
+              { readonly turns: ReadonlyMap<number, Message.Turn> },
+              unknown
+            >
+          | undefined;
+        yield* Effect.forkChild(
+          Effect.flatMap(
+            Effect.exit(
+              asking(
+                channel,
+                { id, game: 1, hz: HZ },
+                {
+                  me: "ada",
+                  host: "arena",
+                  made,
+                  awayFor: 60_000,
+                  refusal: () => undefined,
+                }
+              )
+            ),
+            (exit) =>
+              Effect.sync(() => {
+                done = exit;
+              })
+          )
+        );
+        yield* Effect.yieldNow;
+        // A minute as admit decides, its host there, and the turns of 5,000
+        // to 6,799, which the wire brings before the first piece.
+        for (let tick = 5000; tick < 5000 + 60 * HZ; tick++) {
+          heard.push(yield* turn(tick));
+          if (tick % (HZ / 2) === 0) {
+            heard.push(from(yield* Effect.orDie(Message.encodeMade(made))));
+          }
+          yield* TestClock.adjust(1000 / HZ);
+          yield* Effect.yieldNow;
+        }
+        expect(done).toBeUndefined();
+        heard.push(
+          yield* piece(0),
+          yield* turn(4999),
+          yield* turn(5000),
+          yield* turn(5001),
+          yield* turn(5003),
+          yield* piece(1)
+        );
+        yield* TestClock.adjust(1000 / HZ);
+        yield* Effect.yieldNow;
+        expect(done).toBeDefined();
+        expect(Array.from(unwrap(done!).turns.keys())).toEqual([
+          5000, 5001, 5003,
+        ]);
+        // It has every piece, and every turn before 5,002.
+        const last = said
+          .map((bytes) => Message.decodeHave(bytes))
+          .filter(Exit.isSuccess)
+          .at(-1);
+        expect(last?.value).toEqual({ id, have: 2, heard: 5002 });
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "go again to it from the first it is missing, once its save is whole: those that came before its first piece",
+    () =>
+      Effect.gen(function* () {
+        // Ada's room holds the pieces of her save back until two seconds of
+        // her host's turns have come past them.
+        const hub = Hub.make({ delay: 2 });
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) =>
+              name === "ada" ? overtaken(room, 2 * HZ) : room
+            ),
+          step: () => hub.step(),
+        };
+        const host = yield* hosting(rooms, "arena", { awayFor: 4000 });
+        const [ada] = yield* entered(rooms, [host], "arena", ["ada"]);
+        const start = ada!.app.time.tick;
+        yield* walk(rooms, [host, ada!], 3 * HZ);
+        yield* level(rooms, host, [ada!]);
+        expectAsHost(yield* beside(host, ada!, start));
+        expect(kit(host.app.actionLog, Session.Joined.name)).toEqual([
+          "arena",
+          "ada",
+        ]);
+        expect(leaving(host.app.actionLog)).toEqual([]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "reach a peer cut off at any moment from its ask to the last piece of its save and back within its host's awayFor less two trips there and back: it catches up",
+    () =>
+      Effect.gen(function* () {
+        // A hub that holds frames three steps, and a host that waits two
+        // seconds. Back, the peer is sent the window of its save again, and
+        // says it has it: two trips there and back, 12 steps.
+        const within = 2 * HZ - 12 - 1;
+        /** Joins p1 with `pebbles` on the floor, cut off at `cut` and back at `back`, if given, and returns the step it came in at. */
+        const run = (pebbles: number, cut?: number, back?: number) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 3 });
+              const host = yield* hosting(hub, "arena", { awayFor: 2000 });
+              if (pebbles > 0) {
+                yield* host.app.enqueue(Pile, { count: pebbles });
+              }
+              yield* host.tick();
+              let done: Exit.Exit<Walker, unknown> | undefined;
+              yield* Effect.forkChild(
+                Effect.flatMap(
+                  Effect.exit(joining(hub, "p1", "arena", { awayFor: 8000 })),
+                  (exit) =>
+                    Effect.sync(() => {
+                      done = exit;
+                    })
+                )
+              );
+              yield* Effect.yieldNow;
+              let came: number | undefined;
+              let failed: unknown;
+              const end = (back ?? 0) + 3 * HZ;
+              for (let step = 0; step < end && failed === undefined; step++) {
+                if (step === cut) {
+                  hub.disconnect("p1");
+                }
+                if (step === back) {
+                  hub.reconnect("p1");
+                }
+                hub.step();
+                yield* Effect.orDie(host.tick());
+                if (done !== undefined && Exit.isFailure(done)) {
+                  failed = failure(done);
+                } else if (done !== undefined) {
+                  came ??= step;
+                  failed = failure(yield* Effect.exit(done.value.tick()));
+                }
+                yield* TestClock.adjust(1000 / HZ);
+                yield* Effect.yieldNow;
+              }
+              const said = `${pebbles} pebbles, cut off at ${cut}, back at ${back}`;
+              expect(failed, said).toBeUndefined();
+              const p1 = unwrap(done!);
+              yield* level(hub, host, [p1]);
+              expect(yield* where(p1), said).toMatchObject({
+                tick: host.app.time.tick,
+                hash: (yield* host.app.read(World)).hash(),
+                drifted: undefined,
+              });
+              expect(leaving(host.app.actionLog), said).toEqual([]);
+              return came!;
+            })
+          );
+        // Cut off as its first piece is on its way, and back as the host's
+        // turns since have piled up: the turns that came before a piece
+        // went again once its save was whole.
+        yield* run(70_000, 4, 55);
+        // A save of a piece, and one of 6: back half a second, a second, a
+        // second and a half after, and at the last it may be.
+        for (const pebbles of [0, 20_000]) {
+          const last = yield* run(pebbles);
+          for (let cut = 0; cut <= last; cut++) {
+            for (const back of [15, 30, 45, within]) {
+              yield* run(pebbles, cut, cut + back);
+            }
+          }
         }
       }),
     120_000

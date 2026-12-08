@@ -131,18 +131,26 @@ describe("saving and replaying", () => {
           id: 3,
           at: 1,
           of: 5,
+          tick: 150,
           bytes: new Uint8Array([65, 75, 83, 86, 255]),
         };
-        const pieceBytes = "122131755c52ed372d4e060205414b5356ff0a";
+        const pieceBytes = "14218dd210bfd26b544f0602ac0205414b5356ff0a";
         expect(hex(yield* Message.encodePiece(piece))).toBe(pieceBytes);
         expect(Message.decodePiece(bytesOf(pieceBytes))).toEqual(
           Exit.succeed(piece)
         );
         const have = { id: 3, have: 4 };
-        const haveBytes = "0b213ce0a44ab7a400e10608";
+        const haveBytes = "0c2185f01481679e7e9c000608";
         expect(hex(yield* Message.encodeHave(have))).toBe(haveBytes);
         expect(Message.decodeHave(bytesOf(haveBytes))).toEqual(
           Exit.succeed(have)
+        );
+        // What it says once it has all of its save.
+        const haveAll = { id: 3, have: 5, heard: 151 };
+        const haveAllBytes = "0e2185f01481679e7e9c01060aae02";
+        expect(hex(yield* Message.encodeHave(haveAll))).toBe(haveAllBytes);
+        expect(Message.decodeHave(bytesOf(haveAllBytes))).toEqual(
+          Exit.succeed(haveAll)
         );
         const gone = { tick: 300 };
         const goneBytes = "0c216b96e29f57ecee5800d804";

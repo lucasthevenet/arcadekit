@@ -28,9 +28,10 @@ export const CHANNEL = 1024;
  * The most bytes of a save one piece carries, so that the piece fits in a
  * frame. Beside them a piece says how long it is, 3 bytes at most for a frame;
  * which kind it is and its fingerprint, 9; which save it belongs to, where it
- * falls and how many pieces there are, each a whole number a frame says and
- * so 8 bytes at most, whatever number the peer that asked chose; and how many
- * bytes it carries, 3. 3 + 9 + 3 × 8 + 3 = 39, so 64 leaves 25 to spare.
+ * falls, how many pieces there are and the tick of the save, each a whole
+ * number a frame says and so 8 bytes at most, whatever number the peer that
+ * asked chose; and how many bytes it carries, 3. 3 + 9 + 4 × 8 + 3 = 47, so
+ * 64 leaves 17 to spare.
  *
  * @internal
  */

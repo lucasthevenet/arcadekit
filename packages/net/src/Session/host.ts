@@ -327,6 +327,8 @@ interface Member {
 interface Load {
   /** The ask it came in with. */
   readonly id: number;
+  /** The save's tick, which each piece says. */
+  readonly tick: number;
   /** The save's bytes, in pieces of a frame each. */
   readonly pieces: readonly Uint8Array[];
   /** How many pieces it has said it has, each before them too. */
@@ -430,8 +432,10 @@ export const order = <E, HU>(
   let refusing: { readonly peer: string; readonly refused: Message.Refused }[] =
     [];
   let going: { readonly peer: string; readonly id?: number }[] = [];
-  // The peers that came in on the tick that runs, for its save.
+  // The peers that came in on the tick that runs, for its save, and those
+  // whose save is whole, for the turns from the first each is missing.
   let saving: { readonly peer: string; readonly id: number }[] = [];
+  let loaded: { readonly peer: string; readonly id: number }[] = [];
   let calls = 0;
   // The tick the host left its game at, once it has, and whether it has
   // said so.
@@ -450,6 +454,32 @@ export const order = <E, HU>(
       }
       kept.delete(tick);
     }
+  };
+
+  /** The turns it keeps that `member` has said it is missing, in order. */
+  const missing = (member: Member): Turn[] =>
+    Array.from(kept.values()).filter((turn) => turn.tick >= member.heard);
+
+  /**
+   * Takes that `member` has the turns before `heard`, as far as the host has
+   * run them.
+   */
+  const hears = (member: Member, heard: number): void => {
+    const now = Math.min(heard, app.time.tick);
+    if (now > member.heard) {
+      member.heard = now;
+      forget();
+    }
+  };
+
+  /**
+   * Takes that a peer that came in has its whole save: it runs its game, and
+   * is sent the turns from the first it is missing, which came before a
+   * piece told it its save's tick, or are on their way.
+   */
+  const whole = (peer: string, member: Member): void => {
+    member.loaded = app.time.tick;
+    loaded.push({ peer, id: member.id });
   };
 
   /**
@@ -560,17 +590,11 @@ export const order = <E, HU>(
       // One of its name that came in before it.
       return;
     }
-    const now = app.time.tick;
     if (loads.delete(from)) {
-      // It has its save, and its game runs.
-      member.loaded = now;
+      // What said it has all of its save is lost, or on its way.
+      whole(from, member);
     }
-    // It has no turn the host hasn't run.
-    const heard = Math.min(played.heard, now);
-    if (heard > member.heard) {
-      member.heard = heard;
-      forget();
-    }
+    hears(member, played.heard);
     if (member.watch) {
       // Nothing it issues is applied: it goes as soon as it says it leaves.
       if (played.last === true) {
@@ -612,7 +636,7 @@ export const order = <E, HU>(
   };
 
   /** Takes how many pieces of its save a peer that came in has. */
-  const had = (from: string, { have, id }: Message.Have): void => {
+  const had = (from: string, { have, heard, id }: Message.Have): void => {
     const member = members.get(from);
     if (member?.id !== id) {
       gone(from, id);
@@ -625,7 +649,10 @@ export const order = <E, HU>(
     const now = app.time.tick;
     if (have >= load.pieces.length) {
       loads.delete(from);
-      member.loaded = now;
+      whole(from, member);
+      if (heard !== undefined) {
+        hears(member, heard);
+      }
     } else if (have > load.have) {
       load.have = have;
       load.sent = Math.max(load.sent, have);
@@ -973,6 +1000,7 @@ export const order = <E, HU>(
         if (members.get(peer)?.id === id) {
           loads.set(peer, {
             id,
+            tick: app.time.tick,
             pieces: cut,
             have: 0,
             sent: 0,
@@ -999,6 +1027,7 @@ export const order = <E, HU>(
           id: load.id,
           at: load.sent,
           of,
+          tick: load.tick,
           bytes: load.pieces[load.sent]!,
         });
         load.at = calls;
@@ -1044,13 +1073,19 @@ export const order = <E, HU>(
         const asking = answering;
         const refusal = refusing;
         const gone = going;
+        const whole = loaded;
         outbox = [];
         answering = [];
         refusing = [];
         going = [];
+        loaded = [];
         const tick = app.time.tick;
         return saying([
           sendable(),
+          ...whole.flatMap(({ id, peer }) => {
+            const member = members.get(peer);
+            return member?.id === id ? [turns(missing(member), peer)] : [];
+          }),
           turns(sending),
           ...asking.map((peer) => answers([made], peer)),
           ...refusal.map(({ peer, refused }) => refusals([refused], peer)),
@@ -1072,14 +1107,7 @@ export const order = <E, HU>(
           if (load !== undefined) {
             restart(load);
           }
-          each.push(
-            turns(
-              Array.from(kept.values()).filter(
-                (turn) => turn.tick >= member.heard
-              ),
-              peer
-            )
-          );
+          each.push(turns(missing(member), peer));
         }
         return saying(each);
       }),

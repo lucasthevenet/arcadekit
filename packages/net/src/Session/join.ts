@@ -52,11 +52,13 @@ export interface AskOptions<Refusal> {
  * second of its own hz until the host lets it in, takes the pieces of the
  * save the host sends, in any order and however often, says how many it has
  * once a second and every few, and returns the save, with the host's turns
- * that came as it did. It fails when the host refuses it, when the peer it
- * asked answers with what it was made with, otherwise, when the host let it
- * in and has let it go, and when the host says nothing and no piece comes
- * for `awayFor`: the host says what it was made with once a second as it
- * decides.
+ * from its tick on that came after a piece said what tick that is. It holds
+ * no turn before, and says with its last word how far it has them, so that
+ * its host sends it the rest. It fails when the host refuses it, when the
+ * peer it asked answers with what it was made with, otherwise, when the host
+ * let it in and has let it go, and when the host says nothing and no piece
+ * comes for `awayFor`: the host says what it was made with once a second as
+ * it decides.
  *
  * @internal
  */
@@ -81,16 +83,15 @@ export const asking = <Refusal>(
     const allowed = (awayFor / 1000) * hz;
     const asks = yield* Effect.orDie(Message.encodeAsk(ask));
     const pieces: (Uint8Array | undefined)[] = [];
-    let of: number | undefined;
+    // How many pieces the save takes and its tick, as the first piece says.
+    let save: { readonly of: number; readonly tick: number } | undefined;
     // How many pieces it has, each before them too, and how many it had
     // when it last said so.
     let have = 0;
     let told = 0;
-    // The host's turns, and the latest tick of one. Before the first piece
-    // it holds the last second's alone: a turn after its save comes after
-    // that piece, unless the wire reorders what it carries.
+    // The host's turns from the save's tick on. Before a piece says that
+    // tick it can't tell which it needs, and holds none.
     const turns = new Map<number, Turn>();
-    let latest = 0;
     // Its calls, and the calls it last asked, last said what it has, and
     // last heard an answer or a new piece at.
     let calls = 0;
@@ -111,13 +112,13 @@ export const asking = <Refusal>(
         const { bytes } = arrived;
         const piece = Message.decodePiece(bytes);
         if (Exit.isSuccess(piece)) {
-          const { at, of: count } = piece.value;
+          const { at, of, tick } = piece.value;
           if (
             piece.value.id === id &&
-            (of === undefined || of === count) &&
-            at < count
+            (save === undefined || (save.of === of && save.tick === tick)) &&
+            at < of
           ) {
-            of = count;
+            save ??= { of, tick };
             if (pieces[at] === undefined) {
               pieces[at] = piece.value.bytes;
               answered = calls;
@@ -127,15 +128,8 @@ export const asking = <Refusal>(
         }
         const turn = Message.decodeTurn(bytes);
         if (Exit.isSuccess(turn)) {
-          const { tick } = turn.value;
-          turns.set(tick, turn.value);
-          latest = Math.max(latest, tick);
-          if (of === undefined) {
-            for (const old of turns.keys()) {
-              if (old <= latest - hz) {
-                turns.delete(old);
-              }
-            }
+          if (save !== undefined && turn.value.tick >= save.tick) {
+            turns.set(turn.value.tick, turn.value);
           }
           continue;
         }
@@ -175,23 +169,29 @@ export const asking = <Refusal>(
           answered = calls;
         }
       }
-      if (of !== undefined) {
-        while (have < of && pieces[have] !== undefined) {
+      if (save !== undefined) {
+        while (have < save.of && pieces[have] !== undefined) {
           have++;
         }
-      }
-      if (of !== undefined && have === of) {
-        // All of it: the host lets go of the save.
-        yield* channel.send(
-          yield* Effect.orDie(Message.encodeHave({ id, have })),
-          { to: host }
-        );
-        break;
+        if (have === save.of) {
+          // All of it: the host lets go of the save, and sends the turns
+          // from the first it is missing, which came before it knew the
+          // save's tick, or are on their way.
+          let heard = save.tick;
+          while (turns.has(heard)) {
+            heard++;
+          }
+          yield* channel.send(
+            yield* Effect.orDie(Message.encodeHave({ id, have, heard })),
+            { to: host }
+          );
+          break;
+        }
       }
       if (calls - answered >= allowed) {
         return yield* new AwayTooLong({ peers: [host], awayFor });
       }
-      if (of === undefined) {
+      if (save === undefined) {
         if (back || calls - asked >= hz) {
           asked = calls;
           yield* channel.send(asks, { to: host });
@@ -215,6 +215,5 @@ export const asking = <Refusal>(
       whole.set(piece!, at);
       at += piece!.length;
     }
-    const save = yield* Save.decode(whole);
-    return { save, turns };
+    return { save: yield* Save.decode(whole), turns };
   });

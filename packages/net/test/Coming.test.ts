@@ -5,17 +5,22 @@
  * crash as they ask or play, over a wire that holds frames back and brings
  * some twice, with a save of a frame or of many.
  *
+ * The host waits two seconds for a peer that gets nowhere, or four. With
+ * four, a peer cut off for two seconds at most at a time, at any moment from
+ * its ask on, is one the host must keep: one it lets go of fails the seed.
+ *
  * By default it plays the seeds that found a bug, and a few more, for 1,500
  * ticks each. `COMING=all` plays the whole sweep: seeds 1 to 400 for 3,000
- * ticks each, then seeds 1 to 30 with a save of about 2 MB for 1,500.
- * `COMING=101-200` plays one batch of the first, and `COMING=big:1-30` of
- * the second.
+ * ticks each, then seeds 1 to 30 with a save of about 2 MB for 1,500, each
+ * with the host waiting two seconds and then four. `COMING=101-200` plays one
+ * batch of the first, `COMING=big:1-30` of the second, and `COMING=4s:101-200`
+ * or `COMING=4s:big:1-30` the same with the host waiting four seconds.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Save, Seed, World } from "arcadekit";
 import type { Action } from "arcadekit";
 import { Rng } from "arcadekit/Ecs";
-import { Effect, Exit, Schema, Scope } from "effect";
+import { Cause, Effect, Exit, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Hub, Session } from "../src/index.ts";
@@ -33,8 +38,11 @@ import {
 import type { Walker } from "./hallway.ts";
 import { failure, framed, unsteady } from "./hosts.ts";
 
-/** How long, in ticks, the host waits for a peer that gets nowhere. */
-const AWAY = 2 * HZ;
+/** How long, in ticks, a peer that asks waits for its host. */
+const PATIENCE = 6 * HZ;
+
+/** The most ticks a frame takes to arrive: four on the hub, eight in a room. */
+const TRIP = 4 + 8;
 
 /** What a peer says as it asks, and what the host refuses one with. */
 const Ticket = Session.entry({
@@ -119,17 +127,57 @@ interface Seen {
 
 /**
  * Plays `steps` ticks of a game, with `pebbles` on its floor, whose eight
- * peers come and go as `seed` says, then lets them settle, and checks that
- * each peer in the game ends on the host's world; that each join ended as
- * it may; that each peer's taps landed once and in order, all of them before
- * its going when its `leave` said true; that a join that didn't come in was
- * let in once at most, and let go of within the host's patience; that every
- * frame fits what a relay takes; and that what the host keeps stays within
- * its bounds.
+ * peers come and go as `seed` says, with a host that waits `waits` ticks for
+ * a peer that gets nowhere, then lets them settle, and checks that each peer
+ * in the game ends on the host's world; that each join ended as it may; that
+ * the host let go of no peer that was never away long; that each peer's taps
+ * landed once and in order, all of them before its going when its `leave`
+ * said true; that a join that didn't come in was let in once at most, and let
+ * go of within the host's patience; that every frame fits what a relay
+ * takes; and that what the host keeps stays within its bounds.
  */
-const comings = (seed: number, steps: number, pebbles: number) =>
+const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
   Effect.scoped(
     Effect.gen(function* () {
+      // A peer away no longer than this at a time is there for its host: it
+      // says how far it has the turns a second after it is back, and the
+      // turns and its word each take a trip.
+      const honest = waits - HZ - 2 * TRIP - 6;
+      // Per name, since its join began: when the stretch it is away began,
+      // when it was last back, and the longest stretch. Two cuts with less
+      // than a second and a trip there and back between them are one.
+      const absent = new Map<
+        string,
+        { from: number; back: number | undefined; longest: number }
+      >();
+      const cut = (name: string, step: number) => {
+        const was = absent.get(name)!;
+        if (was.back === undefined || step - was.back >= HZ + 2 * TRIP) {
+          was.from = step;
+        }
+      };
+      const back = (name: string, step: number) => {
+        const was = absent.get(name)!;
+        was.longest = Math.max(was.longest, step - was.from);
+        was.back = step;
+      };
+      /**
+       * Fails the seed when the host let go of `name` though it was never
+       * away long, at `step`, cut off still or not.
+       */
+      const kept = (
+        name: string,
+        how: string,
+        step: number,
+        still: boolean
+      ) => {
+        const was = absent.get(name)!;
+        const longest = Math.max(was.longest, still ? step - was.from : 0);
+        expect(
+          honest <= 0 || longest > honest,
+          `seed ${seed}, ${name}: ${how}, though never away for more than ${longest} ticks at a time`
+        ).toBe(true);
+      };
       const dice = new Rng(seed);
       const hub = Hub.make({ delay: { min: 0, max: dice.int(1, 4) }, seed });
       const over: string[] = [];
@@ -143,7 +191,7 @@ const comings = (seed: number, steps: number, pebbles: number) =>
         channel: "hall",
         hz: HZ,
         hashEvery: 1,
-        awayFor: (AWAY / HZ) * 1000,
+        awayFor: (waits / HZ) * 1000,
         entry: Ticket,
         admit: ({ hello }) =>
           Effect.gen(function* () {
@@ -188,6 +236,7 @@ const comings = (seed: number, steps: number, pebbles: number) =>
         }
         if (step >= place.cut) {
           hub.reconnect(name);
+          back(name, step);
           place.cut = undefined;
         }
         return true;
@@ -212,6 +261,7 @@ const comings = (seed: number, steps: number, pebbles: number) =>
                 away: 0,
               };
               places.set(name, asking);
+              absent.set(name, { from: step, back: undefined, longest: 0 });
               yield* Effect.forkChild(
                 Effect.flatMap(
                   Effect.exit(
@@ -272,12 +322,13 @@ const comings = (seed: number, steps: number, pebbles: number) =>
                 expect(place.ticket % 5, `seed ${seed}, ${name}`).toBe(0);
               } else if (error instanceof Session.AwayTooLong) {
                 expect(place.away, `seed ${seed}, ${name}`).toBeGreaterThan(
-                  2 * AWAY
+                  Math.min(2 * waits, PATIENCE - HZ - 2 * TRIP)
                 );
               } else {
                 expect(error, `seed ${seed}, ${name}`).toBeInstanceOf(
                   Session.Dropped
                 );
+                kept(name, "its join failed with Session.Dropped", step, false);
               }
               if (!place.watch) {
                 attempts.get(name)!.push({ in: false });
@@ -288,7 +339,8 @@ const comings = (seed: number, steps: number, pebbles: number) =>
             const roll = settling ? 1000 : dice.int(1, 1000);
             if (roll <= 8) {
               hub.disconnect(name);
-              place.cut = step + dice.int(1, 2 * AWAY);
+              cut(name, step);
+              place.cut = step + dice.int(1, 2 * waits);
               place.away += place.cut - step;
             } else if (roll === 9) {
               // It crashes as it asks, or as its save comes.
@@ -327,8 +379,9 @@ const comings = (seed: number, steps: number, pebbles: number) =>
               );
             } else if (roll <= 65) {
               hub.disconnect(name);
+              cut(name, step);
               // Back within the host's patience, or not.
-              place.cut = step + dice.int(1, 2 * AWAY);
+              place.cut = step + dice.int(1, 2 * waits);
             } else if (roll === 66) {
               place.visit.ended = "crashed";
               yield* out(name, place);
@@ -349,7 +402,8 @@ const comings = (seed: number, steps: number, pebbles: number) =>
             }
             if (!settling && dice.int(1, 200) === 1) {
               hub.disconnect(name);
-              place.cut = step + dice.int(1, 2 * AWAY);
+              cut(name, step);
+              place.cut = step + dice.int(1, 2 * waits);
             }
           }
         }
@@ -365,6 +419,12 @@ const comings = (seed: number, steps: number, pebbles: number) =>
             // One the host let go of while it was cut off.
             expect(failure(exit), `seed ${seed}, ${name}`).toBeInstanceOf(
               Session.Dropped
+            );
+            kept(
+              name,
+              "its tick failed with Session.Dropped",
+              step,
+              place.cut !== undefined
             );
             place.visit.ended = "vanished";
             yield* out(name, place);
@@ -396,7 +456,7 @@ const comings = (seed: number, steps: number, pebbles: number) =>
         Save.encode(yield* Save.make(host.app)).length / PIECE
       );
       const window = Math.ceil(pieces / 16) + 1;
-      expect(mostKept, `seed ${seed}`).toBeLessThanOrEqual(window * AWAY);
+      expect(mostKept, `seed ${seed}`).toBeLessThanOrEqual(window * waits);
       expect(mostSaves, `seed ${seed}`).toBeLessThanOrEqual(names.length);
       const hall = (yield* host.app.read(World)).singleton(Hall);
       expect(hall.in, `seed ${seed}`).toBe(
@@ -446,7 +506,7 @@ const comings = (seed: number, steps: number, pebbles: number) =>
               one !== undefined &&
               one.what.length === 1 &&
               one.what[0] === "left vanished" &&
-              one.left! - one.joined <= window * AWAY;
+              one.left! - one.joined <= window * waits;
             return matches(at, of + 1) || (ghost && matches(at + 1, of + 1));
           }
           if (one === undefined) {
@@ -474,30 +534,64 @@ const comings = (seed: number, steps: number, pebbles: number) =>
     })
   );
 
-/** The seeds that found a bug, and a few more. */
+/** The seeds that found a bug, and a few more, with the host waiting two seconds. */
 const SEEDS = [1, 2, 3, 6, 10, 148];
+
+/** The same, with the host waiting four seconds. */
+const SEEDS_4S = [6, 15];
 
 /** The sweep `COMING` asks for, if any: see the top of the file. */
 const ASKED = process.env["COMING"];
 
+/** A batch of seeds, or a range of them, and how each plays. */
+interface Batch {
+  readonly from: number;
+  readonly to: number;
+  readonly seeds: readonly number[];
+  readonly steps: number;
+  readonly pebbles: number;
+  /** How long the host waits, in ticks. */
+  readonly waits: number;
+}
+
 /** The batches `asked` names, or the seeds that found a bug. */
-const batches = (asked: string | undefined) => {
+const batches = (asked: string | undefined): Batch[] => {
   if (asked === undefined) {
-    return [{ from: 0, to: 0, seeds: SEEDS, steps: 1500, pebbles: 0 }];
+    return [
+      { from: 0, to: 0, seeds: SEEDS, steps: 1500, pebbles: 0, waits: 2 * HZ },
+      {
+        from: 0,
+        to: 0,
+        seeds: SEEDS_4S,
+        steps: 1500,
+        pebbles: 0,
+        waits: 4 * HZ,
+      },
+    ];
   }
   const range = (text: string) => {
     const [from, to] = text.split("-").map(Number);
     return { from: from!, to: to ?? from! };
   };
+  const one = (text: string, waits: number): Batch =>
+    text.startsWith("big:")
+      ? {
+          ...range(text.slice(4)),
+          seeds: [],
+          steps: 1500,
+          pebbles: 130_000,
+          waits,
+        }
+      : { ...range(text), seeds: [], steps: 3000, pebbles: 0, waits };
   if (asked === "all") {
-    return [
-      { ...range("1-400"), seeds: [], steps: 3000, pebbles: 0 },
-      { ...range("1-30"), seeds: [], steps: 1500, pebbles: 130_000 },
-    ];
+    return [2 * HZ, 4 * HZ].flatMap((waits) => [
+      one("1-400", waits),
+      one("big:1-30", waits),
+    ]);
   }
-  return asked.startsWith("big:")
-    ? [{ ...range(asked.slice(4)), seeds: [], steps: 1500, pebbles: 130_000 }]
-    : [{ ...range(asked), seeds: [], steps: 3000, pebbles: 0 }];
+  return asked.startsWith("4s:")
+    ? [one(asked.slice(3), 4 * HZ)]
+    : [one(asked, 2 * HZ)];
 };
 
 describe("a game a host orders whose peers come and go", () => {
@@ -505,15 +599,26 @@ describe("a game a host orders whose peers come and go", () => {
     "ends each peer in the game on the host's world, with what each issued on the turns once and in order, and each join let in once at most",
     () =>
       Effect.gen(function* () {
-        for (const { from, pebbles, seeds, steps, to } of batches(ASKED)) {
+        const failed: string[] = [];
+        for (const { from, pebbles, seeds, steps, to, waits } of batches(
+          ASKED
+        )) {
           const each =
             seeds.length > 0
               ? seeds
               : Array.from({ length: to - from + 1 }, (_, at) => from + at);
           for (const seed of each) {
-            yield* comings(seed, steps, pebbles);
+            const exit = yield* Effect.exit(
+              comings(seed, steps, pebbles, waits)
+            );
+            if (Exit.isFailure(exit)) {
+              failed.push(
+                `seed ${seed}, ${waits / HZ} s, ${pebbles} pebbles: ${String(Cause.squash(exit.cause)).split("\n")[0]}`
+              );
+            }
           }
         }
+        expect(failed).toEqual([]);
       }),
     3_600_000
   );

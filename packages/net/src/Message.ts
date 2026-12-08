@@ -284,6 +284,11 @@ export const Piece = Schema.Struct({
   at: Count,
   /** How many pieces the save takes. */
   of: Count,
+  /**
+   * The tick of the save: the first the peer runs, whose turn is the first
+   * it keeps of its host's. It keeps none before a piece says this.
+   */
+  tick: Count,
   /** The piece's bytes. */
   bytes: Schema.Uint8Array,
 });
@@ -302,6 +307,12 @@ export const Have = Schema.Struct({
   id: Count,
   /** How many pieces it has, each before them too. */
   have: Count,
+  /**
+   * Once it has them all, the first tick from its save's on that it is
+   * missing the turn for: the host sends it its turns from there. Omitted
+   * before.
+   */
+  heard: Schema.optionalKey(Count),
 });
 
 export type Have = typeof Have.Type;

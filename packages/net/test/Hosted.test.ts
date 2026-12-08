@@ -1623,12 +1623,13 @@ describe("the bytes a session a host orders reckons a frame takes", () => {
           id: most,
           at: most,
           of: most,
+          tick: most,
           bytes: new Uint8Array(PIECE).fill(255),
         });
         expect(piece.length).toBeLessThanOrEqual(FRAME);
-        expect(FRAME - piece.length).toBe(25);
+        expect(FRAME - piece.length).toBe(17);
         for (const said of [
-          Message.encodeHave({ id: most, have: most }),
+          Message.encodeHave({ id: most, have: most, heard: most }),
           Message.encodeGone({ tick: most }),
           Message.encodeRefused({ id: most }),
         ]) {
