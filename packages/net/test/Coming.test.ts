@@ -262,9 +262,10 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
               const scope = yield* Scope.make();
               const watch = dice.int(1, 5) === 1;
               const ticket = dice.int(0, 9);
-              // None past the turns it has, a little, or as many as by
-              // default, from dice of their own: a watcher runs none.
-              const ahead = [0, 2, 8][paces.int(0, 2)]!;
+              // None past the turns it has, one, a little, as many as by
+              // default, or twice that, from dice of their own: a watcher
+              // runs none.
+              const ahead = [0, 1, 2, 8, 16][paces.int(0, 4)]!;
               const asking: Place = {
                 at: "joining",
                 scope,
@@ -435,7 +436,18 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
           if (place.at !== "in") {
             continue;
           }
+          const { ahead } = place.walker;
+          const { rewinds, resimulated } = place.walker.stats;
           const exit = yield* Effect.exit(place.walker.tick());
+          // It keeps a moment for no more ticks than it may run ahead, and
+          // a call goes back once at most, and no further.
+          const { stats } = place.walker;
+          const said = `seed ${seed}, ${name}, step ${step}`;
+          expect(stats.kept, said).toBeLessThanOrEqual(ahead);
+          expect(stats.rewinds - rewinds, said).toBeLessThanOrEqual(1);
+          expect(stats.resimulated - resimulated, said).toBeLessThanOrEqual(
+            ahead * (stats.rewinds - rewinds)
+          );
           if (Exit.isFailure(exit)) {
             const still = place.cut !== undefined;
             if (failure(exit) instanceof Session.AwayTooLong) {

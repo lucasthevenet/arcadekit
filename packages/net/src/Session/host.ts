@@ -1839,7 +1839,9 @@ export const follow = <E, HU>(
     feed();
     // The turns it has, four at most, and, for one that runs ahead, the
     // ticks past them it may run: one a call, more while it leads its host
-    // by too little, and none on every other call while by too much.
+    // by too little, and none on every other call while by too much. It
+    // runs no tick `ahead` or more past the first it is missing the turn
+    // for, though it has that tick's turn.
     const most =
       ahead === 0
         ? 0
@@ -1858,15 +1860,16 @@ export const follow = <E, HU>(
       dropped === undefined
     ) {
       const now = app.time.tick;
-      if (!turns.has(now)) {
-        if (past >= most) {
-          break;
-        }
-        // Capped only when it stops short of a tick it would run.
-        if (now - through >= ahead) {
-          capped = ahead > 0;
-          break;
-        }
+      const guess = !turns.has(now);
+      if (guess && past >= most) {
+        break;
+      }
+      // Capped only when it stops short of a tick it would run.
+      if (now - through >= ahead) {
+        capped = ahead > 0;
+        break;
+      }
+      if (guess) {
         past++;
       }
       const exit = yield* Effect.exit(step);
@@ -2019,10 +2022,9 @@ export const follow = <E, HU>(
       return drift.drifted;
     },
     get waitingFor() {
-      // The next tick waits for its turn once it runs as far past the
-      // turns it has as it may.
-      const now = app.time.tick;
-      return left || turns.has(now) || now - through < ahead ? [] : [host];
+      // The next tick waits for the turn it is missing once it runs as far
+      // past it as it may.
+      return left || app.time.tick - through < ahead ? [] : [host];
     },
     get confirmed() {
       return confirmed();

@@ -492,6 +492,60 @@ describe("a peer of a host that runs ahead", () => {
       }).pipe(Effect.scoped),
     120_000
   );
+
+  it.effect(
+    "keeps a moment for no more ticks than it may run ahead, and goes back no further, though its host's turns come out of order and some twice",
+    () =>
+      Effect.gen(function* () {
+        for (const ahead of [1, 4, 8, 16]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              let rooms = 0;
+              const hub = Hub.make({ delay: { min: 0, max: 6 }, seed: ahead });
+              const seats = yield* seated(
+                hub,
+                ["arena", "ada", "grace"],
+                "arena",
+                {
+                  ahead,
+                  around: (room) => unsteady(room, new Rng(ahead + rooms++)),
+                }
+              );
+              const [host, ...peers] = seats as [Seat, ...Seat[]];
+              const act = players(ahead);
+              for (let step = 0; step < 900; step++) {
+                hub.step();
+                yield* host.connected.tick();
+                for (const peer of peers) {
+                  yield* act(peer);
+                  const { rewinds, resimulated } = peer.connected.stats;
+                  yield* peer.connected.tick();
+                  const { stats } = peer.connected;
+                  const said = `${peer.name}, ${ahead} ahead, step ${step}`;
+                  expect(stats.kept, said).toBeLessThanOrEqual(ahead);
+                  // A call goes back once at most, and runs again no more
+                  // ticks than it may run ahead.
+                  expect(stats.rewinds - rewinds, said).toBeLessThanOrEqual(1);
+                  expect(
+                    stats.resimulated - resimulated,
+                    said
+                  ).toBeLessThanOrEqual(ahead * (stats.rewinds - rewinds));
+                }
+              }
+              yield* play(hub, seats, HZ);
+              yield* settle(hub, host, seats);
+              for (const peer of peers) {
+                expect(peer.connected.stats.rewinds, peer.name).toBeGreaterThan(
+                  0
+                );
+                expectSure(host, peer);
+              }
+            })
+          );
+        }
+      }),
+    120_000
+  );
 });
 
 /** A mark on the floor. */
