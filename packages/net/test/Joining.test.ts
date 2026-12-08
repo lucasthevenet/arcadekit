@@ -674,6 +674,50 @@ describe("a peer that leaves a game a host orders, or vanishes from it", () => {
   );
 
   it.effect(
+    "plays beside a session every peer orders on the same channel, each taking nothing the other says",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        // Ada and grace order a game of their own on the channel.
+        const pair = yield* Effect.forEach(["ada", "grace"], (me) =>
+          Effect.gen(function* () {
+            const session = yield* Session.make(Hallway, {
+              me,
+              others: [me === "ada" ? "grace" : "ada"],
+              hz: HZ,
+            }).pipe(Seed.withSeed(5));
+            return yield* Session.connect(session, yield* hub.join(me), {
+              channel: "hall",
+            });
+          })
+        );
+        const [ada, grace] = pair;
+        const host = yield* hosting(hub, "arena");
+        const [came] = yield* until(
+          hub,
+          [host, ada!, grace!],
+          [joining(hub, "edsger", "arena")]
+        );
+        const edsger = yield* Effect.orDie(came!.exit);
+        const start = edsger.app.time.tick;
+        yield* ada!.app.enqueue(Tap, { value: 1 });
+        yield* edsger.app.enqueue(Tap, { value: 2 });
+        for (let step = 0; step < 2 * HZ; step++) {
+          hub.step();
+          for (const connected of [host, edsger, ada!, grace!]) {
+            yield* Effect.orDie(connected.tick());
+          }
+        }
+        yield* level(hub, host, [edsger]);
+        expectAsHost(yield* beside(host, edsger, start));
+        expect(kit(host.app.actionLog, Tap.name)).toEqual(["edsger"]);
+        expect(kit(ada!.app.actionLog, Tap.name)).toEqual(["ada"]);
+        expect((yield* where(grace!)).hash).toBe((yield* where(ada!)).hash);
+        expect(grace!.app.actionLog).toEqual(ada!.app.actionLog);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "takes nothing a stranger sends it, which it tells once a second that it doesn't count it",
     () =>
       Effect.gen(function* () {
