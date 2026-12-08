@@ -955,9 +955,10 @@ export interface HostOptions<
    * forgets it: say nothing, or have no more of its save, a window of 16
    * pieces, or of the turns. 60,000 by default. A peer says how far it has
    * the turns once a second however little it plays, so one that gets
-   * nowhere has gone; one back sooner catches up. That takes a trip over
-   * the wire: give it more than a second and a trip there and back, or the
-   * host forgets peers that are there.
+   * nowhere has gone. One that was away for less than `awayFor` less a
+   * second and a trip there and back catches up when it is back, and one
+   * that was coming in, less two trips there and back: give it more than
+   * that, or the host forgets peers that are there.
    *
    * It is also how long the host waits for a peer that asks to come in and
    * stops asking before it interrupts `admit` for it, and how long it
@@ -1017,7 +1018,8 @@ export interface HostOptions<
  * each action on the next tick it runs, runs it, and sends every peer what
  * the tick held, so a tick it has sent is final. The host never waits, and
  * no peer waits for another: a peer the host doesn't hear from catches up
- * when it is back, and what its player did meanwhile lands on later ticks.
+ * when it is back within the host's `awayFor`, less a second and a trip
+ * there and back, and what its player did meanwhile lands on later ticks.
  *
  * When `admit` lets a peer in, the host issues `Session.Joined` from it on
  * its next tick, takes a save of its game after that tick, and sends it to

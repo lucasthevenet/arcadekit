@@ -196,8 +196,10 @@ describe("a peer that joins a game a host began alone", () => {
           yield* TestClock.adjust(1000 / HZ);
           yield* Effect.yieldNow;
         }
-        // Every one is in within two seconds of the first ask.
+        // Every one is in within two seconds of the first ask: by the 41st
+        // tick, as the guide and the changeset say.
         expect(step).toBeLessThanOrEqual(2 * HZ);
+        expect(step).toBe(41);
         yield* walk(hub, [host, ...inside.map(({ walker }) => walker)], HZ);
         yield* level(
           hub,
