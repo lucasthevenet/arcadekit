@@ -416,8 +416,12 @@ const following = <E, HU>(
   // how many of its actions it has found on them: the number of the first.
   const unsure: Sized[] = [];
   let found = 0;
+  // How many of those it has said since it last said them all again, and
+  // the bytes they take: no more than its host holds of a peer.
+  let sent = 0;
+  let out = 0;
   // The tick it last told its host how far it has the turns, and the tick
-  // it last sent again what it hasn't found.
+  // it last found an action on a turn or said them all again.
   let told = made.start;
   let resent = made.start;
   let outbox: Played[] = [];
@@ -457,18 +461,30 @@ const following = <E, HU>(
   };
 
   /**
-   * Says again what it issued from the first action it hasn't found on a
-   * turn, as much as its host holds of a peer.
+   * Says what it issued and hasn't said, as far as its host holds of a peer
+   * from the first action on no turn it has, which its host then has room
+   * for. It says more as it finds them on turns.
    */
+  const feed = (): void => {
+    const from = sent;
+    while (sent < unsure.length && out + unsure[sent]!.size <= HOLD) {
+      out += unsure[sent]!.size;
+      sent++;
+    }
+    if (sent > from) {
+      say(found + from, unsure.slice(from, sent));
+    }
+  };
+
+  /** Says again what it issued from the first action on no turn it has. */
   const again = (): void => {
     resent = app.time.tick;
-    let room = HOLD;
-    let end = 0;
-    while (end < unsure.length && unsure[end]!.size <= room) {
-      room -= unsure[end]!.size;
-      end++;
+    sent = 0;
+    out = 0;
+    feed();
+    if (sent === 0) {
+      say(found, []);
     }
-    say(found, unsure.slice(0, end));
   };
 
   const tick = Effect.gen(function* () {
@@ -492,10 +508,8 @@ const following = <E, HU>(
     if (large !== undefined) {
       return yield* Effect.die(tooLarge(me, large));
     }
-    if (fresh.length > 0) {
-      say(found + unsure.length, fresh);
-      unsure.push(...fresh);
-    }
+    unsure.push(...fresh);
+    feed();
     let ran = 0;
     for (
       let turn = early.get(app.time.tick);
@@ -522,12 +536,13 @@ const following = <E, HU>(
       ran++;
       yield* exit;
     }
-    // Once a second, again what its host may not have taken, or how far it
-    // has the turns, so that its host lets go of what it has.
+    // After a second with none of its actions found, again what its host
+    // may not have taken; and once a second how far it has the turns, so
+    // that its host lets go of what it has.
     if (unsure.length > 0 && app.time.tick - resent >= made.hz) {
       again();
     } else if (app.time.tick - told >= made.hz) {
-      say(found + unsure.length, []);
+      say(found + sent, []);
     }
     if (drift.drifted !== undefined) {
       return yield* Exit.fail(drift.drifted);
@@ -623,8 +638,11 @@ const following = <E, HU>(
         ) {
           for (const action of next.actions) {
             if (action.from === me) {
+              out -= sent > 0 ? unsure[0]!.size : 0;
+              sent = Math.max(0, sent - 1);
               unsure.shift();
               found++;
+              resent = app.time.tick;
             }
           }
           through++;
