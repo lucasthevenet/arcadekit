@@ -687,7 +687,10 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * of it: until it runs the turn that holds `Session.Left` from it, for a
    * game that handles it, or until the host says it no longer counts it,
    * for one that doesn't. It succeeds with true once it has, so that what
-   * it issued before it is on the turns, before its going. False means the
+   * it issued before it is on the turns, before its going. A peer cut off
+   * as that turn was on its way is sent it again when it is back on its
+   * channel, with the turns before it that it hadn't said it has: its host
+   * keeps them for its own `awayFor` after the peer went. False means the
    * peer did not hear the host do it within `awayFor`: the host may still
    * have. It is false too when the `Session.Left` it runs says it vanished:
    * the host had let it go. Its tick after that runs nothing. A host that

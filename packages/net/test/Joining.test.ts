@@ -35,6 +35,7 @@ import {
 } from "./hallway.ts";
 import type { Walker } from "./hallway.ts";
 import {
+  aside,
   changing,
   counting,
   failure,
@@ -2426,56 +2427,193 @@ describe("a peer that leaves a game a host orders, or vanishes from it", () => {
   );
 
   it.effect(
-    "tells a peer that left nothing when it is back on its channel as it waits for the turn that holds its going: its leave says true, or false once it has waited its awayFor for a turn lost as it was cut off",
+    "sends a peer that left the turns it lacks, up to the one that holds its going, when either is back on its channel: its leave says true, whichever was cut off for a step as that turn was on its way",
     () =>
       Effect.gen(function* () {
         // A trip takes three steps: her leave is with her host at step 3,
         // and the turn that holds her going with her at step 6. Cut off for
-        // a step while it is on its way, she never has it, and is told
-        // nothing else: she waits her two seconds for it.
-        const lost: number[] = [];
-        for (let cut = 0; cut < 12; cut++) {
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const hub = Hub.make({ delay: 3 });
-              const host = yield* hosting(hub, "arena");
-              const [joined] = yield* until(
-                hub,
-                [host],
-                [joining(hub, "ada", "arena", { awayFor: 2000 })]
-              );
-              const ada = unwrap(joined!.exit);
-              yield* walk(hub, [host, ada], 10);
-              const [left] = yield* until(hub, [host], [ada.leave], {
-                before: (step) => {
-                  if (step === cut) {
-                    hub.disconnect("ada");
-                  } else if (step === cut + 1) {
-                    hub.reconnect("ada");
-                  }
-                },
-              });
-              expect(leaving(host.app.actionLog), `cut at ${cut}`).toEqual([
-                { from: "ada", vanished: false },
-              ]);
-              if (Exit.isSuccess(left!.exit) && left!.exit.value) {
-                expect(leaving(ada.app.actionLog), `cut at ${cut}`).toEqual([
+        // a step while it is on its way, either of them, she is sent it
+        // again, with those before it that were lost with it.
+        for (const who of ["ada", "arena"]) {
+          for (let cut = 0; cut < 12; cut++) {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const hub = Hub.make({ delay: 3 });
+                const host = yield* hosting(hub, "arena");
+                const [joined] = yield* until(
+                  hub,
+                  [host],
+                  [joining(hub, "ada", "arena", { awayFor: 2000 })]
+                );
+                const ada = unwrap(joined!.exit);
+                yield* walk(hub, [host, ada], 10);
+                const [left] = yield* until(hub, [host], [ada.leave], {
+                  before: (step) => {
+                    if (step === cut) {
+                      hub.disconnect(who);
+                    } else if (step === cut + 1) {
+                      hub.reconnect(who);
+                    }
+                  },
+                });
+                const when = `${who} cut at ${cut}`;
+                expect(left!.exit, when).toEqual(Exit.succeed(true));
+                expect(leaving(host.app.actionLog), when).toEqual([
                   { from: "ada", vanished: false },
                 ]);
-                expect(left!.step, `cut at ${cut}`).toBeLessThan(HZ);
-              } else {
-                expect(left!.exit, `cut at ${cut}`).toEqual(
-                  Exit.succeed(false)
+                expect(leaving(ada.app.actionLog), when).toEqual([
+                  { from: "ada", vanished: false },
+                ]);
+                // Two trips after whoever was cut off is back, and four
+                // steps more when her leave itself was lost.
+                expect(left!.step, when).toBe(
+                  cut < 3 ? cut + 10 : cut < 7 ? cut + 6 : 6
                 );
-                expect(left!.step, `cut at ${cut}`).toBeGreaterThanOrEqual(
-                  2 * HZ - 1
-                );
-                lost.push(cut);
-              }
-            })
-          );
+              })
+            );
+          }
         }
-        expect(lost).toEqual([3, 4, 5, 6]);
+      })
+  );
+
+  it.effect(
+    "sends a peer that left, each time it is back on its channel, the turns from the first it hadn't said it has to the one that holds its going, and none after, until its awayFor has passed: then that it is gone",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 3 });
+        const alone: { readonly to: string; readonly bytes: Uint8Array }[] = [];
+        const host = yield* hosting(
+          {
+            join: (name: string) =>
+              Effect.map(hub.join(name), (room) => aside(room, alone)),
+          },
+          "arena",
+          { awayFor: 2000 }
+        );
+        /** The ticks of the turns her host sent `peer` alone since, which of them holds her going, and how many times it said she is gone. */
+        const sent = (peer = "ada") => {
+          const hers = alone.splice(0).filter(({ to }) => to === peer);
+          const turns = hers.flatMap(({ bytes }) => {
+            const turn = Message.decodeTurn(bytes);
+            return Exit.isSuccess(turn) ? [turn.value] : [];
+          });
+          return {
+            ticks: turns.map(({ tick }) => tick),
+            going: turns
+              .filter(({ actions }) =>
+                actions.some(
+                  ({ from, name }) =>
+                    from === peer && name === Session.Left.name
+                )
+              )
+              .map(({ tick }) => tick),
+            gone: hers.filter(({ bytes }) =>
+              Exit.isSuccess(Message.decodeGone(bytes))
+            ).length,
+          };
+        };
+        const [joined] = yield* until(
+          hub,
+          [host],
+          [joining(hub, "ada", "arena")]
+        );
+        const ada = unwrap(joined!.exit);
+        yield* walk(hub, [host, ada], 10);
+        // She last said how far she has the turns as she left. She is cut
+        // off as the turn that holds her going is on its way, and again as
+        // what her host sends her on her return is: a trip after she is
+        // back, when her host hears she is.
+        const heard = ada.app.time.tick;
+        alone.length = 0;
+        let first: ReturnType<typeof sent> | undefined;
+        const [left] = yield* until(hub, [host], [ada.leave], {
+          before: (step) => {
+            if (step === 5 || step === 10) {
+              hub.disconnect("ada");
+            } else if (step === 6 || step === 20) {
+              hub.reconnect("ada");
+            }
+            if (step === 10) {
+              first = sent();
+            }
+          },
+        });
+        expect(left!.exit).toEqual(Exit.succeed(true));
+        const [going] = first!.going;
+        expect(first!.going).toEqual([ada.app.time.tick - 1]);
+        expect(first!.ticks).toEqual(
+          Array.from({ length: going! - heard + 1 }, (_, at) => heard + at)
+        );
+        expect(first!.gone).toBe(0);
+        // Her host was ten ticks on when she was back again: the same turns.
+        expect(host.app.time.tick).toBeGreaterThan(going! + 10);
+        expect(sent()).toEqual(first);
+        // Its two seconds after a peer went, and the second it lets go of
+        // such things within, her host no longer keeps them: cut off for
+        // that long, Grace is one it let go, as any other.
+        const [grace] = yield* until(
+          hub,
+          [host],
+          [joining(hub, "grace", "arena")]
+        );
+        yield* walk(hub, [host, unwrap(grace!.exit)], 10);
+        alone.length = 0;
+        const [late] = yield* until(hub, [host], [unwrap(grace!.exit).leave], {
+          before: (step) => {
+            if (step === 4) {
+              hub.disconnect("grace");
+            } else if (step === 4 + 3 * HZ) {
+              hub.reconnect("grace");
+            }
+          },
+        });
+        expect(late!.exit).toEqual(Exit.succeed(false));
+        expect(sent("grace")).toEqual({ ticks: [], going: [], gone: 1 });
+      })
+  );
+
+  it.effect(
+    "sends each of two peers that left a tick apart the turns up to its own going, when it is back on its channel",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 3 });
+        const host = yield* hosting(hub, "arena");
+        const joined = yield* until(
+          hub,
+          [host],
+          [
+            joining(hub, "ada", "arena", { awayFor: 2000 }),
+            joining(hub, "grace", "arena", { awayFor: 2000 }),
+          ]
+        );
+        const [ada, grace] = joined.map(({ exit }) => unwrap(exit));
+        yield* walk(hub, [host, ada!, grace!], 10);
+        // Grace leaves a step after Ada: the turn that holds Ada's going is
+        // the one her host lets her go on, and her own is the next. She is
+        // cut off as hers is on its way.
+        const left = yield* until(
+          hub,
+          [host],
+          [ada!.leave, Effect.delay(grace!.leave, 1000 / HZ)],
+          {
+            before: (step) => {
+              if (step === 6) {
+                hub.disconnect("grace");
+              } else if (step === 7) {
+                hub.reconnect("grace");
+              }
+            },
+          }
+        );
+        expect(left.map(({ exit }) => exit)).toEqual([
+          Exit.succeed(true),
+          Exit.succeed(true),
+        ]);
+        expect(leaving(grace!.app.actionLog)).toEqual([
+          { from: "ada", vanished: false },
+          { from: "grace", vanished: false },
+        ]);
+        expect(grace!.app.time.tick).toBe(ada!.app.time.tick + 1);
       })
   );
 
