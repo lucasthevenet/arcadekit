@@ -1685,6 +1685,31 @@ export const follow = <E, HU>(
   });
 
   /**
+   * Queues a turn of its host's for the tick the app is at, `sure` when it
+   * has every turn before it.
+   */
+  const apply = (turn: Turn, sure: boolean): void => {
+    for (const action of turn.actions) {
+      reins.deliver(action.name, action.payload, action.from);
+      if (action.from === me && action.name === Left.name) {
+        if (
+          leaving &&
+          (action.payload as { readonly vanished?: unknown } | null)
+            ?.vanished === false
+        ) {
+          // It stops on its going once it ran every tick before it as its
+          // host did, and runs it again then if it wasn't.
+          if (sure) {
+            left = true;
+          }
+        } else {
+          dropped = new Dropped({ peer: me, host });
+        }
+      }
+    }
+  };
+
+  /**
    * Runs the tick the app is at: with its host's turn, when it has it, and
    * otherwise with what its player issued for it, or issued before and its
    * host put on none of the turns it has. Succeeds with whether to run on.
@@ -1710,48 +1735,25 @@ export const follow = <E, HU>(
     // It is sure of a tick once it has every turn up to it.
     const sure = tick < through;
     return Effect.map(
-      timeline.run(sure, () => {
-        for (const action of turn.actions) {
-          reins.deliver(action.name, action.payload, action.from);
-          if (action.from === me && action.name === Left.name) {
-            if (
-              leaving &&
-              (action.payload as { readonly vanished?: unknown } | null)
-                ?.vanished === false
-            ) {
-              // It stops on its going once it ran every tick before it as
-              // its host did, and runs it again then if it wasn't.
-              if (sure) {
-                left = true;
-              }
-            } else {
-              dropped = new Dropped({ peer: me, host });
-            }
-          }
-        }
-      }),
+      timeline.run(sure, () => apply(turn, sure)),
       () => !left && dropped === undefined
     );
   });
 
   /**
    * Compares the hashes of the ticks it ran as its host did with its host's,
-   * and lets go of what no tick runs with again.
+   * and lets go of what no tick runs with again, up to `compared`: the first
+   * tick it may not be sure of, as it last did.
    */
+  let compared = start;
   const settle = (): void => {
     const final = confirmed();
     drift.compare(final, app.time.tick);
     // Its own hashes go to nobody: the host has the hashes that count.
     drift.unsent();
-    for (const tick of turns.keys()) {
-      if (tick < final) {
-        turns.delete(tick);
-      }
-    }
-    for (const tick of guessed.keys()) {
-      if (tick < final) {
-        guessed.delete(tick);
-      }
+    for (; compared < final; compared++) {
+      turns.delete(compared);
+      guessed.delete(compared);
     }
     timeline.prune(final);
   };
@@ -1801,6 +1803,9 @@ export const follow = <E, HU>(
       return false;
     }
     let failed: Exit.Exit<never, E | Save.Refused> | undefined;
+    // Ticks it runs again, or turns that made it sure of more of those it
+    // ran, have hashes to compare before it runs on.
+    const goesBack = settling || wrong !== undefined;
     if (settling) {
       // It stops on the last turn it has, as its host ran it.
       const from = Math.min(wrong ?? through, through);
@@ -1820,7 +1825,9 @@ export const follow = <E, HU>(
       wrong = undefined;
       failed = yield* timeline.back(from, app.time.tick, step);
     }
-    settle();
+    if (goesBack || confirmed() !== compared) {
+      settle();
+    }
     // Going back may have run the turn its host let go of it on, and found
     // a hash unlike its host's.
     const back = ended();
@@ -1860,8 +1867,8 @@ export const follow = <E, HU>(
       dropped === undefined
     ) {
       const now = app.time.tick;
-      const guess = !turns.has(now);
-      if (guess && past >= most) {
+      const turn = turns.get(now);
+      if (turn === undefined && past >= most) {
         break;
       }
       // Capped only when it stops short of a tick it would run.
@@ -1869,10 +1876,23 @@ export const follow = <E, HU>(
         capped = ahead > 0;
         break;
       }
-      if (guess) {
-        past++;
+      let exit: Exit.Exit<unknown, E | Save.Refused>;
+      if (turn !== undefined && now < through) {
+        // A tick it is sure of runs with its host's turn alone, as a peer
+        // that runs nothing ahead runs each, and keeps nothing to go back
+        // to: what it kept of this tick before, `settle` lets go of.
+        apply(turn, true);
+        exit = yield* Effect.exit(reins.tick(delta));
+        const hash = recorded(app);
+        if (hash !== undefined) {
+          drift.took(app.time.tick, hash);
+        }
+      } else {
+        if (turn === undefined) {
+          past++;
+        }
+        exit = yield* Effect.exit(step);
       }
-      const exit = yield* Effect.exit(step);
       if (Exit.isFailure(exit) && app.time.tick === now) {
         return yield* Exit.failCause(exit.cause);
       }
