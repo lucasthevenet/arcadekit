@@ -5,7 +5,16 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Action, App, Replay, Save, Seed, World } from "arcadekit";
 import { Rng } from "arcadekit/Ecs";
-import { Cause, Effect, Exit, Fiber, Logger, Schema, Scope } from "effect";
+import {
+  Cause,
+  Effect,
+  Exit,
+  Fiber,
+  Logger,
+  Scheduler,
+  Schema,
+  Scope,
+} from "effect";
 import { TestClock } from "effect/testing";
 
 import { thrown, unwrap } from "../../arcadekit/test/checks.ts";
@@ -196,10 +205,10 @@ describe("a peer that joins a game a host began alone", () => {
           yield* TestClock.adjust(1000 / HZ);
           yield* Effect.yieldNow;
         }
-        // Every one is in within two seconds of the first ask: by the 41st
+        // Every one is in within two seconds of the first ask: by the 39th
         // tick, as the guide and the changeset say.
         expect(step).toBeLessThanOrEqual(2 * HZ);
-        expect(step).toBe(41);
+        expect(step).toBe(39);
         yield* walk(hub, [host, ...inside.map(({ walker }) => walker)], HZ);
         yield* level(
           hub,
@@ -216,7 +225,15 @@ describe("a peer that joins a game a host began alone", () => {
         // The host tapped on each step everyone came in over.
         expect(kit(host.app.actionLog, Tap.name).length).toBe(step + tapped);
         expect(refused).toEqual([]);
-      }).pipe(Effect.scoped),
+      }).pipe(
+        Effect.scoped,
+        // The peers that ask get on between steps alone, however much a tick
+        // does, so that the step each is in at is the protocol's.
+        Effect.provideService(
+          Scheduler.MaxOpsBeforeYield,
+          Number.MAX_SAFE_INTEGER
+        )
+      ),
     60_000
   );
 
@@ -269,6 +286,7 @@ describe("a peer that joins a game a host began alone", () => {
                 host: "server",
                 hz: HZ,
                 hashEvery: 1,
+                ahead: 0,
               })
             ),
           ]
@@ -369,6 +387,7 @@ const ticketed = (
       host: "arena",
       hz: HZ,
       hashEvery: 1,
+      ahead: 0,
       ...(awayFor === undefined ? {} : { awayFor }),
       entry: Ticket,
       hello: { ticket },
@@ -1517,6 +1536,7 @@ const reasoned = (
       host,
       hz: HZ,
       hashEvery: 1,
+      ahead: 0,
       entry: Reasoned,
       hello: { ticket },
     });

@@ -72,6 +72,11 @@ export interface Seating {
   readonly awayFor?: number;
   readonly plays?: boolean;
   readonly watch?: boolean;
+  /**
+   * How many ticks a peer that joins runs past the turns it has: 0, none, by
+   * default, so that it runs the host's turns alone.
+   */
+  readonly ahead?: number;
 }
 
 /** The host of the hallway, named `name`, in a room `rooms` joins. */
@@ -103,6 +108,7 @@ export const joining = (
       host,
       hz: HZ,
       hashEvery: 1,
+      ahead: options.ahead ?? 0,
       ...(options.awayFor === undefined ? {} : { awayFor: options.awayFor }),
       ...(options.watch === undefined ? {} : { watch: options.watch }),
     });
@@ -150,7 +156,11 @@ export const walk = Effect.fnUntraced(function* (
   }
 });
 
-/** Steps `rooms` and every one of `walkers` but `host` until each is at its tick. */
+/**
+ * Steps `rooms` and every one of `walkers` but `host` until each is sure of
+ * every tick before the host's: at its tick, for one that runs no tick past
+ * the turns it has.
+ */
 export const level = Effect.fnUntraced(function* (
   rooms: Pick<Rooms, "step">,
   host: Walker,
@@ -159,7 +169,7 @@ export const level = Effect.fnUntraced(function* (
   const goal = host.app.time.tick;
   for (
     let step = 0;
-    step < 200 && walkers.some((walker) => walker.app.time.tick < goal);
+    step < 200 && walkers.some((walker) => walker.confirmed < goal);
     step++
   ) {
     rooms.step();
@@ -206,6 +216,52 @@ export const expectAsHost = ({
   peer,
 }: Effect.Success<ReturnType<typeof beside>>): void => {
   expect(peer).toEqual({ ...host, drifted: undefined });
+};
+
+/**
+ * What of a log a peer is sure of, sure of every tick before `confirmed`:
+ * the actions of those ticks, and the hash checks up to it, each of the game
+ * as it was after the tick before.
+ */
+export const sureOf = (
+  log: readonly Action.LogEntry[],
+  confirmed: number
+): Action.LogEntry[] =>
+  log.filter((entry) =>
+    Action.isHashCheck(entry) ? entry.tick <= confirmed : entry.tick < confirmed
+  );
+
+/**
+ * What the host and a peer that may run past it are sure of: the host of
+ * every tick it ran, from the tick of the save the peer was made from,
+ * `start`, and the peer as far as its `confirmed`, for `expectSureAsHost`.
+ */
+export const sureBeside = (host: Walker, peer: Walker, start: number) => ({
+  host: {
+    confirmed: host.app.time.tick,
+    log: sureOf(
+      host.app.actionLog.filter((entry) => entry.tick >= start),
+      host.app.time.tick
+    ),
+    drifted: undefined,
+  },
+  peer: {
+    confirmed: peer.confirmed,
+    log: sureOf(peer.app.actionLog, peer.confirmed),
+    drifted: peer.drifted,
+  },
+});
+
+/**
+ * Checks that a peer is sure of every tick up to the host's, and ran each as
+ * the host did: its log is the host's up to there, with a hash check on each
+ * tick that says its world was the host's.
+ */
+export const expectSureAsHost = ({
+  host,
+  peer,
+}: ReturnType<typeof sureBeside>): void => {
+  expect(peer).toEqual(host);
 };
 
 /** The names of the peers the kit's `name` came from, in the order of a log. */

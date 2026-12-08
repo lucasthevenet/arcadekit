@@ -25,7 +25,7 @@ import {
   playedLength,
   turnLength,
 } from "../src/Session/frame.ts";
-import { PLAYED_HEAD, TURN_HEAD, sizeOf } from "../src/Session/host.ts";
+import { AGO, PLAYED_HEAD, TURN_HEAD, sizeOf } from "../src/Session/host.ts";
 import {
   caughtUp,
   expectSameAsHost,
@@ -1693,9 +1693,13 @@ describe("the bytes a session a host orders reckons a frame takes", () => {
             ])
           );
         };
-        /** A whole number up to the greatest a frame says. */
-        const large = () =>
-          dice.int(0, 2_097_151) * 4_294_967_296 + dice.int(0, 4_294_967_295);
+        /** A whole number up to the greatest a frame says, drawn from `from`. */
+        const largeOf = (from: Rng) =>
+          from.int(0, 2_097_151) * 4_294_967_296 + from.int(0, 4_294_967_295);
+        const large = () => largeOf(dice);
+        // Dice of their own for how many ticks before an action names, so
+        // that the rest are drawn as they were.
+        const ago = new Rng(727);
         /** What `exit` holds, or a failure of the test. */
         const sure = <A>(exit: Exit.Exit<A, unknown>): A => {
           if (Exit.isFailure(exit)) {
@@ -1767,6 +1771,26 @@ describe("the bytes a session a host orders reckons a frame takes", () => {
           expect(sure(playedLength(said))).toBeLessThanOrEqual(
             PLAYED_HEAD + sum
           );
+          // A peer that runs ahead says the tick it is at, and of an action
+          // that names another tick, how many ticks before: `AGO` more at
+          // most for each such action.
+          const agos = actions.map(() =>
+            ago.int(0, 2) > 0
+              ? 0
+              : ago.int(0, 1) === 0
+                ? ago.int(1, 100)
+                : Math.max(1, largeOf(ago))
+          );
+          const ahead: Message.Played = {
+            ...said,
+            actions: said.actions.map((action, at) =>
+              agos[at] === 0 ? action : { ...action, ago: agos[at]! }
+            ),
+            at: largeOf(ago),
+          };
+          expect(sure(playedLength(ahead))).toBeLessThanOrEqual(
+            PLAYED_HEAD + sum + agos.filter((given) => given !== 0).length * AGO
+          );
           // The host reckons each action it reads as the peer that sent it did.
           const read = sure(
             Message.decodePlayed(
@@ -1782,6 +1806,9 @@ describe("the bytes a session a host orders reckons a frame takes", () => {
             )
           ).toBe(sum);
         }
+        // An action that fits on a turn fits alone in what a peer sends its
+        // host, with the tick it names.
+        expect(PLAYED_HEAD + AGO).toBeLessThanOrEqual(TURN_HEAD);
       }),
     120_000
   );

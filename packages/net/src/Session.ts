@@ -1218,6 +1218,15 @@ export interface JoinOptions<Hello = undefined, Refusal = never> extends Omit<
    */
   readonly watch?: boolean;
   /**
+   * How many ticks it may run past the turns its host sent, with what its
+   * own player issued for them, so that its player sees each of its moves on
+   * the next tick. 8 by default. It is also the furthest a turn sends it
+   * back, and the most moments it keeps for that. With 0 it runs only the
+   * turns its host sent, captures nothing and never goes back. A watcher
+   * runs only those, whatever it is given.
+   */
+  readonly ahead?: number;
+  /**
    * How long, in milliseconds, it waits for its host: for a word as it
    * asks, which the host says once a second, for the next piece of its
    * save, and, once it is in, while its host is away. 60,000 by default.
@@ -1305,6 +1314,14 @@ export const join = <
   Effect.gen(function* () {
     const { channel, host: by, hz } = options;
     yield* within(channel, hz);
+    const ahead = options.ahead ?? 8;
+    if (!Number.isSafeInteger(ahead) || ahead < 0) {
+      return yield* Effect.die(
+        new Error(
+          `How far a peer of a host runs ahead is a whole number of ticks, 0 or more, and this one is ${ahead}.`
+        )
+      );
+    }
     const awayFor = options.awayFor ?? 60_000;
     const { entry: given } = options;
     const made: Message.Made = {
@@ -1381,6 +1398,7 @@ export const join = <
               id: ask.id,
               made,
               watch: options.watch ?? false,
+              ahead,
               handles: new Set(handledBy(game)),
               turns: loaded.turns,
             });

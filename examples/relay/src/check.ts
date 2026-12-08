@@ -116,6 +116,8 @@ const joinsHeap = (count: number) =>
       channel: "check",
       host: "arena",
       hz: 30,
+      // It runs the host's turns alone, to stop on the host's last tick.
+      ahead: 0,
     }).pipe(
       Effect.timeoutOrElse({
         duration: "60 seconds",
