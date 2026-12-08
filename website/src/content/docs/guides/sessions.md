@@ -167,51 +167,114 @@ import { Room, Session } from "@arcadekit/net";
 import { Action, App, Plugin, Seed } from "arcadekit";
 import { Effect, Schema } from "effect";
 
-const players = ["ada", "grace"];
 const Move = Action.define("game/Move", {
   payload: Schema.Struct({ dx: Schema.Int }),
 });
 const move = Action.handler(Move, function* ({ dx }, { from }) {
-  // The server is a peer too, and plays no hero.
-  if (from === undefined || !players.includes(from)) {
-    return;
-  }
+  // Move the hero of `from`.
+});
+const joined = Action.handler(Session.Joined, function* (_, { from }) {
+  // Give `from` a hero.
+});
+const left = Action.handler(Session.Left, function* ({ vanished }, { from }) {
+  // Take the hero of `from` away.
 });
 const Duel = App.define({
-  plugins: [Plugin.make("game/Game", { handlers: [move] })],
+  plugins: [Plugin.make("game/Game", { handlers: [move, joined, left] })],
+});
+const relay = "wss://relay.example.com/rooms";
+
+// The server begins the game alone, and plays nothing.
+const server = Effect.gen(function* () {
+  const room = yield* Room.join({ relay, room: "blue", me: "server" });
+  return yield* Session.host(Duel, room, {
+    channel: "duel",
+    hz: 60,
+    plays: false,
+  }).pipe(Seed.withSeed(1));
 });
 
-const program = Effect.gen(function* () {
-  const room = yield* Room.join({
-    relay: "wss://relay.example.com/rooms",
-    room: "blue",
-    me: "ada",
-  });
-  const session = yield* Session.make(Duel, {
-    me: "ada",
-    others: ["grace", "server"], // the server has me: "server", others: ["ada", "grace"]
-    host: "server", // the same on every peer
+// Each player joins it, at any tick.
+const player = Effect.gen(function* () {
+  const room = yield* Room.join({ relay, room: "blue", me: "ada" });
+  return yield* Session.join(Duel, room, {
+    channel: "duel",
+    host: "server",
     hz: 60,
-  }).pipe(Seed.withSeed(1));
-  return yield* Session.connect(session, room, { channel: "duel" });
+  });
 });
 ```
 
-With `host`, one peer orders the game instead of every peer: a player's, or a server's that plays nothing. Each other peer sends the host alone what its player issued. The host puts it on the next tick it runs, runs that tick, and sends every peer what the tick held.
+`Session.host` begins a game that one peer orders instead of every peer: a player's, or a server's with `plays: false`. Every other peer joins it with `Session.join`, whenever it comes. The host lets it in, issues `Session.Joined` from it on its next tick, and sends it a save of the game from after that tick, then every turn. Each other peer sends the host alone what its player issued. The host puts it on the next tick it runs, runs that tick, and sends every peer what the tick held.
 
-- No peer waits for another, and the host waits for nobody. A peer whose socket dropped catches up when it is back, and what its player did meanwhile lands on later ticks. Only a peer whose host stays away fails with `Session.AwayTooLong`.
+- No peer waits for another, and the host waits for nobody. A peer whose socket dropped catches up when it is back, and what its player did meanwhile lands on later ticks, as long as it was away, until its room had the channel open again, for less than its host's `awayFor` less a second and a trip there and back. One that was coming in catches up when it was away for less than its host's `awayFor` less two trips there and back. The host may let go of one away longer, and its tick or its join fails with `Session.Dropped`. A peer fails with `Session.AwayTooLong` only when its host says nothing for its `awayFor`: once it is in, while its host is away, and as it asks to come in, since the host answers each of its asks, once a second, while it decides on it.
 - Every tick a peer runs is final. It predicts nothing and never rewinds, so it takes no `delay` and no `ahead`, and a player sees its own move once it has been to the host and back.
 - On each tick of its driver, a peer runs the ticks the host has sent that it hasn't run, four at most. One far behind gains three ticks on each, so it makes up a second of play in a third of one. Its `lead` is 0.
 - A turn carries what fits in one frame a relay takes: up to 61,374 bytes of actions, each reckoned as it takes on a turn of its own, so a turn of many small actions carries fewer. The host takes one action from each peer in turn, from another peer first on each tick, and leaves what doesn't fit for the next turn, so a peer that issues a lot holds up nobody else. A peer dies on an action too large for any turn.
-- A peer sends its host up to some 960 KB of what its player issued that it hasn't found on a turn, and more as it finds them. The host holds that much of what a peer sent, whatever order it arrives in, so it takes all a peer sends, over a wire that holds frames back or brings them twice too, and a player that issues more than a turn carries fills the turns while what it sends is back on a turn before it has that much out. Over a wire slower than that, it fills fewer. A peer sends what it hasn't found again when its host comes back to the channel, and when its host's turns have carried none of it for a second. Over a relay, a peer cut off for two minutes of a game at 30 ticks a second, while its player issued 300 bytes a tick, had every action on a turn 22 ticks after its socket opened again, in under a second.
+- A peer sends its host up to 16 frames, 983,040 bytes, of what its player issued that it hasn't found on a turn, and more as it finds them. The host holds that much of what a peer sent, whatever order it arrives in, so it takes all a peer sends, over a wire that holds frames back or brings them twice too. A peer sends what it hasn't found again when its host comes back to the channel, and when its host's turns have carried none of it for a second.
 - A peer's `stats.unheard` is how many of its player's actions it hasn't found on a turn. One that grows tick after tick says the game issues more than the turns carry.
-- The channel's name takes 1,024 bytes at most, and a lobby's that connects such a session 1,016, since the session plays on the lobby's channel with `"/session"` after it. `Session.connect` and `lobby.connect` die on a longer one.
+- The channel's name takes 1,024 bytes at most. `Session.host` and `Session.join` die on a longer one.
+- The game's `alike` goes in a frame beside the host's name, and takes about 61,400 bytes at most, less what that name takes. `Session.host` and `Session.join` die on a longer one, naming how long it is and may be.
 - A relay admits 8 peers to a room unless told otherwise: a game of more peers, a server among them, raises `maxPeers` in `Relay.make`.
-- Every peer is made with the same `host`. A peer stops with `Drift.Unlike` only on the word of the peer it waits for. A peer of a host made with another host, or none, stops on what its host says back. It asks when its channel hears the host is on it and once a second, and is answered once a second at most, so it stops within a second of the two being on the channel together, and three trips over the wire. A peer made with no host stops on a turn from one of its peers. A peer that hears the turns of a peer other than its host runs none of them, and one whose host never comes fails with `Session.AwayTooLong`.
-- The host stops for nobody. A peer that names itself the host while the others name another orders a game of its own: nobody sends it what their players issue, and its game holds its own player's actions alone.
+- A peer that joins a host whose game is another, or runs at another `hz` or with another `alike`, fails with `Drift.Unlike`, and so does one that asks a peer that isn't the host, which says who is. It asks once a second, and when its channel hears the host is on it, and is answered once a second at most.
 - Each peer compares its world's hash with the host's, and one that differs stops with `Drift.Drifted`, alone.
-- The relay carries what a peer says to its host to the host alone. A relay deployed with an earlier `@arcadekit/net` refuses the envelope it comes in, as it refuses every session's now: deploy the relay again.
-- `Session.make` with `host` makes a `Session.Hosted`, which has no `receive`, `outgoing` or `resend`: `Session.connect` carries what it says. A peer of a host can't `leave` yet.
+- Nobody takes the host's place. When the host leaves, the game ends for every peer.
+
+## Decide who comes in
+
+```ts
+import { Room, Session } from "@arcadekit/net";
+import { App, Seed } from "arcadekit";
+import { Effect, Schema } from "effect";
+
+const Duel = App.define({});
+const relay = "wss://relay.example.com/rooms";
+
+// What a player says as it asks, and what the server may refuse it with.
+const Ticket = Session.entry({
+  hello: Schema.Struct({ ticket: Schema.String }),
+  refusal: Schema.Struct({ full: Schema.Boolean }),
+});
+
+const server = Effect.gen(function* () {
+  const room = yield* Room.join({ relay, room: "blue", me: "server" });
+  const tickets = new Set(["t-1", "t-2"]);
+  return yield* Session.host(Duel, room, {
+    channel: "duel",
+    hz: 60,
+    plays: false,
+    entry: Ticket,
+    // Beside the ticks: no tick waits for it.
+    admit: ({ hello }) =>
+      tickets.delete(hello.ticket) ? Effect.void : Effect.fail({ full: true }),
+  }).pipe(Seed.withSeed(1));
+});
+
+const player = Effect.gen(function* () {
+  const room = yield* Room.join({ relay, room: "blue", me: "ada" });
+  return yield* Session.join(Duel, room, {
+    channel: "duel",
+    host: "server",
+    hz: 60,
+    entry: Ticket,
+    hello: { ticket: "t-1" },
+  });
+});
+```
+
+A host lets in every peer that asks, unless it has `admit`.
+
+- `admit` runs beside the host's ticks, never in one, and no tick waits for it, so it may take its time, read the host's `app`, or ask a matchmaker about a ticket. The host runs it one at a time for a name, and once a second at most for a name however often that name asks. It issues `Session.Joined` from the peer on the first tick after `admit` succeeds.
+- While `admit` runs, the peer asks again once a second with the same ask, and the host answers each that it is there, so the peer waits as long as `admit` takes. To a peer back on its channel after its socket dropped, and not in its game, the host says its last answer again at once, unasked. A peer that stops asking, as a join that is interrupted does at once, is forgotten after the host's `awayFor`, and its `admit` interrupted, and the name is free on the tick after that `admit` has ended. One the game made uninterruptible ends when it returns, and one that never returns holds its name for good. One that stopped just before `admit` let it in comes in all the same: `Session.Joined` from it, then `Session.Left`, vanished, within the host's `awayFor`.
+- The host answers a copy of an ask as it answered the ask, without running `admit` again: the same refusal, until it has heard none for its `awayFor`; the save again, to a peer it let in that has none of it yet; and, to a peer it let in and let go of since, that it is gone, so that `Session.join` fails with `Session.Dropped` and the peer may ask again. One ask is let in once. The host reads the hello of the ask it decides on alone: a copy costs it a decode of the rest and a lookup.
+- An `admit` that dies refuses the peer with no reason, a `Session.JoinRefused` whose `refusal` is undefined, and the host logs the defect.
+- `Session.entry` describes what a peer says as it asks, `hello`, and what `admit` may fail with, `refusal`. The host and every peer that joins it give the same one. Without a `refusal`, `admit` can't refuse anyone.
+- Each goes in a frame a relay takes, in its JSON form: a hello of about 61,400 bytes at most, less what the game's `alike` takes, and a refusal of 61,419 bytes at most. `Session.join` dies before it asks with a longer hello. The host refuses with no reason a peer whose refusal is longer, and its tick dies once it has answered the other asks it decided on. Each death names how long the hello or refusal is and may be. Say a ticket, or a code the host looks up.
+- A refused peer's `Session.join` fails with `Session.JoinRefused`, whose `refusal` is what `admit` failed with, and it may ask again. The host issues nothing for it, so nothing of it is in the game or in any recording.
+- A peer that joins with `watch: true` is sent the save and every turn, and is in the game for nobody: the host issues no `Session.Joined` or `Session.Left` from it, and drops what its app issues.
+- The host takes a save of its game after the tick that holds a peer's `Session.Joined`, and sends it to that peer in pieces of a frame each, no more than 16 frames ahead of what the peer has, then every turn after it. One save serves every peer that came in on that tick. The peer's recordings begin from its save, and play back alone with `Replay.verify`.
+- Taking the save costs the host that tick. On the machine these were measured on, under Bun, the host's longest tick while a peer came in was 1 to 4 ms for a save of 304 KB, 6 to 7 ms for 3.2 MB, and 12 to 16 ms for 6.4 MB. Through the example relay on that machine, a peer was in with a save of 304 KB in 44 to 82 ms, and of 3.2 MB in 208 to 310 ms.
+- 48 peers with names as long as a relay lets them be, asking within one second over a hub that held frames up to 6 steps, were all in by the 41st tick.
 
 ## Keep playing in a background tab
 
@@ -332,7 +395,16 @@ A peer leaves with `online.leave`, and the others play on without it. What leavi
 - The peer that left runs ticks up to its last, and no more. Its page ends the run once `leave` is done, here by stopping it.
 - A session stepped by hand leaves with `session.leave`. It puts the last messages in `outgoing`, and keeps them for `resend` until every other peer has heard them.
 
-A peer that crashes, or whose tab closes, says nothing, so the others wait for it. After `awayFor`, the game ends for every peer with `Session.AwayTooLong`. Dropping such a peer needs every peer left to agree on its last tick, which a session doesn't do.
+In a game every peer orders, a peer that crashes, or whose tab closes, says nothing, so the others wait for it. After `awayFor`, the game ends for every peer with `Session.AwayTooLong`. Dropping such a peer needs every peer left to agree on its last tick, which a session doesn't do.
+
+In a game a host orders, the host decides that a peer went, and issues `Session.Left` from it on a tick every peer runs, for a game that handles it:
+
+- A peer that leaves with `leave` runs its ticks until the host has taken all it issued. What it issued last lands, then `Session.Left` from it with `vanished: false`, and `leave` succeeds with true once the peer has run it. `leave` false means the peer did not hear the host do it within `awayFor`: the host may still have. It is false too when the `Session.Left` the peer runs says it vanished.
+- A peer that gets nowhere for the host's `awayFor` has vanished: one that says nothing, or whose save, or the turns it has, go no further. The host issues `Session.Left` from it with `vanished: true`, and keeps no turn for it. A peer says how far it has the turns once a second however little it plays, and that takes a trip over the wire, so give `awayFor` more than a second and a trip there and back.
+- So the host keeps the turns a peer in its game may not have for (⌈P / 16⌉ + 1) × `awayFor` at most, where P is the pieces its save takes: a window of 16 pieces at least each `awayFor` as the peer loads, then `awayFor` for the turns. It sends one peer the window of its save again once a second at most, so a peer that gets nowhere is sent 2 + `awayFor` / 1000 windows of 16 frames at most before the host lets it go.
+- When a peer the host forgot speaks again, the host tells it, once a second at most. Its tick fails with `Session.Dropped`, or its `leave` succeeds with false, and it may join again as a newcomer.
+- A peer that crashes and joins again under its name goes first: `Session.Left` from it, vanished, then `Session.Joined`.
+- The host's `leave` ends the game for every peer, whose tick fails with `Session.Dropped`. Nobody takes its place.
 
 ## Prepare a game for online play
 

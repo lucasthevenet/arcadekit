@@ -69,32 +69,47 @@ const parts: readonly (keyof Made)[] = [
   "host",
 ];
 
-/** Returns the parts in which two peers were made differently. */
-const differences = (one: Made, other: Made): (keyof Made)[] =>
+/** Whether two lists of names, either of which may be missing, are the same. */
+const same = (
+  one: readonly string[] | undefined,
+  other: readonly string[] | undefined
+): boolean =>
+  one === undefined || other === undefined
+    ? one === other
+    : one.length === other.length &&
+      one.every((name, at) => name === other[at]);
+
+/**
+ * Returns the parts in which two peers were made differently.
+ *
+ * @internal
+ */
+export const differences = (one: Made, other: Made): (keyof Made)[] =>
   parts.filter((part) =>
-    part === "peers"
-      ? one.peers.length !== other.peers.length ||
-        one.peers.some((name, at) => name !== other.peers[at])
-      : one[part] !== other[part]
+    part === "peers" ? !same(one.peers, other.peers) : one[part] !== other[part]
   );
 
 const alikeOf = ({ alike }: Made): string =>
   alike === undefined ? "no alike" : `alike "${alike}"`;
 
-const hostOf = ({ host }: Made): string =>
-  host === undefined ? "no host" : `"${host}" as its host`;
-
-const list = (names: readonly string[]): string =>
-  names.length === 1
-    ? names[0]!
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
+const list = (names: readonly string[] | undefined): string =>
+  names === undefined || names.length === 0
+    ? "no names"
+    : names.length === 1
+      ? names[0]!
+      : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
 
 /**
- * The peers were not made alike. Another peer's first message says it was
- * made with another game, another `alike`, another `hz`, other names,
- * another start or another `host` than this one. It is found before either
- * peer runs a tick it is sure of, and every later tick of the session fails
- * with it.
+ * The peers were not made alike. In a game every peer orders, another
+ * peer's first message says it was made with another game, another
+ * `alike`, another `hz`, other names or another start than this one. It is
+ * found before either peer runs a tick it is sure of, and every later tick of
+ * the session fails with it.
+ *
+ * In a game a host orders, a peer that asks to be let in hears it from the
+ * peer it asked, and `Session.join` fails with it: the host, whose game is
+ * another or runs at another `hz` or with another `alike`, or a peer that
+ * isn't the host and says which peer is, `host`.
  *
  * @category Errors
  */
@@ -130,7 +145,9 @@ export class Unlike extends Data.TaggedError("DriftUnlike")<{
           return `"${peer}" begins at tick ${mine.start} and "${other}" at tick ${theirs.start}. Give every peer the same seed or save`;
         }
         case "host": {
-          return `"${peer}" was made with ${hostOf(mine)} and "${other}" with ${hostOf(theirs)}, so they disagree on who orders the game. Give every peer the same host, or none`;
+          return theirs.host === undefined
+            ? `"${other}" orders no game a host orders`
+            : `"${peer}" asked "${other}" to let it in, and "${other}" isn't the host of its game: "${theirs.host}" is. Join "${theirs.host}"`;
         }
       }
     });
@@ -148,7 +165,7 @@ const UNANSWERED = 600;
  * tick once every peer has sent its own and the tick is final. The first tick
  * whose hashes differ makes it report `Drifted`.
  *
- *   const drift = Drift.make({ peer: "ada", made })
+ *   const drift = Drift.make({ peer: "ada", made, peers: ["ada", "grace"], start: 0 })
  *   drift.told("grace", theirs)                  // what grace was made with
  *   drift.took(0, hash)                          // this peer's, at a tick
  *   drift.heard("grace", 0, [{ tick: 0, hash }]) // with grace's message for tick 0
@@ -215,18 +232,20 @@ export interface Comparison {
 }
 
 /**
- * Makes one peer's comparison. `peer` is this peer's name, and `made` is what
- * it was made with, which names every peer of the game and the tick the game
- * begins at. That tick is the tick of every peer's first message.
+ * Makes one peer's comparison. `peer` is this peer's name, `made` is what it
+ * was made with, `peers` the peers it compares its hashes with, itself among
+ * them, in order of name, and `start` the tick it begins at, the tick of the
+ * first message of every peer it hears.
  *
  * @internal
  */
 export const make = (options: {
   readonly peer: string;
   readonly made: Made;
+  readonly peers: readonly string[];
+  readonly start: number;
 }): Comparison => {
-  const { made, peer } = options;
-  const { peers, start } = made;
+  const { made, peer, peers, start } = options;
   // The hashes this peer's log recorded at ticks that are not final yet.
   const taken = new Map<number, number>();
   // This peer's final hashes, by tick, until every peer has answered them.
