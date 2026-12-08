@@ -78,6 +78,18 @@
  *
  *   yield* session.app.enqueue(Leave)   // the game's own action for it
  *   yield* session.leave                // its last message says so
+ *
+ * With `host`, one peer orders the game instead, a player's or a server's:
+ * each other peer sends the host what its player issued, and the host runs
+ * each tick with it and sends every peer what the tick held. No peer waits
+ * for another, and the host waits for nobody. `Options.host` says how.
+ *
+ *   const session = yield* Session.make(Duel, {
+ *     me: "ada",
+ *     others: ["grace", "server"],
+ *     host: "server",
+ *     hz: 60,
+ *   }).pipe(Seed.withSeed(1))
  */
 import * as App from "arcadekit/App";
 import type { Paced } from "arcadekit/Driver";
@@ -91,7 +103,9 @@ import type { Scope } from "effect";
 import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";
 import type * as Room from "./Room.ts";
-import { connection } from "./Session/connection.ts";
+import { connection, overlong } from "./Session/connection.ts";
+import { CHANNEL } from "./Session/frame.ts";
+import { build as buildHosted } from "./Session/host.ts";
 import { build as buildPeer } from "./Session/peer.ts";
 import { add, addString, finish } from "./Util/hash.ts";
 
@@ -125,6 +139,80 @@ export interface Options<
    * `Driver.run` takes it for a game of one.
    */
   readonly hz: number;
+  /**
+   * The peer that orders the game's actions, one of `me` and `others`, the
+   * same on every peer. Without it, or with `undefined`, every peer orders
+   * them.
+   *
+   * Each other peer sends the host alone what its player issued. The host
+   * puts each action on the next tick it runs, runs it, and sends every peer
+   * what the tick held, so a tick it has sent is final. The host never
+   * waits, and no peer waits for another: a peer the host doesn't hear from
+   * catches up when it is back, and what its player did meanwhile lands on
+   * later ticks. A peer runs no tick the host hasn't sent, so its player
+   * sees a move once the host has sent it back, and it takes no `delay` and
+   * no `ahead`.
+   *
+   * A peer runs, on each `tick`, the ticks the host has sent it that it
+   * hasn't run, four at most: none when nothing came, one in step, two or
+   * three a frame or two late. One far behind runs four for each the host
+   * runs, so it catches up three ticks a tick, a second of play in a third
+   * of one, and draws its frames all the while. A driver steps it at its
+   * `hz`, as any session, and its `lead` is 0, so the driver never slows it
+   * down.
+   *
+   * Each frame it sends is 61,440 bytes at most, so that a relay takes it.
+   * A turn carries up to 61,374 bytes of actions, each reckoned as it takes
+   * on a turn of its own, so a turn of many small actions, which write
+   * their names once, carries fewer. It carries what fits of what came, a
+   * share for each peer with something waiting, and the rest goes on the
+   * next ticks, each peer's in the order it issued it.
+   *
+   * A peer sends its host 16 frames at most of what its player issued that
+   * it hasn't found on a turn, and more as it finds them. The host holds as
+   * much of what one peer sent that isn't on a turn yet, whatever order it
+   * arrives in, and takes no more from that peer past it. So it takes all a
+   * peer sends, over a wire that holds frames back or brings them twice
+   * too, and a player that issues more than a turn carries fills each turn
+   * while what it sends is back on a turn before it has 16 frames out. Over
+   * a wire slower than that, it fills fewer.
+   * A peer sends them again from the first it hasn't found when its host
+   * comes back to the channel, and when its host's turns have carried none
+   * of them for a second, so what its player issued while its socket was
+   * down goes on the turns as fast as they carry it once the socket opens.
+   *
+   * A peer stops with `Drift.Unlike`, which says who orders the game for
+   * each, only on the word of the peer it waits for, never on a third
+   * peer's and never on silence. A peer whose host was made with another
+   * host, or none, stops on what its host says back: a peer that isn't the
+   * host answers what is sent it as to a host with what it was made with,
+   * to that peer alone and once a second at most, and a host made with no
+   * host sends its messages to every peer. A peer says to its host how far
+   * it has the turns when its channel hears the host is on it, and once a
+   * second of its driver's ticks, turns or none and whatever its player
+   * issues, so one whose answer was lost on a dropped socket stops within a
+   * second of the two being on the channel again, and three trips over the
+   * wire. A peer made with no host stops when one of its peers sends it a
+   * turn. A peer that hears the turns of a peer other than its host runs
+   * none of them and plays on, and one whose host never comes fails with
+   * `Session.AwayTooLong` after `awayFor`, as one whose host went.
+   *
+   * The host stops for nobody. So a peer that names itself the host while
+   * the others name another orders a game of its own and is never stopped:
+   * no peer sends it what its player issued, it waits for nobody, its game
+   * holds its own player's actions alone, and its `stats.unheard` grows by
+   * one turn each tick, since no peer says it has them. The real host keeps
+   * every turn for it too, since it never says how far it has them, so the
+   * host's `stats.unheard` grows by one turn each tick as well, as it does
+   * for any peer that never comes: a host lets go of no peer yet.
+   *
+   * A server under Node is a host with no player, and one of the peers all
+   * the same: each player names it among its `others`, and the server names
+   * every player among its own. The game learns who plays as it does in any
+   * session. A handler is told who issued an action, `from`, and refuses
+   * one from a peer that doesn't play, the server among them.
+   */
+  readonly host?: NoInfer<Me | Others[number]> | undefined;
   /**
    * What the game's data is, as the game names it: a hash of its content, or
    * the id of its build. Give it when a tick reads data the world doesn't
@@ -263,6 +351,9 @@ export interface Session<E = never, HU = never> extends Paced<
    * other peer has heard them. Leaving again does nothing.
    * `Session.Connected`'s `leave` also waits until the others have heard
    * them.
+   *
+   * A session a host orders can't leave yet, and dies: close its connection.
+   * Its peers come and go as later releases say.
    */
   readonly leave: Effect.Effect<void>;
   /**
@@ -316,14 +407,18 @@ export interface Session<E = never, HU = never> extends Paced<
    * Every later tick fails with it.
    */
   readonly drifted: Drift.Unlike | Drift.Drifted | undefined;
-  /** The peers whose message the next tick is still waiting for. */
+  /**
+   * The peers whose message the next tick is still waiting for. In a session
+   * a host orders, the host, until its turn for the next tick comes, and
+   * nobody on the host.
+   */
   readonly waitingFor: readonly string[];
   /**
    * The number of final ticks: every peer's messages for them have arrived, and
    * the game has run with them. Later ticks are predictions, and may be
    * resimulated differently. The frame stage draws and plays every tick as
    * it runs, final or not: a system of it that must show only what is final
-   * checks this.
+   * checks this. In a session a host orders, every tick that ran is final.
    */
   readonly confirmed: number;
   /**
@@ -333,7 +428,7 @@ export interface Session<E = never, HU = never> extends Paced<
    * takes cancels out. It is below 0 when every other peer is ahead. A driver
    * runs a session's ticks at half their rate while its lead is 2 or more, so
    * that a peer whose clock runs fast neither waits for the others nor makes
-   * them go back.
+   * them go back. It is 0 in a session a host orders.
    */
   readonly lead: number;
   /** What a debug overlay shows of how the session is doing. */
@@ -349,7 +444,14 @@ export interface Session<E = never, HU = never> extends Paced<
      * world. A tick every peer has already sent actions for isn't captured.
      */
     readonly kept: number;
-    /** How many messages this peer keeps that some other peer hasn't heard. */
+    /**
+     * How many messages this peer keeps that some other peer hasn't heard.
+     * In a session a host orders, on the host, the turns it keeps that some
+     * peer hasn't said it has; on another peer, the actions its player
+     * issued that it hasn't found on a turn. Neither has a bound. One that
+     * grows tick after tick on a peer says that its player issues more than
+     * the turns carry.
+     */
     readonly unheard: number;
     /**
      * How many of its hash checks are waiting for a peer's hash. A hash check
@@ -369,6 +471,23 @@ export interface Session<E = never, HU = never> extends Paced<
    */
   readonly close: Effect.Effect<void>;
 }
+
+/**
+ * One peer of a game that one of its peers orders, its host, as
+ * `Session.make` makes it when given `host`: the host itself, or one of the
+ * others. It is what a `Session` is, with no `receive`, `outgoing` or
+ * `resend`: what it says isn't a `Message.Message`, and only its connection
+ * carries it. A driver steps it as it steps a `Session`:
+ * `Driver.frames(yield* Session.connect(session, room, { channel: "arena" }))`.
+ *
+ * @typeParam E What a tick of its app can fail with.
+ * @typeParam HU The actions its handlers accept.
+ * @category Models
+ */
+export interface Hosted<E = never, HU = never> extends Omit<
+  Session<E, HU>,
+  "receive" | "outgoing" | "resend"
+> {}
 
 /** Orders text by code unit, which is the same on every machine. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -433,7 +552,10 @@ const simulates = (
 /**
  * Makes a session and the app it steps. Every peer of the game makes its
  * session alike: with the same game, the same seed or save, the same
- * `alike`, the same `hz` and the same names.
+ * `alike`, the same `hz`, the same names and the same `host`, or none.
+ * Given a `host`, it makes a `Session.Hosted`, and otherwise a
+ * `Session.Session`. Given a `host` the compiler can't tell is there, one
+ * that may be `undefined` or a spread that may hold one, it makes either.
  *
  * The session begins at whatever tick its app does, so a game can continue
  * from a save every peer loaded. It fails with what `App.make` fails with.
@@ -443,18 +565,30 @@ const simulates = (
  *
  * **Gotchas**
  *
- * - It throws when the options can't describe a game: a name given twice that
- *   the compiler knows only as `string`, a `delay` or an `ahead` that isn't a
- *   whole number of ticks, or an `hz` that isn't a finite number above 0.
+ * - The Effect it returns dies, a defect and not a failure, when the options
+ *   can't describe a game: a name given twice that the compiler knows only
+ *   as `string`, a `delay` or an `ahead` that isn't a whole number of ticks,
+ *   or an `hz` that isn't a finite number above 0. Given a `host`, it dies
+ *   when the host isn't one of the peers, when it is given a `delay` or an
+ *   `ahead`, and when what it was made with is too much for one frame, which
+ *   the host's first turn says: some 300 peers, with names as long as a
+ *   relay lets them be.
+ * - A session a host orders dies when its player issues an action too large
+ *   for a turn alone, which takes more than 61,374 bytes on a turn with the
+ *   name of the peer that issued it, and sends nothing of it.
  * - A payload its schema rejects has no JSON form to send. Only the issuing
  *   peer refuses it, and the others never see it.
  * - Each peer is given its own game, seed, `alike`, `hz` and names. Its
  *   first message says what it was made with: what the game simulates, its
- *   `alike`, the `hz`, the names, and the tick the game begins at. A peer
- *   made otherwise stops every peer that hears it with `Drift.Unlike`, before
- *   any of them runs a tick it is sure of. What the game simulates is compared
- *   by name: the systems of the tick in the order they run, the hooks of its
- *   states, the actions it handles, and its version.
+ *   `alike`, the `hz`, the names, and the tick the game begins at. In a
+ *   session every peer orders, a peer made otherwise stops every peer that
+ *   hears it with `Drift.Unlike`, before any of them runs a tick it is sure
+ *   of. In one a host orders, the host's first turn says it, and a peer made
+ *   otherwise than its host stops with `Drift.Unlike` before it runs a tick,
+ *   while the host and the other peers play on: `Options.host` says when a
+ *   peer stops. What the game simulates is compared by name: the systems of
+ *   the tick in the order they run, the hooks of its states, the actions it
+ *   handles, and its version.
  * - Another seed, another save of the same tick, or two systems of one name
  *   that do different things are found by the worlds' hashes instead, as
  *   `Drift.Drifted`: a seed or a save at the hash check every peer takes as
@@ -462,7 +596,41 @@ const simulates = (
  *
  * @category Constructors
  */
-export const make = <
+export function make<
+  S extends App.Systems = readonly [],
+  H extends App.Handlers = readonly [],
+  P extends App.Plugins = readonly [],
+  SV extends Save.Save | undefined = undefined,
+  Me extends string = string,
+  const Others extends readonly string[] = readonly string[],
+>(
+  game: App.Game<S, H, P>,
+  options: Options<SV, Me, Others> & {
+    readonly host?: undefined;
+  } & Distinct<Me, Others>
+): Effect.Effect<
+  Session<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P>
+>;
+export function make<
+  S extends App.Systems = readonly [],
+  H extends App.Handlers = readonly [],
+  P extends App.Plugins = readonly [],
+  SV extends Save.Save | undefined = undefined,
+  Me extends string = string,
+  const Others extends readonly string[] = readonly string[],
+>(
+  game: App.Game<S, H, P>,
+  options: Options<SV, Me, Others> & {
+    readonly host: NoInfer<Me | Others[number]>;
+  } & Distinct<Me, Others>
+): Effect.Effect<
+  Hosted<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P>
+>;
+export function make<
   S extends App.Systems = readonly [],
   H extends App.Handlers = readonly [],
   P extends App.Plugins = readonly [],
@@ -473,11 +641,26 @@ export const make = <
   game: App.Game<S, H, P>,
   options: Options<SV, Me, Others> & Distinct<Me, Others>
 ): Effect.Effect<
-  Session<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  | Session<App.TickError<S, P>, App.AllHandlers<H, P>>
+  | Hosted<App.TickError<S, P>, App.AllHandlers<H, P>>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P>
-> =>
-  Effect.suspend(() => {
+>;
+export function make<
+  S extends App.Systems,
+  H extends App.Handlers,
+  P extends App.Plugins,
+  SV extends Save.Save | undefined,
+>(
+  game: App.Game<S, H, P>,
+  options: Options<SV>
+): Effect.Effect<
+  | Session<App.TickError<S, P>, App.AllHandlers<H, P>>
+  | Hosted<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P>
+> {
+  return Effect.suspend(() => {
     // What this peer issued and has not put in a message yet.
     const issued: Message.Issued[] = [];
     return Effect.flatMap(
@@ -495,14 +678,33 @@ export const make = <
         // Options that describe no game throw, and the app made for them goes.
         Effect.onError(
           Effect.sync(
-            (): Session<App.TickError<S, P>, App.AllHandlers<H, P>> => {
-              const ahead = options.ahead ?? 8;
-              return buildPeer(reins, issued, {
+            ():
+              | Session<App.TickError<S, P>, App.AllHandlers<H, P>>
+              | Hosted<App.TickError<S, P>, App.AllHandlers<H, P>> => {
+              const told = {
                 game: simulates(game, reins.app.systemOrder),
                 alike: options.alike,
                 me: options.me,
                 others: options.others,
                 hz: options.hz,
+              };
+              if (options.host !== undefined) {
+                if (
+                  options.delay !== undefined ||
+                  options.ahead !== undefined
+                ) {
+                  throw new Error(
+                    "A session ordered by a host runs only the ticks its host sent, so it takes no delay and no ahead."
+                  );
+                }
+                return buildHosted(reins, issued, {
+                  ...told,
+                  host: options.host,
+                });
+              }
+              const ahead = options.ahead ?? 8;
+              return buildPeer(reins, issued, {
+                ...told,
                 // A session that predicts nothing would wait for the network
                 // on every tick with no delay.
                 delay: options.delay ?? (ahead === 0 ? 2 : 0),
@@ -514,6 +716,7 @@ export const make = <
         )
     );
   });
+}
 
 /**
  * Makes the app of a maker that starts a new game only from the seed it was
@@ -541,14 +744,16 @@ const seeded = <A, E, R>(
  * A session connected to a channel of a room: the session, which a driver
  * steps, and who the channel has said is away. A program that runs it with
  * `Driver.run` is handed it in `ready`, and reads from it what a player is
- * shown: its app, `waitingFor`, `away`, `drifted` and `confirmed`.
+ * shown: its app, `waitingFor`, `away`, `drifted` and `confirmed`. It is the
+ * same for both kinds of session, and has no `receive`, `outgoing` or
+ * `resend`, since it says what the session says itself.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
  * @category Models
  */
 export interface Connected<E = never, HU = never> extends Omit<
-  Session<E, HU>,
+  Hosted<E, HU>,
   "tick" | "leave"
 > {
   /**
@@ -567,7 +772,10 @@ export interface Connected<E = never, HU = never> extends Omit<
    * The peers the channel has said went from it, or from the room, and that
    * haven't come back, in order of name. The session waits for them, for as
    * long as `awayFor` says, so tell the player. A peer that left the game
-   * with `leave` isn't waited for, and isn't among them.
+   * with `leave` isn't waited for, and isn't among them. In a session a host
+   * orders, only the host is waited for, and it is among them from the
+   * first tick until it first comes to the channel. The host waits for
+   * nobody.
    */
   readonly away: readonly string[];
   /**
@@ -606,7 +814,8 @@ export interface ConnectOptions {
   /**
    * The name of the channel of the room the session plays on, which the
    * connection opens and closes. Each session in a room has a name of its
-   * own.
+   * own. A session a host orders plays on one of 1,024 bytes at most, so
+   * that a relay takes each of its frames, and dies given a longer one.
    */
   readonly channel: string;
   /**
@@ -623,7 +832,8 @@ export interface ConnectOptions {
  * back within `awayFor`. The tick that finds it fails with this error and
  * its driver stops, instead of the game waiting for ever for peers that are
  * gone. A peer that left the game with `leave` is not waited for, and isn't
- * named here.
+ * named here. In a session a host orders, a peer fails with it when its host
+ * is away, or never came, and the host never does.
  *
  * @category Errors
  */
@@ -634,7 +844,7 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
   readonly awayFor: number;
 }> {
   override get message(): string {
-    return `${this.peers.join(", ")} went away and did not come back within ${this.awayFor} ms, so the game cannot go on.`;
+    return `${this.peers.join(", ")} stayed away longer than ${this.awayFor} ms, so the game cannot go on.`;
   }
 }
 
@@ -658,7 +868,9 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
  *
  * It reads each message from the bytes `Message.encode` writes, and drops
  * what isn't one, and a message that names another sender than the one the
- * relay vouched for.
+ * relay vouched for. A `Session.Hosted` says the bytes
+ * `Message.encodePlayed` writes to its host alone, and the host says the
+ * bytes `Message.encodeTurn` writes to every peer.
  *
  * The connection stands in for the session, and holds its channel, which it
  * opens in a scope of its own. Its `close` closes the session and the
@@ -673,11 +885,21 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
  * @category Running
  */
 export const connect = <E, HU>(
-  session: Session<E, HU>,
+  session: Session<E, HU> | Hosted<E, HU>,
   room: Room.Room,
   options: ConnectOptions
 ): Effect.Effect<Connected<E, HU>, never, Scope.Scope> =>
-  connection(session, room.channel(options.channel), options.awayFor);
+  Effect.suspend(() => {
+    const { channel } = options;
+    const length = overlong(session, channel);
+    return length === undefined
+      ? connection(session, room.channel(channel), options.awayFor)
+      : Effect.die(
+          new Error(
+            `The channel of a session a host orders has a name of ${CHANNEL} bytes at most, so that a relay takes each of its frames, and "${channel.slice(0, 16)}…" takes ${length} bytes. Give it a shorter name.`
+          )
+        );
+  });
 
 /**
  * A tick ran differently the second time from the same moment, as

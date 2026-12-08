@@ -1,9 +1,10 @@
 /**
  * Checks a relay, wherever it runs: two peers of a small game play through
  * it and have to end on the same world, two peers that know only the room
- * meet in its lobby, agree on a map and a seed, and play the same game, the
- * relay has to refuse a name that is taken and an envelope in another's
- * name, and it has to tell a room who joined it and who left.
+ * meet in its lobby, agree on a map and a seed, and play the same game, what
+ * a peer says to one other has to reach that one alone, the relay has to
+ * refuse a name that is taken and an envelope in another's name, and it has
+ * to tell a room who joined it and who left.
  *
  *   bun run --cwd examples/relay check ws://localhost:8787
  *
@@ -14,7 +15,7 @@
 import { Lobby, Message, Relay, Room, Session } from "@arcadekit/net";
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
 import { Action, App, Field, Seed, Singleton, World } from "arcadekit";
-import { Console, Effect, Fiber, Random, Schema, Stream } from "effect";
+import { Console, Effect, Exit, Fiber, Random, Schema, Stream } from "effect";
 
 const base = process.argv[2];
 if (base === undefined) {
@@ -212,6 +213,54 @@ const check = Effect.gen(function* () {
   yield* Console.log(
     `✓ two peers that knew only the room met in its lobby, agreed on a map and the seed ${one.seed}, and played ${a.session.app.time.tick} ticks of the same game`
   );
+
+  // --- what is said to one peer reaches it alone -------------------------------
+  // The bystander is a socket with no room, which would drop on arrival
+  // what was said to another: it keeps what each envelope the relay passes
+  // it says.
+  const whispers = `${room}-whispers`;
+  const overheard: (number | undefined)[] = [];
+  let present = false;
+  const bystander = new WebSocket(
+    Relay.address(base, { room: whispers, peer: "edsger" })
+  );
+  bystander.binaryType = "arraybuffer";
+  bystander.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (event.data === Message.encodeNotice({ joined: "edsger" })) {
+      present = true;
+    } else if (event.data instanceof ArrayBuffer) {
+      const envelope = Message.decodeEnvelope(new Uint8Array(event.data));
+      if (Exit.isSuccess(envelope) && envelope.value.bytes !== undefined) {
+        overheard.push(envelope.value.bytes[0]);
+      }
+    }
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(() => bystander.close()));
+  yield* until(() => present, "let edsger's socket in");
+  const [speaker, listener] = yield* Effect.forEach(["ada", "grace"], (peer) =>
+    Effect.flatMap(joinAs(peer, whispers), (joined) => joined.channel("check"))
+  );
+  const bytesOf = (from: Room.Channel) =>
+    Effect.map(from.receive(), (arrived) =>
+      arrived.flatMap((one) => ("bytes" in one ? [one.bytes[0]] : []))
+    );
+  yield* speaker!.send(new Uint8Array([1]), { to: "grace" });
+  yield* speaker!.send(new Uint8Array([2]));
+  const heard: (number | undefined)[] = [];
+  for (let i = 0; i < 400 && (heard.length < 2 || overheard.length < 1); i++) {
+    heard.push(...(yield* bytesOf(listener!)));
+    yield* wait(10);
+  }
+  // Long enough for a whisper that went astray to arrive.
+  yield* wait(100);
+  if (heard.join() !== "1,2" || overheard.join() !== "2") {
+    return yield* Effect.die(
+      new Error(
+        `what ada said to grace alone did not reach her alone: grace heard ${heard.join()} and edsger ${overheard.join()}`
+      )
+    );
+  }
+  yield* Console.log("✓ what a peer said to one other reached that one alone");
 
   // --- a name that is taken ---------------------------------------------------
   // A host either closes the socket and says why, or turns the request

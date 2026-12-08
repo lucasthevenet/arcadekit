@@ -10,9 +10,18 @@
  * says so in its last message, `last`, and sends none after it.
  *
  * A session writes its messages as the bytes `Message.encode` writes, and
- * says them on a channel of a room. On the wire, each goes in an `Envelope`:
- * who sends it, the channel's name, and the bytes, which a relay passes on
- * unread. Neither the relay nor the room needs a session, a peer or an app.
+ * says them on a channel of a room.
+ *
+ * A session that a host orders sends other messages. A peer sends its host
+ * alone what its player issued, `Played`, and the host sends every peer
+ * what each tick held, `Turn`. A peer that is sent a `Played` and isn't the
+ * host answers with what it was made with, `Made`. `Message.encodePlayed`,
+ * `Message.encodeTurn` and `Message.encodeMade` write them.
+ *
+ * On the wire, each message goes in an `Envelope`: who sends it, the one
+ * peer it is for, if it is for one alone, the channel's name, and the
+ * bytes, which a relay passes on unread. Neither the relay nor the room
+ * needs a session, a peer or an app.
  * A relay also tells a room who joined it and who left it, with a `Notice`,
  * which it sends as text: an envelope comes as bytes and a notice as text, so
  * what carries them tells the two apart.
@@ -25,6 +34,34 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Hash = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: 4_294_967_295 })
 );
+
+/** A peer's hash checks: its world's hash, and at which tick. */
+const HashChecks = Schema.Array(Schema.Struct({ tick: Count, hash: Hash }));
+
+/** What a peer was made with, as `Made` says. */
+const MadeOf = Schema.Struct({
+  /**
+   * What the game's data is, as the game names it with `Session.make`'s
+   * `alike`. Omitted when it gave none.
+   */
+  alike: Schema.optionalKey(Schema.String),
+  /**
+   * A hash of what the game simulates: the systems of the tick in the order
+   * they run, the hooks of its states, the actions it handles, and its
+   * version. What only draws, plays sound or reads the devices is left out, so
+   * a peer that draws the game and one that doesn't play it together.
+   */
+  game: Hash,
+  /** The ticks per second the game runs at. */
+  hz: Schema.Finite,
+  /** Every peer of the game, in order of name. */
+  peers: Schema.Array(Schema.String),
+  /** The tick the peer's game begins at. */
+  start: Count,
+});
+
+/** An action as a peer issued it: its name, and its payload in JSON form. */
+const Action = Schema.Struct({ name: Schema.String, payload: Schema.Unknown });
 
 /**
  * What peers send each other: everything one peer issued for one tick. Every
@@ -42,42 +79,17 @@ export const Message = Schema.Struct({
    */
   tick: Count,
   /** The actions, in the order the peer issued them. */
-  actions: Schema.Array(
-    Schema.Struct({ name: Schema.String, payload: Schema.Unknown })
-  ),
+  actions: Schema.Array(Action),
   /**
    * The hash checks the peer's log recorded since its last message: its world's
    * hash, and at which tick. Omitted when there are none.
    */
-  hashChecks: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ tick: Count, hash: Hash }))
-  ),
+  hashChecks: Schema.optionalKey(HashChecks),
   /**
    * What the peer was made with. Only the message for the tick its game
    * begins at has it.
    */
-  made: Schema.optionalKey(
-    Schema.Struct({
-      /**
-       * What the game's data is, as the game names it with `Session.make`'s
-       * `alike`. Omitted when it gave none.
-       */
-      alike: Schema.optionalKey(Schema.String),
-      /**
-       * A hash of what the game simulates: the systems of the tick in the order
-       * they run, the hooks of its states, the actions it handles, and its
-       * version. What only draws, plays sound or reads the devices is left out, so
-       * a peer that draws the game and one that doesn't play it together.
-       */
-      game: Hash,
-      /** The ticks per second the game runs at. */
-      hz: Schema.Finite,
-      /** Every peer of the game, in order of name. */
-      peers: Schema.Array(Schema.String),
-      /** The tick the peer's game begins at. */
-      start: Count,
-    })
-  ),
+  made: Schema.optionalKey(MadeOf),
   /**
    * Whether this is the peer's last message: it leaves the game after this
    * tick, and sends no message for a later one. Only the message for its
@@ -115,12 +127,87 @@ export type Message = typeof Message.Type;
 export type Issued = Message["actions"][number];
 
 /**
- * What a peer was made with, as its first message says. Every peer of a game
- * is made alike.
+ * What a peer was made with, as its first message says, or the first turn
+ * of its host, which also says who orders the game, `host`. Every peer of a
+ * game is made alike.
  *
- * @category Models
+ * A peer of a session a host orders also says it alone, to a peer that sends
+ * it what a peer sends its host, a `Played`, when it isn't that peer's host:
+ * the other peer is made with another host, and stops with `Drift.Unlike`.
+ *
+ * @category Schemas
  */
-export type Made = NonNullable<Message["made"]>;
+export const Made = Schema.Struct({
+  ...MadeOf.fields,
+  /** The peer that orders the game. Omitted when every peer orders it. */
+  host: Schema.optionalKey(Schema.String),
+});
+
+export type Made = typeof Made.Type;
+
+/**
+ * What a peer of a session ordered by a host sends its host alone: what its
+ * player issued since it last sent it, numbered, and how far it has the
+ * host's turns. The host puts each action on the next tick it runs, once,
+ * whatever order its messages arrive in and however often.
+ *
+ * @category Schemas
+ */
+export const Played = Schema.Struct({
+  /**
+   * The number of the first of the actions: how many the peer issued before
+   * it. A peer numbers what it issues from 0 up, so a host takes each once,
+   * in the order it was issued, and the peer sends again from the first the
+   * host hasn't put on a tick.
+   */
+  first: Count,
+  /** The actions, in the order the peer issued them. */
+  actions: Schema.Array(Action),
+  /**
+   * The first tick the peer is missing the host's turn for: it has every
+   * turn before it. The host keeps its turns until every peer has said it
+   * has them, and sends them again from here to a peer that comes back.
+   */
+  heard: Count,
+});
+
+export type Played = typeof Played.Type;
+
+/**
+ * What the host of a session sends every peer for each tick it runs: the
+ * actions it put on that tick, in the order they apply, and who issued
+ * each. A peer runs the tick with them once it has every turn before it. A
+ * turn the host has sent is final.
+ *
+ * @category Schemas
+ */
+export const Turn = Schema.Struct({
+  /** The tick: the one that runs once this many ticks have completed. */
+  tick: Count,
+  /** The actions, in the order they apply, each with the peer that issued it. */
+  actions: Schema.Array(
+    Schema.Struct({
+      from: Schema.String,
+      name: Schema.String,
+      payload: Schema.Unknown,
+    })
+  ),
+  /**
+   * The hash checks the host's log recorded as it ran this tick, at the tick
+   * after it, and, on its first turn, at the tick the game begins at. A peer
+   * that hashed otherwise at one of them stops with `Drift.Drifted`.
+   * Omitted when there are none.
+   */
+  hashChecks: Schema.optionalKey(HashChecks),
+  /**
+   * What the host was made with, itself as `host` among it. Only the turn
+   * for the tick its game begins at has it, and a peer made otherwise stops
+   * with `Drift.Unlike`.
+   */
+  made: Schema.optionalKey(Made),
+});
+
+export type Turn = typeof Turn.Type;
 
 /**
  * What a relay tells the members of a room: that a peer joined it, again or
@@ -134,6 +221,9 @@ export type Made = NonNullable<Message["made"]>;
 export type Notice = { readonly joined: string } | { readonly left: string };
 
 const codec = SchemaBinary.toCodec(Message, { fingerprint: true });
+const playedCodec = SchemaBinary.toCodec(Played, { fingerprint: true });
+const turnCodec = SchemaBinary.toCodec(Turn, { fingerprint: true });
+const madeCodec = SchemaBinary.toCodec(Made, { fingerprint: true });
 
 const NoticeSchema = Schema.fromJsonString(
   Schema.Union([
@@ -143,17 +233,23 @@ const NoticeSchema = Schema.fromJsonString(
 );
 
 /**
- * What goes on the wire between a peer and a relay: who sends it, the
- * channel it is for, where the sender is on that channel, and what it says
- * there. A relay reads `from`, to hold the sender to its name, and nothing
- * else. What a session or a lobby says is in `bytes`, which only the peers
- * with the channel open read.
+ * What goes on the wire between a peer and a relay: who sends it, the one
+ * member it is for if it is for one alone, the channel it is for, where the
+ * sender is on that channel, and what it says there. A relay reads `from`,
+ * to hold the sender to its name, and `to`, to pass it to that member
+ * alone, and nothing else. What a session or a lobby says is in `bytes`,
+ * which only the peers with the channel open read.
  *
  * @category Schemas
  */
 export const Envelope = Schema.Struct({
   /** The peer that sends it, which a relay holds it to. */
   from: Schema.String,
+  /**
+   * The one member of the room it is for. Omitted when it is for every
+   * other member with the channel open.
+   */
+  to: Schema.optionalKey(Schema.String),
   /** The name of the channel it is for. */
   channel: Schema.String,
   /**
@@ -194,6 +290,26 @@ const invalid = (
   });
 };
 
+/** Writes a message of a session in bytes, as `encode` says. */
+const writing =
+  <A, E>(write: (message: A) => Effect.Effect<Uint8Array<ArrayBuffer>, E>) =>
+  (message: A): Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> =>
+    // The schema reads the message where it is called, so it is called when
+    // the Effect runs. Whatever stops it, a throw of a payload's own among
+    // them, is a message that can't be written.
+    Effect.suspend(() => write(message)).pipe(
+      Effect.map((bytes) => bytes.slice()),
+      Effect.catchCause((cause) => Effect.fail(invalid("not a message", cause)))
+    );
+
+/** Reads a message of a session from bytes, as `decode` says. */
+const reading =
+  <A, E>(read: (bytes: Uint8Array) => Exit.Exit<A, E>) =>
+  (bytes: Uint8Array): Exit.Exit<A, Invalid> =>
+    Exit.mapError(read(bytes), (error) =>
+      invalid("not a message", Cause.fail(error))
+    );
+
 /**
  * Encodes a message in bytes, for whatever carries it. The bytes are the
  * message's own, in a buffer of their own, so a carrier may keep them or hand
@@ -210,16 +326,11 @@ const invalid = (
  *
  * @category Codecs
  */
-export const encode = (
+export const encode: (
   message: Message
-): Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> =>
-  // The schema reads the message where it is called, so it is called when the
-  // Effect runs. Whatever stops it, a throw of a payload's own among them, is
-  // a message that can't be written.
-  Effect.suspend(() => Schema.encodeEffect(codec)(message)).pipe(
-    Effect.map((bytes) => bytes.slice()),
-    Effect.catchCause((cause) => Effect.fail(invalid("not a message", cause)))
-  );
+) => Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> = writing(
+  Schema.encodeEffect(codec)
+);
 
 /**
  * Decodes a message from bytes, and fails with `Message.Invalid`,
@@ -230,10 +341,72 @@ export const encode = (
  *
  * @category Codecs
  */
-export const decode = (bytes: Uint8Array): Exit.Exit<Message, Invalid> =>
-  Exit.mapError(Schema.decodeUnknownExit(codec)(bytes), (error) =>
-    invalid("not a message", Cause.fail(error))
-  );
+export const decode: (bytes: Uint8Array) => Exit.Exit<Message, Invalid> =
+  reading(Schema.decodeUnknownExit(codec));
+
+/**
+ * Encodes what a peer sends its host in bytes, as `Message.encode` does a
+ * message, and fails as it does.
+ *
+ * @category Codecs
+ */
+export const encodePlayed: (
+  played: Played
+) => Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> = writing(
+  Schema.encodeEffect(playedCodec)
+);
+
+/**
+ * Decodes what a peer sends its host from bytes, as `Message.decode` does a
+ * message, and fails as it does.
+ *
+ * @category Codecs
+ */
+export const decodePlayed: (bytes: Uint8Array) => Exit.Exit<Played, Invalid> =
+  reading(Schema.decodeUnknownExit(playedCodec));
+
+/**
+ * Encodes a host's turn in bytes, as `Message.encode` does a message, and
+ * fails as it does.
+ *
+ * @category Codecs
+ */
+export const encodeTurn: (
+  turn: Turn
+) => Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> = writing(
+  Schema.encodeEffect(turnCodec)
+);
+
+/**
+ * Decodes a host's turn from bytes, as `Message.decode` does a message, and
+ * fails as it does.
+ *
+ * @category Codecs
+ */
+export const decodeTurn: (bytes: Uint8Array) => Exit.Exit<Turn, Invalid> =
+  reading(Schema.decodeUnknownExit(turnCodec));
+
+/**
+ * Encodes what a peer was made with in bytes, as a peer of a session a host
+ * orders says it to a peer that takes it for its host, as `Message.encode`
+ * does a message, and fails as it does.
+ *
+ * @category Codecs
+ */
+export const encodeMade: (
+  made: Made
+) => Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> = writing(
+  Schema.encodeEffect(madeCodec)
+);
+
+/**
+ * Decodes what a peer was made with from bytes, as `Message.decode` does a
+ * message, and fails as it does.
+ *
+ * @category Codecs
+ */
+export const decodeMade: (bytes: Uint8Array) => Exit.Exit<Made, Invalid> =
+  reading(Schema.decodeUnknownExit(madeCodec));
 
 /**
  * Encodes an envelope in bytes, in a buffer of their own, as

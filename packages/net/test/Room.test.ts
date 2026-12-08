@@ -424,6 +424,54 @@ describe("a hub, the network in memory", () => {
       })
   );
 
+  it.effect(
+    "carries what is said to one peer to that peer alone, and a channel answers a peer that came to it alone",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const [ada, grace] = (yield* Effect.forEach(["ada", "grace"], (name) =>
+          Effect.flatMap(hub.join(name), (room) => room.channel("duel"))
+        )) as [Room.Channel, Room.Channel];
+        const edsgerRoom = yield* hub.join("edsger");
+        for (let i = 0; i < 3; i++) {
+          hub.step();
+        }
+        yield* ada.receive();
+        yield* grace.receive();
+        expect(hub.inFlight).toBe(0);
+        // Edsger opens the channel: ada and grace hear it, and each answers
+        // him alone, not the other.
+        const edsger = yield* edsgerRoom.channel("duel");
+        expect(hub.inFlight).toBe(2);
+        hub.step();
+        expect(hub.inFlight).toBe(2);
+        // He hears them, and answers each of them alone in turn.
+        hub.step();
+        expect(hub.inFlight).toBe(2);
+        hub.step();
+        expect(hub.inFlight).toBe(0);
+        expect(yield* edsger.receive()).toEqual([
+          { joined: "ada" },
+          { joined: "grace" },
+        ]);
+        expect(yield* ada.receive()).toEqual([{ joined: "edsger" }]);
+        expect(yield* grace.receive()).toEqual([{ joined: "edsger" }]);
+        yield* ada.send(bytes(5), { to: "grace" });
+        yield* ada.send(bytes(6));
+        // One to grace, and one to each of the others.
+        expect(hub.inFlight).toBe(3);
+        hub.step();
+        expect(yield* grace.receive()).toEqual([
+          said("ada", 5),
+          said("ada", 6),
+        ]);
+        expect(yield* edsger.receive()).toEqual([said("ada", 6)]);
+        // To a peer who isn't in the room: to nobody.
+        yield* ada.send(bytes(7), { to: "linus" });
+        expect(hub.inFlight).toBe(0);
+      })
+  );
+
   it("refuses a delay that is no number of steps", () => {
     for (const delay of [-1, 1.5, { min: 3, max: 2 }, { min: -1, max: 2 }]) {
       expect(() => Hub.make({ delay })).toThrow(
@@ -483,9 +531,16 @@ describe("a room over a wire", () => {
                 bytes: bytes(1),
               })
             );
-            // Grace came to the channel, and hears that ada is on it.
+            // Grace came to the channel, and she alone hears that ada is on it.
             expect(sent).toHaveLength(3);
-            expect(sent.at(-1)).toEqual(opened);
+            expect(sent.at(-1)).toEqual(
+              yield* Message.encodeEnvelope({
+                from: "ada",
+                to: "grace",
+                channel: "duel",
+                toggles: 1,
+              })
+            );
             deliver(Message.encodeNotice({ joined: "edsger" }));
             deliver("not a notice");
             deliver(JSON.stringify(message("grace", 2)));
@@ -581,6 +636,39 @@ describe("a room over a wire", () => {
           { left: "grace" },
           { joined: "grace" },
           said("grace", 2),
+        ]);
+      })
+  );
+
+  it.effect(
+    "drops on arrival what was said to another peer, as a wire that reaches every peer brings it",
+    () =>
+      Effect.gen(function* () {
+        let deliver: (data: string | Uint8Array) => void = () => {};
+        const wire: Room.Wire = {
+          send: () => {},
+          listen(onData) {
+            deliver = onData;
+            return () => {};
+          },
+        };
+        const room = yield* Room.fromWire(wire, { me: "ada" });
+        const duel = yield* room.channel("duel");
+        const grace = (to: string, value: number) =>
+          Message.encodeEnvelope({
+            from: "grace",
+            to,
+            channel: "duel",
+            toggles: 1,
+            bytes: bytes(value),
+          });
+        deliver(yield* grace("ada", 1));
+        deliver(yield* grace("edsger", 2));
+        deliver(yield* grace("ada", 3));
+        expect(yield* duel.receive()).toEqual([
+          { joined: "grace" },
+          said("grace", 1),
+          said("grace", 3),
         ]);
       })
   );
@@ -919,7 +1007,7 @@ describe("a session connected to a channel", () => {
             );
             expect(thrown).toBeInstanceOf(Session.AwayTooLong);
             expect(String(thrown)).toContain(
-              "grace went away and did not come back within 1000 ms, so the game cannot go on."
+              "grace stayed away longer than 1000 ms, so the game cannot go on."
             );
           })
         );

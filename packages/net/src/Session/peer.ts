@@ -8,6 +8,7 @@ import { Effect, Exit } from "effect";
 import * as Drift from "../Drift.ts";
 import type { Issued, Made, Message } from "../Message.ts";
 import type { Session } from "../Session.ts";
+import { everyPeer, hold } from "./connection.ts";
 
 /**
  * What a peer is told of its game: what it simulates, as `Message.Made`'s
@@ -31,6 +32,71 @@ export interface Options {
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
+ * Returns what a session says it was made with, `Message.Made`, from what
+ * it is told and the tick its game begins at, `start`, and throws when that
+ * describes no game: an `hz` that isn't a finite number above 0, or a name
+ * given twice. Both kinds of session are made with it.
+ *
+ * @internal
+ */
+export const madeOf = (
+  options: Pick<Options, "game" | "alike" | "me" | "others" | "hz">,
+  start: number
+): Made => {
+  const { alike, game, hz, me } = options;
+  if (!(hz > 0) || !Number.isFinite(hz)) {
+    throw new Error(
+      `A session's hz is the ticks a second it runs at, more than 0, and this one is ${hz}.`
+    );
+  }
+  const peers = [me, ...options.others].toSorted(byName);
+  if (new Set(peers).size !== peers.length) {
+    throw new Error(
+      `Two peers of a session have the same name: ${peers.join(", ")}, with "${me}" as me. Give this peer's name as me, and each other peer's once in others.`
+    );
+  }
+  return {
+    ...(alike === undefined ? {} : { alike }),
+    game,
+    hz,
+    peers,
+    start,
+  };
+};
+
+/**
+ * Returns the hash check an app's log recorded at the tick the app is at,
+ * if it recorded one there: after a tick, the one its `hashEvery` asked for.
+ *
+ * @internal
+ */
+export const recorded = (
+  app: Pick<App.Any, "actionLog" | "time">
+): number | undefined => {
+  const last = app.actionLog.at(-1);
+  return last !== undefined &&
+    Action.isHashCheck(last) &&
+    last.tick === app.time.tick
+    ? last.hash
+    : undefined;
+};
+
+/**
+ * Returns the hash of the state a session's game begins in, which the peers
+ * compare first, whatever the app's `hashEvery`: the hash check its log
+ * recorded at that tick, or one it records now.
+ *
+ * @internal
+ */
+export const begun = (
+  app: Pick<App.Any, "actionLog" | "time" | "phase">
+): Effect.Effect<number> =>
+  Effect.suspend(() => {
+    const hash = recorded(app);
+    return hash === undefined ? Replay.hashCheck(app) : Effect.succeed(hash);
+  });
+
+/**
  * Where a peer of the game stands, as this one knows it. A peer is playing
  * until its last message arrives. It is leaving while a message of an
  * earlier tick is still missing. It has left once every message up to its
@@ -46,7 +112,10 @@ type Standing =
  * issued from outside and has not put in a message yet: the app was steered
  * with an `issued` that fills it, and the peer empties it. It is the one
  * session there is: one that predicts no tick has an `ahead` of 0. Its
- * `close` closes the app, and its `app` is the reins'.
+ * `close` closes the app, and its `app` is the reins'. Its connection
+ * carries its messages, and stops it with `Drift.Unlike` on a turn from
+ * one of its peers, which orders a game as a host that this peer was made
+ * to order with the others.
  *
  * @internal
  */
@@ -56,7 +125,7 @@ export const build = <E, HU>(
   options: Options
 ): Session<E, HU> => {
   const { app } = reins;
-  const { ahead, alike, delay, game, hz, me: peer } = options;
+  const { ahead, delay, hz, me: peer } = options;
   if (!Number.isSafeInteger(delay) || delay < 0) {
     throw new Error(
       `A session's delay is a whole number of ticks, 0 or more, and this one is ${delay}.`
@@ -67,27 +136,9 @@ export const build = <E, HU>(
       `How far a session runs ahead is a whole number of ticks, 0 or more, and this one is ${ahead}.`
     );
   }
-  if (!(hz > 0) || !Number.isFinite(hz)) {
-    throw new Error(
-      `A session's hz is the ticks a second it runs at, more than 0, and this one is ${hz}.`
-    );
-  }
+  const made = madeOf(options, app.time.tick);
+  const { peers, start } = made;
   const delta = 1 / hz;
-  const peers = [peer, ...options.others].toSorted(byName);
-  if (new Set(peers).size !== peers.length) {
-    throw new Error(
-      `Two peers of a session have the same name: ${peers.join(", ")}, with "${peer}" as me. Give this peer's name as me, and each other peer's once in others.`
-    );
-  }
-
-  const start = app.time.tick;
-  const made: Made = {
-    ...(alike === undefined ? {} : { alike }),
-    game,
-    hz,
-    peers,
-    start,
-  };
   // Per peer, the actions of each tick that may still have to be run.
   const held = new Map<string, Map<number, readonly Issued[]>>();
   // Per peer, the first tick its message is missing for: every one before
@@ -199,7 +250,7 @@ export const build = <E, HU>(
 
   // --- drift: the peers compare the hash checks their logs record ----------
   const drift = Drift.make({ peer, made });
-  let begun = false;
+  let started = false;
 
   /**
    * Compares every hash check that this peer and all the others have, up
@@ -234,13 +285,9 @@ export const build = <E, HU>(
     }
     const exit = yield* Effect.exit(reins.tick(delta));
     // The hash check the tick recorded, if it did.
-    const last = app.actionLog.at(-1);
-    if (
-      last !== undefined &&
-      Action.isHashCheck(last) &&
-      last.tick === app.time.tick
-    ) {
-      drift.took(last.tick, last.hash);
+    const hash = recorded(app);
+    if (hash !== undefined) {
+      drift.took(app.time.tick, hash);
     }
     return yield* exit;
   });
@@ -305,17 +352,11 @@ export const build = <E, HU>(
     E | Drift.Unlike | Drift.Drifted | Save.Refused
   > = Effect.gen(function* () {
     const now = app.time.tick;
-    if (!begun) {
-      begun = true;
+    if (!started) {
+      started = true;
       // The state the peers start from is the first thing they compare,
       // whatever the app's `hashEvery`: no tick runs before it.
-      const last = app.actionLog.at(-1);
-      drift.took(
-        now,
-        last !== undefined && Action.isHashCheck(last) && last.tick === now
-          ? last.hash
-          : yield* Replay.hashCheck(app)
-      );
+      drift.took(now, yield* begun(app));
     }
     let failed: Exit.Exit<never, E | Save.Refused> | undefined;
     if (wrong !== undefined) {
@@ -370,7 +411,7 @@ export const build = <E, HU>(
     return true;
   });
 
-  return {
+  const session: Session<E, HU> = {
     app,
     close: reins.close,
     me: peer,
@@ -433,7 +474,7 @@ export const build = <E, HU>(
       }
       drift.heard(message.from, message.tick, message.hashChecks ?? []);
       settle(message.from);
-      if (begun) {
+      if (started) {
         compare();
       }
     },
@@ -501,4 +542,10 @@ export const build = <E, HU>(
     },
     frame: app.frame,
   };
+  // A turn says what its host was made with, and one that orders the game.
+  hold(
+    session,
+    everyPeer(session, (from, theirs) => drift.told(from, theirs))
+  );
+  return session;
 };

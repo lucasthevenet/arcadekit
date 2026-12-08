@@ -56,21 +56,91 @@ describe("saving and replaying", () => {
         });
         expect(hex(yield* Replay.encode(recording))).toBe(recordingBytes);
 
+        // What the peers of a session ordered by a host say.
+        const played = {
+          first: 7,
+          actions: [{ name: "g/Move", payload: { dx: 1 } }],
+          heard: 10,
+        };
+        const playedBytes =
+          "2021998c253e55295cf20e1401120003107b226478223a317d0c672f4d6f766514";
+        expect(hex(yield* Message.encodePlayed(played))).toBe(playedBytes);
+        expect(Message.decodePlayed(bytesOf(playedBytes))).toEqual(
+          Exit.succeed(played)
+        );
+        const turn = {
+          tick: 12,
+          actions: [{ from: "bob", name: "g/Move", payload: { dx: 1 } }],
+          hashChecks: [{ tick: 13, hash: 4_294_967_295 }],
+          made: { ...message.made, host: "bob" },
+        };
+        const turnBytes =
+          "4921f81f86671376cc0203180c010a0003021a0afeffffff1f1801160007107b226478223a317d0c672f4d6f766506626f62170309020361646103626f62c60102763101780003626f62";
+        expect(hex(yield* Message.encodeTurn(turn))).toBe(turnBytes);
+        expect(Message.decodeTurn(bytesOf(turnBytes))).toEqual(
+          Exit.succeed(turn)
+        );
+        // A peer that isn't the host answers a Played with what it was made
+        // with alone.
+        const made = turn.made;
+        const madeBytes =
+          "20215502fb5f293357530309020361646103626f62c60102763101780003626f62";
+        expect(hex(yield* Message.encodeMade(made))).toBe(madeBytes);
+        expect(Message.decodeMade(bytesOf(madeBytes))).toEqual(
+          Exit.succeed(made)
+        );
+        // Each is read only as itself.
+        expect(Exit.isFailure(Message.decodeTurn(bytesOf(playedBytes)))).toBe(
+          true
+        );
+        expect(Exit.isFailure(Message.decodePlayed(bytesOf(turnBytes)))).toBe(
+          true
+        );
+        expect(Exit.isFailure(Message.decode(bytesOf(turnBytes)))).toBe(true);
+        for (const other of [messageBytes, playedBytes, turnBytes]) {
+          expect(Exit.isFailure(Message.decodeMade(bytesOf(other)))).toBe(true);
+        }
+        expect(Exit.isFailure(Message.decode(bytesOf(madeBytes)))).toBe(true);
+        expect(Exit.isFailure(Message.decodePlayed(bytesOf(madeBytes)))).toBe(
+          true
+        );
+        expect(Exit.isFailure(Message.decodeTurn(bytesOf(madeBytes)))).toBe(
+          true
+        );
+
         // An envelope is read by relays deployed on their own, which a change
         // of its layout would have to be deployed with.
         const envelope = {
           from: "ada",
+          to: "grace",
           channel: "duel",
           toggles: 3,
           bytes: new Uint8Array([1, 2, 255]),
         };
         const envelopeBytes =
-          "182158a017ce0d1a41e101046475656c030102ff0603616461";
+          "1e2178932a1aef0a42d703046475656c056772616365030102ff0603616461";
         expect(hex(yield* Message.encodeEnvelope(envelope))).toBe(
           envelopeBytes
         );
         expect(Message.decodeEnvelope(bytesOf(envelopeBytes))).toEqual(
           Exit.succeed(envelope)
+        );
+
+        // One with no `to` is for everyone in the room, and a relay sends it
+        // to every peer but its sender.
+        const everyone = {
+          from: "ada",
+          channel: "duel",
+          toggles: 3,
+          bytes: new Uint8Array([1, 2, 255]),
+        };
+        const everyoneBytes =
+          "182178932a1aef0a42d702046475656c030102ff0603616461";
+        expect(hex(yield* Message.encodeEnvelope(everyone))).toBe(
+          everyoneBytes
+        );
+        expect(Message.decodeEnvelope(bytesOf(everyoneBytes))).toEqual(
+          Exit.succeed(everyone)
         );
       })
   );
