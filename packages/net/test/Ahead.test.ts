@@ -42,6 +42,7 @@ import {
   hashOf,
   play,
   players,
+  saying,
   seated,
   unsteady,
   until,
@@ -343,6 +344,109 @@ describe("a peer of a host that runs ahead", () => {
           6 * HZ + 44
         );
         expect(leads.slice(8 * HZ)).toEqual(Array(4 * HZ).fill(4));
+        expectSure(host, ada);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "gives up as much of its lead as the slowest of its words in a second leaves it, though they take 4 steps and 1 by turns, so that none comes late",
+    () =>
+      Effect.gen(function* () {
+        // Its words take 7 steps for two seconds, then 1 for a third of a
+        // second, and 4 and 1 by turns from there, two thirds of a second
+        // each: 3 ticks earlier on each quarter of a second that holds words
+        // of 1 alone, whose word of how early may be the last of a second.
+        let up = 7;
+        const hub = Hub.make();
+        const seats = yield* seated(hub, ["arena", "ada"], "arena", {
+          ahead: 8,
+          around: (room) => lagging(room, () => (room.me === "arena" ? up : 0)),
+        });
+        const [host, ada] = seats as [Seat, Seat];
+        yield* play(hub, seats, 2 * HZ);
+        const issued: (readonly [number, number])[] = [];
+        const leads: number[] = [];
+        for (let value = 0; value < 10 * HZ; value++) {
+          if (value >= 2 * HZ) {
+            up = Math.floor((value - 2 * HZ + 10) / 20) % 2 === 0 ? 1 : 4;
+          }
+          hub.step();
+          yield* host.connected.tick();
+          const tick = ada.connected.app.time.tick;
+          yield* ada.connected.app.enqueue(Drop, { by: "ada", value });
+          yield* ada.connected.tick();
+          issued.push([value, tick]);
+          leads.push(leadOf(host, ada));
+        }
+        yield* play(hub, seats, HZ);
+        yield* settle(hub, host, seats);
+        const landed = new Map(
+          dropsOn(host.connected.app.actionLog, "ada") as [number, number][]
+        );
+        const off = issued
+          .filter(([value, tick]) => landed.get(value) !== tick)
+          .map(([value]) => value);
+        // It leads by what words of 4 take and 2 more, from 8, and each lands
+        // on the tick it named.
+        expect(leads.slice(4 * HZ)).toEqual(Array(6 * HZ).fill(6));
+        expect(off).toEqual([]);
+        expect(ada.connected.stats.rewinds).toBe(0);
+        expectSure(host, ada);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "gives up no lead it no longer has once a hitch leaves it behind its host's turns as it slows, and leads by as much as before half a second after it catches up",
+    () =>
+      Effect.gen(function* () {
+        // Its words take 7 steps, then 1: a second later it begins to give
+        // up 6 ticks of its lead, and isn't ticked for 20 steps as it does.
+        let up = 7;
+        const hub = Hub.make();
+        const seats = yield* seated(hub, ["arena", "ada"], "arena", {
+          ahead: 8,
+          around: (room) => lagging(room, () => (room.me === "arena" ? up : 0)),
+        });
+        const [host, ada] = seats as [Seat, Seat];
+        yield* play(hub, seats, 2 * HZ);
+        up = 1;
+        const [from, hitch] = [40, 20];
+        const issued: (readonly [number, number])[] = [];
+        const leads: number[] = [];
+        for (let value = 0; value < 6 * HZ; value++) {
+          hub.step();
+          yield* host.connected.tick();
+          if (value < from || value >= from + hitch) {
+            const tick = ada.connected.app.time.tick;
+            yield* ada.connected.app.enqueue(Drop, { by: "ada", value });
+            yield* ada.connected.tick();
+            issued.push([value, tick]);
+          }
+          leads.push(leadOf(host, ada));
+        }
+        yield* play(hub, seats, HZ);
+        yield* settle(hub, host, seats);
+        const landed = new Map(
+          dropsOn(host.connected.app.actionLog, "ada") as [number, number][]
+        );
+        const off = issued
+          .filter(([value, tick]) => landed.get(value) !== tick)
+          .map(([value]) => value);
+        // It was slowing as the hitch began, and leads by 7 less after it.
+        expect(leads.slice(from - 5, from + 1)).toEqual([7, 7, 6, 6, 5, 4]);
+        // It runs its host's turns four a call, leads by one tick a third of
+        // a second, too little for its words, and by what they take and 2
+        // more once its host says they come late.
+        expect(leads.slice(from + hitch, from + hitch + 5)).toEqual([
+          -12, -9, -6, -3, 0,
+        ]);
+        expect(leads.slice(from + hitch + 5, from + hitch + HZ / 2)).toEqual(
+          Array(10).fill(1)
+        );
+        expect(leads.slice(from + hitch + HZ / 2)).toEqual(
+          Array(6 * HZ - from - hitch - HZ / 2).fill(3)
+        );
+        expect(off).toEqual(upTo(16).map((at) => from + hitch + at));
         expectSure(host, ada);
       }).pipe(Effect.scoped)
   );
@@ -1072,6 +1176,110 @@ describe("a peer that runs ahead of its host, as it comes and goes", () => {
         }
       }),
     60_000
+  );
+
+  it.effect(
+    "names its host the tick it applied each action on, as ticks before the one it is at, when it says them all again after a cut",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const said: Uint8Array[] = [];
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) =>
+              name === "ada" ? saying(room, said) : room
+            ),
+          step: () => hub.step(),
+        };
+        const host = yield* hosting(rooms, "arena");
+        const [ada] = yield* entered(rooms, [host], "arena", ["ada"], AHEAD);
+        const start = ada!.app.time.tick;
+        yield* walk(rooms, [host, ada!], 2 * HZ);
+        // The tick each tap is on in her world, by its value.
+        const named = new Map<number, number>();
+        for (let value = 0; value < 2 * HZ; value++) {
+          if (value === 20) {
+            hub.disconnect("ada");
+          }
+          if (value === 25) {
+            hub.reconnect("ada");
+          }
+          named.set(value, ada!.app.time.tick);
+          yield* ada!.app.enqueue(Tap, { value });
+          yield* walk(rooms, [host, ada!], 1);
+        }
+        yield* walk(rooms, [host, ada!], HZ);
+        yield* level(rooms, host, [ada!]);
+        expectSureAsHost(sureBeside(host, ada!, start));
+        const taps = said.flatMap((bytes) => {
+          const played = Message.decodePlayed(bytes);
+          return Exit.isSuccess(played)
+            ? played.value.actions.map(({ ago, payload }) => ({
+                value: (payload as { readonly value: number }).value,
+                tick: played.value.at! - (ago ?? 0),
+                ago: ago ?? 0,
+              }))
+            : [];
+        });
+        // Each she said again names the tick she applied it on, ticks before
+        // the one she was at as she said it.
+        expect(taps.map(({ tick, value }) => [value, tick])).toEqual(
+          taps.map(({ value }) => [value, named.get(value)])
+        );
+        expect(taps.filter(({ ago }) => ago > 0).length).toBeGreaterThan(0);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "runs no tick past its host's turns as a watcher, though it is given how far it may: it keeps nothing, never goes back, and says no tick it is at",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const said: Uint8Array[] = [];
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) =>
+              name === "vera" ? saying(room, said) : room
+            ),
+          step: () => hub.step(),
+        };
+        const host = yield* hosting(rooms, "arena");
+        const [grace] = yield* entered(
+          rooms,
+          [host],
+          "arena",
+          ["grace"],
+          AHEAD
+        );
+        const [vera] = yield* entered(
+          rooms,
+          [host, grace!],
+          "arena",
+          ["vera"],
+          {
+            ...AHEAD,
+            watch: true,
+          }
+        );
+        const start = vera!.app.time.tick;
+        expect(vera!.ahead).toBe(0);
+        for (let step = 0; step < 3 * HZ; step++) {
+          if (step % 5 === 0) {
+            yield* grace!.app.enqueue(Tap, { value: 1 });
+          }
+          yield* walk(rooms, [host, grace!, vera!], 1);
+          expect(vera!.app.time.tick).toBeLessThanOrEqual(host.app.time.tick);
+          expect(vera!.stats).toMatchObject({ kept: 0, rewinds: 0 });
+        }
+        yield* level(rooms, host, [grace!, vera!]);
+        expectSureAsHost(sureBeside(host, vera!, start));
+        const played = said.flatMap((bytes) => {
+          const decoded = Message.decodePlayed(bytes);
+          return Exit.isSuccess(decoded) ? [decoded.value] : [];
+        });
+        expect(played.length).toBeGreaterThan(0);
+        expect(played.filter(({ at }) => at !== undefined)).toEqual([]);
+      }).pipe(Effect.scoped)
   );
 
   it("is told how far it runs ahead as it joins, and a host is not", () => {
