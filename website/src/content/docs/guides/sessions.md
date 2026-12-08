@@ -273,7 +273,7 @@ A host lets in every peer that asks, unless it has `admit`.
 - A refused peer's `Session.join` fails with `Session.JoinRefused`, whose `refusal` is what `admit` failed with, and it may ask again. The host issues nothing for it, so nothing of it is in the game or in any recording.
 - A peer that joins with `watch: true` is sent the save and every turn, and is in the game for nobody: the host issues no `Session.Joined` or `Session.Left` from it, and drops what its app issues.
 - The host takes a save of its game after the tick that holds a peer's `Session.Joined`, and sends it to that peer in pieces of a frame each, no more than 16 frames ahead of what the peer has, then every turn after it. One save serves every peer that came in on that tick. The peer's recordings begin from its save, and play back alone with `Replay.verify`.
-- Taking the save costs the host that tick. On the machine these were measured on, under Bun, the host's longest tick while a peer came in was 1 to 4 ms for a save of 304 KB, 6 to 7 ms for 3.2 MB, and 12 to 16 ms for 6.4 MB. Through the example relay on that machine, a peer was in with a save of 304 KB in 49 to 82 ms, and of 3.2 MB in 208 to 310 ms.
+- Taking the save costs the host that tick. On the machine these were measured on, under Bun, the host's longest tick while a peer came in was 1 to 4 ms for a save of 304 KB, 6 to 7 ms for 3.2 MB, and 12 to 16 ms for 6.4 MB. Through the example relay on that machine, a peer was in with a save of 304 KB in 44 to 82 ms, and of 3.2 MB in 208 to 310 ms.
 - 48 peers with names as long as a relay lets them be, asking within one second over a hub that held frames up to 6 steps, were all in by the 41st tick.
 
 ## Keep playing in a background tab
