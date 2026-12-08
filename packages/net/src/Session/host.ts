@@ -52,8 +52,10 @@ const known = (
 /**
  * The most bytes a turn takes but for its actions: its tick and two hash
  * checks, and on the first turn what its host was made with, `made`.
+ *
+ * @internal
  */
-const headOf = (made?: Made): number =>
+export const headOf = (made?: Made): number =>
   known(
     turnLength({
       tick: MOST,
@@ -70,8 +72,12 @@ const headOf = (made?: Made): number =>
 /** The most bytes of actions a turn after the first carries. */
 const ACTIONS = FRAME - headOf();
 
-/** The most bytes what a peer sends its host takes but for its actions. */
-const PLAYED_HEAD =
+/**
+ * The most bytes what a peer sends its host takes but for its actions.
+ *
+ * @internal
+ */
+export const PLAYED_HEAD =
   known(playedLength({ first: MOST, actions: [], heard: MOST }), FRAME) + SLACK;
 
 const EMPTY = known(turnLength({ tick: 0, actions: [] }), 0);
@@ -81,8 +87,10 @@ const EMPTY = known(turnLength({ tick: 0, actions: [] }), 0);
  * it adds no more, since a turn writes a string it repeats once, and to
  * what a peer sends its host, which doesn't say who issued it, less. Fails
  * on a payload that isn't in its JSON form.
+ *
+ * @internal
  */
-const sizeOf = (action: Ordered): Exit.Exit<Sized, Schema.SchemaError> =>
+export const sizeOf = (action: Ordered): Exit.Exit<Sized, Schema.SchemaError> =>
   Exit.map(turnLength({ tick: 0, actions: [action] }), (length) => ({
     action,
     size: length - EMPTY,
@@ -90,9 +98,10 @@ const sizeOf = (action: Ordered): Exit.Exit<Sized, Schema.SchemaError> =>
 
 /**
  * The most bytes of one peer's actions the host holds, of what came that it
- * hasn't put on a turn: sixteen frames. Past it, the host takes nothing more
- * that the peer sends until it has put some on turns, and the peer sends
- * the rest again.
+ * hasn't put on a turn: sixteen frames. A peer sends no more than that of
+ * what it hasn't found on a turn. Past it, the host takes nothing more that
+ * the peer sends until it has put some on turns, and the peer sends the
+ * rest again.
  */
 const HOLD = 16 * FRAME;
 
