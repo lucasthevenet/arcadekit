@@ -6,9 +6,8 @@ import * as Timeline from "arcadekit/Timeline";
 import { Effect, Exit } from "effect";
 
 import * as Drift from "../Drift.ts";
-import type { Issued, Made, Message } from "../Message.ts";
+import type { Issued, Message } from "../Message.ts";
 import type { Session } from "../Session.ts";
-import { everyPeer, hold } from "./connection.ts";
 
 /**
  * What a peer is told of its game: what it simulates, as `Message.Made`'s
@@ -35,14 +34,12 @@ const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * Returns what a session says it was made with, `Message.Made`, from what
  * it is told and the tick its game begins at, `start`, and throws when that
  * describes no game: an `hz` that isn't a finite number above 0, or a name
- * given twice. Both kinds of session are made with it.
- *
- * @internal
+ * given twice.
  */
-export const madeOf = (
+const madeOf = (
   options: Pick<Options, "game" | "alike" | "me" | "others" | "hz">,
   start: number
-): Made => {
+): NonNullable<Message["made"]> => {
   const { alike, game, hz, me } = options;
   if (!(hz > 0) || !Number.isFinite(hz)) {
     throw new Error(
@@ -85,10 +82,8 @@ export const recorded = (
  * Returns the hash of the state a session's game begins in, which the peers
  * compare first, whatever the app's `hashEvery`: the hash check its log
  * recorded at that tick, or one it records now.
- *
- * @internal
  */
-export const begun = (
+const begun = (
   app: Pick<App.Any, "actionLog" | "time" | "phase">
 ): Effect.Effect<number> =>
   Effect.suspend(() => {
@@ -112,10 +107,7 @@ type Standing =
  * issued from outside and has not put in a message yet: the app was steered
  * with an `issued` that fills it, and the peer empties it. It is the one
  * session there is: one that predicts no tick has an `ahead` of 0. Its
- * `close` closes the app, and its `app` is the reins'. Its connection
- * carries its messages, and stops it with `Drift.Unlike` on a turn from
- * one of its peers, which orders a game as a host that this peer was made
- * to order with the others.
+ * `close` closes the app, and its `app` is the reins'.
  *
  * @internal
  */
@@ -249,7 +241,7 @@ export const build = <E, HU>(
   let resimulated = 0;
 
   // --- drift: the peers compare the hash checks their logs record ----------
-  const drift = Drift.make({ peer, made });
+  const drift = Drift.make({ peer, made, peers, start });
   let started = false;
 
   /**
@@ -411,7 +403,7 @@ export const build = <E, HU>(
     return true;
   });
 
-  const session: Session<E, HU> = {
+  return {
     app,
     close: reins.close,
     me: peer,
@@ -539,13 +531,8 @@ export const build = <E, HU>(
       get resimulated() {
         return resimulated;
       },
+      saves: 0,
     },
     frame: app.frame,
   };
-  // A turn says what its host was made with, and one that orders the game.
-  hold(
-    session,
-    everyPeer(session, (from, theirs) => drift.told(from, theirs))
-  );
-  return session;
 };

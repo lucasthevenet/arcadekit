@@ -131,18 +131,25 @@ export type Message = typeof Message.Type;
 export type Issued = Message["actions"][number];
 
 /**
- * What a peer was made with, as its first message says, or the first turn
- * of its host, which also says who orders the game, `host`. Every peer of a
- * game is made alike.
+ * What a peer was made with, as the first message of a peer of a game every
+ * peer orders says, with every peer's name and the tick the game begins at.
+ * Every peer of such a game is made alike.
  *
- * A peer of a session a host orders also says it alone, to a peer that sends
- * it what a peer sends its host, a `Played`, when it isn't that peer's host:
- * the other peer is made with another host, and stops with `Drift.Unlike`.
+ * In a game a host orders, a peer says it to a peer that asks it to let it
+ * in, to that peer alone, with who orders its game, `host`, and with no
+ * names and no tick: the host, when the other's game is another, and a peer
+ * that isn't the host. The peer that asked stops with `Drift.Unlike`.
  *
  * @category Schemas
  */
 export const Made = Schema.Struct({
-  ...MadeOf.fields,
+  alike: MadeOf.fields.alike,
+  game: MadeOf.fields.game,
+  hz: MadeOf.fields.hz,
+  /** Every peer of a game every peer orders, in order of name. */
+  peers: Schema.optionalKey(MadeOf.fields.peers),
+  /** The tick the game of a peer of a game every peer orders begins at. */
+  start: Schema.optionalKey(MadeOf.fields.start),
   /** The peer that orders the game. Omitted when every peer orders it. */
   host: Schema.optionalKey(Schema.String),
 });
@@ -204,17 +211,10 @@ export const Turn = Schema.Struct({
   ),
   /**
    * The hash checks the host's log recorded as it ran this tick, at the tick
-   * after it, and, on its first turn, at the tick the game begins at. A peer
-   * that hashed otherwise at one of them stops with `Drift.Drifted`.
+   * after it. A peer that hashed otherwise there stops with `Drift.Drifted`.
    * Omitted when there are none.
    */
   hashChecks: Schema.optionalKey(HashChecks),
-  /**
-   * What the host was made with, itself as `host` among it. Only the turn
-   * for the tick its game begins at has it, and a peer made otherwise stops
-   * with `Drift.Unlike`.
-   */
-  made: Schema.optionalKey(Made),
 });
 
 export type Turn = typeof Turn.Type;
@@ -305,13 +305,20 @@ export const Have = Schema.Struct({
 export type Have = typeof Have.Type;
 
 /**
- * What the host of a game says to a peer it no longer counts in it, to
- * that peer alone, when the peer speaks to it: one that left, one it had
- * heard nothing from for too long, or one it never let in.
+ * What the host of a game says to a peer it no longer counts in it, to that
+ * peer alone, when the peer speaks to it: one that left, one it had heard
+ * nothing from for too long, or one it never let in. A host that leaves says
+ * it to every peer.
  *
  * @category Schemas
  */
-export const Gone = Schema.Struct({});
+export const Gone = Schema.Struct({
+  /**
+   * The tick the host was about to run when it said it. A peer let in after
+   * it, at a later tick, isn't the one it was said to.
+   */
+  tick: Count,
+});
 
 export type Gone = typeof Gone.Type;
 
@@ -498,8 +505,8 @@ export const decodeTurn: (bytes: Uint8Array) => Exit.Exit<Turn, Invalid> =
   reading(Schema.decodeUnknownExit(turnCodec));
 
 /**
- * Encodes what a peer was made with in bytes, as a peer of a session a host
- * orders says it to a peer that takes it for its host, as `Message.encode`
+ * Encodes what a peer was made with in bytes, as a peer of a game a host
+ * orders says it to a peer that asks it to let it in, as `Message.encode`
  * does a message, and fails as it does.
  *
  * @category Codecs

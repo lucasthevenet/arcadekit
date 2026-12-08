@@ -73,19 +73,17 @@ describe("saving and replaying", () => {
           tick: 12,
           actions: [{ from: "bob", name: "g/Move", payload: { dx: 1 } }],
           hashChecks: [{ tick: 13, hash: 4_294_967_295 }],
-          made: { ...message.made, host: "bob" },
         };
         const turnBytes =
-          "4921f81f86671376cc0203180c010a0003021a0afeffffff1f1801160007107b226478223a317d0c672f4d6f766506626f62170309020361646103626f62c60102763101780003626f62";
+          "3121d5fbb0451d5c081801180c010a0003021a0afeffffff1f1801160007107b226478223a317d0c672f4d6f766506626f62";
         expect(hex(yield* Message.encodeTurn(turn))).toBe(turnBytes);
         expect(Message.decodeTurn(bytesOf(turnBytes))).toEqual(
           Exit.succeed(turn)
         );
-        // A peer that isn't the host answers a Played with what it was made
-        // with alone.
-        const made = turn.made;
-        const madeBytes =
-          "20215502fb5f293357530309020361646103626f62c60102763101780003626f62";
+        // The host, or a peer that follows it, answers a peer that asks to be
+        // let in with what the game is, and who its host is.
+        const made = { alike: "v1", game: 99, hz: 60, host: "bob" };
+        const madeBytes = "15212958b9121b7573390ac601027631017803626f62";
         expect(hex(yield* Message.encodeMade(made))).toBe(madeBytes);
         expect(Message.decodeMade(bytesOf(madeBytes))).toEqual(
           Exit.succeed(made)
@@ -146,10 +144,11 @@ describe("saving and replaying", () => {
         expect(Message.decodeHave(bytesOf(haveBytes))).toEqual(
           Exit.succeed(have)
         );
-        const goneBytes = "0921bc1ba7b518473b5b";
-        expect(hex(yield* Message.encodeGone({}))).toBe(goneBytes);
+        const gone = { tick: 300 };
+        const goneBytes = "0b21f03b88d9ecdfa84bd804";
+        expect(hex(yield* Message.encodeGone(gone))).toBe(goneBytes);
         expect(Message.decodeGone(bytesOf(goneBytes))).toEqual(
-          Exit.succeed({})
+          Exit.succeed(gone)
         );
         // Each kind a session says is read by its own decoder alone.
         const kinds: readonly (readonly [
