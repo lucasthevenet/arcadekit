@@ -1015,6 +1015,62 @@ describe("a peer that runs ahead of its host, as it comes and goes", () => {
   );
 
   it.effect(
+    "leaves though it or its host is cut off for a step as the turn that holds its going is on its way: it is sent that turn again, and stands on the tick after, sure of every one before",
+    () =>
+      Effect.gen(function* () {
+        // A trip takes three steps, as in the same test of a peer that runs
+        // only its host's turns: it leaves on the same step as that peer,
+        // and 2 sooner when its own leave was lost.
+        for (const who of ["ada", "arena"]) {
+          for (let cut = 0; cut < 12; cut++) {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const hub = Hub.make({ delay: 3 });
+                const host = yield* hosting(hub, "arena");
+                const [ada] = yield* entered(hub, [host], "arena", ["ada"], {
+                  ...AHEAD,
+                  awayFor: 2000,
+                });
+                const start = ada!.app.time.tick;
+                yield* walk(hub, [host, ada!], 40);
+                const [left] = yield* until(hub, [host], [ada!.leave], {
+                  before: (step) => {
+                    if (step === cut) {
+                      hub.disconnect(who);
+                    } else if (step === cut + 1) {
+                      hub.reconnect(who);
+                    }
+                  },
+                });
+                const when = `${who} cut at ${cut}`;
+                expect(left!.exit, when).toEqual(Exit.succeed(true));
+                expect(left!.step, when).toBe(
+                  cut < 3 ? cut + 8 : cut < 7 ? cut + 6 : 6
+                );
+                const log = host.app.actionLog;
+                expect(leaving(log), when).toEqual([
+                  { from: "ada", vanished: false },
+                ]);
+                const went = log.find(
+                  (entry) => "name" in entry && entry.name === Session.Left.name
+                );
+                const end = went!.tick + 1;
+                expect(ada!.app.time.tick, when).toBe(end);
+                expect(ada!.confirmed, when).toBe(end);
+                expect(sureOf(ada!.app.actionLog, end), when).toEqual(
+                  sureOf(
+                    log.filter((entry) => entry.tick >= start),
+                    end
+                  )
+                );
+              })
+            );
+          }
+        }
+      })
+  );
+
+  it.effect(
     "leaves a game that doesn't handle Session.Left once its host no longer counts it, and stands on the last turn it has, sure of every tick before, with the ticks it guessed past it gone",
     () =>
       Effect.gen(function* () {
