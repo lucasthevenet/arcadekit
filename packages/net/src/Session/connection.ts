@@ -341,6 +341,8 @@ interface Opening<E, HU> {
   readonly channel: Room.Channel;
   readonly scope: Scope.Closeable;
   readonly connected: Connected<E, HU>;
+  /** Shuts the game, and says what it says to its peers as it does. */
+  readonly shut: Effect.Effect<readonly Said[]>;
   /** Whether the room closed for good under it: it ends after the tick that found it. */
   readonly lost: () => boolean;
 }
@@ -404,7 +406,7 @@ export const hosting = <E, HU>(
       Effect.uninterruptible(
         Effect.gen(function* () {
           opening = undefined;
-          const said = yield* hosted.shut;
+          const said = yield* now.shut;
           if (farewell) {
             for (const { bytes, to } of said) {
               yield* Effect.ignore(
@@ -475,9 +477,10 @@ export const hosting = <E, HU>(
                 within
               );
               let lost = false;
+              const { shut, wire } = hosted.open(opened);
               const connected = yield* link(
                 session,
-                hosted.open(opened),
+                wire,
                 forGood
                   ? channel
                   : keeping(channel, () => {
@@ -492,6 +495,7 @@ export const hosting = <E, HU>(
                 channel,
                 scope: within,
                 connected,
+                shut,
                 lost: () => lost,
               };
             })

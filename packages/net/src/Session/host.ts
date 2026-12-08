@@ -466,21 +466,28 @@ interface Ordering<E, HU, X = never> {
  */
 export interface Hosted<E, HU> {
   readonly session: Steps<E, HU>;
-  /**
-   * Opens the game to others as `door` says, and returns what carries what
-   * it hears and says while it is open.
-   */
-  readonly open: (door: Door) => Wire;
-  /**
-   * Shuts it again: it lets go of every peer in its game, and issues
-   * `Session.Left` from each, vanished, on its next tick, refuses the asks
-   * it decides on, and forgets what it kept for them. It succeeds with what
-   * it says to them as it goes: that each in its game is gone, and each
-   * that asks is refused. Shutting a game that isn't open does nothing.
-   */
-  readonly shut: Effect.Effect<readonly Said[]>;
+  /** Opens the game to others as `door` says, until it is shut. */
+  readonly open: (door: Door) => Opened;
   /** Ends the game, as the wire's `leave` does: alone, it says nothing. */
   readonly leave: Effect.Effect<void>;
+}
+
+/**
+ * A game a host orders while it is open to others: what carries what it
+ * hears and says, and how it shuts.
+ *
+ * @internal
+ */
+export interface Opened {
+  readonly wire: Wire;
+  /**
+   * Shuts the game again, once: it lets go of every peer in its game, and
+   * issues `Session.Left` from each, vanished, on its next tick, refuses the
+   * asks it decides on and interrupts their `admit`. It succeeds with what
+   * it says to them as it goes: that each in its game, or that left and
+   * waits for its going, is gone, and that each that asks is refused.
+   */
+  readonly shut: Effect.Effect<readonly Said[]>;
 }
 
 /**
@@ -1112,19 +1119,16 @@ export const order = <E, HU>(
    */
   const solo = Effect.gen(function* () {
     yield* app.input();
-    if (coming.length > 0) {
-      for (const next of coming.splice(0)) {
-        for (const action of announced(next, undefined)) {
-          reins.deliver(action.name, action.payload, action.from);
-        }
+    for (const next of coming) {
+      for (const action of announced(next, undefined)) {
+        reins.deliver(action.name, action.payload, action.from);
       }
     }
-    if (own.queue.length > 0) {
-      for (const { action } of own.queue.splice(0)) {
-        reins.deliver(action.name, action.payload, me);
-      }
-      own.bytes = 0;
+    coming.length = 0;
+    for (const { action } of own.queue) {
+      reins.deliver(action.name, action.payload, me);
     }
+    own.queue.length = 0;
     for (const { name, payload } of issued) {
       // A server is in the game for nobody, and the kit alone issues its own.
       if (playing && !kit(name)) {
@@ -1431,53 +1435,49 @@ export const order = <E, HU>(
     ticksAsItLeaves: false,
   });
 
-  const shut = Effect.suspend(() => {
-    if (door === undefined) {
-      return Effect.succeed([]);
-    }
-    const { fork } = door;
-    door = undefined;
-    const tick = app.time.tick;
-    // Each in its game is gone, under the ask it came in with, as is each
-    // that left and waits for the turn that holds its going, and each that
-    // asks is refused, with no reason.
-    const farewell = saying([
-      ...Array.from(members, ([peer, { id }]) => gones([{ tick, id }], peer)),
-      ...Array.from(quit.keys(), (peer) =>
-        gones([{ tick, id: lost.get(peer)!.id }], peer)
-      ),
-      ...Array.from(pending, ([peer, { id }]) => refusals([{ id }], peer)),
-    ]);
-    for (const [peer, member] of members) {
-      drop(peer, member, true);
-    }
-    // Who was let in and isn't on a turn yet comes in no more.
-    for (let at = coming.length - 1; at >= 0; at--) {
-      const next = coming[at]!;
-      if ("joined" in next && next.joined !== me) {
-        coming.splice(at, 1);
+  /**
+   * Shuts the game that `opened` opened, between two ticks, when what each
+   * tick said is sent and nothing waits to be.
+   */
+  const shutting = (opened: Door): Effect.Effect<readonly Said[]> =>
+    Effect.suspend(() => {
+      door = undefined;
+      const tick = app.time.tick;
+      // Each in its game is gone, under the ask it came in with, as is each
+      // that left and waits for the turn that holds its going, and each
+      // that asks is refused, with no reason.
+      const farewell = saying([
+        ...Array.from(members, ([peer, { id }]) => gones([{ tick, id }], peer)),
+        ...Array.from(quit.keys(), (peer) =>
+          gones([{ tick, id: lost.get(peer)!.id }], peer)
+        ),
+        ...Array.from(pending, ([peer, { id }]) => refusals([{ id }], peer)),
+      ]);
+      for (const [peer, member] of members) {
+        drop(peer, member, true);
       }
-    }
-    pending.clear();
-    quit.clear();
-    kept.clear();
-    saving = [];
-    outbox = [];
-    answering = [];
-    refusing = [];
-    going = [];
-    pacing = [];
-    loaded = [];
-    parting = [];
-    // An admit that runs ends beside the ticks: the name's next ask, on
-    // another opening, waits until it has.
-    return Effect.andThen(
-      Effect.forEach(admitting.values(), ({ fiber }) =>
-        fiber === undefined ? Effect.void : fork(Fiber.interrupt(fiber))
-      ),
-      farewell
-    );
-  });
+      // Who was let in and waits for room on a turn comes in no more.
+      for (let at = coming.length - 1; at >= 0; at--) {
+        const next = coming[at]!;
+        if ("joined" in next && next.joined !== me) {
+          coming.splice(at, 1);
+        }
+      }
+      pending.clear();
+      // Each that left is told it is gone, and the turn that holds its
+      // going is the game's alone: it is owed nothing more.
+      quit.clear();
+      // An admit that runs ends beside the ticks: the name's next ask, on
+      // another opening, waits until it has.
+      return Effect.andThen(
+        Effect.forEach(admitting.values(), ({ fiber }) =>
+          fiber === undefined
+            ? Effect.void
+            : opened.fork(Fiber.interrupt(fiber))
+        ),
+        farewell
+      );
+    });
 
   const session: Steps<E, HU> = {
     app,
@@ -1529,9 +1529,8 @@ export const order = <E, HU>(
     open: (opened) => {
       door = opened;
       allowed = (opened.awayFor / 1000) * hz;
-      return wireOf(opened);
+      return { wire: wireOf(opened), shut: shutting(opened) };
     },
-    shut,
     leave,
   };
 };
