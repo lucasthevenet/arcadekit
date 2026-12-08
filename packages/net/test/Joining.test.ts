@@ -1254,6 +1254,151 @@ describe("what a peer says as it asks, and what the host refuses it with", () =>
   );
 
   it.effect(
+    "goes in a frame a relay takes beside the game's alike: the host and a peer that joins each die as they are made with an alike a byte longer than the most, saying how long it is and the most it may be, play with the most, and leave a hello what the alike doesn't take",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        /** The size and the most an alike may be, as a make that dies says. */
+        const most = (exit: Exit.Exit<unknown, unknown>) => {
+          expect(Exit.hasDies(exit)).toBe(true);
+          const said = String(failure(exit));
+          const [, size, at] =
+            /The game's alike takes (\d+) bytes, and (\d+) at most/.exec(
+              said
+            ) ?? [];
+          expect(size, said).toBeDefined();
+          return { size: Number(size), most: Number(at) };
+        };
+        const hosted = (alike: string, room: Room.Room) =>
+          Session.host(Hallway, room, {
+            channel: "hall",
+            hz: HZ,
+            hashEvery: 1,
+            alike,
+          }).pipe(Seed.withSeed(5));
+        const joined = (
+          alike: string,
+          room: Room.Room,
+          hello?: { readonly ticket: string }
+        ) =>
+          hello === undefined
+            ? Session.join(Hallway, room, {
+                channel: "hall",
+                host: "arena",
+                hz: HZ,
+                hashEvery: 1,
+                alike,
+              })
+            : Session.join(Hallway, room, {
+                channel: "hall",
+                host: "arena",
+                hz: HZ,
+                hashEvery: 1,
+                alike,
+                entry: Ticket,
+                hello,
+              });
+        /** How a make in a room of its own as `name` ends. */
+        const making = <A, E>(
+          name: string,
+          make: (room: Room.Room) => Effect.Effect<A, E, Scope.Scope>
+        ) => Effect.exit(Effect.scoped(Effect.flatMap(hub.join(name), make)));
+        // The host: its name rides with its alike on what it says it was
+        // made with.
+        const host = most(
+          yield* making("arena", (room) => hosted("a".repeat(70_000), room))
+        );
+        expect(host.size).toBe(70_000);
+        expect(
+          most(
+            yield* making("arena", (room) =>
+              hosted("a".repeat(host.most + 1), room)
+            )
+          )
+        ).toEqual({ size: host.most + 1, most: host.most });
+        // A peer that joins: its ask, and what it says it was made with.
+        const peer = most(
+          yield* making("ada", (room) => joined("a".repeat(70_000), room))
+        );
+        const said: Uint8Array[] = [];
+        expect(
+          most(
+            yield* making("ada", (room) =>
+              joined("a".repeat(peer.most + 1), saying(room, said))
+            )
+          )
+        ).toEqual({ size: peer.most + 1, most: peer.most });
+        expect(said).toEqual([]);
+        expect(peer.most).toBe(host.most);
+        // At the most: the host answers one made otherwise in a frame, and
+        // lets in one made alike, which answers a peer that asks it in one.
+        const alike = "a".repeat(host.most);
+        const over: string[] = [];
+        const hostSaid: Uint8Array[] = [];
+        const adaSaid: Uint8Array[] = [];
+        const arena = yield* hosted(
+          alike,
+          framed(saying(yield* hub.join("arena"), hostSaid), over)
+        );
+        const [bob, ada] = yield* until(
+          hub,
+          [arena],
+          [
+            Effect.scoped(
+              Effect.flatMap(hub.join("bob"), (room) =>
+                joined("b", framed(room, over))
+              )
+            ),
+            Effect.flatMap(hub.join("ada"), (room) =>
+              joined(alike, framed(saying(room, adaSaid), over))
+            ),
+          ]
+        );
+        expect(failure(bob!.exit)).toBeInstanceOf(Drift.Unlike);
+        const walker = yield* ada!.exit;
+        const eve = yield* (yield* hub.join("eve")).channel("hall");
+        yield* eve.send(
+          yield* Effect.orDie(
+            Message.encodeAsk({ ...askIn(adaSaid), id: 1, alike: "e" })
+          ),
+          { to: "ada" }
+        );
+        yield* walk(hub, [arena, walker], 3);
+        expect(over).toEqual([]);
+        expect(Math.max(...hostSaid.map((bytes) => bytes.length))).toBe(FRAME);
+        expect(Math.max(...adaSaid.map((bytes) => bytes.length))).toBe(FRAME);
+        // A hello has what the alike doesn't take, less what says how long
+        // it is: one that says it in as many bytes, more than 16,383, leaves
+        // it as much.
+        const hellos = new Set<number>();
+        for (const size of [16_384, 40_000, peer.most - 100]) {
+          const exit = yield* making("grace", (room) =>
+            joined("a".repeat(size), room, { ticket: "a".repeat(70_000) })
+          );
+          const [, at] =
+            /its hello, takes \d+ bytes in its JSON form, and (\d+) at most/.exec(
+              String(failure(exit))
+            ) ?? [];
+          hellos.add(size + Number(at));
+        }
+        expect(hellos.size).toBe(1);
+        expect([...hellos][0]).toBeLessThan(peer.most);
+        // An alike as long as it may be leaves a hello nothing.
+        expect(
+          String(
+            failure(
+              yield* making("grace", (room) =>
+                joined("a".repeat(peer.most), room, { ticket: "" })
+              )
+            )
+          )
+        ).toContain(
+          `What "grace" says as it asks to come in, its hello, takes 13 bytes in its JSON form, and 0 at most beside the game's alike of ${peer.most} bytes`
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "goes, as every frame of a game a host orders does, in a frame a relay takes: an ask and a refusal as long as each may be, a save of 3.2 MB, turns of a thousand actions a tick, and a leave, with names as long as a relay lets them be",
     () =>
       Effect.gen(function* () {

@@ -214,6 +214,7 @@ const player = Effect.gen(function* () {
 - A peer sends its host up to 16 frames, 983,040 bytes, of what its player issued that it hasn't found on a turn, and more as it finds them. The host holds that much of what a peer sent, whatever order it arrives in, so it takes all a peer sends, over a wire that holds frames back or brings them twice too. A peer sends what it hasn't found again when its host comes back to the channel, and when its host's turns have carried none of it for a second.
 - A peer's `stats.unheard` is how many of its player's actions it hasn't found on a turn. One that grows tick after tick says the game issues more than the turns carry.
 - The channel's name takes 1,024 bytes at most. `Session.host` and `Session.join` die on a longer one.
+- The game's `alike` goes in a frame beside the host's name, and takes about 61,400 bytes at most, less what that name takes. `Session.host` and `Session.join` die on a longer one, naming how long it is and may be.
 - A relay admits 8 peers to a room unless told otherwise: a game of more peers, a server among them, raises `maxPeers` in `Relay.make`.
 - A peer that joins a host whose game is another, or runs at another `hz` or with another `alike`, fails with `Drift.Unlike`, and so does one that asks a peer that isn't the host, which says who is. It asks once a second, and when its channel hears the host is on it, and is answered once a second at most.
 - Each peer compares its world's hash with the host's, and one that differs stops with `Drift.Drifted`, alone.

@@ -25,9 +25,13 @@ export const fits = (me: string, ask: Message.Ask): Effect.Effect<void> =>
       return Effect.void;
     }
     const size = jsonLength(ask.hello);
+    const beside =
+      ask.alike === undefined
+        ? ""
+        : ` beside the game's alike of ${new TextEncoder().encode(ask.alike).length} bytes`;
     return Effect.die(
       new Error(
-        `What "${me}" says as it asks to come in, its hello, takes ${size} bytes in its JSON form, and ${FRAME - (length.value - size)} at most, so that a relay takes the ask it goes in. Say less: a ticket or a code the host looks up.`
+        `What "${me}" says as it asks to come in, its hello, takes ${size} bytes in its JSON form, and ${Math.max(0, FRAME - (length.value - size))} at most${beside}, so that a relay takes the ask it goes in. Say less: a ticket or a code the host looks up.`
       )
     );
   });

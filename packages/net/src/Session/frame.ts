@@ -45,11 +45,12 @@ export const PIECE = FRAME - 64;
  */
 export const MOST_ID = 2_147_483_647;
 
-// The codecs `Message.encodeTurn`, `encodePlayed`, `encodeAsk` and
-// `encodeRefused` write with.
+// The codecs `Message.encodeTurn`, `encodePlayed`, `encodeAsk`,
+// `encodeMade` and `encodeRefused` write with.
 const turnCodec = SchemaBinary.toCodec(Message.Turn, { fingerprint: true });
 const playedCodec = SchemaBinary.toCodec(Message.Played, { fingerprint: true });
 const askCodec = SchemaBinary.toCodec(Message.Ask, { fingerprint: true });
+const madeCodec = SchemaBinary.toCodec(Message.Made, { fingerprint: true });
 const refusedCodec = SchemaBinary.toCodec(Message.Refused, {
   fingerprint: true,
 });
@@ -73,6 +74,17 @@ export const askLength = (
   ask: Message.Ask
 ): Exit.Exit<number, Schema.SchemaError> =>
   Exit.map(Schema.encodeExit(askCodec)(ask), (bytes) => bytes.length);
+
+/**
+ * How many bytes what a peer was made with takes, as `Message.encodeMade`
+ * writes it.
+ *
+ * @internal
+ */
+export const madeLength = (
+  made: Message.Made
+): Exit.Exit<number, Schema.SchemaError> =>
+  Exit.map(Schema.encodeExit(madeCodec)(made), (bytes) => bytes.length);
 
 /**
  * How many bytes a refusal takes, as `Message.encodeRefused` writes it, and

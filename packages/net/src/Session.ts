@@ -115,7 +115,13 @@ import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";
 import type * as Room from "./Room.ts";
 import { connection, link, overlong } from "./Session/connection.ts";
-import { CHANNEL } from "./Session/frame.ts";
+import {
+  CHANNEL,
+  FRAME,
+  MOST_ID,
+  askLength,
+  madeLength,
+} from "./Session/frame.ts";
 import { follow, order } from "./Session/host.ts";
 import { asking, fits } from "./Session/join.ts";
 import { build as buildPeer } from "./Session/peer.ts";
@@ -930,7 +936,9 @@ export interface HostOptions<
   readonly hz: number;
   /**
    * What the game's data is, as `Options.alike` says. A peer that joins with
-   * another is refused with `Drift.Unlike`.
+   * another is refused with `Drift.Unlike`. It goes in a frame beside the
+   * host's name, so that a relay takes it: it takes about 61,400 bytes at
+   * most, less what the name takes.
    */
   readonly alike?: string;
   /**
@@ -1034,7 +1042,9 @@ export interface HostOptions<
  * **Gotchas**
  *
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
- *   and when its channel's name takes more than 1,024 bytes.
+ *   when its channel's name takes more than 1,024 bytes, and when its
+ *   `alike` makes what it says it was made with take more than a frame:
+ *   about 61,400 bytes, less what its name takes.
  * - Its tick dies when its player issues an action too large for a turn
  *   alone, more than 61,374 bytes with its name, and puts nothing of it on a
  *   turn.
@@ -1080,6 +1090,14 @@ export const host = <
   Effect.gen(function* () {
     const { channel, hz } = options;
     yield* within(channel, hz);
+    const made: Message.Made = {
+      ...(options.alike === undefined ? {} : { alike: options.alike }),
+      game: defines(game),
+      hz,
+      host: room.me,
+    };
+    // What it was made with, as it answers a peer that asks.
+    yield* fitting(options.alike, [madeLength(made)]);
     const services = yield* Effect.context<R>();
     // What the host's player issued and has not put on a turn yet.
     const issued: Message.Issued[] = [];
@@ -1102,12 +1120,7 @@ export const host = <
         const opened = yield* Scope.provide(room.channel(channel), scope);
         const { session, wire } = order(reins, issued, {
           me: room.me,
-          made: {
-            ...(options.alike === undefined ? {} : { alike: options.alike }),
-            game: defines(game),
-            hz,
-            host: room.me,
-          },
+          made,
           plays: options.plays ?? true,
           awayFor: options.awayFor ?? 60_000,
           handles: new Set(handledBy(game)),
@@ -1171,7 +1184,11 @@ export interface JoinOptions<Hello = undefined, Refusal = never> extends Omit<
   readonly host: string;
   /** The ticks per second the game runs at, as the host gives it. */
   readonly hz: number;
-  /** What the game's data is, as the host gives it. */
+  /**
+   * What the game's data is, as the host gives it. It goes in its ask beside
+   * its hello, which has what it doesn't take, and takes as many bytes at
+   * most as the host's.
+   */
   readonly alike?: string;
   /** The host's entry, if it has one. */
   readonly entry?: Entry<Hello, Refusal>;
@@ -1240,8 +1257,10 @@ type Greeting<Hello> = undefined extends Hello
  *
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
  *   when its channel's name takes more than 1,024 bytes, and, before it
- *   sends anything, when its hello makes an ask of more than a frame: about
- *   61,400 bytes in its JSON form, less what `alike` takes.
+ *   sends anything, when its `alike` makes its ask, or what it says it was
+ *   made with, take more than a frame, about 61,400 bytes less what its
+ *   host's name takes, and when its hello makes an ask of more than a frame:
+ *   about 61,400 bytes in its JSON form, less what `alike` takes.
  * - Its tick dies when its player issues an action too large for a turn
  *   alone, and sends nothing of it.
  * - It waits on the clock for the host's answer and the save, so a test that
@@ -1287,14 +1306,22 @@ export const join = <
         : yield* Effect.orDie(
             Schema.encodeUnknownEffect(given.hello)(options.hello)
           );
-    const ask: Message.Ask = {
+    const bare: Message.Ask = {
       // A number of its own for this ask, which a crash doesn't repeat.
       id: yield* Random.nextIntBetween(0, 2_147_483_647),
       game: made.game,
       hz,
       ...(made.alike === undefined ? {} : { alike: made.alike }),
-      ...(hello === undefined ? {} : { hello }),
       ...(options.watch === true ? { watch: true as const } : {}),
+    };
+    // Its ask, and what it was made with, as it answers a peer that asks.
+    yield* fitting(options.alike, [
+      askLength({ ...bare, id: MOST_ID }),
+      madeLength(made),
+    ]);
+    const ask: Message.Ask = {
+      ...bare,
+      ...(hello === undefined ? {} : { hello }),
     };
     yield* fits(room.me, ask);
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
@@ -1372,6 +1399,31 @@ const within = (channel: string, hz: number): Effect.Effect<void> =>
       );
     }
     return Effect.void;
+  });
+
+/**
+ * Dies when the game's `alike` makes a frame it goes in take more than a
+ * frame, `lengths` saying how many bytes each takes with it, and says how
+ * long it is and the most it may be.
+ */
+const fitting = (
+  alike: string | undefined,
+  lengths: readonly Exit.Exit<number, unknown>[]
+): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const longest = Math.max(
+      0,
+      ...lengths.map((length) => (Exit.isSuccess(length) ? length.value : 0))
+    );
+    if (alike === undefined || longest <= FRAME) {
+      return Effect.void;
+    }
+    const size = new TextEncoder().encode(alike).length;
+    return Effect.die(
+      new Error(
+        `The game's alike takes ${size} bytes, and ${FRAME - (longest - size)} at most, so that a relay takes each frame it goes in. Give it a hash of the game's data, or the id of its build.`
+      )
+    );
   });
 
 /**
