@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { pipeArguments } from "effect/Pipeable";
 
-import { Sim } from "./Services.ts";
+import type { Sim } from "./Services.ts";
 import { frameStages, stages } from "./System.ts";
 import type {
   GenError,
@@ -27,14 +27,17 @@ export const build = <
   },
 });
 
-/** What `Sim` stands for. A system provides it, and nothing reads it. */
-const simulation = { "~arcadekit/Sim": true } as const;
-
-/** @internal Provides `Sim` to what a system runs, which provides it for itself. */
+/**
+ * @internal Takes `Sim` out of what a system runs requires, which provides it
+ * for itself. Nothing is provided at run time: `Sim` only says, in the
+ * requirements, that what a system runs changes the game, and nothing reads
+ * it. Providing it would copy the fiber's services on every run of every
+ * system, its condition and its `otherwise`, for an entry no one looks up.
+ */
 export const simulating = <A, E, R>(
   effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, Exclude<R, Sim>> =>
-  Effect.provideService(effect, Sim, simulation);
+  effect as Effect.Effect<A, E, Exclude<R, Sim>>;
 
 /** @internal A system of a stage, made from its body: run as it is, and set off by nothing. */
 export const make = <
