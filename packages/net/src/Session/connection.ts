@@ -428,18 +428,18 @@ export const hosting = <E, HU>(
         return opening?.room;
       },
       tick: () =>
-        Effect.andThen(
-          whileOpen,
-          Effect.suspend(() => {
-            const now = opening;
-            if (now === undefined) {
-              return session.tick();
-            }
-            return Effect.onExit(now.connected.tick(), () =>
-              now.lost() ? alone(now, false) : Effect.void
-            );
-          })
-        ),
+        Effect.suspend(() => {
+          const now = opening;
+          if (!open) {
+            return usedClosed(session.me);
+          }
+          if (now === undefined) {
+            return session.tick();
+          }
+          return Effect.onExit(now.connected.tick(), () =>
+            now.lost() ? alone(now, false) : Effect.void
+          );
+        }),
       open: (room, options) =>
         Effect.gen(function* () {
           yield* whileOpen;

@@ -2,8 +2,10 @@
  * What playing on several machines costs beside the game's own ticks: the
  * message a peer writes for each tick, a tick that `Session.syncTest`
  * checks for what a rewind would not put back, beside the same tick
- * unchecked, and a peer's tick in a match of 48 a host orders, as it runs
- * the host's turns alone and as it runs ahead of them.
+ * unchecked, a tick of a game a host orders, played alone and open to
+ * others, beside the same game's tick with no host, and a peer's tick in a
+ * match of 48 a host orders, as it runs the host's turns alone and as it
+ * runs ahead of them.
  *
  * How matches of 48 go as their frames take longer, how far a peer leads
  * its host and how often it goes back, is printed by
@@ -118,6 +120,42 @@ const syncing = (checked: boolean): number =>
       }
       return ms;
     })
+  );
+
+/**
+ * Median milliseconds of a tick of a game of 1,000 entities and two
+ * systems, its input stage first, as a driver steps it: of `App.make`'s app,
+ * of the same game a host orders, played alone, or open on a channel of a
+ * hub with nobody else in it.
+ */
+const hosting = (by: "app" | "alone" | "open"): number =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const game = App.define({
+        plugins: [Thousand],
+        systems: [Movement, Wrap],
+      });
+      if (by === "app") {
+        const app = yield* App.make(game).pipe(Seed.withSeed(0));
+        return yield* measureEffect(() =>
+          Effect.andThen(app.input(), app.tick(DT))
+        );
+      }
+      const live =
+        by === "alone"
+          ? yield* Session.alone(game, { me: "ada", hz: 60 }).pipe(
+              Seed.withSeed(0)
+            )
+          : yield* Session.host(game, yield* Hub.make().join("ada"), {
+              channel: "arena",
+              hz: 60,
+            }).pipe(Seed.withSeed(0));
+      const ms = yield* measureEffect(() => live.tick());
+      if (live.app.time.tick !== 380) {
+        throw new Error(`It ran ${live.app.time.tick} ticks, not 380.`);
+      }
+      return ms;
+    }).pipe(Effect.scoped)
   );
 
 /** Median milliseconds of writing a peer's message for a tick as bytes, as a session does to send it. */
@@ -327,6 +365,25 @@ export const variants: Record<string, Variant> = {
     unit: "matches",
     label: "app.tick: the same game, unchecked",
     run: () => syncing(false),
+  },
+
+  // A game a host orders, played alone, beside the same game no host
+  // orders, and open to others with nobody in: what the host adds to a
+  // tick, and what it adds while it is open.
+  appTick: {
+    unit: "matches",
+    label: "app.input and app.tick: 1,000 entities, two systems",
+    run: () => hosting("app"),
+  },
+  hostAlone: {
+    unit: "matches",
+    label: "Session.alone: the same game's tick, played alone",
+    run: () => hosting("alone"),
+  },
+  hostOpen: {
+    unit: "matches",
+    label: "Session.host: the same game's tick, open, nobody in",
+    run: () => hosting("open"),
   },
 
   // A peer writes one message for every tick, and its room sends it.

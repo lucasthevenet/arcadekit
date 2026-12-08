@@ -1091,15 +1091,11 @@ export const order = <E, HU>(
     }
   });
 
-  const tick = Effect.gen(function* () {
-    calls++;
-    if (ended !== undefined) {
-      return false;
-    }
-    const now = app.time.tick;
-    // The devices next: what the host's own player issues goes on a turn
-    // as what the others issue does.
-    yield* app.input();
+  /**
+   * Puts on the tick `now` what goes on it, runs it, and makes its turn
+   * while the game is open, once the devices are read.
+   */
+  const ordered = Effect.fnUntraced(function* (now: number) {
     for (const action of issued.splice(0)) {
       // A server is in the game for nobody, and the kit alone issues its own.
       if (!playing || kit(action.name)) {
@@ -1224,6 +1220,29 @@ export const order = <E, HU>(
     }
     yield* exit;
     return true;
+  });
+
+  const tick = Effect.suspend(() => {
+    calls++;
+    if (ended !== undefined) {
+      return Effect.succeed(false);
+    }
+    const now = app.time.tick;
+    // The devices first: what the host's own player issues goes on a turn
+    // as what the others issue does.
+    return Effect.andThen(
+      app.input(),
+      Effect.suspend(() =>
+        // Alone with nothing to put on the tick, it runs the app's tick and
+        // no more, as an app no host orders does.
+        door === undefined &&
+        issued.length === 0 &&
+        coming.length === 0 &&
+        own.queue.length === 0
+          ? Effect.as(reins.tick(delta), true)
+          : ordered(now)
+      )
+    );
   });
 
   /** The pieces each peer that came in is sent next, within its window. */
