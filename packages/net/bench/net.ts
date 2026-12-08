@@ -41,6 +41,7 @@ import {
   Singleton,
   System,
   Time,
+  World,
 } from "arcadekit";
 import { Rng } from "arcadekit/Ecs";
 import { Clock, Duration, Effect, Exit, Schema } from "effect";
@@ -124,9 +125,10 @@ const syncing = (checked: boolean): number =>
 
 /**
  * Median milliseconds of a tick of a game of 1,000 entities and two
- * systems, its input stage first, as a driver steps it: of `App.make`'s app,
- * of the same game a host orders, played alone, or open on a channel of a
- * hub with nobody else in it.
+ * systems, with an action its player issued before it, and its input stage
+ * first, as a driver steps it: of `App.make`'s app, of the same game a host
+ * orders, played alone, or open on a channel of a hub with nobody else in
+ * it.
  */
 const hosting = (by: "app" | "alone" | "open"): number =>
   Effect.runSync(
@@ -134,11 +136,15 @@ const hosting = (by: "app" | "alone" | "open"): number =>
       const game = App.define({
         plugins: [Thousand],
         systems: [Movement, Wrap],
+        handlers: [nudge],
       });
       if (by === "app") {
         const app = yield* App.make(game).pipe(Seed.withSeed(0));
         return yield* measureEffect(() =>
-          Effect.andThen(app.input(), app.tick(DT))
+          Effect.andThen(
+            app.enqueue(Nudge, { by: 1 }),
+            Effect.andThen(app.input(), app.tick(DT))
+          )
         );
       }
       const live =
@@ -150,9 +156,16 @@ const hosting = (by: "app" | "alone" | "open"): number =>
               channel: "arena",
               hz: 60,
             }).pipe(Seed.withSeed(0));
-      const ms = yield* measureEffect(() => live.tick());
-      if (live.app.time.tick !== 380) {
-        throw new Error(`It ran ${live.app.time.tick} ticks, not 380.`);
+      const ms = yield* measureEffect(() =>
+        Effect.andThen(live.app.enqueue(Nudge, { by: 1 }), live.tick())
+      );
+      // A build whose host put its player's actions on no tick would be
+      // timed on less work.
+      const { sum } = (yield* live.app.read(World)).singleton(Nudged);
+      if (live.app.time.tick !== 380 || sum !== 380) {
+        throw new Error(
+          `It ran ${live.app.time.tick} ticks, and ${sum} nudges, not 380 of each.`
+        );
       }
       return ms;
     }).pipe(Effect.scoped)
@@ -372,7 +385,7 @@ export const variants: Record<string, Variant> = {
   // tick, and what it adds while it is open.
   appTick: {
     unit: "matches",
-    label: "app.input and app.tick: 1,000 entities, two systems",
+    label: "app.tick: 1,000 entities, two systems, an action a tick",
     run: () => hosting("app"),
   },
   hostAlone: {
