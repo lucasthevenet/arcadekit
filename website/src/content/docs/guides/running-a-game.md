@@ -54,7 +54,7 @@ When the page closes, `Browser.runMain` interrupts the game. The loop stops requ
 The loop keeps to these rules:
 
 - The first frame draws the game as it is and runs no tick. The loop counts time from it.
-- While the tab is hidden, the loop requests no frames, and the hidden time doesn't count. When the tab returns, the game resumes where it was. With `whenHidden: "play"`, the loop goes on while the tab is hidden.
+- While the tab is hidden, the loop requests no frames, and the hidden time doesn't count. The input stage runs nothing, and the music waits with the page's audio, which sleeps. When the tab returns, the game resumes where it was: its first frame runs no tick, and the game holds what the devices hold then, with no press and no release. A key pressed while the tab was hidden and still held is held, and was never pressed. A key let go then is up, and was never released. With `whenHidden: "play"`, the loop goes on while the tab is hidden.
 - After a freeze while the tab stays visible, the loop runs at most `maxStepsPerCall` ticks and drops the rest.
 - If a tick or a frame fails, the loop stops and the program fails with what it failed with: what the game's systems fail with, which a program catches by its tag. A defect, such as a call made where it may not be, kills it.
 
@@ -133,8 +133,8 @@ A UI built with Effect UI calls none of these itself: [its canvas](ui.md#put-the
 | `pause` | Pauses the run. No tick runs, and neither does the input stage. The frame stage runs each frame |
 | `resume` | Resumes the run. The time it was paused doesn't count |
 | `paused` | Whether the run is paused |
-| `setAside` | Sets the run aside, for another run to play in its place. No stage runs, the frame stage included, and its music is silenced. See [play a match in a second run](#play-a-match-in-a-second-run) |
-| `bringBack` | Brings back a run set aside, where it stood, and plays its music again from its first frame back |
+| `setAside` | Hides the run's display, for another run to play in its place: the run does what it does while its tab is hidden. See [play a match in a second run](#play-a-match-in-a-second-run) |
+| `bringBack` | Shows the run's display again, unless the tab hides it: the run goes on where it stood, as when its tab returns |
 | `aside` | Whether the run is set aside |
 | `stop` | Stops the loop and closes the app |
 | `join` | Waits for the run to end. It fails with what a tick or a frame fails with, and is interrupted when the run is stopped |
@@ -228,13 +228,15 @@ Browser.runMain(
 
 The match can be a session connected to its peers, which `Driver.start` takes as it takes a game.
 
-- A run set aside runs no tick, no input stage and no frame stage, so only the match draws on the canvas. Its app stays open, and its world stays as it was.
-- `bringBack` brings it back where it stood, paused if it was. No tick is owed for the time away, and `Frame.time` goes on from where it stopped.
+A run set aside is a run whose display the program hides, as a hidden tab hides it. It does what a run does [while its tab is hidden](#run-a-game-in-a-page), and `bringBack` shows it again, unless the tab hides it still:
+
+- It asks for no frame, so no tick, no input stage and no frame stage runs, and only the match draws on the canvas. Its app stays open, and its world stays as it was.
+- It comes back where it stood, paused if it was. No tick is owed for the time away: its first frame back runs no tick, and `Frame.time` goes on from where it stopped.
 - It keeps what stopping it would lose, even with a save: what its plugins' layers acquired, such as a renderer, what its frame stage counts, and the fields that no save holds, made with `Field.transient`.
-- It still listens to the devices, and drops what they said while it was aside. When it comes back, the game holds what the devices hold then, with no press and no release. A key pressed during the match and still held is held, and was never pressed. A key let go during the match is up, and was never released.
-- It is silent. Every channel it plays stops at once when it is set aside, and a cue already sounding plays to its end. Its sound stays open.
-- From its first frame back, its music plays what the game asks for then, from the top of the track, even after the match played on the same channel and closed. A track that played once isn't played again.
-- Each run silences only what it last told the page's sound. Set aside once the match plays on a channel they share, such as the `"music"` of `Sound.music`, it leaves the match's music playing. Brought back before the match stops, as a menu that fades in under the match's last second, its music takes the channel over from its first frame back, and plays on when the match stops.
+- When it comes back, the game holds what the devices hold then, with no press and no release. A key pressed during the match and still held is held, and was never pressed. A key let go during the match is up, and was never released.
+- Its music falls silent at once, and a cue already sounding plays to its end. The page's audio is awake while the match plays, so the music doesn't wait with it as it does for a hidden tab. From its first frame back, its music plays what the game asks for then, from the top of the track, even after the match played on the same channel and closed. A track that played once isn't played again.
+- The page's sound knows which run told a channel last, and drops a silence from a run that didn't. Set aside once the match plays on a channel they share, such as the `"music"` of `Sound.music`, a run leaves the match's music playing. Brought back before the match stops, as a menu that fades in under the match's last second, its music takes the channel over from its first frame back, and plays on when the match stops.
+- A plugin of the game's that does something of its own while its run is hidden, such as a renderer that lets go of its canvas, reads `Driver.Display` in its layer. It is the display of the run, hidden while the tab is and while the run is set aside.
 - Set aside a run of the program's own, not a session. A session's peers wait for its ticks.
 - Once it has stopped, it is no longer aside, and setting it aside does nothing.
 
@@ -331,7 +333,7 @@ An app has a scope of its own. It opens the devices, the sound, and what its plu
 
 A program that makes its app itself can run `Driver.frames(app, { hz })`, the loop that `Driver.run` uses. `Driver.interval(app, { hz })` steps the same way on a timer. Neither closes the app, which belongs to the program. Each stops when the fiber that runs it is interrupted. One started with `Effect.forkScoped` stops when its scope closes, and leaves no frame requested.
 
-`Driver.frames` reaches the screen through the `Driver.Display` service. In a page it is `Browser.display`. Elsewhere, such as under Node, the default is a timer at 60 frames a second that is never hidden. A test provides a display it advances by hand, `Driver.layer(Driver.makeManualDisplay())`. See [testing](testing.md).
+`Driver.frames` reaches the screen through the `Driver.Display` service. In a page it is `Browser.display`. Elsewhere, such as under Node, the default is a timer at 60 frames a second that is never hidden. A test provides a display it advances by hand, `Driver.layer(Driver.makeManualDisplay())`. See [testing](testing.md). The app reads `Driver.Display` as the display of the loop that plays it, so an app no loop plays reads one that is never hidden, and runs its input stage whenever it is asked.
 
 ## Read more
 
