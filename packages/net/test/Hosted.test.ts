@@ -1581,56 +1581,86 @@ describe("a session ordered by a host", () => {
     60_000
   );
 
+  /**
+   * Grace, who names ada her host while ada follows arena, is cut off for one
+   * to six steps about when ada first answers her. Her player issues every
+   * `every` steps, or nothing for 0. Says who stopped, and how many steps
+   * after she was back grace did.
+   */
+  const lostAnswer = (seed: number, every: number) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const dice = new Rng(seed);
+        const most = dice.int(1, 4);
+        const hub = Hub.make({ delay: { min: 0, max: most }, seed });
+        const peers = yield* misled(hub, {
+          arena: "arena",
+          ada: "arena",
+          grace: "ada",
+          edsger: "arena",
+        });
+        const grace = peers[2]!;
+        const cut = dice.int(0, 8);
+        const back = cut + dice.int(1, 6);
+        const failed: Record<string, unknown> = {};
+        let stopped = Infinity;
+        for (let step = 0; step < back + 3 * HZ; step++) {
+          if (step === cut) {
+            hub.disconnect("grace");
+          }
+          if (step === back) {
+            hub.reconnect("grace");
+          }
+          if (every > 0 && step % every === 0 && !("grace" in failed)) {
+            yield* grace.session.app.enqueue(Tip, { amount: 1 });
+          }
+          Object.assign(
+            failed,
+            yield* playing(
+              hub,
+              peers.filter((peer) => !(peer.name in failed)),
+              1
+            )
+          );
+          if ("grace" in failed) {
+            stopped = Math.min(stopped, step);
+          }
+        }
+        return { failed, most, after: stopped - back };
+      })
+    );
+
   it.effect(
     "stops a peer whose host's answer was lost while it was cut off within a second of its coming back, though no turn comes to it, and nobody else",
     () =>
       Effect.gen(function* () {
         for (let seed = 1; seed <= 50; seed++) {
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const dice = new Rng(seed);
-              const most = dice.int(1, 4);
-              const hub = Hub.make({ delay: { min: 0, max: most }, seed });
-              const peers = yield* misled(hub, {
-                arena: "arena",
-                ada: "arena",
-                grace: "ada",
-                edsger: "arena",
-              });
-              // Grace is cut off for one to six steps, about when ada first
-              // answers her, and her player does nothing.
-              const cut = dice.int(0, 8);
-              const back = cut + dice.int(1, 6);
-              const failed: Record<string, unknown> = {};
-              let stopped = Infinity;
-              for (let step = 0; step < back + 3 * HZ; step++) {
-                if (step === cut) {
-                  hub.disconnect("grace");
-                }
-                if (step === back) {
-                  hub.reconnect("grace");
-                }
-                Object.assign(
-                  failed,
-                  yield* playing(
-                    hub,
-                    peers.filter((peer) => !(peer.name in failed)),
-                    1
-                  )
-                );
-                if ("grace" in failed) {
-                  stopped = Math.min(stopped, step);
-                }
-              }
-              expect(Object.keys(failed), `seed ${seed}`).toEqual(["grace"]);
-              expect(failed["grace"]).toBeInstanceOf(Drift.Unlike);
-              // She asks again once her channel hears that ada is on it, and a
-              // second after, and ada answers once a second at most, so one
-              // of the two is answered: a second and three frames' way at most.
-              expect(stopped - back, `seed ${seed}`).toBeLessThanOrEqual(
-                HZ + 3 * most
-              );
-            })
+          const { after, failed, most } = yield* lostAnswer(seed, 0);
+          expect(Object.keys(failed), `seed ${seed}`).toEqual(["grace"]);
+          expect(failed["grace"]).toBeInstanceOf(Drift.Unlike);
+          // She asks again once her channel hears that ada is on it, and a
+          // second after, and ada answers once a second at most, so one
+          // of the two is answered: a second and three frames' way at most.
+          expect(after, `seed ${seed}`).toBeLessThanOrEqual(HZ + 3 * most);
+        }
+      }),
+    120_000
+  );
+
+  it.effect(
+    "stops it as soon when its player issues all the while, a little more or less often than once a second",
+    () =>
+      Effect.gen(function* () {
+        for (let seed = 1; seed <= 50; seed++) {
+          // What her player issues goes to ada too, and ada answers none of
+          // it within a second of her last answer. She still says how far
+          // she has the turns a second after she was back.
+          const every = [10, 20, 25, HZ - 1, HZ + 1][seed % 5]!;
+          const { after, failed, most } = yield* lostAnswer(seed, every);
+          expect(Object.keys(failed), `seed ${seed}`).toEqual(["grace"]);
+          expect(failed["grace"]).toBeInstanceOf(Drift.Unlike);
+          expect(after, `seed ${seed}, every ${every}`).toBeLessThanOrEqual(
+            HZ + 3 * most
           );
         }
       }),

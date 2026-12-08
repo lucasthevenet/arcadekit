@@ -427,9 +427,11 @@ const following = <E, HU>(
   // How many times it was called to tick, ran or not: its clock, which
   // counts a second as its driver does, whether turns come or not.
   let calls = 0;
-  // The call it last told its host how far it has the turns at, the call
-  // it last found an action on a turn or said them all again at, and the
+  // The call it last said anything to its host at. The call its word of
+  // each second was last due at, or it said everything again at. The call
+  // it last found an action on a turn or said them all again at. And the
   // call it last heard a turn of its host's at.
+  let said = 0;
   let told = 0;
   let resent = 0;
   let spoke = 0;
@@ -445,7 +447,7 @@ const following = <E, HU>(
    * frames as that takes, and how far it has the turns.
    */
   const say = (first: number, actions: readonly Sized[]): void => {
-    told = calls;
+    said = calls;
     let at = 0;
     do {
       let room = FRAME - PLAYED_HEAD;
@@ -486,6 +488,7 @@ const following = <E, HU>(
   /** Says again what it issued from the first action on no turn it has. */
   const again = (): void => {
     resent = calls;
+    told = calls;
     sent = 0;
     out = 0;
     feed();
@@ -548,11 +551,17 @@ const following = <E, HU>(
     // is away, what it says is lost or waits in its room until the socket is
     // back, and it says it all again when its host comes back. And once a
     // second how far it has the turns, so that its host lets go of what it
-    // has, and so that a peer it takes for its host that isn't one answers.
+    // has, and so that a peer it takes for its host that isn't one answers:
+    // on the call a second after the last such word, whatever its player
+    // issued between, since such a peer answers once a second and none of
+    // what comes sooner. What it said on that call already says it.
     if (unsure.length > 0 && calls - resent >= made.hz && spoke > resent) {
       again();
     } else if (calls - told >= made.hz) {
-      say(found + sent, []);
+      told = calls;
+      if (said < calls) {
+        say(found + sent, []);
+      }
     }
     if (drift.drifted !== undefined) {
       return yield* Exit.fail(drift.drifted);
