@@ -1389,7 +1389,7 @@ const SPAN = 1;
 /**
  * An action this peer issued that it hasn't found on a turn: the tick it
  * applied it on, which it `named` to its host, and its payload as its host
- * applies it, in the JSON it is sent in.
+ * applies it, in the JSON it is sent in, for a peer that runs ahead.
  */
 interface Unsure extends Sized {
   readonly named: number;
@@ -1702,7 +1702,7 @@ export const follow = <E, HU>(
       unsure.push({
         ...sized,
         named: app.time.tick,
-        text: JSON.stringify(sized.action.payload),
+        text: ahead > 0 ? JSON.stringify(sized.action.payload) : "",
       });
     }
   });

@@ -10,6 +10,7 @@ import {
   Commands,
   Component,
   Field,
+  Input,
   Replay,
   Seed,
   System,
@@ -19,8 +20,10 @@ import {
 import { Rng } from "arcadekit/Ecs";
 import { Cause, Effect, Exit, Scope } from "effect";
 
-import { thrown } from "../../arcadekit/test/checks.ts";
+import { thrown, unwrap } from "../../arcadekit/test/checks.ts";
 import { CoinGame, Drop, HZ, moves } from "../../arcadekit/test/coinGame.ts";
+import { Duo, placesOf } from "../../arcadekit/test/duo.ts";
+import { withSource } from "../../arcadekit/test/platformer.ts";
 import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
 import {
   Hall,
@@ -203,6 +206,135 @@ describe("a peer of a host that runs ahead", () => {
               );
               expect(ada.connected.stats.rewinds).toBe(0);
               expectSure(host, ada);
+              // It holds no turn it is sure of.
+              expect(ada.connected.stats.held, `${up} and ${down}`).toBe(0);
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "waits for its host at the turn it is missing, as far past it as it may run and no further, though it has the turns after, and goes on when that turn comes",
+    () =>
+      Effect.gen(function* () {
+        for (const ahead of [0, 2]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make();
+              // One turn of her host's comes twelve of her calls late.
+              let late: number | undefined;
+              const seats = yield* seated(hub, ["arena", "ada"], "arena", {
+                ahead,
+                around: (room) =>
+                  room.me === "ada"
+                    ? lagging(room, (said) => {
+                        const turn = Message.decodeTurn(said.bytes);
+                        return Exit.isSuccess(turn) && turn.value.tick === late
+                          ? 12
+                          : 0;
+                      })
+                    : room,
+              });
+              const [host, ada] = seats as [Seat, Seat];
+              yield* play(hub, seats, 2 * HZ);
+              late = host.connected.app.time.tick + 3;
+              const waits: number[] = [];
+              let held = 0;
+              for (let step = 0; step < 24; step++) {
+                hub.step();
+                yield* host.connected.tick();
+                const ran = yield* ada.connected.tick();
+                const { app, stats, waitingFor } = ada.connected;
+                expect(app.time.tick, `${ahead}: ${step}`).toBeLessThanOrEqual(
+                  Math.max(late + ahead, ada.connected.confirmed + ahead)
+                );
+                expect(stats.kept, `${ahead}: ${step}`).toBeLessThanOrEqual(
+                  ahead
+                );
+                // As far as she may run, she runs nothing and says whom she
+                // waits for, with the turns after it in hand.
+                if (
+                  ada.connected.confirmed === late &&
+                  app.time.tick === late + ahead &&
+                  !ran
+                ) {
+                  waits.push(step);
+                  held = Math.max(held, stats.held);
+                  expect(waitingFor, `${ahead}: ${step}`).toEqual(["arena"]);
+                }
+              }
+              // Every call from the one that found her that far to the one
+              // the turn came on.
+              expect(waits.length, `${ahead}`).toBeGreaterThanOrEqual(8);
+              expect(held, `${ahead}`).toBeGreaterThanOrEqual(8);
+              expect(waits, `${ahead}`).toEqual(
+                upTo(waits.length).map((at) => waits[0]! + at)
+              );
+              yield* play(hub, seats, HZ);
+              yield* settle(hub, host, seats);
+              expectSure(host, ada);
+              expect(ada.connected.stats.held, `${ahead}`).toBe(0);
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "moves a peer's hero by that peer's own keys, on its host's world as on its own, whether it runs ahead or not",
+    () =>
+      Effect.gen(function* () {
+        const Marching = App.define({ plugins: [Duo] });
+        for (const ahead of [0, 8]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const ada = yield* Session.host(
+                Marching,
+                yield* hub.join("ada"),
+                { channel: "duo", hz: HZ }
+              ).pipe(Seed.withSeed(1), withSource(Input.makeManualSource()));
+              const keys = Input.makeManualSource();
+              const [joined] = yield* until(
+                hub,
+                [ada],
+                [
+                  Session.join(Marching, yield* hub.join("grace"), {
+                    channel: "duo",
+                    host: "ada",
+                    hz: HZ,
+                    ahead,
+                  }).pipe(withSource(keys)),
+                ]
+              );
+              const grace = unwrap(joined!.exit);
+              // Two seconds to find her pace, then ten ticks with the key
+              // down.
+              const steps = Effect.fnUntraced(function* (count: number) {
+                for (let step = 0; step < count; step++) {
+                  hub.step();
+                  yield* ada.tick();
+                  yield* grace.tick();
+                }
+              });
+              yield* steps(2 * HZ);
+              keys.press("KeyD");
+              yield* steps(10);
+              keys.release("KeyD");
+              yield* steps(HZ);
+              expect(grace.confirmed, `${ahead}`).toBeGreaterThan(
+                ada.app.time.tick - HZ / 2
+              );
+              expect(yield* placesOf(ada.app), `${ahead}`).toEqual({
+                ada: 0,
+                grace: 10,
+              });
+              expect(yield* placesOf(grace.app), `${ahead}`).toEqual({
+                ada: 0,
+                grace: 10,
+              });
+              expect(grace.drifted, `${ahead}`).toBeUndefined();
             })
           );
         }
