@@ -26,12 +26,14 @@ type Ordered = Turn["actions"][number];
 /**
  * An action on a turn, and the most bytes it takes there. One the kit alone
  * issues, which came in a peer's actions, is `forged`: it counts among what
- * the peer issued, and goes on no turn.
+ * the peer issued, and goes on no turn. One whose peer named a tick still to
+ * come goes on no turn before that `tick`.
  */
 interface Sized {
   readonly action: Ordered;
   readonly size: number;
   readonly forged?: true;
+  readonly tick?: number;
 }
 
 /** The greatest tick a frame says, and hash: those that take the most bytes. */
@@ -80,7 +82,13 @@ const ACTIONS = FRAME - TURN_HEAD;
  */
 export const PLAYED_HEAD =
   known(
-    playedLength({ first: MOST, actions: [], heard: MOST, last: true }),
+    playedLength({
+      first: MOST,
+      actions: [],
+      heard: MOST,
+      at: MOST,
+      last: true,
+    }),
     FRAME
   ) + SLACK;
 
@@ -166,6 +174,7 @@ const answers = writing(Message.encodeMade);
 const refusals = writing(Message.encodeRefused);
 const pieces = writing(Message.encodePiece);
 const gones = writing(Message.encodeGone);
+const paces = writing(Message.encodePace);
 
 /** Writes what each of `said` says, to whom it says it, one after another. */
 const saying = (
@@ -210,17 +219,26 @@ const queue = (sender: Sender, sized: Sized): void => {
   }
 };
 
+/** Whether `sized` may go on the turn of the tick `now`: its tick has come. */
+const ready = (sized: Sized | undefined, now: number): boolean =>
+  sized !== undefined && (sized.tick === undefined || sized.tick <= now);
+
 /**
- * Takes from the senders' queues what fits on a turn, `room` bytes: an
- * action from each sender in `order` with something queued, then another
- * from each, and so on, so that each has a share. A sender whose next
- * action doesn't fit gives way to the others.
+ * Takes from the senders' queues what fits on the turn of the tick `now`,
+ * `room` bytes: an action from each sender in `order` with something due,
+ * then another from each, and so on, so that each has a share. A sender
+ * whose next action doesn't fit, or names a tick still to come, gives way to
+ * the others, and what it issued after waits behind it.
  */
-const share = (order: readonly Sender[], room: number): Ordered[] => {
+const share = (
+  order: readonly Sender[],
+  room: number,
+  now: number
+): Ordered[] => {
   const taken: Ordered[] = [];
   const counts = new Map<Sender, number>();
   let left = room;
-  let open = order.filter((sender) => sender.queue.length > 0);
+  let open = order.filter((sender) => ready(sender.queue[0], now));
   while (open.length > 0) {
     const still: Sender[] = [];
     for (const sender of open) {
@@ -230,7 +248,7 @@ const share = (order: readonly Sender[], room: number): Ordered[] => {
         left -= size;
         taken.push(action);
         counts.set(sender, count + 1);
-        if (count + 1 < sender.queue.length) {
+        if (ready(sender.queue[count + 1], now)) {
           still.push(sender);
         }
       }
@@ -323,6 +341,16 @@ interface Member {
   readonly sender: Sender;
   /** How many actions it issued in all, once it has said it leaves. */
   last: number | undefined;
+  /**
+   * The greatest tick it has said it was at, as it runs ahead: a word that
+   * says no more came behind a newer one, or again.
+   */
+  at: number;
+  /**
+   * How early the word came that came least early, of those that said a
+   * tick it hadn't said before since the host last told it: its pace.
+   */
+  pace: Message.Pace | undefined;
 }
 
 /** A save the host sends a peer that came in, and how far it has it. */
@@ -385,10 +413,13 @@ interface Ordering<E, HU, X = never> {
 
 /**
  * The host: it begins its game alone and lets in the peers that ask, as
- * `admit` says. It puts what each peer in its game issued on the next ticks
- * it runs, once and in the order the peer issued it, as much as a frame
- * carries and a share for each peer with something waiting, runs the tick,
- * and sends every peer what the tick held. It never waits.
+ * `admit` says. It puts what each peer in its game issued on the tick the
+ * peer named for it, when that one is still to come and a second at most
+ * away, and otherwise on the next tick it runs, once and in the order the
+ * peer issued it, as much as a frame carries and a share for each peer with
+ * something waiting, runs the tick, and sends every peer what the tick held.
+ * It tells each peer that runs ahead of it how early its words come. It
+ * never waits.
  *
  * @internal
  */
@@ -404,6 +435,12 @@ export const order = <E, HU>(
   // How many of its ticks a peer in the game may get nowhere for, and a
   // peer that asks may stop asking for.
   const allowed = (awayFor / 1000) * hz;
+  // The most ticks it holds an action whose peer named a tick still to
+  // come, past the tick it came on: a second's.
+  const far = Math.max(1, Math.ceil(hz));
+  // How many of its ticks pass between two words to a peer of how early
+  // its own came: a quarter of a second's.
+  const report = Math.max(1, Math.round(hz / 4));
   const own = sender();
   const members = new Map<string, Member>();
   const loads = new Map<string, Load>();
@@ -437,6 +474,7 @@ export const order = <E, HU>(
   let refusing: { readonly peer: string; readonly refused: Message.Refused }[] =
     [];
   let going: { readonly peer: string; readonly id?: number }[] = [];
+  let pacing: { readonly peer: string; readonly pace: Message.Pace }[] = [];
   // The peers that came in on the tick that runs, for its save, and those
   // whose save is whole, for the turns from the first each is missing.
   let saving: { readonly peer: string; readonly id: number }[] = [];
@@ -611,20 +649,30 @@ export const order = <E, HU>(
       }
       return;
     }
-    const { actions, first: number } = played;
+    const { actions, at, first: number } = played;
+    const now = app.time.tick;
+    if (at !== undefined && at > member.at) {
+      // How early the first word of a tick came: one that came behind a
+      // newer one, or again, says nothing of the pace.
+      member.at = at;
+      const early = at - now;
+      if (member.pace === undefined || early < member.pace.early) {
+        member.pace = { tick: at, early };
+      }
+    }
     if (played.last === true) {
       member.last = number + actions.length;
     }
     const { sender } = member;
-    for (const [at, action] of actions.entries()) {
-      const numbered = number + at;
+    for (const [index, action] of actions.entries()) {
+      const numbered = number + index;
       if (member.last !== undefined && numbered >= member.last) {
         break;
       }
       if (numbered < sender.next || sender.ahead.has(numbered)) {
         continue;
       }
-      const ordered = { from, ...action };
+      const ordered = { from, name: action.name, payload: action.payload };
       const measured: Exit.Exit<Sized, unknown> = kit(action.name)
         ? Exit.succeed({ action: ordered, size: 0, forged: true })
         : sizeOf(ordered);
@@ -634,7 +682,13 @@ export const order = <E, HU>(
       ) {
         break;
       }
-      const sized = measured.value;
+      // The tick it names, when it is still to come: a second at most
+      // after the tick it came on.
+      const named = at === undefined ? now : at - (action.ago ?? 0);
+      const sized =
+        named > now
+          ? { ...measured.value, tick: Math.min(named, now + far) }
+          : measured.value;
       sender.bytes += sized.size;
       if (numbered > sender.next) {
         sender.ahead.set(numbered, sized);
@@ -808,6 +862,8 @@ export const order = <E, HU>(
           loaded: now + 1,
           sender: sender(),
           last: undefined,
+          at: -1,
+          pace: undefined,
         });
         saving.push({ peer, id });
       }
@@ -962,6 +1018,16 @@ export const order = <E, HU>(
         }
       }
     }
+    // A few times a second, to each peer that runs ahead and spoke since,
+    // how early its words came.
+    if (calls % report === 0) {
+      for (const [peer, member] of members) {
+        if (member.pace !== undefined) {
+          pacing.push({ peer, pace: member.pace });
+          member.pace = undefined;
+        }
+      }
+    }
     const first = comings(now, ACTIONS);
     // Its own share, then each other peer's, in the order of their names,
     // going round from one further along each turn.
@@ -978,7 +1044,8 @@ export const order = <E, HU>(
       ...first.actions,
       ...share(
         [...round.slice(at), ...round.slice(0, at)],
-        ACTIONS - first.size
+        ACTIONS - first.size,
+        now
       ),
     ];
     // A peer that leaves goes once all it issued is on the turns.
@@ -1133,12 +1200,14 @@ export const order = <E, HU>(
         const gone = going;
         const whole = loaded;
         const parted = parting;
+        const paced = pacing;
         outbox = [];
         answering = [];
         refusing = [];
         going = [];
         loaded = [];
         parting = [];
+        pacing = [];
         const tick = app.time.tick;
         return saying([
           sendable(),
@@ -1153,6 +1222,7 @@ export const order = <E, HU>(
           ...gone.map(({ id, peer }) =>
             gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
           ),
+          ...paced.map(({ pace, peer }) => paces([pace], peer)),
         ]);
       }),
     again: (came) =>

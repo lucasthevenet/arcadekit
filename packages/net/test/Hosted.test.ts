@@ -105,6 +105,18 @@ const whispersBy = (log: readonly Action.LogEntry[], name: string) =>
       Number.parseInt((entry.payload as typeof Whisper.codec.Type).to)
     );
 
+/**
+ * The number of each whisper a peer issued and the tick a log has it on, in
+ * the log's order.
+ */
+const whispersOn = (log: readonly Action.LogEntry[], name: string) =>
+  moves(log)
+    .filter((entry) => entry.from === name && entry.name === Whisper.name)
+    .map((entry) => [
+      Number.parseInt((entry.payload as typeof Whisper.codec.Type).to),
+      entry.tick,
+    ]);
+
 /** A name as long as a relay lets a peer's be, 64 characters, most of 3 bytes. */
 const long = (name: string) => name.padEnd(64, "€");
 
@@ -1154,6 +1166,167 @@ describe("a session ordered by a host", () => {
           upTo(130)
         );
       }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "puts what a peer issued on the tick it named while that tick is still to come, and on the next tick it runs once it has passed",
+    () =>
+      Effect.gen(function* () {
+        const { host, step, write } = yield* malloryOf();
+        yield* step(10);
+        // The tick the host runs next, as each word comes.
+        const now = host.connected.app.time.tick;
+        yield* write({
+          first: 0,
+          at: now + 5,
+          actions: [
+            { name: Whisper.name, payload: whisper(0, 10), ago: 3 },
+            { name: Whisper.name, payload: whisper(1, 10) },
+          ],
+        });
+        yield* step(10);
+        const later = host.connected.app.time.tick;
+        yield* write({
+          first: 2,
+          at: later - 4,
+          actions: [{ name: Whisper.name, payload: whisper(2, 10) }],
+        });
+        yield* step(3);
+        expect(whispersOn(host.connected.app.actionLog, "mallory")).toEqual([
+          [0, now + 2],
+          [1, now + 5],
+          [2, later],
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "holds what a peer issued for a tick far ahead a second at most, and what it issued after that no longer",
+    () =>
+      Effect.gen(function* () {
+        const { host, step, write } = yield* malloryOf();
+        yield* step(10);
+        const now = host.connected.app.time.tick;
+        yield* write({
+          first: 0,
+          at: now + 1_000_000,
+          actions: [
+            { name: Whisper.name, payload: whisper(0, 10) },
+            // A tick that comes sooner, issued after the far one.
+            { name: Whisper.name, payload: whisper(1, 10), ago: 999_999 },
+          ],
+        });
+        yield* step(HZ + 2);
+        const later = host.connected.app.time.tick;
+        yield* write({
+          first: 2,
+          at: later,
+          actions: [{ name: Whisper.name, payload: whisper(2, 10) }],
+        });
+        yield* step(2);
+        expect(whispersOn(host.connected.app.actionLog, "mallory")).toEqual([
+          [0, now + HZ],
+          [1, now + HZ],
+          [2, later],
+        ]);
+        expect(host.connected.stats.held).toBe(0);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "keeps the order a peer issued in, and holds nothing a second past the tick it came on, whatever ticks the peer names",
+    () =>
+      Effect.gen(function* () {
+        for (const seed of [1, 2, 3, 4, 5, 6]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const dice = new Rng(seed);
+              const { host, step, write } = yield* malloryOf();
+              yield* step(5);
+              // The tick each whisper came on, and the one its peer named.
+              const words: { readonly came: number; readonly named: number }[] =
+                [];
+              const sent: Omit<Message.Played, "heard">[] = [];
+              for (let round = 0; round < 80; round++) {
+                const now = host.connected.app.time.tick;
+                const roll = dice.int(0, 4);
+                // A tick that passed, one to come, one enormous, one small
+                // and so going back, or one about the host's.
+                const at =
+                  roll === 0
+                    ? dice.int(0, now)
+                    : roll === 1
+                      ? now + dice.int(0, 2 * HZ)
+                      : roll === 2
+                        ? Number.MAX_SAFE_INTEGER - dice.int(0, 10)
+                        : roll === 3
+                          ? dice.int(0, 10)
+                          : Math.max(0, now + dice.int(-5, 5));
+                const first = words.length;
+                const actions = upTo(dice.int(0, 3)).map((index) => {
+                  const pick = dice.int(0, 3);
+                  // None, a few ticks before, more ticks than it is at, or
+                  // the most a frame says.
+                  const ago =
+                    pick === 0
+                      ? undefined
+                      : pick === 1
+                        ? dice.int(0, 5)
+                        : pick === 2
+                          ? Math.min(
+                              at + dice.int(1, 100),
+                              Number.MAX_SAFE_INTEGER
+                            )
+                          : Number.MAX_SAFE_INTEGER;
+                  words.push({ came: now, named: at - (ago ?? 0) });
+                  return {
+                    name: Whisper.name,
+                    payload: whisper(first + index, 10),
+                    ...(ago === undefined ? {} : { ago }),
+                  };
+                });
+                const played = { first, at, actions };
+                sent.push(played);
+                yield* write(played);
+                // Now and then, a word it said before, again.
+                if (dice.int(0, 4) === 0 && sent.length > 1) {
+                  yield* write(sent[dice.int(0, sent.length - 2)]!);
+                }
+                yield* step(dice.int(0, 2));
+              }
+              yield* step(HZ + 2);
+              const landed = whispersOn(
+                host.connected.app.actionLog,
+                "mallory"
+              );
+              expect(
+                landed.map(([number]) => number),
+                `seed ${seed}`
+              ).toEqual(upTo(words.length));
+              for (const [number, tick] of landed) {
+                const { came, named } = words[number!]!;
+                expect(
+                  tick,
+                  `seed ${seed}, whisper ${number}`
+                ).toBeGreaterThanOrEqual(
+                  Math.max(came, Math.min(named, came + HZ))
+                );
+                expect(
+                  tick,
+                  `seed ${seed}, whisper ${number}`
+                ).toBeLessThanOrEqual(came + HZ);
+              }
+              expect(host.connected.stats.held).toBe(0);
+            })
+          );
+        }
+        // A tick that isn't whole has no bytes to be said in.
+        const exit = yield* Effect.exit(
+          Message.encodePlayed({ first: 0, actions: [], heard: 0, at: 2.5 })
+        );
+        expect(Exit.isFailure(exit)).toBe(true);
+      }),
+    60_000
   );
 
   it.effect(

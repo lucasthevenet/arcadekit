@@ -65,10 +65,27 @@ describe("saving and replaying", () => {
           last: true as const,
         };
         const playedBytes =
-          "2221ea5dd650b496348a010e011401120003107b226478223a317d0c672f4d6f766514";
+          "2221b521ac2cbd712dad020e011401120005107b226478223a317d0c672f4d6f766514";
         expect(hex(yield* Message.encodePlayed(played))).toBe(playedBytes);
         expect(Message.decodePlayed(bytesOf(playedBytes))).toEqual(
           Exit.succeed(played)
+        );
+        // A peer that runs ahead says the tick it is at, and each action
+        // that names an earlier one says how many ticks before.
+        const ahead = {
+          first: 7,
+          actions: [
+            { name: "g/Move", payload: { dx: 1 }, ago: 2 },
+            { name: "g/Move", payload: { dx: 2 } },
+          ],
+          heard: 10,
+          at: 14,
+        };
+        const aheadBytes =
+          "3121b521ac2cbd712dad010e1c2302140007107b226478223a317d02040c672f4d6f76650c0005107b226478223a327d0114";
+        expect(hex(yield* Message.encodePlayed(ahead))).toBe(aheadBytes);
+        expect(Message.decodePlayed(bytesOf(aheadBytes))).toEqual(
+          Exit.succeed(ahead)
         );
         const turn = {
           tick: 12,
@@ -166,6 +183,13 @@ describe("saving and replaying", () => {
         expect(Message.decodeGone(bytesOf(goneUnderBytes))).toEqual(
           Exit.succeed(goneUnder)
         );
+        // How early a word of a peer that runs ahead came to its host.
+        const pace = { tick: 14, early: -3 };
+        const paceBytes = "0b21baa9c4c3a08439d1071c";
+        expect(hex(yield* Message.encodePace(pace))).toBe(paceBytes);
+        expect(Message.decodePace(bytesOf(paceBytes))).toEqual(
+          Exit.succeed(pace)
+        );
         // Each kind a session says is read by its own decoder alone.
         const kinds: readonly (readonly [
           string,
@@ -174,6 +198,7 @@ describe("saving and replaying", () => {
         ])[] = [
           ["message", messageBytes, Message.decode],
           ["played", playedBytes, Message.decodePlayed],
+          ["played", aheadBytes, Message.decodePlayed],
           ["turn", turnBytes, Message.decodeTurn],
           ["made", madeBytes, Message.decodeMade],
           ["ask", askBytes, Message.decodeAsk],
@@ -181,6 +206,7 @@ describe("saving and replaying", () => {
           ["piece", pieceBytes, Message.decodePiece],
           ["have", haveBytes, Message.decodeHave],
           ["gone", goneBytes, Message.decodeGone],
+          ["pace", paceBytes, Message.decodePace],
         ];
         for (const [kind, bytes] of kinds) {
           for (const [other, , decode] of kinds) {
