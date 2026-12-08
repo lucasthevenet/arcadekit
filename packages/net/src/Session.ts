@@ -842,7 +842,7 @@ export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
   readonly awayFor: number;
 }> {
   override get message(): string {
-    return `${this.peers.join(", ")} went away and did not come back within ${this.awayFor} ms, so the game cannot go on.`;
+    return `${this.peers.join(", ")} stayed away longer than ${this.awayFor} ms, so the game cannot go on.`;
   }
 }
 

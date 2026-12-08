@@ -1007,7 +1007,7 @@ describe("a session connected to a channel", () => {
             );
             expect(thrown).toBeInstanceOf(Session.AwayTooLong);
             expect(String(thrown)).toContain(
-              "grace went away and did not come back within 1000 ms, so the game cannot go on."
+              "grace stayed away longer than 1000 ms, so the game cannot go on."
             );
           })
         );
