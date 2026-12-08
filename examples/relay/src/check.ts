@@ -15,7 +15,7 @@
 import { Lobby, Message, Relay, Room, Session } from "@arcadekit/net";
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
 import { Action, App, Field, Seed, Singleton, World } from "arcadekit";
-import { Console, Effect, Fiber, Random, Schema, Stream } from "effect";
+import { Console, Effect, Exit, Fiber, Random, Schema, Stream } from "effect";
 
 const base = process.argv[2];
 if (base === undefined) {
@@ -215,13 +215,30 @@ const check = Effect.gen(function* () {
   );
 
   // --- what is said to one peer reaches it alone -------------------------------
+  // The bystander is a socket with no room, which would drop on arrival
+  // what was said to another: it keeps what each envelope the relay passes
+  // it says.
   const whispers = `${room}-whispers`;
-  const [speaker, listener, bystander] = yield* Effect.forEach(
-    ["ada", "grace", "edsger"],
-    (peer) =>
-      Effect.flatMap(joinAs(peer, whispers), (joined) =>
-        joined.channel("check")
-      )
+  const overheard: (number | undefined)[] = [];
+  let present = false;
+  const bystander = new WebSocket(
+    Relay.address(base, { room: whispers, peer: "edsger" })
+  );
+  bystander.binaryType = "arraybuffer";
+  bystander.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (event.data === Message.encodeNotice({ joined: "edsger" })) {
+      present = true;
+    } else if (event.data instanceof ArrayBuffer) {
+      const envelope = Message.decodeEnvelope(new Uint8Array(event.data));
+      if (Exit.isSuccess(envelope) && envelope.value.bytes !== undefined) {
+        overheard.push(envelope.value.bytes[0]);
+      }
+    }
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(() => bystander.close()));
+  yield* until(() => present, "let edsger's socket in");
+  const [speaker, listener] = yield* Effect.forEach(["ada", "grace"], (peer) =>
+    Effect.flatMap(joinAs(peer, whispers), (joined) => joined.channel("check"))
   );
   const bytesOf = (from: Room.Channel) =>
     Effect.map(from.receive(), (arrived) =>
@@ -230,15 +247,12 @@ const check = Effect.gen(function* () {
   yield* speaker!.send(new Uint8Array([1]), { to: "grace" });
   yield* speaker!.send(new Uint8Array([2]));
   const heard: (number | undefined)[] = [];
-  const overheard: (number | undefined)[] = [];
   for (let i = 0; i < 400 && (heard.length < 2 || overheard.length < 1); i++) {
     heard.push(...(yield* bytesOf(listener!)));
-    overheard.push(...(yield* bytesOf(bystander!)));
     yield* wait(10);
   }
   // Long enough for a whisper that went astray to arrive.
   yield* wait(100);
-  overheard.push(...(yield* bytesOf(bystander!)));
   if (heard.join() !== "1,2" || overheard.join() !== "2") {
     return yield* Effect.die(
       new Error(
