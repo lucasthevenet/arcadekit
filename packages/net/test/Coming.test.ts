@@ -556,7 +556,7 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
 const SEEDS = [1, 2, 3, 6, 10, 148];
 
 /** The same, with the host waiting four seconds. */
-const SEEDS_4S = [6, 15];
+const SEEDS_4S = [6, 15, 232];
 
 /** The sweep `COMING` asks for, if any: see the top of the file. */
 const ASKED = process.env["COMING"];
