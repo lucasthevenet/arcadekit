@@ -1164,27 +1164,27 @@ export const order = <E, HU>(
           // whenever the answer before went. One in the game is said
           // nothing of an ask of its name before the one it came in with.
           const member = members.get(peer);
-          const no = refused.get(peer);
-          const letGo = lost.get(peer);
           if (pending.has(peer)) {
             if (answered.get(peer) !== calls) {
               answered.set(peer, calls);
               answering.push(peer);
             }
-          } else if (member !== undefined) {
-            // Its save and the turns it is missing, below.
-          } else if (no !== undefined) {
-            if (answered.get(peer) !== calls) {
-              answered.set(peer, calls);
-              refusing.push({ peer, refused: no.refused });
+          } else if (member === undefined) {
+            const no = refused.get(peer);
+            const letGo = lost.get(peer);
+            if (no !== undefined) {
+              if (answered.get(peer) !== calls) {
+                answered.set(peer, calls);
+                refusing.push({ peer, refused: no.refused });
+              }
+            } else if (
+              letGo !== undefined &&
+              !quit.has(peer) &&
+              told.get(peer) !== calls
+            ) {
+              told.set(peer, calls);
+              going.push({ peer, id: letGo.id });
             }
-          } else if (
-            letGo !== undefined &&
-            !quit.has(peer) &&
-            told.get(peer) !== calls
-          ) {
-            told.set(peer, calls);
-            going.push({ peer, id: letGo.id });
           }
           if (member === undefined) {
             continue;

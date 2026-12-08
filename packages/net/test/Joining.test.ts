@@ -982,6 +982,10 @@ describe("the host's admit", () => {
         const asking = yield* Effect.orDie(
           Message.encodeAsk({ ...askIn(said), id: 4242 })
         );
+        const anew = yield* Effect.orDie(
+          Message.encodeAsk({ ...askIn(said), id: 4243 })
+        );
+        let asked = 0;
         const answers: readonly (readonly [
           string,
           () => Effect.Effect<boolean>,
@@ -990,6 +994,13 @@ describe("the host's admit", () => {
           ["there", () => Effect.never, Message.decodeMade],
           ["refused", () => Effect.succeed(false), Message.decodeRefused],
           ["gone", () => Effect.succeed(true), Message.decodeGone],
+          // Let in and let go, then refused under a new ask: the refusal is
+          // what her host answered her last.
+          [
+            "refused anew",
+            () => Effect.sync(() => asked++ === 0),
+            Message.decodeRefused,
+          ],
         ];
         for (const [answer, admit, decode] of answers) {
           yield* Effect.scoped(
@@ -999,13 +1010,18 @@ describe("the host's admit", () => {
               const mallory = yield* (yield* hub.join("mallory")).channel(
                 "hall"
               );
-              const heard = Effect.map(
-                mallory.receive(),
-                (all) =>
-                  all.filter(
-                    (one) => "bytes" in one && Exit.isSuccess(decode(one.bytes))
-                  ).length
-              );
+              let gone = 0;
+              const heard = Effect.map(mallory.receive(), (all) => {
+                const said = all.flatMap((one) =>
+                  "bytes" in one ? [one.bytes] : []
+                );
+                gone += said.filter((bytes) =>
+                  Exit.isSuccess(Message.decodeGone(bytes))
+                ).length;
+                return said.filter((bytes) => Exit.isSuccess(decode(bytes)))
+                  .length;
+              });
+              const again = answer === "refused anew" ? anew : asking;
               /** Steps the hub and its host, and lets `admit` run between. */
               const pace = Effect.fnUntraced(function* (steps: number) {
                 for (let step = 0; step < steps; step++) {
@@ -1013,7 +1029,7 @@ describe("the host's admit", () => {
                   yield* Effect.yieldNow;
                 }
               });
-              if (answer === "gone") {
+              if (answer === "gone" || answer === "refused anew") {
                 // Let in, she says nothing more, and her host lets her go.
                 yield* mallory.send(asking, { to: "arena" });
                 yield* pace(3 * HZ);
@@ -1022,7 +1038,7 @@ describe("the host's admit", () => {
                 ]);
                 yield* mallory.receive();
               }
-              yield* mallory.send(asking, { to: "arena" });
+              yield* mallory.send(again, { to: "arena" });
               yield* pace(6);
               expect(yield* heard, answer).toBe(1);
               // Her socket drops and is back, well within the second her
@@ -1041,9 +1057,12 @@ describe("the host's admit", () => {
               hub.disconnect("mallory");
               yield* pace(1);
               hub.reconnect("mallory");
-              yield* mallory.send(asking, { to: "arena" });
+              yield* mallory.send(again, { to: "arena" });
               yield* pace(4);
               expect(yield* heard, answer).toBe(1);
+              if (answer === "refused anew") {
+                expect(gone, answer).toBe(0);
+              }
             })
           );
         }
