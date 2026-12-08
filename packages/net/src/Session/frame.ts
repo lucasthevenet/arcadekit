@@ -46,18 +46,19 @@ export const PIECE = FRAME - 64;
 export const MOST_ID = 2_147_483_647;
 
 // The codecs `Message.encodeTurn`, `encodePlayed`, `encodeAsk`,
-// `encodeMade` and `encodeRefused` write with.
+// `encodeHave`, `encodeMade` and `encodeRefused` write with.
 const turnCodec = SchemaBinary.toCodec(Message.Turn, { fingerprint: true });
 const playedCodec = SchemaBinary.toCodec(Message.Played, { fingerprint: true });
 const askCodec = SchemaBinary.toCodec(Message.Ask, { fingerprint: true });
+const haveCodec = SchemaBinary.toCodec(Message.Have, { fingerprint: true });
 const madeCodec = SchemaBinary.toCodec(Message.Made, { fingerprint: true });
 const refusedCodec = SchemaBinary.toCodec(Message.Refused, {
   fingerprint: true,
 });
 
 /**
- * How many bytes a value takes in its JSON form, which is how an ask carries
- * a hello and a refusal carries why.
+ * How many bytes a value takes in its JSON form, which is how a refusal
+ * carries why, and an ask a hello.
  *
  * @internal
  */
@@ -118,3 +119,65 @@ export const playedLength = (
   played: Message.Played
 ): Exit.Exit<number, Schema.SchemaError> =>
   Exit.map(Schema.encodeExit(playedCodec)(played), (bytes) => bytes.length);
+
+/**
+ * Where a frame's fingerprint begins: after how long it is, a whole number
+ * of a byte for each 7 bits, and the byte that says it has a fingerprint.
+ */
+const printed = (bytes: Uint8Array): number => {
+  let at = 0;
+  while (at < bytes.length && bytes[at]! >= 0x80) {
+    at++;
+  }
+  return at + 2;
+};
+
+/**
+ * The fingerprint of the frames of one kind, from one of them: none, which
+ * no frame has, when it can't be written.
+ */
+const print = (written: Exit.Exit<Uint8Array, unknown>): Uint8Array =>
+  Exit.match(written, {
+    onFailure: () => new Uint8Array(),
+    onSuccess: (bytes) => {
+      const at = printed(bytes);
+      return bytes.slice(at, at + 8);
+    },
+  });
+
+/** What a peer says to its host that the host reads. */
+export type Kind = "played" | "have" | "ask";
+
+const prints: ReadonlyArray<readonly [Kind, Uint8Array]> = [
+  [
+    "played",
+    print(Schema.encodeExit(playedCodec)({ first: 0, actions: [], heard: 0 })),
+  ],
+  ["have", print(Schema.encodeExit(haveCodec)({ id: 0, have: 0 }))],
+  ["ask", print(Schema.encodeExit(askCodec)({ id: 0, game: 0, hz: 1 }))],
+];
+
+/**
+ * Which of what a peer says to its host a frame is, by its fingerprint,
+ * without decoding it: the one decoder that may read it. Undefined for any
+ * other frame.
+ *
+ * @internal
+ */
+export const kindOf = (bytes: Uint8Array): Kind | undefined => {
+  const at = printed(bytes);
+  if (bytes.length < at + 8) {
+    return undefined;
+  }
+  for (let kind = 0; kind < prints.length; kind++) {
+    const [name, fingerprint] = prints[kind]!;
+    let same = true;
+    for (let i = 0; i < 8 && same; i++) {
+      same = bytes[at + i] === fingerprint[i];
+    }
+    if (same) {
+      return name;
+    }
+  }
+  return undefined;
+};

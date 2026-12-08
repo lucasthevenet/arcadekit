@@ -242,10 +242,11 @@ export const Ask = Schema.Struct({
   /** What the peer's game data is, as `Made` has it. Omitted when it gave none. */
   alike: Schema.optionalKey(Schema.String),
   /**
-   * What the game asks of a newcomer, in JSON form, as `Session.entry`'s
-   * `hello` describes it. Omitted for a game with no entry.
+   * What the game asks of a newcomer, as `Session.entry`'s `hello`
+   * describes it: its JSON text, in UTF-8, which the host reads only for an
+   * ask it decides on. Omitted for a game with no entry.
    */
-  hello: Schema.optionalKey(Schema.Unknown),
+  hello: Schema.optionalKey(Schema.Uint8Array),
   /** Whether the peer comes to watch: it is in the game for nobody. */
   watch: Schema.optionalKey(Schema.Literal(true)),
 });

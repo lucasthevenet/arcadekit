@@ -596,6 +596,77 @@ describe("the host's admit", () => {
   );
 
   it.effect(
+    "hears a copy of an ask it decides on without reading its hello: copies whose hello it can't read keep the ask, and admit has the first's",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const hellos: string[] = [];
+        let interrupted = 0;
+        const host = yield* doorman(
+          hub,
+          ({ hello }) =>
+            hello.ticket === "spy"
+              ? Effect.succeed(false)
+              : Effect.sync(() => {
+                  hellos.push(hello.ticket);
+                }).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() => {
+                      interrupted++;
+                    })
+                  )
+                ),
+          1500
+        );
+        // A spy asks once as a peer that joins does, to learn what the game
+        // is, then Eve writes her asks herself.
+        const said: Uint8Array[] = [];
+        yield* until(
+          hub,
+          [host],
+          [
+            Effect.scoped(
+              Effect.flatMap(hub.join("spy"), (room) =>
+                Session.join(Hallway, saying(room, said), {
+                  channel: "hall",
+                  host: "arena",
+                  hz: HZ,
+                  entry: Ticket,
+                  hello: { ticket: "spy" },
+                })
+              )
+            ),
+          ]
+        );
+        const ask = askIn(said);
+        const eve = yield* (yield* hub.join("eve")).channel("hall");
+        yield* eve.send(
+          yield* Effect.orDie(
+            Message.encodeAsk({
+              ...ask,
+              id: 77,
+              hello: helloOf({ ticket: "first" }),
+            })
+          ),
+          { to: "arena" }
+        );
+        // Then copies, each with a hello that is no JSON, twice its
+        // host's awayFor.
+        const copy = yield* Effect.orDie(
+          Message.encodeAsk({ ...ask, id: 77, hello: new Uint8Array([123]) })
+        );
+        for (let step = 0; step < 3 * HZ; step++) {
+          yield* eve.send(copy, { to: "arena" });
+          yield* walk(hub, [host], 1);
+          yield* eve.receive();
+        }
+        expect(hellos).toEqual(["first"]);
+        expect(interrupted).toBe(0);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "keeps a peer asking, the same ask once a second, while an admit slower than its awayFor runs, as it hears from its host twice a second, runs admit once for it, and lets it in",
     () =>
       Effect.gen(function* () {
@@ -1225,6 +1296,10 @@ const reasoned = (
     });
   });
 
+/** A hello as an ask carries it: its JSON text, in UTF-8. */
+const helloOf = (value: unknown): Uint8Array =>
+  new TextEncoder().encode(JSON.stringify(value));
+
 /**
  * The longest ticket a peer may ask with, in characters: its ask, with the
  * greatest number a peer draws for one, takes a frame. `ask` is an ask of the
@@ -1237,7 +1312,7 @@ const longestTicket = Effect.fnUntraced(function* (ask: Message.Ask) {
         Message.encodeAsk({
           ...ask,
           id: MOST_ID,
-          hello: { ticket: "a".repeat(characters) },
+          hello: helloOf({ ticket: "a".repeat(characters) }),
         })
       ),
       (bytes) => bytes.length
@@ -1328,7 +1403,7 @@ describe("what a peer says as it asks, and what the host refuses it with", () =>
           ]
         );
         expect(Exit.isSuccess(ada!.exit)).toBe(true);
-        expect(askIn(said.get("ada")!).hello).toEqual({ ticket });
+        expect(askIn(said.get("ada")!).hello).toEqual(helloOf({ ticket }));
         expect(
           Math.max(...said.get("ada")!.map((bytes) => bytes.length))
         ).toBeLessThanOrEqual(FRAME);
@@ -2877,9 +2952,12 @@ const slowly = (
               receives++;
               const now: (Room.Said | Message.Notice)[] = [];
               for (const one of all) {
-                const piece =
-                  "bytes" in one ? Message.decodePiece(one.bytes) : undefined;
-                if (piece === undefined || Exit.isFailure(piece)) {
+                if (!("bytes" in one)) {
+                  now.push(one);
+                  continue;
+                }
+                const piece = Message.decodePiece(one.bytes);
+                if (Exit.isFailure(piece)) {
                   now.push(one);
                 } else if (!seen.has(piece.value.at)) {
                   seen.add(piece.value.at);

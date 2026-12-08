@@ -1130,7 +1130,12 @@ export const host = <
           hello:
             given === undefined
               ? undefined
-              : (said) => Schema.decodeUnknownExit(given.hello)(said),
+              : (said) =>
+                  Schema.decodeUnknownExit(Schema.fromJsonString(given.hello))(
+                    said === undefined
+                      ? undefined
+                      : new TextDecoder().decode(said)
+                  ),
           refusal:
             given === undefined
               ? undefined
@@ -1306,8 +1311,12 @@ export const join = <
     const hello =
       given === undefined
         ? undefined
-        : yield* Effect.orDie(
-            Schema.encodeUnknownEffect(given.hello)(options.hello)
+        : new TextEncoder().encode(
+            yield* Effect.orDie(
+              Schema.encodeUnknownEffect(Schema.fromJsonString(given.hello))(
+                options.hello
+              )
+            )
           );
     const bare: Message.Ask = {
       // A number of its own for this ask, which a crash doesn't repeat.

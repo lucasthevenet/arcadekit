@@ -13,6 +13,7 @@ import {
   MOST_ID,
   PIECE,
   jsonLength,
+  kindOf,
   playedLength,
   refusedLength,
   turnLength,
@@ -269,7 +270,10 @@ export interface HostOptions {
   readonly plays: boolean;
   readonly awayFor: number;
   readonly handles: ReadonlySet<string>;
-  readonly hello: ((said: unknown) => Exit.Exit<unknown, unknown>) | undefined;
+  /** Reads a peer's hello from its JSON text, as its ask carries it. */
+  readonly hello:
+    | ((said: Uint8Array | undefined) => Exit.Exit<unknown, unknown>)
+    | undefined;
   readonly refusal:
     | ((refusal: unknown) => Exit.Exit<unknown, unknown>)
     | undefined;
@@ -1067,22 +1071,40 @@ export const order = <E, HU>(
       if (ended !== undefined) {
         return false;
       }
-      const played = Message.decodePlayed(bytes);
-      if (Exit.isSuccess(played)) {
-        took(from, played.value);
-        return true;
+      // One decoder, the one for the kind the frame says it is.
+      const kind = kindOf(bytes);
+      switch (kind) {
+        case "played": {
+          const played = Message.decodePlayed(bytes);
+          if (Exit.isFailure(played)) {
+            return false;
+          }
+          took(from, played.value);
+          return true;
+        }
+        case "have": {
+          const have = Message.decodeHave(bytes);
+          if (Exit.isFailure(have)) {
+            return false;
+          }
+          had(from, have.value);
+          return true;
+        }
+        case "ask": {
+          const ask = Message.decodeAsk(bytes);
+          if (Exit.isFailure(ask)) {
+            return false;
+          }
+          asked(from, ask.value);
+          return true;
+        }
+        case undefined:
+          return false;
+        default: {
+          const never: never = kind;
+          return never;
+        }
       }
-      const have = Message.decodeHave(bytes);
-      if (Exit.isSuccess(have)) {
-        had(from, have.value);
-        return true;
-      }
-      const ask = Message.decodeAsk(bytes);
-      if (Exit.isSuccess(ask)) {
-        asked(from, ask.value);
-        return true;
-      }
-      return false;
     },
     outgoing: () =>
       Effect.suspend(() => {
@@ -1494,7 +1516,10 @@ export const follow = <E, HU>(
       if (from !== host) {
         // A peer that asks this one in, which isn't its host: it is told
         // who is, once a second at most.
-        if (Exit.isFailure(Message.decodeAsk(bytes))) {
+        if (
+          kindOf(bytes) !== "ask" ||
+          Exit.isFailure(Message.decodeAsk(bytes))
+        ) {
           return false;
         }
         const last = answered.get(from);

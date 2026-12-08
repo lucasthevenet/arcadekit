@@ -4,6 +4,7 @@ import { Effect, Exit } from "effect";
 
 import { failure, unwrap } from "../../arcadekit/test/checks.ts";
 import { Message } from "../src/index.ts";
+import { kindOf } from "../src/Session/frame.ts";
 
 describe("saving and replaying", () => {
   it.effect(
@@ -113,11 +114,11 @@ describe("saving and replaying", () => {
           game: 99,
           hz: 60,
           alike: "v1",
-          hello: { ticket: "t-1" },
+          hello: new TextEncoder().encode(JSON.stringify({ ticket: "t-1" })),
           watch: true as const,
         };
         const askBytes =
-          "28213f52d1d428b3de9807feffffff0fc601107b227469636b6574223a22742d31227d027631017801";
+          "282170f2f96e28e08d1307feffffff0fc601107b227469636b6574223a22742d31227d027631017801";
         expect(hex(yield* Message.encodeAsk(ask))).toBe(askBytes);
         expect(Message.decodeAsk(bytesOf(askBytes))).toEqual(Exit.succeed(ask));
         const refused = { id: 3, refusal: { _tag: "Full", seats: 8 } };
@@ -189,6 +190,24 @@ describe("saving and replaying", () => {
             ).toBe(kind === other);
           }
         }
+        // A host tells what a peer says to it by its fingerprint alone, at
+        // any length, to decode it once.
+        for (const [kind, bytes] of kinds) {
+          expect(kindOf(bytesOf(bytes)), kind).toBe(
+            kind === "played" || kind === "have" || kind === "ask"
+              ? kind
+              : undefined
+          );
+        }
+        for (const size of [100, 20_000]) {
+          const long = yield* Message.encodeAsk({
+            ...ask,
+            hello: new Uint8Array(size),
+          });
+          expect(long.length).toBeGreaterThan(size);
+          expect(kindOf(long)).toBe("ask");
+        }
+        expect(kindOf(new Uint8Array())).toBe(undefined);
 
         // An envelope is read by relays deployed on their own, which a change
         // of its layout would have to be deployed with.

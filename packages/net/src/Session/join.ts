@@ -6,7 +6,7 @@ import * as Message from "../Message.ts";
 import type { Made, Turn } from "../Message.ts";
 import type * as Room from "../Room.ts";
 import { AwayTooLong, Dropped, JoinRefused } from "../Session.ts";
-import { FRAME, MOST_ID, askLength, jsonLength } from "./frame.ts";
+import { FRAME, MOST_ID, askLength } from "./frame.ts";
 
 /** How many pieces a peer that comes in takes before it says what it has. */
 const TELL = 8;
@@ -24,7 +24,7 @@ export const fits = (me: string, ask: Message.Ask): Effect.Effect<void> =>
     if (Exit.isFailure(length) || length.value <= FRAME) {
       return Effect.void;
     }
-    const size = jsonLength(ask.hello);
+    const size = ask.hello?.length ?? 0;
     const beside =
       ask.alike === undefined
         ? ""
