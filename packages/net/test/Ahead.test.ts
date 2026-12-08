@@ -567,6 +567,71 @@ describe("a peer of a host that runs ahead", () => {
   );
 
   it.effect(
+    "stops with Drift.Drifted on the tick a turn made it differ, though it ran that tick as it caught up with its host's turns after a hitch",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 9 });
+        // Once all are in, the first turn with an action in it reaches ada
+        // without it.
+        let armed = false;
+        let forged: number | undefined;
+        const dropped: Arrived = (said) => {
+          const turn = Message.decodeTurn(said.bytes);
+          if (
+            !armed ||
+            forged !== undefined ||
+            Exit.isFailure(turn) ||
+            turn.value.actions.length === 0
+          ) {
+            return Effect.succeed(said);
+          }
+          forged = turn.value.tick;
+          return Message.encodeTurn({ ...turn.value, actions: [] }).pipe(
+            Effect.map((bytes) => ({ from: said.from, bytes })),
+            Effect.orDie
+          );
+        };
+        const seats = yield* seated(hub, ["arena", "ada", "grace"], "arena", {
+          ahead: 8,
+          arrived: { ada: dropped },
+        });
+        const [host, ada, grace] = seats as [Seat, Seat, Seat];
+        yield* play(hub, seats, 2 * HZ);
+        armed = true;
+        let stopped: unknown;
+        let at = 0;
+        for (let step = 0; step < 60; step++) {
+          hub.step();
+          if (step === 6) {
+            yield* grace.connected.app.enqueue(Drop, { by: "grace", value: 4 });
+          }
+          for (const seat of seats) {
+            // Ada stops for 18 steps, and runs the turn it was sent without
+            // the drop with the turns it caught up with, sure of each.
+            if (seat === ada && (stopped !== undefined || step < 18)) {
+              continue;
+            }
+            const exit = yield* Effect.exit(seat.connected.tick());
+            if (Exit.isFailure(exit)) {
+              expect(seat).toBe(ada);
+              stopped = Cause.squash(exit.cause);
+              at = ada.connected.app.time.tick;
+            }
+          }
+        }
+        expect(forged).toBeDefined();
+        expect(stopped).toBeInstanceOf(Drift.Drifted);
+        const drifted = stopped as Drift.Drifted;
+        expect(drifted.tick).toBe(forged! + 1);
+        // It ran no tick past it.
+        expect(at).toBe(drifted.tick);
+        expect(ada.connected.drifted).toBe(drifted);
+        yield* settle(hub, host, [host, grace]);
+        expectSure(host, grace);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "finds no drift in 2,000 ticks of guesses gone wrong, over a wire that brings some frames twice and holds some back, and each peer's recording plays back alone",
     () =>
       Effect.gen(function* () {
