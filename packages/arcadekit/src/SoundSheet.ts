@@ -41,14 +41,41 @@ export class Entry {
  */
 export const soundsOf = new WeakMap<Sheet, Readonly<Record<string, Clip>>>();
 
+// Of each speaker that those who open one output play into, by the channel,
+// which of their own speakers told it last.
+const tellers = new WeakMap<Speaker, Map<string, Speaker>>();
+
 /**
- * Of a speaker that passes what it is told on to one that others pass on to
- * too, that one: each speaker that `Audio.layerSound` opens passes on to the
- * page's. Their channels are the same.
+ * Hands one who opens an output a speaker of their own, which plays into
+ * `shared` as everyone else's does: a silence it tells a channel that
+ * another told something since is dropped, since what plays there is that
+ * one's. It sleeps when `shared` does.
  *
  * @internal
  */
-export const passesTo = new WeakMap<Speaker, Speaker>();
+export const handOut = (shared: Speaker): Speaker => {
+  let last = tellers.get(shared);
+  if (last === undefined) {
+    last = new Map();
+    tellers.set(shared, last);
+  }
+  const told = last;
+  const own: Speaker = {
+    play: (cue, options, ended) => shared.play(cue, options, ended),
+    music(channel, track, options) {
+      if (track !== undefined) {
+        told.set(channel, own);
+      } else if (told.get(channel) === own || !told.has(channel)) {
+        told.delete(channel);
+      } else {
+        return;
+      }
+      shared.music(channel, track, options);
+    },
+    asleep: () => shared.asleep?.() === true,
+  };
+  return own;
+};
 
 /**
  * Says of a layer that what it provides plays the sheets of `P`. `Plays`
