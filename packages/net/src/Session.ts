@@ -921,7 +921,9 @@ export interface HostOptions<
    * say nothing before the host issues `Session.Left` from it, vanished, and
    * forgets it. 60,000 by default. A peer says how far it has the turns
    * once a second however little it plays, so one that says nothing has
-   * gone; one back sooner catches up.
+   * gone; one back sooner catches up. Give it more than a second, and more
+   * than a trip over the wire on top: a host that waits a second at most
+   * forgets every peer.
    */
   readonly awayFor?: number;
   /**

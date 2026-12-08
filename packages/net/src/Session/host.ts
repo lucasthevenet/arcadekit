@@ -444,6 +444,10 @@ export const order = <E, HU>(
       forget();
     }
     if (member.watch) {
+      // Nothing it issues is applied: it goes as soon as it says it leaves.
+      if (played.last === true) {
+        member.last = member.sender.next;
+      }
       return;
     }
     const { actions, first: number } = played;
@@ -1083,21 +1087,12 @@ export const follow = <E, HU>(
     }
   }
 
-  const tick = Effect.gen(function* () {
-    calls++;
-    if (dropped !== undefined) {
-      return yield* Exit.fail(dropped);
-    }
-    const stopped = drift.drifted;
-    if (stopped !== undefined) {
-      return yield* Exit.fail(stopped);
-    }
-    if (left) {
-      return false;
-    }
-    yield* app.input();
-    // A watcher is in the game for nobody, a peer that leaves issues
-    // nothing more, and the kit alone issues its own actions.
+  /**
+   * Takes what its player issued since: a watcher is in the game for
+   * nobody, a peer that leaves issues nothing more, and the kit alone issues
+   * its own actions. It dies on an action too large for a turn.
+   */
+  const gather = Effect.gen(function* () {
     const fresh = yield* Effect.orDie(
       Effect.forEach(
         issued
@@ -1111,6 +1106,22 @@ export const follow = <E, HU>(
       return yield* Effect.die(tooLarge(me, large));
     }
     unsure.push(...fresh);
+  });
+
+  const tick = Effect.gen(function* () {
+    calls++;
+    if (dropped !== undefined) {
+      return yield* Exit.fail(dropped);
+    }
+    const stopped = drift.drifted;
+    if (stopped !== undefined) {
+      return yield* Exit.fail(stopped);
+    }
+    if (left) {
+      return false;
+    }
+    yield* app.input();
+    yield* gather;
     feed();
     let ran = 0;
     for (
@@ -1231,13 +1242,17 @@ export const follow = <E, HU>(
         return sending;
       }),
     awaits: (peer) => peer === host && !left,
-    leave: Effect.sync(() => {
-      if (!leaving) {
-        leaving = true;
-        // How many it issued in all, which the host takes all of first.
-        say(found + unsure.length, []);
-      }
-    }),
+    leave: Effect.suspend(() =>
+      leaving
+        ? Effect.void
+        : // What its player issued before it left goes too.
+          Effect.map(gather, () => {
+            leaving = true;
+            // How many it issued in all, which the host takes all of first.
+            feed();
+            say(found + unsure.length, []);
+          })
+    ),
     left: () => left,
     ticksAsItLeaves: true,
   };

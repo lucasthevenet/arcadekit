@@ -113,6 +113,24 @@ export const counting = (
     })),
 });
 
+/** A room whose channels add each frame they send to `said`, as they send it. */
+export const saying = (room: Room.Room, said: Uint8Array[]): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      receive: channel.receive,
+      send: (bytes, options) =>
+        Effect.suspend(() => {
+          said.push(bytes);
+          return channel.send(bytes, options);
+        }),
+    })),
+});
+
 /** Rooms peers join, and a step of what is on its way between them. */
 export type Rooms = Pick<Hub.Hub, "join" | "step">;
 
