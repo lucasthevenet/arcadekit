@@ -364,6 +364,10 @@ export default defineConfig({
         "packages/arcadekit/src/App/Inbox.ts",
         // The runs of the stages, which were in App.ts.
         "packages/arcadekit/src/App/Loop.ts",
+        // Where a system's run, condition and otherwise shed `Sim`, which a
+        // cast claims away: nothing reads `Sim`, and providing it would copy
+        // the fiber's services on every run of every system.
+        "packages/arcadekit/src/SystemBuild.ts",
       ],
       rules: {
         "effecttsgo/any-unknown-in-error-context": "off",
