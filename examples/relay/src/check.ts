@@ -2,8 +2,8 @@
  * Checks a relay, wherever it runs: two peers of a small game play through
  * it and have to end on the same world, two peers that know only the room
  * meet in its lobby, agree on a map and a seed, and play the same game, the
- * relay has to refuse a name that is taken and a message in another's name,
- * and it has to tell a room who joined it and who left.
+ * relay has to refuse a name that is taken and an envelope in another's
+ * name, and it has to tell a room who joined it and who left.
  *
  *   bun run --cwd examples/relay check ws://localhost:8787
  *
@@ -11,10 +11,10 @@
  * the Node relay of `examples/relay`, the Worker of
  * `examples/relay-cloudflare` with `/rooms` after it, or one of your own.
  */
-import { Lobby, Message, Relay, Session, Transport } from "@arcadekit/net";
+import { Lobby, Message, Relay, Room, Session } from "@arcadekit/net";
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
 import { Action, App, Field, Seed, Singleton, World } from "arcadekit";
-import { Console, Effect, Fiber, Random, Result, Schema } from "effect";
+import { Console, Effect, Fiber, Random, Schema, Stream } from "effect";
 
 const base = process.argv[2];
 if (base === undefined) {
@@ -46,26 +46,19 @@ const tip = Action.handler(Tip, function* ({ amount }, { from }) {
 const wait = (ms: number) =>
   Effect.promise(() => new Promise((r) => setTimeout(r, ms)));
 
-/** A peer's own transport, for as long as the scope it is opened in. */
-const listenAs = (peer: string, inRoom = room) =>
-  Transport.listen.pipe(
-    Effect.provide(
-      Transport.layerWebSocket(Relay.address(base, { room: inRoom, peer }))
-    )
-  );
+/** A peer in a room of the relay, for as long as the scope it joins in. */
+const joinAs = (peer: string, inRoom = room) =>
+  Room.join({ relay: base, room: inRoom, me: peer });
 
-/** Waits until a transport's socket has closed, and gives why. */
-const closed = (transport: Transport.Listener) =>
+/** Waits, a few milliseconds at a time, until something holds. */
+const until = (holds: () => boolean, what: string) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      // A transport whose socket has closed fails, and says why.
-      const heard = yield* Effect.result(transport.receive());
-      if (Result.isFailure(heard)) {
-        return heard.failure;
-      }
+    for (let i = 0; i < 400 && !holds(); i++) {
       yield* wait(10);
     }
-    return yield* Effect.die(new Error("the relay left the socket open"));
+    if (!holds()) {
+      return yield* Effect.die(new Error(`the relay never did this: ${what}`));
+    }
   });
 
 const check = Effect.gen(function* () {
@@ -79,14 +72,9 @@ const check = Effect.gen(function* () {
       hz: 30,
     }).pipe(Seed.withSeed(0));
     // Held in the check's scope, which closes each when the check ends.
-    const connected = yield* Effect.acquireRelease(
-      Transport.connect(session).pipe(
-        Effect.provide(
-          Transport.layerWebSocket(Relay.address(base, { room, peer }))
-        )
-      ),
-      (made) => made.close
-    );
+    const connected = yield* Session.connect(session, yield* joinAs(peer), {
+      channel: "check",
+    });
     seats.push({ peer, app: session.app, session, connected });
   }
   const [ada, grace] = seats as [(typeof seats)[0], (typeof seats)[0]];
@@ -138,17 +126,11 @@ const check = Effect.gen(function* () {
   const met = [];
   for (let i = 0; i < 2; i++) {
     const me = `peer-${(yield* Random.nextIntBetween(0, 2_147_483_647)).toString(36)}`;
-    const lobby = yield* Lobby.join({
-      me,
+    const lobby = yield* Lobby.join(yield* joinAs(me, lobbyRoom), {
+      channel: "check",
       players: 2,
       settings: Settings,
-    }).pipe(
-      Effect.provide(
-        Transport.layerWebSocket(
-          Relay.address(base, { room: lobbyRoom, peer: me })
-        )
-      )
-    );
+    });
     met.push(lobby);
   }
   const [first, second] = met as [(typeof met)[0], (typeof met)[0]];
@@ -197,10 +179,7 @@ const check = Effect.gen(function* () {
     }).pipe(Seed.withSeed(seed));
     played.push({
       session,
-      connected: yield* Effect.acquireRelease(
-        lobby.connect(session),
-        (made) => made.close
-      ),
+      connected: yield* lobby.connect(session),
     });
   }
   for (let round = 0; round < 40; round++) {
@@ -237,7 +216,7 @@ const check = Effect.gen(function* () {
   // --- a name that is taken ---------------------------------------------------
   // A host either closes the socket and says why, or turns the request
   // away before there is a socket, which a peer sees as no connection.
-  const taken = yield* closed(yield* listenAs("ada"));
+  const taken = yield* Effect.flip(joinAs("ada"));
   if (taken.reason !== "name taken" && taken.code !== 1006) {
     return yield* Effect.die(
       new Error(`a second "ada" was closed with: ${taken.message}`)
@@ -249,40 +228,78 @@ const check = Effect.gen(function* () {
       : `✓ a second peer of the same name was refused (${taken.code}: ${taken.reason})`
   );
 
-  // --- a message in another's name --------------------------------------------
+  // --- an envelope in another's name ------------------------------------------
   const other = `${room}-liar`;
-  const honest = yield* listenAs("grace", other);
-  const liar = yield* listenAs("ada", other);
-  yield* wait(300);
-  const forged: Message.Message = { from: "grace", tick: 0, actions: [] };
-  yield* liar.send(forged);
-  const refused = yield* closed(liar);
-  yield* wait(100);
-  const told = yield* honest.receive();
+  const honest = yield* joinAs("grace", other);
+  // Who grace's room says is in it, each time that changes.
+  const seen: (readonly string[])[] = [];
+  yield* Effect.forkScoped(
+    Stream.runForEach(honest.changes, (members) =>
+      Effect.sync(() => seen.push(members))
+    )
+  );
+  const listening = yield* honest.channel("check");
+  // A socket the relay lets in as ada, which then sends an envelope that says
+  // it is from grace, as no room does.
+  const forged = yield* Message.encodeEnvelope({
+    from: "grace",
+    channel: "check",
+    toggles: 1,
+    bytes: yield* Message.encode({ from: "grace", tick: 0, actions: [] }),
+  });
+  const refused = yield* Effect.callback<{
+    readonly code: number;
+    readonly reason: string;
+  }>((resume) => {
+    const liar = new WebSocket(
+      Relay.address(base, { room: other, peer: "ada" })
+    );
+    liar.addEventListener("message", (event) => {
+      if (event.data === Message.encodeNotice({ joined: "ada" })) {
+        liar.send(forged);
+      }
+    });
+    liar.addEventListener("close", (event) => {
+      resume(Effect.succeed({ code: event.code, reason: event.reason }));
+    });
+    return Effect.sync(() => liar.close());
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "10 seconds",
+      orElse: () =>
+        Effect.die(
+          new Error(
+            "the relay never closed a socket that spoke for another, or never told it that it was let in, as a relay older than this check doesn't"
+          )
+        ),
+    })
+  );
+  yield* until(
+    () =>
+      seen.some((members) => members.includes("ada")) &&
+      seen.at(-1)?.includes("ada") === false,
+    "tell grace that ada joined the room and left it"
+  );
+  const told = yield* listening.receive();
   if (
     refused.reason !== "speaks for another" ||
-    told.some((arrived) => "from" in arrived)
+    told.some((arrived) => "bytes" in arrived)
   ) {
     return yield* Effect.die(
       new Error(
-        `a message in another's name was not refused: ${refused.message}`
+        `an envelope in another's name was not refused: ${refused.code} ${refused.reason}`
       )
     );
   }
   yield* Console.log(
-    `✓ a message in another's name was refused, and not passed on (${refused.code}: ${refused.reason})`
+    `✓ an envelope in another's name was refused, and not passed on (${refused.code}: ${refused.reason})`
   );
 
   // --- who joins the room and who leaves it -----------------------------------
-  const notices = JSON.stringify(told);
-  if (notices !== JSON.stringify([{ joined: "ada" }, { left: "ada" }])) {
-    return yield* Effect.die(
-      new Error(
-        `grace was not told that ada joined the room and left it, but: ${notices}`
-      )
-    );
-  }
-  yield* Console.log("✓ the room was told that a peer joined it and left it");
+  // The relay told grace's room that ada joined it, and then that she left.
+  yield* Console.log(
+    `✓ the room was told that a peer joined it and left it (${seen.map((members) => `[${members.join(", ")}]`).join(", then ")})`
+  );
   yield* Console.log(`The relay at ${base} does what a relay does.`);
 });
 

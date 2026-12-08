@@ -2,8 +2,8 @@
  * A lobby is where the peers of a game meet before it begins, and agree on
  * who plays, a seed, the game's settings and what each player picked.
  *
- *   const lobby = yield* Lobby.join({
- *     me: "ada",
+ *   const lobby = yield* Lobby.join(room, {
+ *     channel: "match-1",
  *     players: { min: 2, max: 4 },
  *     settings: Schema.Struct({ map: Schema.String }),
  *     pick: Schema.Struct({ hero: Schema.String }),
@@ -18,12 +18,11 @@
  *   )
  *   return yield* lobby.connect(session)
  *
- * A lobby listens on the program's `Transport`, and says what it has to say
- * as a `Message.Aside`, which a relay passes on as it passes on a message.
- * Each peer gives a part of the seed, and the seed is a hash of every
- * player's part and pick and the settings, so no one peer chooses it, and
- * peers that start with other settings or picks are found as `Drift.Drifted`
- * on the first tick they compare.
+ * A lobby speaks on a channel of its own in the room it is given, and its
+ * session plays on a second one. Each peer gives a part of the seed, and the
+ * seed is a hash of every player's part and pick and the settings, so no one
+ * peer chooses it, and peers that start with other settings or picks are
+ * found as `Drift.Drifted` on the first tick they compare.
  *
  * A peer may set the settings at any time before the game begins. The
  * settings set last win, the same on every peer, and a change of them takes
@@ -37,10 +36,9 @@
  * joined until the game begins. `lobby.changes` hands a UI the room as a
  * Stream, each time what it says of the room changes.
  *
- * The session is connected over the lobby's own channel with `lobby.connect`,
- * which hands it what the other players' sessions sent while this one was
- * still in the lobby. A second connection to the transport would open a
- * second socket under the same name, which a relay refuses.
+ * The session is connected with `lobby.connect`, on a channel named after the
+ * lobby's. A player whose session is late to it is sent again what the
+ * others' sessions said before.
  */
 import {
   Cause,
@@ -54,14 +52,12 @@ import {
   Stream,
 } from "effect";
 import type { Scope } from "effect";
+import { SchemaBinary } from "effect/encoding";
 
-import * as Message from "./Message.ts";
-import type { Session } from "./Session.ts";
-import * as Transport from "./Transport.ts";
+import type * as Rooms from "./Room.ts";
+import type * as Session from "./Session.ts";
+import { connection } from "./Session/connection.ts";
 import { add, addString, finish } from "./Util/hash.ts";
-
-/** The topic of a lobby's asides. */
-const TOPIC = "arcadekit/Lobby";
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -108,7 +104,8 @@ const Word = Schema.Struct({
 });
 type Word = typeof Word.Type;
 
-const readWord = Schema.decodeUnknownExit(Word);
+const wordCodec = SchemaBinary.toCodec(Word, { fingerprint: true });
+const readWord = Schema.decodeUnknownExit(wordCodec);
 
 /**
  * How many peers may play: the fewest and the most, whole numbers from 1.
@@ -121,8 +118,8 @@ export interface Players {
 }
 
 /**
- * Options for a lobby: this peer's name, how many play, and the schemas of
- * the game's settings and of a player's pick.
+ * Options for a lobby: its channel, how many play, and the schemas of the
+ * game's settings and of a player's pick.
  *
  * @category Options
  */
@@ -130,8 +127,12 @@ export interface Options<
   S extends Schema.Codec<unknown, unknown>,
   P extends Schema.Codec<unknown, unknown> = typeof Schema.Undefined,
 > {
-  /** This peer's name, as its transport says it to the others. */
-  readonly me: string;
+  /**
+   * The name of the lobby's channel in the room. Its session plays on the
+   * channel of this name with `"/session"` after it. Each match's lobby takes
+   * a name of its own, so that nothing said in one reaches another.
+   */
+  readonly channel: string;
   /**
    * How many peers play: a whole number from 1, or the fewest and the most,
    * `{ min: 2, max: 4 }`. The game begins with whoever is in the lobby, when
@@ -254,31 +255,31 @@ export interface Lobby<A, P = undefined> {
    * Sets the game's settings, for every peer. It takes back every peer's
    * word that it is ready, this one's too. It dies once the game has begun.
    */
-  readonly set: (settings: A) => Effect.Effect<void, Transport.Closed>;
+  readonly set: (settings: A) => Effect.Effect<void, Rooms.Closed>;
   /**
    * Picks this peer's own, such as its hero, for every peer to see. A later
    * pick stands for an earlier, and takes back no peer's word that it is
    * ready. It dies once the game has begun.
    */
-  readonly pick: (pick: P) => Effect.Effect<void, Transport.Closed>;
+  readonly pick: (pick: P) => Effect.Effect<void, Rooms.Closed>;
   /**
    * Says that this peer is ready to play with the settings set last, and
    * with the peers in the lobby. It dies once the game has begun.
    */
-  readonly ready: () => Effect.Effect<void, Transport.Closed>;
+  readonly ready: () => Effect.Effect<void, Rooms.Closed>;
   /**
    * Begins the game now, with the peers in the lobby and the settings set
    * last, whether they are ready or not, and tells the others, who begin with
    * the same. It fails with `Lobby.Refused` when the lobby can't begin as it
    * is. Once the game has begun, it does nothing.
    */
-  readonly begin: () => Effect.Effect<void, Transport.Closed | Refused>;
+  readonly begin: () => Effect.Effect<void, Rooms.Closed | Refused>;
   /**
    * Waits until the game begins, and succeeds with what the players agreed.
    * Run again, it succeeds with the same. It fails with `Lobby.Full` when the
    * players began without this peer.
    */
-  readonly start: Effect.Effect<Start<A, P>, Transport.Closed | Full>;
+  readonly start: Effect.Effect<Start<A, P>, Rooms.Closed | Full>;
   /**
    * The room now, then the room each time what it says changes, until the
    * game begins, or can't, when the Stream ends. A reader that is behind
@@ -288,14 +289,18 @@ export interface Lobby<A, P = undefined> {
    */
   readonly changes: Stream.Stream<Room<A, P>>;
   /**
-   * Connects a session made from the start over the lobby's channel, as
-   * `Transport.connect` connects one over a transport. It dies before the
-   * start, and for a session whose names aren't the start's.
+   * Connects a session made from the start to the session's channel, as
+   * `Session.connect` does, and reads the lobby's words between the
+   * session's, to say again what this peer began with to a peer that asks.
+   * Closing the connection, or the current scope, closes the session's
+   * channel. The lobby's channel stays open until the lobby's scope closes.
+   * It dies before the start, and for a session whose names aren't the
+   * start's.
    */
   readonly connect: <E, HU>(
-    session: Session<E, HU>,
-    options?: Transport.ConnectOptions
-  ) => Effect.Effect<Transport.Connected<E, HU>>;
+    session: Session.Session<E, HU>,
+    options?: Omit<Session.ConnectOptions, "channel">
+  ) => Effect.Effect<Session.Connected<E, HU>, never, Scope.Scope>;
 }
 
 /** Orders keys: the later change, and between two of one count, by name. */
@@ -316,9 +321,9 @@ const samePicks = (a: readonly Pick[], b: readonly Pick[]): boolean =>
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * Joins the lobby of the room this peer's transport reaches, and listens on
- * the transport in the current scope. The settings and a pick need a JSON
- * form.
+ * Joins the lobby of a room, on a channel of its own that it opens in the
+ * current scope. This peer is the room's `me`. The settings and a pick need
+ * a JSON form.
  *
  * **Gotchas**
  *
@@ -327,16 +332,13 @@ const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  *   same names, seed and settings as the first: a player says what it began
  *   with as it begins, and a peer that hears it begins with the same, or
  *   fails with `Lobby.Full` when it isn't among them. A player says it
- *   again whenever a peer speaks in the lobby or joins the room, for as long
+ *   again whenever a peer speaks in the lobby or comes to it, for as long
  *   as its connection is open, so a peer that lost the first saying begins
  *   on the next one: once the player hears it, and it hears the player.
  * - Two peers that call `lobby.begin()` in the moment a peer joins or leaves
  *   can begin with other players, and their sessions stop with
  *   `Drift.Unlike`. A game lets one peer begin, such as the one that opened
  *   the room.
- * - A second `Transport.connect` on the program's transport opens a second
- *   socket under this peer's name, which a relay refuses: connect with
- *   `lobby.connect`.
  *
  * @category Constructors
  */
@@ -344,14 +346,13 @@ export const join = <
   S extends Schema.Codec<unknown, unknown> = typeof Schema.Undefined,
   P extends Schema.Codec<unknown, unknown> = typeof Schema.Undefined,
 >(
+  room: Rooms.Room,
   options: Options<S, P>
-): Effect.Effect<
-  Lobby<S["Type"], P["Type"]>,
-  Transport.Closed,
-  Transport.Transport | Scope.Scope
-> =>
+): Effect.Effect<Lobby<S["Type"], P["Type"]>, Rooms.Closed, Scope.Scope> =>
   Effect.gen(function* () {
-    const { me } = options;
+    const { me } = room;
+    // The lobby's channel, by name, and its session's after it.
+    const where = options.channel;
     const players: Players =
       typeof options.players === "number"
         ? { min: options.players, max: options.players }
@@ -373,7 +374,7 @@ export const join = <
     const pickCodec = Schema.toCodecJson(options.pick ?? Schema.Undefined);
     const readPick = Schema.decodeUnknownExit(pickCodec);
     const needsPicks = options.pick !== undefined;
-    const listener = yield* Transport.listen;
+    const listener = yield* room.channel(where);
     const part = yield* Random.nextIntBetween(0, 4_294_967_295);
 
     // What every other peer said last, by name.
@@ -392,12 +393,8 @@ export const join = <
     // What lobby.start ends with: the start, or why there is none.
     const decided = Deferred.makeUnsafe<
       Start<S["Type"], P["Type"]>,
-      Transport.Closed | Full
+      Rooms.Closed | Full
     >();
-    // What the players' sessions sent before this one began, for its own.
-    const held: Message.Message[] = [];
-    // The players heard playing, and asked what they began with.
-    const asked = new Set<string>();
     // Who hears of a change, and what the getters read when they last did.
     const listeners = new Set<() => void>();
     let shown = "";
@@ -468,9 +465,14 @@ export const join = <
       };
     };
 
-    const say = Effect.suspend(() =>
-      listener.send({ from: me, topic: TOPIC, body: word() })
-    );
+    /** Says a word to the others in the lobby. Every word has a form in bytes. */
+    const speak = (body: Word): Effect.Effect<void, Rooms.Closed> =>
+      Effect.flatMap(
+        Effect.orDie(Schema.encodeEffect(wordCodec)(body)),
+        listener.send
+      );
+
+    const say = Effect.suspend(() => speak(word()));
 
     /** Says what this peer began with, for a peer that hasn't heard it. */
     const sayBegun = Effect.suspend(() => {
@@ -488,7 +490,7 @@ export const join = <
         ready: begun,
         begun: true,
       };
-      return listener.send({ from: me, topic: TOPIC, body });
+      return speak(body);
     });
 
     const adopt = (key: Key, value: unknown): void => {
@@ -607,11 +609,8 @@ export const join = <
       // A player that says it began, the first by name.
       let told: Ready | undefined;
       for (const arrived of yield* listener.receive()) {
-        if ("topic" in arrived) {
-          if (arrived.topic !== TOPIC || arrived.from === me) {
-            continue;
-          }
-          const read = readWord(arrived.body);
+        if ("bytes" in arrived) {
+          const read = readWord(arrived.bytes);
           if (Exit.isFailure(read)) {
             continue;
           }
@@ -641,14 +640,6 @@ export const join = <
               before === undefined ||
               (said.pick ?? NO_PICK).version !==
                 (before.pick ?? NO_PICK).version;
-          }
-        } else if ("from" in arrived) {
-          held.push(arrived);
-          // A player whose session plays, and that hasn't said with whom it
-          // began, says it once this peer speaks.
-          if (!asked.has(arrived.from)) {
-            asked.add(arrived.from);
-            changed = true;
           }
         } else if ("joined" in arrived) {
           changed = true;
@@ -704,7 +695,7 @@ export const join = <
       Effect.forkScoped
     );
 
-    const room = (): Room<S["Type"], P["Type"]> => ({
+    const present = (): Room<S["Type"], P["Type"]> => ({
       members: members(),
       settings: current.version === 0 ? undefined : decoded(current),
       picks: new Map(members().map((name) => [name, picked(pickOf(name))])),
@@ -763,7 +754,7 @@ export const join = <
           })
         ),
       begin: () =>
-        Effect.suspend((): Effect.Effect<void, Transport.Closed | Refused> => {
+        Effect.suspend((): Effect.Effect<void, Rooms.Closed | Refused> => {
           // The game has begun, or began without this peer.
           if (Deferred.isDoneUnsafe(decided)) {
             return Effect.void;
@@ -783,7 +774,7 @@ export const join = <
             const now = looks();
             if (now !== told) {
               told = now;
-              Queue.offerUnsafe(queue, room());
+              Queue.offerUnsafe(queue, present());
             }
           };
           return Effect.acquireRelease(
@@ -822,27 +813,27 @@ export const join = <
               )
             );
           }
-          let first = true;
-          const handed: Transport.Listener = {
-            send: listener.send,
-            receive: () =>
-              Effect.flatMap(listener.receive(), (arrived) => {
-                const given = first ? [...held, ...arrived] : arrived;
-                first = false;
-                // A peer that speaks in the lobby, or joins the room, may
-                // not have heard what this one began with.
-                const asked = arrived.some((one) =>
-                  "topic" in one
-                    ? one.topic === TOPIC && one.from !== me
-                    : "joined" in one
-                );
-                return asked
-                  ? Effect.as(sayBegun, given)
-                  : Effect.succeed(given);
-              }),
-          };
-          return Transport.connect(session, connectOptions).pipe(
-            Effect.provide(Transport.layer(handed))
+          return connection(
+            session,
+            Effect.map(
+              room.channel(`${where}/session`),
+              (played): Rooms.Channel => ({
+                send: played.send,
+                receive: () =>
+                  Effect.flatMap(listener.receive(), (words) => {
+                    // A peer that speaks in the lobby, or comes to it, may
+                    // not have heard what this one began with.
+                    const asked = words.some(
+                      (one) => "bytes" in one || "joined" in one
+                    );
+                    return Effect.andThen(
+                      asked ? sayBegun : Effect.void,
+                      played.receive()
+                    );
+                  }),
+              })
+            ),
+            connectOptions?.awayFor
           );
         }),
     };

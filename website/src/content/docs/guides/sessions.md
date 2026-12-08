@@ -43,7 +43,7 @@ const program = Effect.gen(function* () {
 
 Everything a multiplayer game needs is in `@arcadekit/net`, a package of its own beside `arcadekit` (`npm install @arcadekit/net`), so a single-player game installs none of it. `Session.make` takes the game, as `App.make` does, and makes the session's app with it. `session.app` has no `tick` and no `dispatch`, since either would move this machine's game alone, so stepping it yourself doesn't compile. Its world, its `enqueue`, its saves and its recordings are an app's. It has no `close` either. `session.close` closes it, as `app.close` closes an app.
 
-Pass each message from another peer to `session.receive(message)`. Usually a [transport](transports-and-relays.md) carries messages both ways and a driver steps the session, so your game never calls these itself. To carry messages some other way, turn them into bytes with `yield* Message.encode(message)` and back with `Message.decode(bytes)`, which returns an `Exit`. Each fails with `Message.Invalid` for what isn't a message.
+Pass each message from another peer to `session.receive(message)`. Usually a [room](transports-and-relays.md) carries messages both ways and a driver steps the session, so your game never calls these itself. To carry messages some other way, turn them into bytes with `yield* Message.encode(message)` and back with `Message.decode(bytes)`, which returns an `Exit`. Each fails with `Message.Invalid` for what isn't a message.
 
 - A game begins with its peers agreeing on who plays, a seed and its settings, in a [lobby](lobbies.md). Peel the seed and pipe it: `const { seed, ...peers } = yield* lobby.start`, then `Session.make(Duel, { ...peers, hz: 60 }).pipe(Seed.withSeed(seed))`.
 - Make every peer alike: the same game, the same seed or save, the same `alike`, the same `hz` and the same peer names. A peer made with another game, `alike`, `hz`, names or starting tick stops every peer with `Drift.Unlike`. A different seed shows as `Drift.Drifted`. See [detecting drift](detecting-drift.md).
@@ -89,7 +89,7 @@ Before each tick it isn't sure of, the session captures the game with [`Timeline
 ## Drive a session
 
 ```ts
-import { Relay, Session, Transport } from "@arcadekit/net";
+import { Room, Session } from "@arcadekit/net";
 import { App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Effect, Schedule } from "effect";
@@ -103,6 +103,11 @@ const say = (text: string) =>
 
 const program = Effect.scoped(
   Effect.gen(function* () {
+    const room = yield* Room.join({
+      relay: "wss://relay.example.com/rooms",
+      room: "blue",
+      me: "ada",
+    });
     const run = yield* Driver.start(
       Effect.gen(function* () {
         const session = yield* Session.make(Duel, {
@@ -110,7 +115,7 @@ const program = Effect.scoped(
           others: ["grace"],
           hz: 60,
         }).pipe(Seed.withSeed(1));
-        return yield* Transport.connect(session);
+        return yield* Session.connect(session, room, { channel: "duel" });
       })
     );
     const online = run.app;
@@ -133,26 +138,19 @@ const program = Effect.scoped(
   Effect.catchTags({
     DriftDrifted: (drifted) =>
       say(`The game went out of sync at tick ${drifted.tick}.`),
-    TransportLeft: (left) => say(`${left.peers.join(", ")} left the game.`),
-  }),
-  Effect.provide(
-    Transport.layerWebSocket(
-      Relay.address("wss://relay.example.com/rooms", {
-        room: "blue",
-        peer: "ada",
-      })
-    )
-  )
+    SessionAwayTooLong: (away) =>
+      say(`${away.peers.join(", ")} left the game.`),
+  })
 );
 
 Browser.runMain(program, { target: document.querySelector("canvas")! });
 ```
 
-`Transport.connect` connects the session to a transport and returns the session connected, which a driver steps in the session's place. The driver ticks it `hz` times a second, the rate every peer is made with, and draws the game through it. A driver of a session takes neither `hz` nor `ticks`, and giving it either doesn't compile.
+`Session.connect` opens a channel of a [room](transports-and-relays.md), connects the session to it, and returns the session connected, which a driver steps in the session's place. The driver ticks it `hz` times a second, the rate every peer is made with, and draws the game through it. A driver of a session takes neither `hz` nor `ticks`, and giving it either doesn't compile.
 
-- The connection is the session and more: its `app`, `waitingFor`, `confirmed`, `drifted` and `stats` are the session's, and `away` lists the peers the transport said left. `Driver.start` hands it back as `run.app`, where a page reads what to show the player.
-- What ends the game is a failure of the run's `join`, caught by its tag: `"DriftDrifted"` and `"DriftUnlike"` for peers that are [no longer playing one game](detecting-drift.md), `"TransportLeft"` for a peer that stayed away, `"TransportClosed"` for a socket closed for good, and `"SaveRefused"` for a game that can't be captured.
-- Its `close` stops listening on the transport and closes the session. The run closes it when it ends, as it closes an app.
+- The connection is the session and more: its `app`, `waitingFor`, `confirmed`, `drifted` and `stats` are the session's, and `away` lists the peers the channel said left. `Driver.start` hands it back as `run.app`, where a page reads what to show the player.
+- What ends the game is a failure of the run's `join`, caught by its tag: `"DriftDrifted"` and `"DriftUnlike"` for peers that are [no longer playing one game](detecting-drift.md), `"SessionAwayTooLong"` for a peer that stayed away, `"RoomClosed"` for a socket closed for good, and `"SaveRefused"` for a game that can't be captured.
+- Its `close` closes the session and its channel, so the other peers hear that this one went, and leaves the room open. The run closes it when it ends, as it closes an app.
 - Key presses, the UI and `session.app.enqueue` all feed this peer's next message, as in a single-player game.
 - `session.tick()` takes no delta. Each tick simulates `1 / hz` seconds.
 
@@ -232,7 +230,7 @@ const Follow = System.frame("game/Follow", function* () {
 ## Leave a game
 
 ```ts
-import { Relay, Session, Transport } from "@arcadekit/net";
+import { Room, Session } from "@arcadekit/net";
 import { Action, App, Driver, Plugin, Seed } from "arcadekit";
 import { Browser } from "arcadekit/Browser";
 import { Effect } from "effect";
@@ -246,6 +244,11 @@ const Game = Plugin.make("game/Game", { handlers: [leave] });
 const Raid = App.define({ plugins: [Game] });
 const program = Effect.scoped(
   Effect.gen(function* () {
+    const room = yield* Room.join({
+      relay: "wss://relay.example.com/rooms",
+      room: "blue",
+      me: "ada",
+    });
     const run = yield* Driver.start(
       Effect.gen(function* () {
         const session = yield* Session.make(Raid, {
@@ -253,7 +256,7 @@ const program = Effect.scoped(
           others: ["edsger", "grace"],
           hz: 60,
         }).pipe(Seed.withSeed(1));
-        return yield* Transport.connect(session);
+        return yield* Session.connect(session, room, { channel: "raid" });
       })
     );
     // Ten minutes in, this peer leaves.
@@ -263,15 +266,6 @@ const program = Effect.scoped(
     yield* run.app.leave;
     yield* run.stop;
   })
-).pipe(
-  Effect.provide(
-    Transport.layerWebSocket(
-      Relay.address("wss://relay.example.com/rooms", {
-        room: "blue",
-        peer: "ada",
-      })
-    )
-  )
 );
 
 Browser.runMain(program, { target: document.querySelector("canvas")! });
@@ -280,12 +274,12 @@ Browser.runMain(program, { target: document.querySelector("canvas")! });
 A peer leaves with `online.leave`, and the others play on without it. What leaving does is up to the game, with an action of its own that the peer enqueues first.
 
 - `leave` makes this peer's messages up to its last tick, the one its next message would be for, and flags the last one as its last. What the player issued since its previous message, `Leave` here, applies on that tick on every peer, with this peer as `from`. Take its hero out there, as any action would.
-- Once a peer has every message of the one that left, no later tick waits for it, and no hash check waits for its hash. Each peer's `left` lists it, and its `waitingFor` and `away` never do. Its socket closing fails no tick with `Transport.Left`.
+- Once a peer has every message of the one that left, no later tick waits for it, and no hash check waits for its hash. Each peer's `left` lists it, and its `waitingFor` and `away` never do. Its socket closing fails no tick with `Session.AwayTooLong`.
 - `online.leave` sends the last messages, then waits until every other peer has heard them. It sends them again to a peer that joins again after its socket dropped. It waits for as long as `awayFor`, and succeeds with whether every other peer heard them. A menu's Leave button runs it in a `Command.Service` of the game's own, since it waits for the network.
 - The peer that left runs ticks up to its last, and no more. Its page ends the run once `leave` is done, here by stopping it.
 - A session stepped by hand leaves with `session.leave`. It puts the last messages in `outgoing`, and keeps them for `resend` until every other peer has heard them.
 
-A peer that crashes, or whose tab closes, says nothing, so the others wait for it. After `awayFor`, the game ends for every peer with `Transport.Left`. Dropping such a peer needs every peer left to agree on its last tick, which a session doesn't do.
+A peer that crashes, or whose tab closes, says nothing, so the others wait for it. After `awayFor`, the game ends for every peer with `Session.AwayTooLong`. Dropping such a peer needs every peer left to agree on its last tick, which a session doesn't do.
 
 ## Prepare a game for online play
 
@@ -301,5 +295,5 @@ A peer that crashes, or whose tab closes, says nothing, so the others wait for i
 
 ## Read more
 
-- [Detecting drift](detecting-drift.md), [capturing and rewinding](capturing-and-rewinding.md), and [transports and relays](transports-and-relays.md).
+- [Detecting drift](detecting-drift.md), [capturing and rewinding](capturing-and-rewinding.md), and [rooms and relays](transports-and-relays.md).
 - [`@arcadekit/net`](/reference/net) in the API reference: [`Session`](/reference/net/Session), [`Message`](/reference/net/Message) and [`Drift`](/reference/net/Drift).

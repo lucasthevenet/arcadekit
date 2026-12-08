@@ -16,7 +16,7 @@ import {
   Seed,
   World,
 } from "arcadekit";
-import { Context, Effect, Fiber, Layer, Result } from "effect";
+import { Effect, Exit, Fiber, Layer, Result, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 import { thrown } from "../../arcadekit/test/checks.ts";
@@ -29,7 +29,7 @@ import {
   moves,
   setGlitch,
 } from "../../arcadekit/test/coinGame.ts";
-import { Drift, Message, Session, Transport } from "../src/index.ts";
+import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
@@ -40,25 +40,42 @@ const message = (from: string, tick: number, value = 0): Message.Message => ({
     value === 0 ? [] : [{ name: "ls/Drop", payload: { by: from, value } }],
 });
 
-/** The messages among what arrived, without a relay's notices. */
-const messagesIn = (
-  arrived: readonly (Message.Message | Message.Aside | Message.Notice)[]
-): Message.Message[] =>
-  arrived.filter((one): one is Message.Message => "tick" in one);
+const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
 
-/** A peer whose session is joined to a transport, which steps it. */
+/** What a peer said on a channel, as the channel hands it on. */
+const said = (from: string, ...values: number[]): Room.Said => ({
+  from,
+  bytes: bytes(...values),
+});
+
+/** The messages among what arrived on a channel, without its notices. */
+const messagesIn = (
+  arrived: readonly (Room.Said | Message.Notice)[]
+): Message.Message[] =>
+  arrived.flatMap((one) => {
+    if (!("bytes" in one)) {
+      return [];
+    }
+    const decoded = Message.decode(one.bytes);
+    return Exit.isSuccess(decoded) ? [decoded.value] : [];
+  });
+
+/** A peer whose session is connected to a channel of its room, which steps it. */
 interface Seat extends Peer {
   readonly connected: Peer["session"] extends Session.Session<infer E, infer HU>
-    ? Transport.Connected<E, HU>
+    ? Session.Connected<E, HU>
     : never;
 }
 
-/** Peers of the game, each joined to a layer of its own. */
+/**
+ * Peers of the game, each in the room `join` gives it, playing on the
+ * room's channel `"game"`.
+ */
 const seated = (
   names: readonly string[],
-  layerOf: (name: string) => ReturnType<typeof Transport.layer>,
+  join: (name: string) => Effect.Effect<Room.Room, never, Scope.Scope>,
   ahead: number | undefined,
-  options?: Transport.ConnectOptions,
+  options?: Omit<Session.ConnectOptions, "channel">,
   playing: readonly string[] = names
 ) =>
   Effect.gen(function* () {
@@ -72,12 +89,11 @@ const seated = (
         hz: HZ,
         ahead: ahead ?? 0,
       }).pipe(Seed.withSeed(5), Effect.provide(Input.layer(source)));
-      // Provided to the one line that connects, and held in the scope of
-      // the program, which closes it.
-      const connected = yield* Effect.acquireRelease(
-        Transport.connect(session, options).pipe(Effect.provide(layerOf(name))),
-        (made) => made.close
-      );
+      // Held in the scope of the program, which closes it.
+      const connected = yield* Session.connect(session, yield* join(name), {
+        ...options,
+        channel: "game",
+      });
       seats.push({
         name,
         app: session.app,
@@ -91,127 +107,255 @@ const seated = (
     return seats;
   });
 
-describe("a hub, the network in memory", () => {
-  it.effect("carries what one port sends to every other, and not back", () =>
-    Effect.gen(function* () {
-      const hub = Transport.makeHub();
-      const [ada, grace, edsger] = ["ada", "grace", "edsger"].map((name) =>
-        hub.port(name)
-      ) as [Transport.Listener, Transport.Listener, Transport.Listener];
-      yield* ada.send(message("ada", 0, 3));
-      yield* ada.send(message("ada", 1));
-      expect(hub.inFlight).toBe(4);
-      expect(yield* grace.receive()).toEqual([
-        message("ada", 0, 3),
-        message("ada", 1),
-      ]);
-      // Taken: asked again, there is nothing.
-      expect(yield* grace.receive()).toEqual([]);
-      expect(yield* edsger.receive()).toEqual([
-        message("ada", 0, 3),
-        message("ada", 1),
-      ]);
-      expect(yield* ada.receive()).toEqual([]);
-      expect(hub.inFlight).toBe(0);
-      // A port is the same port each time it is asked for.
-      expect(hub.port("ada")).toBe(ada);
-    })
-  );
+/** Steps every seat to the same tick, the ones behind first. */
+const evened = Effect.fnUntraced(function* (
+  hub: Hub.Hub,
+  seats: readonly Seat[]
+) {
+  for (
+    let i = 0;
+    i < 100 && new Set(seats.map((seat) => seat.app.time.tick)).size > 1;
+    i++
+  ) {
+    hub.step();
+    const furthest = Math.max(...seats.map((seat) => seat.app.time.tick));
+    for (const seat of seats) {
+      if (seat.app.time.tick < furthest) {
+        yield* seat.connected.tick();
+      }
+    }
+  }
+});
 
+describe("a hub, the network in memory", () => {
   it.effect(
-    "loses what is on its way to and from a peer it cuts off, and tells the others, until it comes back",
+    "carries what a peer says on a channel to every other peer with it open, and not back",
     () =>
       Effect.gen(function* () {
-        const hub = Transport.makeHub({ delay: 1 });
-        const [ada, grace, edsger] = ["ada", "grace", "edsger"].map((name) =>
-          hub.port(name)
-        ) as [Transport.Listener, Transport.Listener, Transport.Listener];
-        yield* ada.send(message("ada", 0));
-        yield* grace.send(message("grace", 0));
-        hub.disconnect("grace");
-        // Gone: ada's message to grace, and grace's to everyone.
-        expect(hub.inFlight).toBe(3);
-        yield* grace.send(message("grace", 1));
-        yield* ada.send(message("ada", 1));
-        hub.step();
-        expect(yield* grace.receive()).toEqual([]);
-        expect(yield* ada.receive()).toEqual([{ left: "grace" }]);
-        expect(yield* edsger.receive()).toEqual([
-          { left: "grace" },
-          message("ada", 0),
-          message("ada", 1),
+        const hub = Hub.make();
+        const rooms = yield* Effect.forEach(
+          ["ada", "grace", "edsger"],
+          (name) => hub.join(name)
+        );
+        const [ada, grace, edsger] = (yield* Effect.forEach(rooms, (room) =>
+          room.channel("duel")
+        )) as [Room.Channel, Room.Channel, Room.Channel];
+        // Each hears who has the channel open, whichever opened it first.
+        expect(yield* ada.receive()).toEqual([
+          { joined: "grace" },
+          { joined: "edsger" },
         ]);
-        hub.reconnect("grace");
-        hub.step();
         expect(yield* grace.receive()).toEqual([
           { joined: "ada" },
           { joined: "edsger" },
         ]);
-        expect(yield* ada.receive()).toEqual([{ joined: "grace" }]);
-        expect(yield* edsger.receive()).toEqual([{ joined: "grace" }]);
-        yield* grace.send(message("grace", 2));
-        hub.step();
-        expect(yield* ada.receive()).toEqual([message("grace", 2)]);
-        // Twice is once, and a peer without a port is no peer of it.
-        hub.reconnect("grace");
+        expect(yield* edsger.receive()).toEqual([
+          { joined: "ada" },
+          { joined: "grace" },
+        ]);
+        expect(rooms[0]!.members).toEqual(["ada", "edsger", "grace"]);
+        yield* ada.send(bytes(3, 1));
+        yield* ada.send(bytes(4));
+        expect(yield* grace.receive()).toEqual([
+          said("ada", 3, 1),
+          said("ada", 4),
+        ]);
+        // Taken: asked again, there is nothing.
+        expect(yield* grace.receive()).toEqual([]);
+        expect(yield* edsger.receive()).toEqual([
+          said("ada", 3, 1),
+          said("ada", 4),
+        ]);
         expect(yield* ada.receive()).toEqual([]);
-        expect(() => hub.disconnect("linus")).toThrow(/no port for "linus"/u);
+        expect(hub.inFlight).toBe(0);
       })
   );
 
-  it.effect("reaches a peer only from the moment it has a port", () =>
-    Effect.gen(function* () {
-      const hub = Transport.makeHub();
-      const ada = hub.port("ada");
-      yield* ada.send(message("ada", 0));
-      const grace = hub.port("grace");
-      yield* ada.send(message("ada", 1));
-      expect(yield* grace.receive()).toEqual([message("ada", 1)]);
-    })
+  it.effect(
+    "keeps what is said on one channel from another, and drops what arrives for a channel a peer doesn't have open",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make();
+        const ada = yield* hub.join("ada");
+        const grace = yield* hub.join("grace");
+        const adaDuel = yield* ada.channel("duel");
+        const adaChat = yield* ada.channel("chat");
+        // Nobody has it open, and nobody hears it.
+        yield* adaDuel.send(bytes(1));
+        const graceDuel = yield* grace.channel("duel");
+        yield* adaDuel.send(bytes(2));
+        yield* adaChat.send(bytes(9));
+        expect(yield* graceDuel.receive()).toEqual([
+          { joined: "ada" },
+          said("ada", 2),
+        ]);
+        const graceChat = yield* grace.channel("chat");
+        yield* adaChat.send(bytes(10));
+        expect(yield* graceChat.receive()).toEqual([
+          { joined: "ada" },
+          said("ada", 10),
+        ]);
+        expect(yield* graceDuel.receive()).toEqual([]);
+        expect(yield* adaDuel.receive()).toEqual([{ joined: "grace" }]);
+        expect(yield* adaChat.receive()).toEqual([{ joined: "grace" }]);
+      })
   );
 
-  it.effect("keeps a message on its way for as many steps as its delay", () =>
+  it.effect(
+    "tells the others when a peer closes a channel, opens it again, and leaves the room",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const ada = yield* hub.join("ada");
+        const duel = yield* ada.channel("duel");
+        const stay = yield* Scope.make();
+        const grace = yield* hub.join("grace").pipe(Scope.provide(stay));
+        const first = yield* Scope.make();
+        yield* grace.channel("duel").pipe(Scope.provide(first));
+        hub.step();
+        hub.step();
+        expect(yield* duel.receive()).toEqual([{ joined: "grace" }]);
+        yield* Scope.close(first, Exit.void);
+        hub.step();
+        expect(yield* duel.receive()).toEqual([{ left: "grace" }]);
+        // The same name is the same conversation, which she comes back to.
+        const again = yield* grace.channel("duel").pipe(Scope.provide(stay));
+        yield* again.send(bytes(5));
+        hub.step();
+        expect(yield* duel.receive()).toEqual([
+          { joined: "grace" },
+          said("grace", 5),
+        ]);
+        expect(ada.members).toEqual(["ada", "grace"]);
+        // Leaving the room leaves the channel, which hears it once.
+        yield* Scope.close(stay, Exit.void);
+        hub.step();
+        expect(yield* duel.receive()).toEqual([{ left: "grace" }]);
+        expect(ada.members).toEqual(["ada"]);
+      })
+  );
+
+  it.effect(
+    "opens a channel once per name, and dies when one is used after its scope",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make();
+        const ada = yield* hub.join("ada");
+        yield* ada.channel("duel");
+        expect(yield* thrown(ada.channel("duel"))).toThrow(
+          /The room has a channel named "duel" open already/u
+        );
+        const gone = yield* Effect.scoped(ada.channel("chat"));
+        expect(yield* thrown(gone.receive())).toThrow(
+          /The channel "chat" was used after the scope it was opened in had ended/u
+        );
+        expect(yield* thrown(gone.send(bytes(1)))).toThrow(
+          /The channel "chat" was used after the scope it was opened in had ended/u
+        );
+        expect(yield* thrown(hub.join("ada"))).toThrow(
+          /A peer named "ada" is in the hub's room already/u
+        );
+      })
+  );
+
+  it.effect(
+    "says who is in the room, and each time that changes, until the room is let go",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make();
+        const seen: (readonly string[])[] = [];
+        const stay = yield* Scope.make();
+        const ada = yield* hub.join("ada").pipe(Scope.provide(stay));
+        const reading = yield* Effect.forkChild(
+          Stream.runForEach(ada.changes, (members) =>
+            Effect.sync(() => {
+              seen.push(members);
+            })
+          ),
+          { startImmediately: true }
+        );
+        yield* Effect.yieldNow;
+        const visit = yield* Scope.make();
+        yield* hub.join("grace").pipe(Scope.provide(visit));
+        yield* Effect.yieldNow;
+        yield* Scope.close(visit, Exit.void);
+        yield* Effect.yieldNow;
+        yield* Scope.close(stay, Exit.void);
+        yield* Fiber.join(reading);
+        expect(seen).toEqual([["ada"], ["ada", "grace"], ["ada"]]);
+      })
+  );
+
+  it.effect("reaches a peer only from the moment it opens the channel", () =>
     Effect.gen(function* () {
-      const hub = Transport.makeHub({ delay: 2 });
-      const ada = hub.port("ada");
-      const grace = hub.port("grace");
-      yield* ada.send(message("ada", 0));
-      expect(yield* grace.receive()).toEqual([]);
-      hub.step();
-      yield* ada.send(message("ada", 1));
-      expect(yield* grace.receive()).toEqual([]);
-      hub.step();
-      expect(yield* grace.receive()).toEqual([message("ada", 0)]);
-      expect(hub.inFlight).toBe(1);
-      hub.step();
-      expect(yield* grace.receive()).toEqual([message("ada", 1)]);
+      const hub = Hub.make();
+      const ada = yield* (yield* hub.join("ada")).channel("duel");
+      yield* ada.send(bytes(0));
+      const grace = yield* (yield* hub.join("grace")).channel("duel");
+      yield* ada.send(bytes(1));
+      expect(yield* grace.receive()).toEqual([
+        { joined: "ada" },
+        said("ada", 1),
+      ]);
     })
   );
 
   it.effect(
-    "lets messages overtake each other when the delay is a range, the same way for the same seed",
+    "keeps what is said on its way for as many steps as its delay",
     () =>
       Effect.gen(function* () {
-        const run = Effect.fnUntraced(function* (seed: number) {
-          const hub = Transport.makeHub({ delay: { min: 0, max: 6 }, seed });
-          const ada = hub.port("ada");
-          const grace = hub.port("grace");
-          const order: number[] = [];
-          for (let tick = 0; tick < 40; tick++) {
-            yield* ada.send(message("ada", tick));
-            hub.step();
-            order.push(
-              ...messagesIn(yield* grace.receive()).map((one) => one.tick)
-            );
-          }
-          for (let i = 0; i < 6; i++) {
-            hub.step();
-            order.push(
-              ...messagesIn(yield* grace.receive()).map((one) => one.tick)
-            );
-          }
-          return order;
-        });
+        const hub = Hub.make({ delay: 2 });
+        const ada = yield* (yield* hub.join("ada")).channel("duel");
+        const grace = yield* (yield* hub.join("grace")).channel("duel");
+        // A step for each to hear the other came, and one for the answers.
+        for (let i = 0; i < 4; i++) {
+          hub.step();
+        }
+        expect(yield* grace.receive()).toEqual([{ joined: "ada" }]);
+        expect(hub.inFlight).toBe(0);
+        yield* ada.send(bytes(0));
+        expect(yield* grace.receive()).toEqual([]);
+        hub.step();
+        yield* ada.send(bytes(1));
+        expect(yield* grace.receive()).toEqual([]);
+        hub.step();
+        expect(yield* grace.receive()).toEqual([said("ada", 0)]);
+        expect(hub.inFlight).toBe(1);
+        hub.step();
+        expect(yield* grace.receive()).toEqual([said("ada", 1)]);
+      })
+  );
+
+  it.effect(
+    "lets what is said overtake what was said before when the delay is a range, the same way for the same seed",
+    () =>
+      Effect.gen(function* () {
+        const run = (seed: number) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: { min: 0, max: 6 }, seed });
+              const ada = yield* (yield* hub.join("ada")).channel("duel");
+              const grace = yield* (yield* hub.join("grace")).channel("duel");
+              const order: number[] = [];
+              const heard = Effect.map(grace.receive(), (arrived) => {
+                for (const one of arrived) {
+                  if ("bytes" in one) {
+                    order.push(one.bytes[0]!);
+                  }
+                }
+              });
+              for (let tick = 0; tick < 40; tick++) {
+                yield* ada.send(bytes(tick));
+                hub.step();
+                yield* heard;
+              }
+              for (let i = 0; i < 6; i++) {
+                hub.step();
+                yield* heard;
+              }
+              return order;
+            })
+          );
         const order = yield* run(1);
         // Every one arrived, once, and not in the order they were sent.
         expect(order.toSorted((a, b) => a - b)).toEqual(
@@ -223,45 +367,272 @@ describe("a hub, the network in memory", () => {
       })
   );
 
+  it.effect(
+    "loses what is on its way to and from a peer it cuts off, and tells the others, until it comes back",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const [ada, grace, edsger] = (yield* Effect.forEach(
+          ["ada", "grace", "edsger"],
+          (name) =>
+            Effect.flatMap(hub.join(name), (room) => room.channel("duel"))
+        )) as [Room.Channel, Room.Channel, Room.Channel];
+        for (let i = 0; i < 3; i++) {
+          hub.step();
+        }
+        for (const channel of [ada, grace, edsger]) {
+          yield* channel.receive();
+        }
+        yield* ada.send(bytes(0));
+        yield* grace.send(bytes(10));
+        hub.disconnect("grace");
+        // Gone: ada's words to grace, and grace's to everyone.
+        expect(hub.inFlight).toBe(1);
+        yield* grace.send(bytes(11));
+        yield* ada.send(bytes(1));
+        hub.step();
+        expect(yield* grace.receive()).toEqual([]);
+        expect(yield* ada.receive()).toEqual([{ left: "grace" }]);
+        expect(yield* edsger.receive()).toEqual([
+          { left: "grace" },
+          said("ada", 0),
+          said("ada", 1),
+        ]);
+        hub.reconnect("grace");
+        hub.step();
+        hub.step();
+        // She hears that she lost the others, and that they are on the
+        // channel, as they hear she is.
+        expect(yield* grace.receive()).toEqual([
+          { left: "ada" },
+          { left: "edsger" },
+          { joined: "ada" },
+          { joined: "edsger" },
+        ]);
+        expect(yield* ada.receive()).toEqual([{ joined: "grace" }]);
+        expect(yield* edsger.receive()).toEqual([{ joined: "grace" }]);
+        yield* grace.send(bytes(12));
+        hub.step();
+        expect(yield* ada.receive()).toEqual([said("grace", 12)]);
+        // Twice is once, and a peer that never joined is no peer of it.
+        hub.reconnect("grace");
+        hub.step();
+        expect(yield* ada.receive()).toEqual([]);
+        expect(() => hub.disconnect("linus")).toThrow(
+          /No peer named "linus" is in the hub's room/u
+        );
+      })
+  );
+
   it("refuses a delay that is no number of steps", () => {
     for (const delay of [-1, 1.5, { min: 3, max: 2 }, { min: -1, max: 2 }]) {
-      expect(() => Transport.makeHub({ delay })).toThrow(
+      expect(() => Hub.make({ delay })).toThrow(
         /A hub's delay is a whole number of steps/u
       );
     }
   });
 });
 
-describe("a session joined to a transport", () => {
+describe("a room over a wire", () => {
+  it.effect(
+    "sends what its channels say in envelopes, as bytes, and reads the envelopes for a channel it has open and the text that is a notice",
+    () =>
+      Effect.gen(function* () {
+        const sent: Uint8Array[] = [];
+        let deliver: (data: string | Uint8Array) => void = () => {};
+        let listening = 0;
+        const wire: Room.Wire = {
+          send: (sending) => {
+            sent.push(sending);
+          },
+          listen(onData) {
+            deliver = onData;
+            listening++;
+            return () => {
+              listening--;
+            };
+          },
+        };
+        const opened = yield* Message.encodeEnvelope({
+          from: "ada",
+          channel: "duel",
+          toggles: 1,
+        });
+        // A wire is listened to in a scope, and no longer once it closes.
+        const duel = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const room = yield* Room.fromWire(wire, { me: "ada" });
+            expect(listening).toBe(1);
+            const channel = yield* room.channel("duel");
+            // Opening it is said to the room.
+            expect(sent).toEqual([opened]);
+            yield* channel.send(bytes(7));
+            expect(sent.at(-1)).toEqual(
+              yield* Message.encodeEnvelope({
+                from: "ada",
+                channel: "duel",
+                toggles: 1,
+                bytes: bytes(7),
+              })
+            );
+            deliver(
+              yield* Message.encodeEnvelope({
+                from: "grace",
+                channel: "duel",
+                toggles: 1,
+                bytes: bytes(1),
+              })
+            );
+            // Grace came to the channel, and hears that ada is on it.
+            expect(sent).toHaveLength(3);
+            expect(sent.at(-1)).toEqual(opened);
+            deliver(Message.encodeNotice({ joined: "edsger" }));
+            deliver("not a notice");
+            deliver(JSON.stringify(message("grace", 2)));
+            deliver(bytes(1, 2, 3));
+            // A message that is in no envelope, one for a channel ada
+            // doesn't have open, and one that says it is her own.
+            deliver(yield* Message.encode(message("grace", 0)));
+            deliver(
+              yield* Message.encodeEnvelope({
+                from: "grace",
+                channel: "chat",
+                toggles: 1,
+                bytes: bytes(9),
+              })
+            );
+            deliver(
+              yield* Message.encodeEnvelope({
+                from: "ada",
+                channel: "duel",
+                toggles: 1,
+                bytes: bytes(8),
+              })
+            );
+            deliver(
+              yield* Message.encodeEnvelope({
+                from: "grace",
+                channel: "duel",
+                toggles: 1,
+                bytes: bytes(2),
+              })
+            );
+            deliver(Message.encodeNotice({ left: "grace" }));
+            // What is none of those is dropped.
+            expect(yield* channel.receive()).toEqual([
+              { joined: "grace" },
+              said("grace", 1),
+              said("grace", 2),
+              { left: "grace" },
+            ]);
+            expect(yield* channel.receive()).toEqual([]);
+            expect(room.members).toEqual(["ada", "edsger"]);
+            return channel;
+          })
+        );
+        expect(listening).toBe(0);
+        // The last it said is that ada went from the channel.
+        expect(sent.at(-1)).toEqual(
+          yield* Message.encodeEnvelope({
+            from: "ada",
+            channel: "duel",
+            toggles: 2,
+          })
+        );
+        // Closed, it says so, in place of a game that waits for ever.
+        expect(yield* thrown(duel.receive())).toThrow(
+          /The channel "duel" was used after the scope it was opened in had ended/u
+        );
+        expect(yield* thrown(duel.send(bytes(4)))).toThrow(
+          /used after the scope it was opened in had ended/u
+        );
+      })
+  );
+
+  it.effect(
+    "drops what a peer said on a channel before it closed it and opened it again, when that arrives last",
+    () =>
+      Effect.gen(function* () {
+        let deliver: (data: string | Uint8Array) => void = () => {};
+        const wire: Room.Wire = {
+          send: () => {},
+          listen(onData) {
+            deliver = onData;
+            return () => {};
+          },
+        };
+        const room = yield* Room.fromWire(wire, { me: "ada" });
+        const duel = yield* room.channel("duel");
+        const grace = (toggles: number, ...values: number[]) =>
+          Message.encodeEnvelope({
+            from: "grace",
+            channel: "duel",
+            toggles,
+            ...(values.length === 0 ? {} : { bytes: bytes(...values) }),
+          });
+        // Grace opens the channel and says 1, closes it, opens it again and
+        // says 2. Her 1 is late, and arrives last.
+        deliver(yield* grace(1));
+        deliver(yield* grace(2));
+        deliver(yield* grace(3, 2));
+        deliver(yield* grace(1, 1));
+        expect(yield* duel.receive()).toEqual([
+          { joined: "grace" },
+          { left: "grace" },
+          { joined: "grace" },
+          said("grace", 2),
+        ]);
+      })
+  );
+
+  it.effect("dies when a channel is used after its room was let go", () =>
+    Effect.gen(function* () {
+      const wire: Room.Wire = { send: () => {}, listen: () => () => {} };
+      const stay = yield* Scope.make();
+      const room = yield* Room.fromWire(wire, { me: "ada" }).pipe(
+        Scope.provide(stay)
+      );
+      const duel = yield* room.channel("duel");
+      yield* Scope.close(stay, Exit.void);
+      expect(yield* thrown(duel.receive())).toThrow(
+        /The channel "duel" was used after its room, a room over a wire, was let go/u
+      );
+    })
+  );
+});
+
+describe("a session connected to a channel", () => {
   afterEach(() => {
     setGlitch(undefined);
   });
 
   it.effect("is handed what arrived, steps, and sends what it has to say", () =>
     Effect.gen(function* () {
-      const hub = Transport.makeHub();
-      const grace = hub.port("grace");
+      const hub = Hub.make();
+      const grace = yield* (yield* hub.join("grace")).channel("game");
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const [ada] = yield* seated(
-            ["ada", "grace"],
-            (name) => Transport.layer(hub.port(name)),
-            undefined
-          );
-          yield* ada!.app.enqueue(Drop, { by: "ada", value: 4 });
+          const [ada] = (yield* seated(
+            ["ada"],
+            (name) => hub.join(name),
+            undefined,
+            undefined,
+            ["ada", "grace"]
+          )) as [Seat];
+          yield* ada.app.enqueue(Drop, { by: "ada", value: 4 });
           // It waits for grace, and has said its piece all the same.
-          expect(yield* ada!.connected.tick()).toBe(false);
+          expect(yield* ada.connected.tick()).toBe(false);
           expect(
             messagesIn(yield* grace.receive()).map((sent) => sent.tick)
           ).toEqual([0, 1, 2]);
           for (let tick = 0; tick <= 2; tick++) {
-            yield* grace.send(message("grace", tick));
+            yield* grace.send(yield* Message.encode(message("grace", tick)));
           }
-          expect(yield* ada!.connected.tick()).toBe(true);
-          expect(yield* ada!.connected.tick()).toBe(true);
-          expect(yield* ada!.connected.tick()).toBe(true);
-          expect(ada!.app.time.tick).toBe(3);
-          expect(moves(ada!.app.actionLog)).toHaveLength(1);
+          expect(yield* ada.connected.tick()).toBe(true);
+          expect(yield* ada.connected.tick()).toBe(true);
+          expect(yield* ada.connected.tick()).toBe(true);
+          expect(ada.app.time.tick).toBe(3);
+          expect(moves(ada.app.actionLog)).toHaveLength(1);
           expect(
             messagesIn(yield* grace.receive()).map((sent) => sent.tick)
           ).toEqual([3, 4]);
@@ -271,16 +642,48 @@ describe("a session joined to a transport", () => {
   );
 
   it.effect(
+    "drops a message that names another player than the one the room vouches for",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make();
+        const grace = yield* (yield* hub.join("grace")).channel("game");
+        const edsger = yield* hub.join("edsger");
+        const [ada] = (yield* seated(
+          ["ada"],
+          (name) => hub.join(name),
+          undefined,
+          undefined,
+          ["ada", "edsger", "grace"]
+        )) as [Seat];
+        // Grace speaks for herself, and for edsger, a player who says nothing.
+        for (let tick = 0; tick <= 2; tick++) {
+          yield* grace.send(yield* Message.encode(message("grace", tick)));
+          yield* grace.send(yield* Message.encode(message("edsger", tick)));
+        }
+        for (let i = 0; i < 3; i++) {
+          expect(yield* ada.connected.tick()).toBe(false);
+        }
+        expect(ada.session.waitingFor).toEqual(["edsger"]);
+        // Edsger speaks for himself.
+        const game = yield* edsger.channel("game");
+        for (let tick = 0; tick <= 2; tick++) {
+          yield* game.send(yield* Message.encode(message("edsger", tick)));
+        }
+        expect(yield* ada.connected.tick()).toBe(true);
+      })
+  );
+
+  it.effect(
     "keeps peers the same game under a driver, with lockstep and with rollback",
     () =>
       Effect.gen(function* () {
         for (const ahead of [undefined, 8]) {
-          const hub = Transport.makeHub({ delay: { min: 0, max: 4 }, seed: 7 });
+          const hub = Hub.make({ delay: { min: 0, max: 4 }, seed: 7 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               const seats = yield* seated(
                 ["ada", "grace"],
-                (name) => Transport.layer(hub.port(name)),
+                (name) => hub.join(name),
                 ahead
               );
               const steps = seats.map((seat) =>
@@ -304,16 +707,7 @@ describe("a session joined to a transport", () => {
                 yield* frame(false);
               }
               const [ada, grace] = seats as [Seat, Seat];
-              for (
-                let i = 0;
-                i < 50 && ada.app.time.tick !== grace.app.time.tick;
-                i++
-              ) {
-                hub.step();
-                yield* (
-                  ada.app.time.tick < grace.app.time.tick ? ada : grace
-                ).connected.tick();
-              }
+              yield* evened(hub, seats);
               expect(ada.app.time.tick).toBe(grace.app.time.tick);
               expect(ada.app.time.tick).toBeGreaterThan(
                 ahead === undefined ? 60 : 200
@@ -335,6 +729,68 @@ describe("a session joined to a transport", () => {
       })
   );
 
+  it.effect(
+    "plays one game with a peer that opens its channel some steps after the other began",
+    () =>
+      Effect.gen(function* () {
+        for (const ahead of [undefined, 8]) {
+          const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 4 });
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              // Grace is in the room, and doesn't have the game's channel
+              // open yet.
+              const graceRoom = yield* hub.join("grace");
+              const [ada] = (yield* seated(
+                ["ada"],
+                (name) => hub.join(name),
+                ahead,
+                undefined,
+                ["ada", "grace"]
+              )) as [Seat];
+              const act = players(23);
+              for (let i = 0; i < 20; i++) {
+                hub.step();
+                yield* act(ada);
+                yield* ada.connected.tick();
+              }
+              // Ada began without her, said what she had to, to no one, and
+              // waits for her: with rollback, ticks ahead of her.
+              expect(ada.app.time.tick > 0).toBe(ahead !== undefined);
+              expect(ada.connected.waitingFor).toEqual(["grace"]);
+              const [grace] = (yield* seated(
+                ["grace"],
+                () => Effect.succeed(graceRoom),
+                ahead,
+                undefined,
+                ["ada", "grace"]
+              )) as [Seat];
+              const seats = [ada, grace];
+              for (let i = 0; i < 90; i++) {
+                hub.step();
+                for (const seat of seats) {
+                  if (i < 60) {
+                    yield* act(seat);
+                  }
+                  yield* seat.connected.tick();
+                }
+              }
+              yield* evened(hub, seats);
+              expect(grace.app.time.tick).toBe(ada.app.time.tick);
+              expect(ada.app.time.tick).toBeGreaterThan(60);
+              expect(grace.world.hash()).toBe(ada.world.hash());
+              expect(grace.app.actionLog).toEqual(ada.app.actionLog);
+              expect(grace.session.drifted).toBeUndefined();
+              // What ada did before grace came is in grace's game too.
+              const early = moves(grace.app.actionLog).filter(
+                (entry) => entry.from === "ada" && entry.tick < 5
+              );
+              expect(early.length).toBeGreaterThan(0);
+            })
+          );
+        }
+      })
+  );
+
   // Two games of a fixed number of frames over a hub in memory, which wait
   // on nothing the test does not step itself. The limit is there to end a
   // hang, not to time the games, which take over 40 s on a busy machine.
@@ -343,12 +799,12 @@ describe("a session joined to a transport", () => {
     () =>
       Effect.gen(function* () {
         for (const ahead of [undefined, 8]) {
-          const hub = Transport.makeHub({ delay: { min: 0, max: 3 }, seed: 9 });
+          const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 9 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               const seats = yield* seated(
                 ["ada", "edsger", "grace"],
-                (name) => Transport.layer(hub.port(name)),
+                (name) => hub.join(name),
                 ahead
               );
               const [ada, edsger, grace] = seats as [Seat, Seat, Seat];
@@ -380,25 +836,11 @@ describe("a session joined to a transport", () => {
                 yield* frame(true);
               }
               expect(ada.connected.away).toEqual([]);
+              expect(grace.connected.away).toEqual([]);
               for (let i = 0; i < 30; i++) {
                 yield* frame(false);
               }
-              for (
-                let i = 0;
-                i < 100 &&
-                new Set(seats.map((seat) => seat.app.time.tick)).size > 1;
-                i++
-              ) {
-                hub.step();
-                const furthest = Math.max(
-                  ...seats.map((seat) => seat.app.time.tick)
-                );
-                for (const seat of seats) {
-                  if (seat.app.time.tick < furthest) {
-                    yield* seat.connected.tick();
-                  }
-                }
-              }
+              yield* evened(hub, seats);
               expect(edsger.app.time.tick).toBe(ada.app.time.tick);
               expect(grace.app.time.tick).toBe(ada.app.time.tick);
               expect(ada.app.time.tick).toBeGreaterThan(100);
@@ -433,12 +875,12 @@ describe("a session joined to a transport", () => {
     "fails the tick with the peers that stayed away longer than awayFor",
     () =>
       Effect.gen(function* () {
-        const hub = Transport.makeHub();
+        const hub = Hub.make();
         yield* Effect.scoped(
           Effect.gen(function* () {
             const [ada, grace] = (yield* seated(
               ["ada", "grace"],
-              (name) => Transport.layer(hub.port(name)),
+              (name) => hub.join(name),
               undefined,
               { awayFor: 1000 }
             )) as [Seat, Seat];
@@ -473,16 +915,128 @@ describe("a session joined to a transport", () => {
               ? ticked.failure
               : "it did not throw";
             expect(thrown).toEqual(
-              new Transport.Left({ peers: ["grace"], awayFor: 1000 })
+              new Session.AwayTooLong({ peers: ["grace"], awayFor: 1000 })
             );
-            expect(thrown).toBeInstanceOf(Transport.Left);
+            expect(thrown).toBeInstanceOf(Session.AwayTooLong);
             expect(String(thrown)).toContain(
-              "grace left and did not come back within 1000 ms, so the game cannot go on."
+              "grace went away and did not come back within 1000 ms, so the game cannot go on."
             );
           })
         );
       })
   );
+
+  for (const ending of ["its close", "its scope"] as const) {
+    it.effect(
+      `closes its channel with ${ending}, so the others find a peer that stopped without leave away, then away too long`,
+      () =>
+        Effect.gen(function* () {
+          const hub = Hub.make();
+          const rooms: Room.Room[] = [];
+          const [ada] = (yield* seated(
+            ["ada"],
+            (name) =>
+              Effect.tap(hub.join(name), (room) =>
+                Effect.sync(() => rooms.push(room))
+              ),
+            undefined,
+            { awayFor: 1000 },
+            ["ada", "grace"]
+          )) as [Seat];
+          // Grace stays in the room: only her game stops.
+          rooms.push(yield* hub.join("grace"));
+          const playing = yield* Scope.make();
+          const session = yield* Session.make(CoinGame, {
+            me: "grace",
+            others: ["ada"],
+            hz: HZ,
+            ahead: 0,
+          }).pipe(
+            Seed.withSeed(5),
+            Effect.provide(Input.layer(Input.makeManualSource()))
+          );
+          const grace = yield* Session.connect(session, rooms[1]!, {
+            channel: "game",
+            awayFor: 1000,
+          }).pipe(Scope.provide(playing));
+          for (let i = 0; i < 10; i++) {
+            hub.step();
+            yield* ada.connected.tick();
+            yield* grace.tick();
+          }
+          expect(ada.app.time.tick).toBeGreaterThan(5);
+          yield* ending === "its close"
+            ? grace.close
+            : Scope.close(playing, Exit.void);
+          // A second is 30 ticks of 1 / 30: the tick that hears she went,
+          // and 29 more.
+          for (let i = 0; i < 30; i++) {
+            hub.step();
+            yield* ada.connected.tick();
+          }
+          expect(ada.connected.away).toEqual(["grace"]);
+          const ticked = yield* Effect.result(ada.connected.tick());
+          expect(
+            Result.isFailure(ticked) ? ticked.failure : "it did not fail"
+          ).toEqual(
+            new Session.AwayTooLong({ peers: ["grace"], awayFor: 1000 })
+          );
+          expect(rooms.map((room) => room.members)).toEqual([
+            ["ada", "grace"],
+            ["ada", "grace"],
+          ]);
+          // What is closed says so, and names no channel its user never opened.
+          expect(yield* thrown(grace.tick())).toThrow(
+            /connection of "grace" was used after it was closed/
+          );
+          expect(yield* thrown(grace.leave)).toThrow(
+            /connection of "grace" was used after it was closed/
+          );
+        })
+    );
+  }
+
+  for (const driver of ["run", "start"] as const) {
+    it.effect(
+      `is closed when the run of Driver.${driver} that made it ends, so the others on its channel hear it went, and its room stays`,
+      () =>
+        Effect.gen(function* () {
+          const hub = Hub.make();
+          const display = Driver.makeManualDisplay();
+          const grace = yield* (yield* hub.join("grace")).channel("game");
+          const room = yield* hub.join("ada");
+          // As a game's page makes it: the run's scope holds the connection.
+          const making = Effect.gen(function* () {
+            const session = yield* Session.make(CoinGame, {
+              me: "ada",
+              others: ["grace"],
+              hz: HZ,
+            }).pipe(Seed.withSeed(5));
+            return yield* Session.connect(session, room, { channel: "game" });
+          });
+          const end =
+            driver === "run"
+              ? Fiber.interrupt(
+                  yield* Effect.forkChild(
+                    Driver.run(making).pipe(
+                      Effect.provideService(Driver.Display, display)
+                    ),
+                    { startImmediately: true }
+                  )
+                )
+              : (yield* Driver.start(making).pipe(
+                  Effect.provideService(Driver.Display, display)
+                )).stop;
+          yield* TestClock.adjust(0);
+          hub.step();
+          expect(yield* grace.receive()).toEqual([{ joined: "ada" }]);
+          yield* end;
+          hub.step();
+          expect(yield* grace.receive()).toEqual([{ left: "ada" }]);
+          expect(room.members).toEqual(["ada", "grace"]);
+        })
+    );
+  }
 
   it.effect(
     "sends a stopped session's last word, so that every peer stops",
@@ -492,12 +1046,12 @@ describe("a session joined to a transport", () => {
         // it would have said its own hash in: unless that tick sends as it
         // fails, the first never hears it, and waits.
         for (const delay of [0, { min: 0, max: 3 }]) {
-          const hub = Transport.makeHub({ delay, seed: 3 });
+          const hub = Hub.make({ delay, seed: 3 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               const seats = yield* seated(
                 ["ada", "grace"],
-                (name) => Transport.layer(hub.port(name)),
+                (name) => hub.join(name),
                 undefined
               );
               setGlitch({ tick: 9, apps: "all" });
@@ -534,10 +1088,10 @@ describe("a session joined to a transport", () => {
         const play = (slowed: boolean) =>
           Effect.scoped(
             Effect.gen(function* () {
-              const hub = Transport.makeHub({ delay: 1 });
+              const hub = Hub.make({ delay: 1 });
               const [ada, grace] = (yield* seated(
                 ["ada", "grace"],
-                (name) => Transport.layer(hub.port(name)),
+                (name) => hub.join(name),
                 8
               )) as [Seat, Seat];
               // Ada's driver is handed her connection, or one that hides
@@ -584,16 +1138,7 @@ describe("a session joined to a transport", () => {
                 yield* ada.connected.tick();
                 yield* grace.connected.tick();
               }
-              for (
-                let i = 0;
-                i < 50 && ada.app.time.tick !== grace.app.time.tick;
-                i++
-              ) {
-                hub.step();
-                yield* (
-                  ada.app.time.tick < grace.app.time.tick ? ada : grace
-                ).connected.tick();
-              }
+              yield* evened(hub, [ada, grace]);
               expect(ada.app.time.tick).toBe(grace.app.time.tick);
               expect(ada.world.hash()).toBe(grace.world.hash());
               expect(ada.app.actionLog).toEqual(grace.app.actionLog);
@@ -624,17 +1169,17 @@ describe("a session joined to a transport", () => {
   );
 
   it.effect(
-    "is handed to Driver.run's ready, which reads whom the game waits for, and the run fails by tag with a peer that left or a drift",
+    "is handed to Driver.run's ready, which reads whom the game waits for, and the run fails by tag with a peer that stayed away or a drift",
     () =>
       Effect.gen(function* () {
-        const play = (ending: "left" | "drifted") =>
+        const play = (ending: "away" | "drifted") =>
           Effect.scoped(
             Effect.gen(function* () {
-              const hub = Transport.makeHub();
+              const hub = Hub.make();
               const display = Driver.makeManualDisplay();
               const [grace] = (yield* seated(
                 ["grace"],
-                (name) => Transport.layer(hub.port(name)),
+                (name) => hub.join(name),
                 0,
                 { awayFor: 1000 },
                 ["ada", "grace"]
@@ -643,6 +1188,7 @@ describe("a session joined to a transport", () => {
               const fiber = yield* Effect.forkChild(
                 Effect.scoped(
                   Effect.gen(function* () {
+                    const room = yield* hub.join("ada");
                     const run = yield* Driver.start(
                       Effect.flatMap(
                         Session.make(CoinGame, {
@@ -653,7 +1199,10 @@ describe("a session joined to a transport", () => {
                           ahead: 0,
                         }).pipe(Seed.withSeed(5)),
                         (session) =>
-                          Transport.connect(session, { awayFor: 1000 })
+                          Session.connect(session, room, {
+                            channel: "game",
+                            awayFor: 1000,
+                          })
                       )
                     ).pipe(Seed.withSeed(0));
                     online = run.app;
@@ -661,12 +1210,11 @@ describe("a session joined to a transport", () => {
                   })
                 ).pipe(
                   Effect.catchTags({
-                    TransportLeft: (left) =>
-                      Effect.succeed(`${left.peers.join(", ")} left`),
+                    SessionAwayTooLong: (away) =>
+                      Effect.succeed(`${away.peers.join(", ")} stayed away`),
                     DriftDrifted: (drifted) =>
                       Effect.succeed(`drifted at tick ${drifted.tick}`),
                   }),
-                  Effect.provide(Transport.layer(hub.port("ada"))),
                   Effect.provideService(Driver.Display, display)
                 ),
                 { startImmediately: true }
@@ -707,7 +1255,7 @@ describe("a session joined to a transport", () => {
               return yield* Fiber.join(fiber);
             })
           );
-        expect(yield* play("left")).toBe("grace left");
+        expect(yield* play("away")).toBe("grace stayed away");
         expect(yield* play("drifted")).toMatch(/^drifted at tick \d+$/u);
       })
   );
@@ -717,12 +1265,12 @@ describe("a session joined to a transport", () => {
     () =>
       Effect.gen(function* () {
         for (const ahead of [undefined, 8]) {
-          const hub = Transport.makeHub({ delay: { min: 0, max: 3 }, seed: 5 });
+          const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 5 });
           yield* Effect.scoped(
             Effect.gen(function* () {
               const seats = yield* seated(
                 ["ada", "edsger", "grace"],
-                (name) => Transport.layer(hub.port(name)),
+                (name) => hub.join(name),
                 ahead,
                 { awayFor: 1000 }
               );
@@ -773,7 +1321,8 @@ describe("a session joined to a transport", () => {
               expect(waited).toBeLessThan(20);
               expect(yield* Fiber.join(leaving)).toBe(true);
               expect(edsger.connected.left).toEqual(["grace"]);
-              // Her connection closes, and the relay says she left.
+              // Her connection closes, and her socket: the relay says she
+              // left.
               yield* grace.connected.close;
               hub.disconnect("grace");
               // Four times as long as a peer may be away.
@@ -789,16 +1338,7 @@ describe("a session joined to a transport", () => {
               for (let i = 0; i < 30; i++) {
                 yield* frame([ada, edsger], false);
               }
-              for (
-                let i = 0;
-                i < 50 && ada.app.time.tick !== edsger.app.time.tick;
-                i++
-              ) {
-                hub.step();
-                yield* (
-                  ada.app.time.tick < edsger.app.time.tick ? ada : edsger
-                ).connected.tick();
-              }
+              yield* evened(hub, [ada, edsger]);
               expect(edsger.app.time.tick).toBe(ada.app.time.tick);
               expect(edsger.world.hash()).toBe(ada.world.hash());
               expect(edsger.app.actionLog).toEqual(ada.app.actionLog);
@@ -823,12 +1363,12 @@ describe("a session joined to a transport", () => {
     "lets a peer leave a game of two, and the other plays on alone",
     () =>
       Effect.gen(function* () {
-        const hub = Transport.makeHub({ delay: 1 });
+        const hub = Hub.make({ delay: 1 });
         yield* Effect.scoped(
           Effect.gen(function* () {
             const [ada, grace] = (yield* seated(
               ["ada", "grace"],
-              (name) => Transport.layer(hub.port(name)),
+              (name) => hub.join(name),
               undefined,
               { awayFor: 1000 }
             )) as [Seat, Seat];
@@ -874,12 +1414,12 @@ describe("a session joined to a transport", () => {
     "stops waiting for a peer that does not come back within awayFor, which then waits for the one that left",
     () =>
       Effect.gen(function* () {
-        const hub = Transport.makeHub();
+        const hub = Hub.make();
         yield* Effect.scoped(
           Effect.gen(function* () {
             const [ada, grace] = (yield* seated(
               ["ada", "grace"],
-              (name) => Transport.layer(hub.port(name)),
+              (name) => hub.join(name),
               undefined,
               { awayFor: 1000 }
             )) as [Seat, Seat];
@@ -921,7 +1461,7 @@ describe("a session joined to a transport", () => {
             }
             expect(ada.connected.left).toEqual([]);
             expect([...ended.values()]).toEqual([
-              new Transport.Left({ peers: ["grace"], awayFor: 1000 }),
+              new Session.AwayTooLong({ peers: ["grace"], awayFor: 1000 }),
             ]);
           })
         );
@@ -930,7 +1470,7 @@ describe("a session joined to a transport", () => {
 
   it.effect("draws the game through the session", () =>
     Effect.gen(function* () {
-      const hub = Transport.makeHub();
+      const hub = Hub.make();
       const session = yield* Session.make(CoinGame, {
         hashEvery: 1,
         me: "ada",
@@ -939,99 +1479,48 @@ describe("a session joined to a transport", () => {
         ahead: 0,
       }).pipe(Seed.withSeed(5));
       let drawn = 0;
-      const connected = yield* Transport.connect({
-        ...session,
-        frame: () =>
-          Effect.sync(() => {
-            drawn++;
-          }),
-      }).pipe(Effect.provide(Transport.layer(hub.port("ada"))));
+      const connected = yield* Session.connect(
+        {
+          ...session,
+          frame: () =>
+            Effect.sync(() => {
+              drawn++;
+            }),
+        },
+        yield* hub.join("ada"),
+        { channel: "game" }
+      );
       yield* Driver.fixedStep(connected)(DELTA);
       expect(drawn).toBe(1);
       expect(session.app.time.tick).toBe(1);
     })
   );
 
-  it.effect("does not compile without a transport", () =>
-    Effect.gen(function* () {
-      const session = yield* Session.make(CoinGame, {
-        hashEvery: 1,
-        me: "ada",
-        others: [],
-        hz: HZ,
-        ahead: 0,
-      }).pipe(Seed.withSeed(5));
-      // A game of several peers is given a transport, and one without it
-      // finds none.
-      expectTypeOf<
-        Effect.Services<ReturnType<typeof Transport.connect>>
-      >().toEqualTypeOf<Transport.Transport>();
-      const none = Context.empty() as Context.Context<Transport.Transport>;
-      expect(
-        yield* thrown(Effect.provideContext(Transport.connect(session), none))
-      ).toThrow(/Transport/u);
-      const hub = Transport.makeHub();
-      // It needs no scope: the connection listens in one of its own.
-      const made = yield* Transport.connect(session).pipe(
-        Effect.provide(Transport.layer(hub.port("ada")))
-      );
-      expect(yield* made.tick()).toBe(true);
-    })
-  );
-});
-
-describe("a transport over a wire", () => {
   it.effect(
-    "sends a message as bytes, and reads the bytes that are messages and the text that is a notice",
+    "asks for no service, and for the scope it closes its channel in",
     () =>
       Effect.gen(function* () {
-        const sent: Uint8Array[] = [];
-        let deliver: (data: string | Uint8Array) => void = () => {};
-        let listening = 0;
-        const wire: Transport.Wire = {
-          send: (bytes) => {
-            sent.push(bytes);
-          },
-          listen(onData) {
-            deliver = onData;
-            listening++;
-            return () => {
-              listening--;
-            };
-          },
-        };
-        // A wire is listened to in a scope, and no longer once it closes.
-        const transport = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const over = yield* Transport.fromWire(wire);
-            expect(listening).toBe(1);
-            yield* over.send(message("ada", 3, 2));
-            expect(sent).toEqual([yield* Message.encode(message("ada", 3, 2))]);
-            deliver(yield* Message.encode(message("grace", 0)));
-            deliver(Message.encodeNotice({ left: "edsger" }));
-            deliver("not a message");
-            deliver(JSON.stringify(message("grace", 2)));
-            deliver(new Uint8Array([1, 2, 3]));
-            deliver(yield* Message.encode(message("grace", 1, 5)));
-            // What is neither is dropped.
-            expect(yield* over.receive()).toEqual([
-              message("grace", 0),
-              { left: "edsger" },
-              message("grace", 1, 5),
-            ]);
-            expect(yield* over.receive()).toEqual([]);
-            return over;
-          })
+        expectTypeOf<
+          Effect.Services<ReturnType<typeof Session.connect>>
+        >().toEqualTypeOf<Scope.Scope>();
+        const hub = Hub.make();
+        const room = yield* hub.join("ada");
+        const session = yield* Session.make(CoinGame, {
+          hashEvery: 1,
+          me: "ada",
+          others: [],
+          hz: HZ,
+          ahead: 0,
+        }).pipe(Seed.withSeed(5));
+        const made = yield* Session.connect(session, room, { channel: "game" });
+        expect(yield* made.tick()).toBe(true);
+        // A name is one conversation: the session has it open.
+        expect(yield* thrown(room.channel("game"))).toThrow(
+          /The room has a channel named "game" open already/u
         );
-        expect(listening).toBe(0);
-        // Closed, it says so, in place of a game that waits for ever.
-        expect(yield* thrown(transport.receive())).toThrow(
-          /A transport over a wire was used after the scope it listened in had ended/u
-        );
-        expect(yield* thrown(transport.send(message("ada", 4)))).toThrow(
-          /used after the scope it listened in had ended/u
-        );
-        expect(sent).toHaveLength(1);
+        expect(
+          yield* thrown(Session.connect(session, room, { channel: "game" }))
+        ).toThrow(/The room has a channel named "game" open already/u);
       })
   );
 });
@@ -1068,10 +1557,11 @@ const waitUntil = <E>(
     return yield* Effect.die(new Error(`timed out waiting until ${what}`));
   });
 
-/** A session connected to a transport, whose game's systems fail with `NoSuchCoin`, as a type. */
-declare const failing: Transport.Connected<NoSuchCoin>;
+/** A session connected to a channel, whose game's systems fail with `NoSuchCoin`, as a type. */
+declare const failing: Session.Connected<NoSuchCoin>;
+declare const room: Room.Room;
 
-describe("a session connected to a transport", () => {
+describe("a session connected to a channel, as a type", () => {
   it("is run by Driver.run, which fails with what its tick fails with, each by its tag", () => {
     const run = () =>
       Driver.run(Effect.succeed(failing)).pipe(Seed.withSeed(0));
@@ -1080,8 +1570,8 @@ describe("a session connected to a transport", () => {
       | Drift.Unlike
       | Drift.Drifted
       | Save.Refused
-      | Transport.Left
-      | Transport.Closed
+      | Session.AwayTooLong
+      | Room.Closed
     >();
   });
 
@@ -1094,20 +1584,20 @@ describe("a session connected to a transport", () => {
             others: ["grace"],
             hz: HZ,
           }).pipe(Seed.withSeed(5)),
-          (session) => Transport.connect(session)
+          (session) => Session.connect(session, room, { channel: "game" })
         )
       ).pipe(Seed.withSeed(0));
     expectTypeOf<Effect.Error<ReturnType<typeof online>>>().toEqualTypeOf<
       | Drift.Unlike
       | Drift.Drifted
       | Save.Refused
-      | Transport.Left
-      | Transport.Closed
+      | Session.AwayTooLong
+      | Room.Closed
     >();
   });
 });
 
-describe("the transport between tabs, a BroadcastChannel", () => {
+describe("the room of the tabs, a BroadcastChannel", () => {
   const nextRoom = (): string => `arcadekit-test/${crypto.randomUUID()}`;
 
   it.effect("stops waiting to be heard once its connection is closed", () =>
@@ -1117,9 +1607,12 @@ describe("the transport between tabs, a BroadcastChannel", () => {
         others: ["ada"],
         hz: HZ,
       }).pipe(Seed.withSeed(5));
-      const connected = yield* Transport.connect(session).pipe(
-        Effect.provide(Transport.layerBroadcastChannel(nextRoom(), "grace"))
-      );
+      const room = yield* Room.joinBroadcastChannel(nextRoom(), {
+        me: "grace",
+      });
+      const connected = yield* Session.connect(session, room, {
+        channel: "game",
+      });
       // Nobody hears her, and her connection closes while she waits.
       const leaving = yield* Effect.forkChild(connected.leave, {
         startImmediately: true,
@@ -1132,7 +1625,7 @@ describe("the transport between tabs, a BroadcastChannel", () => {
   );
 
   it.effect(
-    "carries messages to whoever opened the same name, and closes with its scope",
+    "carries what is said to whoever joined the same name and has the channel open, and closes with its scope",
     () =>
       Effect.gen(function* () {
         const name = nextRoom();
@@ -1143,36 +1636,50 @@ describe("the transport between tabs, a BroadcastChannel", () => {
         };
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const listen = (peer: string) =>
-              Transport.listen.pipe(
-                Effect.provide(Transport.layerBroadcastChannel(name, peer))
-              );
-            const ada = yield* listen("ada");
-            const grace = yield* listen("grace");
-            yield* ada.send(message("ada", 0, 7));
-            yield* grace.send(message("grace", 0));
-            // Whatever else is posted under the name is not a message.
-            stranger.postMessage({ not: "a message" });
+            const adaRoom = yield* Room.joinBroadcastChannel(name, {
+              me: "ada",
+            });
+            const graceRoom = yield* Room.joinBroadcastChannel(name, {
+              me: "grace",
+            });
+            const ada = yield* adaRoom.channel("duel");
+            const grace = yield* graceRoom.channel("duel");
+            yield* ada.send(bytes(7));
+            yield* grace.send(bytes(0));
+            // Whatever else is posted under the name is not said.
+            stranger.postMessage({ not: "an envelope" });
             stranger.postMessage("nor is this");
             yield* Effect.promise(() => later(20));
-            expect(yield* grace.receive()).toEqual([message("ada", 0, 7)]);
+            expect(yield* grace.receive()).toEqual([
+              { joined: "ada" },
+              said("ada", 7),
+            ]);
             expect(yield* ada.receive()).toEqual([
               { joined: "grace" },
-              message("grace", 0),
+              said("grace", 0),
             ]);
             expect(yield* grace.receive()).toEqual([]);
+            expect(adaRoom.members).toEqual(["ada", "grace"]);
+            expect(graceRoom.members).toEqual(["ada", "grace"]);
           })
         );
         yield* Effect.promise(() => later(20));
-        // Messages as bytes and notices as text, as any wire would carry them.
-        expect(heard).toEqual([
+        // Envelopes as bytes and notices as text, as any wire would carry
+        // them. Each says it joined, and says it again to each peer new to
+        // it.
+        expect(heard.filter((one) => typeof one === "string")).toEqual([
           Message.encodeNotice({ joined: "ada" }),
           Message.encodeNotice({ joined: "grace" }),
-          yield* Message.encode(message("ada", 0, 7)),
-          yield* Message.encode(message("grace", 0)),
+          Message.encodeNotice({ joined: "ada" }),
+          Message.encodeNotice({ joined: "grace" }),
           Message.encodeNotice({ left: "grace" }),
           Message.encodeNotice({ left: "ada" }),
         ]);
+        expect(
+          heard.every(
+            (one) => typeof one === "string" || one instanceof Uint8Array
+          )
+        ).toBe(true);
         stranger.close();
       })
   );
@@ -1216,30 +1723,39 @@ describe("the transport between tabs, a BroadcastChannel", () => {
           Effect.gen(function* () {
             yield* Effect.scoped(
               Effect.gen(function* () {
-                const layer = Transport.layerBroadcastChannel(
-                  "game/room",
-                  "ada"
-                );
-                // A layer opens nothing: opening the transport does.
-                yield* Layer.build(layer);
-                expect(made).toHaveLength(0);
-                const transport = yield* Transport.listen.pipe(
-                  Effect.provide(layer)
-                );
+                const room = yield* Room.joinBroadcastChannel("game/room", {
+                  me: "ada",
+                });
                 expect(made).toHaveLength(1);
                 expect(made[0]!.name).toBe("game/room");
                 expect(typeof made[0]!.onmessage).toBe("function");
                 expect(made[0]!.closed).toBe(false);
-                yield* transport.send(message("ada", 0));
+                const duel = yield* room.channel("duel");
+                yield* duel.send(bytes(3));
                 expect(made[0]!.posted).toEqual([
                   Message.encodeNotice({ joined: "ada" }),
-                  yield* Message.encode(message("ada", 0)),
+                  yield* Message.encodeEnvelope({
+                    from: "ada",
+                    channel: "duel",
+                    toggles: 1,
+                  }),
+                  yield* Message.encodeEnvelope({
+                    from: "ada",
+                    channel: "duel",
+                    toggles: 1,
+                    bytes: bytes(3),
+                  }),
                 ]);
               })
             );
-            expect(made[0]!.posted.at(-1)).toBe(
-              Message.encodeNotice({ left: "ada" })
-            );
+            expect(made[0]!.posted.slice(-2)).toEqual([
+              yield* Message.encodeEnvelope({
+                from: "ada",
+                channel: "duel",
+                toggles: 2,
+              }),
+              Message.encodeNotice({ left: "ada" }),
+            ]);
             expect(made[0]!.closed).toBe(true);
             expect(made[0]!.onmessage).toBeNull();
           }),
@@ -1249,7 +1765,7 @@ describe("the transport between tabs, a BroadcastChannel", () => {
   );
 
   it.effect(
-    "lasts as long as its connection, whatever its layer is provided to, and closes the session with it, saying so when used after",
+    "closes the session it connected and its channel, and leaves the room open",
     () =>
       Effect.gen(function* () {
         const name = nextRoom();
@@ -1267,85 +1783,103 @@ describe("the transport between tabs, a BroadcastChannel", () => {
             )
           ),
         });
-        // Provided to the one line that connects, in a scope that is gone once
-        // the line has run: it lasts all the same.
-        const connected = yield* Effect.scoped(
-          Effect.flatMap(
-            Session.make(App.define({ plugins: [Held] }), {
-              me: "ada",
-              others: ["grace"],
-              hz: HZ,
-            }).pipe(Seed.withSeed(5)),
-            (session) =>
-              Transport.connect(session).pipe(
-                Effect.provide(Transport.layerBroadcastChannel(name, "ada"))
-              )
-          )
-        );
+        const room = yield* Room.joinBroadcastChannel(name, { me: "ada" });
+        const session = yield* Session.make(App.define({ plugins: [Held] }), {
+          me: "ada",
+          others: ["grace"],
+          hz: HZ,
+        }).pipe(Seed.withSeed(5));
+        const connected = yield* Session.connect(session, room, {
+          channel: "game",
+        });
         expect(yield* connected.tick()).toBe(true);
         yield* Effect.promise(() =>
           until(
-            () => heard.length > 1,
-            "the notice that ada joined, and its first message, were heard"
+            () => heard.length > 2,
+            "the notice that ada joined, her channel, and her first message, were heard"
           )
         );
         expect(log).toEqual(["acquired"]);
         yield* connected.close;
         expect(log).toEqual(["acquired", "released"]);
+        // The others hear that ada went from the channel.
+        const gone = yield* Message.encodeEnvelope({
+          from: "ada",
+          channel: "game",
+          toggles: 2,
+        });
+        yield* Effect.promise(() =>
+          until(
+            () => heard.some((one) => String(one) === String(gone)),
+            "ada's channel closed"
+          )
+        );
+        expect(heard.at(-1)).toEqual(gone);
         // Closing it again does nothing.
         yield* connected.close;
         expect(log).toEqual(["acquired", "released"]);
-        outside.postMessage(yield* Message.encode(message("grace", 0)));
-        yield* Effect.promise(() => later(20));
-        // It says so, in place of a game that waits for ever.
-        expect(yield* thrown(connected.tick())).toThrow(
-          /The transport "arcadekit-test\/.*" was used after it was let go, and its channel closed: the connection Transport\.connect made was closed/u
+        // The room is open for whatever the program does next, and so is the
+        // channel's name.
+        const before = heard.length;
+        const channel = yield* room.channel("game");
+        yield* channel.send(bytes(1));
+        yield* Effect.promise(() =>
+          until(() => heard.length > before, "ada's word was heard")
         );
-        // As one listened on in a scope does once the scope has closed.
+        expect(room.members).toEqual(["ada"]);
+        // A room joined in a scope that has closed says so when its channel
+        // is used.
         const kept = yield* Effect.scoped(
-          Transport.listen.pipe(
-            Effect.provide(Transport.layerBroadcastChannel(name, "ada"))
+          Effect.flatMap(
+            Room.joinBroadcastChannel(nextRoom(), { me: "ada" }),
+            (gone) => gone.channel("game")
           )
         );
-        expect(yield* thrown(kept.send(message("ada", 0)))).toThrow(
-          /or the scope Transport\.listen ran in had ended/u
+        expect(yield* thrown(kept.send(bytes(0)))).toThrow(
+          /The channel "game" was used after the scope it was opened in had ended/u
         );
         outside.close();
       })
   );
 
   it.effect(
-    "says a peer left when its connection closes, and joined when it listens again",
+    "says a peer went when its room closes, and came when it joins again",
     () =>
       Effect.gen(function* () {
         const name = nextRoom();
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const [ada, grace] = (yield* seated(
+            const stay = yield* Scope.make();
+            const [ada] = (yield* seated(
               ["ada", "grace"],
-              (peer) => Transport.layerBroadcastChannel(name, peer),
+              (peer) =>
+                peer === "grace"
+                  ? Room.joinBroadcastChannel(name, { me: peer }).pipe(
+                      Scope.provide(stay)
+                    )
+                  : Room.joinBroadcastChannel(name, { me: peer }),
               8
             )) as [Seat, Seat];
             yield* ada.connected.tick();
-            yield* grace.connected.tick();
-            yield* grace.connected.close;
+            yield* Scope.close(stay, Exit.void);
             yield* waitUntil(
               Effect.gen(function* () {
                 yield* ada.connected.tick();
                 return ada.connected.away.length > 0;
               }),
-              "ada heard that grace left"
+              "ada heard that grace went"
             );
             expect(ada.connected.away).toEqual(["grace"]);
-            yield* Transport.listen.pipe(
-              Effect.provide(Transport.layerBroadcastChannel(name, "grace"))
-            );
+            const back = yield* Room.joinBroadcastChannel(name, {
+              me: "grace",
+            });
+            yield* back.channel("game");
             yield* waitUntil(
               Effect.gen(function* () {
                 yield* ada.connected.tick();
                 return ada.connected.away.length === 0;
               }),
-              "ada heard that grace joined again"
+              "ada heard that grace came back"
             );
           })
         );
@@ -1359,14 +1893,20 @@ describe("the transport between tabs, a BroadcastChannel", () => {
         const name = nextRoom();
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const [ada, grace] = (yield* seated(
+            const stay = yield* Scope.make();
+            const [ada] = (yield* seated(
               ["ada", "grace"],
-              (peer) => Transport.layerBroadcastChannel(name, peer),
+              (peer) =>
+                peer === "grace"
+                  ? Room.joinBroadcastChannel(name, { me: peer }).pipe(
+                      Scope.provide(stay)
+                    )
+                  : Room.joinBroadcastChannel(name, { me: peer }),
               8,
               { awayFor: 0 }
             )) as [Seat, Seat];
             yield* ada.connected.tick();
-            yield* grace.connected.close;
+            yield* Scope.close(stay, Exit.void);
             let thrown: unknown;
             yield* waitUntil(
               Effect.gen(function* () {
@@ -1377,7 +1917,7 @@ describe("the transport between tabs, a BroadcastChannel", () => {
               "ada's tick failed"
             );
             expect(thrown).toEqual(
-              new Transport.Left({ peers: ["grace"], awayFor: 0 })
+              new Session.AwayTooLong({ peers: ["grace"], awayFor: 0 })
             );
           })
         );
@@ -1391,7 +1931,7 @@ describe("the transport between tabs, a BroadcastChannel", () => {
         Effect.gen(function* () {
           const seats = yield* seated(
             ["ada", "grace"],
-            (peer) => Transport.layerBroadcastChannel(name, peer),
+            (peer) => Room.joinBroadcastChannel(name, { me: peer }),
             8
           );
           const act = players(21);

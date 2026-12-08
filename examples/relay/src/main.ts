@@ -1,7 +1,8 @@
 import { Relay } from "@arcadekit/net";
 /**
- * A relay on this machine: `bun run --cwd examples/relay start`, then give each
- * peer `Transport.layerWebSocket(Relay.address("ws://<this machine>:8787", { room, peer }))`.
+ * A relay on this machine: `bun run --cwd examples/relay start`, then each
+ * peer joins a room of it with
+ * `Room.join({ relay: "ws://<this machine>:8787", room, me })`.
  *
  * It is `Relay.make()` behind a WebSocket server, and all there is to
  * hosting the relay where a process stays in memory. Where one does not,

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Drift, Session, Transport } from "@arcadekit/net";
+import { Drift, Hub, Room, Session } from "@arcadekit/net";
 import { Component, Mount, UiSchema } from "@effect/ui";
 import { BrowserHost, Html } from "@effect/ui/html";
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
@@ -78,10 +78,10 @@ const Rules = Plugin.make("coop/Rules", {
 });
 const Raid = App.define({ plugins: [View.plugin, Rules] });
 
-// --- the page's own: where a peer's transport comes from ---------------------------
+// --- the page's own: where a peer's room comes from --------------------------------
 
 /** The room's network, which the page provides around its components. */
-class Net extends Context.Service<Net, Transport.Hub>()("coop/Net") {}
+class Net extends Context.Service<Net, Hub.Hub>()("coop/Net") {}
 
 /** What the canvas's layer made, as a renderer would be: once per canvas. */
 const made = { layers: 0 };
@@ -121,7 +121,8 @@ const Stage = Canvas.make("coop/Stage", {
       case "Solo":
         return Driver.start(Raid, { hz: 60 }).pipe(Seed.withSeed(run.seed));
       case "Coop":
-        // The session, connected to its transport, as `Driver.start` takes it.
+        // The session, connected to a channel of its room, as `Driver.start`
+        // takes it. The room is the run's: it is left when the run ends.
         return Driver.start(
           Effect.gen(function* () {
             const hub = yield* Net;
@@ -131,9 +132,10 @@ const Stage = Canvas.make("coop/Stage", {
               hz: 60,
               ahead: 0,
             }).pipe(Seed.withSeed(run.seed));
-            return yield* Transport.connect(session, { awayFor: 300 }).pipe(
-              Effect.provide(Transport.layer(hub.port(run.me)))
-            );
+            return yield* Session.connect(session, yield* hub.join(run.me), {
+              channel: "coop/Raid",
+              awayFor: 300,
+            });
           })
         );
       default:
@@ -252,11 +254,11 @@ type Ends<M> =
 
 describe("a canvas that plays a solo run, then a co-op run", () => {
   it.live(
-    "plays both on one canvas and one layer: an action from one page is applied on both, the rules hold both games, the UI hears who the room waits for, and the run ends with TransportLeft through the mount",
+    "plays both on one canvas and one layer: an action from one page is applied on both, the rules hold both games, the UI hears who the room waits for, and the run ends with SessionAwayTooLong through the mount",
     () =>
       Effect.gen(function* () {
         const display = Driver.makeManualDisplay();
-        const hub = Transport.makeHub();
+        const hub = Hub.make();
         let now = 0;
         const scope = yield* Scope.make();
         const page = Effect.fnUntraced(function* () {
@@ -348,7 +350,7 @@ describe("a canvas that plays a solo run, then a co-op run", () => {
           yield* turn(1, 1);
         }
         yield* until(() => ada.model()!.ended !== null, "ada's run to end");
-        expect(ada.model()!.ended).toBe("TransportLeft");
+        expect(ada.model()!.ended).toBe("SessionAwayTooLong");
         expect(ada.model()!.run).toBeNull();
         // The solo run, the co-op run and what comes after: one layer a canvas.
         expect(made.layers).toBe(2);
@@ -380,8 +382,8 @@ describe("a canvas that plays a solo run, then a co-op run", () => {
     expectTypeOf<Ends<Mounted>>().toEqualTypeOf<
       | Drift.Unlike
       | Drift.Drifted
-      | Transport.Left
-      | Transport.Closed
+      | Session.AwayTooLong
+      | Room.Closed
       | Save.Refused
     >();
   });

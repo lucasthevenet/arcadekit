@@ -3,8 +3,9 @@
  *
  * Each peer opens a WebSocket to the relay, at an address that names a room and
  * the peer. The relay forwards what one peer sends to the others in its room.
- * It runs no game and keeps no game state: it receives a message's bytes and
- * forwards them unchanged. What it tells a room itself, who joined and who
+ * It runs no game and keeps no game state: each thing a peer sends is a
+ * `Message.Envelope`, of which it reads only who sent it, and it forwards the
+ * envelope's bytes unchanged. What it tells a room itself, who joined and who
  * left, it sends as text.
  *
  * The relay is a handler, not a server: plain functions that decide what to
@@ -31,17 +32,18 @@
  * such as a Node server or a test.
  *
  * The relay authenticates the sender. A peer declares its name once, when it
- * connects, and is held to it. A message that claims to be from anyone else
- * is refused, and the host closes its socket. The `from` a handler receives
- * is therefore the peer the relay admitted under that name. Who may have that
- * name is the host's to prove, from a token in the request, a session, or
- * whatever it has, and `join` takes the name it proved, or `Relay.anyone` for
- * a relay that lets anyone take any name.
+ * connects, and is held to it. An envelope that claims to be from anyone else
+ * is refused, and the host closes its socket. The `from` a peer reads on an
+ * envelope is therefore the peer the relay admitted under that name. Who may
+ * have that name is the host's to prove, from a token in the request, a
+ * session, or whatever it has, and `join` takes the name it proved, or
+ * `Relay.anyone` for a relay that lets anyone take any name.
  *
  * A room belongs to nobody. The first peer to connect opens it, and it closes
  * when the last one leaves. The relay tells the room who joins and who leaves,
  * with a `Message.Notice`, so a peer that comes back is sent again what it
- * missed, and the others know who is gone.
+ * missed, and the others know who is gone. It tells a peer it let in that it
+ * joined, so the peer knows it is in.
  */
 import { Data, Exit, Schema } from "effect";
 
@@ -61,8 +63,8 @@ export const Member: Schema.Struct<{
 export type Member = typeof Member.Type;
 
 /**
- * What to send to one member of the room: a message's bytes, as a member sent
- * them, or a notice in text.
+ * What to send to one member of the room: an envelope's bytes, as a member
+ * sent them, or a notice in text.
  *
  * @category Models
  */
@@ -72,15 +74,15 @@ export interface Delivery {
 }
 
 /**
- * The relay refuses a peer that may not join, or a message it won't forward.
+ * The relay refuses a peer that may not join, or an envelope it won't forward.
  *
  * The host closes the socket with `code` and `reason`:
  * `socket.close(refused.code, refused.reason)`. The reason is a few words,
  * since a close frame carries at most 123 bytes, and is what the peer's
- * transport receives. `message` gives more detail, with names, for a log or for
- * the body of an HTTP response with `status`. A page learns nothing from a
- * connection request rejected with a status, so a host that wants the peer to
- * know why accepts the socket and then closes it.
+ * room fails with, in its `Room.Closed`. `message` gives more detail, with
+ * names, for a log or for the body of an HTTP response with `status`. A page
+ * learns nothing from a connection request rejected with a status, so a host
+ * that wants the peer to know why accepts the socket and then closes it.
  *
  * @category Errors
  */
@@ -124,7 +126,7 @@ export interface Options {
    */
   readonly peers?: readonly string[];
   /**
-   * The longest message a member may send, in bytes. Defaults to 65,536. A
+   * The longest envelope a member may send, in bytes. Defaults to 65,536. A
    * longer one is refused with `"too long"`.
    */
   readonly maxLength?: number;
@@ -260,15 +262,16 @@ export const join = (
 };
 
 /**
- * Decides what to do with a member's message: the bytes to forward to every
+ * Decides what to do with what a member sent: the bytes to forward to every
  * other member of its room.
  *
  * The forwarded bytes are the very bytes the member sent, unchanged, once the
- * relay has decoded them as a message or a `Message.Aside`. It refuses text,
- * since a message comes as bytes, bytes that are neither, whole and nothing
- * more, a message longer than `maxLength` bytes, and a message or an aside
- * that claims to be from anyone but the member that sent it. The host then closes the socket with
- * the refusal's `code`.
+ * relay has decoded them as a `Message.Envelope`. It reads who the envelope
+ * is from, and none of the bytes it carries, so a room's channels may say
+ * anything. It refuses text, since an envelope comes as bytes, bytes that
+ * aren't an envelope, whole and nothing more, an envelope longer than
+ * `maxLength` bytes, and one that claims to be from anyone but the member
+ * that sent it. The host then closes the socket with the refusal's `code`.
  *
  * @category Hosting
  */
@@ -281,7 +284,7 @@ export const forward = (
   if (typeof data === "string") {
     return refuse(
       "not a message",
-      `"${from.peer}" sent text, and a message comes as bytes.`,
+      `"${from.peer}" sent text, and an envelope comes as bytes.`,
       400,
       1007
     );
@@ -298,21 +301,19 @@ export const forward = (
       1009
     );
   }
-  const message = Message.decode(bytes);
-  const said: Exit.Exit<{ readonly from: string }, Message.Invalid> =
-    Exit.isSuccess(message) ? message : Message.decodeAside(bytes);
-  if (Exit.isFailure(said)) {
+  const envelope = Message.decodeEnvelope(bytes);
+  if (Exit.isFailure(envelope)) {
     return refuse(
       "not a message",
-      `"${from.peer}" sent something that is neither a message nor an aside.`,
+      `"${from.peer}" sent bytes that are not an envelope.`,
       400,
       1007
     );
   }
-  if (said.value.from !== from.peer) {
+  if (envelope.value.from !== from.peer) {
     return refuse(
       "speaks for another",
-      `"${from.peer}" sent a message that says it is from "${said.value.from}". A peer speaks for itself.`,
+      `"${from.peer}" sent an envelope that says it is from "${envelope.value.from}". A peer speaks for itself.`,
       403,
       1008
     );
@@ -340,7 +341,8 @@ const notify = (
 
 /**
  * Decides who is told that a member has joined its room: every other member
- * of the room, with a notice that it joined, and the member itself, with a
+ * of the room, with a notice that it joined, and the member itself, first
+ * with a notice that it joined, so it knows it was let in, then with a
  * notice for each of the others, so it knows who is there. The host sends
  * them once it has let the member in.
  *
@@ -354,7 +356,12 @@ export const joined = (
   present: readonly Member[]
 ): readonly Delivery[] => {
   const deliveries = notify(member, present, { joined: member.peer });
-  for (const { to } of deliveries.slice()) {
+  const others = deliveries.slice();
+  deliveries.push({
+    to: member,
+    data: Message.encodeNotice({ joined: member.peer }),
+  });
+  for (const { to } of others) {
     deliveries.push({
       to: member,
       data: Message.encodeNotice({ joined: to.peer }),

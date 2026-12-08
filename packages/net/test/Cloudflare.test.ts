@@ -345,10 +345,15 @@ for (const [how, leave] of [
         yield* join(yield* addressOf("open", room, "ada"));
         const heard = yield* until(
           () => [...grace.heard],
-          (all) => all.length >= 3
+          (all) => all.length >= 4
         );
         expect(heard).toEqual(
-          [{ joined: "ada" }, { left: "ada" }, { joined: "ada" }].map(notice)
+          [
+            { joined: "grace" },
+            { joined: "ada" },
+            { left: "ada" },
+            { joined: "ada" },
+          ].map(notice)
         );
       })
     ),
@@ -414,7 +419,7 @@ for (const [room, what, first, payload] of [
         yield* hears(grace, { joined: "eve" });
         eve.socket.write(frame(first, Buffer.alloc(payload, "x")));
         expect(yield* hears(grace, { left: "eve" })).toEqual(
-          [{ joined: "eve" }, { left: "eve" }].map(notice)
+          [{ joined: "grace" }, { joined: "eve" }, { left: "eve" }].map(notice)
         );
       })
     ),
@@ -423,14 +428,20 @@ for (const [room, what, first, payload] of [
 }
 
 test(
-  "a message reaches the others as it was sent, and one in another's name closes its sender's socket",
+  "an envelope reaches the others as it was sent, whatever it carries, and one in another's name closes its sender's socket",
   Effect.scoped(
     Effect.gen(function* () {
       const room = "messages";
       const grace = yield* join(yield* addressOf("open", room, "grace"));
       const ada = yield* join(yield* addressOf("open", room, "ada"));
       yield* hears(grace, { joined: "ada" });
-      const sent = yield* Message.encode({ from: "ada", tick: 1, actions: [] });
+      // The room reads the envelope, and none of the bytes in it.
+      const sent = yield* Message.encodeEnvelope({
+        from: "ada",
+        channel: "game",
+        toggles: 1,
+        bytes: new Uint8Array([7, 7, 7]),
+      });
       ada.socket.send(sent);
       expect(
         yield* until(
@@ -439,10 +450,10 @@ test(
         )
       ).toEqual([sent]);
 
-      const forged = yield* Message.encode({
+      const forged = yield* Message.encodeEnvelope({
         from: "grace",
-        tick: 2,
-        actions: [],
+        channel: "game",
+        toggles: 1,
       });
       ada.socket.send(forged);
       expect(
@@ -487,6 +498,7 @@ test(
       const ghost = yield* join(yield* addressOf("pairs", room, "ghost"));
       yield* join(yield* addressOf("pairs", room, "ada"));
       expect(yield* hears(ghost, { joined: "ada" })).toEqual([
+        notice({ joined: "ghost" }),
         notice({ joined: "ada" }),
       ]);
     })

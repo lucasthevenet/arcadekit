@@ -15,7 +15,7 @@
  *
  *   yield* session.app.enqueue(Move, { dx: 1 })   // applied on every peer
  *
- *   // What a transport and a driver usually do for it:
+ *   // What Session.connect and a driver usually do for it:
  *   session.receive(message)                  // a message from another peer
  *   yield* session.tick()                     // true if the tick ran, false if it waits
  *   for (const message of session.outgoing()) send(message)
@@ -56,11 +56,17 @@
  * it is resimulated, and the peers drift apart.
  * `Session.syncTest` finds such a tick in a test, with no second peer.
  *
- * A session holds no socket and no timer. A transport carries its messages,
- * as the bytes `Message.encode` writes, and `Transport.connect` joins the
- * two. Every message says how far its peer has heard the others, so a
- * session keeps what it sent until every other peer has heard it, and
- * `resend` returns it when a peer comes back after its socket dropped.
+ * A session holds no socket and no timer. A channel of a room carries its
+ * messages, as the bytes `Message.encode` writes, and `Session.connect` opens
+ * one and joins the two:
+ *
+ *   const room = yield* Room.join({ relay, room: "blue", me: "ada" })
+ *   yield* Driver.frames(yield* Session.connect(session, room, { channel: "duel" }))
+ *
+ * Every message says how far its peer has heard the others, so a session
+ * keeps what it sent until every other peer has heard it, and `resend`
+ * returns it when a peer comes back after its socket dropped, or comes to the
+ * channel late.
  *
  * A session's first message says what it was made with, `Message.Made`. A
  * session that hears another was made otherwise stops with `Drift.Unlike`,
@@ -80,9 +86,12 @@ import type * as Save from "arcadekit/Save";
 import * as Seed from "arcadekit/Seed";
 import * as Timeline from "arcadekit/Timeline";
 import { Data, Effect, Option } from "effect";
+import type { Scope } from "effect";
 
 import type * as Drift from "./Drift.ts";
-import type { Issued, Message } from "./Message.ts";
+import * as Message from "./Message.ts";
+import type * as Room from "./Room.ts";
+import { connection } from "./Session/connection.ts";
 import { build as buildPeer } from "./Session/peer.ts";
 import { add, addString, finish } from "./Util/hash.ts";
 
@@ -198,9 +207,9 @@ type Distinct<Me extends string, Others extends readonly string[]> = [
 
 /**
  * One peer of a multiplayer game, with its app: what a driver steps, and
- * what a transport carries messages for. A driver steps it at its own `hz`,
+ * what a channel carries messages for. A driver steps it at its own `hz`,
  * and takes neither `hz` nor `ticks` for it:
- * `Driver.frames(yield* Transport.connect(session))`.
+ * `Driver.frames(yield* Session.connect(session, room, { channel: "duel" }))`.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
@@ -252,7 +261,7 @@ export interface Session<E = never, HU = never> extends Paced<
    * The session that left runs ticks up to its last. After it, `tick`
    * succeeds with false. It keeps its last messages for `resend` until every
    * other peer has heard them. Leaving again does nothing.
-   * `Transport.Connected`'s `leave` also waits until the others have heard
+   * `Session.Connected`'s `leave` also waits until the others have heard
    * them.
    */
   readonly leave: Effect.Effect<void>;
@@ -264,20 +273,20 @@ export interface Session<E = never, HU = never> extends Paced<
    * first message says its peer was made with is compared with what this one
    * was made with, whoever sent it.
    */
-  readonly receive: (message: Message) => void;
+  readonly receive: (message: Message.Message) => void;
   /**
    * Returns the messages to send to every other peer, and removes them, so
    * the next call returns only newer ones. Every message must arrive, in any
    * order.
    */
-  readonly outgoing: () => readonly Message[];
+  readonly outgoing: () => readonly Message.Message[];
   /**
    * Returns every message this peer has sent that some other peer hasn't said
    * it heard, to send again when a peer joins the room again after its socket
    * dropped, or this one does. It keeps them until every other peer has heard
    * them. A peer drops a message that arrives twice.
    */
-  readonly resend: () => readonly Message[];
+  readonly resend: () => readonly Message.Message[];
   /**
    * Runs the next tick if this peer has every peer's message for it, and
    * succeeds with whether it ran. First it runs the input stage, as a driver
@@ -355,7 +364,7 @@ export interface Session<E = never, HU = never> extends Paced<
   };
   /**
    * Closes the session's app, as `app.close` closes an app. Whatever runs
-   * the session closes it. The connection that `Transport.connect` makes
+   * the session closes it. The connection that `Session.connect` makes
    * closes it when the connection is closed.
    */
   readonly close: Effect.Effect<void>;
@@ -470,7 +479,7 @@ export const make = <
 > =>
   Effect.suspend(() => {
     // What this peer issued and has not put in a message yet.
-    const issued: Issued[] = [];
+    const issued: Message.Issued[] = [];
     return Effect.flatMap(
       seeded(
         "Session.make",
@@ -527,6 +536,148 @@ const seeded = <A, E, R>(
             )
       )
     : making;
+
+/**
+ * A session connected to a channel of a room: the session, which a driver
+ * steps, and who the channel has said is away. A program that runs it with
+ * `Driver.run` is handed it in `ready`, and reads from it what a player is
+ * shown: its app, `waitingFor`, `away`, `drifted` and `confirmed`.
+ *
+ * @typeParam E What a tick of its app can fail with.
+ * @typeParam HU The actions its handlers accept.
+ * @category Models
+ */
+export interface Connected<E = never, HU = never> extends Omit<
+  Session<E, HU>,
+  "tick" | "leave"
+> {
+  /**
+   * Hands the session what arrived on the channel, runs the session's tick,
+   * and sends what it produced. It succeeds with whether the session's tick
+   * ran. It fails with what the session's tick fails with, with
+   * `Session.AwayTooLong` when a peer stayed away for longer than `awayFor`,
+   * and with `Room.Closed` once the room's socket has closed for good. Once
+   * this peer has left, it no longer fails with `Session.AwayTooLong`.
+   */
+  readonly tick: () => Effect.Effect<
+    boolean,
+    E | Drift.Unlike | Drift.Drifted | Save.Refused | AwayTooLong | Room.Closed
+  >;
+  /**
+   * The peers the channel has said went from it, or from the room, and that
+   * haven't come back, in order of name. The session waits for them, for as
+   * long as `awayFor` says, so tell the player. A peer that left the game
+   * with `leave` isn't waited for, and isn't among them.
+   */
+  readonly away: readonly string[];
+  /**
+   * Leaves the game, as the session's `leave` does, and sends this peer's
+   * last messages. Then it listens until every other peer has heard them, at
+   * the session's `hz`, and sends them again to a peer that comes back to
+   * the channel after its socket dropped. It succeeds with whether every
+   * other peer heard them.
+   *
+   * It waits for as long as a peer may be away, `awayFor`. A peer that
+   * hasn't heard them by then waits for this one, and its game ends with
+   * `Session.AwayTooLong`. It stops waiting when the connection is closed,
+   * or the room's socket closes for good.
+   *
+   *   yield* connected.app.enqueue(Leave)  // the game's own action for it
+   *   yield* connected.leave               // then close it, or end the run
+   */
+  readonly leave: Effect.Effect<boolean>;
+  /**
+   * Closes the session it connected, then its channel, so the others on it
+   * hear that this peer went. The room stays open, for whatever the program
+   * does in it next. Closing the scope the connection was made in does the
+   * same, and closing it again does nothing. `Driver.run` closes it when it
+   * ends. A `tick` or a `leave` after it dies, and says the connection is
+   * closed.
+   */
+  readonly close: Effect.Effect<void>;
+}
+
+/**
+ * Options for a session connected to a channel.
+ *
+ * @category Options
+ */
+export interface ConnectOptions {
+  /**
+   * The name of the channel of the room the session plays on, which the
+   * connection opens and closes. Each session in a room has a name of its
+   * own.
+   */
+  readonly channel: string;
+  /**
+   * How long a peer may be away, in milliseconds of the connection's ticks,
+   * before a tick fails with `Session.AwayTooLong`. Defaults to 60,000,
+   * longer than a room's `reconnectFor`, so a peer that is connecting again
+   * is waited for. With 0 a tick fails as soon as a peer goes.
+   */
+  readonly awayFor?: number;
+}
+
+/**
+ * Peers went from the session's channel, or from the room, and did not come
+ * back within `awayFor`. The tick that finds it fails with this error and
+ * its driver stops, instead of the game waiting for ever for peers that are
+ * gone. A peer that left the game with `leave` is not waited for, and isn't
+ * named here.
+ *
+ * @category Errors
+ */
+export class AwayTooLong extends Data.TaggedError("SessionAwayTooLong")<{
+  /** The peers that stayed away too long, in order of name. */
+  readonly peers: readonly string[];
+  /** How long, in milliseconds, a peer was allowed to be away. */
+  readonly awayFor: number;
+}> {
+  override get message(): string {
+    return `${this.peers.join(", ")} went away and did not come back within ${this.awayFor} ms, so the game cannot go on.`;
+  }
+}
+
+/**
+ * Connects a session to a channel of a room, which it opens, and returns what
+ * a driver steps in the session's place. Each tick of the result passes the
+ * session every message that has arrived on the channel, runs the session's
+ * tick, and sends what the session produced, whether the tick ran, waited or
+ * failed. So a session that stops because the peers drifted apart tells the
+ * others first.
+ *
+ *   yield* Driver.frames(yield* Session.connect(session, room, { channel: "duel" }))
+ *
+ * When the channel says a peer came to it, as one that opened it late or
+ * came back after its socket dropped, the session sends again what some
+ * peer hasn't heard. A peer the channel says went from it is in `away` until
+ * it comes back. A tick that finds a peer away for as long as
+ * `options.awayFor` fails with `Session.AwayTooLong`, naming every such
+ * peer, so the driver stops. A peer that left the game with `leave` is never
+ * away.
+ *
+ * It reads each message from the bytes `Message.encode` writes, and drops
+ * what isn't one, and a message that names another sender than the one the
+ * relay vouched for.
+ *
+ * The connection stands in for the session, and holds its channel, which it
+ * opens in a scope of its own. Its `close` closes the session and the
+ * channel, and so does closing the scope it was made in, whichever comes
+ * first. The room stays open. So the others on the channel hear that this
+ * peer went, however its connection ends: one that never said `leave` is
+ * away, then `Session.AwayTooLong`. `Driver.run` closes it when it ends.
+ * Each session is given a channel of its own: two sessions in one room play
+ * on two names. It dies, as `room.channel` does, when the room has a channel
+ * of that name open.
+ *
+ * @category Running
+ */
+export const connect = <E, HU>(
+  session: Session<E, HU>,
+  room: Room.Room,
+  options: ConnectOptions
+): Effect.Effect<Connected<E, HU>, never, Scope.Scope> =>
+  connection(session, room.channel(options.channel), options.awayFor);
 
 /**
  * A tick ran differently the second time from the same moment, as

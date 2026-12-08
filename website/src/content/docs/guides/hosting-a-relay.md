@@ -3,7 +3,7 @@ title: "Hosting a relay"
 description: "Peers on different machines meet at a relay. Learn the functions a relay host calls, how peers are identified, and how to host a relay on Node or Cloudflare."
 ---
 
-A **relay** is where peers on different machines meet. Each peer opens a WebSocket to it, at an address that names a room and the peer, and the relay forwards what one peer sends to the others in the room. [Transports and relays](transports-and-relays.md) covers the peer's side.
+A **relay** is where peers on different machines meet. Each peer opens a WebSocket to it, at an address that names a room and the peer, and the relay forwards what one peer sends to the others in the room. [Rooms and relays](transports-and-relays.md) covers the peer's side.
 
 `@arcadekit/net/Relay` is a handler, not a server. Its plain functions decide what to do with a connection and with what it sends, and whatever accepts the sockets calls them. The module imports only Effect, so it runs anywhere Effect does.
 
@@ -37,7 +37,7 @@ export const onConnect = (url: string, socket: WebSocket) => {
   return joined.value; // { room, peer }, to keep with the connection
 };
 
-// A member sent something: a message comes as bytes.
+// A member sent something: an envelope comes as bytes.
 export const onMessage = (from: Relay.Member, data: string | ArrayBuffer) => {
   const deliveries = Relay.forward(from, data, present); // Exit<Delivery[], Refused>
   if (Exit.isFailure(deliveries)) {
@@ -59,8 +59,8 @@ export const onClose = (gone: Relay.Member) => {
 ```
 
 - `Relay.join(url, proven, present, options)` decides whether a peer may join, from the address it asked for, the name the host proved it holds, and who is already in the room. It refuses an address without a room or a peer, a name other than the proven one, a name already taken in that room, a full room, and a name that the room's `peers` doesn't list. Room and peer names are at most 64 characters.
-- `Relay.forward(member, data, present, options)` decides what to forward from a member's message: the bytes the member sent, unchanged, for every other member of its room. It passes on a `Message.Aside`, which a [lobby](lobbies.md) speaks in, as it passes on a message. It refuses text, since a message comes as bytes, bytes that are neither a message nor an aside and nothing more, anything longer than `maxLength` bytes, and a message or an aside that claims to be from anyone but the member that sent it.
-- `Relay.joined(member, present)` and `Relay.left(member, present)` return the notices for a member that joins or leaves the room, as text. Every other member gets `{"joined":"ada"}` or `{"left":"ada"}`, and the member who joined gets a `joined` for each member already there. With these notices, a peer that comes back after its socket dropped is sent again what it missed, and `Transport.connect` lists who left in `away`. A member can't send a notice itself, since a notice isn't a message and `forward` refuses it.
+- `Relay.forward(member, data, present, options)` decides what to forward from what a member sent: the bytes the member sent, unchanged, for every other member of its room. Each is a `Message.Envelope`, of which the relay reads only who sent it, and none of the bytes it carries, so a room's channels may say anything, a [lobby](lobbies.md) as much as a session. It refuses text, since an envelope comes as bytes, bytes that aren't an envelope and nothing more, anything longer than `maxLength` bytes, and an envelope that claims to be from anyone but the member that sent it.
+- `Relay.joined(member, present)` and `Relay.left(member, present)` return the notices for a member that joins or leaves the room, as text. Every other member gets `{"joined":"ada"}` or `{"left":"ada"}`, and the member who joined gets a `joined` of its own first, so it knows it was let in, then one for each member already there. With these notices, a peer that comes back after its socket dropped is sent again what it missed, and `Session.connect` lists who left in `away`. A member can't send a notice itself, since a notice isn't an envelope and `forward` refuses it.
 - `present` is everyone connected, as the host tracks them. The functions keep no state between calls, so a host that sleeps between messages can call them. `Relay.Member` is the schema to store a member with.
 
 `join` and `forward` take these options:
@@ -69,11 +69,11 @@ export const onClose = (gone: Relay.Member) => {
 | --- | --- | --- |
 | `maxPeers` | `8` | The most peers in a room. One more is refused with `"room full"` |
 | `peers` | Any name | The only names a room admits, for a game that knows its players |
-| `maxLength` | `65_536` | The longest message a member may send, in bytes. A longer one is refused with `"too long"` |
+| `maxLength` | `65_536` | The longest envelope a member may send, in bytes. A longer one is refused with `"too long"` |
 
 A refusal is a `Relay.Refused`:
 
-- The host closes the socket with its `code` and `reason`. The reason is short, such as `"name taken"`, since a close frame carries at most 123 bytes, and `Transport.layerWebSocket` passes it to the peer whose socket closed.
+- The host closes the socket with its `code` and `reason`. The reason is short, such as `"name taken"`, since a close frame carries at most 123 bytes, and the room of the peer whose socket closed fails with it, in its `Room.Closed`.
 - Its `message` gives more detail, with names, for logs.
 - Its `status` is the matching HTTP status, for a host that rejects the request instead of upgrading it. A page learns nothing from an HTTP rejection, so a host that wants the peer to know why accepts the socket and then closes it.
 
@@ -81,7 +81,7 @@ A refusal is a `Relay.Refused`:
 
 ## Check who connects under a name
 
-The relay authenticates the sender. A peer declares its name once, when it connects, and is held to it. The relay refuses a message in another peer's name, and the host closes the socket. The `from` a handler receives is therefore the peer the relay admitted under that name.
+The relay authenticates the sender. A peer declares its name once, when it connects, and is held to it. The relay refuses an envelope in another peer's name, and the host closes the socket. The `from` a handler receives is therefore the peer the relay admitted under that name.
 
 Who may use a name is the host's to prove, from whatever the request carries, such as a token or a session. `join` takes the name it proved, and refuses the peer with `"not your name"` when the address asks for another:
 
@@ -169,7 +169,7 @@ export default Alchemy.Stack(
 
 ### Set the caps of the rooms
 
-`Room(name, options)` takes the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the class uses them, and with none it has the defaults: 8 peers, any name, and messages of 65,536 bytes at most.
+`Room(name, options)` takes the options of `join` and `forward` above: `maxPeers`, `peers` and `maxLength`. Every room of the class uses them, and with none it has the defaults: 8 peers, any name, and envelopes of 65,536 bytes at most.
 
 `name` names the rooms' binding, and the class Cloudflare makes each room of. Renaming it later starts a new namespace of rooms.
 
@@ -243,7 +243,7 @@ After an upgrade of `@arcadekit/net` whose changelog changes what a relay forwar
 
 - two peers play a small game through it and end on the same world;
 - a second peer with a taken name is refused;
-- a message in another peer's name is refused;
+- an envelope in another peer's name is refused;
 - a room is told that a peer joined it and left it.
 
 Run it against the Node relay at `ws://localhost:8787`, or against the Cloudflare one under `alchemy dev` at `ws://localhost:1337/rooms`.
@@ -308,5 +308,5 @@ test(
 ## Read more
 
 - [Several players](../concepts/several-players.md) explains what peers send each other.
-- [`Relay`](/reference/net/Relay) and [`Transport`](/reference/net/Transport) in the API reference.
+- [`Relay`](/reference/net/Relay) and [`Room`](/reference/net/Room) in the API reference.
 - [`@arcadekit/net/Relay/Cloudflare`](/reference/net/Relay/Cloudflare) in the API reference.

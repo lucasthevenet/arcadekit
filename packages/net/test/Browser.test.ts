@@ -14,7 +14,7 @@ import {
   makeWorkers,
   settle,
 } from "../../arcadekit/test/page.ts";
-import { Message, Session, Transport } from "../src/index.ts";
+import { Message, Room, Session } from "../src/index.ts";
 
 describe("a page that plays on while it is hidden", () => {
   afterEach(() => {
@@ -37,6 +37,11 @@ describe("a page that plays on while it is hidden", () => {
         const fiber = yield* Effect.forkChild(
           Effect.scoped(
             Effect.gen(function* () {
+              const room = yield* Room.join({
+                relay: "wss://relay.test/rooms",
+                room: "blue",
+                me: "ada",
+              });
               const run = yield* Driver.start(
                 Effect.flatMap(
                   Session.make(App.define({ plugins: [Flying] }), {
@@ -44,16 +49,14 @@ describe("a page that plays on while it is hidden", () => {
                     others: ["grace"],
                     hz: 60,
                   }).pipe(Seed.withSeed(1)),
-                  Transport.connect
+                  (session) =>
+                    Session.connect(session, room, { channel: "game" })
                 )
               ).pipe(Seed.withSeed(0));
               online = run.app;
               return yield* Effect.never;
             })
           ).pipe(
-            Effect.provide(
-              Transport.layerWebSocket("wss://relay.test/rooms/blue/ada")
-            ),
             Effect.provideService(Socket.WebSocketConstructor, () => {
               const made = new StubSocket();
               sockets.push(made);
@@ -69,18 +72,41 @@ describe("a page that plays on while it is hidden", () => {
         const [socket] = sockets;
         socket!.open();
         channels.flush();
+        // The relay lets ada in, and grace has the game's channel open.
+        socket!.say(Message.encodeNotice({ joined: "ada" }));
+        socket!.say(Message.encodeNotice({ joined: "grace" }));
+        socket!.say(
+          yield* Message.encodeEnvelope({
+            from: "grace",
+            channel: "game",
+            toggles: 1,
+          })
+        );
+        channels.flush();
         const [worker] = workers.made;
         // The first frame runs no tick.
         worker!.fire();
         channels.flush();
-        // The ticks of the messages sent, which go as bytes.
+        // The ticks of the messages sent, which go as bytes in envelopes.
         const told = () =>
           socket!.sent
             .filter((sent): sent is Uint8Array => typeof sent !== "string")
+            .flatMap(
+              (bytes) => unwrap(Message.decodeEnvelope(bytes)).bytes ?? []
+            )
             .map((bytes) => unwrap(Message.decode(bytes)).tick);
         for (let tick = 0; tick < 3; tick++) {
           socket!.say(
-            yield* Message.encode({ from: "grace", tick, actions: [] })
+            yield* Message.encodeEnvelope({
+              from: "grace",
+              channel: "game",
+              toggles: 1,
+              bytes: yield* Message.encode({
+                from: "grace",
+                tick,
+                actions: [],
+              }),
+            })
           );
           channels.flush();
           now += 1000 / 60;
@@ -120,19 +146,21 @@ describe("Browser.runMain", () => {
       }
     );
     Browser.runMain(
-      Driver.run(
-        Effect.flatMap(
-          Session.make(App.define({ plugins: [Flying] }), {
-            me: "ada",
-            others: ["grace"],
-            hz: 60,
-          }).pipe(Seed.withSeed(1)),
-          Transport.connect
-        )
-      ).pipe(
-        Seed.withSeed(0),
-        Effect.provide(Transport.layerBroadcastChannel("room", "ada"))
-      ),
+      Effect.scoped(
+        Effect.gen(function* () {
+          const room = yield* Room.joinBroadcastChannel("room", { me: "ada" });
+          return yield* Driver.run(
+            Effect.flatMap(
+              Session.make(App.define({ plugins: [Flying] }), {
+                me: "ada",
+                others: ["grace"],
+                hz: 60,
+              }).pipe(Seed.withSeed(1)),
+              (session) => Session.connect(session, room, { channel: "game" })
+            )
+          );
+        })
+      ).pipe(Seed.withSeed(0)),
       { gamepads: () => [], teardown: (_, onExit) => onExit(0) }
     );
     await settle();

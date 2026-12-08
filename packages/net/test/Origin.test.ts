@@ -96,7 +96,7 @@ describe("who issued an action, in a session", () => {
     withPeers(["ada", "grace"], { delay: 0 }, (peers) =>
       Effect.gen(function* () {
         const [ada] = peers as [Peer];
-        // Who a message is from is the transport's to vouch for: the session
+        // Who a message is from is the room's to vouch for: the session
         // takes its word.
         ada.session.receive({
           from: "grace",

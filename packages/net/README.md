@@ -1,6 +1,6 @@
 # @arcadekit/net
 
-Plays an [arcadekit](https://www.npmjs.com/package/arcadekit) game on several machines. Each machine runs a session of the same game, and the sessions send each other what their players do, over a transport and through a relay. A game with one player installs none of it.
+Plays an [arcadekit](https://www.npmjs.com/package/arcadekit) game on several machines. Each machine runs a session of the same game, and the sessions send each other what their players do, in a room of a relay. A game with one player installs none of it.
 
 > @arcadekit/net is alpha: a minor version may break its interface, and the changelog says how.
 

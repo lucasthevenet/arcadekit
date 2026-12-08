@@ -290,7 +290,7 @@ export class StubSocket implements Socket.WebSocketLike {
     this.readyState = 1;
     this.emit("open", {});
   }
-  say(data: Uint8Array): void {
+  say(data: string | Uint8Array): void {
     this.emit("message", { data });
   }
   close(): void {
