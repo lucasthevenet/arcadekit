@@ -8,6 +8,7 @@ import { Effect, Exit } from "effect";
 import * as Drift from "../Drift.ts";
 import type { Issued, Made, Message } from "../Message.ts";
 import type { Session } from "../Session.ts";
+import { everyPeer, hold } from "./connection.ts";
 
 /**
  * What a peer is told of its game: what it simulates, as `Message.Made`'s
@@ -111,7 +112,9 @@ type Standing =
  * issued from outside and has not put in a message yet: the app was steered
  * with an `issued` that fills it, and the peer empties it. It is the one
  * session there is: one that predicts no tick has an `ahead` of 0. Its
- * `close` closes the app, and its `app` is the reins'.
+ * `close` closes the app, and its `app` is the reins'. Its connection
+ * carries its messages, and stops it with `Drift.Unlike` on a turn of a
+ * host, which orders a game this peer was made to order with the others.
  *
  * @internal
  */
@@ -407,7 +410,7 @@ export const build = <E, HU>(
     return true;
   });
 
-  return {
+  const session: Session<E, HU> = {
     app,
     close: reins.close,
     me: peer,
@@ -538,4 +541,10 @@ export const build = <E, HU>(
     },
     frame: app.frame,
   };
+  // A turn says what its host was made with, and one that orders the game.
+  hold(
+    session,
+    everyPeer(session, (from, theirs) => drift.told(from, theirs))
+  );
+  return session;
 };

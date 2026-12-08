@@ -167,6 +167,13 @@ export interface Options<
    * ahead of one it is missing, and takes no more from that peer past them:
    * a peer sends again, once a second, what it doesn't find on a turn.
    *
+   * A peer made with another host than the others stops with
+   * `Drift.Unlike`, which says who orders the game for each: a peer that
+   * hears the turns of a peer other than its host, and none of its host's
+   * for three seconds; a peer made with no host that hears a host's turn;
+   * and each peer of a host made with no host. A peer that hears its own
+   * host's turns plays on, and the host stops for nobody.
+   *
    * A server under Node is a host with no player, and one of the peers all
    * the same: each player names it among its `others`, and the server names
    * every player among its own. The game learns who plays as it does in any

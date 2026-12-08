@@ -72,10 +72,10 @@ describe("saving and replaying", () => {
           tick: 12,
           actions: [{ from: "bob", name: "g/Move", payload: { dx: 1 } }],
           hashChecks: [{ tick: 13, hash: 4_294_967_295 }],
-          made: message.made,
+          made: { ...message.made, host: "bob" },
         };
         const turnBytes =
-          "4521ddd39ff6065e833d03180c010a0003021a0afeffffff1f1801160007107b226478223a317d0c672f4d6f766506626f62130109020361646103626f62c601027631017800";
+          "4921f81f86671376cc0203180c010a0003021a0afeffffff1f1801160007107b226478223a317d0c672f4d6f766506626f62170309020361646103626f62c60102763101780003626f62";
         expect(hex(yield* Message.encodeTurn(turn))).toBe(turnBytes);
         expect(Message.decodeTurn(bytesOf(turnBytes))).toEqual(
           Exit.succeed(turn)

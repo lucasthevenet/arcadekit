@@ -126,12 +126,13 @@ export type Message = typeof Message.Type;
 export type Issued = Message["actions"][number];
 
 /**
- * What a peer was made with, as its first message says. Every peer of a game
- * is made alike.
+ * What a peer was made with, as its first message says, or the first turn
+ * of its host, which also says who orders the game, `host`. Every peer of a
+ * game is made alike.
  *
  * @category Models
  */
-export type Made = NonNullable<Message["made"]>;
+export type Made = NonNullable<Turn["made"]>;
 
 /**
  * What a peer of a session ordered by a host sends its host alone: what its
@@ -188,10 +189,17 @@ export const Turn = Schema.Struct({
    */
   hashChecks: Schema.optionalKey(HashChecks),
   /**
-   * What the host was made with. Only the turn for the tick its game begins
-   * at has it, and a peer made otherwise stops with `Drift.Unlike`.
+   * What the host was made with, itself as `host` among it. Only the turn
+   * for the tick its game begins at has it, and a peer made otherwise stops
+   * with `Drift.Unlike`.
    */
-  made: Schema.optionalKey(MadeOf),
+  made: Schema.optionalKey(
+    Schema.Struct({
+      ...MadeOf.fields,
+      /** The peer that orders the game. */
+      host: Schema.optionalKey(Schema.String),
+    })
+  ),
 });
 
 export type Turn = typeof Turn.Type;

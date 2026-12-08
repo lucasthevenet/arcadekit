@@ -54,9 +54,16 @@ export const hold = (session: object, wire: Wire): void => {
 
 /**
  * The wire of a session that every peer orders: what its own calls say,
- * each to every other peer, and every peer that hasn't left awaited.
+ * each to every other peer, and every peer that hasn't left awaited. A turn
+ * that says what its host was made with goes to `told`: a peer that hears
+ * one disagrees with that host on who orders the game.
+ *
+ * @internal
  */
-const everyPeer = <E, HU>(session: Session<E, HU>): Wire => {
+export const everyPeer = <E, HU>(
+  session: Session<E, HU>,
+  told?: (from: string, made: Message.Made) => void
+): Wire => {
   const said = (messages: readonly Message.Message[]) =>
     // A session writes every tick and hash as a whole number and every
     // payload in its JSON form, so one that isn't a message is a defect.
@@ -69,8 +76,16 @@ const everyPeer = <E, HU>(session: Session<E, HU>): Wire => {
   return {
     hear(from, bytes) {
       const message = Message.decode(bytes);
+      if (Exit.isFailure(message)) {
+        const turn = Message.decodeTurn(bytes);
+        if (Exit.isFailure(turn) || turn.value.made === undefined) {
+          return false;
+        }
+        told?.(from, turn.value.made);
+        return true;
+      }
       // The relay vouches for who sent the bytes, and not what they say.
-      if (Exit.isFailure(message) || message.value.from !== from) {
+      if (message.value.from !== from) {
         return false;
       }
       session.receive(message.value);
