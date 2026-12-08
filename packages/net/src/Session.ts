@@ -141,7 +141,8 @@ export interface Options<
   readonly hz: number;
   /**
    * The peer that orders the game's actions, one of `me` and `others`, the
-   * same on every peer. Without it, every peer orders them.
+   * same on every peer. Without it, or with `undefined`, every peer orders
+   * them.
    *
    * Each other peer sends the host alone what its player issued. The host
    * puts each action on the next tick it runs, runs it, and sends every peer
@@ -192,7 +193,7 @@ export interface Options<
    * session. A handler is told who issued an action, `from`, and refuses
    * one from a peer that doesn't play, the server among them.
    */
-  readonly host?: NoInfer<Me | Others[number]>;
+  readonly host?: NoInfer<Me | Others[number]> | undefined;
   /**
    * What the game's data is, as the game names it: a hash of its content, or
    * the id of its build. Give it when a tick reads data the world doesn't
@@ -527,8 +528,8 @@ const simulates = (
  * session alike: with the same game, the same seed or save, the same
  * `alike`, the same `hz`, the same names and the same `host`, or none.
  * Given a `host`, it makes a `Session.Hosted`, and otherwise a
- * `Session.Session`. Given options the compiler can't tell have a `host`,
- * it makes either.
+ * `Session.Session`. Given a `host` the compiler can't tell is there, one
+ * that may be `undefined` or a spread that may hold one, it makes either.
  *
  * The session begins at whatever tick its app does, so a game can continue
  * from a save every peer loaded. It fails with what `App.make` fails with.

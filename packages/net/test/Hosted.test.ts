@@ -2,7 +2,7 @@
  * Sessions ordered by a host: each peer sends its host alone what its player
  * issued, and the host runs each tick and sends every peer what it held.
  */
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Input, Replay, Seed, Singleton, World } from "arcadekit";
 import type { Action } from "arcadekit";
 import { Rng } from "arcadekit/Ecs";
@@ -1592,6 +1592,41 @@ describe("a session ordered by a host", () => {
         void session.receive;
         // @ts-expect-error nor has one to send
         void session.outgoing;
+        // A host that may be none makes either kind, as options that may
+        // hold one do.
+        const maybe = (["grace", undefined] as const)[session.ahead];
+        expectTypeOf(
+          Session.make(CoinGame, {
+            me: "ada",
+            others: ["grace"],
+            host: maybe,
+            hz: HZ,
+          }).pipe(Seed.withSeed(5))
+        ).toEqualTypeOf<
+          Effect.Effect<
+            | Session.Session<Parts["e"], Parts["hu"]>
+            | Session.Hosted<Parts["e"], Parts["hu"]>
+          >
+        >();
+        const either = yield* Session.make(CoinGame, {
+          me: "ada",
+          others: ["grace"],
+          ...(maybe === undefined ? {} : { host: maybe }),
+          hz: HZ,
+        }).pipe(Seed.withSeed(5));
+        expectTypeOf(either).toEqualTypeOf<
+          | Session.Session<Parts["e"], Parts["hu"]>
+          | Session.Hosted<Parts["e"], Parts["hu"]>
+        >();
+        expect(either).not.toHaveProperty("receive");
+        expect(
+          yield* Session.make(CoinGame, {
+            me: "ada",
+            others: ["grace"],
+            host: undefined,
+            hz: HZ,
+          }).pipe(Seed.withSeed(5))
+        ).toHaveProperty("receive");
         // A host the compiler knows is none of the peers doesn't compile.
         void Session.make(CoinGame, {
           me: "ada",
