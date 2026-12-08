@@ -216,10 +216,15 @@ describe("a function the package gives, and a method of what it gives", () => {
       Unlisted<
         ReturningExit<typeof Main>,
         | "Message.decode"
+        | "Message.decodeAsk"
         | "Message.decodeEnvelope"
+        | "Message.decodeGone"
+        | "Message.decodeHave"
         | "Message.decodeMade"
         | "Message.decodeNotice"
+        | "Message.decodePiece"
         | "Message.decodePlayed"
+        | "Message.decodeRefused"
         | "Message.decodeTurn"
         | "Message.encodeEnvelope"
         | "Relay.forward"

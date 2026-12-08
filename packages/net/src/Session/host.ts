@@ -78,7 +78,10 @@ const ACTIONS = FRAME - headOf();
  * @internal
  */
 export const PLAYED_HEAD =
-  known(playedLength({ first: MOST, actions: [], heard: MOST }), FRAME) + SLACK;
+  known(
+    playedLength({ first: MOST, actions: [], heard: MOST, last: true }),
+    FRAME
+  ) + SLACK;
 
 const EMPTY = known(turnLength({ tick: 0, actions: [] }), 0);
 

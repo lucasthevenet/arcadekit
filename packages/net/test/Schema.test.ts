@@ -61,9 +61,10 @@ describe("saving and replaying", () => {
           first: 7,
           actions: [{ name: "g/Move", payload: { dx: 1 } }],
           heard: 10,
+          last: true as const,
         };
         const playedBytes =
-          "2021998c253e55295cf20e1401120003107b226478223a317d0c672f4d6f766514";
+          "2221ea5dd650b496348a010e011401120003107b226478223a317d0c672f4d6f766514";
         expect(hex(yield* Message.encodePlayed(played))).toBe(playedBytes);
         expect(Message.decodePlayed(bytesOf(playedBytes))).toEqual(
           Exit.succeed(played)
@@ -107,6 +108,73 @@ describe("saving and replaying", () => {
         expect(Exit.isFailure(Message.decodeTurn(bytesOf(madeBytes)))).toBe(
           true
         );
+
+        // What a peer that comes to a host's game says, and is told.
+        const ask = {
+          id: 2_147_483_647,
+          game: 99,
+          hz: 60,
+          alike: "v1",
+          hello: { ticket: "t-1" },
+          watch: true as const,
+        };
+        const askBytes =
+          "28213f52d1d428b3de9807feffffff0fc601107b227469636b6574223a22742d31227d027631017801";
+        expect(hex(yield* Message.encodeAsk(ask))).toBe(askBytes);
+        expect(Message.decodeAsk(bytesOf(askBytes))).toEqual(Exit.succeed(ask));
+        const refused = { id: 3, refusal: { _tag: "Full", seats: 8 } };
+        const refusedBytes =
+          "2521a2884283abf044a10106197b225f746167223a2246756c6c222c227365617473223a387d";
+        expect(hex(yield* Message.encodeRefused(refused))).toBe(refusedBytes);
+        expect(Message.decodeRefused(bytesOf(refusedBytes))).toEqual(
+          Exit.succeed(refused)
+        );
+        const piece = {
+          id: 3,
+          at: 1,
+          of: 5,
+          bytes: new Uint8Array([65, 75, 83, 86, 255]),
+        };
+        const pieceBytes = "122131755c52ed372d4e060205414b5356ff0a";
+        expect(hex(yield* Message.encodePiece(piece))).toBe(pieceBytes);
+        expect(Message.decodePiece(bytesOf(pieceBytes))).toEqual(
+          Exit.succeed(piece)
+        );
+        const have = { id: 3, have: 4 };
+        const haveBytes = "0b213ce0a44ab7a400e10608";
+        expect(hex(yield* Message.encodeHave(have))).toBe(haveBytes);
+        expect(Message.decodeHave(bytesOf(haveBytes))).toEqual(
+          Exit.succeed(have)
+        );
+        const goneBytes = "0921bc1ba7b518473b5b";
+        expect(hex(yield* Message.encodeGone({}))).toBe(goneBytes);
+        expect(Message.decodeGone(bytesOf(goneBytes))).toEqual(
+          Exit.succeed({})
+        );
+        // Each kind a session says is read by its own decoder alone.
+        const kinds: readonly (readonly [
+          string,
+          string,
+          (bytes: Uint8Array) => Exit.Exit<unknown, unknown>,
+        ])[] = [
+          ["message", messageBytes, Message.decode],
+          ["played", playedBytes, Message.decodePlayed],
+          ["turn", turnBytes, Message.decodeTurn],
+          ["made", madeBytes, Message.decodeMade],
+          ["ask", askBytes, Message.decodeAsk],
+          ["refused", refusedBytes, Message.decodeRefused],
+          ["piece", pieceBytes, Message.decodePiece],
+          ["have", haveBytes, Message.decodeHave],
+          ["gone", goneBytes, Message.decodeGone],
+        ];
+        for (const [kind, bytes] of kinds) {
+          for (const [other, , decode] of kinds) {
+            expect(
+              Exit.isSuccess(decode(bytesOf(bytes))),
+              `${kind} read as ${other}`
+            ).toBe(kind === other);
+          }
+        }
 
         // An envelope is read by relays deployed on their own, which a change
         // of its layout would have to be deployed with.

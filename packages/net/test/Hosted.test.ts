@@ -2262,6 +2262,8 @@ describe("the bytes a session a host orders reckons a frame takes", () => {
             first: large(),
             actions: actions.map(({ name, payload }) => ({ name, payload })),
             heard: large(),
+            // Every other round, the last a leaving peer sends.
+            ...(round % 2 === 0 ? {} : { last: true as const }),
           };
           expect(sure(playedLength(said))).toBeLessThanOrEqual(
             PLAYED_HEAD + sum
