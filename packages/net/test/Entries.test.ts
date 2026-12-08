@@ -217,6 +217,7 @@ describe("a function the package gives, and a method of what it gives", () => {
         ReturningExit<typeof Main>,
         | "Message.decode"
         | "Message.decodeEnvelope"
+        | "Message.decodeMade"
         | "Message.decodeNotice"
         | "Message.decodePlayed"
         | "Message.decodeTurn"

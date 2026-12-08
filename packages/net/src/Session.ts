@@ -168,12 +168,23 @@ export interface Options<
    * ahead of one it is missing, and takes no more from that peer past them:
    * a peer sends again, once a second, what it doesn't find on a turn.
    *
-   * A peer made with another host than the others stops with
-   * `Drift.Unlike`, which says who orders the game for each: a peer that
-   * hears the turns of a peer other than its host, and none of its host's
-   * for three seconds; a peer made with no host that hears a host's turn;
-   * and each peer of a host made with no host. A peer that hears its own
-   * host's turns plays on, and the host stops for nobody.
+   * A peer stops with `Drift.Unlike`, which says who orders the game for
+   * each, only on the word of the peer it waits for, never on a third
+   * peer's and never on silence. A peer whose host was made with another
+   * host, or none, stops on what its host says back: a peer that isn't the
+   * host answers what is sent it as to a host with what it was made with,
+   * to that peer alone and once a second at most, and a host made with no
+   * host sends its messages to every peer. A peer made with no host stops
+   * when one of its peers sends it a turn. A peer that hears the turns of a
+   * peer other than its host runs none of them and plays on, and one whose
+   * host never comes fails with `Session.AwayTooLong` after `awayFor`, as
+   * one whose host went.
+   *
+   * The host stops for nobody. So a peer that names itself the host while
+   * the others name another orders a game of its own and is never stopped:
+   * no peer sends it what its player issued, it waits for nobody, its game
+   * holds its own player's actions alone, and its `stats.unheard` grows by
+   * one turn each tick, since no peer says it has them.
    *
    * A server under Node is a host with no player, and one of the peers all
    * the same: each player names it among its `others`, and the server names
@@ -728,7 +739,9 @@ export interface Connected<E = never, HU = never> extends Omit<
    * haven't come back, in order of name. The session waits for them, for as
    * long as `awayFor` says, so tell the player. A peer that left the game
    * with `leave` isn't waited for, and isn't among them. In a session a host
-   * orders, only the host is waited for, and the host waits for nobody.
+   * orders, only the host is waited for, and it is among them from the
+   * first tick until it first comes to the channel. The host waits for
+   * nobody.
    */
   readonly away: readonly string[];
   /**
@@ -786,7 +799,7 @@ export interface ConnectOptions {
  * its driver stops, instead of the game waiting for ever for peers that are
  * gone. A peer that left the game with `leave` is not waited for, and isn't
  * named here. In a session a host orders, a peer fails with it when its host
- * is away, and the host never does.
+ * is away, or never came, and the host never does.
  *
  * @category Errors
  */

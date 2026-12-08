@@ -14,8 +14,9 @@
  *
  * A session that a host orders sends other messages. A peer sends its host
  * alone what its player issued, `Played`, and the host sends every peer
- * what each tick held, `Turn`. `Message.encodePlayed` and
- * `Message.encodeTurn` write them.
+ * what each tick held, `Turn`. A peer that is sent a `Played` and isn't the
+ * host answers with what it was made with, `Made`. `Message.encodePlayed`,
+ * `Message.encodeTurn` and `Message.encodeMade` write them.
  *
  * On the wire, each message goes in an `Envelope`: who sends it, the one
  * peer it is for, if it is for one alone, the channel's name, and the
@@ -130,9 +131,19 @@ export type Issued = Message["actions"][number];
  * of its host, which also says who orders the game, `host`. Every peer of a
  * game is made alike.
  *
- * @category Models
+ * A peer of a session a host orders also says it alone, to a peer that sends
+ * it what a peer sends its host, a `Played`, when it isn't that peer's host:
+ * the other peer is made with another host, and stops with `Drift.Unlike`.
+ *
+ * @category Schemas
  */
-export type Made = NonNullable<Turn["made"]>;
+export const Made = Schema.Struct({
+  ...MadeOf.fields,
+  /** The peer that orders the game. Omitted when every peer orders it. */
+  host: Schema.optionalKey(Schema.String),
+});
+
+export type Made = typeof Made.Type;
 
 /**
  * What a peer of a session ordered by a host sends its host alone: what its
@@ -193,13 +204,7 @@ export const Turn = Schema.Struct({
    * for the tick its game begins at has it, and a peer made otherwise stops
    * with `Drift.Unlike`.
    */
-  made: Schema.optionalKey(
-    Schema.Struct({
-      ...MadeOf.fields,
-      /** The peer that orders the game. */
-      host: Schema.optionalKey(Schema.String),
-    })
-  ),
+  made: Schema.optionalKey(Made),
 });
 
 export type Turn = typeof Turn.Type;
@@ -218,6 +223,7 @@ export type Notice = { readonly joined: string } | { readonly left: string };
 const codec = SchemaBinary.toCodec(Message, { fingerprint: true });
 const playedCodec = SchemaBinary.toCodec(Played, { fingerprint: true });
 const turnCodec = SchemaBinary.toCodec(Turn, { fingerprint: true });
+const madeCodec = SchemaBinary.toCodec(Made, { fingerprint: true });
 
 const NoticeSchema = Schema.fromJsonString(
   Schema.Union([
@@ -379,6 +385,28 @@ export const encodeTurn: (
  */
 export const decodeTurn: (bytes: Uint8Array) => Exit.Exit<Turn, Invalid> =
   reading(Schema.decodeUnknownExit(turnCodec));
+
+/**
+ * Encodes what a peer was made with in bytes, as a peer of a session a host
+ * orders says it to a peer that takes it for its host, as `Message.encode`
+ * does a message, and fails as it does.
+ *
+ * @category Codecs
+ */
+export const encodeMade: (
+  made: Made
+) => Effect.Effect<Uint8Array<ArrayBuffer>, Invalid> = writing(
+  Schema.encodeEffect(madeCodec)
+);
+
+/**
+ * Decodes what a peer was made with from bytes, as `Message.decode` does a
+ * message, and fails as it does.
+ *
+ * @category Codecs
+ */
+export const decodeMade: (bytes: Uint8Array) => Exit.Exit<Made, Invalid> =
+  reading(Schema.decodeUnknownExit(madeCodec));
 
 /**
  * Encodes an envelope in bytes, in a buffer of their own, as
