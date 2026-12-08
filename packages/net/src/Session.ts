@@ -172,8 +172,10 @@ export interface Options<
    * it hasn't found on a turn, and more as it finds them. The host holds as
    * much of what one peer sent that isn't on a turn yet, whatever order it
    * arrives in, and takes no more from that peer past it. So it takes all a
-   * peer sends, and a player that issues more than a turn carries fills
-   * each turn, over a wire that holds frames back or brings them twice too.
+   * peer sends, over a wire that holds frames back or brings them twice
+   * too, and a player that issues more than a turn carries fills each turn
+   * while what it sends is back on a turn before it has 16 frames out. Over
+   * a wire slower than that, it fills fewer.
    * A peer sends them again from the first it hasn't found when its host
    * comes back to the channel, and when its host's turns have carried none
    * of them for a second, so what its player issued while its socket was
@@ -187,13 +189,13 @@ export interface Options<
    * to that peer alone and once a second at most, and a host made with no
    * host sends its messages to every peer. A peer says to its host how far
    * it has the turns when its channel hears the host is on it, and once a
-   * second of its driver's ticks, turns or none, so one whose answer was
-   * lost on a dropped socket stops within a second of the two being on the
-   * channel again, and three trips over the wire. A peer made with no host
-   * stops when one of its peers sends it a turn. A peer that hears the
-   * turns of a peer other than its host runs none of them and plays on, and
-   * one whose host never comes fails with `Session.AwayTooLong` after
-   * `awayFor`, as one whose host went.
+   * second of its driver's ticks, turns or none and whatever its player
+   * issues, so one whose answer was lost on a dropped socket stops within a
+   * second of the two being on the channel again, and three trips over the
+   * wire. A peer made with no host stops when one of its peers sends it a
+   * turn. A peer that hears the turns of a peer other than its host runs
+   * none of them and plays on, and one whose host never comes fails with
+   * `Session.AwayTooLong` after `awayFor`, as one whose host went.
    *
    * The host stops for nobody. So a peer that names itself the host while
    * the others name another orders a game of its own and is never stopped:
