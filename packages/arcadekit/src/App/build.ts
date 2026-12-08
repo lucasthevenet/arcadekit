@@ -230,7 +230,7 @@ const assemble = <
     }
     // The display of the run that plays the app, which the app's plugins and
     // systems read as `Driver.Display`.
-    const shown = following();
+    const shown = following(yield* Display);
     const built = yield* Layer.buildWithScope(layer, scope).pipe(
       Effect.provideService(Local, me),
       Effect.provideService(Display, shown.display)

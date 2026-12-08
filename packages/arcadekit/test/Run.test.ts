@@ -1884,8 +1884,17 @@ describe("an app no loop plays", () => {
         const keys = Input.makeManualSource();
         const sound = Sound.makeRecorder();
         const down: boolean[] = [];
+        // What a plugin of the game's reads as `Driver.Display`.
+        let read: Driver.DisplayShape | undefined;
+        const Look = Plugin.make("run/Look", {
+          layer: Layer.effectDiscard(
+            Effect.gen(function* () {
+              read = yield* Driver.Display;
+            })
+          ),
+        });
         const Game = App.define({
-          plugins: [Input.plugin, Sound.plugin, Assets.plugin],
+          plugins: [Input.plugin, Sound.plugin, Assets.plugin, Look],
           systems: [
             System.tick("Hold", function* () {
               down.push((yield* Input.Keyboard).down("Space"));
@@ -1902,6 +1911,10 @@ describe("an app no loop plays", () => {
           Effect.provideService(Driver.Display, display)
         );
         expect(display.watching).toBe(0);
+        // Never hidden, its frames are those of the display provided.
+        expect(read?.hidden()).toBe(false);
+        read?.request(() => {});
+        expect(display.pending).toBe(1);
         keys.press("Space");
         yield* app.input();
         yield* app.tick(1 / 60);
@@ -1918,6 +1931,7 @@ describe("an app no loop plays", () => {
           { startImmediately: true }
         );
         expect(display.watching).toBe(1);
+        expect(read?.hidden()).toBe(true);
         expect(Object.fromEntries(sound.playing)).toEqual({});
         keys.release("Space");
         yield* app.input();

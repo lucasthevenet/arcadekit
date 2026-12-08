@@ -381,7 +381,8 @@ export interface DisplayShape {
  * falls silent unless the page's audio sleeps meanwhile. Shown again, its
  * first frame runs no tick, its input stage holds what the devices hold, as
  * `Input.Report`'s `unseen` says, and its music plays again. An app no loop
- * plays reads a display that is never hidden.
+ * plays reads a display that is never hidden, whose frames are those of the
+ * display provided.
  *
  * @category Services
  */

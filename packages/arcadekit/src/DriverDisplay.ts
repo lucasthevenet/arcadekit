@@ -106,12 +106,15 @@ export const ownDisplay = (
 /**
  * The display an app's plugins and systems read as `Driver.Display`: that of
  * the run that plays the app, which the run's loop points it at with `follow`
- * as it begins, and at none as it ends. Played by no run, it is never hidden
- * and watches nothing.
+ * as it begins, and at none as it ends. Played by no run, it is never hidden,
+ * watches nothing, and its frames are those of `provided`, the display the
+ * app was made with.
  *
  * @internal
  */
-export const following = (): {
+export const following = (
+  provided: DisplayShape
+): {
   readonly display: DisplayShape;
   readonly follow: (run: DisplayShape | undefined) => void;
 } => {
@@ -120,7 +123,7 @@ export const following = (): {
   const hidden = (): boolean => run?.hidden() === true;
   return {
     display: {
-      request: (callback) => (run ?? timerDisplay).request(callback),
+      request: (callback) => (run ?? provided).request(callback),
       hidden,
       onVisibilityChange: told.watch,
     },
