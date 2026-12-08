@@ -247,6 +247,47 @@ describe("a peer of a host that runs ahead", () => {
   );
 
   it.effect(
+    "puts each action on the tick it named while its words take as many ticks there and back as it may run ahead and one more, 9 of 8, and comes too late with nearly every one at 10",
+    () =>
+      Effect.gen(function* () {
+        // Ticks each way past the one a step takes, up then down, and how
+        // many times it goes back as it issues 300 actions: never while each
+        // comes in time, and about once a tick once they come too late.
+        for (const [up, down, back] of [
+          [4, 3, 0],
+          [3, 4, 0],
+          [7, 0, 0],
+          [0, 7, 0],
+          [4, 4, 292],
+        ] as const) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make();
+              const seats = yield* seated(hub, ["arena", "ada"], "arena", {
+                ahead: 8,
+                around: (room) =>
+                  lagging(room, () => (room.me === "arena" ? up : down)),
+              });
+              const [host, ada] = seats as [Seat, Seat];
+              yield* play(hub, seats, 2 * HZ);
+              const before = ada.connected.stats.rewinds;
+              for (let value = 0; value < 300; value++) {
+                hub.step();
+                yield* host.connected.tick();
+                yield* ada.connected.app.enqueue(Drop, { by: "ada", value });
+                yield* ada.connected.tick();
+              }
+              expect(
+                ada.connected.stats.rewinds - before,
+                `${up + 1} up and ${down + 1} down`
+              ).toBe(back);
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
     "puts its actions on the ticks it named again soon after its words take twice as long, and leads its host by less again once they take half",
     () =>
       Effect.gen(function* () {

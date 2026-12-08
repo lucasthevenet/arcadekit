@@ -205,11 +205,11 @@ const player = Effect.gen(function* () {
 });
 ```
 
-`Session.host` begins a game that one peer orders instead of every peer: a player's, or a server's with `plays: false`. Every other peer joins it with `Session.join`, whenever it comes. The host lets it in, issues `Session.Joined` from it on its next tick, and sends it a save of the game from after that tick, then every turn. Each other peer sends the host alone what its player issued. The host puts it on the next tick it runs, runs that tick, and sends every peer what the tick held.
+`Session.host` begins a game that one peer orders instead of every peer: a player's, or a server's with `plays: false`. Every other peer joins it with `Session.join`, whenever it comes. The host lets it in, issues `Session.Joined` from it on its next tick, and sends it a save of the game from after that tick, then every turn. Each other peer sends the host alone what its player issued, with the tick it applied it on. The host puts it on that tick, or on the next tick it runs once that one has passed, runs that tick, and sends every peer what the tick held.
 
 - No peer waits for another, and the host waits for nobody. A peer whose socket dropped catches up when it is back, and what its player did meanwhile lands on later ticks, as long as it was away, until its room had the channel open again, for less than its host's `awayFor` less a second and a trip there and back. One that was coming in catches up when it was away for less than its host's `awayFor` less two trips there and back. The host may let go of one away longer, and its tick or its join fails with `Session.Dropped`. A peer fails with `Session.AwayTooLong` only when its host says nothing for its `awayFor`: once it is in, while its host is away, and as it asks to come in, since the host answers each of its asks, once a second, while it decides on it.
-- Every tick a peer runs is final. It predicts nothing and never rewinds, so it takes no `delay` and no `ahead`, and a player sees its own move once it has been to the host and back.
-- On each tick of its driver, a peer runs the ticks the host has sent that it hasn't run, four at most. One far behind gains three ticks on each, so it makes up a second of play in a third of one. Its `lead` is 0.
+- A peer runs ahead of the turns its host sent, so its player sees its own move on the next tick, as [see your own move at once](#see-your-own-move-at-once) shows. It takes no `delay`.
+- On each tick of its driver, a peer runs four ticks at most, the turns the host has sent that it hasn't run first. One far behind gains three ticks on each, so it makes up a second of play in a third of one. Its `lead` is 0, so a driver never slows it down.
 - A turn carries what fits in one frame a relay takes: up to 61,374 bytes of actions, each reckoned as it takes on a turn of its own, so a turn of many small actions carries fewer. The host takes one action from each peer in turn, from another peer first on each tick, and leaves what doesn't fit for the next turn, so a peer that issues a lot holds up nobody else. A peer dies on an action too large for any turn.
 - A peer sends its host up to 16 frames, 983,040 bytes, of what its player issued that it hasn't found on a turn, and more as it finds them. The host holds that much of what a peer sent, whatever order it arrives in, so it takes all a peer sends, over a wire that holds frames back or brings them twice too. A peer sends what it hasn't found again when its host comes back to the channel, and when its host's turns have carried none of it for a second.
 - A peer's `stats.unheard` is how many of its player's actions it hasn't found on a turn. One that grows tick after tick says the game issues more than the turns carry.
@@ -217,8 +217,60 @@ const player = Effect.gen(function* () {
 - The game's `alike` goes in a frame beside the host's name, and takes about 61,400 bytes at most, less what that name takes. `Session.host` and `Session.join` die on a longer one, naming how long it is and may be.
 - A relay admits 8 peers to a room unless told otherwise: a game of more peers, a server among them, raises `maxPeers` in `Relay.make`.
 - A peer that joins a host whose game is another, or runs at another `hz` or with another `alike`, fails with `Drift.Unlike`, and so does one that asks a peer that isn't the host, which says who is. It asks once a second, and when its channel hears the host is on it, and is answered once a second at most.
-- Each peer compares its world's hash with the host's, and one that differs stops with `Drift.Drifted`, alone.
+- Each peer compares its world's hash with the host's at the ticks it is sure of, and one that differs stops with `Drift.Drifted`, alone.
 - Nobody takes the host's place. When the host leaves, the game ends for every peer.
+
+## See your own move at once
+
+```ts
+import { Room, Session } from "@arcadekit/net";
+import { App } from "arcadekit";
+import { Effect } from "effect";
+
+const Duel = App.define({});
+const relay = "wss://relay.example.com/rooms";
+
+const player = Effect.gen(function* () {
+  const room = yield* Room.join({ relay, room: "blue", me: "ada" });
+  return yield* Session.join(Duel, room, {
+    channel: "duel",
+    host: "server",
+    hz: 60,
+    // How many ticks it may run past the turns its host sent.
+    ahead: 8,
+  });
+});
+```
+
+A peer that joins a host runs ahead of the turns the host sent, with what its own player issued for them, so its player sees each of its moves on the next tick, as with one player. It tells the host the tick it applied each action on, and the host puts the action on that tick.
+
+- The host puts an action on the tick the peer named while that tick is still to come, in the order the peer issued them. It puts it on the tick a second ahead when the peer named one further, and on the next tick it runs when the tick named has passed.
+- A peer leads its host by as many ticks as its words take to arrive, and one more, so that they arrive in time. The host tells it about four times a second how early they come. The peer runs one tick on each tick of its driver as a rule, two or more while it gains a lead, none on every other one while it gives one up, and four at most, the host's turns first.
+- A turn that holds other actions than the peer ran its tick with, another player's move most often, sends the peer back to before that tick, and it runs the ticks since again, as a session that [runs ahead of the network](#run-ahead-of-the-network) does. `stats.rewinds` and `stats.resimulated` count them, and `stats.kept` the moments it holds, never more than `ahead`.
+- `ahead` is 8 by default, which holds while a peer's words take 9 ticks or less there and back: 150 ms at 60 ticks a second, 300 ms at 30. On a longer trip, its moves come too late for the ticks it named. The host puts each on the next tick it runs, and the peer goes back for it.
+- Once a peer runs `ahead` ticks past the turns it has, it waits, and `waitingFor` names its host, until the next turn comes.
+- `confirmed` is the first tick a peer may not be sure of. It is sure of each tick it ran with its host's turn, up to the first it ran before the turn came, or ran with other actions than the turn holds. It compares its world's hash with its host's up to there alone, so a guess the host's turn undoes never stops it with `Drift.Drifted`.
+- The frame stage draws and plays each tick as it runs, sure or not, as [prepare a game for online play](#prepare-a-game-for-online-play) says.
+- A watcher runs only the host's turns, whatever its `ahead`.
+
+In the tests, over a hub that steps once a tick, a peer whose words took 1 to 4 ticks each way found its lead within half a second, and put each of 600 actions on the tick it named without going back once. When its words began to take twice as long, its actions were on the ticks it named again 12 ticks later. When they took half as long again, its lead was back down a second and a half later.
+
+A peer that runs ahead captures its game before each tick it runs without its host's turn, and runs ticks again each time it goes back. In a match of 48 at 30 ticks a second, with 100 movers and each player acting on one tick in ten, a turn nearly always held another player's move, so a peer went back on every tick. On the machine these were measured on, under Node:
+
+| Frames take, each way | `ahead` | Ticks run again a second | A tick took |
+| --------------------- | ------- | ------------------------ | ----------- |
+| 3 ticks, 100 ms       | 0       | 0                        | 63 µs       |
+| 3 ticks, 100 ms       | 8       | 150                      | 195 µs      |
+| 5 ticks, 167 ms       | 0       | 0                        | 53 µs       |
+| 5 ticks, 167 ms       | 8       | 240                      | 271 µs      |
+| 9 ticks, 300 ms       | 0       | 0                        | 45 µs       |
+| 9 ticks, 300 ms       | 8       | 240                      | 275 µs      |
+
+`packages/net/bench/net.ts` prints this table with `node --import tsx --conditions=source bench/net.ts matches`. Join with `ahead: 0`, and the peer runs only the turns its host sent, as a watcher does: its player sees a move once it has been to the host and back. Do so for:
+
+- A game a save can't capture, whose tick otherwise fails with `Save.Refused`.
+- A game that reads what a save doesn't hold, whose ticks otherwise run differently the second time and stop the peer with `Drift.Drifted`. `Session.syncTest` finds such a tick. See [testing several peers](testing-peers.md#check-that-a-rewind-runs-the-same).
+- A game whose tick costs too much to run several times a frame.
 
 ## Decide who comes in
 
@@ -274,7 +326,7 @@ A host lets in every peer that asks, unless it has `admit`.
 - A peer that joins with `watch: true` is sent the save and every turn, and is in the game for nobody: the host issues no `Session.Joined` or `Session.Left` from it, and drops what its app issues.
 - The host takes a save of its game after the tick that holds a peer's `Session.Joined`, and sends it to that peer in pieces of a frame each, no more than 16 frames ahead of what the peer has, then every turn after it. One save serves every peer that came in on that tick. The peer's recordings begin from its save, and play back alone with `Replay.verify`.
 - Taking the save costs the host that tick. On the machine these were measured on, under Bun, the host's longest tick while a peer came in was 1 to 4 ms for a save of 304 KB, 6 to 7 ms for 3.2 MB, and 12 to 16 ms for 6.4 MB. Through the example relay on that machine, a peer was in with a save of 304 KB in 44 to 82 ms, and of 3.2 MB in 208 to 310 ms.
-- 48 peers with names as long as a relay lets them be, asking within one second over a hub that held frames up to 6 steps, were all in by the 41st tick.
+- 48 peers with names as long as a relay lets them be, asking within one second over a hub that held frames up to 6 steps, were all in by the 39th tick.
 
 ## Keep playing in a background tab
 
