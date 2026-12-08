@@ -169,14 +169,15 @@ export interface Options<
    * next ticks, each peer's in the order it issued it.
    *
    * A peer sends its host 16 frames at most of what its player issued that
-   * it hasn't found on a turn, and more as it finds them, so a player that
-   * issues more than a turn carries fills each turn. The host holds as much
-   * of what one peer sent that isn't on a turn yet, 4 frames of it of
-   * actions that came ahead of one it is missing, and takes no more from
-   * that peer past them. A peer sends them again from the first it hasn't
-   * found when its host comes back to the channel, and when it finds none
-   * on a turn for a second, so what its player issued while its socket was
-   * down goes on the turns as fast as they carry it once the socket opens.
+   * it hasn't found on a turn, and more as it finds them. The host holds as
+   * much of what one peer sent that isn't on a turn yet, whatever order it
+   * arrives in, and takes no more from that peer past it. So it takes all a
+   * peer sends, and a player that issues more than a turn carries fills
+   * each turn, over a wire that holds frames back or brings them twice too.
+   * A peer sends them again from the first it hasn't found when its host
+   * comes back to the channel, and when it finds none on a turn for a
+   * second, so what its player issued while its socket was down goes on the
+   * turns as fast as they carry it once the socket opens.
    *
    * A peer stops with `Drift.Unlike`, which says who orders the game for
    * each, only on the word of the peer it waits for, never on a third
