@@ -201,10 +201,13 @@ With `host`, one peer orders the game instead of every peer: a player's, or a se
 
 - No peer waits for another, and the host waits for nobody. A peer whose socket dropped catches up when it is back, and what its player did meanwhile lands on later ticks. Only a peer whose host stays away fails with `Session.AwayTooLong`.
 - Every tick a peer runs is final. It predicts nothing and never rewinds, so it takes no `delay` and no `ahead`, and a player sees its own move once it has been to the host and back.
-- On each tick of its driver, a peer runs every tick the host has sent that it hasn't run: none, one, or several when it is behind. Its `lead` is 0.
+- On each tick of its driver, a peer runs the ticks the host has sent that it hasn't run, four at most. One far behind gains three ticks on each, so it makes up a second of play in a third of one. Its `lead` is 0.
+- A turn carries what fits in one frame a relay takes, some 60 KB of actions. The host takes one action from each peer in turn, from another peer first on each tick, and leaves what doesn't fit for the next turn, so a peer that issues a lot holds up nobody else. A peer dies on an action too large for any turn, and a connection on a channel whose name takes more than 1,024 bytes.
+- The host holds up to some 960 KB of what a peer issued that isn't on a tick yet, and a quarter of that of what arrived ahead of an action it still misses. It drops the rest, and the peer sends it again a second later.
+- Every peer is made with the same `host`. A peer of a host that hears another peer order a game, and nothing from its own for three seconds, stops with `Drift.Unlike`. So does one whose host was made with no host, and a peer made with no host that hears a host. The host stops for nobody.
 - Each peer compares its world's hash with the host's, and one that differs stops with `Drift.Drifted`, alone.
 - The relay carries what a peer says to its host to the host alone. A relay deployed with an earlier `@arcadekit/net` refuses the envelope it comes in, as it refuses every session's now: deploy the relay again.
-- A peer of a host can't `leave` yet. `Session.connect` carries what it says, and its own `receive`, `outgoing` and `resend` throw.
+- `Session.make` with `host` makes a `Session.Hosted`, which has no `receive`, `outgoing` or `resend`: `Session.connect` carries what it says. A peer of a host can't `leave` yet.
 
 ## Keep playing in a background tab
 
