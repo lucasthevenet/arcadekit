@@ -251,6 +251,29 @@ export const saying = (room: Room.Room, said: Uint8Array[]): Room.Room => ({
     })),
 });
 
+/** A room whose channels add each frame they send one peer alone to `said`, with its name. */
+export const aside = (
+  room: Room.Room,
+  said: { readonly to: string; readonly bytes: Uint8Array }[]
+): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      receive: channel.receive,
+      send: (bytes, options) =>
+        Effect.suspend(() => {
+          if (options?.to !== undefined) {
+            said.push({ to: options.to, bytes });
+          }
+          return channel.send(bytes, options);
+        }),
+    })),
+});
+
 /** Rooms peers join, and a step of what is on its way between them. */
 export type Rooms = Pick<Hub.Hub, "join" | "step">;
 
