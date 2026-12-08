@@ -1397,13 +1397,13 @@ export interface FollowOptions {
  * its host what its player issued, and runs each turn the host sent, in
  * order, and compares its hashes with the host's.
  *
- * With an `ahead` above 0 it runs up to that many ticks past the turns it
- * has, with what its own player issued for them, and names to its host the
- * tick it applied each action on. It leads its host by as many ticks as its
- * words take to arrive, and one more, as its host says how early they come,
- * so that its host puts each action on the tick it named. A turn that holds
- * what it didn't run a tick with sends it back to before that tick, to run
- * it again. A watcher runs no tick the host hasn't sent.
+ * With an `ahead` above 0 it runs up to that many ticks past the first turn
+ * it is missing, with what its own player issued for them, and names to its
+ * host the tick it applied each action on. It leads its host by as many
+ * ticks as its words take to arrive, and one more, as its host says how
+ * early they come, so that its host puts each action on the tick it named.
+ * A turn that holds what it didn't run a tick with sends it back to before
+ * that tick, to run it again. A watcher runs no tick the host hasn't sent.
  *
  * @internal
  */

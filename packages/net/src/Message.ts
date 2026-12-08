@@ -359,8 +359,9 @@ export type Gone = typeof Gone.Type;
 
 /**
  * What the host of a game says to a peer that runs ahead of it, to that peer
- * alone, a few times a second while the peer speaks: how many ticks before
- * the tick it was at its latest word came, by the host's clock. The peer
+ * alone, once in each quarter of a second in which the peer said where it
+ * is: how early the least early of those words came, in ticks before the
+ * tick it said it was at, by the host's clock. The peer
  * runs ahead by as much as its words take to arrive, and a little more, so
  * that the host puts what it issues on the tick it names.
  *

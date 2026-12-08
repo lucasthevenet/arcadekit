@@ -361,8 +361,8 @@ export interface Session<E = never, HU = never> extends Paced<
   /**
    * The peers whose message the next tick is still waiting for. In a game a
    * host orders, nobody on the host, and on a peer that joined it, the host,
-   * once the peer runs `ahead` ticks past the turns it has, until the next
-   * turn comes.
+   * once the peer runs `ahead` ticks past the first turn it is missing,
+   * until that turn comes.
    */
   readonly waitingFor: readonly string[];
   /**
@@ -703,7 +703,11 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * of it: until it runs the turn that holds `Session.Left` from it, for a
    * game that handles it, or until the host says it no longer counts it,
    * for one that doesn't. It succeeds with true once it has, so that what
-   * it issued before it is on the turns, before its going. False means the
+   * it issued before it is on the turns, before its going. One that ran
+   * ahead of its host stands then just after the last tick it ran as its
+   * host did: the tick that holds its going, for a game that handles it,
+   * and otherwise the last turn it has. The ticks it guessed past that one
+   * never happened, and are gone from its world. False means the
    * peer did not hear the host do it within `awayFor`: the host may still
    * have. It is false too when the `Session.Left` it runs says it vanished:
    * the host had let it go. Its tick after that runs nothing. A host that
@@ -1234,12 +1238,15 @@ export interface JoinOptions<Hello = undefined, Refusal = never> extends Omit<
    */
   readonly watch?: boolean;
   /**
-   * How many ticks it may run past the turns its host sent, with what its
-   * own player issued for them, so that its player sees each of its moves on
-   * the next tick. 8 by default, which is enough while its words take 9
-   * ticks or less there and back, 300 ms at 30 ticks a second. It is also
-   * the furthest a turn sends it back, and the most moments it keeps for
-   * that. With 0 it runs only the turns its host sent, captures nothing and
+   * How many ticks it may run past the first turn of its host's it is
+   * missing, with what its own player issued for them, so that its player
+   * sees each of its moves on the next tick. 8 by default, which puts each
+   * move on the tick it names while its words and its host's turns take 8
+   * ticks or less there and back, from the tick each is sent on to the tick
+   * the other end reads it: 267 ms at 30 ticks a second. The slowest trip
+   * counts, not the average. It is also the furthest a turn sends it back,
+   * and the most moments it keeps for that, whatever order the turns come
+   * in. With 0 it runs only the turns its host sent, captures nothing and
    * never goes back. A watcher runs only those, whatever it is given.
    */
   readonly ahead?: number;
@@ -1277,20 +1284,25 @@ type Greeting<Hello> = undefined extends Hello
  * host's turns last carried any of it. It says how far it has the turns once
  * a second, whatever its player issues.
  *
- * It runs up to `ahead` ticks past the turns its host sent, 8 by default,
- * with what its own player issued for them, so that its player sees each of
- * its moves on the next tick, as with one player. It names to its host the
- * tick it applied each action on, and leads its host by as many ticks as
- * its words take to arrive and one more, as its host says how early they
- * come, so that its host puts each action on the tick it named. It runs one
- * tick a `tick` as a rule, two or more while it gains a lead, none on every
- * other one while it gives one up, and four at most, its host's turns first.
- * A turn that holds what it didn't run that tick with, another player's
- * move most often, sends it back to before that tick, and it runs the ticks
- * since again, as a session every peer orders does. When its words take
- * longer there and back than `ahead` ticks and one more, its moves come too
- * late for the ticks it named: its host puts each on the next tick it runs,
- * and the peer goes back for it.
+ * It runs up to `ahead` ticks past the first turn of its host's it is
+ * missing, 8 by default, with what its own player issued for them, so that
+ * its player sees each of its moves on the next tick, as with one player. It
+ * names to its host the tick it applied each action on, and leads its host
+ * by as many ticks as its words take to arrive and one more, as its host
+ * says how early they come, so that its host puts each action on the tick
+ * it named. It runs one tick a `tick` as a rule, two or more while it gains
+ * a lead, none on every other one while it gives one up, and four at most,
+ * its host's turns first. A turn that holds what it didn't run that tick
+ * with, another player's move most often, sends it back to before that
+ * tick, and it runs the ticks since again, as a session every peer orders
+ * does. When its words and its host's turns take more than `ahead` ticks
+ * there and back, from the tick each is sent on to the tick the other end
+ * reads it, its moves come too late for the ticks it named: its host puts
+ * each on the next tick it runs, and the peer goes back for it. The slowest
+ * trip counts: over a wire that held each frame 1 to 6 ticks at random, 487
+ * to 509 of 600 moves came too late. A recording of it holds its host's
+ * turns up to `confirmed`, and its own guesses past it, as it ran them, and
+ * plays back alone with `Replay.verify`.
  *
  * With `ahead: 0` it runs no tick the host hasn't sent, so its player sees a
  * move once the host has sent it back, and runs on each `tick` four at most
