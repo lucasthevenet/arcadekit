@@ -1301,6 +1301,35 @@ describe("a session ordered by a host", () => {
   );
 
   it.effect(
+    "says how far it has the turns to its host once a second, no more, while its player issues nothing",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        let said = 0;
+        const seats = yield* seated(hub, ["arena", "ada", "grace"], "arena", {
+          arrived: {
+            arena: (frame) => {
+              if (
+                frame.from === "grace" &&
+                Exit.isSuccess(Message.decodePlayed(frame.bytes))
+              ) {
+                said++;
+              }
+              return Effect.succeed(frame);
+            },
+          },
+        });
+        const [host] = seats as [Seat, Seat, Seat];
+        // Once when her channel hears the host is on it, and once a second
+        // after.
+        yield* play(hub, seats, 10 * HZ + 5);
+        expect(said).toBe(11);
+        // And the host lets go of the turns she says she has.
+        expect(host.session.stats.unheard).toBeLessThanOrEqual(HZ + 5);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "lets go of the turns a peer far behind has, though it hasn't run them yet",
     () =>
       Effect.gen(function* () {
