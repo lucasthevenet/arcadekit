@@ -498,7 +498,7 @@ describe("a peer of a host that runs ahead", () => {
   );
 
   it.effect(
-    "stops with Drift.Drifted on the tick a turn made it differ once it is sure of it, though it ran past it",
+    "stops with Drift.Drifted on the tick a turn made it differ once it is sure of it, though it ran past it, and runs no tick on the call it is sure",
     () =>
       Effect.gen(function* () {
         const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 9 });
@@ -532,6 +532,7 @@ describe("a peer of a host that runs ahead", () => {
         armed = true;
         let stopped: unknown;
         let at = 0;
+        let was = 0;
         for (let step = 0; step < 60; step++) {
           hub.step();
           if (step === 3) {
@@ -541,11 +542,13 @@ describe("a peer of a host that runs ahead", () => {
             if (seat === ada && stopped !== undefined) {
               continue;
             }
+            const before = seat.connected.app.time.tick;
             const exit = yield* Effect.exit(seat.connected.tick());
             if (Exit.isFailure(exit)) {
               expect(seat).toBe(ada);
               stopped = Cause.squash(exit.cause);
               at = ada.connected.app.time.tick;
+              was = before;
             }
           }
         }
@@ -553,8 +556,10 @@ describe("a peer of a host that runs ahead", () => {
         expect(stopped).toBeInstanceOf(Drift.Drifted);
         const drifted = stopped as Drift.Drifted;
         expect(drifted.tick).toBe(forged! + 1);
-        // It ran past that tick, unsure of it, and stopped once it was sure.
+        // It ran past that tick, unsure of it, and stopped once it was sure:
+        // on the call the turns that make it sure came, before it ran on.
         expect(at).toBeGreaterThan(drifted.tick);
+        expect(at).toBe(was);
         expect(ada.connected.drifted).toBe(drifted);
         yield* settle(hub, host, [host, grace]);
         expectSure(host, grace);
