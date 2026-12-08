@@ -975,10 +975,11 @@ describe("Driver.start", () => {
           ...Array<string>(60).fill("match"),
           ...Array<string>(2).fill("menu"),
         ]);
-        // A tick for each frame back, and none for the second away.
-        expect(own.app.time.tick).toBe(4);
+        // The first frame back runs no tick, as after a tab shown again:
+        // one tick, and none for the second away.
+        expect(own.app.time.tick).toBe(3);
         // The key tapped while it was aside never reaches it.
-        expect(jumps).toEqual([false, false, false, false]);
+        expect(jumps).toEqual([false, false, false]);
         // Its frame stage, its layer and what no save holds are as it left
         // them.
         expect(counts).toEqual([1, 2, 3, 4, 5]);
@@ -992,7 +993,7 @@ describe("Driver.start", () => {
         yield* own.bringBack;
         expect(own.paused).toBe(true);
         turn(display, 2, 65000 / 60);
-        expect(own.app.time.tick).toBe(4);
+        expect(own.app.time.tick).toBe(3);
         expect(counts.length).toBe(7);
       }).pipe(Effect.scoped)
   );
@@ -1224,7 +1225,7 @@ describe("Driver.start", () => {
         yield* run.setAside;
         keys.press("Space");
         yield* run.bringBack;
-        turn(display, 2, 2000 / 60);
+        turn(display, 3, 2000 / 60);
         expect(pressed).toEqual([false, false, false]);
       }).pipe(Effect.scoped)
   );
@@ -1277,11 +1278,11 @@ describe("Driver.start", () => {
         keys.release("KeyA");
         keys.press("Space");
         yield* run.bringBack;
-        turn(display, 2, 2000 / 60);
+        turn(display, 3, 2000 / 60);
         // Let go of after it came back, a key is released as ever.
         keys.release("Space");
         keys.press("KeyA");
-        turn(display, 1, 4000 / 60);
+        turn(display, 1, 5000 / 60);
         expect(seen).toEqual([
           "KeyA pressed",
           "Space Jump",
@@ -1332,7 +1333,7 @@ describe("Driver.start", () => {
         expect(Object.fromEntries(sound.playing)).toEqual({});
         keys.press("Space");
         yield* run.bringBack;
-        turn(display, 2, 2000 / 60);
+        turn(display, 3, 2000 / 60);
         expect(pressed).toEqual([false, false, false]);
         expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
       }).pipe(Effect.scoped)
@@ -1351,13 +1352,13 @@ describe("Driver.start", () => {
           "KeyK",
         ]);
         yield* run.bringBack;
-        turn(display, 2, 2000 / 60);
+        turn(display, 3, 2000 / 60);
         expect(heard).toEqual([]);
         // K jumps from then on.
         keys.release("Space");
-        turn(display, 1, 4000 / 60);
-        keys.press("KeyK");
         turn(display, 1, 5000 / 60);
+        keys.press("KeyK");
+        turn(display, 1, 6000 / 60);
         expect(seen).toEqual([
           "t1 Space:- Jump:-",
           "t2 Space:D Jump:D",
@@ -1391,7 +1392,7 @@ describe("Driver.start", () => {
         yield* run.setAside;
         yield* run.bringBack;
         keys.press("Space");
-        turn(display, 1, 2000 / 60);
+        turn(display, 2, 2000 / 60);
         expect(seen).toEqual(["t1 Space:- Jump:-", "t2 Space:DP Jump:DP"]);
       }).pipe(Effect.scoped)
   );

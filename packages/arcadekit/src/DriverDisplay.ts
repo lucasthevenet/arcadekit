@@ -149,3 +149,23 @@ export const followers = new WeakMap<
   object,
   (run: DisplayShape | undefined) => void
 >();
+
+/**
+ * Calls `shown` each time `display` is shown again after it was hidden, and
+ * returns what stops it.
+ *
+ * @internal
+ */
+export const whenShown = (
+  display: DisplayShape,
+  shown: () => void
+): (() => void) => {
+  let hidden = display.hidden();
+  return display.onVisibilityChange(() => {
+    const now = display.hidden();
+    if (hidden && !now) {
+      shown();
+    }
+    hidden = now;
+  });
+};

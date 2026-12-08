@@ -52,30 +52,7 @@ export interface Parts {
   readonly undrawn: Undrawn;
   /** What the app's frame and input systems keep, its settings among them. */
   readonly locals: LocalStore;
-  /**
-   * Tells the app whether its run is set aside, as `Driver.start` does, which
-   * runs none of its stages meanwhile. Its input stage runs nothing then,
-   * whoever asks for it, as a `rebind` of `Input.settingsOf` does. Brought
-   * back, the app drops what its devices said meanwhile. Each of `Asides`
-   * does its part.
-   */
-  readonly aside: (aside: boolean) => void;
 }
-
-/**
- * What an app's plugins do when its run is set aside and brought back, each
- * told whether it is aside. The app gives it to the plugins' layers as they
- * are built, and a layer adds what its plugin does: `Sound.plugin`'s player
- * and `Input.plugin`'s input stage. Nothing outside an app's build has one.
- *
- * @internal
- */
-export const Asides: Context.Reference<
-  Set<(aside: boolean) => void> | undefined
-> = Context.Reference<Set<(aside: boolean) => void> | undefined>(
-  "arcadekit/App.Asides",
-  { defaultValue: () => undefined }
-);
 
 /**
  * Runs what code outside the game has the app do once the game has moved, and

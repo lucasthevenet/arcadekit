@@ -22,7 +22,7 @@ import type {
   Systems,
   TickError,
 } from "../App.ts";
-import { Display, followers, following } from "../DriverDisplay.ts";
+import { Display, followers, following, whenShown } from "../DriverDisplay.ts";
 import { CommandBuffer } from "../Ecs/commands.ts";
 import type { Spawned } from "../Ecs/Spawned.ts";
 import { World as EcsWorld } from "../Ecs/World.ts";
@@ -42,7 +42,7 @@ import { prepare } from "../StateWorld.ts";
 import { Outlet } from "../ViewServices.ts";
 import * as Inbox from "./Inbox.ts";
 import * as Loop from "./Loop.ts";
-import { Asides, Watching, hold, moved } from "./Parts.ts";
+import { Watching, hold, moved } from "./Parts.ts";
 import type { Parts } from "./Parts.ts";
 import * as Runner from "./Runner.ts";
 import * as Schedule from "./Schedule.ts";
@@ -228,14 +228,11 @@ const assemble = <
         layer = Layer.provideMerge(plugin.layer, layer);
       }
     }
-    // What the plugins do when the app's run is set aside and brought back.
-    const asides: Set<(aside: boolean) => void> = new Set();
     // The display of the run that plays the app, which the app's plugins and
     // systems read as `Driver.Display`.
     const shown = following();
     const built = yield* Layer.buildWithScope(layer, scope).pipe(
       Effect.provideService(Local, me),
-      Effect.provideService(Asides, asides),
       Effect.provideService(Display, shown.display)
     );
     // Everything the caller provided (their services, resource overrides) is
@@ -267,6 +264,12 @@ const assemble = <
       Context.get(context, Input.Source).listen,
       scope
     );
+    // Shown again, what the devices said while the app's display was hidden
+    // is no one's.
+    const unwatch = whenShown(shown.display, () => {
+      listener.sample();
+    });
+    yield* Scope.addFinalizer(scope, Effect.sync(unwatch));
 
     const spans = new Loop.Spans(context);
     const before: Parts["before"] = new Set();
@@ -336,11 +339,12 @@ const assemble = <
       delta?: number
     ): Effect.Effect<void, TickError<S, P>> =>
       Effect.suspend(() => loop.frame(alpha, delta) as Ran);
-    // Whether the app's run is set aside: its input stage runs nothing then,
+    // While the app's display is hidden, its input stage runs nothing,
     // whoever asks for it.
-    let aside = false;
     const input = (): Effect.Effect<void, TickError<S, P>> =>
-      Effect.suspend(() => (aside ? Exit.void : (loop.input() as Ran)));
+      Effect.suspend(() =>
+        shown.display.hidden() ? Exit.void : (loop.input() as Ran)
+      );
     const after: Parts["after"] = new Set();
     const parts: Parts = {
       world,
@@ -352,16 +356,6 @@ const assemble = <
       before,
       undrawn,
       locals,
-      aside: (now) => {
-        aside = now;
-        if (!now) {
-          // What the devices said while the run was aside is no one's.
-          listener.sample();
-        }
-        for (const told of asides) {
-          told(now);
-        }
-      },
       save: () =>
         Effect.suspend(() => {
           runner.whileIdle(

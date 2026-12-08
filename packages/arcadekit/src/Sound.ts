@@ -66,8 +66,8 @@
 import { Context, Effect, Layer } from "effect";
 import type { Scope } from "effect";
 
-import { Asides } from "./App/Parts.ts";
 import * as Assets from "./Assets.ts";
+import { Display } from "./DriverDisplay.ts";
 import type { Rng } from "./Ecs/random.ts";
 import type * as Event from "./Event.ts";
 import * as Plugin from "./Plugin.ts";
@@ -379,6 +379,12 @@ export interface Speaker {
       readonly once: boolean;
     }
   ) => void;
+  /**
+   * Whether it sleeps now, as a page's audio does while the page is hidden:
+   * what it plays waits, and goes on where it was when it wakes. Absent, it
+   * never sleeps.
+   */
+  readonly asleep?: () => boolean;
 }
 
 /**
@@ -886,15 +892,30 @@ const playerLayer = Layer.effect(
       bus: Bus
     ) =>
       `"${nameOf(track)}"${volume === 1 ? "" : ` at ${volume}`}${once ? ", once" : ""}${bus === MusicBus ? "" : ` on the bus "${bus.name}"`}`;
-    // Whether its app's run was set aside since a frame last told the
-    // speaker anything: the speaker plays nothing of it.
+    // Whether the app's display was hidden since a frame last told the
+    // speaker anything, and the speaker told to play nothing of it.
     let silenced = false;
-    (yield* Asides)?.add((aside) => {
-      if (aside) {
-        silenced = true;
-        silence(speaker, channels);
-      }
-    });
+    // Whether the speaker was awake when a frame last told it anything.
+    let awake = true;
+    const display = yield* Display;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        display.onVisibilityChange(() => {
+          // Hidden as its speaker falls asleep, as a hidden page's does, what
+          // it plays waits there, and goes on where it was. Hidden otherwise,
+          // as a run set aside is, or once the speaker wakes, it stops.
+          if (
+            display.hidden() &&
+            !silenced &&
+            !(awake && speaker.asleep?.() === true)
+          ) {
+            silenced = true;
+            silence(speaker, channels);
+          }
+        })
+      ),
+      (unwatch) => Effect.sync(unwatch)
+    );
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         // What goes leaves nothing of its own playing in a speaker that
@@ -1018,10 +1039,11 @@ const playerLayer = Layer.effect(
         jitters = false;
       },
       flush(random) {
-        // Brought back, each channel plays again what it is asked to now,
-        // but for the track it played once.
+        // Shown again after it was silenced, each channel plays again what it
+        // is asked to now, but for the track it played once.
         const again = silenced;
         silenced = false;
+        awake = speaker.asleep?.() !== true;
         for (const [channel, told] of channels) {
           // Not said this frame, a channel keeps what it plays, at its bus's
           // volume of now.
@@ -1119,11 +1141,14 @@ const Flush = System.frame("arcadekit/Sound.Flush", function* () {
  * and holds nothing against the next. It opens `Sound.Output` when the app is
  * made, wherever the output was provided. When the app is closed, every
  * channel it plays is silenced at once, and the plugin lets go of the speaker.
- * When its run is set aside, as `Driver.start`'s `setAside` does, every
- * channel it plays is silenced at once too. A channel that another app or
- * player told something since plays that one's, and is left to it. From its
- * first frame back, each channel plays what is asked of it then, from the top
- * of the track, unless that is a track it played once.
+ * When the app's `Driver.Display` hides, as a run set aside hides it, every
+ * channel it plays is silenced at once too, unless its speaker is asleep, as
+ * a hidden page's audio is: what it plays then waits, and goes on where it
+ * was. A speaker that wakes while the display is still hidden is silenced
+ * then. A channel that another app or player told something since plays that
+ * one's, and is left to it. Shown again after it was silenced, from its next
+ * frame each channel plays what is asked of it then, from the top of the
+ * track, unless that is a track it played once.
  *
  * @category Plugins
  */

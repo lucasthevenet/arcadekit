@@ -473,6 +473,8 @@ export const layerSound = (
               play: (cue, options, ended) => use().play(cue, options, ended),
               music: (channel, track, options) =>
                 use().music(channel, track, options),
+              // Its audio sleeps while the display it follows is hidden.
+              asleep: display.hidden,
             };
             passesTo.set(speaker, hold.page.speaker);
             return speaker;

@@ -30,7 +30,6 @@ import type { Scope } from "effect";
 
 import type * as Action from "./Action.ts";
 import * as App from "./App.ts";
-import { partsOf } from "./App/Parts.ts";
 import * as DriverDisplay from "./DriverDisplay.ts";
 import type * as Plugin from "./Plugin.ts";
 import type * as Save from "./Save.ts";
@@ -153,18 +152,8 @@ interface Pace<E> {
   readonly maxSteps: number;
   readonly whenNeeded: boolean;
   readonly lead: () => number;
-  /** Whether the run is paused or set aside, which `Driver.start` says. */
-  readonly hold?: Hold;
-}
-
-/**
- * Whether a run is paused, which runs frames and no tick, and whether it is
- * set aside, which runs neither. The two are apart: a paused run set aside
- * comes back paused.
- */
-interface Hold {
-  readonly paused: boolean;
-  readonly aside: boolean;
+  /** Whether the run is paused, which runs frames and no tick. */
+  readonly paused?: () => boolean;
 }
 
 /** The lead at which a driver runs a session's ticks at half their rate. */
@@ -206,18 +195,13 @@ const stepper = <E>({
   maxSteps,
   whenNeeded,
   lead,
-  hold,
+  paused,
 }: Pace<E>): ((realDelta: number) => Effect.Effect<number, E>) => {
   let accumulator = 0;
   // Whether the call before this one found the game at rest.
   let resting = false;
   return Effect.fnUntraced(function* (realDelta: number) {
-    if (hold?.aside === true) {
-      // Neither the time away nor the frame: the run comes back where it
-      // stood.
-      return 0;
-    }
-    if (hold?.paused === true) {
+    if (paused?.() === true) {
       // The time paused is not owed, and the frame stays where it was
       // between two ticks.
       if (app.frame !== undefined) {
@@ -366,7 +350,10 @@ export interface DisplayShape {
    * milliseconds. Returns a function that cancels the request.
    */
   readonly request: (callback: (now: number) => void) => () => void;
-  /** Whether the game is invisible because its tab is hidden. */
+  /**
+   * Whether the game is invisible: its tab is hidden, or, on the display a
+   * run of `Driver.start` plays on, the program set the run aside.
+   */
   readonly hidden: () => boolean;
   /**
    * Calls `listener` whenever `hidden` may have changed. Returns a function
@@ -385,6 +372,16 @@ export interface DisplayShape {
  *
  *   const display = Driver.makeManualDisplay()
  *   Driver.frames(app, { hz: 60 }).pipe(Effect.provide(Driver.layer(display)))
+ *
+ * Each frame loop plays on a display of its own, made from the one provided:
+ * hidden while that one is, and while `Driver.start`'s run is set aside. An
+ * app's plugins and systems read `Display` as the display of the loop that
+ * plays the app, so each reacts to a hidden display the same way, whoever
+ * hid it. While it is hidden, the app runs no input stage, and its music
+ * falls silent unless the page's audio sleeps meanwhile. Shown again, its
+ * first frame runs no tick, its input stage holds what the devices hold, as
+ * `Input.Report`'s `unseen` says, and its music plays again. An app no loop
+ * plays reads a display that is never hidden.
  *
  * @category Services
  */
@@ -640,12 +637,14 @@ export interface Closes {
 
 /**
  * Runs what `made` makes until interrupted, and closes it however it ends.
- * While `hold` says so, it runs frames and no tick, or nothing.
+ * While `paused` says so, it runs frames and no tick. It plays on `display`,
+ * the display of its run, or on one of its own.
  */
 const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
   made: Effect.Effect<A, E, R>,
   options: StepOptions | PacedOptions | undefined,
-  hold: Hold = { paused: false, aside: false }
+  paused: () => boolean = () => false,
+  display?: DisplayShape
 ): Effect.Effect<never, E | E3, Exclude<R, Scope.Scope>> =>
   // Closed however the loop ends, with nothing between the making and it
   // that an interruption could slip into.
@@ -653,7 +652,9 @@ const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
     Effect.uninterruptibleMask((restore) =>
       Effect.flatMap(restore(made), (target) =>
         Effect.ensuring(
-          restore(loop({ ...paceOf(target, options), hold }, target)),
+          restore(
+            loop({ ...paceOf(target, options), paused }, target, display)
+          ),
           target.close
         )
       )
@@ -782,29 +783,33 @@ export interface Running<A, E = never, U = undefined> {
   /** Whether the run is paused. */
   readonly paused: boolean;
   /**
-   * Sets the run aside, for another run to play in its place. A run set
-   * aside runs no tick, no input stage and no frame stage, so it draws
-   * nothing. Its app stays open and its world stays as it was. It still
-   * listens to its devices. Its sound stays open, and every channel it plays
-   * is silenced at once, but for one the other run has played on since. A
-   * cue that sounds plays to its end. Setting aside a run set aside, or one
-   * that has stopped, does nothing.
+   * Sets the run aside, for another run to play in its place: the program
+   * hides the run's display, as a hidden tab hides it. The run and its app
+   * do what they do while their tab is hidden, since its app's plugins read
+   * `Driver.Display` as that display. It asks for no frame, so no tick, no
+   * input stage and no frame stage runs and it draws nothing, and its music
+   * falls silent but for a channel another run has played on since. Its app
+   * stays open and its world stays as it was. Setting aside a run set aside,
+   * or one that has stopped, does nothing.
    */
   readonly setAside: Effect.Effect<void>;
   /**
-   * Brings back a run set aside, where it stood: paused if it was, with no
-   * tick owed for the time away, and `Frame.time` going on from where it
-   * stopped. What its devices said while it was aside is dropped, and the
-   * game holds what they hold now, with no press and no release: a key
-   * pressed then is held, if it still is, and never pressed, and a key let go
-   * then is up, and never released. From its first frame back, its music
-   * plays what the game asks for then, from the top of the track, even if
-   * another run played on its channel meanwhile, and that run stopping later
-   * leaves it playing. A track that played once isn't played again. Bringing
-   * back a run that isn't aside does nothing.
+   * Brings back a run set aside: its display is shown again, unless the tab
+   * hides it still, and the run goes on as after a tab shown again. It is
+   * where it stood, paused if it was, with no tick owed for the time away:
+   * its first frame back draws and runs no tick. The game holds what its
+   * devices hold then, with no press and no release, as `Input.Report`'s
+   * `unseen` says. Its music plays what the game asks for from its next
+   * frame, from the top of the track, even if another run played on its
+   * channel meanwhile, and that run stopping later leaves it playing. A
+   * track that played once isn't played again. Bringing back a run that
+   * isn't aside does nothing.
    */
   readonly bringBack: Effect.Effect<void>;
-  /** Whether the run is set aside. A run that has stopped isn't. */
+  /**
+   * Whether the run is set aside, which hides its display whether its tab is
+   * shown or not. A run that has stopped isn't.
+   */
   readonly aside: boolean;
   /**
    * Stops the run, as closing the scope it was started in does: the loop
@@ -831,19 +836,6 @@ type SessionBridge<A> = A extends {
   : undefined;
 
 /**
- * Tells the app a run plays whether the run is set aside: the app the run
- * made, or a session's. Its parts do the rest. A session with no app of the
- * kit's is told nothing.
- */
-const tellAside = (target: object, aside: boolean): void => {
-  const app =
-    "phase" in target ? target : "app" in target ? target.app : undefined;
-  if (typeof app === "object" && app !== null) {
-    partsOf(app).aside(aside);
-  }
-};
-
-/**
  * Runs what `made` makes as `runMade` does, in a fiber of the scope, and
  * hands back the run once its app is made, with the bridge its app handed
  * its UI.
@@ -856,7 +848,10 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
   // between the fork and the wait that an interruption could slip into.
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const hold = { paused: false, aside: false };
+      let paused = false;
+      // The run's display, which a hidden tab hides, and so does setting
+      // the run aside.
+      const own = DriverDisplay.ownDisplay(yield* Display);
       // What the app hands its UI as it is made, with `View.plugin`.
       let ui: unknown;
       // The app, or why it wasn't made, which the start succeeds or fails
@@ -872,16 +867,13 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
             Effect.catchCause(() => Effect.interrupt)
           ),
           options,
-          hold
+          () => paused,
+          own.display
         ),
         { startImmediately: true }
       );
-      // A run forked into a scope that is closed already never starts. A run
-      // that has ended is no longer aside.
-      fiber.addObserver(() => {
-        hold.aside = false;
-        Deferred.doneUnsafe(making, Effect.interrupt);
-      });
+      // A run forked into a scope that is closed already never starts.
+      fiber.addObserver(() => Deferred.doneUnsafe(making, Effect.interrupt));
       const app = yield* Effect.onInterrupt(
         restore(Deferred.await(making)),
         () => Fiber.interrupt(fiber)
@@ -890,28 +882,22 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
         app,
         ui: ui as U,
         pause: Effect.sync(() => {
-          hold.paused = true;
+          paused = true;
         }),
         resume: Effect.sync(() => {
-          hold.paused = false;
+          paused = false;
         }),
         get paused() {
-          return hold.paused;
+          return paused;
         },
         setAside: Effect.sync(() => {
-          if (!hold.aside && fiber.pollUnsafe() === undefined) {
-            hold.aside = true;
-            tellAside(app, true);
+          if (fiber.pollUnsafe() === undefined) {
+            own.setAside(true);
           }
         }),
-        bringBack: Effect.sync(() => {
-          if (hold.aside) {
-            hold.aside = false;
-            tellAside(app, false);
-          }
-        }),
+        bringBack: Effect.sync(() => own.setAside(false)),
         get aside() {
-          return hold.aside;
+          return own.aside && fiber.pollUnsafe() === undefined;
         },
         stop: Fiber.interrupt(fiber),
         join: Fiber.join(fiber),
@@ -958,11 +944,12 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  *   its own app. Pausing or stopping one leaves the others as they are.
  * - A paused run still draws. A program that plays a match in a second run
  *   sets its own aside before the match starts, so that only the match
- *   draws, and brings it back after. A run set aside runs no stage at all
- *   and is silent. It comes back where it stood, with what its plugins'
- *   layers acquired, its frame stage's time and the fields no save holds,
- *   and its music plays again. A session's peers wait for its ticks, so the
- *   run to set aside is the program's own.
+ *   draws, and brings it back after. A run set aside is a run whose display
+ *   the program hides: it does what it does while its tab is hidden, and
+ *   comes back as a tab shown again does, where it stood, with what its
+ *   plugins' layers acquired, its frame stage's time and the fields no save
+ *   holds. A session's peers wait for its ticks, so the run to set aside is
+ *   the program's own.
  *
  * It fails with what making the app fails with. Given an effect that makes a
  * session connected to its transport, it runs the session at its own `hz`,

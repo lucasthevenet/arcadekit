@@ -50,7 +50,8 @@ import type { Scope } from "effect";
 
 import * as Action from "./Action.ts";
 import type * as App from "./App.ts";
-import { Asides, partsOf } from "./App/Parts.ts";
+import { partsOf } from "./App/Parts.ts";
+import { Display, whenShown } from "./DriverDisplay.ts";
 import * as Field from "./Field.ts";
 import {
   Board,
@@ -1155,8 +1156,8 @@ export interface Settings<N extends string, E = never> {
    * Changes what a control is bound to in the app. Between ticks, the app
    * first reads the devices, as its input stage does: what the player did
    * until then counts with the bindings it was done under, and the new
-   * bindings count from the next sample. An app whose run is set aside reads
-   * nothing. It fails with what the input stage fails with.
+   * bindings count from the next sample. An app whose display is hidden
+   * reads nothing. It fails with what the input stage fails with.
    */
   readonly rebind: <M extends N, B>(
     control: Control<M, unknown, B>,
@@ -1191,9 +1192,10 @@ export interface Settings<N extends string, E = never> {
  *   until then counts with the bindings it was done under: a menu that
  *   binds K on its keydown doesn't jump when the player lets go of K before
  *   the next sample, and a tap of Space just before the menu binds K is a
- *   jump. A run set aside with `Driver.start`'s `setAside` reads nothing,
- *   and its game's input systems don't run: the new bindings count from its
- *   first sample back. It fails with what the input stage fails with.
+ *   jump. An app whose display is hidden, as a hidden tab or
+ *   `Driver.start`'s `setAside` hides it, reads nothing, and its game's
+ *   input systems don't run: the new bindings count from its first sample
+ *   once it is shown. It fails with what the input stage fails with.
  * - `bindingsOf` gives plain data. A store keeps it with `JSON.stringify`,
  *   and gives it back to the next run's app with `rebind`.
  * - It throws for an app that wasn't made with the plugin.
@@ -1296,9 +1298,10 @@ const ReportSchema = Schema.Struct({
  * `tapped` went up, then was pressed and released again.
  *
  * The input stage reports `unseen` the first time it reads the devices after
- * the app's run was brought back from aside, as `Driver.start` sets one
+ * the app's `Driver.Display` is shown again, from a hidden tab or a run set
  * aside: what the devices hold then, and the world doesn't, becomes what the
- * world holds, with no press and no release.
+ * world holds, with no press and no release. What they did while it was
+ * hidden, a tap among them, is never reported.
  *
  * @category Actions
  */
@@ -1399,8 +1402,8 @@ const ReadDevices = System.input("arcadekit/Input.Read", function* () {
   }
   let payload = difference(buttons, axes, devices, said);
   if (board.back) {
-    // Brought back from aside: what the sample doesn't say went down or up
-    // did while the game wasn't there to see it.
+    // Shown again: what the sample doesn't say went down or up did while the
+    // game wasn't there to see it.
     board.back = false;
     payload =
       payload === undefined ? undefined : unseenIn(payload, devices, said);
@@ -1721,11 +1724,17 @@ const board = Layer.effectContext(
         }, controls);
       },
     };
-    (yield* Asides)?.add((aside) => {
-      if (!aside) {
-        shape.back = true;
-      }
-    });
+    // Shown again, what the devices hold and the world doesn't changed
+    // where the game didn't see it.
+    const display = yield* Display;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        whenShown(display, () => {
+          shape.back = true;
+        })
+      ),
+      (unwatch) => Effect.sync(unwatch)
+    );
     const tick = ticked();
     return Context.make(Keyboard, tick.keyboard).pipe(
       Context.add(Pointer, tick.pointer),

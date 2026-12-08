@@ -181,9 +181,9 @@ export class Board extends Context.Service<
      */
     readonly waiting: { tick: number; payloads: Reported[] };
     /**
-     * Whether the app's run was brought back from aside since the input
-     * stage last read the devices: what the next read finds changed and the
-     * sample doesn't say went down or up changed while the run was aside.
+     * Whether the app's display was shown again since the input stage last
+     * read the devices: what the next read finds changed and the sample
+     * doesn't say went down or up changed while the display was hidden.
      */
     back: boolean;
     /** Declares controls, and returns the tick's view of each. */
@@ -511,7 +511,7 @@ export const difference = (
 /**
  * Returns what `difference` reported, with the buttons that went down or up
  * and that neither the devices nor the controls say went so since the last
- * sample moved to `unseen`: what changed while the app's run was set aside.
+ * sample moved to `unseen`: what changed while the app's display was hidden.
  *
  * @internal
  */
