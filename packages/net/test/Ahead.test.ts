@@ -967,56 +967,77 @@ describe("a peer that runs ahead of its host, as it comes and goes", () => {
   );
 
   it.effect(
-    "leaves though the turn that holds its going comes before the one before it: it runs its going unsure, then again once it is sure of every tick before, and stops on the tick after",
+    "leaves though the turn that holds its going comes before the one before it: it runs its going unsure, whether it ran that tick before the turn came or after, then again once it is sure of every tick before, and stops on the tick after",
     () =>
       Effect.gen(function* () {
-        // Each frame of a turn comes to ada two steps late, but the one that
-        // holds her going.
-        const going = (said: Room.Said): number => {
-          const turn = Message.decodeTurn(said.bytes);
-          return Exit.isSuccess(turn) &&
-            !turn.value.actions.some(
-              (action) =>
-                action.from === "ada" && action.name === Session.Left.name
-            )
-            ? 2
-            : 0;
-        };
-        const hub = Hub.make({ delay: 1 });
-        const rooms = {
-          join: (name: string) =>
-            Effect.map(hub.join(name), (room) =>
-              name === "ada" ? lagging(room, going) : room
-            ),
-          step: () => hub.step(),
-        };
-        const host = yield* hosting(rooms, "arena");
-        const [ada] = yield* entered(rooms, [host], "arena", ["ada"], AHEAD);
-        const start = ada!.app.time.tick;
-        yield* walk(rooms, [host, ada!], 2 * HZ);
-        expect(ada!.app.time.tick).toBeGreaterThan(host.app.time.tick);
-        yield* ada!.app.enqueue(Tap, { value: 3 });
-        const { rewinds } = ada!.stats;
-        const [left] = yield* until(rooms, [host], [ada!.leave]);
-        expect(left!.exit).toEqual(Exit.succeed(true));
-        const log = host.app.actionLog;
-        const went = log.find(
-          (entry) => "name" in entry && entry.name === Session.Left.name
-        );
-        // Back once for the going it hadn't guessed, and once more to run it
-        // sure of every tick before.
-        expect(ada!.stats.rewinds - rewinds).toBe(2);
-        const end = went!.tick + 1;
-        expect(ada!.app.time.tick).toBe(end);
-        expect(ada!.confirmed).toBe(end);
-        expect(sureOf(ada!.app.actionLog, end)).toEqual(
-          sureOf(
-            log.filter((entry) => entry.tick >= start),
-            end
-          )
-        );
-        expect(yield* ada!.tick()).toBe(false);
-      }).pipe(Effect.scoped)
+        // Each frame of a turn comes to ada `late` steps late, but the one
+        // that holds her going. Two steps late, she ran that tick before its
+        // turn came. Ten, she is as far past the turns she has as she may
+        // be, behind her host, and runs it with its turn.
+        for (const late of [2, 10]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const going = (said: Room.Said): number => {
+                const turn = Message.decodeTurn(said.bytes);
+                return Exit.isSuccess(turn) &&
+                  !turn.value.actions.some(
+                    (action) =>
+                      action.from === "ada" && action.name === Session.Left.name
+                  )
+                  ? late
+                  : 0;
+              };
+              const hub = Hub.make({ delay: 1 });
+              const rooms = {
+                join: (name: string) =>
+                  Effect.map(hub.join(name), (room) =>
+                    name === "ada" ? lagging(room, going) : room
+                  ),
+                step: () => hub.step(),
+              };
+              const host = yield* hosting(rooms, "arena");
+              const [ada] = yield* entered(
+                rooms,
+                [host],
+                "arena",
+                ["ada"],
+                AHEAD
+              );
+              const start = ada!.app.time.tick;
+              yield* walk(rooms, [host, ada!], 2 * HZ);
+              if (late === 2) {
+                expect(ada!.app.time.tick).toBeGreaterThan(host.app.time.tick);
+              } else {
+                expect(ada!.app.time.tick).toBeLessThan(host.app.time.tick);
+                expect(ada!.app.time.tick - ada!.confirmed).toBe(AHEAD.ahead);
+              }
+              yield* ada!.app.enqueue(Tap, { value: 3 });
+              const { rewinds } = ada!.stats;
+              const [left] = yield* until(rooms, [host], [ada!.leave]);
+              expect(left!.exit).toEqual(Exit.succeed(true));
+              const log = host.app.actionLog;
+              const went = log.find(
+                (entry) => "name" in entry && entry.name === Session.Left.name
+              );
+              if (late === 2) {
+                // Back once for the going it hadn't guessed, and once more
+                // to run it sure of every tick before.
+                expect(ada!.stats.rewinds - rewinds).toBe(2);
+              }
+              const end = went!.tick + 1;
+              expect(ada!.app.time.tick).toBe(end);
+              expect(ada!.confirmed).toBe(end);
+              expect(sureOf(ada!.app.actionLog, end)).toEqual(
+                sureOf(
+                  log.filter((entry) => entry.tick >= start),
+                  end
+                )
+              );
+              expect(yield* ada!.tick()).toBe(false);
+            })
+          );
+        }
+      })
   );
 
   it.effect(
