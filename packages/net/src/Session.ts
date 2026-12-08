@@ -162,12 +162,21 @@ export interface Options<
    * down.
    *
    * Each frame it sends is 61,440 bytes at most, so that a relay takes it.
-   * A turn carries what fits of what came, a share for each peer with
-   * something waiting, and the rest goes on the next ticks, each peer's in
-   * the order it issued it. The host holds 16 frames at most of what one
-   * peer sent that isn't on a turn yet, 4 of them of actions that came
-   * ahead of one it is missing, and takes no more from that peer past them:
-   * a peer sends again, once a second, what it doesn't find on a turn.
+   * A turn carries up to 61,374 bytes of actions, each reckoned as it takes
+   * on a turn of its own, so a turn of many small actions, which write
+   * their names once, carries fewer. It carries what fits of what came, a
+   * share for each peer with something waiting, and the rest goes on the
+   * next ticks, each peer's in the order it issued it.
+   *
+   * A peer sends its host 16 frames at most of what its player issued that
+   * it hasn't found on a turn, and more as it finds them, so a player that
+   * issues more than a turn carries fills each turn. The host holds as much
+   * of what one peer sent that isn't on a turn yet, 4 frames of it of
+   * actions that came ahead of one it is missing, and takes no more from
+   * that peer past them. A peer sends them again from the first it hasn't
+   * found when its host comes back to the channel, and when it finds none
+   * on a turn for a second, so what its player issued while its socket was
+   * down goes on the turns as fast as they carry it once the socket opens.
    *
    * A peer stops with `Drift.Unlike`, which says who orders the game for
    * each, only on the word of the peer it waits for, never on a third
@@ -425,7 +434,14 @@ export interface Session<E = never, HU = never> extends Paced<
      * world. A tick every peer has already sent actions for isn't captured.
      */
     readonly kept: number;
-    /** How many messages this peer keeps that some other peer hasn't heard. */
+    /**
+     * How many messages this peer keeps that some other peer hasn't heard.
+     * In a session a host orders, on the host, the turns it keeps that some
+     * peer hasn't said it has; on another peer, the actions its player
+     * issued that it hasn't found on a turn. Neither has a bound. One that
+     * grows tick after tick on a peer says that its player issues more than
+     * the turns carry.
+     */
     readonly unheard: number;
     /**
      * How many of its hash checks are waiting for a peer's hash. A hash check
@@ -546,7 +562,8 @@ const simulates = (
  *   one frame, which the host's first turn says: some 300 peers, with names
  *   as long as a relay lets them be.
  * - A session a host orders dies when its player issues an action too large
- *   for a turn alone, near 61,440 bytes, and sends nothing of it.
+ *   for a turn alone, which takes more than 61,374 bytes on a turn with the
+ *   name of the peer that issued it, and sends nothing of it.
  * - A payload its schema rejects has no JSON form to send. Only the issuing
  *   peer refuses it, and the others never see it.
  * - Each peer is given its own game, seed, `alike`, `hz` and names. Its
