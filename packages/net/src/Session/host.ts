@@ -873,6 +873,36 @@ export const order = <E, HU>(
   };
 
   /**
+   * The kit's actions for what goes first on a turn, `next`: from a peer
+   * that went, or from one that came, after its name's going when the same
+   * name is in the game already, `old`.
+   */
+  const announced = (next: Coming, old: Member | undefined): Ordered[] => {
+    if ("left" in next) {
+      return [
+        {
+          from: next.left,
+          name: Left.name,
+          payload: { vanished: next.vanished },
+        },
+      ];
+    }
+    const these: Ordered[] = [];
+    // The same name in the game already: it crashed and came back.
+    if (old !== undefined && !old.watch && handles.has(Left.name)) {
+      these.push({
+        from: next.joined,
+        name: Left.name,
+        payload: { vanished: true },
+      });
+    }
+    if (!next.watch && handles.has(Joined.name)) {
+      these.push({ from: next.joined, name: Joined.name, payload: null });
+    }
+    return these;
+  };
+
+  /**
    * Takes from what goes first on the turns as much as fits in `room`
    * bytes, in order, on the tick `now`, and returns its actions and the
    * bytes they take.
@@ -885,28 +915,11 @@ export const order = <E, HU>(
     let size = 0;
     while (coming.length > 0) {
       const next = coming[0]!;
-      const these: Ordered[] = [];
-      let old: Member | undefined;
-      if ("left" in next) {
-        these.push({
-          from: next.left,
-          name: Left.name,
-          payload: { vanished: next.vanished },
-        });
-      } else {
-        old = next.joined === me ? undefined : members.get(next.joined);
-        // The same name in the game already: it crashed and came back.
-        if (old !== undefined && !old.watch && handles.has(Left.name)) {
-          these.push({
-            from: next.joined,
-            name: Left.name,
-            payload: { vanished: true },
-          });
-        }
-        if (!next.watch && handles.has(Joined.name)) {
-          these.push({ from: next.joined, name: Joined.name, payload: null });
-        }
-      }
+      const old =
+        "left" in next || next.joined === me
+          ? undefined
+          : members.get(next.joined);
+      const these = announced(next, old);
       let bytes = 0;
       for (const action of these) {
         bytes += known(
@@ -1092,10 +1105,43 @@ export const order = <E, HU>(
   });
 
   /**
-   * Puts on the tick `now` what goes on it, runs it, and makes its turn
-   * while the game is open, once the devices are read.
+   * A tick of the game played alone, which makes no turn and measures
+   * nothing for one: what goes first, what its player issued that waited for
+   * a turn as it shut, and what it issued since, all on this tick, as an app
+   * no host orders runs it.
    */
-  const ordered = Effect.fnUntraced(function* (now: number) {
+  const solo = Effect.gen(function* () {
+    yield* app.input();
+    if (coming.length > 0) {
+      for (const next of coming.splice(0)) {
+        for (const action of announced(next, undefined)) {
+          reins.deliver(action.name, action.payload, action.from);
+        }
+      }
+    }
+    if (own.queue.length > 0) {
+      for (const { action } of own.queue.splice(0)) {
+        reins.deliver(action.name, action.payload, me);
+      }
+      own.bytes = 0;
+    }
+    for (const { name, payload } of issued) {
+      // A server is in the game for nobody, and the kit alone issues its own.
+      if (playing && !kit(name)) {
+        reins.deliver(name, payload, me);
+      }
+    }
+    issued.length = 0;
+    yield* reins.tick(delta);
+    return true;
+  });
+
+  /** A tick of the game open to others, as `opened` says. */
+  const together = Effect.fnUntraced(function* (opened: Door) {
+    const now = app.time.tick;
+    // The devices first: what the host's own player issues goes on a turn
+    // as what the others issue does.
+    yield* app.input();
     for (const action of issued.splice(0)) {
       // A server is in the game for nobody, and the kit alone issues its own.
       if (!playing || kit(action.name)) {
@@ -1109,9 +1155,7 @@ export const order = <E, HU>(
       own.bytes += sized.size;
       queue(own, sized);
     }
-    if (door !== undefined) {
-      yield* doorway(door, now);
-    }
+    yield* doorway(opened, now);
     const first = comings(now, ACTIONS);
     // Its own share, then each other peer's, in the order of their names,
     // going round from one further along each turn.
@@ -1164,11 +1208,6 @@ export const order = <E, HU>(
     const exit = yield* Effect.exit(reins.tick(delta));
     if (Exit.isFailure(exit) && app.time.tick === now) {
       return yield* Exit.failCause(exit.cause);
-    }
-    if (door === undefined) {
-      // Alone, nobody is sent the turn: nothing makes one.
-      yield* exit;
-      return true;
     }
     // A tick that ran is final, failed or not: every peer runs it the same.
     const hash = recorded(app);
@@ -1227,22 +1266,7 @@ export const order = <E, HU>(
     if (ended !== undefined) {
       return Effect.succeed(false);
     }
-    const now = app.time.tick;
-    // The devices first: what the host's own player issues goes on a turn
-    // as what the others issue does.
-    return Effect.andThen(
-      app.input(),
-      Effect.suspend(() =>
-        // Alone with nothing to put on the tick, it runs the app's tick and
-        // no more, as an app no host orders does.
-        door === undefined &&
-        issued.length === 0 &&
-        coming.length === 0 &&
-        own.queue.length === 0
-          ? Effect.as(reins.tick(delta), true)
-          : ordered(now)
-      )
-    );
+    return door === undefined ? solo : together(door);
   });
 
   /** The pieces each peer that came in is sent next, within its window. */

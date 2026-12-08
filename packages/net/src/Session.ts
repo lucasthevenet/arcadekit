@@ -1177,9 +1177,11 @@ export interface Hosting<E = never, HU = never> extends Omit<
  *   // later, from the page's "Invite a friend"
  *   yield* live.open(room, { channel: "arena" })
  *
- * A tick played alone runs the app's tick and builds no turn: it costs what
- * a tick of `App.make`'s app costs, and the actions its player issues. A
- * game that is never opened to others is simpler with `Driver.run(game)`.
+ * A tick played alone puts what its player issued on that tick, runs the
+ * app's tick, and makes no turn and measures nothing for one: it costs what
+ * a tick of `App.make`'s app costs, 2% more on the machine it was measured
+ * on. A game that is never opened to others is simpler with
+ * `Driver.run(game)`.
  *
  * It fails as `App.make` fails.
  *
@@ -1187,9 +1189,9 @@ export interface Hosting<E = never, HU = never> extends Omit<
  *
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
  *   and when it is given no seed and no save.
- * - Its tick dies when its player issues an action too large for a turn
- *   alone, more than 61,374 bytes with its name, open or not, so that a
- *   game played alone can be opened.
+ * - Played alone, its tick runs an action of any size. Once it is open, its
+ *   tick dies on one too large for a turn alone, more than 61,374 bytes
+ *   with its name, as `Session.host`'s does.
  *
  * @category Running
  */
