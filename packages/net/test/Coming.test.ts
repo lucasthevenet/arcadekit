@@ -76,8 +76,6 @@ type Place =
       readonly watch: boolean;
       readonly ticket: number;
       cut: number | undefined;
-      /** How many ticks it was cut off for in all. */
-      away: number;
       done?: Exit.Exit<Walker, unknown>;
     }
   | {
@@ -265,7 +263,6 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
                 watch,
                 ticket,
                 cut: undefined,
-                away: 0,
               };
               places.set(name, asking);
               absent.set(name, { from: step, back: undefined, longest: 0 });
@@ -319,8 +316,7 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
                 continue;
               }
               // Refused for a ticket the host refuses; let in and let go of
-              // before its save came; or cut off for its patience, as it
-              // hears from its host twice a second while it asks.
+              // before its save came; or cut off for its patience.
               const error = failure(joined);
               if (error instanceof Session.JoinRefused) {
                 expect(error.refusal, `seed ${seed}, ${name}`).toEqual({
@@ -328,9 +324,15 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
                 });
                 expect(place.ticket % 5, `seed ${seed}, ${name}`).toBe(0);
               } else if (error instanceof Session.AwayTooLong) {
-                expect(place.away, `seed ${seed}, ${name}`).toBeGreaterThan(
-                  Math.min(2 * waits, PATIENCE - HZ - 2 * TRIP)
-                );
+                // It asks once a second, and its host answers it twice a
+                // second at most, or says it is gone once: a second and a
+                // trip there and back may pass with nothing heard before it
+                // is cut off, and as long once it is back, when the answer
+                // was lost in a cut and the host waits to answer again.
+                expect(
+                  longest(name, step, false),
+                  `seed ${seed}, ${name}`
+                ).toBeGreaterThan(PATIENCE - 2 * (HZ + 2 * TRIP));
               } else {
                 expect(error, `seed ${seed}, ${name}`).toBeInstanceOf(
                   Session.Dropped
@@ -348,7 +350,6 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
               hub.disconnect(name);
               cut(name, step);
               place.cut = step + dice.int(1, 2 * waits);
-              place.away += place.cut - step;
             } else if (roll === 9) {
               // It crashes as it asks, or as its save comes.
               if (!place.watch) {
