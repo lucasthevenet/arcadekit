@@ -325,6 +325,16 @@ interface Member {
   last: number | undefined;
 }
 
+/** A peer that left, and waits for the turn that holds its going. */
+interface Quit {
+  /** The host's call it went at. */
+  readonly at: number;
+  /** The turns it hadn't said it has as it went, and those since. */
+  readonly turns: Turn[];
+  /** Whether the turn that holds its going is among them: the last. */
+  whole: boolean;
+}
+
 /** A save the host sends a peer that came in, and how far it has it. */
 interface Load {
   /** The ask it came in with. */
@@ -428,8 +438,10 @@ export const order = <E, HU>(
   const answered = new Map<string, number>();
   const told = new Map<string, number>();
   // Per peer that left and waits for the turn that holds its going, the
-  // call it went at: what it says for `awayFor` after isn't a stranger's.
-  const quit = new Map<string, number>();
+  // call it went at, and the turns it hadn't said it has, up to that one:
+  // what it says for `awayFor` after isn't a stranger's, and it is sent
+  // them again when it is back on its channel.
+  const quit = new Map<string, Quit>();
   // The turns some peer in the game hasn't said it has, by tick.
   const kept = new Map<number, Turn>();
   let outbox: Turn[] = [];
@@ -956,7 +968,7 @@ export const order = <E, HU>(
           lost.delete(peer);
         }
       }
-      for (const [peer, at] of quit) {
+      for (const [peer, { at }] of quit) {
         if (calls - at >= allowed) {
           quit.delete(peer);
         }
@@ -991,17 +1003,18 @@ export const order = <E, HU>(
         // One that says it has its save as it leaves is sent the turns
         // from the first it is missing: once it is out of the game,
         // nothing else sends them.
+        const lacks = missing(member);
         const missed = loaded.some(
           (one) => one.peer === peer && one.id === member.id
         )
-          ? missing(member)
+          ? lacks
           : [];
         drop(peer, member, false);
         if (member.watch || !handles.has(Left.name)) {
           // Nothing on a turn says it went: this does.
           going.push({ peer });
         } else {
-          quit.set(peer, calls);
+          quit.set(peer, { at: calls, turns: lacks, whole: false });
           parting.push({ peer, missed });
         }
       }
@@ -1026,6 +1039,15 @@ export const order = <E, HU>(
     if (members.size > 0) {
       kept.set(now, turn);
       forget();
+    }
+    // A peer that left is owed the turns up to the one that holds its going.
+    for (const [peer, owed] of quit) {
+      if (!owed.whole) {
+        owed.turns.push(turn);
+        owed.whole = actions.some(
+          (action) => action.from === peer && action.name === Left.name
+        );
+      }
     }
     // One save, after the tick, for every peer that came in on it.
     if (saving.length > 0) {
@@ -1172,16 +1194,17 @@ export const order = <E, HU>(
           } else if (member === undefined) {
             const no = refused.get(peer);
             const letGo = lost.get(peer);
+            const owed = quit.get(peer);
             if (no !== undefined) {
               if (answered.get(peer) !== calls) {
                 answered.set(peer, calls);
                 refusing.push({ peer, refused: no.refused });
               }
-            } else if (
-              letGo !== undefined &&
-              !quit.has(peer) &&
-              told.get(peer) !== calls
-            ) {
+            } else if (owed !== undefined) {
+              // It left, and the turn that holds its going may be lost
+              // too: the turns it hadn't said it has, up to that one.
+              each.push(turns(Array.from(owed.turns), peer));
+            } else if (letGo !== undefined && told.get(peer) !== calls) {
               told.set(peer, calls);
               going.push({ peer, id: letGo.id });
             }
