@@ -1793,6 +1793,10 @@ describe("a session ordered by a host", () => {
         expect(failed && Cause.squash(failed.cause)).toEqual(
           new Session.AwayTooLong({ peers: ["arena"], awayFor })
         );
+        // It says nothing of the host's going, which it never saw.
+        expect(String(failed && Cause.squash(failed.cause))).toContain(
+          "arena stayed away longer than 100 ms, so the game cannot go on."
+        );
       }).pipe(Effect.scoped)
   );
 
