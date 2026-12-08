@@ -31,23 +31,11 @@ interface Seat {
   readonly connected: Session.Connected<Parts["e"], Parts["hu"]>;
 }
 
-/** How many frames of what the peers said the hub has carried to them. */
-interface Count {
-  carried: number;
-}
-
 /** What arrives for a peer, changed on its way. */
 type Arrived = (said: Room.Said) => Effect.Effect<Room.Said>;
 
-/**
- * A room whose channels count each frame of what a peer said that arrives,
- * and pass `arrived` what arrived, to change it.
- */
-const counted = (
-  room: Room.Room,
-  count: Count,
-  arrived: Arrived = Effect.succeed
-): Room.Room => ({
+/** A room whose channels pass `arrived` each frame of what a peer said that arrives, to change it. */
+const changing = (room: Room.Room, arrived: Arrived): Room.Room => ({
   me: room.me,
   get members() {
     return room.members;
@@ -60,13 +48,8 @@ const counted = (
         Effect.flatMap(channel.receive(), (all) =>
           Effect.forEach(
             all,
-            (one): Effect.Effect<Room.Said | Message.Notice> => {
-              if (!("bytes" in one)) {
-                return Effect.succeed(one);
-              }
-              count.carried++;
-              return arrived(one);
-            }
+            (one): Effect.Effect<Room.Said | Message.Notice> =>
+              "bytes" in one ? arrived(one) : Effect.succeed(one)
           )
         ),
     })),
@@ -106,13 +89,55 @@ const relayed = (room: Room.Room, refused: string[]): Room.Room => ({
     })),
 });
 
-/** Peers of the coin game, which `host` orders, each in the hub's room. */
+/**
+ * A wire for each peer that brings every frame to each other peer twice,
+ * each after 0 to 5 steps drawn from `seed`.
+ */
+const twice = (seed: number) => {
+  const dice = new Rng(seed);
+  let now = 0;
+  let flights: { at: number; to: string; data: Uint8Array }[] = [];
+  const ears = new Map<string, (data: string | Uint8Array) => void>();
+  return {
+    wire: (me: string): Room.Wire => ({
+      send(data) {
+        for (const to of ears.keys()) {
+          if (to !== me) {
+            flights.push({ at: now + dice.int(0, 5), to, data });
+            flights.push({ at: now + dice.int(0, 5), to, data });
+          }
+        }
+      },
+      listen(onData) {
+        ears.set(me, onData);
+        return () => {
+          ears.delete(me);
+        };
+      },
+    }),
+    /** Advances a step: what is due arrives, and what it answers too. */
+    step() {
+      now++;
+      for (
+        let due = flights.filter((flight) => flight.at <= now);
+        due.length > 0;
+        due = flights.filter((flight) => flight.at <= now)
+      ) {
+        flights = flights.filter((flight) => flight.at > now);
+        for (const { to, data } of due) {
+          ears.get(to)?.(data);
+        }
+      }
+    },
+  };
+};
+
+/** Peers of the coin game, which `host` orders, each in a room `rooms` joins. */
 const seated = (
-  hub: Hub.Hub,
+  rooms: Pick<Hub.Hub, "join">,
   names: readonly string[],
   host: string,
   options: {
-    readonly count?: Count;
     readonly awayFor?: number;
     /** What arrives for one peer, changed: by name. */
     readonly arrived?: Readonly<Record<string, Arrived>>;
@@ -125,7 +150,6 @@ const seated = (
   } = {}
 ): Effect.Effect<Seat[], never, Scope.Scope> =>
   Effect.gen(function* () {
-    const count = options.count ?? { carried: 0 };
     const seats: Seat[] = [];
     for (const name of options.seats ?? names) {
       const session = yield* Session.make(CoinGame, {
@@ -138,14 +162,14 @@ const seated = (
         Seed.withSeed(5),
         Effect.provide(Input.layer(Input.makeManualSource()))
       );
-      const joined = yield* hub.join(name);
-      const room = counted(
+      const joined = yield* rooms.join(name);
+      const relaying =
         options.refused === undefined
           ? joined
-          : relayed(joined, options.refused),
-        count,
-        options.arrived?.[name]
-      );
+          : relayed(joined, options.refused);
+      const arrived = options.arrived?.[name];
+      const room =
+        arrived === undefined ? relaying : changing(relaying, arrived);
       const connected = yield* Session.connect(session, room, {
         channel: options.channel ?? "arena",
         ...(options.awayFor === undefined ? {} : { awayFor: options.awayFor }),
@@ -288,7 +312,7 @@ const players = (seed: number) => {
 
 /** Steps the hub and every peer but the host until each is at the host's tick. */
 const caughtUp = Effect.fnUntraced(function* (
-  hub: Hub.Hub,
+  hub: Pick<Hub.Hub, "step">,
   host: Seat,
   seats: readonly Seat[]
 ) {
@@ -352,23 +376,27 @@ describe("a session ordered by a host", () => {
     "plays one game among 48 peers over a hub that delays and reorders, each ending on the host's tick and hash, with about one delivery a peer a tick",
     () =>
       Effect.gen(function* () {
-        const hub = Hub.make({ delay: { min: 0, max: 4 }, seed: 3 });
+        const hub = Hub.make({ delay: { min: 1, max: 4 }, seed: 3 });
         const names = Array.from(
           { length: 48 },
           (_, at) => `p${String(at).padStart(2, "0")}`
         );
-        const count: Count = { carried: 0 };
-        const seats = yield* seated(hub, names, "p00", { count });
+        const seats = yield* seated(hub, names, "p00");
         const host = seats[0]!;
         const act = players(11);
         let issued = 0;
+        // The frames the hub carried, one for each peer it carried one to:
+        // what a peer's tick says is still on its way when the tick ends.
+        let carried = 0;
         for (let step = 0; step < 300; step++) {
           hub.step();
           for (const seat of seats) {
             if (yield* act(seat)) {
               issued++;
             }
+            const before = hub.inFlight;
             yield* seat.connected.tick();
+            carried += hub.inFlight - before;
           }
         }
         // The host never waits: one tick for each time it is stepped.
@@ -387,10 +415,8 @@ describe("a session ordered by a host", () => {
         // has the turns: about one frame a peer a tick, where a session
         // every peer orders carries one from each peer to each other.
         const turns = 47 * 300;
-        expect(count.carried).toBeGreaterThanOrEqual(turns);
-        expect(count.carried).toBeLessThan(
-          turns + issued + 2 * 47 * (300 / HZ)
-        );
+        expect(carried).toBeGreaterThanOrEqual(turns);
+        expect(carried).toBeLessThan(turns + issued + 2 * 47 * (300 / HZ));
 
         // Every peer's log is an ordinary log, which plays back alone.
         const last = seats.at(-1)!;
@@ -422,7 +448,9 @@ describe("a session ordered by a host", () => {
             hub.disconnect("grace");
           }
           if (step === 150) {
-            // A hundred ticks on, every other peer is as near the host as ever.
+            // A hundred ticks on, the host has run a tick each step, and
+            // every other peer is as near it as ever.
+            expect(host.session.app.time.tick).toBe(150);
             for (const seat of seats) {
               if (seat !== grace) {
                 expect(seat.session.app.time.tick, seat.name).toBeGreaterThan(
@@ -453,6 +481,87 @@ describe("a session ordered by a host", () => {
         ).toHaveLength(fromGrace);
       }).pipe(Effect.scoped),
     60_000
+  );
+
+  it.effect(
+    "puts each action on a tick once and in the order its peer issued it, over a wire that brings every frame twice and out of order",
+    () =>
+      Effect.gen(function* () {
+        for (const seed of [1, 2, 3, 4, 5]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const wire = twice(seed);
+              const seats = yield* seated(
+                { join: (me) => Room.fromWire(wire.wire(me), { me }) },
+                ["arena", "ada", "grace", "edsger"],
+                "arena"
+              );
+              const host = seats[0]!;
+              const dice = new Rng(seed);
+              // How many drops each peer issued, each with the next number.
+              const issued = new Map(seats.map((seat) => [seat, 0]));
+              for (let step = 0; step < 200; step++) {
+                wire.step();
+                for (const seat of seats) {
+                  if (step < 180 && dice.int(1, 20) <= 6) {
+                    const value = issued.get(seat)!;
+                    issued.set(seat, value + 1);
+                    yield* seat.session.app.enqueue(Drop, { by: "ada", value });
+                  }
+                  yield* seat.connected.tick();
+                }
+              }
+              yield* caughtUp(wire, host, seats);
+              expectSameAsHost(yield* stand(host, seats.slice(1)));
+              for (const [seat, count] of issued) {
+                expect(
+                  dropsBy(host.session.app.actionLog, seat.name),
+                  `seed ${seed}, ${seat.name}`
+                ).toEqual(upTo(count));
+              }
+            })
+          );
+        }
+      }),
+    60_000
+  );
+
+  it.effect("runs no turn of a peer that isn't its host", () =>
+    Effect.gen(function* () {
+      const hub = Hub.make({ delay: 1 });
+      // Linus is a peer of the game that writes what it sends itself.
+      const seats = yield* seated(
+        hub,
+        ["arena", "ada", "grace", "linus"],
+        "arena",
+        { seats: ["arena", "ada", "grace"] }
+      );
+      const [host, ada, grace] = seats as [Seat, Seat, Seat];
+      const linus = yield* (yield* hub.join("linus")).channel("arena");
+      yield* play(hub, seats, 5);
+      // Turns for ticks no peer has run, each with a drop of linus's own,
+      // which reach grace before the host's.
+      const now = host.session.app.time.tick;
+      for (let tick = now + 1; tick < now + 20; tick++) {
+        const turn = yield* Effect.orDie(
+          Message.encodeTurn({
+            tick,
+            actions: [
+              {
+                from: "linus",
+                name: Drop.name,
+                payload: { by: "ada", value: 9 },
+              },
+            ],
+          })
+        );
+        yield* linus.send(turn, { to: "grace" });
+      }
+      yield* play(hub, seats, 40);
+      yield* caughtUp(hub, host, seats);
+      expectSameAsHost(yield* stand(host, [ada, grace]));
+      expect(dropsBy(grace.session.app.actionLog, "linus")).toEqual([]);
+    }).pipe(Effect.scoped)
   );
 
   it.effect(
