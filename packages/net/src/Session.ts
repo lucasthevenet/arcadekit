@@ -988,6 +988,8 @@ export interface HostOptions<
    * the host answers each that it is there, so the peer waits as long as it
    * takes. The host answers a copy of an ask it decided on as it did, and
    * runs it once: the same refusal, until it has heard none for `awayFor`.
+   * It says its last answer again, unasked, to a peer that is back on its
+   * channel, since the one before may be lost with what was on its way.
    * Once the peer has stopped asking for `awayFor`, as a join that is
    * interrupted stops at once, the host interrupts it and forgets the ask,
    * and the name is free on the tick after it has ended. One the game made

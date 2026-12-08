@@ -1159,6 +1159,29 @@ export const order = <E, HU>(
       Effect.suspend(() => {
         const each: Effect.Effect<readonly Said[]>[] = [];
         for (const peer of came) {
+          // What it was last answered may be lost too: the same again at
+          // once, unless what it said on this call was answered already,
+          // whenever the answer before went.
+          const no = refused.get(peer);
+          const letGo = lost.get(peer);
+          if (pending.has(peer)) {
+            if (answered.get(peer) !== calls) {
+              answered.set(peer, calls);
+              answering.push(peer);
+            }
+          } else if (no !== undefined) {
+            if (answered.get(peer) !== calls) {
+              answered.set(peer, calls);
+              refusing.push({ peer, refused: no.refused });
+            }
+          } else if (
+            letGo !== undefined &&
+            !quit.has(peer) &&
+            told.get(peer) !== calls
+          ) {
+            told.set(peer, calls);
+            going.push({ peer, id: letGo.id });
+          }
           const member = members.get(peer);
           if (member === undefined) {
             continue;

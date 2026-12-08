@@ -901,6 +901,156 @@ describe("the host's admit", () => {
   );
 
   it.effect(
+    "answers a peer back on its channel at once, though it answered it within the second: an answer lost to a second cut comes two trips after the peer is back",
+    () =>
+      Effect.gen(function* () {
+        // A trip is two steps: its ask goes, the answer comes, and a step
+        // on each side to take them.
+        const delay = 2;
+        for (let cut = 0; cut < 12; cut++) {
+          for (let gap = 0; gap < 8; gap++) {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const hub = Hub.make({ delay });
+                const host = yield* doorman(
+                  hub,
+                  () => Effect.succeed(false),
+                  4000
+                );
+                const back = cut + 3 + gap + 3;
+                const [grace] = yield* until(
+                  hub,
+                  [host],
+                  [Effect.scoped(ticketed(hub, "grace", "tin", 4000))],
+                  {
+                    before: (step) => {
+                      if (step === cut || step === cut + 3 + gap) {
+                        hub.disconnect("grace");
+                      } else if (step === cut + 3 || step === back) {
+                        hub.reconnect("grace");
+                      }
+                    },
+                  }
+                );
+                expect(failure(grace!.exit), `cut ${cut} gap ${gap}`).toEqual(
+                  new Session.JoinRefused({
+                    host: "arena",
+                    refusal: { full: 8 },
+                  })
+                );
+                expect(
+                  grace!.step,
+                  `cut ${cut} gap ${gap}`
+                ).toBeLessThanOrEqual(back + 3 * delay);
+              })
+            );
+          }
+        }
+      })
+  );
+
+  it.effect(
+    "says again to a peer back on its channel what it last answered it, once, at once and unasked: that it is there while admit runs for it, its refusal, or that it is gone",
+    () =>
+      Effect.gen(function* () {
+        // What a peer with a ticket asks, read off one that asked.
+        const said: Uint8Array[] = [];
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const hub = Hub.make();
+            const host = yield* doorman(hub, () => Effect.succeed(false));
+            yield* until(
+              hub,
+              [host],
+              [
+                Effect.scoped(
+                  ticketed(
+                    {
+                      join: (name) =>
+                        Effect.map(hub.join(name), (room) =>
+                          saying(room, said)
+                        ),
+                    },
+                    "spy",
+                    "tin"
+                  )
+                ),
+              ]
+            );
+          })
+        );
+        const asking = yield* Effect.orDie(
+          Message.encodeAsk({ ...askIn(said), id: 4242 })
+        );
+        const answers: readonly (readonly [
+          string,
+          () => Effect.Effect<boolean>,
+          (bytes: Uint8Array) => Exit.Exit<unknown, unknown>,
+        ])[] = [
+          ["there", () => Effect.never, Message.decodeMade],
+          ["refused", () => Effect.succeed(false), Message.decodeRefused],
+          ["gone", () => Effect.succeed(true), Message.decodeGone],
+        ];
+        for (const [answer, admit, decode] of answers) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const host = yield* doorman(hub, admit, 2000);
+              const mallory = yield* (yield* hub.join("mallory")).channel(
+                "hall"
+              );
+              const heard = Effect.map(
+                mallory.receive(),
+                (all) =>
+                  all.filter(
+                    (one) => "bytes" in one && Exit.isSuccess(decode(one.bytes))
+                  ).length
+              );
+              /** Steps the hub and its host, and lets `admit` run between. */
+              const pace = Effect.fnUntraced(function* (steps: number) {
+                for (let step = 0; step < steps; step++) {
+                  yield* walk(hub, [host], 1);
+                  yield* Effect.yieldNow;
+                }
+              });
+              if (answer === "gone") {
+                // Let in, she says nothing more, and her host lets her go.
+                yield* mallory.send(asking, { to: "arena" });
+                yield* pace(3 * HZ);
+                expect(kit(host.app.actionLog, Session.Left.name)).toEqual([
+                  "mallory",
+                ]);
+                yield* mallory.receive();
+              }
+              yield* mallory.send(asking, { to: "arena" });
+              yield* pace(6);
+              expect(yield* heard, answer).toBe(1);
+              // Her socket drops and is back, well within the second her
+              // host waits between two answers, and she asks nothing.
+              hub.disconnect("mallory");
+              yield* pace(1);
+              hub.reconnect("mallory");
+              yield* pace(4);
+              expect(yield* heard, answer).toBe(1);
+              yield* pace(4);
+              expect(yield* heard, answer).toBe(0);
+              // More than a second on, back as she asks: one answer, not one
+              // for her ask and one for her coming back.
+              yield* pace(HZ + 1);
+              expect(yield* heard, answer).toBe(0);
+              hub.disconnect("mallory");
+              yield* pace(1);
+              hub.reconnect("mallory");
+              yield* mallory.send(asking, { to: "arena" });
+              yield* pace(4);
+              expect(yield* heard, answer).toBe(1);
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
     "refuses each copy of a refused ask with the same refusal, without running admit, until it heard none for its awayFor, and runs admit for one after",
     () =>
       Effect.gen(function* () {
@@ -938,9 +1088,19 @@ describe("the host's admit", () => {
         const ask = askIn(said);
         const mallory = yield* (yield* hub.join("mallory")).channel("hall");
         const copy = yield* Effect.orDie(Message.encodeAsk(ask));
-        // A second on, so that the refusal it had is a second behind.
+        // A second on, so that the refusal it had is a second behind. Back
+        // on its channel, it is said the refusal once more, unasked: the
+        // one it was said before may have been lost with its socket.
         yield* walk(hub, [host], HZ);
         yield* TestClock.adjust(1000);
+        const unasked = (yield* mallory.receive()).flatMap((one) => {
+          if (!("bytes" in one)) {
+            return [];
+          }
+          const answer = Message.decodeRefused(one.bytes);
+          return Exit.isSuccess(answer) ? [answer.value] : [];
+        });
+        expect(unasked).toEqual([{ id: ask.id, refusal: { full: 8 } }]);
         /** Says the copy once a second for `seconds`, and returns the refusals of it. */
         const asking = Effect.fnUntraced(function* (seconds: number) {
           const answers: unknown[] = [];
@@ -2199,6 +2359,60 @@ describe("a peer that leaves a game a host orders, or vanishes from it", () => {
         expect((yield* where(grace!)).hash).toBe((yield* where(ada!)).hash);
         expect(grace!.app.actionLog).toEqual(ada!.app.actionLog);
       }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "tells a peer that left nothing when it is back on its channel as it waits for the turn that holds its going: its leave says true, or false once it has waited its awayFor for a turn lost as it was cut off",
+    () =>
+      Effect.gen(function* () {
+        // A trip takes three steps: her leave is with her host at step 3,
+        // and the turn that holds her going with her at step 6. Cut off for
+        // a step while it is on its way, she never has it, and is told
+        // nothing else: she waits her two seconds for it.
+        const lost: number[] = [];
+        for (let cut = 0; cut < 12; cut++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 3 });
+              const host = yield* hosting(hub, "arena");
+              const [joined] = yield* until(
+                hub,
+                [host],
+                [joining(hub, "ada", "arena", { awayFor: 2000 })]
+              );
+              const ada = unwrap(joined!.exit);
+              yield* walk(hub, [host, ada], 10);
+              const [left] = yield* until(hub, [host], [ada.leave], {
+                before: (step) => {
+                  if (step === cut) {
+                    hub.disconnect("ada");
+                  } else if (step === cut + 1) {
+                    hub.reconnect("ada");
+                  }
+                },
+              });
+              expect(leaving(host.app.actionLog), `cut at ${cut}`).toEqual([
+                { from: "ada", vanished: false },
+              ]);
+              if (Exit.isSuccess(left!.exit) && left!.exit.value) {
+                expect(leaving(ada.app.actionLog), `cut at ${cut}`).toEqual([
+                  { from: "ada", vanished: false },
+                ]);
+                expect(left!.step, `cut at ${cut}`).toBeLessThan(HZ);
+              } else {
+                expect(left!.exit, `cut at ${cut}`).toEqual(
+                  Exit.succeed(false)
+                );
+                expect(left!.step, `cut at ${cut}`).toBeGreaterThanOrEqual(
+                  2 * HZ - 1
+                );
+                lost.push(cut);
+              }
+            })
+          );
+        }
+        expect(lost).toEqual([3, 4, 5, 6]);
+      })
   );
 
   it.effect(
