@@ -145,10 +145,17 @@ describe("saving and replaying", () => {
           Exit.succeed(have)
         );
         const gone = { tick: 300 };
-        const goneBytes = "0b21f03b88d9ecdfa84bd804";
+        const goneBytes = "0c216b96e29f57ecee5800d804";
         expect(hex(yield* Message.encodeGone(gone))).toBe(goneBytes);
         expect(Message.decodeGone(bytesOf(goneBytes))).toEqual(
           Exit.succeed(gone)
+        );
+        // What it says under an ask it let in and has let go of.
+        const goneUnder = { tick: 300, id: 2_147_483_647 };
+        const goneUnderBytes = "11216b96e29f57ecee5801feffffff0fd804";
+        expect(hex(yield* Message.encodeGone(goneUnder))).toBe(goneUnderBytes);
+        expect(Message.decodeGone(bytesOf(goneUnderBytes))).toEqual(
+          Exit.succeed(goneUnder)
         );
         // Each kind a session says is read by its own decoder alone.
         const kinds: readonly (readonly [

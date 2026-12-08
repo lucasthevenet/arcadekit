@@ -36,9 +36,53 @@ export const CHANNEL = 1024;
  */
 export const PIECE = FRAME - 64;
 
-// The codecs `Message.encodeTurn` and `Message.encodePlayed` write with.
+/**
+ * The greatest number a peer that asks a host to let it in draws for its
+ * ask: the one an ask, a refusal and a piece take the most bytes with.
+ *
+ * @internal
+ */
+export const MOST_ID = 2_147_483_647;
+
+// The codecs `Message.encodeTurn`, `encodePlayed`, `encodeAsk` and
+// `encodeRefused` write with.
 const turnCodec = SchemaBinary.toCodec(Message.Turn, { fingerprint: true });
 const playedCodec = SchemaBinary.toCodec(Message.Played, { fingerprint: true });
+const askCodec = SchemaBinary.toCodec(Message.Ask, { fingerprint: true });
+const refusedCodec = SchemaBinary.toCodec(Message.Refused, {
+  fingerprint: true,
+});
+
+/**
+ * How many bytes a value takes in its JSON form, which is how an ask carries
+ * a hello and a refusal carries why.
+ *
+ * @internal
+ */
+export const jsonLength = (value: unknown): number =>
+  new TextEncoder().encode(JSON.stringify(value) ?? "").length;
+
+/**
+ * How many bytes an ask takes, as `Message.encodeAsk` writes it. Fails on a
+ * hello that isn't in its JSON form.
+ *
+ * @internal
+ */
+export const askLength = (
+  ask: Message.Ask
+): Exit.Exit<number, Schema.SchemaError> =>
+  Exit.map(Schema.encodeExit(askCodec)(ask), (bytes) => bytes.length);
+
+/**
+ * How many bytes a refusal takes, as `Message.encodeRefused` writes it, and
+ * fails as `askLength` does.
+ *
+ * @internal
+ */
+export const refusedLength = (
+  refused: Message.Refused
+): Exit.Exit<number, Schema.SchemaError> =>
+  Exit.map(Schema.encodeExit(refusedCodec)(refused), (bytes) => bytes.length);
 
 /**
  * How many bytes a turn takes, as `Message.encodeTurn` writes it. Fails on a

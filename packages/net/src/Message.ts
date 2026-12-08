@@ -138,7 +138,9 @@ export type Issued = Message["actions"][number];
  * In a game a host orders, a peer says it to a peer that asks it to let it
  * in, to that peer alone, with who orders its game, `host`, and with no
  * names and no tick: the host, when the other's game is another, and a peer
- * that isn't the host. The peer that asked stops with `Drift.Unlike`.
+ * that isn't the host. The peer that asked stops with `Drift.Unlike`. The
+ * host says it too, made as the peer is, to each ask of a peer it decides
+ * on, or let in and sends its save, twice a second at most: it is there.
  *
  * @category Schemas
  */
@@ -306,9 +308,9 @@ export type Have = typeof Have.Type;
 
 /**
  * What the host of a game says to a peer it no longer counts in it, to that
- * peer alone, when the peer speaks to it: one that left, one it had heard
- * nothing from for too long, or one it never let in. A host that leaves says
- * it to every peer.
+ * peer alone, when the peer speaks to it, once a second at most: one that
+ * left, one that got nowhere for too long, or one it never let in. A host
+ * that leaves says it to every peer.
  *
  * @category Schemas
  */
@@ -318,6 +320,12 @@ export const Gone = Schema.Struct({
    * it, at a later tick, isn't the one it was said to.
    */
   tick: Count,
+  /**
+   * The ask the host let in, when it answers what was said under it: a copy
+   * of that ask, or how much of its save the peer has. Only the peer that
+   * asked it is the one it is said to. Omitted otherwise.
+   */
+  id: Schema.optionalKey(Count),
 });
 
 export type Gone = typeof Gone.Type;

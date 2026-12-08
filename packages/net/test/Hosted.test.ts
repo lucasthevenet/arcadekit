@@ -519,12 +519,20 @@ describe("a session ordered by a host", () => {
         });
         const [host, ada] = seats as [Seat, Seat];
         hub.disconnect("grace");
+        const listed: (readonly string[])[] = [];
         for (let step = 0; step < 20; step++) {
           hub.step();
           yield* host.connected.tick();
           yield* ada.connected.tick();
+          listed.push(host.connected.away);
         }
-        expect(host.connected.away).toEqual(["grace"]);
+        // The host lists grace as away until the tick that finds her away
+        // for its awayFor, three ticks, and doesn't wait for her.
+        expect(listed).toContainEqual(["grace"]);
+        expect(
+          listed.filter((away) => away.length > 0).length
+        ).toBeLessThanOrEqual(4);
+        expect(listed.at(-1)).toEqual([]);
         expect(ada.connected.app.time.tick).toBe(host.connected.app.time.tick);
         hub.reconnect("grace");
         hub.disconnect("arena");

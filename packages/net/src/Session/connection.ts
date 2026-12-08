@@ -212,6 +212,18 @@ export const link = <E, HU, X>(
     });
     const ticking = Effect.gen(function* () {
       const came = yield* hear;
+      // A name that isn't a peer of the game, and isn't waited for, is
+      // forgotten when it would have stayed away too long, so that names that
+      // came to the channel and never come back don't pile up.
+      let peers: readonly string[] | undefined;
+      for (const [peer, since] of away) {
+        if (ticks - since >= allowed && !wire.awaits(peer)) {
+          peers ??= session.peers;
+          if (!peers.includes(peer)) {
+            away.delete(peer);
+          }
+        }
+      }
       const gone = names(
         Array.from(away)
           .filter(

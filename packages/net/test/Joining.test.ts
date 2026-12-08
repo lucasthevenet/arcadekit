@@ -3,14 +3,14 @@
  * each through `Session.Joined` and `Session.Left`, which the host issues.
  */
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
-import { Replay, Save, Seed, World } from "arcadekit";
-import type { Action } from "arcadekit";
+import { Action, App, Replay, Save, Seed, World } from "arcadekit";
 import { Rng } from "arcadekit/Ecs";
-import { Effect, Exit, Schema, Scope } from "effect";
+import { Cause, Effect, Exit, Fiber, Logger, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 
+import { thrown } from "../../arcadekit/test/checks.ts";
 import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
-import { PIECE } from "../src/Session/frame.ts";
+import { FRAME, MOST_ID, PIECE } from "../src/Session/frame.ts";
 import {
   HZ,
   Hall,
@@ -19,13 +19,17 @@ import {
   Tap,
   Taps,
   beside,
+  came,
   entered,
   expectAsHost,
   hosting,
   joining,
   kit,
   level,
+  pile,
+  tap,
   walk,
+  went,
   where,
 } from "./hallway.ts";
 import type { Walker } from "./hallway.ts";
@@ -33,12 +37,30 @@ import {
   changing,
   counting,
   failure,
+  framed,
+  losing,
   opening,
   relayed,
+  reversing,
   saying,
   until,
 } from "./hosts.ts";
 import type { Rooms } from "./hosts.ts";
+
+/** Says something, which takes as many bytes as it says. */
+const Say = Action.define("j/Say", {
+  payload: Schema.Struct({ text: Schema.String }),
+});
+/** The hallway, where one may say something too. */
+const Talking = App.define({
+  handlers: [
+    came,
+    went,
+    pile,
+    tap,
+    Action.handler(Say, function* () {}),
+  ] as const,
+});
 
 /** A name as long as a relay lets a peer's be, 64 characters, most of 3 bytes. */
 const long = (name: string) => name.padEnd(64, "€");
@@ -193,6 +215,109 @@ describe("a peer that joins a game a host began alone", () => {
       }).pipe(Effect.scoped),
     60_000
   );
+
+  it.effect(
+    "dies when its hz isn't a finite number above 0, for the host and a peer that joins it",
+    () =>
+      Effect.gen(function* () {
+        for (const hz of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+          const hub = Hub.make({ delay: 1 });
+          const said = `A game's hz is the ticks a second it runs at, more than 0, and this one is ${hz}.`;
+          expect(
+            yield* thrown(
+              Session.host(Hallway, yield* hub.join("arena"), {
+                channel: "hall",
+                hz,
+              }).pipe(Seed.withSeed(5))
+            )
+          ).toThrow(said);
+          expect(
+            yield* thrown(
+              Session.join(Hallway, yield* hub.join("ada"), {
+                channel: "hall",
+                host: "arena",
+                hz,
+              })
+            )
+          ).toThrow(said);
+        }
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "drops what the app of a host that doesn't play issues, however large, and its tick dies on none of it",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* Session.host(Talking, yield* hub.join("server"), {
+          channel: "hall",
+          hz: HZ,
+          hashEvery: 1,
+          plays: false,
+        }).pipe(Seed.withSeed(5));
+        const [ada] = yield* until(
+          hub,
+          [host],
+          [
+            Effect.flatMap(hub.join("ada"), (room) =>
+              Session.join(Talking, room, {
+                channel: "hall",
+                host: "server",
+                hz: HZ,
+                hashEvery: 1,
+              })
+            ),
+          ]
+        );
+        const walker = yield* ada!.exit;
+        const start = walker.app.time.tick;
+        // More than a turn carries, which would fail the tick of a host that
+        // plays.
+        yield* host.app.enqueue(Say, { text: "a".repeat(70_000) });
+        yield* host.app.enqueue(Tap, { value: 5 });
+        yield* walker.app.enqueue(Tap, { value: 1 });
+        for (let step = 0; step < 10; step++) {
+          hub.step();
+          expect(yield* host.tick()).toBe(true);
+          yield* Effect.orDie(walker.tick());
+        }
+        yield* level(hub, host, [walker]);
+        expectAsHost(yield* beside(host, walker, start));
+        expect(
+          host.app.actionLog.flatMap((entry) =>
+            "name" in entry && !entry.name.startsWith("arcadekit")
+              ? [`${entry.name} ${entry.from}`]
+              : []
+          )
+        ).toEqual([`${Tap.name} ada`]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "catches up a peer cut off for a few ticks at any tick of a second, over a wire whose frames take 0 to 6 steps, from the first turn it is missing",
+    () =>
+      Effect.gen(function* () {
+        for (let seed = 1; seed <= 3; seed++) {
+          for (let at = 0; at < HZ; at++) {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const hub = Hub.make({ delay: { min: 0, max: 6 }, seed });
+                const host = yield* hosting(hub, "arena");
+                const [ada] = yield* entered(hub, [host], "arena", ["ada"]);
+                const start = ada!.app.time.tick;
+                yield* walk(hub, [host, ada!], HZ + at);
+                hub.disconnect("ada");
+                yield* walk(hub, [host, ada!], 3);
+                hub.reconnect("ada");
+                yield* walk(hub, [host, ada!], HZ);
+                yield* level(hub, host, [ada!]);
+                expectAsHost(yield* beside(host, ada!, start));
+              })
+            );
+          }
+        }
+      })
+  );
 });
 
 /** What the host of a hall with tickets asks, and what it refuses with. */
@@ -203,19 +328,22 @@ const Ticket = Session.entry({
 
 /**
  * The host of a hallway with tickets, named "arena", that lets in a peer
- * whose ticket `admit` says yes to, and refuses it as full otherwise.
+ * whose ticket `admit` says yes to, and refuses it as full otherwise, and
+ * waits `awayFor` for a peer, if given.
  */
 const doorman = (
   rooms: Pick<Rooms, "join">,
   admit: (
     asking: Session.Asking<{ readonly ticket: string }>
-  ) => Effect.Effect<boolean>
+  ) => Effect.Effect<boolean>,
+  awayFor?: number
 ) =>
   Effect.gen(function* () {
     return yield* Session.host(Hallway, yield* rooms.join("arena"), {
       channel: "hall",
       hz: HZ,
       hashEvery: 1,
+      ...(awayFor === undefined ? {} : { awayFor }),
       entry: Ticket,
       admit: (asking) =>
         Effect.flatMap(admit(asking), (yes) =>
@@ -224,14 +352,20 @@ const doorman = (
     }).pipe(Seed.withSeed(5));
   });
 
-/** Joins the hall "arena" orders as `name`, with `ticket`. */
-const ticketed = (rooms: Pick<Rooms, "join">, name: string, ticket: string) =>
+/** Joins the hall "arena" orders as `name`, with `ticket`, waiting `awayFor` for it, if given. */
+const ticketed = (
+  rooms: Pick<Rooms, "join">,
+  name: string,
+  ticket: string,
+  awayFor?: number
+) =>
   Effect.gen(function* () {
     return yield* Session.join(Hallway, yield* rooms.join(name), {
       channel: "hall",
       host: "arena",
       hz: HZ,
       hashEvery: 1,
+      ...(awayFor === undefined ? {} : { awayFor }),
       entry: Ticket,
       hello: { ticket },
     });
@@ -393,6 +527,378 @@ describe("the host's admit", () => {
       }).pipe(Effect.scoped)
   );
 
+  it.effect(
+    "keeps a peer asking, the same ask once a second, while an admit slower than its awayFor runs, as it hears from its host twice a second, runs admit once for it, and lets it in",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        let admits = 0;
+        const host = yield* doorman(
+          hub,
+          () =>
+            Effect.as(
+              Effect.andThen(
+                Effect.sync(() => admits++),
+                Effect.sleep("5 seconds")
+              ),
+              true
+            ),
+          2000
+        );
+        const said: Uint8Array[] = [];
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) => saying(room, said)),
+        };
+        const [ada] = yield* until(
+          hub,
+          [host],
+          [ticketed(rooms, "ada", "gold", 2000)]
+        );
+        expect(Exit.isSuccess(ada!.exit)).toBe(true);
+        expect(ada!.step).toBeGreaterThan(5 * HZ);
+        const asks = said
+          .map((bytes) => Message.decodeAsk(bytes))
+          .filter(Exit.isSuccess)
+          .map(({ value }) => value.id);
+        expect(asks.length).toBeGreaterThanOrEqual(5);
+        expect(new Set(asks).size).toBe(1);
+        expect(admits).toBe(1);
+        expect(kit(host.app.actionLog, Session.Joined.name)).toEqual([
+          "arena",
+          "ada",
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "holds a name for an admit that never returns only while its peer asks: the join waits as long as it isn't interrupted, asks nothing after, and the host interrupts admit within its awayFor and lets the name in again",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const awayFor = 2000;
+        let admits = 0;
+        let interrupted: number | undefined;
+        const host = yield* doorman(
+          hub,
+          ({ app, hello }) =>
+            Effect.suspend(() => {
+              admits++;
+              return hello.ticket === "never"
+                ? Effect.onInterrupt(Effect.never, () =>
+                    Effect.sync(() => {
+                      interrupted = app.time.tick;
+                    })
+                  )
+                : Effect.succeed(true);
+            }),
+          awayFor
+        );
+        const said: Uint8Array[] = [];
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) => saying(room, said)),
+        };
+        let done: Exit.Exit<Walker, unknown> | undefined;
+        const first = yield* Effect.forkChild(
+          Effect.flatMap(
+            Effect.exit(Effect.scoped(ticketed(rooms, "grace", "never", 2000))),
+            (exit) =>
+              Effect.sync(() => {
+                done = exit;
+              })
+          )
+        );
+        const steps = Effect.fnUntraced(function* (count: number) {
+          for (let step = 0; step < count; step++) {
+            hub.step();
+            yield* Effect.orDie(host.tick());
+            yield* TestClock.adjust(1000 / HZ);
+            yield* Effect.yieldNow;
+          }
+        });
+        // Five times its awayFor, and it waits still.
+        yield* steps(10 * HZ);
+        expect(done).toBe(undefined);
+        const asked = said.length;
+        yield* Fiber.interrupt(first);
+        const stopped = host.app.time.tick;
+        yield* steps(((awayFor + 2000) / 1000) * HZ);
+        expect(said).toHaveLength(asked);
+        expect(interrupted).toBeDefined();
+        expect(interrupted! - stopped).toBeLessThanOrEqual(
+          ((awayFor + 1000) / 1000) * HZ
+        );
+        const [again] = yield* until(
+          hub,
+          [host],
+          [ticketed(hub, "grace", "gold")]
+        );
+        expect(Exit.isSuccess(again!.exit)).toBe(true);
+        expect(admits).toBe(2);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "says a refusal again to the copy of the ask it refused that comes once a second, so a refusal lost to a cut still comes, and runs admit once",
+    () =>
+      Effect.gen(function* () {
+        for (let cut = 0; cut < 10; cut++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 2 });
+              let admits = 0;
+              const host = yield* doorman(
+                hub,
+                () =>
+                  Effect.sync(() => {
+                    admits++;
+                    return false;
+                  }),
+                4000
+              );
+              const [grace] = yield* until(
+                hub,
+                [host],
+                [Effect.scoped(ticketed(hub, "grace", "tin", 4000))],
+                {
+                  before: (step) => {
+                    if (step === cut) {
+                      hub.disconnect("grace");
+                    } else if (step === cut + 3) {
+                      hub.reconnect("grace");
+                    }
+                  },
+                }
+              );
+              expect(failure(grace!.exit), `cut at ${cut}`).toEqual(
+                new Session.JoinRefused({ host: "arena", refusal: { full: 8 } })
+              );
+              expect(grace!.step, `cut at ${cut}`).toBeLessThan(2 * HZ);
+              expect(admits, `cut at ${cut}`).toBe(1);
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "refuses each copy of a refused ask with the same refusal, without running admit, until it heard none for its awayFor, and runs admit for one after",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const awayFor = 2000;
+        let admits = 0;
+        const host = yield* doorman(
+          hub,
+          () =>
+            Effect.sync(() => {
+              admits++;
+              return false;
+            }),
+          awayFor
+        );
+        const said: Uint8Array[] = [];
+        const [refused] = yield* until(
+          hub,
+          [host],
+          [
+            Effect.scoped(
+              Effect.flatMap(hub.join("mallory"), (room) =>
+                Session.join(Hallway, saying(room, said), {
+                  channel: "hall",
+                  host: "arena",
+                  hz: HZ,
+                  entry: Ticket,
+                  hello: { ticket: "tin" },
+                })
+              )
+            ),
+          ]
+        );
+        expect(failure(refused!.exit)).toBeInstanceOf(Session.JoinRefused);
+        const ask = askIn(said);
+        const mallory = yield* (yield* hub.join("mallory")).channel("hall");
+        const copy = yield* Effect.orDie(Message.encodeAsk(ask));
+        // A second on, so that the refusal it had is a second behind.
+        yield* walk(hub, [host], HZ);
+        yield* TestClock.adjust(1000);
+        /** Says the copy once a second for `seconds`, and returns the refusals of it. */
+        const asking = Effect.fnUntraced(function* (seconds: number) {
+          const answers: unknown[] = [];
+          for (let step = 0; step < seconds * HZ; step++) {
+            if (step % HZ === 0) {
+              yield* mallory.send(copy, { to: "arena" });
+            }
+            yield* walk(hub, [host], 1);
+            yield* TestClock.adjust(1000 / HZ);
+            yield* Effect.yieldNow;
+            for (const one of yield* mallory.receive()) {
+              if ("bytes" in one) {
+                const answer = Message.decodeRefused(one.bytes);
+                if (Exit.isSuccess(answer)) {
+                  answers.push(answer.value);
+                }
+              }
+            }
+          }
+          return answers;
+        });
+        const answers = yield* asking(5);
+        expect(answers).toHaveLength(5);
+        expect(new Set(answers.map((one) => JSON.stringify(one)))).toEqual(
+          new Set([JSON.stringify({ id: ask.id, refusal: { full: 8 } })])
+        );
+        expect(admits).toBe(1);
+        // Nothing of it for its awayFor and a second, and it forgot it.
+        for (let step = 0; step < ((awayFor + 1000) / 1000) * HZ; step++) {
+          yield* walk(hub, [host], 1);
+          yield* TestClock.adjust(1000 / HZ);
+        }
+        expect(yield* asking(1)).toHaveLength(1);
+        expect(admits).toBe(2);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "lets in a peer that stopped asking just before admit let it in, then issues Session.Left from it, vanished, within its awayFor: the race a join that gives up runs",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const awayFor = 2000;
+        const host = yield* doorman(
+          hub,
+          () => Effect.as(Effect.sleep("2 seconds"), true),
+          awayFor
+        );
+        const first = yield* Effect.forkChild(
+          Effect.scoped(ticketed(hub, "grace", "gold"))
+        );
+        const steps = Effect.fnUntraced(function* (count: number) {
+          for (let step = 0; step < count; step++) {
+            hub.step();
+            yield* Effect.orDie(host.tick());
+            yield* TestClock.adjust(1000 / HZ);
+            yield* Effect.yieldNow;
+          }
+        });
+        yield* steps(HZ + HZ / 2);
+        yield* Fiber.interrupt(first);
+        yield* steps(((awayFor + 3000) / 1000) * HZ);
+        const story = host.app.actionLog.flatMap((entry) =>
+          "name" in entry && entry.from === "grace"
+            ? [{ tick: entry.tick, name: entry.name, payload: entry.payload }]
+            : []
+        );
+        expect(story.map(({ name, payload }) => ({ name, payload }))).toEqual([
+          { name: Session.Joined.name, payload: null },
+          { name: Session.Left.name, payload: { vanished: true } },
+        ]);
+        expect(story[1]!.tick - story[0]!.tick).toBeLessThanOrEqual(
+          ((awayFor + 1000) / 1000) * HZ
+        );
+        // The name is free: she comes in when she asks again.
+        const [again] = yield* until(
+          hub,
+          [host],
+          [ticketed(hub, "grace", "gold")]
+        );
+        expect(Exit.isSuccess(again!.exit)).toBe(true);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "refuses a peer with no reason when admit dies, logs the defect on the host, and lets the name in when it asks again",
+    () => {
+      const logged: string[] = [];
+      return Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* doorman(hub, ({ hello }) =>
+          hello.ticket === "boom"
+            ? Effect.die(new Error("boom"))
+            : Effect.succeed(true)
+        );
+        const [grace] = yield* until(
+          hub,
+          [host],
+          [Effect.scoped(ticketed(hub, "grace", "boom"))]
+        );
+        const refused = failure(grace!.exit);
+        expect(refused).toBeInstanceOf(Session.JoinRefused);
+        expect((refused as Session.JoinRefused<unknown>).refusal).toBe(
+          undefined
+        );
+        expect(
+          logged.filter((message) =>
+            message.includes(`The host's admit died deciding on "grace"`)
+          )
+        ).toHaveLength(1);
+        expect(logged.join("\n")).toContain("boom");
+        const [again] = yield* until(
+          hub,
+          [host],
+          [ticketed(hub, "grace", "gold")]
+        );
+        expect(Exit.isSuccess(again!.exit)).toBe(true);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Logger.layer([
+            Logger.make((entry) => {
+              logged.push(
+                `${[entry.message].flat().join(" ")}: ${Cause.pretty(entry.cause)}`
+              );
+            }),
+          ])
+        )
+      );
+    }
+  );
+
+  it.effect(
+    "runs one admit at a time for a name: a peer that crashes as it is decided on, and asks again, waits for the first to end",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        let running = 0;
+        let most = 0;
+        const host = yield* doorman(
+          hub,
+          () =>
+            Effect.gen(function* () {
+              running++;
+              most = Math.max(most, running);
+              yield* Effect.sleep("3 seconds");
+              return true;
+            }).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  running--;
+                })
+              )
+            ),
+          2000
+        );
+        const crashing = yield* Effect.forkChild(
+          Effect.scoped(ticketed(hub, "grace", "gold", 2000))
+        );
+        for (let step = 0; step < HZ / 2; step++) {
+          hub.step();
+          yield* Effect.orDie(host.tick());
+          yield* TestClock.adjust(1000 / HZ);
+          yield* Effect.yieldNow;
+        }
+        yield* Fiber.interrupt(crashing);
+        const [again] = yield* until(
+          hub,
+          [host],
+          [ticketed(hub, "grace", "gold", 2000)]
+        );
+        expect(Exit.isSuccess(again!.exit)).toBe(true);
+        expect(most).toBe(1);
+      }).pipe(Effect.scoped)
+  );
+
   it("asks of a peer what the entry says, and refuses it with what it says", () => {
     const hub = Hub.make();
     const room = Effect.scoped(hub.join("ada"));
@@ -403,6 +909,7 @@ describe("the host's admit", () => {
       | Session.JoinRefused<never>
       | Drift.Unlike
       | Session.AwayTooLong
+      | Session.Dropped
       | Save.LoadRefused
       | Room.Closed
     >();
@@ -454,6 +961,284 @@ describe("the host's admit", () => {
       })
     );
   });
+});
+
+/** What the host of a hall with tickets asks, and refuses with a reason. */
+const Reasoned = Session.entry({
+  hello: Schema.Struct({ ticket: Schema.String }),
+  refusal: Schema.Struct({ why: Schema.String }),
+});
+
+/**
+ * The host of a hall with tickets named `name`, whose admit lets in a peer
+ * whose ticket begins with "in", and refuses any other with a reason as long
+ * as its ticket's number says.
+ */
+const reasoning = (rooms: Pick<Rooms, "join">, name: string) =>
+  Effect.gen(function* () {
+    return yield* Session.host(Hallway, yield* rooms.join(name), {
+      channel: "hall",
+      hz: HZ,
+      hashEvery: 1,
+      entry: Reasoned,
+      admit: ({ hello }) =>
+        hello.ticket.startsWith("in")
+          ? Effect.void
+          : Effect.fail({ why: "a".repeat(Number(hello.ticket)) }),
+    }).pipe(Seed.withSeed(5));
+  });
+
+/** Joins the hall `host` orders as `name`, with `ticket`, in a room `rooms` joins. */
+const reasoned = (
+  rooms: Pick<Rooms, "join">,
+  name: string,
+  host: string,
+  ticket: string
+) =>
+  Effect.gen(function* () {
+    return yield* Session.join(Hallway, yield* rooms.join(name), {
+      channel: "hall",
+      host,
+      hz: HZ,
+      hashEvery: 1,
+      entry: Reasoned,
+      hello: { ticket },
+    });
+  });
+
+/**
+ * The longest ticket a peer may ask with, in characters: its ask, with the
+ * greatest number a peer draws for one, takes a frame. `ask` is an ask of the
+ * game, with any hello.
+ */
+const longestTicket = Effect.fnUntraced(function* (ask: Message.Ask) {
+  const length = (characters: number) =>
+    Effect.map(
+      Effect.orDie(
+        Message.encodeAsk({
+          ...ask,
+          id: MOST_ID,
+          hello: { ticket: "a".repeat(characters) },
+        })
+      ),
+      (bytes) => bytes.length
+    );
+  const near = FRAME - 100;
+  const longest = near + FRAME - (yield* length(near));
+  if (
+    (yield* length(longest)) !== FRAME ||
+    (yield* length(longest + 1)) !== FRAME + 1
+  ) {
+    return yield* Effect.die(
+      new Error(
+        `An ask whose ticket takes ${longest} characters isn't a frame.`
+      )
+    );
+  }
+  return longest;
+});
+
+/**
+ * The longest reason the host may refuse with, in characters: its refusal,
+ * of the greatest number a peer draws for an ask, takes a frame.
+ */
+const longestReason = Effect.fnUntraced(function* () {
+  const length = (characters: number) =>
+    Effect.map(
+      Effect.orDie(
+        Message.encodeRefused({
+          id: MOST_ID,
+          refusal: { why: "a".repeat(characters) },
+        })
+      ),
+      (bytes) => bytes.length
+    );
+  const near = FRAME - 100;
+  const longest = near + FRAME - (yield* length(near));
+  if (
+    (yield* length(longest)) !== FRAME ||
+    (yield* length(longest + 1)) !== FRAME + 1
+  ) {
+    return yield* Effect.die(
+      new Error(
+        `A refusal whose reason takes ${longest} characters isn't a frame.`
+      )
+    );
+  }
+  return longest;
+});
+
+/** The first ask among what a peer sent. */
+const askIn = (said: readonly Uint8Array[]) =>
+  said.map((bytes) => Message.decodeAsk(bytes)).find(Exit.isSuccess)!.value;
+
+/** What a peer's hello or a host's refusal takes in its JSON form, of so many characters. */
+const json = (key: string, characters: number) =>
+  JSON.stringify({ [key]: "a".repeat(characters) }).length;
+
+describe("what a peer says as it asks, and what the host refuses it with", () => {
+  it.effect(
+    "goes in a frame a relay takes: a peer asks with a hello as long as one may be, and its join dies before it says anything with one a byte longer, saying how long each is",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* reasoning(hub, "arena");
+        const said = new Map<string, Uint8Array[]>();
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) => {
+              const sent: Uint8Array[] = [];
+              said.set(name, sent);
+              return saying(room, sent);
+            }),
+        };
+        const [probe] = yield* until(
+          hub,
+          [host],
+          [reasoned(rooms, "probe", "arena", "in")]
+        );
+        expect(Exit.isSuccess(probe!.exit)).toBe(true);
+        const longest = yield* longestTicket(askIn(said.get("probe")!));
+        const ticket = `in${"a".repeat(longest - 2)}`;
+        const [ada, grace] = yield* until(
+          hub,
+          [host],
+          [
+            reasoned(rooms, "ada", "arena", ticket),
+            reasoned(rooms, "grace", "arena", `${ticket}a`),
+          ]
+        );
+        expect(Exit.isSuccess(ada!.exit)).toBe(true);
+        expect(askIn(said.get("ada")!).hello).toEqual({ ticket });
+        expect(
+          Math.max(...said.get("ada")!.map((bytes) => bytes.length))
+        ).toBeLessThanOrEqual(FRAME);
+        expect(kit(host.app.actionLog, Session.Joined.name)).toEqual([
+          "arena",
+          "probe",
+          "ada",
+        ]);
+        const died = failure(grace!.exit);
+        expect(Exit.hasDies(grace!.exit)).toBe(true);
+        expect(String(died)).toContain(
+          `What "grace" says as it asks to come in, its hello, takes ${json("ticket", longest + 1)} bytes in its JSON form, and ${json("ticket", longest)} at most`
+        );
+        expect(said.get("grace")).toEqual([]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "goes in a frame a relay takes: the host refuses with a reason as long as one may be, and its tick dies on one a byte longer, saying whom it refused and how long each is",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* reasoning(hub, "arena");
+        const longest = yield* longestReason();
+        const [ada] = yield* until(
+          hub,
+          [host],
+          [Effect.scoped(reasoned(hub, "ada", "arena", String(longest)))]
+        );
+        expect(failure(ada!.exit)).toEqual(
+          new Session.JoinRefused({
+            host: "arena",
+            refusal: { why: "a".repeat(longest) },
+          })
+        );
+        let grace: Exit.Exit<Walker, unknown> | undefined;
+        yield* Effect.forkChild(
+          Effect.flatMap(
+            Effect.exit(
+              Effect.scoped(
+                reasoned(hub, "grace", "arena", String(longest + 1))
+              )
+            ),
+            (exit) =>
+              Effect.sync(() => {
+                grace = exit;
+              })
+          )
+        );
+        let ticked: Exit.Exit<boolean, unknown> = Exit.succeed(true);
+        for (let step = 0; step < 2 * HZ && Exit.isSuccess(ticked); step++) {
+          hub.step();
+          ticked = yield* Effect.exit(host.tick());
+          yield* TestClock.adjust(1000 / HZ);
+          yield* Effect.yieldNow;
+        }
+        expect(Exit.hasDies(ticked)).toBe(true);
+        expect(String(failure(ticked))).toContain(
+          `The host's admit refused "grace" with what takes ${json("why", longest + 1)} bytes in its JSON form, and a refusal takes ${json("why", longest)} at most`
+        );
+        // She heard no refusal.
+        expect(grace).toBe(undefined);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "goes, as every frame of a game a host orders does, in a frame a relay takes: an ask and a refusal as long as each may be, a save of 3.2 MB, turns of a thousand actions a tick, and a leave, with names as long as a relay lets them be",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 2 });
+        const over: string[] = [];
+        const refused: string[] = [];
+        const said = new Map<string, Uint8Array[]>();
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) => {
+              const sent: Uint8Array[] = [];
+              said.set(name, sent);
+              return framed(relayed(saying(room, sent), refused), over);
+            }),
+          step: () => hub.step(),
+        };
+        const arena = long("arena");
+        const host = yield* reasoning(rooms, arena);
+        yield* host.app.enqueue(Pile, { count: 200_000 });
+        const [probe] = yield* until(
+          rooms,
+          [host],
+          [reasoned(rooms, long("probe"), arena, "in")]
+        );
+        const walkers = [host, yield* probe!.exit];
+        const start = walkers[1]!.app.time.tick;
+        expect(Save.encode(yield* Save.make(host.app)).length).toBeGreaterThan(
+          3_200_000
+        );
+        const longest = yield* longestTicket(askIn(said.get(long("probe"))!));
+        const reason = yield* longestReason();
+        const [ada, grace] = yield* until(rooms, walkers, [
+          reasoned(rooms, long("ada"), arena, `in${"a".repeat(longest - 2)}`),
+          Effect.scoped(reasoned(rooms, long("grace"), arena, String(reason))),
+        ]);
+        expect(failure(grace!.exit)).toBeInstanceOf(Session.JoinRefused);
+        walkers.push(yield* ada!.exit);
+        let value = 0;
+        for (let step = 0; step < 2; step++) {
+          for (const walker of walkers) {
+            for (let at = 0; at < 1000; at++) {
+              yield* walker.app.enqueue(Tap, { value: value++ });
+            }
+          }
+          yield* walk(rooms, walkers, 1);
+        }
+        const [left] = yield* until(rooms, walkers.slice(0, 2), [
+          walkers[2]!.leave,
+        ]);
+        expect(left!.exit).toEqual(Exit.succeed(true));
+        yield* level(rooms, host, [walkers[1]!]);
+        expectAsHost(yield* beside(host, walkers[1]!, start));
+        expect(kit(host.app.actionLog, Tap.name)).toHaveLength(value);
+        // The host sent a piece, a refusal and a turn of a frame or near.
+        const largest = Math.max(
+          ...said.get(arena)!.map((bytes) => bytes.length)
+        );
+        expect(largest).toBeGreaterThan(FRAME - 200);
+        expect(over).toEqual([]);
+        expect(refused).toEqual([]);
+      }).pipe(Effect.scoped),
+    120_000
+  );
 });
 
 /** The kit's `Session.Left` from each peer, as a log has them, in its order. */
@@ -576,6 +1361,203 @@ describe("a peer that leaves a game a host orders, or vanishes from it", () => {
           new Session.Dropped({ peer: "ada", host: "arena" })
         );
         expect(kit(host.app.actionLog, Tap.name)).toEqual([]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "ends with false the leave of a peer whose ticks stalled past the host's awayFor, which runs its own Session.Left, vanished, and whose last tap is on no turn",
+    () =>
+      Effect.gen(function* () {
+        // Grace's driver stops for longer than her host waits, over hubs
+        // slow enough that she still has turns to run when she wakes: among
+        // them the one that holds her going, vanished. Ada says how far she
+        // has the turns once a second, and a trip there and back takes less
+        // than the half second the host waits on top.
+        for (const [delay, stalled] of [
+          [6, 55],
+          [8, 50],
+        ] as const) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay });
+              const host = yield* hosting(hub, "arena", { awayFor: 1500 });
+              const [ada, grace] = yield* entered(hub, [host], "arena", [
+                "ada",
+                "grace",
+              ]);
+              yield* walk(hub, [host, ada!, grace!], 3 * delay);
+              yield* walk(hub, [host, ada!], stalled);
+              yield* grace!.app.enqueue(Tap, { value: 77 });
+              const [left] = yield* until(hub, [host, ada!], [grace!.leave]);
+              expect(left!.exit, `delay ${delay}`).toEqual(Exit.succeed(false));
+              expect(leaving(grace!.app.actionLog), `delay ${delay}`).toEqual([
+                { from: "grace", vanished: true },
+              ]);
+              expect(
+                kit(host.app.actionLog, Tap.name),
+                `delay ${delay}`
+              ).toEqual([]);
+              expect(failure(yield* Effect.exit(grace!.tick()))).toEqual(
+                new Session.Dropped({ peer: "grace", host: "arena" })
+              );
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "lets an ask in once: a peer cut off while its save is on its way, and back about when its host stops waiting for it, comes in once at most, and its leave says true only after its tap is on a turn",
+    () =>
+      Effect.gen(function* () {
+        // A hub that holds frames four steps; the host waits two seconds, the
+        // peer eight. P1 is cut off as its save is on its way, and back a
+        // little before to a little after its host stops waiting for it.
+        for (let back = 54; back <= 66; back += 2) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 4 });
+              const host = yield* hosting(hub, "arena", { awayFor: 2000 });
+              let done: Exit.Exit<Walker, unknown> | undefined;
+              yield* Effect.forkChild(
+                Effect.flatMap(
+                  Effect.exit(joining(hub, "p1", "arena", { awayFor: 8000 })),
+                  (exit) =>
+                    Effect.sync(() => {
+                      done = exit;
+                    })
+                )
+              );
+              yield* Effect.yieldNow;
+              let walker: Walker | undefined;
+              let came = -1;
+              let going: Fiber.Fiber<boolean> | undefined;
+              let failed: unknown;
+              for (let step = 0; step < 400; step++) {
+                if (step === 5) {
+                  hub.disconnect("p1");
+                }
+                if (step === back) {
+                  hub.reconnect("p1");
+                }
+                hub.step();
+                yield* Effect.orDie(host.tick());
+                if (walker === undefined && done !== undefined) {
+                  if (Exit.isFailure(done)) {
+                    break;
+                  }
+                  walker = done.value;
+                  came = step;
+                }
+                if (walker !== undefined && failed === undefined) {
+                  if (step === came + 2) {
+                    yield* walker.app.enqueue(Tap, { value: 1 });
+                  }
+                  if (step === came + 4) {
+                    going = yield* Effect.forkChild(walker.leave);
+                  } else if (going === undefined) {
+                    failed = failure(yield* Effect.exit(walker.tick()));
+                  }
+                }
+                yield* TestClock.adjust(1000 / HZ);
+                yield* Effect.yieldNow;
+              }
+              const said = `back at ${back}`;
+              const told = host.app.actionLog.flatMap((entry) =>
+                "name" in entry && entry.from === "p1"
+                  ? [
+                      entry.name === Session.Left.name
+                        ? `left${(entry.payload as { vanished: boolean }).vanished ? " vanished" : ""}`
+                        : entry.name === Tap.name
+                          ? "tap"
+                          : "joined",
+                    ]
+                  : []
+              );
+              expect(
+                told.filter((one) => one === "joined").length,
+                said
+              ).toBeLessThanOrEqual(1);
+              expect(done, said).toBeDefined();
+              if (Exit.isFailure(done!)) {
+                expect(failure(done!), said).toBeInstanceOf(Session.Dropped);
+                return;
+              }
+              if (going === undefined) {
+                expect(failed, said).toBeInstanceOf(Session.Dropped);
+                return;
+              }
+              const left = yield* Fiber.join(going);
+              expect(told, said).toEqual(
+                left ? ["joined", "tap", "left"] : ["joined", "left vanished"]
+              );
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "answers a copy of an ask it let in, of a peer it has since forgotten, that the peer is gone, once a second, and lets nothing in again",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* hosting(hub, "arena", { awayFor: 2000 });
+        // Mallory asks once as a peer that joins does, to learn what the
+        // game is, then writes the ask herself and says nothing more.
+        const said: Uint8Array[] = [];
+        yield* until(
+          hub,
+          [host],
+          [
+            Effect.scoped(
+              Effect.flatMap(hub.join("spy"), (room) =>
+                Session.join(Hallway, saying(room, said), {
+                  channel: "hall",
+                  host: "arena",
+                  hz: HZ,
+                })
+              )
+            ),
+          ]
+        );
+        const ask = said
+          .map((bytes) => Message.decodeAsk(bytes))
+          .find(Exit.isSuccess)!.value;
+        const mallory = yield* (yield* hub.join("mallory")).channel("hall");
+        const asking = yield* Effect.orDie(
+          Message.encodeAsk({ ...ask, id: 4242 })
+        );
+        yield* mallory.send(asking, { to: "arena" });
+        yield* walk(hub, [host], 3 * HZ);
+        expect(
+          host.app.actionLog.flatMap((entry) =>
+            "name" in entry && entry.from === "mallory" ? [entry.name] : []
+          )
+        ).toEqual([Session.Joined.name, Session.Left.name]);
+        yield* mallory.receive();
+        // The same ask again: she is told she is gone, and nothing more.
+        const gone: Message.Gone[] = [];
+        for (let step = 0; step < 2 * HZ; step++) {
+          yield* mallory.send(asking, { to: "arena" });
+          yield* walk(hub, [host], 1);
+          yield* TestClock.adjust(1000 / HZ);
+          for (const one of yield* mallory.receive()) {
+            if ("bytes" in one) {
+              const decoded = Message.decodeGone(one.bytes);
+              if (Exit.isSuccess(decoded)) {
+                gone.push(decoded.value);
+              }
+            }
+          }
+        }
+        expect(gone.length).toBe(2);
+        expect(gone.every((one) => one.id === 4242)).toBe(true);
+        expect(
+          host.app.actionLog.flatMap((entry) =>
+            "name" in entry && entry.from === "mallory" ? [entry.name] : []
+          )
+        ).toEqual([Session.Joined.name, Session.Left.name]);
       }).pipe(Effect.scoped)
   );
 
@@ -802,9 +1784,650 @@ describe("a peer that leaves a game a host orders, or vanishes from it", () => {
         expect((yield* host.app.read(World)).singleton(Hall).in).toBe(2);
       }).pipe(Effect.scoped)
   );
+
+  it.effect(
+    "puts on turns each of 6,000 taps a peer issued on one tick, more than one turn carries, then Session.Left from it, not vanished, when it leaves at once, and its leave says true, whichever order its frames arrive in",
+    () =>
+      Effect.gen(function* () {
+        for (const turned of [false, true]) {
+          const hub = Hub.make({ delay: 2 });
+          const host = yield* hosting(
+            {
+              join: (name) =>
+                Effect.map(hub.join(name), (room) =>
+                  turned ? reversing(room) : room
+                ),
+            },
+            "arena"
+          );
+          const [ada] = yield* entered(hub, [host], "arena", ["ada"]);
+          const count = 6000;
+          for (let value = 0; value < count; value++) {
+            yield* ada!.app.enqueue(Tap, { value });
+          }
+          const [left] = yield* until(hub, [host], [ada!.leave]);
+          expect(left!.exit).toEqual(Exit.succeed(true));
+          const from = host.app.actionLog.flatMap((entry) =>
+            "name" in entry &&
+            entry.from === "ada" &&
+            entry.name !== Session.Joined.name
+              ? [{ tick: entry.tick, name: entry.name, payload: entry.payload }]
+              : []
+          );
+          expect(from.map(({ payload }) => payload)).toEqual([
+            ...Array.from({ length: count }, (_, value) => ({ value })),
+            { vanished: false },
+          ]);
+          expect(
+            new Set(
+              from
+                .filter(({ name }) => name === Tap.name)
+                .map(({ tick }) => tick)
+            ).size
+          ).toBeGreaterThan(1);
+        }
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "puts on turns all a peer issued before it leaves, more than its host holds of a peer, then Session.Left from it, over a wire slower than the host takes to put what it holds on turns",
+    () =>
+      Effect.gen(function* () {
+        // Ten steps each way: the host runs the 16 frames it holds of a
+        // peer before the peer can hear any of it and say more.
+        const hub = Hub.make({ delay: 10 });
+        const host = yield* Session.host(Talking, yield* hub.join("arena"), {
+          channel: "hall",
+          hz: HZ,
+          hashEvery: 1,
+        }).pipe(Seed.withSeed(5));
+        const [joined] = yield* until(
+          hub,
+          [host],
+          [
+            Effect.flatMap(hub.join("ada"), (room) =>
+              Session.join(Talking, room, {
+                channel: "hall",
+                host: "arena",
+                hz: HZ,
+                hashEvery: 1,
+              })
+            ),
+          ]
+        );
+        const ada = yield* joined!.exit;
+        // A frame each, 20 of them: the host holds 16.
+        const texts = Array.from({ length: 20 }, (_, at) =>
+          String.fromCharCode(97 + at).repeat(60_000)
+        );
+        for (const text of texts) {
+          yield* ada.app.enqueue(Say, { text });
+        }
+        const [left] = yield* until(hub, [host], [ada.leave]);
+        expect(left!.exit).toEqual(Exit.succeed(true));
+        expect(
+          host.app.actionLog.flatMap((entry) =>
+            "name" in entry &&
+            entry.from === "ada" &&
+            entry.name !== Session.Joined.name
+              ? [
+                  entry.name === Say.name
+                    ? (entry.payload as { readonly text: string }).text[0]
+                    : entry.payload,
+                ]
+              : []
+          )
+        ).toEqual([...texts.map((text) => text[0]), { vanished: false }]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "takes nothing a peer sends past the last action it said it issues as it leaves",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* hosting(hub, "arena");
+        let channel: Room.Channel | undefined;
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) =>
+              opening(room, (opened) => {
+                channel = opened;
+              })
+            ),
+          step: () => hub.step(),
+        };
+        const [ada] = yield* entered(rooms, [host], "arena", ["ada"]);
+        const heard = ada!.app.time.tick;
+        const tap = (value: number) => ({ name: Tap.name, payload: { value } });
+        for (const played of [
+          { first: 0, actions: [tap(1)], heard, last: true as const },
+          { first: 0, actions: [tap(1), tap(2)], heard },
+        ]) {
+          yield* channel!.send(
+            yield* Effect.orDie(Message.encodePlayed(played)),
+            { to: "arena" }
+          );
+        }
+        yield* walk(hub, [host], HZ);
+        const from = host.app.actionLog.flatMap((entry) =>
+          "name" in entry &&
+          entry.from === "ada" &&
+          entry.name !== Session.Joined.name
+            ? [entry.payload]
+            : []
+        );
+        expect(from).toEqual([{ value: 1 }, { vanished: false }]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "takes nothing a peer said in its first time in the game, and the peer acts on nothing its host says of then, once it came in again after a crash",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* hosting(hub, "arena");
+        const first: Uint8Array[] = [];
+        const crashing = yield* Scope.make();
+        const [ada] = yield* entered(
+          {
+            join: (name) =>
+              Effect.map(hub.join(name), (room) => saying(room, first)),
+            step: () => hub.step(),
+          },
+          [host],
+          "arena",
+          ["ada"]
+        ).pipe(Scope.provide(crashing));
+        yield* ada!.app.enqueue(Tap, { value: 99 });
+        yield* walk(hub, [host, ada!], 5);
+        yield* Scope.close(crashing, Exit.void);
+        let channel: Room.Channel | undefined;
+        const [again] = yield* entered(
+          {
+            join: (name) =>
+              Effect.map(hub.join(name), (room) =>
+                opening(room, (opened) => {
+                  channel = opened;
+                })
+              ),
+            step: () => hub.step(),
+          },
+          [host],
+          "arena",
+          ["ada"]
+        );
+        const start = again!.app.time.tick;
+        yield* again!.app.enqueue(Tap, { value: 5 });
+        // What she sent the first time, her ask and how much of her save she
+        // had among it, comes again, late.
+        expect(
+          first.filter((bytes) => Exit.isSuccess(Message.decodeHave(bytes)))
+        ).not.toEqual([]);
+        for (const bytes of first) {
+          yield* channel!.send(bytes, { to: "arena" });
+        }
+        // And her tap as she would have sent it had she crashed on the tick
+        // before she came in again, with what she had heard by then.
+        const joinedAt = host.app.actionLog.findLast(
+          (entry) =>
+            "name" in entry &&
+            entry.name === Session.Joined.name &&
+            entry.from === "ada"
+        )!.tick;
+        const tapped = first.flatMap((bytes) => {
+          const played = Message.decodePlayed(bytes);
+          return Exit.isSuccess(played) && played.value.actions.length > 0
+            ? [played.value]
+            : [];
+        });
+        expect(tapped).not.toEqual([]);
+        yield* channel!.send(
+          yield* Effect.orDie(
+            Message.encodePlayed({ ...tapped[0]!, heard: joinedAt - 1 })
+          ),
+          { to: "arena" }
+        );
+        yield* walk(hub, [host, again!], 2 * HZ);
+        yield* level(hub, host, [again!]);
+        expectAsHost(yield* beside(host, again!, start));
+        expect(
+          host.app.actionLog.flatMap((entry) =>
+            "name" in entry && entry.name === Tap.name ? [entry.payload] : []
+          )
+        ).toEqual([{ value: 99 }, { value: 5 }]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "acts on no Gone its host said, under no ask, to one of its name before it came in, however late it arrives",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        let hosts: Room.Channel | undefined;
+        const host = yield* hosting(
+          {
+            join: (name) =>
+              Effect.map(hub.join(name), (room) =>
+                opening(room, (opened) => {
+                  hosts = opened;
+                })
+              ),
+          },
+          "arena"
+        );
+        const [ada] = yield* entered(hub, [host], "arena", ["ada"]);
+        const start = ada!.app.time.tick;
+        const joinedAt = host.app.actionLog.findLast(
+          (entry) =>
+            "name" in entry &&
+            entry.name === Session.Joined.name &&
+            entry.from === "ada"
+        )!.tick;
+        // What the host says to a name it doesn't count in its game, or as
+        // one that doesn't handle Session.Left goes: said on the tick it let
+        // her in, just before it did, and held back on its way since.
+        yield* hosts!.send(
+          yield* Effect.orDie(Message.encodeGone({ tick: joinedAt })),
+          { to: "ada" }
+        );
+        yield* walk(hub, [host, ada!], 2 * HZ);
+        yield* level(hub, host, [ada!]);
+        expectAsHost(yield* beside(host, ada!, start));
+        expect(leaving(host.app.actionLog)).toEqual([]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "puts Session.Joined from 300 peers that come in on one tick, and Session.Left from them as they go on one tick, on as many turns as they take, in the order they came, each turn in a frame a relay takes",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const over: string[] = [];
+        const awayFor = 2000;
+        const host = yield* Session.host(
+          Hallway,
+          framed(yield* hub.join("arena"), over),
+          { channel: "hall", hz: HZ, hashEvery: 1, awayFor }
+        ).pipe(Seed.withSeed(5));
+        const said: Uint8Array[] = [];
+        yield* until(
+          hub,
+          [host],
+          [
+            Effect.scoped(
+              Effect.flatMap(hub.join("spy"), (room) =>
+                Session.join(Hallway, saying(room, said), {
+                  channel: "hall",
+                  host: "arena",
+                  hz: HZ,
+                })
+              )
+            ),
+          ]
+        );
+        const ask = askIn(said);
+        // Each asks as it writes its asks itself, on one step.
+        const names = Array.from({ length: 300 }, (_, at) =>
+          long(`p${String(at).padStart(3, "0")}`)
+        );
+        const channels = yield* Effect.forEach(names, (name) =>
+          Effect.flatMap(hub.join(name), (room) => room.channel("hall"))
+        );
+        for (const [id, channel] of channels.entries()) {
+          yield* channel.send(
+            yield* Effect.orDie(Message.encodeAsk({ ...ask, id })),
+            { to: "arena" }
+          );
+        }
+        // Each takes its save, and once every one has it, says so, on one
+        // step. Then none says anything more.
+        const of = new Map<number, number>();
+        for (let step = 0; of.size < names.length; step++) {
+          expect(step).toBeLessThan(10 * HZ);
+          yield* walk(hub, [host], 1);
+          yield* TestClock.adjust(1000 / HZ);
+          for (const channel of channels) {
+            for (const one of yield* channel.receive()) {
+              if ("bytes" in one) {
+                const piece = Message.decodePiece(one.bytes);
+                if (Exit.isSuccess(piece)) {
+                  of.set(piece.value.id, piece.value.of);
+                }
+              }
+            }
+          }
+        }
+        for (const [id, channel] of channels.entries()) {
+          yield* channel.send(
+            yield* Effect.orDie(Message.encodeHave({ id, have: of.get(id)! })),
+            { to: "arena" }
+          );
+        }
+        for (let step = 0; step < 3 * (awayFor / 1000) * HZ; step++) {
+          yield* walk(hub, [host], 1);
+          yield* TestClock.adjust(1000 / HZ);
+        }
+        /** The ticks of the kit's `name` from each of the peers, in the order of the log. */
+        const told = (name: string) =>
+          host.app.actionLog.flatMap((entry) =>
+            "name" in entry &&
+            entry.name === name &&
+            entry.from !== undefined &&
+            names.includes(entry.from)
+              ? [{ from: entry.from, tick: entry.tick }]
+              : []
+          );
+        for (const kit of [Session.Joined.name, Session.Left.name]) {
+          const each = told(kit);
+          expect(
+            each.map(({ from }) => from),
+            kit
+          ).toEqual(names);
+          // On more than one turn, one after the other.
+          const ticks = Array.from(new Set(each.map(({ tick }) => tick)));
+          expect(ticks.length, kit).toBeGreaterThan(1);
+          expect(ticks.at(-1)! - ticks[0]!, kit).toBe(ticks.length - 1);
+        }
+        expect(
+          leaving(host.app.actionLog).filter(({ from }) => from !== "spy")
+        ).toEqual(names.map((from) => ({ from, vanished: true })));
+        expect(over).toEqual([]);
+      }).pipe(Effect.scoped),
+    60_000
+  );
+
+  it.effect(
+    "lists a peer, and a name that never asked, that left the room among the host's away until it has been away the host's awayFor, as the host waits for nobody",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const awayFor = 2000;
+        const host = yield* hosting(hub, "arena", { awayFor });
+        const crashing = yield* Scope.make();
+        yield* entered(hub, [host], "arena", ["ada"]).pipe(
+          Scope.provide(crashing)
+        );
+        yield* Effect.flatMap(hub.join("stranger"), (room) =>
+          room.channel("hall")
+        ).pipe(Scope.provide(crashing));
+        yield* walk(hub, [host], 5);
+        yield* Scope.close(crashing, Exit.void);
+        yield* walk(hub, [host], 5);
+        expect(host.away).toEqual(["ada", "stranger"]);
+        yield* walk(hub, [host], (awayFor / 1000) * HZ);
+        expect(host.away).toEqual([]);
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "ada", vanished: true },
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "waits a minute for a peer in its game that gets nowhere, unless told otherwise",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* hosting(hub, "arena");
+        // Her driver stops: her room stays open, and she says nothing.
+        yield* entered(hub, [host], "arena", ["ada"]);
+        const since = host.app.time.tick;
+        while (
+          leaving(host.app.actionLog).length === 0 &&
+          host.app.time.tick - since < 70 * HZ
+        ) {
+          yield* walk(hub, [host], 1);
+        }
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "ada", vanished: true },
+        ]);
+        const went = host.app.time.tick - since;
+        expect(went).toBeGreaterThanOrEqual(59 * HZ);
+        expect(went).toBeLessThanOrEqual(61 * HZ);
+      }).pipe(Effect.scoped),
+    60_000
+  );
+});
+
+describe("what a host keeps and sends for a peer that gets nowhere", () => {
+  it.effect(
+    "lets go of a peer that asks, then says once a second for a minute that it has none of its save, within its patience: it keeps (ceil(P / 16) + 1) times awayFor of turns at most, sends it 2 + awayFor / 1000 windows of 16 frames at most however often it comes back, and says Gone to it after",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const awayFor = 2000;
+        const host = yield* hosting(hub, "arena", { awayFor });
+        // A save of 19 pieces, 2 windows.
+        yield* host.app.enqueue(Pile, { count: 70_000 });
+        const said: Uint8Array[] = [];
+        const [spy] = yield* until(
+          hub,
+          [host],
+          [
+            Effect.scoped(
+              Effect.flatMap(hub.join("spy"), (room) =>
+                Session.join(Hallway, saying(room, said), {
+                  channel: "hall",
+                  host: "arena",
+                  hz: HZ,
+                })
+              )
+            ),
+          ]
+        );
+        expect(Exit.isSuccess(spy!.exit)).toBe(true);
+        const pieces = Math.ceil(
+          Save.encode(yield* Save.make(host.app)).length / PIECE
+        );
+        expect(pieces).toBe(19);
+        const ask = askIn(said);
+        // Mallory asks once, then says she has nothing once a second, and is
+        // cut off and back every ten ticks of her first three seconds.
+        const mallory = yield* (yield* hub.join("mallory")).channel("hall");
+        const id = 4242;
+        yield* mallory.send(
+          yield* Effect.orDie(Message.encodeAsk({ ...ask, id })),
+          { to: "arena" }
+        );
+        let sent = 0;
+        let gone: number | undefined;
+        let kept = 0;
+        for (let step = 0; step < 60 * HZ; step++) {
+          if (step < 3 * HZ && step % 10 === 5) {
+            hub.disconnect("mallory");
+          } else if (step < 3 * HZ && step % 10 === 6) {
+            hub.reconnect("mallory");
+          }
+          if (step % HZ === 0 && step > 0) {
+            yield* mallory.send(
+              yield* Effect.orDie(Message.encodeHave({ id, have: 0 })),
+              { to: "arena" }
+            );
+          }
+          for (const one of yield* mallory.receive()) {
+            if (!("bytes" in one)) {
+              continue;
+            }
+            if (Exit.isSuccess(Message.decodePiece(one.bytes))) {
+              sent += one.bytes.length;
+            }
+            const said = Message.decodeGone(one.bytes);
+            if (Exit.isSuccess(said) && said.value.id === id) {
+              gone ??= step;
+            }
+          }
+          yield* walk(hub, [host], 1);
+          yield* TestClock.adjust(1000 / HZ);
+          kept = Math.max(kept, host.stats.unheard);
+        }
+        const window = 16 * FRAME;
+        expect(sent).toBeGreaterThanOrEqual(pieces * PIECE);
+        expect(sent).toBeLessThanOrEqual((2 + awayFor / 1000) * window);
+        expect(kept).toBeLessThanOrEqual(
+          (Math.ceil(pieces / 16) + 1) * (awayFor / 1000) * HZ
+        );
+        // Let go of within its patience and a second, and told so.
+        expect(gone).toBeDefined();
+        expect(gone).toBeLessThanOrEqual(((awayFor + 2000) / 1000) * HZ);
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "spy", vanished: true },
+          { from: "mallory", vanished: true },
+        ]);
+        expect(host.stats).toMatchObject({ unheard: 0, saves: 0 });
+      }).pipe(Effect.scoped),
+    60_000
+  );
+
+  it.effect(
+    "lets go of a peer in its game that says once a second for a minute that it has the turns it came in with, within its patience, keeping the turns of awayFor and a second at most",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const awayFor = 2000;
+        const host = yield* hosting(hub, "arena", { awayFor });
+        let channel: Room.Channel | undefined;
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) =>
+              name === "ada"
+                ? opening(room, (opened) => {
+                    channel = opened;
+                  })
+                : room
+            ),
+          step: () => hub.step(),
+        };
+        const [ada] = yield* entered(rooms, [host], "arena", ["ada"]);
+        const start = ada!.app.time.tick;
+        let kept = 0;
+        let gone: number | undefined;
+        for (let step = 0; step < 60 * HZ; step++) {
+          if (step % HZ === 0) {
+            yield* channel!.send(
+              yield* Effect.orDie(
+                Message.encodePlayed({ first: 0, actions: [], heard: start })
+              ),
+              { to: "arena" }
+            );
+          }
+          for (const one of yield* channel!.receive()) {
+            if (
+              "bytes" in one &&
+              Exit.isSuccess(Message.decodeGone(one.bytes))
+            ) {
+              gone ??= step;
+            }
+          }
+          yield* walk(hub, [host], 1);
+          yield* TestClock.adjust(1000 / HZ);
+          kept = Math.max(kept, host.stats.unheard);
+        }
+        // A save of a piece: the turns of awayFor after it came in, and a
+        // second it says how far it has them once in.
+        expect(kept).toBeLessThanOrEqual(2 * (awayFor / 1000) * HZ);
+        expect(gone).toBeLessThanOrEqual(((awayFor + 2000) / 1000) * HZ);
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "ada", vanished: true },
+        ]);
+        expect(host.stats.unheard).toBe(0);
+      }).pipe(Effect.scoped),
+    60_000
+  );
+
+  it.effect(
+    "never lets go of a peer that is caught up and plays nothing, for a minute, when the host waits a second and a trip there and back for it, over a wire of each delay, and lets go of it when it waits a tick less than a second over a wire with none",
+    () =>
+      Effect.gen(function* () {
+        // The peer says how far it has the turns once a second, and that
+        // goes a trip there and back behind what the host has.
+        for (const delay of [0, 1, 3]) {
+          for (const less of delay === 0 ? [false, true] : [false]) {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const hub = Hub.make({ delay });
+                const awayFor = less
+                  ? 1000 - 1000 / HZ
+                  : 1000 + (2 * delay * 1000) / HZ;
+                const host = yield* hosting(hub, "arena", { awayFor });
+                const [ada] = yield* entered(hub, [host], "arena", ["ada"]);
+                const start = ada!.app.time.tick;
+                let kept = 0;
+                let failed: unknown;
+                for (
+                  let step = 0;
+                  step < 60 * HZ && failed === undefined;
+                  step++
+                ) {
+                  hub.step();
+                  yield* Effect.orDie(host.tick());
+                  failed = failure(yield* Effect.exit(ada!.tick()));
+                  yield* TestClock.adjust(1000 / HZ);
+                  kept = Math.max(kept, host.stats.unheard);
+                }
+                if (less) {
+                  expect(failed).toBeInstanceOf(Session.Dropped);
+                  expect(leaving(host.app.actionLog)).toEqual([
+                    { from: "ada", vanished: true },
+                  ]);
+                  return;
+                }
+                expect(failed, `delay ${delay}`).toBe(undefined);
+                yield* level(hub, host, [ada!]);
+                expectAsHost(yield* beside(host, ada!, start));
+                expect(leaving(host.app.actionLog)).toEqual([]);
+                expect(kept).toBeLessThanOrEqual(HZ + 2 * delay);
+              })
+            );
+          }
+        }
+      }),
+    60_000
+  );
 });
 
 describe("the save a peer that joins is sent", () => {
+  it.effect(
+    "goes again from what the peer has a second after pieces are lost on their way, though the peer stays on the channel",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        // A save of 5 pieces, of which the first 3 are lost.
+        let lost = 0;
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) =>
+              name === "ada"
+                ? losing(room, (said) => {
+                    if (
+                      lost < 3 &&
+                      Exit.isSuccess(Message.decodePiece(said.bytes))
+                    ) {
+                      lost++;
+                      return true;
+                    }
+                    return false;
+                  })
+                : room
+            ),
+          step: () => hub.step(),
+        };
+        const host = yield* hosting(rooms, "arena");
+        yield* host.app.enqueue(Pile, { count: 19_000 });
+        yield* walk(rooms, [host], 2);
+        expect(
+          Math.ceil(Save.encode(yield* Save.make(host.app)).length / PIECE)
+        ).toBe(5);
+        const [ada] = yield* until(
+          rooms,
+          [host],
+          [joining(rooms, "ada", "arena")]
+        );
+        expect(Exit.isSuccess(ada!.exit)).toBe(true);
+        expect(lost).toBe(3);
+        expect(ada!.step).toBeLessThan(3 * HZ);
+      }).pipe(Effect.scoped)
+  );
+
   it.effect(
     "goes in pieces within what a relay takes, 16 at most ahead of what the peer has, for a save of 300 KB and one of 3.2 MB, and the host lets go of it once the peer has it",
     () =>

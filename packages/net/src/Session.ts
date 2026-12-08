@@ -100,7 +100,16 @@ import type * as Save from "arcadekit/Save";
 import * as Seed from "arcadekit/Seed";
 import * as System from "arcadekit/System";
 import * as Timeline from "arcadekit/Timeline";
-import { Data, Effect, Exit, Option, Schema, Scope } from "effect";
+import {
+  Cause,
+  Data,
+  Effect,
+  Exit,
+  Option,
+  Random,
+  Schema,
+  Scope,
+} from "effect";
 
 import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";
@@ -108,7 +117,7 @@ import type * as Room from "./Room.ts";
 import { connection, link, overlong } from "./Session/connection.ts";
 import { CHANNEL } from "./Session/frame.ts";
 import { follow, order } from "./Session/host.ts";
-import { asking } from "./Session/join.ts";
+import { asking, fits } from "./Session/join.ts";
 import { build as buildPeer } from "./Session/peer.ts";
 import { add, addString, finish } from "./Util/hash.ts";
 
@@ -238,6 +247,8 @@ export interface Session<E = never, HU = never> extends Paced<
   /**
    * The session's app, which the session steps: its world to read, its
    * `enqueue` for what this peer's player does, its saves and its recordings.
+   * On a peer that joined a host with `watch`, `enqueue` succeeds, and what
+   * it queues goes on no turn: it is applied nowhere.
    *
    * `Save.autosave` doesn't take it, since the session may run a tick again.
    * The code that steps the session keeps the game's saves: between two
@@ -646,6 +657,8 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * long as `awayFor` says, so tell the player. A peer that left the game
    * with `leave` isn't waited for, and isn't among them. In a game a host
    * orders, a peer waits for its host alone, and the host waits for nobody.
+   * A name that isn't among `peers`, and isn't waited for, drops out of them
+   * on the first tick that finds it away for `awayFor`.
    */
   readonly away: readonly string[];
   /**
@@ -667,10 +680,13 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * its last, and runs its ticks as they come until the host has taken all
    * of it: until it runs the turn that holds `Session.Left` from it, for a
    * game that handles it, or until the host says it no longer counts it,
-   * for one that doesn't. It succeeds with whether the host did, within
-   * `awayFor`. Its tick after that runs nothing. A host that forgot it while
-   * it was away says so when it hears it, and then it succeeds with false at
-   * once, and its tick fails with `Session.Dropped`.
+   * for one that doesn't. It succeeds with true once it has, so that what
+   * it issued before it is on the turns, before its going. False means the
+   * peer did not hear the host do it within `awayFor`: the host may still
+   * have. It is false too when the `Session.Left` it runs says it vanished:
+   * the host had let it go. Its tick after that runs nothing. A host that
+   * forgot it while it was away says so when it hears it, and then it
+   * succeeds with false at once, and its tick fails with `Session.Dropped`.
    *
    * The host's `leave` ends the game for every peer: it tells each that it
    * no longer counts it, whose tick then fails with `Session.Dropped`, and
@@ -716,8 +732,9 @@ export interface ConnectOptions {
  * its driver stops, instead of the game waiting for ever for peers that are
  * gone. A peer that left the game with `leave` is not waited for, and isn't
  * named here. In a game a host orders, a peer fails with it when its host is
- * away, and `Session.join` when the host never answers, and the host never
- * does.
+ * away, and `Session.join` when its host says nothing for its `awayFor`: the
+ * host answers each ask of a peer it decides on, once a second. The host
+ * never does.
  *
  * @category Errors
  */
@@ -795,18 +812,18 @@ export const Joined = Action.define("arcadekit/Session.Joined");
 /**
  * The action the host of a game issues when a peer goes from it, from that
  * peer: once the peer has left with `leave` and its last actions are on the
- * turns, after them, with `vanished: false`; or once it said nothing for
+ * turns, after them, with `vanished: false`; or once it got nowhere for
  * `awayFor`, or comes in again under its name after a crash, with
  * `vanished: true`. A handler of the game takes the player's things away
  * there, or puts a bot in its place. The host issues it only for a game that
- * handles it, for a peer it issued `Session.Joined` from, and no other peer
- * can issue it.
+ * handles it, for a peer that came into its game, not to watch, whether the
+ * game handles `Session.Joined` too or not, and no other peer can issue it.
  *
  * @category Actions
  */
 export const Left = Action.define("arcadekit/Session.Left", {
   payload: Schema.Struct({
-    /** Whether the peer went without leaving: it said nothing for too long. */
+    /** Whether the peer went without leaving: it got nowhere for too long. */
     vanished: Schema.Boolean,
   }),
 });
@@ -839,7 +856,12 @@ export interface Entry<Hello = undefined, Refusal = never> {
  *   })
  *
  * Without `hello` a peer says nothing as it asks, and without `refusal` the
- * host's `admit` can't refuse it. Each goes over the wire in its JSON form.
+ * host's `admit` can't refuse it. Each goes over the wire in its JSON form,
+ * in a frame a relay takes: a hello takes about 61,400 bytes at most, less
+ * what the game's `alike` takes, and a refusal 61,419. `Session.join` dies
+ * before it asks with a longer hello, and the host's tick dies on a longer
+ * refusal, each saying how long it is and the most it may be. Say a ticket,
+ * or a code the host looks up.
  *
  * @category Constructors
  */
@@ -920,12 +942,17 @@ export interface HostOptions<
   readonly plays?: boolean;
   /**
    * How long, in milliseconds of the host's ticks, a peer in its game may
-   * say nothing before the host issues `Session.Left` from it, vanished, and
-   * forgets it. 60,000 by default. A peer says how far it has the turns
-   * once a second however little it plays, so one that says nothing has
-   * gone; one back sooner catches up. Give it more than a second, and more
-   * than a trip over the wire on top: a host that waits a second at most
-   * forgets every peer.
+   * get nowhere before the host issues `Session.Left` from it, vanished, and
+   * forgets it: say nothing, or have no more of its save, a window of 16
+   * pieces, or of the turns. 60,000 by default. A peer says how far it has
+   * the turns once a second however little it plays, so one that gets
+   * nowhere has gone; one back sooner catches up. That takes a trip over
+   * the wire: give it more than a second and a trip there and back, or the
+   * host forgets peers that are there.
+   *
+   * It is also how long the host waits for a peer that asks to come in and
+   * stops asking before it interrupts `admit` for it, and how long it
+   * remembers a refusal after it last heard the ask.
    */
   readonly awayFor?: number;
   /**
@@ -946,6 +973,19 @@ export interface HostOptions<
    * issues `Session.Joined` on the first tick after it succeeds. A peer that
    * is refused may ask again. A refused peer leaves nothing in the game or
    * its recordings.
+   *
+   * The peer asks again once a second with the same ask while it runs, and
+   * the host answers each that it is there, so the peer waits as long as it
+   * takes. The host answers a copy of an ask it decided on as it did, and
+   * runs it once: the same refusal, until it has heard none for `awayFor`.
+   * Once the peer has stopped asking for `awayFor`, as a join that is
+   * interrupted stops at once, the host interrupts it and forgets the ask,
+   * so the name is free again. One that lets in a peer that stopped asking
+   * just before comes in all the same: the host issues `Session.Joined` from
+   * it, then `Session.Left`, vanished, within `awayFor`.
+   *
+   * One that dies refuses the peer with no reason, a `Session.JoinRefused`
+   * whose `refusal` is undefined, and the host logs the defect.
    */
   readonly admit?: (
     asking: Asking<NoInfer<Hello>, E, HU>
@@ -998,8 +1038,15 @@ export interface HostOptions<
  * - A peer that comes in costs the host a save of its game, on the tick
  *   after its `Session.Joined`, and the host's tick fails with
  *   `Save.Refused` when the game can't be saved.
- * - The host keeps the turns a peer in its game hasn't said it has, for as
- *   long as `awayFor` lets it say nothing.
+ * - The host keeps the turns a peer in its game hasn't said it has, for
+ *   (ceil(P / 16) + 1) times `awayFor` at most, where P is the pieces its
+ *   save takes: the peer has a window of 16 more pieces within each
+ *   `awayFor` as it loads, then the turns within `awayFor`, or it goes. It
+ *   sends one peer the window of its save again once a second at most, so a
+ *   peer that gets nowhere is sent 2 + `awayFor` / 1000 windows of 16 frames
+ *   at most before it goes.
+ * - Its tick dies when `admit` refuses a peer with what takes more than a
+ *   frame, 61,419 bytes in its JSON form, and says the peer and the size.
  *
  * @category Running
  */
@@ -1082,9 +1129,20 @@ export const host = <
                         app: reins.app,
                       }),
                       services
+                    ).pipe(
+                      // The peer is refused with no reason, and the defect
+                      // is the game's to see.
+                      Effect.tapCause((cause) =>
+                        Cause.hasDies(cause)
+                          ? Effect.logError(
+                              `The host's admit died deciding on "${peer}", which is refused`,
+                              cause
+                            )
+                          : Effect.void
+                      )
                     )
                   ),
-          fork: (effect) => Effect.asVoid(Effect.forkIn(effect, scope)),
+          fork: (effect) => Effect.forkIn(effect, scope),
         });
         return yield* link(session, wire, opened, scope, options.awayFor);
       })
@@ -1123,13 +1181,14 @@ export interface JoinOptions<Hello = undefined, Refusal = never> extends Omit<
    * Whether it comes to watch: it is sent the save and every turn, and is
    * in the game for nobody. The host issues no `Session.Joined` and no
    * `Session.Left` from it, and what its app issues is dropped, applied
-   * nowhere.
+   * nowhere: its `enqueue` succeeds all the same.
    */
   readonly watch?: boolean;
   /**
-   * How long, in milliseconds, it waits for its host: for an answer as it
-   * asks, for the next piece of its save, and, once it is in, while its host
-   * is away. 60,000 by default.
+   * How long, in milliseconds, it waits for its host: for a word as it
+   * asks, which the host says once a second, for the next piece of its
+   * save, and, once it is in, while its host is away. 60,000 by default.
+   * Give it more than a second and a trip there and back.
    */
   readonly awayFor?: number;
 }
@@ -1146,11 +1205,12 @@ type Greeting<Hello> = undefined extends Hello
  *   const live = yield* Session.join(Arena, room, { channel: "arena", host: "server", hz: 30 })
  *   yield* Driver.frames(live)
  *
- * It asks the host to let it in, once a second until the host answers. Once
- * the host's `admit` lets it in, the host issues `Session.Joined` from it and
- * sends it a save of the game from after that tick, in pieces, then every
- * turn. It makes its app from the save and succeeds once it is loaded. Its
- * recordings begin from that save.
+ * It asks the host to let it in, the same ask once a second until its save
+ * comes, and the host answers each while it decides. Once the host's
+ * `admit` lets it in, the host issues `Session.Joined` from it and sends it
+ * a save of the game from after that tick, in pieces, then every turn. It
+ * makes its app from the save and succeeds once it is loaded. Its
+ * recordings begin from that save. Interrupted, it asks no more at once.
  *
  * Then it sends its host alone what its player issued: no more than 16
  * frames of what it hasn't found on a turn, more as it finds them, and all
@@ -1168,14 +1228,17 @@ type Greeting<Hello> = undefined extends Hello
  * It fails with `Session.JoinRefused` when the host refuses it, with
  * `Drift.Unlike` when the host's game is another, runs at another `hz` or
  * with another `alike`, or when the peer it asked isn't the host, with
- * `Session.AwayTooLong` when the host doesn't answer within `awayFor`, and
- * with `Save.LoadRefused` when the save doesn't load. It fails as
- * `App.make` does too.
+ * `Session.AwayTooLong` when the host says nothing and no piece comes for
+ * `awayFor`, with `Session.Dropped` when the host let it in and let it go
+ * before its save came, and with `Save.LoadRefused` when the save doesn't
+ * load. It fails as `App.make` does too.
  *
  * **Gotchas**
  *
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
- *   and when its channel's name takes more than 1,024 bytes.
+ *   when its channel's name takes more than 1,024 bytes, and, before it
+ *   sends anything, when its hello makes an ask of more than a frame: about
+ *   61,400 bytes in its JSON form, less what `alike` takes.
  * - Its tick dies when its player issues an action too large for a turn
  *   alone, and sends nothing of it.
  * - It waits on the clock for the host's answer and the save, so a test that
@@ -1198,6 +1261,7 @@ export const join = <
   | JoinRefused<Refusal>
   | Drift.Unlike
   | AwayTooLong
+  | Dropped
   | Save.LoadRefused
   | Room.Closed
   | Plugin.ErrorOf<P[number]>,
@@ -1207,30 +1271,38 @@ export const join = <
     const { channel, host: by, hz } = options;
     yield* within(channel, hz);
     const awayFor = options.awayFor ?? 60_000;
+    const { entry: given } = options;
+    const made: Message.Made = {
+      ...(options.alike === undefined ? {} : { alike: options.alike }),
+      game: defines(game),
+      hz,
+      host: by,
+    };
+    const hello =
+      given === undefined
+        ? undefined
+        : yield* Effect.orDie(
+            Schema.encodeUnknownEffect(given.hello)(options.hello)
+          );
+    const ask: Message.Ask = {
+      // A number of its own for this ask, which a crash doesn't repeat.
+      id: yield* Random.nextIntBetween(0, 2_147_483_647),
+      game: made.game,
+      hz,
+      ...(made.alike === undefined ? {} : { alike: made.alike }),
+      ...(hello === undefined ? {} : { hello }),
+      ...(options.watch === true ? { watch: true as const } : {}),
+    };
+    yield* fits(room.me, ask);
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
     // The channel closes when joining fails, or is interrupted.
     return yield* Effect.onExit(
       Effect.gen(function* () {
         const opened = yield* Scope.provide(room.channel(channel), scope);
-        const { entry: given } = options;
-        const made: Message.Made = {
-          ...(options.alike === undefined ? {} : { alike: options.alike }),
-          game: defines(game),
-          hz,
-          host: by,
-        };
-        const hello =
-          given === undefined
-            ? undefined
-            : yield* Effect.orDie(
-                Schema.encodeUnknownEffect(given.hello)(options.hello)
-              );
-        const loaded = yield* asking(opened, {
+        const loaded = yield* asking(opened, ask, {
           me: room.me,
           host: by,
           made,
-          ...(hello === undefined ? {} : { hello }),
-          watch: options.watch ?? false,
           awayFor,
           refusal: (said) =>
             given === undefined
@@ -1259,6 +1331,7 @@ export const join = <
             const { session, wire } = follow(reins, issued, {
               me: room.me,
               host: by,
+              id: ask.id,
               made,
               watch: options.watch ?? false,
               handles: new Set(handledBy(game)),
@@ -1300,8 +1373,8 @@ const within = (channel: string, hz: number): Effect.Effect<void> =>
 
 /**
  * The host of a game refused to let this peer in, as `Session.join` fails
- * with: its `admit` failed. The host and every other peer of its game go on
- * as before, and the peer may join again.
+ * with: its `admit` failed, or died. The host and every other peer of its
+ * game go on as before, and the peer may join again.
  *
  * @typeParam E What the host may refuse a peer with, as its entry describes
  *   it.
@@ -1312,8 +1385,8 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
   readonly host: string;
   /**
    * Why, as `entry.refusal` describes it. Undefined when the host said no
-   * reason this peer's entry reads: its entry is another, or it took
-   * nothing that this peer said as it asked.
+   * reason this peer's entry reads: its entry is another, it took nothing
+   * that this peer said as it asked, or its `admit` died.
    */
   readonly refusal: E | undefined;
 }> {
@@ -1324,9 +1397,11 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
 
 /**
  * The host of a game no longer counts this peer in it, as the tick of a peer
- * that joined it fails with: it said nothing for longer than the host's
+ * that joined it fails with: it got nowhere for longer than the host's
  * `awayFor`, so the host issued `Session.Left` from it, vanished, or the host
- * ended the game with `leave`. The peer can join again, as a newcomer.
+ * ended the game with `leave`. `Session.join` fails with it when the host
+ * let the peer in and let it go before its save came. The peer can join
+ * again, as a newcomer.
  *
  * @category Errors
  */
@@ -1337,7 +1412,7 @@ export class Dropped extends Data.TaggedError("SessionDropped")<{
   readonly host: string;
 }> {
   override get message(): string {
-    return `"${this.host}" no longer counts "${this.peer}" in its game: it said nothing for too long, or the host left. Join again with Session.join.`;
+    return `"${this.host}" no longer counts "${this.peer}" in its game: it got nowhere for too long, or the host left. Join again with Session.join.`;
   }
 }
 

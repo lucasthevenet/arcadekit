@@ -19,6 +19,7 @@ import {
 } from "../../arcadekit/test/coinGame.ts";
 import type { Parts } from "../../arcadekit/test/coinGame.ts";
 import { Hub, Message, Relay, Room, Session } from "../src/index.ts";
+import { FRAME } from "../src/Session/frame.ts";
 
 /** A connection to a game of coins a host orders, the host's or a peer's. */
 export type Coins = Session.Connected<Parts["e"], Parts["hu"], Session.Dropped>;
@@ -113,11 +114,36 @@ export const counting = (
     })),
 });
 
+/** A room whose channels add to `over` each frame they send that takes more than `FRAME` bytes. */
+export const framed = (room: Room.Room, over: string[]): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      receive: channel.receive,
+      send: (bytes, options) =>
+        Effect.suspend(() => {
+          if (bytes.length > FRAME) {
+            over.push(`${room.me}: ${bytes.length} bytes`);
+          }
+          return channel.send(bytes, options);
+        }),
+    })),
+});
+
 /**
  * A room whose channels bring one frame in four that arrives twice, and hold
- * one in three back for one to four receives, as `dice` say.
+ * one in three back for one to four receives, as `dice` say: or one in two
+ * for one to `hold` receives.
  */
-export const unsteady = (room: Room.Room, dice: Rng): Room.Room => ({
+export const unsteady = (
+  room: Room.Room,
+  dice: Rng,
+  hold?: number
+): Room.Room => ({
   me: room.me,
   get members() {
     return room.members;
@@ -143,8 +169,15 @@ export const unsteady = (room: Room.Room, dice: Rng): Room.Room => ({
                 copies > 0;
                 copies--
               ) {
-                if (dice.int(0, 2) === 0) {
-                  held.push({ at: receives + dice.int(1, 4), said: one });
+                if (
+                  hold === undefined
+                    ? dice.int(0, 2) === 0
+                    : dice.int(0, 1) === 0
+                ) {
+                  held.push({
+                    at: receives + dice.int(1, hold ?? 4),
+                    said: one,
+                  });
                 } else {
                   now.push(one);
                 }
@@ -156,6 +189,48 @@ export const unsteady = (room: Room.Room, dice: Rng): Room.Room => ({
           }),
       };
     }),
+});
+
+/** A room whose channels lose each frame that arrives that `lose` says to. */
+export const losing = (
+  room: Room.Room,
+  lose: (said: Room.Said) => boolean
+): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      send: channel.send,
+      receive: () =>
+        Effect.map(channel.receive(), (all) =>
+          all.filter((one) => !("bytes" in one) || !lose(one))
+        ),
+    })),
+});
+
+/**
+ * A room whose channels hand what arrives on each receive with its frames
+ * the other way round, last first, after what the room says of who comes and
+ * goes.
+ */
+export const reversing = (room: Room.Room): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      send: channel.send,
+      receive: () =>
+        Effect.map(channel.receive(), (all) => [
+          ...all.filter((one) => !("bytes" in one)),
+          ...all.filter((one) => "bytes" in one).toReversed(),
+        ]),
+    })),
 });
 
 /** A room whose channels add each frame they send to `said`, as they send it. */
