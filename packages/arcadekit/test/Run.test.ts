@@ -1524,3 +1524,414 @@ describe("Driver.start", () => {
       })
   );
 });
+
+const Songs = Sound.sheet("run/Songs", {
+  theme: "/theme.ogg",
+  fight: "/fight.ogg",
+});
+
+/**
+ * A speaker that records what it is told, and sleeps while `display` is
+ * hidden, as a page's audio does while its tab is.
+ */
+const sleepingOn = (display: Driver.DisplayShape) => {
+  const sound = Sound.makeRecorder();
+  const speaker: Sound.Speaker = {
+    play: (cue, options, ended) => sound.play(cue, options, ended),
+    music: (channel, track, options) => sound.music(channel, track, options),
+    asleep: display.hidden,
+  };
+  return { sound, speaker };
+};
+
+/**
+ * Starts a game as `startJumping` does, on `display` and with `keys`, which
+ * plays `track` on the channel "music" through `speaker`. `drawn` counts its
+ * frames.
+ */
+const startScored = Effect.fnUntraced(function* (
+  display: Driver.ManualDisplay,
+  keys: Input.ManualSource,
+  speaker: Sound.Speaker,
+  track: "theme" | "fight"
+) {
+  const seen: string[] = [];
+  const heard: string[] = [];
+  let drawn = 0;
+  const said = (down: boolean, pressed: boolean, released: boolean) =>
+    `${down ? "D" : "-"}${pressed ? "P" : ""}${released ? "R" : ""}`;
+  const Game = App.define({
+    plugins: [Controls, Sound.plugin, Assets.plugin],
+    handlers: [
+      Action.handler(Heard, function* ({ keys }) {
+        heard.push(keys.join(" "));
+      }),
+    ],
+    systems: [
+      System.input("run/Hear", function* () {
+        const { pressed } = yield* Input.Devices;
+        if (pressed.length > 0) {
+          (yield* Action.Actions).enqueue(Heard, { keys: pressed });
+        }
+      }),
+      System.tick("run/Read", function* () {
+        const keyboard = yield* Input.Keyboard;
+        const jump = yield* Input.Read(Jump);
+        const space = said(
+          keyboard.down("Space"),
+          keyboard.pressed("Space"),
+          keyboard.released("Space")
+        );
+        seen.push(
+          `t${(yield* Time).tick} Space:${space} Jump:${said(jump.held, jump.pressed, jump.released)}`
+        );
+      }),
+      System.frame("run/Draw", function* () {
+        drawn++;
+      }),
+      Sound.music("run/Score", function* () {
+        return (yield* Sound.Clips(Songs))[track];
+      }),
+    ],
+  });
+  const run = yield* Driver.start(Game, { hz: 60 }).pipe(
+    Seed.withSeed(0),
+    Effect.provide(Layer.merge(Input.layer(keys), Sound.layer(speaker))),
+    Effect.provideService(Driver.Display, display)
+  );
+  return { run, seen, heard, drawn: () => drawn };
+});
+
+/** What a recorder's channels were told since this was last asked. */
+const toldOf = (sound: Sound.Recorder) => (): string[] =>
+  sound.scored
+    .splice(0)
+    .map(({ channel, track }) => `${channel}:${track ?? "-"}`);
+
+/** The reports an app's input stage issued with what it didn't see. */
+const unseenOf = (app: App.Any): unknown[] =>
+  app.actionLog.flatMap((entry) =>
+    !Action.isHashCheck(entry) &&
+    entry.name === Input.Report.name &&
+    typeof entry.payload === "object" &&
+    entry.payload !== null &&
+    "unseen" in entry.payload
+      ? [entry.payload]
+      : []
+  );
+
+describe("Driver.start, on a tab that hides", () => {
+  it.effect(
+    "runs no input stage while the tab is hidden, whoever asks: a key pressed then and still held is held when it shows, and never pressed",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const { speaker } = sleepingOn(display);
+        const { run, seen, heard } = yield* startScored(
+          display,
+          keys,
+          speaker,
+          "theme"
+        );
+        turn(display, 2);
+        display.hide();
+        keys.press("Space");
+        // The loop asks for no frame, and the app reads nothing when asked.
+        expect(display.frame(2000 / 60)).toBe(0);
+        yield* run.app.input();
+        yield* Input.settingsOf(run.app, Controls).rebind(Jump, ["Space"]);
+        expect(heard).toEqual([]);
+        display.show();
+        // The first frame back runs no tick, and the next one does.
+        turn(display, 2, 3000 / 60);
+        expect(seen).toEqual(["t1 Space:- Jump:-", "t2 Space:D Jump:D"]);
+        expect(heard).toEqual([]);
+        expect(unseenOf(run.app)).toEqual([
+          { unseen: { down: ["Space", "run/Jump"] } },
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "lets go of a key released while the tab is hidden, and never releases it",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const { speaker } = sleepingOn(display);
+        const { seen } = yield* startScored(display, keys, speaker, "theme");
+        keys.press("Space");
+        turn(display, 2);
+        display.hide();
+        keys.release("Space");
+        display.show();
+        turn(display, 2, 2000 / 60);
+        expect(seen).toEqual(["t1 Space:DP Jump:DP", "t2 Space:- Jump:-"]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("hears nothing of a key tapped while the tab is hidden", () =>
+    Effect.gen(function* () {
+      const display = Driver.makeManualDisplay();
+      const keys = Input.makeManualSource();
+      const { speaker } = sleepingOn(display);
+      const { run, seen, heard } = yield* startScored(
+        display,
+        keys,
+        speaker,
+        "theme"
+      );
+      turn(display, 2);
+      display.hide();
+      keys.tap("Space");
+      display.show();
+      turn(display, 2, 2000 / 60);
+      expect(seen).toEqual(["t1 Space:- Jump:-", "t2 Space:- Jump:-"]);
+      expect(heard).toEqual([]);
+      expect(unseenOf(run.app)).toEqual([]);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "leaves the music to a page's audio that sleeps while the tab is hidden: nothing is silenced, and nothing told again when it shows",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const { sound, speaker } = sleepingOn(display);
+        const told = toldOf(sound);
+        yield* startScored(display, Input.makeManualSource(), speaker, "theme");
+        turn(display, 2);
+        expect(told()).toEqual(["music:theme"]);
+        display.hide();
+        display.show();
+        turn(display, 2, 2000 / 60);
+        expect(told()).toEqual([]);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "silences the music of a hidden tab whose speaker never sleeps, plays it again from the top on its first frame back, and stopped while hidden tells it nothing more",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const sound = Sound.makeRecorder();
+        const told = toldOf(sound);
+        const { run } = yield* startScored(
+          display,
+          Input.makeManualSource(),
+          sound,
+          "theme"
+        );
+        turn(display, 2);
+        display.hide();
+        expect(told()).toEqual(["music:theme", "music:-"]);
+        display.show();
+        expect(told()).toEqual([]);
+        turn(display, 1, 2000 / 60);
+        expect(told()).toEqual(["music:theme"]);
+        display.hide();
+        yield* run.stop;
+        expect(told()).toEqual(["music:-"]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "set aside while it plays under a page's audio asleep, as a run on a display the tab doesn't hide does, is silenced at once, and told its music once when it comes back",
+    () =>
+      Effect.gen(function* () {
+        // The page's audio sleeps with the tab, and the run plays on a
+        // display of its own, which the tab doesn't hide.
+        const page = Driver.makeManualDisplay();
+        const display = Driver.makeManualDisplay();
+        const { sound, speaker } = sleepingOn(page);
+        const told = toldOf(sound);
+        const { run } = yield* startScored(
+          display,
+          Input.makeManualSource(),
+          speaker,
+          "theme"
+        );
+        page.hide();
+        turn(display, 2);
+        expect(told()).toEqual(["music:theme"]);
+        yield* run.setAside;
+        expect(told()).toEqual(["music:-"]);
+        page.show();
+        yield* run.bringBack;
+        turn(display, 2, 2000 / 60);
+        expect(told()).toEqual(["music:theme"]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "set aside, then hidden and shown by the tab, comes back once brought back: no stage runs until then, its music is told once, and the match's is never silenced by it",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const { sound, speaker } = sleepingOn(display);
+        const told = toldOf(sound);
+        const own = yield* startScored(display, keys, speaker, "theme");
+        turn(display, 2);
+        yield* own.run.setAside;
+        const match = yield* startScored(
+          display,
+          Input.makeManualSource(),
+          speaker,
+          "fight"
+        );
+        keys.press("Space");
+        turn(display, 2, 2000 / 60);
+        expect(told()).toEqual(["music:theme", "music:-", "music:fight"]);
+        display.hide();
+        turn(display, 2, 4000 / 60);
+        display.show();
+        turn(display, 2, 6000 / 60);
+        // Asleep, then awake, the page's audio plays the match on.
+        expect(told()).toEqual([]);
+        expect([own.drawn(), own.run.app.time.tick]).toEqual([2, 1]);
+        yield* own.run.bringBack;
+        turn(display, 2, 8000 / 60);
+        yield* match.run.stop;
+        expect(told()).toEqual(["music:theme"]);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+        expect(own.seen).toEqual(["t1 Space:- Jump:-", "t2 Space:D Jump:D"]);
+        expect(unseenOf(own.run.app).length).toBe(1);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "set aside while the tab is hidden, is silenced when the tab shows, under the match, and comes back once brought back",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const { sound, speaker } = sleepingOn(display);
+        const told = toldOf(sound);
+        const own = yield* startScored(display, keys, speaker, "theme");
+        turn(display, 2);
+        display.hide();
+        keys.press("Space");
+        yield* own.run.setAside;
+        const match = yield* startScored(
+          display,
+          Input.makeManualSource(),
+          speaker,
+          "fight"
+        );
+        // Asleep, the page's audio keeps the theme where it was.
+        expect(told()).toEqual(["music:theme"]);
+        display.show();
+        // Awake, it plays nothing of the run set aside, and the match.
+        expect(told()).toEqual(["music:-"]);
+        turn(display, 2, 2000 / 60);
+        expect(told()).toEqual(["music:fight"]);
+        expect([own.drawn(), own.run.app.time.tick]).toEqual([2, 1]);
+        yield* own.run.bringBack;
+        turn(display, 2, 4000 / 60);
+        yield* match.run.stop;
+        expect(told()).toEqual(["music:theme"]);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+        expect(own.seen).toEqual(["t1 Space:- Jump:-", "t2 Space:D Jump:D"]);
+        expect(unseenOf(own.run.app).length).toBe(1);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "brought back while the tab is hidden, runs nothing and tells nothing until the tab shows, then comes back once",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const { sound, speaker } = sleepingOn(display);
+        const told = toldOf(sound);
+        const own = yield* startScored(display, keys, speaker, "theme");
+        turn(display, 2);
+        yield* own.run.setAside;
+        const match = yield* startScored(
+          display,
+          Input.makeManualSource(),
+          speaker,
+          "fight"
+        );
+        turn(display, 2, 2000 / 60);
+        expect(told()).toEqual(["music:theme", "music:-", "music:fight"]);
+        keys.press("Space");
+        display.hide();
+        yield* own.run.bringBack;
+        turn(display, 2, 4000 / 60);
+        expect(told()).toEqual([]);
+        expect([own.drawn(), own.run.app.time.tick]).toEqual([2, 1]);
+        display.show();
+        turn(display, 2, 6000 / 60);
+        yield* match.run.stop;
+        expect(told()).toEqual(["music:theme"]);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+        expect(own.seen).toEqual(["t1 Space:- Jump:-", "t2 Space:D Jump:D"]);
+        expect(unseenOf(own.run.app).length).toBe(1);
+      }).pipe(Effect.scoped)
+  );
+});
+
+describe("an app no loop plays", () => {
+  it.effect(
+    "watches no display, and runs its input stage and its music whatever the display provided says, until a loop plays it",
+    () =>
+      Effect.gen(function* () {
+        const display = Driver.makeManualDisplay();
+        const keys = Input.makeManualSource();
+        const sound = Sound.makeRecorder();
+        const down: boolean[] = [];
+        const Game = App.define({
+          plugins: [Input.plugin, Sound.plugin, Assets.plugin],
+          systems: [
+            System.tick("Hold", function* () {
+              down.push((yield* Input.Keyboard).down("Space"));
+            }),
+            Sound.music("run/Score", function* () {
+              return (yield* Sound.Clips(Songs)).theme;
+            }),
+          ],
+        });
+        display.hide();
+        const app = yield* App.make(Game).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Layer.merge(Input.layer(keys), Sound.layer(sound))),
+          Effect.provideService(Driver.Display, display)
+        );
+        expect(display.watching).toBe(0);
+        keys.press("Space");
+        yield* app.input();
+        yield* app.tick(1 / 60);
+        yield* app.frame();
+        expect(down).toEqual([true]);
+        expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
+
+        // Played by a loop, it follows the loop's display, which the tab
+        // hides: its input stage reads nothing, and its music is silent.
+        const loop = yield* Effect.forkScoped(
+          Driver.frames(app, { hz: 60 }).pipe(
+            Effect.provideService(Driver.Display, display)
+          ),
+          { startImmediately: true }
+        );
+        expect(display.watching).toBe(1);
+        expect(Object.fromEntries(sound.playing)).toEqual({});
+        keys.release("Space");
+        yield* app.input();
+        yield* app.tick(1 / 60);
+        expect(down).toEqual([true, true]);
+        // Given up by the loop, it watches nothing again, and reads what its
+        // devices hold, as after a tab shown again.
+        yield* Fiber.interrupt(loop);
+        expect(display.watching).toBe(0);
+        yield* app.input();
+        yield* app.tick(1 / 60);
+        expect(down).toEqual([true, true, false]);
+        expect(unseenOf(app)).toEqual([{ unseen: { up: ["Space"] } }]);
+        yield* app.close;
+      }).pipe(Effect.scoped)
+  );
+});

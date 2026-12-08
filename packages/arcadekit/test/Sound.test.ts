@@ -1109,4 +1109,48 @@ describe("Sound.openPlayer", () => {
         yield* Scope.close(scope, Exit.void);
       })
   );
+
+  it.effect(
+    "follows no display, since no run plays it: a tab hidden and a run set aside beside it leave its music playing",
+    () =>
+      Effect.gen(function* () {
+        const sound = Sound.makeRecorder();
+        const display = Driver.makeManualDisplay();
+        const player = yield* Sound.openPlayer.pipe(
+          Effect.provide(Sound.layer(sound)),
+          Effect.provideService(Driver.Display, display)
+        );
+        const { a } = yield* Effect.provide(
+          Sound.Clips(Sfx),
+          Sound.layerNowhere
+        );
+        player.music("menu", a);
+        const run = yield* Driver.start(Menu.Game, { hz: 60 }).pipe(
+          Seed.withSeed(0),
+          Effect.provide(Sound.layer(sound)),
+          Effect.provideService(Driver.Display, display)
+        );
+        display.frame(0);
+        expect(Object.fromEntries(sound.playing)).toEqual({
+          menu: "a",
+          music: "theme",
+        });
+        // The run's music falls silent while its tab is hidden, under a
+        // speaker that never sleeps, and while it is set aside.
+        display.hide();
+        expect(Object.fromEntries(sound.playing)).toEqual({ menu: "a" });
+        display.show();
+        display.frame(1000 / 60);
+        expect(Object.fromEntries(sound.playing)).toEqual({
+          menu: "a",
+          music: "theme",
+        });
+        yield* run.setAside;
+        expect(Object.fromEntries(sound.playing)).toEqual({ menu: "a" });
+        // Told once, and never again.
+        expect(
+          sound.scored.filter(({ channel }) => channel === "menu")
+        ).toEqual([{ channel: "menu", track: "a", volume: 1, fade: 0.5 }]);
+      }).pipe(Effect.scoped)
+  );
 });
