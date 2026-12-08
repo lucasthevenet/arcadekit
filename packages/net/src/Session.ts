@@ -1324,8 +1324,8 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
 
 /**
  * The host of a game no longer counts this peer in it, as the tick of a peer
- * that joined it fails with: it left, it said nothing for longer than the
- * host's `awayFor`, so the host issued `Session.Left` from it, or the host
+ * that joined it fails with: it said nothing for longer than the host's
+ * `awayFor`, so the host issued `Session.Left` from it, vanished, or the host
  * ended the game with `leave`. The peer can join again, as a newcomer.
  *
  * @category Errors
