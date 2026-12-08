@@ -992,7 +992,7 @@ describe("a session ordered by a host", () => {
   );
 
   it.effect(
-    "holds at most sixteen frames of what one peer issued, and takes the rest as the peer sends it again, no more than that at once",
+    "sends its host no more than sixteen frames of what it issued and hasn't found on a turn, and sends more as it finds them, so that each turn is full",
     () =>
       Effect.gen(function* () {
         const hub = Hub.make({ delay: 1 });
@@ -1013,21 +1013,27 @@ describe("a session ordered by a host", () => {
           yield* ada.session.app.enqueue(Whisper, whisper(at, 20_000));
         }
         let most = 0;
+        let steps = 0;
         const frames: number[] = [];
-        for (let step = 0; step < 250; step++) {
+        while (whispersBy(host.session.app.actionLog, "ada").length < 160) {
           arriving = 0;
           yield* play(hub, seats, 1);
           most = Math.max(most, host.session.stats.held);
           frames.push(arriving);
+          steps++;
         }
         expect(most * 20_000).toBeLessThanOrEqual(16 * FRAME);
         expect(whispersBy(host.session.app.actionLog, "ada")).toEqual(
           upTo(160)
         );
-        // All at once when issued, and then no more than the host holds of
-        // it: 49 whispers, in 17 frames.
-        expect(frames[1]).toBe(54);
-        expect(Math.max(...frames.slice(2))).toBe(17);
+        // 49 whispers at once, in 17 frames, as much as the host holds; then
+        // a frame of three as each turn comes back with three on it. It
+        // sends each once, and the host puts three on each turn from the
+        // second step to the last: every turn is full.
+        expect(frames[1]).toBe(17);
+        expect(Math.max(...frames.slice(2))).toBe(1);
+        expect(frames.reduce((sum, count) => sum + count, 0)).toBe(54);
+        expect(steps).toBe(1 + 54);
       }).pipe(Effect.scoped),
     60_000
   );
