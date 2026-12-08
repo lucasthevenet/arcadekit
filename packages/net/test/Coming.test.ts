@@ -95,6 +95,8 @@ type Place =
       readonly visit: Visit;
       readonly watch: boolean;
       cut: number | undefined;
+      /** Whether it was cut off as it left. */
+      cutOff: boolean;
       done?: Exit.Exit<boolean>;
     };
 
@@ -132,9 +134,10 @@ interface Seen {
  * in the game ends on the host's world; that each join ended as it may; that
  * the host let go of no peer that was never away long; that each peer's taps
  * landed once and in order, all of them before its going when its `leave`
- * said true; that a join that didn't come in was let in once at most, and let
- * go of within the host's patience; that every frame fits what a relay
- * takes; and that what the host keeps stays within its bounds.
+ * said true; that a `leave` not cut off said false only of a peer away long;
+ * that a join that didn't come in was let in once at most, and let go of
+ * within the host's patience; that every frame fits what a relay takes; and
+ * that what the host keeps stays within its bounds.
  */
 const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
   Effect.scoped(
@@ -372,6 +375,7 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
                 visit: place.visit,
                 watch: place.watch,
                 cut: undefined,
+                cutOff: false,
               };
               places.set(name, leaving);
               yield* Effect.forkChild(
@@ -396,6 +400,11 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
                 undefined
               );
               const said = Exit.isSuccess(place.done) && place.done.value;
+              // One cut off as it left may not hear the turn that holds its
+              // going; one that wasn't hears it, unless the host let it go.
+              if (!said && !place.cutOff) {
+                kept(name, "its leave said false", step, false);
+              }
               place.visit.said = said;
               place.visit.ended = said ? "left" : "vanished";
               yield* out(name, place);
@@ -408,6 +417,7 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
               hub.disconnect(name);
               cut(name, step);
               place.cut = step + dice.int(1, 2 * waits);
+              place.cutOff = true;
             }
           }
         }

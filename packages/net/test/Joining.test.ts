@@ -3138,6 +3138,36 @@ describe("the save a peer that joins is sent", () => {
   );
 
   it.effect(
+    "sends a peer that leaves as soon as it is in the turns it is missing before its going, though its word that it has all of its save is lost: its leave is true",
+    () =>
+      Effect.gen(function* () {
+        // Her pieces come three receives late, behind turns she can't keep
+        // before a piece says her save's tick, and what says she has them
+        // all is lost: her leave says first that she has her save.
+        const hub = Hub.make({ delay: 1 });
+        const rooms = {
+          join: (name: string) =>
+            Effect.map(hub.join(name), (room) =>
+              name === "ada" ? slowly(room, 3, true) : room
+            ),
+          step: () => hub.step(),
+        };
+        const host = yield* hosting(rooms, "arena");
+        const [joined] = yield* until(
+          rooms,
+          [host],
+          [joining(rooms, "ada", "arena", { awayFor: 2000 })]
+        );
+        const ada = yield* joined!.exit;
+        const [left] = yield* until(rooms, [host], [ada.leave]);
+        expect(left!.exit).toEqual(Exit.succeed(true));
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "ada", vanished: false },
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "goes again from what the peer has a second after pieces are lost on their way, though the peer stays on the channel",
     () =>
       Effect.gen(function* () {

@@ -441,6 +441,9 @@ export const order = <E, HU>(
   // whose save is whole, for the turns from the first each is missing.
   let saving: { readonly peer: string; readonly id: number }[] = [];
   let loaded: { readonly peer: string; readonly id: number }[] = [];
+  // The peers that went on the tick that runs and wait for the turn that
+  // holds their going, with the turns each said it is missing before it.
+  let parting: { readonly peer: string; readonly missed: Turn[] }[] = [];
   let calls = 0;
   // The tick the host left its game at, once it has, and whether it has
   // said so.
@@ -984,12 +987,16 @@ export const order = <E, HU>(
         member.sender.next >= member.last &&
         member.sender.queue.length === 0
       ) {
+        // What it is missing goes to it once more: one that came in may
+        // say it has its save as it leaves, and be sent nothing else.
+        const missed = missing(member);
         drop(peer, member, false);
         if (member.watch || !handles.has(Left.name)) {
           // Nothing on a turn says it went: this does.
           going.push({ peer });
         } else {
           quit.set(peer, calls);
+          parting.push({ peer, missed });
         }
       }
     }
@@ -1119,11 +1126,13 @@ export const order = <E, HU>(
         const refusal = refusing;
         const gone = going;
         const whole = loaded;
+        const parted = parting;
         outbox = [];
         answering = [];
         refusing = [];
         going = [];
         loaded = [];
+        parting = [];
         const tick = app.time.tick;
         return saying([
           sendable(),
@@ -1131,6 +1140,7 @@ export const order = <E, HU>(
             const member = members.get(peer);
             return member?.id === id ? [turns(missing(member), peer)] : [];
           }),
+          ...parted.map(({ missed, peer }) => turns(missed, peer)),
           turns(sending),
           ...asking.map((peer) => answers([made], peer)),
           ...refusal.map(({ peer, refused }) => refusals([refused], peer)),
