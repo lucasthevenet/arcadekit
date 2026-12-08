@@ -442,7 +442,8 @@ export const order = <E, HU>(
   let saving: { readonly peer: string; readonly id: number }[] = [];
   let loaded: { readonly peer: string; readonly id: number }[] = [];
   // The peers that went on the tick that runs and wait for the turn that
-  // holds their going, with the turns each said it is missing before it.
+  // holds their going, with the turns each is missing before it, of one
+  // that said it has its save as it went.
   let parting: { readonly peer: string; readonly missed: Turn[] }[] = [];
   let calls = 0;
   // The tick the host left its game at, once it has, and whether it has
@@ -987,9 +988,14 @@ export const order = <E, HU>(
         member.sender.next >= member.last &&
         member.sender.queue.length === 0
       ) {
-        // What it is missing goes to it once more: one that came in may
-        // say it has its save as it leaves, and be sent nothing else.
-        const missed = missing(member);
+        // One that says it has its save as it leaves is sent the turns
+        // from the first it is missing: once it is out of the game,
+        // nothing else sends them.
+        const missed = loaded.some(
+          (one) => one.peer === peer && one.id === member.id
+        )
+          ? missing(member)
+          : [];
         drop(peer, member, false);
         if (member.watch || !handles.has(Left.name)) {
           // Nothing on a turn says it went: this does.
