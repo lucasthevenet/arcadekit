@@ -131,6 +131,10 @@ export const rollback = <E, HU>(
     run,
     back,
     prune(final) {
+      // A peer that runs nothing ahead keeps nothing, and pays for no look.
+      if (moments.size === 0) {
+        return;
+      }
       for (const tick of moments.keys()) {
         if (tick < final) {
           moments.delete(tick);

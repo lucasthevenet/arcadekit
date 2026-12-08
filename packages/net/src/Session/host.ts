@@ -1813,6 +1813,89 @@ export const follow = <E, HU>(
     }
   };
 
+  /**
+   * After a second with none of its actions found, says again what its host
+   * may not have taken, if its host has sent a turn since: while its host is
+   * away, what it says is lost or waits in its room until the socket is
+   * back, and it says it all again when its host comes back. And once a
+   * second how far it has the turns, so that its host lets go of what it has
+   * and knows it is there: on the call a second after the last such word,
+   * whatever its player issued between, or as soon as it has a second's
+   * more turns, as it catches up. What it said on that call already says
+   * it. One that runs ahead says where it is, too, once it runs at its pace
+   * again after it changed it, for its host to say how early that comes.
+   */
+  const speak = (): void => {
+    if (unsure.length > 0 && calls - resent >= hz && spoke > resent) {
+      again();
+    } else if (calls - told >= hz || through - reported >= hz) {
+      told = calls;
+      if (said < calls) {
+        say(found + sent, []);
+      }
+    } else if (ahead > 0 && saidAt < settled && settled <= frontier) {
+      say(found + sent, []);
+    }
+  };
+
+  /**
+   * A call of a peer that runs nothing ahead, as each was before a peer
+   * could: it runs the turns it has, in order and sure of each, up to four,
+   * and has nothing to go back over, guess or pace, so that it costs what it
+   * did then. Succeeds with whether it ran a tick.
+   */
+  const follows: Effect.Effect<
+    boolean,
+    E | Drift.Unlike | Drift.Drifted | Save.Refused | Dropped
+  > = Effect.gen(function* () {
+    calls++;
+    const stopped = ended();
+    if (stopped !== undefined) {
+      return yield* Exit.fail(stopped);
+    }
+    if (left) {
+      return false;
+    }
+    frontier = app.time.tick;
+    yield* app.input();
+    yield* gather;
+    feed();
+    let ran = 0;
+    for (
+      let turn = turns.get(app.time.tick);
+      turn !== undefined &&
+      ran < CATCH_UP &&
+      drift.drifted === undefined &&
+      !left &&
+      dropped === undefined;
+      turn = turns.get(app.time.tick)
+    ) {
+      const now = app.time.tick;
+      apply(turn, true);
+      const exit = yield* Effect.exit(reins.tick(delta));
+      if (Exit.isFailure(exit) && app.time.tick === now) {
+        return yield* Exit.failCause(exit.cause);
+      }
+      const hash = recorded(app);
+      if (hash !== undefined) {
+        drift.took(app.time.tick, hash);
+      }
+      settle();
+      ran++;
+      yield* exit;
+    }
+    speak();
+    if (drift.drifted !== undefined) {
+      return yield* Exit.fail(drift.drifted);
+    }
+    return ran > 0;
+  });
+
+  /**
+   * A call of a peer that runs ahead: it goes back first when a turn says
+   * it should, runs the turns it has and the ticks past them it may, and
+   * keeps its pace. Succeeds with whether it ran a tick.
+   */
   const tick: Effect.Effect<
     boolean,
     E | Drift.Unlike | Drift.Drifted | Save.Refused | Dropped
@@ -1927,27 +2010,7 @@ export const follow = <E, HU>(
     if (ahead > 0) {
       pace(ran, capped);
     }
-    // After a second with none of its actions found, again what its host
-    // may not have taken, if its host has sent a turn since: while its host
-    // is away, what it says is lost or waits in its room until the socket is
-    // back, and it says it all again when its host comes back. And once a
-    // second how far it has the turns, so that its host lets go of what it
-    // has and knows it is there: on the call a second after the last such
-    // word, whatever its player issued between, or as soon as it has a
-    // second's more turns, as it catches up. What it said on that call
-    // already says it. One that runs ahead says where it is, too, once it
-    // runs at its pace again after it changed it, for its host to say how
-    // early that comes.
-    if (unsure.length > 0 && calls - resent >= hz && spoke > resent) {
-      again();
-    } else if (calls - told >= hz || through - reported >= hz) {
-      told = calls;
-      if (said < calls) {
-        say(found + sent, []);
-      }
-    } else if (ahead > 0 && saidAt < settled && settled <= frontier) {
-      say(found + sent, []);
-    }
+    speak();
     if (drift.drifted !== undefined) {
       return yield* Exit.fail(drift.drifted);
     }
@@ -2060,7 +2123,7 @@ export const follow = <E, HU>(
     get left() {
       return left ? [me] : [];
     },
-    tick: () => tick,
+    tick: () => (ahead === 0 ? follows : tick),
     get drifted() {
       return drift.drifted;
     },
