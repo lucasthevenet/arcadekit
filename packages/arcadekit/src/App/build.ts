@@ -237,7 +237,10 @@ const assemble = <
     );
     // Everything the caller provided (their services, resource overrides) is
     // captured once here and handed to every system and handler, with the
-    // app's own scope in place of any the caller had.
+    // app's own scope in place of any the caller had, and the display of the
+    // app's run in place of the one the app was made with: a system reads the
+    // display its plugins' layers read. For an app made with no display
+    // provided, it is one service more in what each system runs with.
     const provided = (yield* Effect.context<External<S, H, P>>()).pipe(
       Context.add(Scope.Scope, scope),
       Context.add(Display, shown.display)
