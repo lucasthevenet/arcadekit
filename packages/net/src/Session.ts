@@ -175,9 +175,9 @@ export interface Options<
    * peer sends, and a player that issues more than a turn carries fills
    * each turn, over a wire that holds frames back or brings them twice too.
    * A peer sends them again from the first it hasn't found when its host
-   * comes back to the channel, and when it finds none on a turn for a
-   * second, so what its player issued while its socket was down goes on the
-   * turns as fast as they carry it once the socket opens.
+   * comes back to the channel, and when its host's turns have carried none
+   * of them for a second, so what its player issued while its socket was
+   * down goes on the turns as fast as they carry it once the socket opens.
    *
    * A peer stops with `Drift.Unlike`, which says who orders the game for
    * each, only on the word of the peer it waits for, never on a third
@@ -185,17 +185,24 @@ export interface Options<
    * host, or none, stops on what its host says back: a peer that isn't the
    * host answers what is sent it as to a host with what it was made with,
    * to that peer alone and once a second at most, and a host made with no
-   * host sends its messages to every peer. A peer made with no host stops
-   * when one of its peers sends it a turn. A peer that hears the turns of a
-   * peer other than its host runs none of them and plays on, and one whose
-   * host never comes fails with `Session.AwayTooLong` after `awayFor`, as
-   * one whose host went.
+   * host sends its messages to every peer. A peer says to its host how far
+   * it has the turns when its channel hears the host is on it, and once a
+   * second of its driver's ticks, turns or none, so one whose answer was
+   * lost on a dropped socket stops within a second of the two being on the
+   * channel again, and three trips over the wire. A peer made with no host
+   * stops when one of its peers sends it a turn. A peer that hears the
+   * turns of a peer other than its host runs none of them and plays on, and
+   * one whose host never comes fails with `Session.AwayTooLong` after
+   * `awayFor`, as one whose host went.
    *
    * The host stops for nobody. So a peer that names itself the host while
    * the others name another orders a game of its own and is never stopped:
    * no peer sends it what its player issued, it waits for nobody, its game
    * holds its own player's actions alone, and its `stats.unheard` grows by
-   * one turn each tick, since no peer says it has them.
+   * one turn each tick, since no peer says it has them. The real host keeps
+   * every turn for it too, since it never says how far it has them, so the
+   * host's `stats.unheard` grows by one turn each tick as well, as it does
+   * for any peer that never comes: a host lets go of no peer yet.
    *
    * A server under Node is a host with no player, and one of the peers all
    * the same: each player names it among its `others`, and the server names
@@ -556,12 +563,14 @@ const simulates = (
  *
  * **Gotchas**
  *
- * - It throws when the options can't describe a game: a name given twice that
- *   the compiler knows only as `string`, a `delay` or an `ahead` that isn't a
- *   whole number of ticks, or an `hz` that isn't a finite number above 0.
- *   Given a `host`, it throws when what it was made with is too much for
- *   one frame, which the host's first turn says: some 300 peers, with names
- *   as long as a relay lets them be.
+ * - The Effect it returns dies, a defect and not a failure, when the options
+ *   can't describe a game: a name given twice that the compiler knows only
+ *   as `string`, a `delay` or an `ahead` that isn't a whole number of ticks,
+ *   or an `hz` that isn't a finite number above 0. Given a `host`, it dies
+ *   when the host isn't one of the peers, when it is given a `delay` or an
+ *   `ahead`, and when what it was made with is too much for one frame, which
+ *   the host's first turn says: some 300 peers, with names as long as a
+ *   relay lets them be.
  * - A session a host orders dies when its player issues an action too large
  *   for a turn alone, which takes more than 61,374 bytes on a turn with the
  *   name of the peer that issued it, and sends nothing of it.
@@ -569,11 +578,15 @@ const simulates = (
  *   peer refuses it, and the others never see it.
  * - Each peer is given its own game, seed, `alike`, `hz` and names. Its
  *   first message says what it was made with: what the game simulates, its
- *   `alike`, the `hz`, the names, and the tick the game begins at. A peer
- *   made otherwise stops every peer that hears it with `Drift.Unlike`, before
- *   any of them runs a tick it is sure of. What the game simulates is compared
- *   by name: the systems of the tick in the order they run, the hooks of its
- *   states, the actions it handles, and its version.
+ *   `alike`, the `hz`, the names, and the tick the game begins at. In a
+ *   session every peer orders, a peer made otherwise stops every peer that
+ *   hears it with `Drift.Unlike`, before any of them runs a tick it is sure
+ *   of. In one a host orders, the host's first turn says it, and a peer made
+ *   otherwise than its host stops with `Drift.Unlike` before it runs a tick,
+ *   while the host and the other peers play on: `Options.host` says when a
+ *   peer stops. What the game simulates is compared by name: the systems of
+ *   the tick in the order they run, the hooks of its states, the actions it
+ *   handles, and its version.
  * - Another seed, another save of the same tick, or two systems of one name
  *   that do different things are found by the worlds' hashes instead, as
  *   `Drift.Drifted`: a seed or a save at the hash check every peer takes as
