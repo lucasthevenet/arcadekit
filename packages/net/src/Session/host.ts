@@ -424,16 +424,19 @@ const following = <E, HU>(
   // the bytes they take: no more than its host holds of a peer.
   let sent = 0;
   let out = 0;
-  // The tick it last told its host how far it has the turns, and the tick
-  // it last found an action on a turn or said them all again.
-  let told = made.start;
-  let resent = made.start;
+  // How many times it was called to tick, ran or not: its clock, which
+  // counts a second as its driver does, whether turns come or not.
+  let calls = 0;
+  // The call it last told its host how far it has the turns at, the call
+  // it last found an action on a turn or said them all again at, and the
+  // call it last heard a turn of its host's at.
+  let told = 0;
+  let resent = 0;
+  let spoke = 0;
   let outbox: Played[] = [];
   let started = false;
-  // How many times it was called to tick, ran or not: its clock while its
-  // host sends nothing. Per peer that takes it for its host, the call it
-  // last answered at, and those to answer next.
-  let calls = 0;
+  // Per peer that takes it for its host, the call it last answered at, and
+  // those to answer next.
   const answered = new Map<string, number>();
   let answering: string[] = [];
 
@@ -442,7 +445,7 @@ const following = <E, HU>(
    * frames as that takes, and how far it has the turns.
    */
   const say = (first: number, actions: readonly Sized[]): void => {
-    told = app.time.tick;
+    told = calls;
     let at = 0;
     do {
       let room = FRAME - PLAYED_HEAD;
@@ -482,7 +485,7 @@ const following = <E, HU>(
 
   /** Says again what it issued from the first action on no turn it has. */
   const again = (): void => {
-    resent = app.time.tick;
+    resent = calls;
     sent = 0;
     out = 0;
     feed();
@@ -541,11 +544,14 @@ const following = <E, HU>(
       yield* exit;
     }
     // After a second with none of its actions found, again what its host
-    // may not have taken; and once a second how far it has the turns, so
-    // that its host lets go of what it has.
-    if (unsure.length > 0 && app.time.tick - resent >= made.hz) {
+    // may not have taken, if its host has sent a turn since: while its host
+    // is away, what it says is lost or waits in its room until the socket is
+    // back, and it says it all again when its host comes back. And once a
+    // second how far it has the turns, so that its host lets go of what it
+    // has, and so that a peer it takes for its host that isn't one answers.
+    if (unsure.length > 0 && calls - resent >= made.hz && spoke > resent) {
       again();
-    } else if (app.time.tick - told >= made.hz) {
+    } else if (calls - told >= made.hz) {
       say(found + sent, []);
     }
     if (drift.drifted !== undefined) {
@@ -625,6 +631,7 @@ const following = <E, HU>(
         if (from !== host) {
           return false;
         }
+        spoke = calls;
         const { hashChecks, made: theirs, tick: at } = turn.value;
         if (theirs !== undefined) {
           drift.told(host, theirs);
@@ -646,7 +653,7 @@ const following = <E, HU>(
               sent = Math.max(0, sent - 1);
               unsure.shift();
               found++;
-              resent = app.time.tick;
+              resent = calls;
             }
           }
           through++;
