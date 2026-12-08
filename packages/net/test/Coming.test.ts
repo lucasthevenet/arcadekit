@@ -161,6 +161,11 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
         was.longest = Math.max(was.longest, step - was.from);
         was.back = step;
       };
+      /** The longest `name` was away at a time, by `step`, cut off still or not. */
+      const longest = (name: string, step: number, still: boolean) => {
+        const was = absent.get(name)!;
+        return Math.max(was.longest, still ? step - was.from : 0);
+      };
       /**
        * Fails the seed when the host let go of `name` though it was never
        * away long, at `step`, cut off still or not.
@@ -171,11 +176,10 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
         step: number,
         still: boolean
       ) => {
-        const was = absent.get(name)!;
-        const longest = Math.max(was.longest, still ? step - was.from : 0);
+        const most = longest(name, step, still);
         expect(
-          honest <= 0 || longest > honest,
-          `seed ${seed}, ${name}: ${how}, though never away for more than ${longest} ticks at a time`
+          honest <= 0 || most > honest,
+          `seed ${seed}, ${name}: ${how}, though never away for more than ${most} ticks at a time`
         ).toBe(true);
       };
       const dice = new Rng(seed);
@@ -416,16 +420,20 @@ const comings = (seed: number, steps: number, pebbles: number, waits: number) =>
           }
           const exit = yield* Effect.exit(place.walker.tick());
           if (Exit.isFailure(exit)) {
-            // One the host let go of while it was cut off.
-            expect(failure(exit), `seed ${seed}, ${name}`).toBeInstanceOf(
-              Session.Dropped
-            );
-            kept(
-              name,
-              "its tick failed with Session.Dropped",
-              step,
-              place.cut !== undefined
-            );
+            const still = place.cut !== undefined;
+            if (failure(exit) instanceof Session.AwayTooLong) {
+              // Cut off for its own patience: it heard nothing of its host.
+              expect(
+                longest(name, step, still),
+                `seed ${seed}, ${name}`
+              ).toBeGreaterThan(PATIENCE - HZ - 2 * TRIP);
+            } else {
+              // One the host let go of while it was cut off.
+              expect(failure(exit), `seed ${seed}, ${name}`).toBeInstanceOf(
+                Session.Dropped
+              );
+              kept(name, "its tick failed with Session.Dropped", step, still);
+            }
             place.visit.ended = "vanished";
             yield* out(name, place);
           }
