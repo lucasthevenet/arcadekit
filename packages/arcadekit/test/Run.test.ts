@@ -1603,7 +1603,7 @@ const startScored = Effect.fnUntraced(function* (
 });
 
 /** What a recorder's channels were told since this was last asked. */
-const toldOf = (sound: Sound.Recorder) => (): string[] =>
+const scoredBy = (sound: Sound.Recorder) => (): string[] =>
   sound.scored
     .splice(0)
     .map(({ channel, track }) => `${channel}:${track ?? "-"}`);
@@ -1699,7 +1699,7 @@ describe("Driver.start, on a tab that hides", () => {
       Effect.gen(function* () {
         const display = Driver.makeManualDisplay();
         const { sound, speaker } = sleepingOn(display);
-        const told = toldOf(sound);
+        const told = scoredBy(sound);
         yield* startScored(display, Input.makeManualSource(), speaker, "theme");
         turn(display, 2);
         expect(told()).toEqual(["music:theme"]);
@@ -1717,7 +1717,7 @@ describe("Driver.start, on a tab that hides", () => {
       Effect.gen(function* () {
         const display = Driver.makeManualDisplay();
         const sound = Sound.makeRecorder();
-        const told = toldOf(sound);
+        const told = scoredBy(sound);
         const { run } = yield* startScored(
           display,
           Input.makeManualSource(),
@@ -1746,7 +1746,7 @@ describe("Driver.start, on a tab that hides", () => {
         const page = Driver.makeManualDisplay();
         const display = Driver.makeManualDisplay();
         const { sound, speaker } = sleepingOn(page);
-        const told = toldOf(sound);
+        const told = scoredBy(sound);
         const { run } = yield* startScored(
           display,
           Input.makeManualSource(),
@@ -1772,7 +1772,7 @@ describe("Driver.start, on a tab that hides", () => {
         const display = Driver.makeManualDisplay();
         const keys = Input.makeManualSource();
         const { sound, speaker } = sleepingOn(display);
-        const told = toldOf(sound);
+        const told = scoredBy(sound);
         const own = yield* startScored(display, keys, speaker, "theme");
         turn(display, 2);
         yield* own.run.setAside;
@@ -1809,7 +1809,7 @@ describe("Driver.start, on a tab that hides", () => {
         const display = Driver.makeManualDisplay();
         const keys = Input.makeManualSource();
         const { sound, speaker } = sleepingOn(display);
-        const told = toldOf(sound);
+        const told = scoredBy(sound);
         const own = yield* startScored(display, keys, speaker, "theme");
         turn(display, 2);
         display.hide();
@@ -1846,7 +1846,7 @@ describe("Driver.start, on a tab that hides", () => {
         const display = Driver.makeManualDisplay();
         const keys = Input.makeManualSource();
         const { sound, speaker } = sleepingOn(display);
-        const told = toldOf(sound);
+        const told = scoredBy(sound);
         const own = yield* startScored(display, keys, speaker, "theme");
         turn(display, 2);
         yield* own.run.setAside;
