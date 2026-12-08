@@ -1395,6 +1395,61 @@ describe("what a peer says as it asks, and what the host refuses it with", () =>
   );
 
   it.effect(
+    "answers the other asks it decided on the tick that dies on a refusal too long, and refuses that peer with no reason, to a driver that ticks on",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* reasoning(hub, "arena");
+        const longest = yield* longestReason();
+        const ends = new Map<string, Exit.Exit<Walker, unknown>>();
+        // They ask at once, so that the host decides on each on one tick,
+        // grace's first.
+        for (const [name, ticket] of [
+          ["grace", String(longest + 1)],
+          ["ada", "in"],
+          ["edsger", "5"],
+        ] as const) {
+          yield* Effect.forkChild(
+            Effect.flatMap(
+              Effect.exit(Effect.scoped(reasoned(hub, name, "arena", ticket))),
+              (exit) =>
+                Effect.sync(() => {
+                  ends.set(name, exit);
+                })
+            )
+          );
+        }
+        yield* Effect.yieldNow;
+        const died: unknown[] = [];
+        for (let step = 0; step < 4 * HZ && ends.size < 3; step++) {
+          hub.step();
+          const ticked = yield* Effect.exit(host.tick());
+          if (Exit.isFailure(ticked)) {
+            died.push(failure(ticked));
+          }
+          yield* TestClock.adjust(1000 / HZ);
+          yield* Effect.yieldNow;
+        }
+        expect(died).toHaveLength(1);
+        expect(String(died[0])).toContain(
+          `The host's admit refused "grace" with what takes ${json("why", longest + 1)} bytes`
+        );
+        expect([...ends.keys()].toSorted()).toEqual(["ada", "edsger", "grace"]);
+        expect(Exit.isSuccess(ends.get("ada")!)).toBe(true);
+        expect(failure(ends.get("edsger")!)).toEqual(
+          new Session.JoinRefused({ host: "arena", refusal: { why: "aaaaa" } })
+        );
+        expect(failure(ends.get("grace")!)).toEqual(
+          new Session.JoinRefused({ host: "arena", refusal: undefined })
+        );
+        expect(kit(host.app.actionLog, Session.Joined.name)).toEqual([
+          "arena",
+          "ada",
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "goes in a frame a relay takes beside the game's alike: the host and a peer that joins each die as they are made with an alike a byte longer than the most, saying how long it is and the most it may be, play with the most, and leave a hello what the alike doesn't take",
     () =>
       Effect.gen(function* () {

@@ -865,9 +865,10 @@ export interface Entry<Hello = undefined, Refusal = never> {
  * host's `admit` can't refuse it. Each goes over the wire in its JSON form,
  * in a frame a relay takes: a hello takes about 61,400 bytes at most, less
  * what the game's `alike` takes, and a refusal 61,419. `Session.join` dies
- * before it asks with a longer hello, and the host's tick dies on a longer
- * refusal, each saying how long it is and the most it may be. Say a ticket,
- * or a code the host looks up.
+ * before it asks with a longer hello. The host refuses with no reason a peer
+ * whose refusal is longer, and its tick dies once it has answered the other
+ * asks it decided on. Each death says how long the hello or refusal is and
+ * the most it may be. Say a ticket, or a code the host looks up.
  *
  * @category Constructors
  */
@@ -1060,6 +1061,8 @@ export interface HostOptions<
  *   at most before it goes.
  * - Its tick dies when `admit` refuses a peer with what takes more than a
  *   frame, 61,419 bytes in its JSON form, and says the peer and the size.
+ *   It refuses that peer with no reason, and answers the other asks it
+ *   decided on that tick, before it dies.
  *
  * @category Running
  */

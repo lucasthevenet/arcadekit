@@ -874,6 +874,9 @@ export const order = <E, HU>(
         );
       }
     }
+    // A refusal too long for a frame goes as one with no reason, and the
+    // tick dies once the others decided on are answered.
+    let tooLong: Error | undefined;
     for (const { exit, id, peer } of decided.splice(0)) {
       const ask = pending.get(peer);
       if (ask?.id !== id || ask.admitted) {
@@ -898,12 +901,19 @@ export const order = <E, HU>(
         const length = refusedLength({ id: MOST_ID, refusal });
         if (Exit.isSuccess(length) && length.value > FRAME) {
           const size = jsonLength(refusal);
-          return yield* Effect.die(
-            refusalTooLarge(peer, size, FRAME - (length.value - size))
+          tooLong ??= refusalTooLarge(
+            peer,
+            size,
+            FRAME - (length.value - size)
           );
+          refuse(peer, id, undefined);
+          continue;
         }
       }
       refuse(peer, id, refusal);
+    }
+    if (tooLong !== undefined) {
+      return yield* Effect.die(tooLong);
     }
     // A peer in the game that got nowhere for `awayFor` has gone: one that
     // loads its save no further by a window, or one whose turns are all
