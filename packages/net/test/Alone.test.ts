@@ -25,6 +25,7 @@ import {
   Effect,
   Exit,
   Fiber,
+  Latch,
   Layer,
   Scheduler,
   Schema,
@@ -56,6 +57,7 @@ import {
   tap,
   walk,
   went,
+  where,
 } from "./hallway.ts";
 import type { Walker } from "./hallway.ts";
 import { aside, failure, opening, saying, until } from "./hosts.ts";
@@ -348,6 +350,32 @@ const tardy = (
 /** Runs `effect` one op at a time, each followed by a turn of the scheduler. */
 const opByOp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provideService(effect, Scheduler.MaxOpsBeforeYield, 1);
+
+/**
+ * A room whose channels open once `opens` is open, and close once `closes`
+ * is, as a socket may take its time to.
+ */
+const gated = (
+  room: Room.Room,
+  opens: Latch.Latch,
+  closes: Latch.Latch
+): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.andThen(
+      opens.await,
+      Effect.tap(room.channel(name), () =>
+        Effect.addFinalizer(() => closes.await)
+      )
+    ),
+});
+
+/** Lets the fibers forked so far run as far as they can. */
+const aWhile = Effect.repeat(Effect.yieldNow, { times: 20 });
 
 /** What the host of a hall with tickets asks, and refuses with. */
 const Ticket = Session.entry({
@@ -2096,6 +2124,208 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
         );
         expect(Exit.isSuccess(again!.exit)).toBe(true);
       }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "lets a call that waits for its turn go at once when it is interrupted, and passes the turn on as the call that has it ends",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* begun();
+        const opens = Latch.makeUnsafe(false);
+        const room = gated(
+          yield* hub.join(HOST),
+          opens,
+          Latch.makeUnsafe(true)
+        );
+        // The open has its turn as its channel waits to open.
+        const opening = yield* Effect.forkChild(
+          host.open(room, { channel: "hall" })
+        );
+        yield* aWhile;
+        const shutting = yield* Effect.forkChild(host.shut);
+        yield* aWhile;
+        // Interrupted as it waits for its turn, it goes, and shuts nothing.
+        yield* Fiber.interrupt(shutting);
+        const ticking = yield* Effect.forkChild(host.tick());
+        yield* aWhile;
+        expect(ticking.pollUnsafe()).toBeUndefined();
+        yield* opens.open;
+        yield* Fiber.join(opening);
+        expect(yield* Fiber.join(ticking)).toBe(true);
+        expect(host.room).toBe(room);
+        yield* stroll(hub, host, [], 2);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "waits with a tick open to others for another fiber's close as its channel waits to close, and the tick dies as the connection is closed",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* begun();
+        const closes = Latch.makeUnsafe(false);
+        yield* host.open(
+          gated(yield* hub.join(HOST), Latch.makeUnsafe(true), closes),
+          { channel: "hall" }
+        );
+        yield* stroll(hub, host, [], 2);
+        const closing = yield* Effect.forkChild(host.close);
+        yield* aWhile;
+        const ticking = yield* Effect.forkChild(Effect.exit(host.tick()));
+        yield* aWhile;
+        expect(ticking.pollUnsafe()).toBeUndefined();
+        yield* closes.open;
+        yield* Fiber.join(closing);
+        expect(yield* thrown(yield* Fiber.join(ticking))).toThrow(
+          "was used after it was closed"
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "gives the turn to the call that waited for it first, and holds it for that call, so a tick that begins as the call's shut waits for its channel to close waits for it, and plays alone",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* begun();
+        const opens = Latch.makeUnsafe(false);
+        const closes = Latch.makeUnsafe(false);
+        const opening = yield* Effect.forkChild(
+          host.open(gated(yield* hub.join(HOST), opens, closes), {
+            channel: "hall",
+          })
+        );
+        yield* aWhile;
+        const shutting = yield* Effect.forkChild(host.shut);
+        yield* aWhile;
+        yield* opens.open;
+        yield* Fiber.join(opening);
+        yield* aWhile;
+        // The shut has its turn, and its channel waits to close.
+        expect(shutting.pollUnsafe()).toBeUndefined();
+        const ticking = yield* Effect.forkChild(host.tick());
+        yield* aWhile;
+        expect(ticking.pollUnsafe()).toBeUndefined();
+        yield* closes.open;
+        yield* Fiber.join(shutting);
+        expect(yield* Fiber.join(ticking)).toBe(true);
+        expect(host.room).toBeUndefined();
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "dies on a tick that waited for another fiber's shut as its channel waits to close, when a handler on that tick opens it on a room that has the channel open already",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* partyAlone();
+        const closes = Latch.makeUnsafe(false);
+        yield* host.open(
+          gated(yield* hub.join(HOST), Latch.makeUnsafe(true), closes),
+          { channel: "hall" }
+        );
+        const elsewhere = Hub.make({ delay: 1 });
+        const there = yield* elsewhere.join(HOST);
+        yield* there.channel("patio");
+        const shutting = yield* Effect.forkChild(host.shut);
+        yield* aWhile;
+        during.handler = host.open(there, { channel: "patio" });
+        yield* host.app.enqueue(Call);
+        const ticking = yield* Effect.forkChild(Effect.exit(host.tick()));
+        yield* aWhile;
+        expect(ticking.pollUnsafe()).toBeUndefined();
+        yield* closes.open;
+        yield* Fiber.join(shutting);
+        expect(yield* thrown(yield* Fiber.join(ticking))).toThrow(
+          'The room has a channel named "patio" open already'
+        );
+        expect(host.room).toBeUndefined();
+        expect(yield* host.tick()).toBe(true);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "keeps the turn of a tick that runs as another tick that waits for it is interrupted, so a tick after waits for it too, and its peer hears each turn once",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; lead < 80; lead += 4) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const { host, ada } = yield* party(hub);
+              // The first has its turn as it goes on one op at a time.
+              const first = yield* Effect.forkChild(opByOp(host.tick()), {
+                startImmediately: false,
+              });
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              const second = yield* Effect.forkChild(host.tick());
+              yield* Effect.yieldNow;
+              yield* Fiber.interrupt(second);
+              const waited = Exit.isFailure(second.pollUnsafe()!);
+              seen.add(waited ? "waited" : "ticked");
+              const third = yield* Effect.forkChild(Effect.exit(host.tick()));
+              expect(yield* Fiber.join(first)).toBe(true);
+              expect(yield* Fiber.join(third)).toEqual(Exit.succeed(true));
+              yield* stroll(hub, host, [ada], 2);
+              yield* level(hub, host, [ada]);
+              const { tick, hash } = yield* where(host);
+              expect(yield* where(ada)).toMatchObject({
+                tick,
+                hash,
+                drifted: undefined,
+              });
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["waited", "ticked"]));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "passes the turn on to the next that waits when the call it wakes is interrupted, wherever that call is",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; lead < 40; lead++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const host = yield* partyAlone();
+              const opens = Latch.makeUnsafe(false);
+              const room = gated(
+                yield* hub.join(HOST),
+                opens,
+                Latch.makeUnsafe(true)
+              );
+              const opening = yield* Effect.forkChild(
+                host.open(room, { channel: "hall" })
+              );
+              yield* aWhile;
+              // Woken, the shut goes on one op at a time.
+              const shutting = yield* Effect.forkChild(opByOp(host.shut));
+              yield* aWhile;
+              const ticking = yield* Effect.forkChild(host.tick());
+              yield* aWhile;
+              yield* opens.open;
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              yield* Fiber.interrupt(shutting);
+              yield* Fiber.join(opening);
+              expect(yield* Fiber.join(ticking)).toBe(true);
+              seen.add(host.room === undefined ? "shut" : "open");
+              expect([undefined, room]).toContain(host.room);
+              if (host.room === undefined) {
+                yield* host.open(room, { channel: "hall" });
+              }
+              yield* graced(hub, host, "hall");
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["open", "shut"]));
+      }),
+    30_000
   );
 });
 
