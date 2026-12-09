@@ -1209,11 +1209,6 @@ export const order = <E, HU>(
     // The devices first: what the host's own player issues goes on a turn
     // as what the others issue does.
     yield* app.input();
-    if (ended !== undefined) {
-      // It left as the devices were read: the tick its farewell names
-      // doesn't run.
-      return false;
-    }
     for (const action of issued.splice(0)) {
       // A server is in the game for nobody, and the kit alone issues its own.
       if (!playing || kit(action.name)) {
@@ -1279,8 +1274,9 @@ export const order = <E, HU>(
     }
     const exit = yield* Effect.exit(reins.tick(delta));
     if (ended !== undefined) {
-      // It left as the tick ran, from a handler or a system: it left once
-      // the tick ran, and the tick's turn goes before its farewell.
+      // It left as the tick ran, from a handler or a system, one that read
+      // the devices among them: it left once the tick ran, and the tick's
+      // turn goes before its farewell.
       ended = app.time.tick;
     }
     if (Exit.isFailure(exit) && app.time.tick === now) {
@@ -1434,9 +1430,9 @@ export const order = <E, HU>(
     outgoing: () =>
       Effect.suspend(() => {
         if (ended !== undefined) {
-          if (app.phase === "tick") {
-            // It left as a tick runs: its farewell goes after the tick's
-            // turn, once the tick ran.
+          if (app.phase === "tick" || app.phase === "input") {
+            // It left as a tick runs, or as the devices are read before it:
+            // its farewell goes after the tick's turn, once the tick ran.
             return Effect.succeed([]);
           }
           // Once it left, that every peer is gone: to every one, once, to

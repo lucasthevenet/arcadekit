@@ -33,7 +33,26 @@ import { failure, losing } from "./hosts.ts";
 /** What the host runs from a system of its game on its next tick, once. */
 let onTick: Effect.Effect<unknown> | undefined;
 
-/** The game of coins, with a system that runs what `onTick` holds. */
+/** What the host runs as it reads its devices before its next tick, once. */
+let onInput: Effect.Effect<unknown> | undefined;
+
+/** What the host runs as it handles the next `Bid`, once. */
+let onBid: Effect.Effect<unknown> | undefined;
+
+/** An action whose handler runs what `onBid` holds. */
+const Bid = Action.define("f/Bid");
+const bidding = Action.handler(Bid, function* () {
+  const now = onBid;
+  onBid = undefined;
+  if (now !== undefined) {
+    yield* now;
+  }
+});
+
+/**
+ * The game of coins, with systems that run what `onTick` and `onInput`
+ * hold, and a handler that runs what `onBid` does.
+ */
 const Coins = App.define({
   systems: [
     Tally,
@@ -48,8 +67,15 @@ const Coins = App.define({
         yield* now;
       }
     }),
+    System.input("f/OnInput", function* () {
+      const now = onInput;
+      onInput = undefined;
+      if (now !== undefined) {
+        yield* now;
+      }
+    }),
   ] as const,
-  handlers: [drop, take, tip, fire, mint, whisper] as const,
+  handlers: [drop, take, tip, fire, mint, whisper, bidding] as const,
 });
 
 /** The host of the game, "arena", on the channel "hall" of `room`. */
@@ -234,12 +260,59 @@ const ended = (seat: Seat, host: Stood): Ending => ({
 type Farewell =
   | "leaves"
   | "leaves on a tick"
+  | "leaves as it reads its devices"
+  | "leaves as it handles an action"
   | "leaves and lets its room go"
   | "shuts"
   | "shuts on a tick";
 
 const BEHIND = [0, 1, 5, 40] as const;
 const AHEAD = [0, 1, undefined] as const;
+
+/**
+ * The host bids its peers farewell as `how` says, and returns where it
+ * stood then, before it lets its room go if it does.
+ */
+const bid = (how: Farewell, host: Host, hub: Hub.Hub, dice: Rng) =>
+  Effect.gen(function* () {
+    switch (how) {
+      case "leaves":
+      case "leaves and lets its room go":
+        expect(yield* host.leave).toBe(true);
+        break;
+      case "shuts":
+        yield* host.shut;
+        break;
+      case "leaves on a tick":
+      case "leaves as it reads its devices":
+      case "leaves as it handles an action":
+      case "shuts on a tick":
+        // From a handler or a system, the tick it is called in runs, and
+        // its turn goes before the farewell.
+        if (how === "leaves as it reads its devices") {
+          onInput = host.leave;
+        } else if (how === "leaves as it handles an action") {
+          onBid = host.leave;
+          yield* host.app.enqueue(Bid);
+        } else {
+          onTick = how === "shuts on a tick" ? host.shut : host.leave;
+        }
+        hub.step();
+        yield* act(host.app, dice);
+        expect(yield* Effect.orDie(host.tick())).toBe(true);
+        break;
+      default: {
+        const never: never = how;
+        return never;
+      }
+    }
+    return {
+      tick: host.app.time.tick,
+      hash: yield* hashOf(host.app),
+      // A host that shut goes on alone.
+      log: [...host.app.actionLog],
+    } satisfies Stood;
+  });
 
 /**
  * A game of a host and twelve peers over a hub of `seed` that holds each
@@ -292,32 +365,7 @@ const farewell = (
         }
         yield* TestClock.adjust(1000 / HZ);
       }
-      switch (how) {
-        case "leaves":
-        case "leaves and lets its room go":
-          expect(yield* host.leave).toBe(true);
-          break;
-        case "shuts":
-          yield* host.shut;
-          break;
-        case "leaves on a tick":
-        case "shuts on a tick":
-          onTick = how === "shuts on a tick" ? host.shut : host.leave;
-          hub.step();
-          yield* act(host.app, dice);
-          expect(yield* Effect.orDie(host.tick())).toBe(true);
-          break;
-        default: {
-          const never: never = how;
-          return never;
-        }
-      }
-      const last = {
-        tick: host.app.time.tick,
-        hash: yield* hashOf(host.app),
-        // A host that shut goes on alone.
-        log: [...host.app.actionLog],
-      };
+      const last = yield* bid(how, host, hub, dice);
       if (how === "leaves and lets its room go") {
         yield* Scope.close(leaving, Exit.void);
       }
@@ -356,6 +404,8 @@ describe("a peer of a host that bids it farewell", () => {
   for (const [how, holds] of [
     ["leaves", "0 to 2 steps"],
     ["leaves on a tick", "0 to 2 steps"],
+    ["leaves as it reads its devices", "0 to 2 steps"],
+    ["leaves as it handles an action", "0 to 2 steps"],
     ["leaves", "a step"],
     ["leaves on a tick", "a step"],
     ["leaves and lets its room go", "a step"],
@@ -629,4 +679,128 @@ describe("a peer whose host bids it farewell as turns before it never come", () 
         })
       )
   );
+});
+
+/**
+ * Ada comes in, running ahead as `ahead` says, over a hub that holds each
+ * frame `delay` steps, as her host bids its game farewell as `how` says,
+ * `after` ticks after the tick of her save. Returns how she ended: by her
+ * join, or by her tick, and then as she is and as she is to be.
+ */
+const comesAsHostGoes = (
+  how: Farewell,
+  delay: number,
+  after: number,
+  ahead: number | undefined
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const dice = new Rng(after + 1);
+      const hub = Hub.make({ delay });
+      const leaving = yield* Scope.make();
+      yield* Effect.addFinalizer(() => Scope.close(leaving, Exit.void));
+      const host = yield* Effect.flatMap(hub.join("arena"), (room) =>
+        hostOf(room, 600_000)
+      ).pipe(Scope.provide(leaving));
+      let done: Exit.Exit<Peer, unknown> | undefined;
+      yield* Effect.forkChild(
+        Effect.flatMap(
+          Effect.exit(
+            Effect.flatMap(hub.join("ada"), (room) =>
+              joinOf(room, ahead, 600_000)
+            )
+          ),
+          (exit) =>
+            Effect.sync(() => {
+              done = exit;
+            })
+        )
+      );
+      yield* Effect.yieldNow;
+      // The tick of her save, then so many more.
+      for (let counted = -1, step = 0; counted < after; step++) {
+        if (step === 200) {
+          return yield* Effect.die(new Error("ada was never counted"));
+        }
+        hub.step();
+        yield* act(host.app, dice);
+        yield* Effect.orDie(host.tick());
+        if (counted >= 0 || host.stats.saves > 0) {
+          counted++;
+        }
+        yield* TestClock.adjust(1000 / HZ);
+        yield* Effect.yieldNow;
+      }
+      const last = yield* bid(how, host, hub, dice);
+      if (how === "leaves and lets its room go") {
+        yield* Scope.close(leaving, Exit.void);
+      }
+      let ada: Seat | undefined;
+      for (let step = 0; step < 10 * HZ; step++) {
+        hub.step();
+        if (how !== "leaves and lets its room go") {
+          yield* Effect.orDie(host.tick());
+        }
+        if (ada === undefined && done !== undefined) {
+          if (Exit.isFailure(done)) {
+            return { by: "join", failed: failure(done) } as const;
+          }
+          ada = {
+            name: "ada",
+            peer: done.value,
+            start: done.value.app.time.tick,
+          };
+        }
+        if (ada !== undefined) {
+          yield* act(ada.peer.app, dice);
+          const ticked = yield* Effect.exit(ada.peer.tick());
+          if (Exit.isFailure(ticked)) {
+            return {
+              by: "tick",
+              is: yield* ending(ada, failure(ticked)),
+              toBe: ended(ada, last),
+            } as const;
+          }
+        }
+        yield* TestClock.adjust(1000 / HZ);
+        yield* Effect.yieldNow;
+      }
+      return yield* Effect.die(new Error("ada never ended"));
+    })
+  );
+
+describe("a peer that comes in as its host bids it farewell", () => {
+  for (const how of [
+    "leaves",
+    "leaves on a tick",
+    "leaves as it reads its devices",
+    "leaves as it handles an action",
+    "leaves and lets its room go",
+    "shuts",
+    "shuts on a tick",
+  ] as const) {
+    it.effect(
+      `runs the turns that came as it loaded its save, and ends on its host's last tick with its world and its log, when its host ${how} 1 to 3 ticks after its save's tick, or with Session.Dropped by its join, too, when on that tick, running ahead 0, 1 or as it does unless told, over hubs that hold each frame 1 or 2 steps`,
+      () =>
+        Effect.gen(function* () {
+          for (const delay of [1, 2]) {
+            for (let after = 0; after <= 3; after++) {
+              for (const ahead of AHEAD) {
+                const came = yield* comesAsHostGoes(how, delay, after, ahead);
+                if (came.by === "tick") {
+                  expect(came.is).toEqual(came.toBe);
+                } else {
+                  // The farewell came with the last piece of her save.
+                  expect(after).toBe(0);
+                  expect(came.failed).toEqual(
+                    new Session.Dropped({ peer: "ada", host: "arena" })
+                  );
+                }
+              }
+            }
+          }
+        }),
+      60_000
+    );
+  }
 });
