@@ -35,6 +35,7 @@ import {
   DELTA,
 } from "../../arcadekit/test/coinGame.ts";
 import { Hub, Lobby, Room, Session } from "../src/index.ts";
+import { sureOf } from "./hallway.ts";
 import { failure, until } from "./hosts.ts";
 import { End, Match, Party, Rules, Score } from "./party.ts";
 import { players } from "./peers.ts";
@@ -309,6 +310,51 @@ const expectAsHost = ({
   asHost,
 }: Effect.Success<ReturnType<typeof beside>>): void => {
   expect(stood).toEqual(asHost);
+};
+
+/**
+ * Steps the hub and `seat`, which may run past its host, until it is sure of
+ * every tick the host ran, and returns what each is sure of: the host's log
+ * from the tick the peer came in at, and the peer's, each as far as the
+ * host's tick, with the peer's drift, for `expectSureAsHost`.
+ */
+const sureBeside = Effect.fnUntraced(function* (
+  hub: Hub.Hub,
+  host: Seat,
+  seat: Seat
+) {
+  const goal = host.connected.app.time.tick;
+  for (let step = 0; step < 200 && seat.connected.confirmed < goal; step++) {
+    hub.step();
+    yield* Effect.orDie(seat.connected.tick());
+  }
+  return {
+    host: {
+      log: sureOf(
+        host.connected.app.actionLog.filter(
+          (entry) => entry.tick >= seat.start
+        ),
+        goal
+      ),
+      drifted: undefined,
+    },
+    peer: {
+      log: sureOf(seat.connected.app.actionLog, goal),
+      drifted: seat.connected.drifted,
+    },
+  };
+});
+
+/**
+ * Checks that a peer is sure of every tick up to its host's, and ran each as
+ * the host did: its log is the host's up to there, with a hash check on each
+ * tick that says its world was the host's.
+ */
+const expectSureAsHost = ({
+  host,
+  peer,
+}: Effect.Success<ReturnType<typeof sureBeside>>): void => {
+  expect(peer).toEqual(host);
 };
 
 /** The hash of `seat`'s recording, played back alone. */
@@ -1378,7 +1424,7 @@ describe("a match every peer orders, after a lobby", () => {
     () =>
       Effect.gen(function* () {
         for (const seed of [1, 2, 3, 4, 5, 6]) {
-          const [first, second] = yield* Effect.scoped(matches(seed));
+          const [first, second, lobby] = yield* Effect.scoped(matches(seed));
           for (const { atHost, atPeer, seed: held, at } of [first, second]) {
             expect(atPeer).toEqual(atHost);
             expect(atHost.seed).toBe(held);
@@ -1387,6 +1433,7 @@ describe("a match every peer orders, after a lobby", () => {
           }
           expect(second.seed).not.toBe(first.seed);
           expect(second.at[0].hash).not.toBe(first.at[0].hash);
+          expectSureAsHost(lobby);
         }
       })
   );
@@ -1463,8 +1510,7 @@ const matches = Effect.fnUntraced(function* (seed: number) {
     yield* reaching(hub, seats, "gathering");
     return { atHost, atPeer, seed, at };
   });
-  return [
-    yield* played("dunes", "match-1"),
-    yield* played("isles", "match-2"),
-  ] as const;
+  const first = yield* played("dunes", "match-1");
+  const second = yield* played("isles", "match-2");
+  return [first, second, yield* sureBeside(hub, ada, grace)] as const;
 });

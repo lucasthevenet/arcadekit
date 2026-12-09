@@ -355,8 +355,13 @@ export interface Running {
   readonly confirmed: number;
 }
 
-/** What a lobby's systems and handlers ask of the game. */
-type Needs =
+/**
+ * What a lobby's systems and handlers ask of the game they run in, which
+ * provides each: `View.Port` through `View.plugin`, the others itself.
+ *
+ * @category Type-level
+ */
+export type Needs =
   | Action.Actions
   | Events
   | System.Locals
@@ -366,8 +371,16 @@ type Needs =
   | Time
   | World;
 
-/** A lobby's systems, in the order a tick runs them. */
-type Systems<N extends string> = readonly [
+/**
+ * A lobby's systems, as its plugin lists them, each named from the lobby's
+ * `name`: the one that takes back the words of ready as a match ends, the
+ * one that begins a match, the one that gives this peer's part, and the one
+ * that shows a UI the lobby.
+ *
+ * @typeParam N The lobby's name.
+ * @category Type-level
+ */
+export type Systems<N extends string> = readonly [
   System.System<never, World, `${N}.Back`, "update", System.Trigger>,
   System.System<never, Random | Time | World, `${N}.Gather`, "update">,
   System.System<
@@ -385,8 +398,17 @@ type Systems<N extends string> = readonly [
   >,
 ];
 
-/** A lobby's handlers. */
-type Handlers<A, P, N extends string> = readonly [
+/**
+ * A lobby's handlers, as its plugin lists them: of `Session.Joined`,
+ * `Session.Left` and `Session.Resumed`, then of its own actions, each named
+ * from the lobby's `name`.
+ *
+ * @typeParam A The settings.
+ * @typeParam P A member's pick.
+ * @typeParam N The lobby's name.
+ * @category Type-level
+ */
+export type Handlers<A, P, N extends string> = readonly [
   Action.Handler<
     typeof Session.Joined.name,
     void,
