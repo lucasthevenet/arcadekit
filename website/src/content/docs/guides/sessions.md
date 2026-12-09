@@ -459,7 +459,7 @@ In a game a host orders, the host decides that a peer went, and issues `Session.
 - So the host keeps the turns a peer in its game may not have for (⌈P / 16⌉ + 1) × `awayFor` at most, where P is the pieces its save takes: a window of 16 pieces at least each `awayFor` as the peer loads, then `awayFor` for the turns. It sends one peer the window of its save again once a second at most, so a peer that gets nowhere is sent 2 + `awayFor` / 1000 windows of 16 frames at most before the host lets it go.
 - When a peer the host forgot speaks again, the host tells it, once a second at most. Its tick fails with `Session.Dropped`, or its `leave` succeeds with false, and it may join again as a newcomer.
 - A peer that crashes and joins again under its name goes first: `Session.Left` from it, vanished, then `Session.Joined`.
-- The host's `leave` ends the game for every peer, whose tick fails with `Session.Dropped`. Nobody takes its place.
+- The host's `leave` ends the game for every peer, whose tick fails with `Session.Dropped`, or its join, for one still coming in. A host that left and stays on its channel tells each peer that speaks to it the same, once a second at most. Nobody takes its place.
 
 ## Prepare a game for online play
 
