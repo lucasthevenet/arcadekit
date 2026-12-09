@@ -288,7 +288,7 @@ export const next = (lobby: Lobby.Running, room: Room.Room) =>
   });
 ```
 
-A peer that joins runs ahead of its host, by `ahead` ticks, and its world is what it predicts: it may enter `"playing"` with players and a seed its host orders otherwise, and take them back. `Party.match` reads the session's `confirmed` too, and says what the match began with only once this peer is sure of the tick it began on: on the host at once, on a peer once that tick is final. So every peer makes the match from the same players and seed, on a channel named by the tick it began on, since a peer still in the last match goes on speaking on its own. The lobby's game sits in `"playing"` until a peer ends the match there, and the next match is made from another seed.
+A peer that joins runs ahead of its host, by `ahead` ticks, and its world is what it predicts: it may enter `"playing"` with players and a seed its host orders otherwise, and take them back. `Party.match` reads the session's `confirmed` too, and says what the match began with only once this peer is sure the game entered `"playing"` with it, on the tick after the one it began on: on the host once it has run that tick, and on a peer once that tick is final. Till then an action on that tick may keep the game from entering, and the lobby begins the match again from another seed. So every peer makes the match from the same players and seed, on a channel named by the tick it began on, since a peer still in the last match goes on speaking on its own. The lobby's game sits in `"playing"` until a peer ends the match there, and the next match is made from another seed.
 
 ## Read more
 

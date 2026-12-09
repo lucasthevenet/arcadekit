@@ -294,7 +294,9 @@ export type Holding<A, P> = {
   since: FieldDef<number, number[]>;
   /**
    * The tick the match began on, which its seed was mixed on: the game
-   * enters `"playing"` on the next. 0 while no match plays.
+   * enters `"playing"` on the next. 0 while no match plays. A game that sets
+   * `"gathering"` on that next tick keeps the game from entering it, and the
+   * lobby begins the match again on that tick, from another seed.
    */
   began: FieldDef<number, number[]>;
   /** The seed of the match, mixed from the parts: 0 before the first. */
@@ -303,8 +305,9 @@ export type Holding<A, P> = {
 
 /**
  * What a match began with, as `Party.match` reads it once a peer is sure
- * of it: who plays, the seed, the settings, the picks, and the tick it
- * began on. None of it changes while the match plays.
+ * the game entered `"playing"` with it: who plays, the seed, the settings,
+ * the picks, and the tick it began on. None of it changes while the match
+ * plays.
  *
  *   const begun = yield* Party.match(lobby)
  *   if (begun !== undefined) {
@@ -329,8 +332,11 @@ export interface Begun<A, P> {
 }
 
 /**
- * A session a lobby's game runs in, as `Party.match` reads it: its app, and
- * how many of its ticks are final.
+ * The session a lobby's game runs in, as `Party.match` reads it: its app,
+ * and how many of its ticks are final. It is the session of a game a host
+ * orders, `Session.host`, `Session.alone` or `Session.join`: on the host,
+ * each tick it ran is final, and on a peer that joined, each it ran with its
+ * host's turns.
  *
  *   yield* Party.match(yield* Session.join(Arena, room, options))
  *
@@ -339,7 +345,10 @@ export interface Begun<A, P> {
 export interface Running {
   /** The app the game runs in, which it reads. */
   readonly app: Pick<App.Any, "read">;
-  /** The number of its ticks that are final, as `Session.confirmed` says. */
+  /**
+   * The number of its ticks that are final, as `Session.confirmed` says:
+   * ticks 1 to `confirmed` ran as they will stay.
+   */
   readonly confirmed: number;
 }
 
@@ -466,8 +475,8 @@ export interface Lobby<
   ) => Effect.Effect<void, Refused>;
   /**
    * What the match that plays began with, once this peer is sure of the
-   * tick it began on: `undefined` before, and while no match plays. Run it
-   * between ticks.
+   * tick after the one it began on, when the game entered `"playing"`:
+   * `undefined` before, and while no match plays. Run it between ticks.
    */
   readonly match: (
     running: Running
@@ -582,7 +591,7 @@ const drawPart = Effect.flatMap(
  *   past `players.max` fails with `Session.JoinRefused` carrying
  *   `Lobby.Refused`.
  * - `Party.match`, what the match that plays began with, once a peer is
- *   sure of it.
+ *   sure the game entered `"playing"` with it.
  *
  *   const Party = Lobby.plugin({ players: 2, settings: Settings })
  *   const live = yield* Session.host(Duel, room, {
@@ -962,7 +971,9 @@ export const plugin = <
 
   const match = (running: Running) =>
     Effect.map(running.app.read(Singleton.Read(Held)), (held) =>
-      held.began === 0 || running.confirmed < held.began
+      // The game enters "playing" on the tick after the one the match
+      // began on, unless an action on that tick keeps it from entering.
+      held.began === 0 || running.confirmed <= held.began
         ? undefined
         : {
             players: held.players,

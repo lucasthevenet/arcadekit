@@ -190,7 +190,7 @@ describe("a lobby, in a game's world", () => {
   );
 
   it.effect(
-    "says what a match began with to a peer sure of the tick it began on, and nothing before it or once it ends",
+    "says what a match began with to a peer sure of the tick the game entered it on, and nothing before it or once it ends",
     () =>
       Effect.gen(function* () {
         const game = yield* gathering();
@@ -206,22 +206,54 @@ describe("a lobby, in a game's world", () => {
         yield* game.step();
         const began = game.app.time.tick;
         expect(yield* phase(game)).toBe("gathering");
-        expect(yield* sure(began - 1)).toBeUndefined();
-        expect(yield* sure(began)).toEqual({
+        expect((yield* held(game)).began).toBe(began);
+        expect(yield* sure(began)).toBeUndefined();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* sure(began)).toBeUndefined();
+        expect(yield* sure(began + 1)).toEqual({
           players: ["ada", "grace"],
           seed: (yield* held(game)).seed,
           settings: { map: "dunes" },
           picks: { ada: { hero: "knight" }, grace: { hero: "mage" } },
           began,
         });
-        expect((yield* held(game)).began).toBe(began);
-        yield* game.step();
-        expect(yield* phase(game)).toBe("playing");
         yield* game.app.dispatch(End);
         yield* game.step();
         expect(yield* phase(game)).toBe("gathering");
         expect((yield* held(game)).began).toBe(0);
         expect(yield* sure(1_000)).toBeUndefined();
+      })
+  );
+
+  it.effect(
+    "begins a match again from another seed when the game goes back to gathering on the tick it would enter it, and says the one it entered",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        const sure = (confirmed: number) =>
+          Party.match({ app: game.app, confirmed });
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        yield* give(game.app, Party.Part, { ada: 1, grace: 2 });
+        yield* game.step();
+        const first = yield* held(game);
+        // The game goes back to gathering as it would enter the match.
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        const again = yield* held(game);
+        expect(yield* phase(game)).toBe("gathering");
+        expect(again.began).toBe(first.began + 1);
+        expect(again.seed).not.toBe(first.seed);
+        expect(yield* sure(first.began + 1)).toBeUndefined();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* sure(again.began + 1)).toMatchObject({
+          began: again.began,
+          seed: again.seed,
+        });
       })
   );
 
