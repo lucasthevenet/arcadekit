@@ -7,11 +7,11 @@ A game with **several players** runs the same simulation on each player's machin
 
 A single-player game's action log already records exactly that. Each peer plays through a **session**, which shares that log with the other peers.
 
-## A game begins in a lobby
+## Players gather in a lobby
 
-Before a game of several peers begins, its peers agree on who plays, a seed and the game's settings, and every peer makes its session with them. They meet in a **lobby**, which a room of the relay holds: each peer says who it is and when it is ready, any of them may set the settings, and the game begins once each peer in the lobby is ready for the same settings, when that many may play, or once one of them begins it with whoever is there. No one peer chooses the seed: each gives a part of it, and the seed is a hash of every part and the settings. [Lobbies](../guides/lobbies.md) shows how.
+The players of a game a host orders gather between matches in a **lobby**, a plugin of the game: who is in it, the game's settings, what each player picked, and who is ready, all in the game's world, which every peer runs. A match begins once each player is ready for the same settings, when that many may play, or once one of them begins it with whoever is there, on the same tick on every peer. Each player gives a part of the match's randomness, which the lobby mixes, though the last to give one has seen the others', and the host can give any part in any player's name. [Lobbies](../guides/lobbies.md) shows how.
 
-What a lobby agrees on, the sessions check as they check any game: peers that began otherwise stop before they play a tick they are sure of.
+What a lobby holds, the sessions check as they check any game: a peer whose world differs stops on the first tick it is sure of.
 
 ## Lockstep waits for every peer
 

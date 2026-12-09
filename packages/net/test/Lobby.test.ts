@@ -1,735 +1,839 @@
-import { describe, expect, it } from "@effect/vitest";
-import { Driver, Input, Seed, World } from "arcadekit";
-import type { Action } from "arcadekit";
-import { Effect, Fiber, Random, Result, Schema, Stream } from "effect";
-import { TestClock } from "effect/testing";
+/**
+ * A lobby in a game's world, as `Lobby.plugin` makes it: who is in it, the
+ * settings and picks, who is ready, how a match begins and ends, what it
+ * refuses, who it lets in, and what it shows a UI. A test issues each
+ * peer's action as a host applies it, by name and from that peer.
+ */
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
+import { Action, App, Save, Singleton, State, Test, View } from "arcadekit";
+import { Rng } from "arcadekit/Ecs";
+import { Effect, Exit, Scope, Stream } from "effect";
 
-import { thrown } from "../../arcadekit/test/checks.ts";
-import { CoinGame, DELTA, HZ, moves } from "../../arcadekit/test/coinGame.ts";
-import { Drift, Hub, Lobby, Session } from "../src/index.ts";
-import { players } from "./peers.ts";
+import { Lobby, Session } from "../src/index.ts";
+import { failure } from "./hosts.ts";
+import {
+  asks,
+  begun,
+  come,
+  give,
+  go,
+  issue,
+  refused,
+  sent,
+} from "./lobbies.ts";
+import { End, Hero, Match, Party, Rules, Settings } from "./party.ts";
 
-const Settings = Schema.Struct({ map: Schema.String });
-const Hero = Schema.Struct({ hero: Schema.String });
+/** The party's game: its lobby, its rules, and a UI's views. */
+const Gathering = App.define({ plugins: [View.plugin, Party, Rules] });
 
-/** A peer in the hub's room, and in the lobby of it. */
-const joined = (hub: Hub.Hub, me: string, players: number | Lobby.Players) =>
-  Effect.flatMap(hub.join(me), (room) =>
-    Lobby.join(room, { channel: "match", players, settings: Settings })
-  );
+/** The game of the party, begun. */
+const gathering = () => begun(Gathering);
 
-/** Lets the lobbies read what arrived, a step of the network at a time. */
-const wait = Effect.fnUntraced(function* (hub: Hub.Hub, steps = 10) {
-  for (let i = 0; i < steps; i++) {
-    hub.step();
-    yield* TestClock.adjust("20 millis");
-  }
-});
+type Game = Effect.Success<ReturnType<typeof gathering>>;
 
-/** A session of the game the lobby agreed, from its start. */
-const fromStart = <const Others extends readonly string[]>(
-  start: {
-    readonly seed: number;
-    readonly me: string;
-    readonly others: Others;
-  },
-  hashEvery?: number
-) =>
-  Session.make(CoinGame, {
-    me: start.me,
-    others: start.others,
-    hz: HZ,
-    ...(hashEvery === undefined ? {} : { hashEvery }),
-  }).pipe(Seed.withSeed(start.seed));
-
-/** Plays the started peers to rest, and returns each world's hash. */
-const play = Effect.fnUntraced(function* (
-  hub: Hub.Hub,
-  lobbies: readonly Lobby.Lobby<typeof Settings.Type>[],
-  starts: readonly Lobby.Start<typeof Settings.Type>[]
-) {
-  const seats = [];
-  for (const [at, lobby] of lobbies.entries()) {
-    const session = yield* fromStart(starts[at]!, 1).pipe(
-      Effect.provide(Input.layer(Input.makeManualSource()))
-    );
-    const connected = yield* Effect.acquireRelease(
-      lobby.connect(session),
-      (made) => made.close
-    );
-    seats.push({
-      name: lobby.me,
-      app: session.app,
-      session,
-      connected,
-      world: yield* session.app.read(World),
-      hashes: [],
-      source: Input.makeManualSource(),
-    });
-  }
-  const act = players(29);
-  const steps = seats.map((seat) => Driver.fixedStep(seat.connected));
-  for (let i = 0; i < 120; i++) {
-    hub.step();
-    for (const [at, seat] of seats.entries()) {
-      if (i < 80) {
-        yield* act(seat);
-      }
-      yield* steps[at]!(DELTA);
-    }
-  }
-  for (
-    let i = 0;
-    i < 100 && new Set(seats.map((seat) => seat.app.time.tick)).size > 1;
-    i++
-  ) {
-    hub.step();
-    const furthest = Math.max(...seats.map((seat) => seat.app.time.tick));
-    for (const seat of seats) {
-      if (seat.app.time.tick < furthest) {
-        yield* seat.connected.tick();
-      }
-    }
-  }
-  return seats.map((seat) => ({
-    tick: seat.app.time.tick,
-    hash: seat.world.hash(),
-    log: seat.app.actionLog,
-    drifted: seat.session.drifted,
+const held = (game: Game) =>
+  Effect.map(game.app.read(Singleton.Read(Party.Held)), (read) => ({
+    ...read,
   }));
+
+const phase = (game: Game) =>
+  Effect.map(game.app.read(State.Reader(Lobby.Phase)), (read) => read.value);
+
+const match = (game: Game) =>
+  Effect.map(game.app.read(Singleton.Read(Match)), (read) => ({ ...read }));
+
+/** A lobby of ada and grace, with the settings set and a pick each. */
+const gathered = Effect.fnUntraced(function* (game: Game) {
+  yield* come(game.app, "ada", "grace");
+  yield* issue(game.app, "ada", Party.Set, { map: "dunes" });
+  yield* issue(game.app, "ada", Party.Pick, { hero: "knight" });
+  yield* issue(game.app, "grace", Party.Pick, { hero: "mage" });
 });
 
-/** Checks that peers played to the same game, with moves in it. */
-const expectOneGame = (
-  ended: readonly {
-    readonly tick: number;
-    readonly hash: number;
-    readonly log: readonly Action.LogEntry[];
-    readonly drifted: unknown;
-  }[]
-): void => {
-  const [first] = ended;
-  expect(first!.tick).toBeGreaterThan(60);
-  expect(moves(first!.log).length).toBeGreaterThan(10);
-  for (const peer of ended) {
-    expect(peer).toEqual({ ...first, drifted: undefined });
-  }
-};
+/** Ada and grace ready, their parts given, and the match entered. */
+const played = Effect.fnUntraced(function* (
+  game: Game,
+  parts: Readonly<Record<string, number>> = { ada: 1, grace: 2 }
+) {
+  yield* issue(game.app, "ada", Party.Ready);
+  yield* issue(game.app, "grace", Party.Ready);
+  yield* game.step();
+  yield* give(game.app, Party.Part, parts);
+  yield* game.step();
+  yield* game.step();
+});
 
-describe("a lobby", () => {
+describe("a lobby, in a game's world", () => {
   it.effect(
-    "has two peers agree on settings, seats and a seed none of them chose, and play the same game",
+    "holds who came in, in the order they came, and the settings and picks they set",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 4 });
-          const ada = yield* joined(hub, "ada", 2);
-          const grace = yield* joined(hub, "grace", 2);
-          const starting = [
-            yield* Effect.forkChild(ada.start),
-            yield* Effect.forkChild(grace.start),
-          ];
-          yield* wait(hub);
-          expect(grace.members).toEqual(["ada", "grace"]);
-          // Nobody has set the settings: nobody can begin.
-          yield* ada.ready();
-          yield* grace.ready();
-          yield* wait(hub);
-          expect(grace.settings).toBeUndefined();
-          yield* ada.set({ map: "dunes" });
-          yield* wait(hub);
-          // A change of the settings takes back every peer's word.
-          expect(grace.settings).toEqual({ map: "dunes" });
-          expect(grace.waitingFor).toEqual(["ada", "grace"]);
-          yield* grace.ready();
-          yield* wait(hub);
-          expect(ada.waitingFor).toEqual(["ada"]);
-          yield* ada.ready();
-          yield* wait(hub);
-          const starts = [];
-          for (const fiber of starting) {
-            starts.push(yield* Fiber.join(fiber));
-          }
-          const [one, two] = starts as [
-            Lobby.Start<typeof Settings.Type>,
-            Lobby.Start<typeof Settings.Type>,
-          ];
-          expect(one).toEqual({
-            me: "ada",
-            others: ["grace"],
-            seed: two.seed,
-            settings: { map: "dunes" },
-            // A game that takes no pick has none.
-            picks: new Map([
-              ["ada", undefined],
-              ["grace", undefined],
-            ]),
-          });
-          expect(two).toEqual({ ...one, me: "grace", others: ["ada"] });
-          // Run again, it is the same start.
-          expect(yield* ada.start).toEqual(one);
-          // The lobby is done once it has begun.
-          expect(yield* thrown(ada.set({ map: "lakes" }))).toThrow(
-            /lobby\.set was called after the game began/u
-          );
-          expectOneGame(yield* play(hub, [ada, grace], starts));
-        })
-      )
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* come(game.app, "edsger", "ada");
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "ada", Party.Ready);
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada", "grace", "edsger"],
+          settings: { map: "dunes" },
+          picks: { ada: { hero: "knight" }, grace: { hero: "mage" } },
+          ready: ["ada"],
+          players: [],
+        });
+        yield* go(game.app, "ada", true);
+        yield* go(game.app, "grace");
+        expect(yield* held(game)).toMatchObject({
+          members: ["edsger"],
+          ready: [],
+        });
+        expect((yield* held(game)).picks).toEqual({});
+        // The game heard each come and go, as the lobby told it.
+        yield* game.step();
+        const { came, went } = yield* match(game);
+        expect([came, went]).toEqual([
+          ["ada", "grace", "edsger", "ada"],
+          ["ada, vanished", "grace"],
+        ]);
+      })
   );
 
   it.effect(
-    "holds a lobby of three, one of whom leaves before the start, and begins with the one who takes the seat",
+    "begins a match once every member is ready for the settings set last, and plays it once each has given its part",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 8 });
-          const ada = yield* joined(hub, "ada", 3);
-          const grace = yield* joined(hub, "grace", 3);
-          const linus = yield* joined(hub, "linus", 3);
-          const starting = [
-            yield* Effect.forkChild(ada.start),
-            yield* Effect.forkChild(grace.start),
-            yield* Effect.forkChild(linus.start),
-          ];
-          yield* grace.set({ map: "caves" });
-          yield* wait(hub);
-          expect(ada.members).toEqual(["ada", "grace", "linus"]);
-          yield* ada.ready();
-          yield* grace.ready();
-          yield* wait(hub);
-          expect(ada.waitingFor).toEqual(["linus"]);
-          // Linus's socket drops before the start, and he is gone.
-          hub.disconnect("linus");
-          yield* wait(hub);
-          expect(ada.members).toEqual(["ada", "grace"]);
-          expect(grace.waitingFor).toEqual([]);
-          // Two are ready, and the lobby takes three: nobody begins.
-          const edsger = yield* joined(hub, "edsger", 3);
-          starting[2] = yield* Effect.forkChild(edsger.start);
-          yield* wait(hub);
-          expect(edsger.members).toEqual(["ada", "edsger", "grace"]);
-          expect(edsger.settings).toEqual({ map: "caves" });
-          expect(ada.waitingFor).toEqual(["edsger"]);
-          yield* edsger.ready();
-          yield* wait(hub);
-          const starts = [];
-          for (const fiber of starting) {
-            starts.push(yield* Fiber.join(fiber));
-          }
-          for (const [at, start] of starts.entries()) {
-            expect(start.me).toBe(["ada", "grace", "edsger"][at]);
-            expect([start.me, ...start.others].toSorted()).toEqual([
-              "ada",
-              "edsger",
-              "grace",
-            ]);
-            expect(start.seed).toBe(starts[0]!.seed);
-            expect(start.settings).toEqual({ map: "caves" });
-          }
-          expectOneGame(yield* play(hub, [ada, grace, edsger], starts));
-        })
-      )
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        // A change of the settings takes back every word of ready.
+        yield* issue(game.app, "grace", Party.Set, { map: "isles" });
+        expect((yield* held(game)).ready).toEqual([]);
+        yield* issue(game.app, "ada", Party.Ready);
+        // A pick takes back none.
+        yield* issue(game.app, "ada", Party.Pick, { hero: "mage" });
+        yield* game.step();
+        expect((yield* held(game)).players).toEqual([]);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        expect(yield* held(game)).toMatchObject({
+          players: ["ada", "grace"],
+          parts: {},
+          since: game.app.time.tick,
+        });
+        expect(yield* phase(game)).toBe("gathering");
+        // Each player gives its part, once.
+        yield* give(game.app, Party.Part, { ada: 7 });
+        expect(yield* refused(game.app, "ada", Party.Part, { part: 8 })).toBe(
+          "not asked"
+        );
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        yield* give(game.app, Party.Part, { grace: 9 });
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        // It enters the match on the tick after the last part came.
+        yield* game.step();
+        const entered = game.app.time.tick;
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* match(game)).toMatchObject({
+          points: { ada: 0, grace: 0 },
+          map: "isles",
+          began: entered,
+        });
+        expect((yield* held(game)).parts).toEqual({ ada: 7, grace: 9 });
+      })
   );
 
   it.effect(
-    "begins with the three peers in a lobby of 2 to 4 when one of them begins, and each starts with the same players, seed and settings",
+    "holds a match back when a peer comes in on the tick the last member is ready",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 5 });
-          const lobbies = yield* Effect.forEach(
-            ["ada", "edsger", "grace"],
-            (name) => joined(hub, name, { min: 2, max: 4 })
-          );
-          const [ada] = lobbies as [Lobby.Lobby<typeof Settings.Type>];
-          expect(ada.players).toEqual({ min: 2, max: 4 });
-          const starting = yield* Effect.forEach(lobbies, (lobby) =>
-            Effect.forkChild(lobby.start)
-          );
-          yield* ada.set({ map: "caves" });
-          yield* wait(hub);
-          // Nobody said it is ready: the one who begins begins with whoever
-          // is here.
-          expect(ada.waitingFor).toEqual(["ada", "edsger", "grace"]);
-          yield* ada.begin();
-          yield* wait(hub);
-          const starts = yield* Effect.forEach(starting, (fiber) =>
-            Fiber.join(fiber)
-          );
-          const names = ["ada", "edsger", "grace"];
-          for (const [at, start] of starts.entries()) {
-            expect(start).toMatchObject({
-              me: names[at],
-              others: names.filter((name) => name !== names[at]),
-              seed: starts[0]!.seed,
-              settings: { map: "caves" },
-            });
-          }
-          // Begun, a begin does nothing.
-          yield* ada.begin();
-          expectOneGame(yield* play(hub, lobbies, starts));
-        })
-      )
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* come(game.app, "edsger");
+        yield* game.step();
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada", "grace", "edsger"],
+          players: [],
+        });
+        // Once it has picked and is ready, the match begins with it.
+        yield* issue(game.app, "edsger", Party.Pick, { hero: "mage" });
+        yield* issue(game.app, "edsger", Party.Ready);
+        yield* game.step();
+        expect((yield* held(game)).players).toEqual(["ada", "grace", "edsger"]);
+      })
   );
 
   it.effect(
-    "has each peer's pick seen by every peer, and begins with what each player picked last",
+    "goes back to gathering as the game ends a match, with nobody ready and the settings and picks kept",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 6 });
-          const lobbies = yield* Effect.forEach(
-            ["ada", "edsger", "grace"],
-            (me) =>
-              Effect.flatMap(hub.join(me), (room) =>
-                Lobby.join(room, {
-                  channel: "match",
-                  players: { min: 2, max: 4 },
-                  pick: Hero,
-                })
-              )
-          );
-          const [ada, edsger, grace] = lobbies as [
-            Lobby.Lobby<undefined, typeof Hero.Type>,
-            Lobby.Lobby<undefined, typeof Hero.Type>,
-            Lobby.Lobby<undefined, typeof Hero.Type>,
-          ];
-          const starting = yield* Effect.forEach(lobbies, (lobby) =>
-            Effect.forkChild(lobby.start)
-          );
-          yield* ada.pick({ hero: "knight" });
-          yield* grace.pick({ hero: "mage" });
-          yield* wait(hub);
-          expect(edsger.picks).toEqual(
-            new Map([
-              ["ada", { hero: "knight" }],
-              ["edsger", undefined],
-              ["grace", { hero: "mage" }],
-            ])
-          );
-          // One of them hasn't picked: the game can't begin.
-          const refused = yield* Effect.flip(ada.begin());
-          expect(refused.reason).toBe("no pick");
-          yield* edsger.pick({ hero: "rogue" });
-          // A later pick stands for an earlier.
-          yield* grace.pick({ hero: "archer" });
-          yield* wait(hub);
-          const picks = new Map([
-            ["ada", { hero: "knight" }],
-            ["edsger", { hero: "rogue" }],
-            ["grace", { hero: "archer" }],
-          ]);
-          for (const lobby of lobbies) {
-            expect(lobby.picks).toEqual(picks);
-          }
-          yield* ada.begin();
-          yield* wait(hub);
-          const starts = yield* Effect.forEach(starting, (fiber) =>
-            Fiber.join(fiber)
-          );
-          for (const start of starts) {
-            expect(start.picks).toEqual(picks);
-            expect(start.seed).toBe(starts[0]!.seed);
-          }
-        })
-      )
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* played(game);
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada", "grace"],
+          settings: { map: "dunes" },
+          picks: { ada: { hero: "knight" }, grace: { hero: "mage" } },
+          ready: [],
+          players: [],
+        });
+        // And the next match is one more change of state.
+        yield* played(game);
+        expect(yield* phase(game)).toBe("playing");
+      })
   );
 
   it.effect(
-    "begins on every peer's word that it is ready only once each has picked, with the same picks",
+    "says what a match began with to a peer sure of the tick the game entered it on, and nothing before it or once it ends",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 7 });
-          const names = ["ada", "edsger", "grace"];
-          const lobbies = yield* Effect.forEach(names, (me) =>
-            Effect.flatMap(hub.join(me), (room) =>
-              Lobby.join(room, {
-                channel: "match",
-                players: { min: 2, max: 4 },
-                pick: Hero,
-              })
-            )
-          );
-          const [ada, edsger, grace] = lobbies as [
-            Lobby.Lobby<undefined, typeof Hero.Type>,
-            Lobby.Lobby<undefined, typeof Hero.Type>,
-            Lobby.Lobby<undefined, typeof Hero.Type>,
-          ];
-          const starting = yield* Effect.forEach(lobbies, (lobby) =>
-            Effect.forkChild(lobby.start)
-          );
-          yield* ada.pick({ hero: "knight" });
-          yield* edsger.pick({ hero: "rogue" });
-          yield* wait(hub);
-          yield* Effect.forEach(lobbies, (lobby) => lobby.ready());
-          yield* wait(hub);
-          // Each is ready, and grace hasn't picked: nobody begins.
-          expect(ada.waitingFor).toEqual([]);
-          expect(starting.map((fiber) => fiber.pollUnsafe())).toEqual([
-            undefined,
-            undefined,
-            undefined,
-          ]);
-          // Her pick takes back no word: once each has heard it, all begin.
-          yield* grace.pick({ hero: "mage" });
-          yield* wait(hub);
-          const starts = yield* Effect.forEach(starting, (fiber) =>
-            Fiber.join(fiber)
-          );
-          const picks = new Map([
-            ["ada", { hero: "knight" }],
-            ["edsger", { hero: "rogue" }],
-            ["grace", { hero: "mage" }],
-          ]);
-          for (const [at, start] of starts.entries()) {
-            expect(start).toEqual({
-              ...starts[0],
-              me: names[at],
-              others: names.filter((name) => name !== names[at]),
-            });
-          }
-          expect(starts[0]!.picks).toEqual(picks);
-        })
-      )
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        const sure = (confirmed: number) =>
+          Party.match({ app: game.app, confirmed });
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        yield* give(game.app, Party.Part, { ada: 1, grace: 2 });
+        expect(yield* sure(1_000)).toBeUndefined();
+        // The seed is mixed on this tick, and the game plays on the next.
+        yield* game.step();
+        const began = game.app.time.tick;
+        expect(yield* phase(game)).toBe("gathering");
+        expect((yield* held(game)).began).toBe(began);
+        expect(yield* sure(began)).toBeUndefined();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* sure(began)).toBeUndefined();
+        expect(yield* sure(began + 1)).toEqual({
+          players: ["ada", "grace"],
+          seed: (yield* held(game)).seed,
+          settings: { map: "dunes" },
+          picks: { ada: { hero: "knight" }, grace: { hero: "mage" } },
+          began,
+        });
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        expect((yield* held(game)).began).toBe(0);
+        expect(yield* sure(1_000)).toBeUndefined();
+      })
   );
 
   it.effect(
-    "refuses a begin with fewer players than the min, more than the max, or no settings",
+    "begins a match again from another seed when the game goes back to gathering on the tick it would enter it, and says the one it entered",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make();
-          const two = { min: 2, max: 2 };
-          const ada = yield* joined(hub, "ada", two);
-          const tooFew = yield* Effect.flip(ada.begin());
-          expect(tooFew).toBeInstanceOf(Lobby.Refused);
-          expect(tooFew.reason).toBe("too few");
-          yield* joined(hub, "grace", two);
-          yield* wait(hub);
-          expect((yield* Effect.flip(ada.begin())).reason).toBe("no settings");
-          yield* joined(hub, "linus", two);
-          yield* ada.set({ map: "dunes" });
-          yield* wait(hub);
-          expect((yield* Effect.flip(ada.begin())).reason).toBe("too many");
-          expect(
-            yield* thrown(
-              Effect.flatMap(hub.join("edsger"), (room) =>
-                Lobby.join(room, {
-                  channel: "match",
-                  players: { min: 3, max: 2 },
-                })
-              )
-            )
-          ).toThrow(/the min no more than the max, and this one is \{ min: 3/u);
-        })
-      )
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        const sure = (confirmed: number) =>
+          Party.match({ app: game.app, confirmed });
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        yield* give(game.app, Party.Part, { ada: 1, grace: 2 });
+        yield* game.step();
+        const first = yield* held(game);
+        // The game goes back to gathering as it would enter the match.
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        const again = yield* held(game);
+        expect(yield* phase(game)).toBe("gathering");
+        expect(again.began).toBe(first.began + 1);
+        expect(again.seed).not.toBe(first.seed);
+        expect(yield* sure(first.began + 1)).toBeUndefined();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* sure(again.began + 1)).toMatchObject({
+          began: again.began,
+          seed: again.seed,
+        });
+      })
+  );
+
+  it.effect("begins with whoever is in it, ready or not", () =>
+    Effect.gen(function* () {
+      const game = yield* gathering();
+      yield* gathered(game);
+      yield* issue(game.app, "grace", Party.Begin);
+      expect((yield* held(game)).players).toEqual(["ada", "grace"]);
+      // Edsger came as it began: a member, who plays the next.
+      yield* come(game.app, "edsger");
+      yield* give(game.app, Party.Part, { ada: 1, grace: 2 });
+      expect(yield* refused(game.app, "edsger", Party.Part, { part: 3 })).toBe(
+        "not asked"
+      );
+      yield* game.step();
+      yield* game.step();
+      expect(yield* phase(game)).toBe("playing");
+      expect(yield* held(game)).toMatchObject({
+        members: ["ada", "grace", "edsger"],
+        players: ["ada", "grace"],
+      });
+    })
   );
 
   it.effect(
-    "hands a reader of its changes each change to the room, with nobody waiting for the start",
+    "plays a match without a player that went as the parts came, which plays the next",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make();
-          const ada = yield* joined(hub, "ada", 2);
-          const heard: unknown[] = [];
-          const reading = yield* Effect.forkChild(
-            Stream.runForEach(
-              ada.changes,
-              ({ members, settings, waitingFor }) =>
-                Effect.sync(() => {
-                  heard.push([members, settings, waitingFor]);
-                })
-            ),
-            { startImmediately: true }
-          );
-          // At once, as the lobby has it now.
-          yield* Effect.yieldNow;
-          expect(heard).toEqual([[["ada"], undefined, ["ada"]]]);
-          const grace = yield* joined(hub, "grace", 2);
-          yield* wait(hub);
-          yield* grace.set({ map: "dunes" });
-          yield* wait(hub);
-          yield* grace.ready();
-          yield* wait(hub);
-          hub.disconnect("grace");
-          yield* wait(hub);
-          expect(heard).toEqual([
-            [["ada"], undefined, ["ada"]],
-            [["ada", "grace"], undefined, ["ada", "grace"]],
-            [["ada", "grace"], { map: "dunes" }, ["ada", "grace"]],
-            [["ada", "grace"], { map: "dunes" }, ["ada"]],
-            [["ada"], { map: "dunes" }, ["ada"]],
-          ]);
-          // Once it ends, it hears no more.
-          yield* Fiber.interrupt(reading);
-          yield* ada.ready();
-          expect(ada.waitingFor).toEqual([]);
-          expect(heard).toHaveLength(5);
-        })
-      )
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        const scope = yield* Scope.make();
+        const pull = yield* Stream.toPull(game.ui.changes(Party.View)).pipe(
+          Scope.provide(scope)
+        );
+        yield* pull;
+        yield* gathered(game);
+        yield* come(game.app, "edsger");
+        yield* issue(game.app, "edsger", Party.Pick, { hero: "mage" });
+        yield* issue(game.app, "edsger", Party.Begin);
+        yield* give(game.app, Party.Part, { ada: 1, edsger: 3 });
+        // Edsger's program crashes, and it comes back under its name: a
+        // member, with no part in the match and no pick.
+        yield* go(game.app, "edsger", true);
+        yield* come(game.app, "edsger");
+        expect(
+          yield* refused(game.app, "edsger", Party.Part, { part: 4 })
+        ).toBe("not asked");
+        yield* game.step();
+        expect(yield* pull).toMatchObject([
+          {
+            phase: "starting",
+            players: ["ada", "grace"],
+            waitingFor: ["grace"],
+          },
+        ]);
+        yield* Scope.close(scope, Exit.void);
+        expect((yield* held(game)).parts).toEqual({ ada: 1 });
+        yield* give(game.app, Party.Part, { grace: 2 });
+        yield* game.step();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada", "grace", "edsger"],
+          players: ["ada", "grace"],
+        });
+        expect((yield* held(game)).picks).toEqual({
+          ada: { hero: "knight" },
+          grace: { hero: "mage" },
+        });
+        // The next it plays.
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        yield* issue(game.app, "edsger", Party.Pick, { hero: "mage" });
+        yield* issue(game.app, "edsger", Party.Begin);
+        expect((yield* held(game)).players).toEqual(["ada", "grace", "edsger"]);
+      })
   );
 
   it.effect(
-    "hands the room as a Stream: the room now, then a second peer's join, until the game begins, when it ends",
+    "gathers again once fewer than may play are left as the parts come, with those that were ready still ready",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make();
-          const ada = yield* joined(hub, "ada", 2);
-          const reading = yield* Effect.forkChild(
-            Stream.runCollect(ada.changes),
-            { startImmediately: true }
-          );
-          const grace = yield* joined(hub, "grace", 2);
-          yield* wait(hub);
-          yield* grace.set({ map: "dunes" });
-          yield* wait(hub);
-          yield* Effect.all([ada.ready(), grace.ready()]);
-          yield* wait(hub);
-          yield* ada.start;
-          // The game has begun: the Stream has ended, with every room read.
-          const rooms = yield* Fiber.join(reading);
-          expect(rooms[0]).toEqual({
-            members: ["ada"],
-            settings: undefined,
-            picks: new Map([["ada", undefined]]),
-            waitingFor: ["ada"],
-          });
-          expect(rooms[1]).toEqual({
-            members: ["ada", "grace"],
-            settings: undefined,
-            picks: new Map([
-              ["ada", undefined],
-              ["grace", undefined],
-            ]),
-            waitingFor: ["ada", "grace"],
-          });
-          expect(rooms.at(-1)).toMatchObject({
-            members: ["ada", "grace"],
-            settings: { map: "dunes" },
-            waitingFor: [],
-          });
-          // Started after the game began, it hands the room and ends.
-          expect(yield* Stream.runCollect(ada.changes)).toHaveLength(1);
-        })
-      )
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        yield* give(game.app, Party.Part, { ada: 5 });
+        yield* go(game.app, "grace", true);
+        yield* game.step();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: [],
+          ready: ["ada"],
+        });
+        expect((yield* held(game)).parts).toEqual({});
+        // Grace comes back and picks: a Begin asks each player anew.
+        yield* come(game.app, "grace");
+        yield* issue(game.app, "grace", Party.Pick, { hero: "mage" });
+        yield* game.step();
+        expect((yield* held(game)).players).toEqual([]);
+        yield* issue(game.app, "grace", Party.Begin);
+        const since = (yield* held(game)).since;
+        expect(yield* held(game)).toMatchObject({ players: ["ada", "grace"] });
+        expect((yield* held(game)).parts).toEqual({});
+        yield* give(game.app, Party.Part, { ada: 6, grace: 7 });
+        yield* game.step();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* held(game)).toMatchObject({
+          since,
+          parts: { ada: 6, grace: 7 },
+        });
+      })
   );
 
   it.effect(
-    "tells a peer that joins a room whose game has begun that it is full",
+    "keeps who plays a match, and their picks, as one goes and comes back while it plays, and tells the game",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make();
-          const ada = yield* joined(hub, "ada", 2);
-          const grace = yield* joined(hub, "grace", 2);
-          const starting = [
-            yield* Effect.forkChild(ada.start),
-            yield* Effect.forkChild(grace.start),
-          ];
-          yield* ada.set({ map: "dunes" });
-          yield* wait(hub, 3);
-          yield* ada.ready();
-          yield* grace.ready();
-          yield* wait(hub, 3);
-          const starts = [];
-          for (const fiber of starting) {
-            starts.push(yield* Fiber.join(fiber));
-          }
-          const late = yield* joined(hub, "linus", 2);
-          const refused = yield* Effect.forkChild(Effect.flip(late.start));
-          const sessions = [];
-          for (const [at, lobby] of [ada, grace].entries()) {
-            const session = yield* fromStart(starts[at]!);
-            sessions.push(yield* lobby.connect(session));
-          }
-          for (let i = 0; i < 5; i++) {
-            hub.step();
-            for (const connected of sessions) {
-              yield* connected.tick();
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* played(game);
+        const picks = { ada: { hero: "knight" }, grace: { hero: "mage" } };
+        yield* go(game.app, "grace");
+        yield* game.step();
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: ["ada", "grace"],
+        });
+        expect((yield* held(game)).picks).toEqual(picks);
+        expect((yield* match(game)).went).toEqual(["grace"]);
+        yield* come(game.app, "grace");
+        yield* go(game.app, "grace", true);
+        yield* game.step();
+        expect((yield* held(game)).players).toEqual(["ada", "grace"]);
+        expect((yield* held(game)).picks).toEqual(picks);
+        // The match is over: the pick of one that went goes.
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: [],
+          began: 0,
+        });
+        expect((yield* held(game)).picks).toEqual({ ada: { hero: "knight" } });
+        // And a member that goes while it gathers takes its pick with it.
+        yield* come(game.app, "grace");
+        yield* issue(game.app, "grace", Party.Pick, { hero: "mage" });
+        yield* go(game.app, "grace");
+        expect((yield* held(game)).picks).toEqual({ ada: { hero: "knight" } });
+      })
+  );
+
+  it.effect(
+    "takes out every member, vanished, as a game begun from a save goes on while it gathers or the parts come, and keeps the settings",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        yield* give(game.app, Party.Part, { ada: 1 });
+        // The host goes on from a save of this game: it issues
+        // Session.Resumed, then its own Session.Joined.
+        yield* issue(game.app, "ada", Session.Resumed);
+        yield* come(game.app, "ada");
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: [],
+          ready: [],
+          settings: { map: "dunes" },
+        });
+        expect((yield* held(game)).parts).toEqual({});
+        expect((yield* held(game)).picks).toEqual({});
+        expect((yield* match(game)).went).toEqual([
+          "ada, vanished",
+          "grace, vanished",
+        ]);
+        expect((yield* match(game)).came).toEqual(["ada", "grace", "ada"]);
+      })
+  );
+
+  it.effect(
+    "keeps who plays a match, and their picks, until it ends, as a game begun from a save goes on while it plays",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* played(game);
+        const picks = { ada: { hero: "knight" }, grace: { hero: "mage" } };
+        yield* issue(game.app, "ada", Session.Resumed);
+        yield* come(game.app, "ada");
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: ["ada", "grace"],
+          ready: [],
+        });
+        expect((yield* held(game)).picks).toEqual(picks);
+        // The match is over: the pick of one that isn't back goes.
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: [],
+          began: 0,
+          settings: { map: "dunes" },
+        });
+        expect((yield* held(game)).picks).toEqual({ ada: { hero: "knight" } });
+      })
+  );
+
+  it.effect(
+    "has a pick for each player of a match, who don't change while it plays, whatever comes and goes",
+    () =>
+      Effect.gen(function* () {
+        let matches = 0;
+        const broken: string[] = [];
+        for (let seed = 1; seed <= 40; seed++) {
+          const dice = new Rng(seed);
+          const game = yield* gathering();
+          const { app } = game;
+          let playing: readonly string[] | undefined;
+          for (let step = 0; step < 300; step++) {
+            const now = yield* held(game);
+            const name = ["ada", "grace", "edsger", "barbara"][dice.int(0, 3)]!;
+            const roll = dice.int(0, 99);
+            if (roll < 12) {
+              if ((yield* asks(Party.admit, app, name)) === "in") {
+                yield* come(app, name);
+              }
+            } else if (roll < 22) {
+              if (now.members.includes(name)) {
+                yield* go(app, name, roll < 17);
+              }
+            } else if (roll < 30) {
+              yield* sent(app, name, Party.Set, {
+                map: dice.int(0, 1) === 0 ? "dunes" : "isles",
+              });
+            } else if (roll < 45) {
+              yield* sent(app, name, Party.Pick, { hero: "knight" });
+            } else if (roll < 65) {
+              yield* sent(app, name, Party.Ready);
+            } else if (roll < 70) {
+              yield* sent(app, name, Party.Begin);
+            } else if (roll < 73) {
+              yield* app.dispatch(End);
             }
-            yield* TestClock.adjust("20 millis");
-          }
-          expect(yield* Fiber.join(refused)).toEqual(
-            new Lobby.Full({ players: ["ada", "grace"] })
-          );
-        })
-      )
-  );
-
-  it.effect(
-    "connects only a session made from its start, once it has begun",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make();
-          const room = yield* hub.join("ada");
-          const ada = yield* Lobby.join(room, { channel: "match", players: 1 });
-          // Refused where it is written, and not run: each match's lobby
-          // takes a name of its own.
-          // @ts-expect-error a lobby is given the name of its channel
-          void Lobby.join(room, { players: 1 });
-          const alone = yield* Session.make(CoinGame, {
-            me: "ada",
-            others: [],
-
-            hz: HZ,
-          }).pipe(Seed.withSeed(1));
-          expect(yield* thrown(ada.connect(alone))).toThrow(
-            /lobby\.connect was called before the game began/u
-          );
-          yield* ada.ready();
-          const start = yield* ada.start;
-          expect(start).toMatchObject({ me: "ada", others: [] });
-          expect(start.settings).toBeUndefined();
-          const other = yield* Session.make(CoinGame, {
-            me: "ada",
-            others: ["grace"],
-
-            hz: HZ,
-          }).pipe(Seed.withSeed(start.seed));
-          expect(yield* thrown(ada.connect(other))).toThrow(
-            /was given a session of ada, grace as "ada", and the lobby began with ada as "ada"/u
-          );
-          expect(
-            yield* thrown(Lobby.join(room, { players: 0, channel: "another" }))
-          ).toThrow(/A lobby's players are a whole number from 1/u);
-          const connected = yield* ada.connect(yield* fromStart(start));
-          expect(yield* connected.tick()).toBe(true);
-        })
-      )
-  );
-
-  it.effect(
-    "makes the seed of the settings too, so peers that began with other settings stop as drifted",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          // Two rooms of the same two peers, with the same parts of the seed,
-          // that agree on two maps.
-          const startIn = (map: string) =>
-            Effect.gen(function* () {
-              const hub = Hub.make();
-              const lobbies = yield* Effect.forEach(["ada", "grace"], (name) =>
-                joined(hub, name, 2).pipe(Random.withSeed(name))
-              );
-              const starting = yield* Effect.forEach(lobbies, (lobby) =>
-                Effect.forkChild(lobby.start)
-              );
-              yield* lobbies[0]!.set({ map });
-              yield* wait(hub, 3);
-              yield* Effect.forEach(lobbies, (lobby) => lobby.ready());
-              yield* wait(hub, 3);
-              return yield* Effect.forEach(starting, (fiber) =>
-                Fiber.join(fiber)
-              );
-            });
-          const dunes = yield* startIn("dunes");
-          const again = yield* startIn("dunes");
-          const lakes = yield* startIn("lakes");
-          expect(again[0]!.seed).toBe(dunes[0]!.seed);
-          expect(lakes[0]!.seed).not.toBe(dunes[0]!.seed);
-          // Ada plays on the dunes, and grace by the lakes.
-          const hub = Hub.make();
-          const sessions = yield* Effect.forEach(
-            [dunes[0]!, lakes[1]!],
-            (start) =>
-              Effect.gen(function* () {
-                const session = yield* fromStart(start, 1);
-                return yield* Session.connect(
-                  session,
-                  yield* hub.join(start.me),
-                  { channel: "game" }
-                );
-              })
-          );
-          const stopped: unknown[] = [];
-          for (let i = 0; i < 20 && stopped.length === 0; i++) {
-            hub.step();
-            for (const connected of sessions) {
-              const ticked = yield* Effect.result(connected.tick());
-              if (Result.isFailure(ticked)) {
-                stopped.push(ticked.failure);
+            // Each player in the lobby gives its part, some of them late.
+            for (const player of now.players) {
+              if (
+                now.members.includes(player) &&
+                !Object.hasOwn(now.parts, player) &&
+                dice.int(0, 2) === 0
+              ) {
+                yield* sent(app, player, Party.Part, { part: dice.int(0, 99) });
               }
             }
+            yield* game.step();
+            const after = yield* held(game);
+            if ((yield* phase(game)) !== "playing") {
+              playing = undefined;
+              continue;
+            }
+            if (playing === undefined) {
+              matches++;
+              playing = after.players;
+            }
+            if (after.players.join() !== playing.join()) {
+              broken.push(
+                `${seed}: ${playing.join()} became ${after.players.join()}`
+              );
+            }
+            for (const player of after.players) {
+              if (!Object.hasOwn(after.picks, player)) {
+                broken.push(`${seed}: no pick of ${player}`);
+              }
+            }
+            if (after.players.length < Party.players.min) {
+              broken.push(`${seed}: ${after.players.length} play`);
+            }
           }
-          expect(stopped[0]).toBeInstanceOf(Drift.Drifted);
-          // On the state they began from, before any tick.
-          expect((stopped[0] as Drift.Drifted).tick).toBe(0);
-        })
-      )
+        }
+        expect(broken).toEqual([]);
+        expect(matches).toBeGreaterThan(40);
+      })
+  );
+
+  it.effect("refuses each action it can't take, and says why", () =>
+    Effect.gen(function* () {
+      const game = yield* gathering();
+      const { app } = game;
+      yield* come(app, "ada");
+      expect(yield* refused(app, "ada", Party.Begin)).toBe("too few");
+      yield* come(app, "grace");
+      expect(yield* refused(app, "ada", Party.Begin)).toBe("no settings");
+      yield* issue(app, "ada", Party.Set, { map: "dunes" });
+      yield* issue(app, "ada", Party.Pick, { hero: "knight" });
+      expect(yield* refused(app, "ada", Party.Begin)).toBe("no pick");
+      yield* issue(app, "grace", Party.Pick, { hero: "mage" });
+      yield* come(app, "edsger", "barbara");
+      yield* issue(app, "edsger", Party.Pick, { hero: "mage" });
+      yield* issue(app, "barbara", Party.Pick, { hero: "mage" });
+      expect(yield* refused(app, "ada", Party.Begin)).toBe("too many");
+      yield* go(app, "barbara");
+      // From a peer that isn't a member: a server, or one that watches.
+      for (const action of [Party.Ready, Party.Begin]) {
+        expect(yield* refused(app, "server", action)).toBe("not in the lobby");
+      }
+      expect(yield* refused(app, "server", Party.Set, { map: "isles" })).toBe(
+        "not in the lobby"
+      );
+      expect(
+        yield* refused(app, "server", Party.Pick, { hero: "knight" })
+      ).toBe("not in the lobby");
+      expect(yield* refused(app, "server", Party.Part, { part: 1 })).toBe(
+        "not asked"
+      );
+      // Once a match has begun, nothing of the lobby changes.
+      yield* issue(app, "edsger", Party.Begin);
+      for (const name of ["ada", "grace", "edsger"]) {
+        expect(yield* refused(app, name, Party.Set, { map: "isles" })).toBe(
+          "begun"
+        );
+        expect(yield* refused(app, name, Party.Pick, { hero: "knight" })).toBe(
+          "begun"
+        );
+        expect(yield* refused(app, name, Party.Ready)).toBe("begun");
+        expect(yield* refused(app, name, Party.Begin)).toBe("begun");
+      }
+      yield* give(app, Party.Part, { ada: 1, grace: 2, edsger: 3 });
+      yield* game.step();
+      yield* game.step();
+      expect(yield* phase(game)).toBe("playing");
+      expect(yield* refused(app, "ada", Party.Set, { map: "isles" })).toBe(
+        "begun"
+      );
+      expect(yield* refused(app, "ada", Party.Pick, { hero: "knight" })).toBe(
+        "begun"
+      );
+      expect(yield* refused(app, "ada", Party.Ready)).toBe("begun");
+      expect(yield* refused(app, "ada", Party.Part, { part: 1 })).toBe(
+        "not asked"
+      );
+      expect((yield* held(game)).settings).toEqual({ map: "dunes" });
+    })
+  );
+
+  it.effect("takes a part of 32 bits, and no other", () =>
+    Effect.gen(function* () {
+      const game = yield* gathering();
+      yield* gathered(game);
+      yield* issue(game.app, "ada", Party.Begin);
+      for (const part of [-1, 4_294_967_296, 1.5]) {
+        expect(
+          failure(
+            yield* Effect.exit(
+              game.app.dispatchByName(Party.Part.name, { part }, "ada")
+            )
+          )
+        ).toBeInstanceOf(Action.InvalidPayload);
+      }
+      yield* give(game.app, Party.Part, { ada: 4_294_967_295, grace: 0 });
+      expect((yield* held(game)).parts).toEqual({
+        ada: 4_294_967_295,
+        grace: 0,
+      });
+    })
   );
 
   it.effect(
-    "begins a peer that lost what a player began with, on the player's next word, and never leaves it waiting",
+    "draws a match from the parts its players gave, and from the world",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const hub = Hub.make({ delay: 1 });
-          const ada = yield* joined(hub, "ada", 2);
-          const grace = yield* joined(hub, "grace", 2);
-          const graceStarts = yield* Effect.forkChild(grace.start);
-          yield* ada.set({ map: "dunes" });
-          yield* wait(hub, 3);
-          yield* grace.ready();
-          yield* wait(hub, 3);
-          // Ada is the last to say she is ready, and begins at once.
-          yield* ada.ready();
-          const begun = yield* ada.start;
-          // Her word that she is ready, what she began with and her
-          // session's first messages are lost on their way to grace.
-          hub.disconnect("ada");
-          const connected = yield* Effect.acquireRelease(
-            ada.connect(yield* fromStart(begun, 1)),
-            (made) => made.close
-          );
-          for (let i = 0; i < 5; i++) {
-            yield* connected.tick();
-            yield* wait(hub, 1);
-          }
-          expect(grace.members).toEqual(["grace"]);
-          expect(grace.waitingFor).toEqual([]);
-          // Ada comes back: as soon as her connection hears the room, she
-          // says what she began with, and grace begins with it.
-          hub.reconnect("ada");
-          yield* connected.tick();
-          yield* wait(hub, 1);
-          yield* connected.tick();
-          yield* wait(hub, 1);
-          const started = yield* Fiber.join(graceStarts);
-          expect(started).toEqual({
-            ...begun,
-            me: "grace",
-            others: ["ada"],
-          });
-          // And she plays the game ada plays, from what ada sent meanwhile.
-          const theirs = yield* grace.connect(yield* fromStart(started, 1));
-          for (let i = 0; i < 30; i++) {
-            hub.step();
-            yield* connected.tick();
-            yield* theirs.tick();
-          }
-          for (
-            let i = 0;
-            i < 20 && theirs.app.time.tick !== connected.app.time.tick;
-            i++
-          ) {
-            hub.step();
-            yield* (
-              theirs.app.time.tick < connected.app.time.tick
-                ? theirs
-                : connected
-            ).tick();
-          }
-          expect(theirs.app.time.tick).toBe(connected.app.time.tick);
-          expect(theirs.app.time.tick).toBeGreaterThan(20);
-          expect((yield* theirs.app.read(World)).hash()).toBe(
-            (yield* connected.app.read(World)).hash()
-          );
-          expect(theirs.drifted).toBeUndefined();
-        })
-      )
+      Effect.gen(function* () {
+        const drawn = Effect.fnUntraced(function* (
+          parts: Readonly<Record<string, number>>
+        ) {
+          const game = yield* gathering();
+          yield* gathered(game);
+          yield* played(game, parts);
+          const first = (yield* match(game)).drawn;
+          yield* game.app.dispatch(End);
+          yield* game.step();
+          yield* played(game, parts);
+          return [first, (yield* match(game)).drawn];
+        });
+        const [first, second] = yield* drawn({ ada: 1, grace: 2 });
+        // The same parts draw the same, and another part another draw.
+        expect(yield* drawn({ ada: 1, grace: 2 })).toEqual([first, second]);
+        expect((yield* drawn({ ada: 1, grace: 3 }))[0]).not.toBe(first);
+        expect((yield* drawn({ ada: 2, grace: 1 }))[0]).not.toBe(first);
+        // Two matches with the same parts draw differently.
+        expect(second).not.toBe(first);
+      })
   );
+
+  it.effect(
+    "is in a save taken while it gathers, and a game loaded from it plays on",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* game.step();
+        const save = yield* Save.make(game.app);
+        const loaded = yield* Test.make(Gathering, { save });
+        expect(yield* held(loaded)).toEqual(yield* held(game));
+        expect(yield* phase(loaded)).toBe("gathering");
+        yield* issue(loaded.app, "grace", Party.Ready);
+        yield* loaded.step();
+        expect((yield* held(loaded)).players).toEqual(["ada", "grace"]);
+      })
+  );
+
+  it.effect("shows a UI each change of the lobby", () =>
+    Effect.gen(function* () {
+      const game = yield* gathering();
+      const scope = yield* Scope.make();
+      const pull = yield* Stream.toPull(game.ui.changes(Party.View)).pipe(
+        Scope.provide(scope)
+      );
+      expect(yield* pull).toEqual([Party.View.initial]);
+      yield* gathered(game);
+      yield* game.step();
+      expect(yield* pull).toEqual([
+        {
+          phase: "gathering",
+          members: ["ada", "grace"],
+          leader: "ada",
+          settings: { map: "dunes" },
+          picks: { ada: { hero: "knight" }, grace: { hero: "mage" } },
+          ready: [],
+          waitingFor: ["ada", "grace"],
+          players: [],
+        },
+      ]);
+      yield* issue(game.app, "grace", Party.Ready);
+      yield* game.step();
+      expect(yield* pull).toMatchObject([
+        { phase: "gathering", ready: ["grace"], waitingFor: ["ada"] },
+      ]);
+      yield* issue(game.app, "ada", Party.Ready);
+      yield* game.step();
+      expect(yield* pull).toMatchObject([
+        {
+          phase: "starting",
+          players: ["ada", "grace"],
+          waitingFor: ["ada", "grace"],
+        },
+      ]);
+      yield* give(game.app, Party.Part, { grace: 1 });
+      yield* game.step();
+      expect(yield* pull).toMatchObject([
+        { phase: "starting", waitingFor: ["ada"] },
+      ]);
+      yield* give(game.app, Party.Part, { ada: 2 });
+      yield* game.step();
+      yield* game.step();
+      expect(yield* pull).toMatchObject([
+        { phase: "playing", players: ["ada", "grace"], waitingFor: [] },
+      ]);
+      yield* Scope.close(scope, Exit.void);
+    })
+  );
+});
+
+describe("who a lobby lets in", () => {
+  it.effect(
+    "refuses a peer once the lobby holds the most that play, and lets in one that watches",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* come(game.app, "ada", "grace");
+        expect(yield* asks(Party.admit, game.app, "edsger")).toBe("in");
+        yield* come(game.app, "edsger");
+        expect(yield* asks(Party.admit, game.app, "barbara")).toBe("too many");
+        expect(yield* asks(Party.admit, game.app, "barbara", true)).toBe("in");
+        // A member that comes back under its name is let in.
+        expect(yield* asks(Party.admit, game.app, "grace")).toBe("in");
+      })
+  );
+
+  it.effect(
+    "counts each peer it let in until it comes in, or until the host's tick after next, when its place is free",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* come(game.app, "ada");
+        // The host hands the two it lets in over on its next tick, or the
+        // one after.
+        expect(yield* asks(Party.admit, game.app, "edsger")).toBe("in");
+        expect(yield* asks(Party.admit, game.app, "barbara")).toBe("in");
+        expect(yield* asks(Party.admit, game.app, "grace")).toBe("too many");
+        yield* game.step();
+        // Edsger came in, and counts once. Barbara hasn't yet.
+        yield* come(game.app, "edsger");
+        expect(yield* asks(Party.admit, game.app, "grace")).toBe("too many");
+        yield* game.step();
+        // Barbara never took her place, and it is free.
+        expect(yield* asks(Party.admit, game.app, "grace")).toBe("in");
+        expect(yield* asks(Party.admit, game.app, "barbara")).toBe("too many");
+      })
+  );
+
+  it.effect("lets a peer in while a match plays, by default", () =>
+    Effect.gen(function* () {
+      const game = yield* gathering();
+      yield* gathered(game);
+      yield* played(game);
+      expect(yield* asks(Party.admit, game.app, "edsger")).toBe("in");
+    })
+  );
+});
+
+describe("a lobby's types", () => {
+  it("are those of the schemas of its settings and its pick", () => {
+    type Chosen = typeof Settings.Type;
+    type Picked = typeof Hero.Type;
+    expectTypeOf(Party.Set).toEqualTypeOf<
+      Action.Action<"arcadekit/Lobby.Set", Chosen, Lobby.Refused>
+    >();
+    expectTypeOf(Party.Pick).toEqualTypeOf<
+      Action.Action<"arcadekit/Lobby.Pick", Picked, Lobby.Refused>
+    >();
+    expectTypeOf(Party.Ready).toEqualTypeOf<
+      Action.Action<"arcadekit/Lobby.Ready", void, Lobby.Refused>
+    >();
+    expectTypeOf(Party.Begin).toEqualTypeOf<
+      Action.Action<"arcadekit/Lobby.Begin", void, Lobby.Refused>
+    >();
+    expectTypeOf(Party.Part).toEqualTypeOf<
+      Action.Action<
+        "arcadekit/Lobby.Part",
+        { readonly part: number },
+        Lobby.Refused
+      >
+    >();
+    expectTypeOf(Party.View).toEqualTypeOf<
+      View.View<Lobby.Room<Chosen, Picked>>
+    >();
+    expectTypeOf<Singleton.Read<typeof Party.Held.component.schema>>()
+      .toHaveProperty("settings")
+      .toEqualTypeOf<Chosen | undefined>();
+    expectTypeOf<Singleton.Read<typeof Party.Held.component.schema>>()
+      .toHaveProperty("picks")
+      .toEqualTypeOf<Readonly<Record<string, Picked>>>();
+    expectTypeOf(Party.entry).toEqualTypeOf<
+      Session.Entry<undefined, Lobby.Refused>
+    >();
+    expectTypeOf(Party.admit<never, never>).returns.toEqualTypeOf<
+      Effect.Effect<void, Lobby.Refused>
+    >();
+    // Without settings and a pick, each is undefined.
+    expectTypeOf<Lobby.Lobby["Set"]>().toEqualTypeOf<
+      Action.Action<"arcadekit/Lobby.Set", undefined, Lobby.Refused>
+    >();
+    expectTypeOf<Lobby.Lobby["View"]>().toEqualTypeOf<
+      View.View<Lobby.Room<undefined, undefined>>
+    >();
+  });
+
+  it("throws for players that aren't a whole number from 1, or a min and a max of them", () => {
+    for (const players of [
+      0,
+      1.5,
+      { min: 3, max: 2 },
+      { min: 0, max: 2 },
+      { min: 1.5, max: 3 },
+      { min: 1, max: 2.5 },
+    ]) {
+      expect(() => Lobby.plugin({ players })).toThrow(
+        "A lobby's players are a whole number from 1"
+      );
+    }
+  });
 });

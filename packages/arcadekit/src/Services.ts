@@ -78,8 +78,8 @@ export interface ReadingWorld extends Pick<
    * queued for the next tick and the events waiting to be read. The
    * singletons include those arcadekit keeps: a state's value, the time left
    * of each `Timer.every`, and what `Assets.onReady` has handed to the rules.
-   * Two games that hash the same go on the same way. A replay, a session and
-   * a lobby compare this one.
+   * Two games that hash the same go on the same way. A replay and a session
+   * compare this one.
    *
    * It covers the game's time, `Time`, which every tick moves on. With
    * `{ time: false }`, it covers the rest: two games that differ only in how

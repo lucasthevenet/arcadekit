@@ -117,8 +117,8 @@ export const overlong = (name: string): number | undefined => {
  * which it opens in a scope of the connection's own, within the current
  * one. Closing the connection, or the current scope, whichever comes first,
  * closes the session and then the channel, and the other then does nothing.
- * `Session.connect` and `lobby.connect` give it the channel to open, and
- * `awayFor` as `Session.ConnectOptions` has it.
+ * `Session.connect` gives it the channel to open, and `awayFor` as
+ * `Session.ConnectOptions` has it.
  *
  * @internal
  */
