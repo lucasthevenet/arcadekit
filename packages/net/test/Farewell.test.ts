@@ -681,11 +681,32 @@ describe("a peer whose host bids it farewell as turns before it never come", () 
   );
 });
 
+/** A room whose channels keep each frame they send in `sent`, in order. */
+const telling = (room: Room.Room, sent: Uint8Array[]): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      send: (bytes: Uint8Array, options?: { readonly to?: string }) =>
+        Effect.andThen(
+          channel.send(bytes, options),
+          Effect.sync(() => {
+            sent.push(bytes);
+          })
+        ),
+      receive: channel.receive,
+    })),
+});
+
 /**
  * Ada comes in, running ahead as `ahead` says, over a hub that holds each
  * frame `delay` steps, as her host bids its game farewell as `how` says,
  * `after` ticks after the tick of her save. Returns how she ended: by her
- * join, or by her tick, and then as she is and as she is to be.
+ * join, or by her tick, and then as she is and as she is to be; and how many
+ * turns her host sent after its farewell.
  */
 const comesAsHostGoes = (
   how: Farewell,
@@ -699,8 +720,9 @@ const comesAsHostGoes = (
       const hub = Hub.make({ delay });
       const leaving = yield* Scope.make();
       yield* Effect.addFinalizer(() => Scope.close(leaving, Exit.void));
+      const sent: Uint8Array[] = [];
       const host = yield* Effect.flatMap(hub.join("arena"), (room) =>
-        hostOf(room, 600_000)
+        hostOf(telling(room, sent), 600_000)
       ).pipe(Scope.provide(leaving));
       let done: Exit.Exit<Peer, unknown> | undefined;
       yield* Effect.forkChild(
@@ -735,6 +757,12 @@ const comesAsHostGoes = (
       if (how === "leaves and lets its room go") {
         yield* Scope.close(leaving, Exit.void);
       }
+      // The farewell went, every turn before it with it.
+      const farewell = sent.length;
+      const resent = () =>
+        sent
+          .slice(farewell)
+          .filter((bytes) => Exit.isSuccess(Message.decodeTurn(bytes))).length;
       let ada: Seat | undefined;
       for (let step = 0; step < 10 * HZ; step++) {
         hub.step();
@@ -743,7 +771,11 @@ const comesAsHostGoes = (
         }
         if (ada === undefined && done !== undefined) {
           if (Exit.isFailure(done)) {
-            return { by: "join", failed: failure(done) } as const;
+            return {
+              by: "join",
+              failed: failure(done),
+              resent: resent(),
+            } as const;
           }
           ada = {
             name: "ada",
@@ -759,6 +791,7 @@ const comesAsHostGoes = (
               by: "tick",
               is: yield* ending(ada, failure(ticked)),
               toBe: ended(ada, last),
+              resent: resent(),
             } as const;
           }
         }
@@ -780,13 +813,14 @@ describe("a peer that comes in as its host bids it farewell", () => {
     "shuts on a tick",
   ] as const) {
     it.effect(
-      `runs the turns that came as it loaded its save, and ends on its host's last tick with its world and its log, when its host ${how} 1 to 3 ticks after its save's tick, or with Session.Dropped by its join, too, when on that tick, running ahead 0, 1 or as it does unless told, over hubs that hold each frame 1 or 2 steps`,
+      `runs the turns that came as it loaded its save, and ends on its host's last tick with its world and its log, when its host ${how} 1 to 3 ticks after its save's tick, or with Session.Dropped by its join, too, when on that tick, running ahead 0, 1 or as it does unless told, over hubs that hold each frame 1 or 2 steps, and its host sends no turn after its farewell`,
       () =>
         Effect.gen(function* () {
           for (const delay of [1, 2]) {
             for (let after = 0; after <= 3; after++) {
               for (const ahead of AHEAD) {
                 const came = yield* comesAsHostGoes(how, delay, after, ahead);
+                expect(came.resent).toBe(0);
                 if (came.by === "tick") {
                   expect(came.is).toEqual(came.toBe);
                 } else {
