@@ -993,9 +993,10 @@ export const order = <E, HU>(
   /**
    * What the host does on each tick while it is open, before it runs the
    * tick: it decides on who asked, lets go of who got nowhere, and does what
-   * it does once a second, and a few times a second, as `opened` says.
+   * it does once a second, and a few times a second, as `opened` says. A
+   * plain generator, which the tick's runs within its own steps.
    */
-  const doorway = Effect.fnUntraced(function* (opened: Door, now: number) {
+  const doorway = function* (opened: Door, now: number) {
     // Who asked is decided on beside the ticks, while its peer asks: one
     // that stopped asking for `awayFor` is forgotten, and its `admit` is
     // interrupted. The name's next ask waits until that `admit` has ended.
@@ -1131,7 +1132,7 @@ export const order = <E, HU>(
         }
       }
     }
-  });
+  };
 
   /**
    * A tick of the game played alone, which makes no turn and measures
@@ -1167,8 +1168,10 @@ export const order = <E, HU>(
     true
   );
 
-  /** A tick of the game open to others, as `opened` says. */
-  const together = Effect.fnUntraced(function* (opened: Door) {
+  /** A tick of the game open to others, as its door says. */
+  const together = Effect.gen(function* () {
+    // Run only while it is open.
+    const opened = door!;
     const now = app.time.tick;
     // The devices first: what the host's own player issues goes on a turn
     // as what the others issue does.
@@ -1306,7 +1309,7 @@ export const order = <E, HU>(
       }
       return Effect.succeed(false);
     }
-    return door === undefined ? solo : together(door);
+    return door === undefined ? solo : together;
   });
 
   /** The pieces each peer that came in is sent next, within its window. */
