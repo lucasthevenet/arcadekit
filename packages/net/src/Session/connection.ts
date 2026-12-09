@@ -511,10 +511,10 @@ export const hosting = <E, HU>(
      * unless it is the one wanted, and opens the one wanted. A game begun
      * alone goes on alone once the room it is open on closed for good,
      * unless another opening was asked. Run for the game's own code or its
-     * tick, `playing`, an opening that dies dies there; run for another
+     * tick, `forGame`, an opening that dies dies there; run for another
      * call, one the game's own code asked for dies on the next tick.
      */
-    const settling = (playing: boolean): Effect.Effect<void> => {
+    const settling = (forGame: boolean): Effect.Effect<void> => {
       const settle: Effect.Effect<void> = Effect.uninterruptible(
         Effect.suspend(() => {
           if (!open) {
@@ -531,7 +531,7 @@ export const hosting = <E, HU>(
           }
           const to = wanted;
           return Effect.andThen(
-            playing || !to.playing
+            forGame || !to.playing
               ? connect(to)
               : Effect.flatMap(Effect.exit(connect(to)), (exit) =>
                   Effect.sync(() => {
