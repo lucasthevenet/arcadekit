@@ -18,16 +18,19 @@ export const Stage = Canvas.make("party/Stage", {
   args: Schema.Struct({
     relay: Schema.String,
     queue: Schema.String,
+    /** How long a room tries to connect again, in milliseconds, or none for the kit's. */
+    reconnectFor: Schema.NullOr(Schema.Number),
     me: Schema.String,
     /** The code of the party joined, or none for the player's own game. */
     join: Schema.NullOr(Schema.String),
     /** How many runs were started, so that one may start again with the same code. */
     count: Schema.Number,
   }),
-  start: ({ relay, queue, me, join }) => {
+  start: ({ relay, queue, reconnectFor, me, join }) => {
     const options = {
       relay,
       queue,
+      reconnectFor: reconnectFor ?? undefined,
       me,
       // How each match ended for the player, which the check reads.
       told: (played: Played) => Console.log(`played ${JSON.stringify(played)}`),

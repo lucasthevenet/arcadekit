@@ -3,7 +3,8 @@
  * player a program under Node, then with the built page in two pages of
  * headless Chromium, as two friends would play it, matched with a party of
  * two programs under Node. A matchmaker runs in this process, and orders
- * each match with a referee of its own.
+ * each match with a referee of its own. The pages also meet a relay of the
+ * check's own, which it stops while a party gathers and starts again.
  *
  *   bun run --cwd examples/relay start
  *   bun run --cwd examples/party check ws://localhost:8787
@@ -18,10 +19,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
-import { Clock, Console, Effect, Exit, Queue } from "effect";
+import { Clock, Console, Effect, Exit, Queue, Scope } from "effect";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
 
+import { onItsOwnPort } from "../relay/src/relay.ts";
 import {
   begin,
   flow,
@@ -203,7 +205,7 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
     const errors: string[] = [];
     // A page with no relay to reach logs that its socket failed, as the
     // browser does: only the pages on the relay count what they log.
-    const open = (me: string, via = relay) =>
+    const open = (me: string, via = relay, reconnectFor?: number) =>
       Effect.gen(function* () {
         const page = yield* inPage(() => chromiumOpened.newPage());
         page.on("pageerror", (error) => errors.push(`${me}: ${String(error)}`));
@@ -219,7 +221,7 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
         });
         yield* inPage(() =>
           page.goto(
-            `${base}/?me=${me}&relay=${encodeURIComponent(via)}&queue=${queue}`
+            `${base}/?me=${me}&relay=${encodeURIComponent(via)}&queue=${queue}${reconnectFor === undefined ? "" : `&reconnectFor=${reconnectFor}`}`
           )
         );
         return page;
@@ -259,6 +261,101 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
         `✓ a page whose relay is ${via} said so as it asked to open a party, "${failure.text}", and goes on playing its own game`
       );
       yield* inPage(() => lonely.close());
+    }
+
+    // --- the relay stops while a party gathers -----------------------------------
+    // A relay of the check's own, which it stops and starts again on its
+    // port, and two pages that try to connect again to it for a second
+    // rather than the kit's thirty.
+    const RECONNECT_FOR = 1000;
+    const before = yield* Scope.make();
+    const own = yield* Scope.provide(onItsOwnPort(), before);
+    const lena = yield* open("lena", own, RECONNECT_FOR);
+    const max = yield* open("max", own, RECONNECT_FOR);
+    yield* click(lena, "Open a party");
+    const lenas = yield* says(lena, /^lena: party /, "open lena's party");
+    yield* inPage(() =>
+      max.getByLabel("Party code").fill(/party (\S+),/.exec(lenas)?.[1] ?? "")
+    );
+    yield* click(max, "Join");
+    yield* says(lena, /lena and max, gathering$/, "let max into lena's party");
+    const stopped = yield* Clock.currentTimeMillis;
+    yield* Scope.close(before, Exit.void);
+    const gone = /^The relay at ws:\/\/127\.0\.0\.1:\d+ can't be reached/;
+    const sayGone = yield* Effect.forEach([lena, max], (page) =>
+      came(() =>
+        page
+          .getByTestId("failure")
+          .filter({ hasText: gone })
+          .waitFor({ timeout: RECONNECT_FOR + 5000 })
+      )
+    );
+    const took = (yield* Clock.currentTimeMillis) - stopped;
+    const sentences = yield* Effect.forEach([lena, max], (page) =>
+      Effect.map(
+        inPage(() => page.getByTestId("failure").allTextContents()),
+        (texts) => texts.join()
+      )
+    );
+    yield* holds(
+      sayGone.every(Boolean),
+      `say, on the leader's page as on the member's, that the relay is gone: ${sentences.join(" | ")}`
+    );
+    yield* says(lena, /^lena: alone$/, "play alone once the relay is gone");
+    yield* says(max, /^max: alone$/, "play alone once the relay is gone");
+    yield* moves(lena, "go on playing lena's own game once the relay is gone");
+    yield* say(
+      `✓ the relay stopped while lena's party gathered, and ${(took / 1000).toFixed(1)} seconds later, its pages trying to connect again for ${RECONNECT_FOR / 1000} second, lena's page and max's each said "${sentences[0]}", and play alone`
+    );
+
+    // The relay starts again on its port, until the walk ends.
+    yield* onItsOwnPort(undefined, Number(new URL(own).port));
+    yield* click(lena, "Open a party");
+    const again = yield* says(
+      lena,
+      /^lena: party /,
+      "open a party again once the relay is back"
+    );
+    const stale = yield* inPage(() => lena.getByTestId("failure").count());
+    yield* holds(
+      stale === 0,
+      "say nothing of why the party before ended, under the new one"
+    );
+    yield* say(
+      `✓ once the relay was back, lena opened a party again, "${again}", and her page no longer says why the one before ended`
+    );
+
+    // --- a party that stops looking where no matchmaker answers ------------------
+    // The check's relay has no matchmaker in its queue.
+    yield* inPage(() =>
+      max.getByLabel("Party code").fill(/party (\S+),/.exec(again)?.[1] ?? "")
+    );
+    yield* click(max, "Join");
+    yield* says(lena, /lena and max, gathering$/, "let max in again");
+    yield* click(lena, "dunes");
+    yield* pressed(lena, "dunes");
+    yield* click(lena, "red");
+    yield* click(max, "green");
+    yield* click(lena, "Ready");
+    yield* click(max, "Ready");
+    yield* says(lena, /, looking for a match,/, "look with no matchmaker");
+    yield* click(lena, "Stop looking");
+    yield* says(lena, /, stopping looking,/, "show that the party stops");
+    const unanswered = yield* came(() =>
+      lena
+        .getByTestId("waiting")
+        .filter({ hasText: "Waiting for the matchmaker to answer." })
+        .waitFor({ timeout: 5000 })
+    );
+    yield* holds(
+      unanswered,
+      `say what a party that stopped looking waits for: "${yield* status(lena)}"`
+    );
+    yield* say(
+      '✓ with no matchmaker in the queue, lena stopped looking, and a moment later her page said what the party waits for: "Waiting for the matchmaker to answer."'
+    );
+    for (const page of [max, lena]) {
+      yield* inPage(() => page.close());
     }
 
     const ada = yield* open("ada");

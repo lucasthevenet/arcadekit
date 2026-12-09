@@ -62,7 +62,27 @@ const AWAY_FOR = 5000;
 export interface Matchmaking {
   readonly relay: string;
   readonly queue: string;
+  /**
+   * How long a room of the relay keeps trying to connect again once its
+   * socket dropped, in milliseconds, before it closes for good: the kit's
+   * thirty seconds when none is given.
+   */
+  readonly reconnectFor?: number | undefined;
 }
+
+/**
+ * Joins `room` of the relay `where` names, as `me`, trying to connect again
+ * for as long as `where` says.
+ */
+export const joinRoom = (where: Matchmaking, room: string, me: string) =>
+  Room.join({
+    relay: where.relay,
+    room,
+    me,
+    ...(where.reconnectFor === undefined
+      ? {}
+      : { reconnectFor: where.reconnectFor }),
+  });
 
 /**
  * What a party hands the matchmaker: a name of its own for this match, who
@@ -156,11 +176,7 @@ export const find = <R>(
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const room = yield* Room.join({
-        relay: where.relay,
-        room: where.queue,
-        me: ticket.party,
-      });
+      const room = yield* joinRoom(where, where.queue, ticket.party);
       const channel = yield* room.channel(TICKETS);
       const encode = (request: Request) =>
         Effect.map(
@@ -292,11 +308,7 @@ export const stub = (
 ) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
-    const room = yield* Room.join({
-      relay: where.relay,
-      room: where.queue,
-      me: MATCHMAKER,
-    });
+    const room = yield* joinRoom(where, where.queue, MATCHMAKER);
     const tickets = yield* room.channel(TICKETS);
     const arrived: Arrived[] = [];
     const waiting: Ticket[] = [];

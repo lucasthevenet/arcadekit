@@ -10,15 +10,17 @@
  * match once the lobby begins one, for as long as the party looks, and each
  * player of the match plays it in the match's room once the party's game
  * says where, while the party's room stays open. Once the match is over, the
- * leader gathers the party again, and the next match is the same.
+ * leader gathers the party again, and the next match is the same. A relay
+ * gone for longer than `reconnectFor` ends the run, for the leader as for a
+ * member, with `Room.Closed`, and the player plays alone again.
  */
-import { Room, Session } from "@arcadekit/net";
+import { Session } from "@arcadekit/net";
 import { Driver, Seed, Singleton, World } from "arcadekit";
 import type { View } from "arcadekit";
 import { Effect, Fiber, Option, Predicate, Random, Stream } from "effect";
 
 import { Course, Match, colorsOf } from "./match.ts";
-import { Entry, HZ, find } from "./matchmaker.ts";
+import { Entry, HZ, find, joinRoom } from "./matchmaker.ts";
 import type { MatchAddress, Matchmaking } from "./matchmaker.ts";
 import {
   Back,
@@ -50,7 +52,10 @@ const roomOf = (code: string) => `party-${code}`;
 /** The leader a party's code names: the host of its game. */
 const leaderOf = (code: string) => code.slice(0, code.lastIndexOf("-"));
 
-/** What a player's program is given: the relay, the matchmaker's room on it, and the player's name. */
+/**
+ * What a player's program is given: the relay, the matchmaker's room on it,
+ * how long its rooms try to connect again, and the player's name.
+ */
 export interface Options extends Matchmaking {
   readonly me: string;
   /** Hears how each match the player played ended for it. */
@@ -96,10 +101,11 @@ const until = (ui: View.Bridge, ok: (status: Seen) => boolean) =>
  * step shows a trip there and back after the key, and every player ends on
  * the referee's last tick, the one the race ended on.
  */
-const playMatch = ({ relay, me }: Options, match: MatchAddress) =>
+const playMatch = (options: Options, match: MatchAddress) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const room = yield* Room.join({ relay, room: match.room, me });
+      const { me } = options;
+      const room = yield* joinRoom(options, match.room, me);
       const live = yield* Session.join(Match, room, {
         channel: match.channel,
         host: match.host,
@@ -255,11 +261,7 @@ export const alone = (options: Options) =>
     const opens = Effect.gen(function* () {
       yield* until(ui, ({ asked, code }) => asked && code === "");
       const code = `${options.me}-${(yield* Random.next).toString(36).slice(2, 6)}`;
-      const room = yield* Room.join({
-        relay: options.relay,
-        room: roomOf(code),
-        me: options.me,
-      });
+      const room = yield* joinRoom(options, roomOf(code), options.me);
       yield* live.open(room, {
         channel: CHANNEL,
         entry: Party.entry,
@@ -268,6 +270,11 @@ export const alone = (options: Options) =>
       });
       yield* Effect.addFinalizer(() => live.shut);
       yield* Effect.orDie(ui.send(Opened, { code }));
+      // The party lasts as long as its room. The room's `changes` fails with
+      // `Room.Closed` once its socket has closed for good, the relay gone
+      // for longer than `reconnectFor`, and the run ends with it, which the
+      // page says; it ends only as the room is let go, with the run.
+      yield* Stream.runDrain(room.changes);
       return yield* Effect.never;
     });
     return yield* beside(
@@ -289,11 +296,7 @@ export const joined = (options: Options, code: string) =>
   Effect.gen(function* () {
     const run = yield* Driver.start(
       Effect.gen(function* () {
-        const room = yield* Room.join({
-          relay: options.relay,
-          room: roomOf(code),
-          me: options.me,
-        });
+        const room = yield* joinRoom(options, roomOf(code), options.me);
         return yield* Session.join(PartyGame, room, {
           channel: CHANNEL,
           host: leaderOf(code),

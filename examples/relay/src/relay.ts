@@ -51,13 +51,14 @@ export const carry = (
 
 /**
  * A relay on this machine, on a port of its own, with `options`, until the
- * scope closes: its address, `ws://127.0.0.1:<port>`.
+ * scope closes: its address, `ws://127.0.0.1:<port>`. Given `port`, it
+ * listens on that one, as a relay started again where one stopped does.
  */
-export const onItsOwnPort = (options?: Relay.Options) =>
+export const onItsOwnPort = (options?: Relay.Options, port = 0) =>
   Effect.map(
     Effect.acquireRelease(
       Effect.promise(async () => {
-        const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+        const server = new WebSocketServer({ port, host: "127.0.0.1" });
         await new Promise<void>((resolve) => {
           server.on("listening", () => resolve());
         });
@@ -77,7 +78,9 @@ export const onItsOwnPort = (options?: Relay.Options) =>
     ),
     (server) => {
       // A server listening on a host and a port has an address of both.
-      const { port } = server.address() as { readonly port: number };
-      return `ws://127.0.0.1:${port}`;
+      const { port: listening } = server.address() as {
+        readonly port: number;
+      };
+      return `ws://127.0.0.1:${listening}`;
     }
   );

@@ -8,11 +8,15 @@
  * player's name come from the page's address:
  *
  *   /?me=ada&relay=ws://localhost:8787&queue=queue
+ *
+ * and, for a check that stops its relay, how long in milliseconds a room
+ * tries to connect again to a relay that went, `&reconnectFor=2000`: the
+ * kit's thirty seconds without it.
  */
 import { Lobby, Room, Session } from "@arcadekit/net";
-import { Component, Mount, UiSchema } from "@effect/ui";
+import { Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Cause, Option, Schema } from "effect";
+import { Cause, Effect, Option, Schema, Stream } from "effect";
 
 import { Colors, Maps } from "./match.ts";
 import { Play } from "./play.ts";
@@ -22,6 +26,8 @@ import { Stage } from "./stage.ts";
 export const PageModel = Schema.Struct({
   relay: Schema.String,
   queue: Schema.String,
+  /** How long a room tries to connect again, in milliseconds, or none for the kit's. */
+  reconnectFor: Schema.NullOr(Schema.Number),
   me: Schema.String,
   /** The run on the canvas: the code of the party joined, or none, and how many runs were started. */
   run: Schema.Struct({
@@ -34,6 +40,8 @@ export const PageModel = Schema.Struct({
   phase: Schema.String,
   /** Whether the leader stopped looking, and waits for the matchmaker's word. */
   stopping: Schema.Boolean,
+  /** Whether it has waited for that word a while, which the page then says. */
+  unanswered: Schema.Boolean,
   leader: Schema.String,
   map: Schema.String,
   /** The room of the match the party plays, or none. */
@@ -73,14 +81,26 @@ export const PageMessage = UiSchema.TaggedEnum({
     colors: Schema.Record(Schema.String, Schema.String),
   },
   EndedRun: { text: Schema.String, bug: Schema.Boolean },
+  WaitedForMatchmaker: {},
 });
+
+/**
+ * How long, in milliseconds, a party that stopped looking waits for the
+ * matchmaker's word before the page says it waits for it. The party waits
+ * for that word for as long as it takes, since a time limit would leave it
+ * gathering while the other party plays the match it was put in.
+ */
+const SAY_UNANSWERED_AFTER = 2000;
 
 /** The page's address says who plays, and where. */
 const where = () => {
   const search = new URLSearchParams(location.search);
+  const reconnectFor = Number(search.get("reconnectFor") ?? Number.NaN);
   return {
     relay: search.get("relay") ?? "ws://localhost:8787",
     queue: search.get("queue") ?? "queue",
+    reconnectFor:
+      Number.isFinite(reconnectFor) && reconnectFor >= 0 ? reconnectFor : null,
     me: search.get("me") ?? `player-${Math.random().toString(36).slice(2, 6)}`,
   };
 };
@@ -122,9 +142,15 @@ const says = (model: PageModel) =>
  * What a gathering party waits for before the lobby begins a match, in the
  * order the lobby asks it: a friend, the map, a color from each member, and
  * each member ready. Ready says nothing of what is missing: the lobby takes
- * it, and begins once nothing is.
+ * it, and begins once nothing is. A party that stopped looking waits for the
+ * matchmaker's word, which the page says once it has waited a while.
  */
 const waits = (model: PageModel) => {
+  if (model.phase === "playing") {
+    return model.match === null && model.stopping && model.unanswered
+      ? "Waiting for the matchmaker to answer."
+      : "";
+  }
   if (model.members.length < 2) {
     return "Waiting for a friend to join by the code.";
   }
@@ -194,6 +220,7 @@ const PageView = Html.component({
       code: "",
       phase: "gathering",
       stopping: false,
+      unanswered: false,
       leader: "",
       map: "",
       match: null,
@@ -205,10 +232,11 @@ const PageView = Html.component({
     };
   },
   update: {
-    // With no relay, the player plays alone, and the page says why.
+    // With no relay, the player plays alone, and the page says why. Another
+    // try says nothing of why the one before ended.
     ClickedOpen: ($) =>
       isRelay($.model.relay)
-        ? $.run(Play.GoOnline.make())
+        ? $.evolve({ failure: null }).run(Play.GoOnline.make())
         : $.evolve({ failure: notARelay($.model.relay) }),
     UpdatedCode: ($, { value }) => $.evolve({ typed: value }),
     // Another run on the canvas: the player leaves its own game for its
@@ -226,7 +254,11 @@ const PageView = Html.component({
     ClickedMap: ($, { map }) => $.run(Play.Set.make({ map })),
     ClickedColor: ($, { color }) => $.run(Play.Pick.make({ color })),
     ClickedReady: ($) => $.run(Play.Ready.make()),
-    ChangedStatus: ($, status) => $.evolve(status),
+    ChangedStatus: ($, status) =>
+      $.evolve({
+        ...status,
+        unanswered: status.stopping && $.model.unanswered,
+      }),
     ChangedLobby: ($, lobby) => $.evolve(lobby),
     // A party that ended, or a join that was refused: the player plays its
     // own game again.
@@ -236,11 +268,27 @@ const PageView = Html.component({
         run: { join: null, count: $.model.run.count + 1 },
         code: "",
         match: null,
+        stopping: false,
+        unanswered: false,
         members: [],
         ready: [],
       }),
+    WaitedForMatchmaker: ($) => $.evolve({ unanswered: $.model.stopping }),
   },
-  subscriptions: () => [
+  subscriptions: ($) => [
+    // A while after the party stopped looking, unless the matchmaker has
+    // answered by then.
+    $.model.stopping &&
+      $.model.match === null &&
+      Subscription.make(
+        "unanswered",
+        Stream.fromEffect(
+          Effect.as(
+            Effect.sleep(SAY_UNANSWERED_AFTER),
+            PageMessage.WaitedForMatchmaker()
+          )
+        )
+      ),
     Play.Status.watch(({ code, phase, stopping, leader, map, match, last }) =>
       PageMessage.ChangedStatus({
         code,
@@ -272,6 +320,7 @@ const PageView = Html.component({
             run: {
               relay: model.relay,
               queue: model.queue,
+              reconnectFor: model.reconnectFor,
               me: model.me,
               join: model.run.join,
               count: model.run.count,
@@ -281,7 +330,7 @@ const PageView = Html.component({
           )
         ),
       h.p.attr("data-testid", "status").children(says(model)),
-      model.code !== "" && model.phase === "gathering" && waits(model) !== ""
+      model.code !== "" && waits(model) !== ""
         ? h.p.attr("data-testid", "waiting").children(waits(model))
         : null,
       model.code === "" && model.run.join === null
