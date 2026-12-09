@@ -1,5 +1,5 @@
 import type * as Save from "arcadekit/Save";
-import { type Cause, Effect, Exit, Option, Scope, Semaphore } from "effect";
+import { type Cause, Effect, Exit, Scope } from "effect";
 
 import type * as Drift from "../Drift.ts";
 import * as Message from "../Message.ts";
@@ -380,6 +380,16 @@ const keeping = (channel: Room.Channel, lose: () => void): Room.Channel => ({
     ),
 });
 
+/** A call or a tick that waits for its turn, and what wakes it to take it. */
+interface Waiter {
+  wake: () => void;
+}
+
+/** What lets an interruption in again, as `Effect.uninterruptibleMask` gives it. */
+type Restore = <A, E, R>(
+  effect: Effect.Effect<A, E, R>
+) => Effect.Effect<A, E, R>;
+
 /** Says on `now`'s channel what `saying` says, as far as the channel carries it. */
 const say = <E, HU>(
   now: Opening<E, HU>,
@@ -434,7 +444,10 @@ export const hosting = <E, HU>(
     // How an opening the game's own code asked for died in another call's
     // turn: the game's next tick dies of it.
     let failed: Cause.Cause<never> | undefined;
-    const turns = Semaphore.makeUnsafe(1);
+    // Whether a call or a tick has the turn, and those that wait for it,
+    // first to last.
+    let held = false;
+    const waiting: Waiter[] = [];
     // Run after each channel it opens closes, since those are added after.
     yield* Scope.addFinalizer(
       scope,
@@ -548,28 +561,95 @@ export const hosting = <E, HU>(
     };
     const settle = settling(true);
     const settleForCall = settling(false);
+    /** Whether the game is what it is to be, which a settle leaves as it is. */
+    const settled = () =>
+      !open ||
+      (wanted === opening?.asked && (opening === undefined || !opening.lost()));
+    /** Lets go of the turn, and wakes the first that waits, which takes it. */
+    const letGo = () => {
+      held = false;
+      waiting[0]?.wake();
+    };
     /**
-     * Makes the game what it is to be, once a turn is over, when the game's
-     * own code asked for it as the turn ended, after the turn made the game,
-     * and found the turn taken. A turn taken since makes it instead: a tick
-     * as it begins, another call as it ends.
+     * Takes the turn, once it is free and none waits before. Run where an
+     * interruption is held off: `restore` lets it in while it waits alone,
+     * and the next is woken when it comes then.
      */
-    const handOver: Effect.Effect<void> = Effect.suspend(() =>
-      open && wanted !== opening?.asked
-        ? Effect.flatMap(
-            turns.withPermitsIfAvailable(1)(settleForCall),
-            (took) => (Option.isSome(took) ? handOver : Effect.void)
-          )
-        : Effect.void
-    );
+    const taking = (restore: Restore): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        if (!held && waiting.length === 0) {
+          held = true;
+          return Effect.void;
+        }
+        const waiter: Waiter = { wake: () => undefined };
+        waiting.push(waiter);
+        const waited: Effect.Effect<void> = Effect.flatMap(
+          restore(
+            Effect.callback<void>((resume) => {
+              // A wake may have come as it went to wait.
+              if (!held && waiting[0] === waiter) {
+                resume(Effect.void);
+              } else {
+                waiter.wake = () => resume(Effect.void);
+              }
+            })
+          ),
+          () => {
+            if (held || waiting[0] !== waiter) {
+              return waited;
+            }
+            waiting.shift();
+            held = true;
+            return Effect.void;
+          }
+        );
+        return Effect.onInterrupt(waited, () =>
+          Effect.sync(() => {
+            const at = waiting.indexOf(waiter);
+            if (at !== -1) {
+              waiting.splice(at, 1);
+            }
+            if (!held) {
+              waiting[0]?.wake();
+            }
+          })
+        );
+      });
+    /**
+     * Ends a turn: makes the game what it is to be, as `making` does, and
+     * lets go of the turn in the step that finds nothing left to make, so
+     * that what the game's own code asks as it ends is made too.
+     */
+    const ending = (making: Effect.Effect<void>) => {
+      const end: Effect.Effect<void> = Effect.suspend(() => {
+        if (settled()) {
+          letGo();
+          return Effect.void;
+        }
+        return Effect.onExit(making, () => end);
+      });
+      return () => end;
+    };
+    const endCall = ending(settleForCall);
+    const endTick = ending(settle);
     /** Runs `effect` in its turn, and makes the game what it is to be as it ends. */
     const turn = <A, X>(effect: Effect.Effect<A, X>) =>
-      Effect.ensuring(
-        turns.withPermit(Effect.ensuring(effect, settleForCall)),
-        handOver
+      Effect.uninterruptibleMask((restore) =>
+        Effect.andThen(taking(restore), Effect.onExit(restore(effect), endCall))
       );
-    /** Asks for the game the game's own code wants, made so as the turn ends. */
-    const ask = Effect.asVoid(turns.withPermitsIfAvailable(1)(settle));
+    /**
+     * Asks for the game the game's own code wants: made at once when no
+     * turn is taken, and otherwise as the turn ends.
+     */
+    const ask = Effect.uninterruptible(
+      Effect.suspend(() => {
+        if (held || waiting.length > 0) {
+          return Effect.void;
+        }
+        held = true;
+        return endTick();
+      })
+    );
     /** Dies when an open can't open the game, which is to be open on `on`. */
     const opens = (on: Asked | undefined) =>
       Effect.suspend(() => {
@@ -591,6 +671,64 @@ export const hosting = <E, HU>(
               )
             );
       });
+    /** What a tick runs once it has its turn and the game is what it is to be. */
+    const played = Effect.suspend(() => {
+      if (!open) {
+        return usedClosed(session.me);
+      }
+      if (failed !== undefined) {
+        const died = failed;
+        failed = undefined;
+        return Exit.failCause(died);
+      }
+      return opening === undefined ? session.tick() : opening.connected.tick();
+    });
+    /** A tick that waits for its turn, and makes the game what it is to be first. */
+    const waited = Effect.uninterruptibleMask((restore) =>
+      Effect.andThen(
+        taking(restore),
+        Effect.onExit(restore(Effect.andThen(settle, played)), endTick)
+      )
+    );
+    /**
+     * The connection's tick. Played alone, with nothing asked, it uses no
+     * channel and takes no turn. Open as it is to be, with the turn free and
+     * none waiting, it takes the turn in the step that finds it so, and
+     * otherwise waits for it.
+     */
+    const ticking = Effect.suspend(() => {
+      if (!open) {
+        return usedClosed(session.me);
+      }
+      if (
+        opening === undefined &&
+        wanted === undefined &&
+        failed === undefined
+      ) {
+        return session.tick();
+      }
+      // Whether this tick took the turn: an interruption may come before it
+      // looks.
+      let took = false;
+      return Effect.onExit(
+        Effect.suspend(() => {
+          if (
+            !held &&
+            waiting.length === 0 &&
+            failed === undefined &&
+            opening !== undefined &&
+            wanted === opening.asked &&
+            !opening.lost()
+          ) {
+            held = true;
+            took = true;
+            return opening.connected.tick();
+          }
+          return waited;
+        }),
+        () => (took ? endTick() : Effect.void)
+      );
+    });
     /** Leaves the game, and says so to every peer in it. */
     const leaving = Effect.suspend(() => {
       ended = true;
@@ -620,44 +758,7 @@ export const hosting = <E, HU>(
       get room() {
         return wanted?.room;
       },
-      tick: () =>
-        Effect.suspend(() => {
-          if (!open) {
-            return usedClosed(session.me);
-          }
-          // Played alone, with nothing asked: it uses no channel.
-          if (
-            opening === undefined &&
-            wanted === undefined &&
-            failed === undefined
-          ) {
-            return session.tick();
-          }
-          return Effect.ensuring(
-            turns.withPermit(
-              Effect.andThen(
-                settle,
-                Effect.ensuring(
-                  Effect.suspend(() => {
-                    if (!open) {
-                      return usedClosed(session.me);
-                    }
-                    if (failed !== undefined) {
-                      const died = failed;
-                      failed = undefined;
-                      return Exit.failCause(died);
-                    }
-                    return opening === undefined
-                      ? session.tick()
-                      : opening.connected.tick();
-                  }),
-                  settle
-                )
-              )
-            ),
-            handOver
-          );
-        }),
+      tick: () => ticking,
       open: (room, options) =>
         Effect.gen(function* () {
           // Checked as it is asked, and again in its turn.
