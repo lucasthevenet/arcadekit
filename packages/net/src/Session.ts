@@ -1105,12 +1105,19 @@ export interface HostOptions<
  * `close` called between ticks or from another fiber, as a page's button
  * is. Each waits for the one before it, a tick in flight among them, and
  * returns once done: when `open` returns, the game is open, and when `shut`
- * returns, it is shut. The game's own code, a handler or a system, runs in
- * a tick and can't wait for a turn: an `open` or a `shut` it calls returns
- * at once, `room` says at once where the game is to be, and the game is
- * made so as the turn in flight ends, the tick's or another call's, or at
- * once when none is. A tick played alone uses no channel, and waits for no
- * turn.
+ * returns, it is shut. One of those four interrupted as it waits for its
+ * turn does nothing, and once it has its turn it runs whole.
+ *
+ * The game's own code, a handler or a system, can't wait for a turn, and
+ * nothing it calls uses a channel: an `open` or a `shut` it calls returns at
+ * once, and says where the game is to be, which `room` shows from then. The
+ * game's ticks make it so. A tick that begins with the game open to others,
+ * or to be, has the turn, and makes what its own code asks as it ends. A
+ * tick that begins with the game played alone, and to stay so, uses no
+ * channel and waits for no turn: what its own code asks, as what a frame
+ * drawn between ticks asks, the next tick makes before it runs, at the
+ * latest. Another call's turn shuts what is to be shut as it ends, and
+ * opens nothing the game's own code asked for.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
@@ -1145,7 +1152,8 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    *
    * It says where the game is to be: once each call has returned, where it
    * is. An `open` or a `shut` that a handler or a system calls shows in it
-   * at once, though it takes effect as the tick ends.
+   * at once, though the game's ticks make it so: the tick it is called in
+   * as it ends, or the next before it runs.
    */
   readonly room: Room.Room | undefined;
   /**
@@ -1181,9 +1189,11 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    *
    * Called between ticks or from another fiber, it waits for its turn, and
    * returns once the game is open. Called from a handler or a system, it
-   * returns at once, and the game opens as the tick ends, after a `shut`
-   * called before it in that tick: a handler moves the party to another
-   * channel or room so, in one tick.
+   * returns at once, and opens nothing itself. Called in a tick played
+   * alone, or in a frame, the game opens before its next tick runs. Called
+   * after a `shut` in a tick of a game open to others, it opens as that tick
+   * ends, after the shut: a handler moves the party to another channel or
+   * room so, in one tick.
    *
    * **Gotchas**
    *
@@ -1197,12 +1207,11 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    *   when it is called and again when its turn comes; on a connection that
    *   was closed; and on a game its player left with `leave`, which nobody
    *   can come into.
-   * - One that a handler or a system calls opens the channel only as the
-   *   turn ends, and the tick dies then when the room has a channel of that
-   *   name open already, which the call couldn't know. When another
-   *   fiber's call has the turn, as it may while a tick played alone runs,
-   *   the game's next tick dies of it instead. Either way, the game goes on
-   *   alone.
+   * - One that a handler or a system calls opens the channel later, and the
+   *   tick that opens it dies when the room can't: it has a channel of that
+   *   name open already, say, which the call couldn't know. That is the tick
+   *   it was called in, as it ends, or the next, before it runs. The game
+   *   goes on alone after, and may be opened again.
    * - Its player's action too large for a turn alone, more than 61,374
    *   bytes with its name, kills the tick it lands on once the game is open:
    *   one issued since it opened, or one issued alone that no tick played
@@ -1233,8 +1242,10 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    * farewell met on its way, a room let go or closed for good among it, and
    * the room may be let go then. Called from a handler or a system, it
    * returns at once, `room` is undefined from then, and the game shuts as the
-   * tick ends: the tick sends all it made, then the farewell. A `shut` after
-   * an `open` in one tick undoes it, and nothing opens.
+   * tick ends: the tick sends all it made, then the farewell. Called from a
+   * frame drawn between ticks, it shuts before the next tick runs, at the
+   * latest. A `shut` after an `open` in one tick undoes it, and nothing
+   * opens.
    *
    * **Gotchas**
    *

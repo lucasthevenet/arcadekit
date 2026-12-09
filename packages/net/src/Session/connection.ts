@@ -1,5 +1,5 @@
 import type * as Save from "arcadekit/Save";
-import { type Cause, Effect, Exit, Scope } from "effect";
+import { Effect, Exit, Scope } from "effect";
 
 import type * as Drift from "../Drift.ts";
 import * as Message from "../Message.ts";
@@ -414,15 +414,18 @@ const say = <E, HU>(
  *
  * What changes the channel, or uses it, takes a turn, one at a time: a tick
  * open to others, and `open`, `shut`, `leave` and `close`, each of which
- * returns once done. The game's own code, a system or a handler, can't wait
- * for one: an `open` or a `shut` it calls says where the game is to be, which
- * the call that has the turn makes so as it ends, or at once when none has
- * it, and an opening it asked for that dies in another call's turn kills the
- * next tick; its `leave` and `close` run at once. A tick played alone uses
- * no channel and takes no turn. Closing the connection, or `scope`, closes the
- * channel, then the game's app. A game made `forGood` for its room fails with
- * `Room.Closed` once the room closes for good; any other goes on alone, as
- * after `shut`.
+ * returns once done, and runs whole once it has the turn. The game's own
+ * code, a system or a handler, can't wait for one, and nothing it calls
+ * touches a channel while the app runs: an `open` or a `shut` it calls says
+ * where the game is to be, and no more. The tick that has the turn makes it
+ * so as it ends, and otherwise the next tick does before it runs; another
+ * call's turn shuts what is to be shut, and leaves an opening the game's own
+ * code asked for to the next tick, which dies of it when it can't be made.
+ * Its `leave` and `close` run at once. A tick played alone, with nothing
+ * asked, uses no channel and takes no turn. Closing the connection, or
+ * `scope`, closes the channel, then the game's app. A game made `forGood`
+ * for its room fails with `Room.Closed` once the room closes for good; any
+ * other goes on alone, as after `shut`.
  *
  * @internal
  */
@@ -441,9 +444,6 @@ export const hosting = <E, HU>(
     let ended = false;
     let opening: Opening<E, HU> | undefined;
     let wanted: Asked | undefined;
-    // How an opening the game's own code asked for died in another call's
-    // turn: the game's next tick dies of it.
-    let failed: Cause.Cause<never> | undefined;
     // Whether a call or a tick has the turn, and those that wait for it,
     // first to last.
     let held = false;
@@ -455,7 +455,6 @@ export const hosting = <E, HU>(
         open = false;
         opening = undefined;
         wanted = undefined;
-        failed = undefined;
         return session.close;
       })
     );
@@ -509,7 +508,7 @@ export const hosting = <E, HU>(
      * the channel carries it, and closes the channel, whatever its sends do.
      */
     const disconnect = (now: Opening<E, HU>) =>
-      Effect.ensuring(
+      Effect.andThen(
         say(now, now.shut),
         Effect.andThen(
           Effect.exit(Scope.close(now.scope, Exit.void)),
@@ -519,52 +518,38 @@ export const hosting = <E, HU>(
         )
       );
     /**
-     * Makes the game what `wanted` says, whatever was done of it before, and
-     * whatever is asked as it does: it shuts the channel the game is open on
-     * unless it is the one wanted, and opens the one wanted. A game begun
-     * alone goes on alone once the room it is open on closed for good,
-     * unless another opening was asked. Run for the game's own code or its
-     * tick, `forGame`, an opening that dies dies there; run for another
-     * call, one the game's own code asked for dies on the next tick.
+     * Makes the game what `wanted` says: it shuts the channel the game is
+     * open on unless it is the one wanted, then opens the one wanted. A game
+     * begun alone goes on alone once the room it is open on closed for good,
+     * unless another opening was asked. An opening that dies dies there. Run
+     * for a call that isn't the game's tick, it leaves an opening the game's
+     * own code asked for to the next tick, which is the one to die of it.
+     * What the game's own code asks as it does is the next tick's to make.
      */
-    const settling = (forGame: boolean): Effect.Effect<void> => {
-      const settle: Effect.Effect<void> = Effect.uninterruptible(
+    const making = (forTick: boolean): Effect.Effect<void> =>
+      Effect.uninterruptible(
         Effect.suspend(() => {
-          if (!open) {
-            return Effect.void;
-          }
           if (opening?.lost() === true && wanted === opening.asked) {
             wanted = undefined;
           }
-          if (opening !== undefined && wanted !== opening.asked) {
-            return Effect.andThen(disconnect(opening), settle);
-          }
-          if (opening !== undefined || wanted === undefined) {
-            return Effect.void;
-          }
-          const to = wanted;
           return Effect.andThen(
-            forGame || !to.playing
-              ? connect(to)
-              : Effect.flatMap(Effect.exit(connect(to)), (exit) =>
-                  Effect.sync(() => {
-                    if (Exit.isFailure(exit)) {
-                      failed = exit.cause;
-                    }
-                  })
-                ),
-            settle
+            opening !== undefined && wanted !== opening.asked
+              ? disconnect(opening)
+              : Effect.void,
+            Effect.suspend(() =>
+              opening !== undefined ||
+              wanted === undefined ||
+              (!forTick && wanted.playing)
+                ? Effect.void
+                : connect(wanted)
+            )
           );
         })
       );
-      return settle;
-    };
-    const settle = settling(true);
-    const settleForCall = settling(false);
-    /** Whether the game is what it is to be, which a settle leaves as it is. */
-    const settled = () =>
-      !open ||
-      (wanted === opening?.asked && (opening === undefined || !opening.lost()));
+    const settle = making(true);
+    /** Whether the game is what it is to be, on a room that didn't close for good. */
+    const made = () =>
+      wanted === opening?.asked && (opening === undefined || !opening.lost());
     /** Lets go of the turn, and wakes the first that waits, which takes it. */
     const letGo = () => {
       held = false;
@@ -616,40 +601,31 @@ export const hosting = <E, HU>(
         );
       });
     /**
-     * Ends a turn: makes the game what it is to be, as `making` does, and
-     * lets go of the turn in the step that finds nothing left to make, so
-     * that what the game's own code asks as it ends is made too.
+     * Ends a turn: makes the game what it is to be, when it isn't, and lets
+     * go of the turn, whatever came of it.
      */
-    const ending = (making: Effect.Effect<void>) => {
-      const end: Effect.Effect<void> = Effect.suspend(() => {
-        if (settled()) {
+    const ending = (forTick: boolean) => {
+      const make = Effect.ensuring(making(forTick), Effect.sync(letGo));
+      const end = Effect.suspend(() => {
+        if (made()) {
           letGo();
           return Effect.void;
         }
-        return Effect.onExit(making, () => end);
+        return make;
       });
       return () => end;
     };
-    const endCall = ending(settleForCall);
-    const endTick = ending(settle);
-    /** Runs `effect` in its turn, and makes the game what it is to be as it ends. */
+    const endCall = ending(false);
+    const endTick = ending(true);
+    /**
+     * Runs `effect` in its turn, and makes the game what it is to be as it
+     * ends. An interruption lets it go as it waits; once it has the turn, it
+     * runs whole.
+     */
     const turn = <A, X>(effect: Effect.Effect<A, X>) =>
       Effect.uninterruptibleMask((restore) =>
-        Effect.andThen(taking(restore), Effect.onExit(restore(effect), endCall))
+        Effect.andThen(taking(restore), Effect.onExit(effect, endCall))
       );
-    /**
-     * Asks for the game the game's own code wants: made at once when no
-     * turn is taken, and otherwise as the turn ends.
-     */
-    const ask = Effect.uninterruptible(
-      Effect.suspend(() => {
-        if (held || waiting.length > 0) {
-          return Effect.void;
-        }
-        held = true;
-        return endTick();
-      })
-    );
     /** Dies when an open can't open the game, which is to be open on `on`. */
     const opens = (on: Asked | undefined) =>
       Effect.suspend(() => {
@@ -676,11 +652,6 @@ export const hosting = <E, HU>(
       if (!open) {
         return usedClosed(session.me);
       }
-      if (failed !== undefined) {
-        const died = failed;
-        failed = undefined;
-        return Exit.failCause(died);
-      }
       return opening === undefined ? session.tick() : opening.connected.tick();
     });
     /** A tick that waits for its turn, and makes the game what it is to be first. */
@@ -700,11 +671,7 @@ export const hosting = <E, HU>(
       if (!open) {
         return usedClosed(session.me);
       }
-      if (
-        opening === undefined &&
-        wanted === undefined &&
-        failed === undefined
-      ) {
+      if (opening === undefined && wanted === undefined) {
         return session.tick();
       }
       // Whether this tick took the turn: an interruption may come before it
@@ -715,10 +682,8 @@ export const hosting = <E, HU>(
           if (
             !held &&
             waiting.length === 0 &&
-            failed === undefined &&
             opening !== undefined &&
-            wanted === opening.asked &&
-            !opening.lost()
+            wanted === opening.asked
           ) {
             held = true;
             took = true;
@@ -784,7 +749,7 @@ export const hosting = <E, HU>(
               })
             )
           );
-          yield* to.playing ? Effect.andThen(asking, ask) : turn(asking);
+          yield* to.playing ? asking : turn(asking);
         }),
       shut: Effect.suspend(() => {
         const asking = Effect.andThen(
@@ -793,7 +758,7 @@ export const hosting = <E, HU>(
             wanted = undefined;
           })
         );
-        return playing() ? Effect.andThen(asking, ask) : turn(asking);
+        return playing() ? asking : turn(asking);
       }),
       leave: Effect.andThen(
         whileOpen,

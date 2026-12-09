@@ -1257,11 +1257,12 @@ describe("a game shut while its tick runs", () => {
   );
 
   it.effect(
-    "opens and shuts at once from a handler of a tick played alone, which uses no channel",
+    "opens nothing when a handler of a tick played alone opens it and shuts it, and opens before its next tick runs what a handler opens, which room says at once",
     () =>
       Effect.gen(function* () {
         const hub = Hub.make({ delay: 1 });
-        const room = yield* hub.join(HOST);
+        const tally: Tally = { open: 0, most: 0 };
+        const room = counted(yield* hub.join(HOST), tally);
         const hall = yield* (yield* hub.join("spy")).channel("hall");
         const host = yield* Session.alone(Party, {
           me: HOST,
@@ -1269,22 +1270,35 @@ describe("a game shut while its tick runs", () => {
           hashEvery: 1,
         }).pipe(Seed.withSeed(5));
         yield* stroll(hub, host, [], 5);
+        const said: (Room.Room | undefined)[] = [];
+        const saying = Effect.sync(() => said.push(host.room));
         during.handler = Effect.andThen(
-          host.open(room, { channel: "hall" }),
-          host.shut
+          Effect.andThen(host.open(room, { channel: "hall" }), saying),
+          Effect.andThen(host.shut, saying)
         );
         yield* host.app.enqueue(Call);
         expect(yield* host.tick()).toBe(true);
-        expect(host.room).toBeUndefined();
+        expect(said).toEqual([room, undefined]);
+        expect(yield* host.tick()).toBe(true);
+        expect(tally.most).toBe(0);
         hub.step();
-        expect(notices(yield* hall.receive())).toEqual([
-          { joined: HOST },
-          { left: HOST },
-        ]);
-        during.handler = host.open(room, { channel: "hall" });
+        expect(yield* hall.receive()).toEqual([]);
+        during.handler = Effect.andThen(
+          host.open(room, { channel: "hall" }),
+          saying
+        );
         yield* host.app.enqueue(Call);
         expect(yield* host.tick()).toBe(true);
+        expect(said).toEqual([room, undefined, room]);
+        // The tick the handler ran on used no channel, and opened none.
+        expect(tally.open).toBe(0);
+        const opened: number[] = [];
+        during.system = Effect.sync(() => opened.push(tally.open));
+        expect(yield* host.tick()).toBe(true);
+        expect(opened).toEqual([1]);
         expect(host.room).toBe(room);
+        hub.step();
+        expect(notices(yield* hall.receive())).toEqual([{ joined: HOST }]);
         yield* graced(hub, host, "hall");
       }).pipe(Effect.scoped)
   );
@@ -1816,7 +1830,7 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
   );
 
   it.effect(
-    "dies on the tick a handler opens it on a room that has the channel open already in, or on the next when another fiber's shut has its turn then, or stays shut when that shut comes after, and the shut returns",
+    "dies on the tick after the one a handler opens it in, on a room that has the channel open already, or stays shut when another fiber's shut has its turn between the two, and the shut returns",
     () =>
       Effect.gen(function* () {
         const seen = new Set<string>();
@@ -1841,39 +1855,42 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
                 channel: "hall",
               });
               yield* host.app.enqueue(Call);
-              const ticks = [yield* Effect.exit(host.tick())];
+              // The handler's own tick opens nothing, and so dies of nothing.
+              expect(yield* host.tick()).toBe(true);
+              expect(tries.n).toBe(0);
+              const after: Exit.Exit<boolean, unknown>[] = [];
               if (next) {
-                ticks.push(yield* Effect.exit(host.tick()));
+                after.push(yield* Effect.exit(host.tick()));
               }
               expect(Exit.isSuccess(yield* Fiber.join(shutter))).toBe(true);
               if (!next) {
-                ticks.push(yield* Effect.exit(host.tick()));
+                after.push(yield* Effect.exit(host.tick()));
               }
-              const died = ticks.findIndex(Exit.isFailure);
+              const [tick] = after;
               // The shut's own change made after the open, or before it.
-              seen.add(died === -1 ? "none" : died === 0 ? "this" : "next");
-              if (died !== -1) {
-                expect(yield* thrown(ticks[died]!)).toThrow(
+              seen.add(Exit.isSuccess(tick!) ? "none" : "next");
+              if (Exit.isFailure(tick!)) {
+                expect(yield* thrown(tick)).toThrow(
                   'The room has a channel named "hall" open already'
                 );
               }
-              expect(ticks.filter(Exit.isFailure).length).toBeLessThan(2);
-              // A tick dies of each opening tried, whichever call tried it.
-              expect(tries.n).toBe(died === -1 ? 0 : 1);
+              // A tick dies of each opening tried, and no call does.
+              expect(tries.n).toBe(Exit.isSuccess(tick!) ? 0 : 1);
               expect(host.room).toBeUndefined();
               expect(yield* host.tick()).toBe(true);
+              expect(tries.n).toBeLessThan(2);
               yield* host.open(there, { channel: "porch" });
               yield* graced(elsewhere, host, "porch");
             })
           );
         }
-        expect(seen).toEqual(new Set(["this", "next", "none"]));
+        expect(seen).toEqual(new Set(["next", "none"]));
       }),
     30_000
   );
 
   it.effect(
-    "is open once a handler that opens it and another fiber's shut have both returned, or shut when the shut's turn came after the open, wherever the shut is as the handler runs",
+    "is to be open once a handler that opens it and another fiber's shut have both returned, and opens before the tick after the handler's runs, or is shut when the shut's turn came after the open, wherever the shut is as the handler runs",
     () =>
       Effect.gen(function* () {
         const seen = new Set<string>();
@@ -1895,22 +1912,28 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
               during.handler = host.open(room, { channel: "hall" });
               yield* host.app.enqueue(Call);
               expect(yield* host.tick()).toBe(true);
+              // The handler's own tick, played alone, opens nothing.
+              expect(tally.most).toBe(0);
               const opened: number[] = [];
               if (next) {
                 during.system = Effect.sync(() => opened.push(tally.open));
-                // Waits for the shut's turn when the handler asked in it.
+                // Waits for the shut's turn when the shut has it.
                 expect(yield* host.tick()).toBe(true);
               }
               yield* Fiber.join(shutter);
               seen.add(host.room === undefined ? "shut" : "open");
-              // Made as the turn in flight ends, before any tick after.
-              expect(tally.open).toBe(host.room === room ? 1 : 0);
-              if (next && host.room === room) {
-                expect(opened).toEqual([1]);
-              }
+              expect(tally.most).toBeLessThan(2);
               if (host.room === undefined) {
+                expect(tally.open).toBe(0);
                 yield* host.open(room, { channel: "hall" });
+              } else {
+                // Opened by the tick after the handler's, before it ran, and
+                // by no turn of the shut's.
+                expect(tally.open).toBe(next ? 1 : 0);
+                expect(opened).toEqual(next ? [1] : []);
+                expect(yield* host.tick()).toBe(true);
               }
+              expect(tally.open).toBe(1);
               yield* graced(hub, host, "hall");
             })
           );
@@ -1921,10 +1944,11 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
   );
 
   it.effect(
-    "is shut once a tick open to others and a frame drawn on another fiber that shuts it have both returned, wherever in the tick the frame is drawn",
+    "shuts as a tick open to others ends when a frame drawn on another fiber shuts it before the tick's turn ends, and before the tick after runs otherwise, and room says so at once",
     () =>
       Effect.gen(function* () {
         const seen = new Set<string>();
+        const by = new Set<string>();
         for (let lead = 0; !seen.has("after"); lead++) {
           expect(lead).toBeLessThan(5000);
           yield* Effect.scoped(
@@ -1947,18 +1971,34 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
                 { startImmediately: false }
               );
               yield* Effect.repeat(Effect.yieldNow, { times: lead });
-              seen.add(ticked ? "after" : "while");
+              const after = ticked;
+              seen.add(after ? "after" : "while");
               // The tick runs its game whole, between two of the frame's.
               during.frame = host.shut;
               yield* host.app.frame();
-              expect(yield* Fiber.join(ticker)).toBe(true);
               expect(host.room).toBeUndefined();
-              // Shut as the tick's turn ends, at the latest.
+              // The frame, the game's own code, closes no channel itself.
+              expect(tally.open).toBe(1);
+              expect(yield* Fiber.join(ticker)).toBe(true);
+              if (lead === 0) {
+                expect(tally.open).toBe(0);
+              }
+              if (after) {
+                expect(tally.open).toBe(1);
+              }
+              by.add(tally.open === 0 ? "the tick" : "the next");
+              const ran: number[] = [];
+              during.system = Effect.sync(() => ran.push(tally.open));
+              expect(yield* host.tick()).toBe(true);
+              // Shut before the tick after ran, at the latest.
+              expect(ran).toEqual([0]);
               expect(tally.open).toBe(0);
+              expect(host.room).toBeUndefined();
             })
           );
         }
         expect(seen).toEqual(new Set(["while", "after"]));
+        expect(by).toEqual(new Set(["the tick", "the next"]));
       }),
     30_000
   );
@@ -2045,7 +2085,7 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
     () =>
       Effect.gen(function* () {
         const seen = new Set<string>();
-        for (let lead = 0; lead < 40; lead++) {
+        for (let lead = 0; lead < 90; lead++) {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const hub = Hub.make({ delay: 1 });
@@ -2327,6 +2367,402 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
       }),
     30_000
   );
+
+  it.effect(
+    "opens before the tick after the one a handler, a system or a frame opens it in, on a room whose channels take turns of the scheduler to open and to close, and shuts, closes and ticks after, opened yet or not",
+    () =>
+      Effect.gen(function* () {
+        for (const from of ["handler", "system", "frame"] as const) {
+          for (const then of ["shut", "close", "tick"] as const) {
+            for (const opened of [false, true]) {
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const hub = Hub.make({ delay: 1 });
+                  const tally: Tally = { open: 0, most: 0 };
+                  const asked = { now: false };
+                  const room = slow(
+                    tardy(counted(yield* hub.join(HOST), tally), 3, asked),
+                    3
+                  );
+                  const host = yield* partyAlone();
+                  yield* host.tick();
+                  during[from] = host.open(room, { channel: "hall" });
+                  if (from === "handler") {
+                    yield* host.app.enqueue(Call);
+                  }
+                  if (from === "frame") {
+                    yield* host.app.frame();
+                  } else {
+                    expect(yield* host.tick()).toBe(true);
+                  }
+                  // The game's own code ran, asked nothing of the room, and
+                  // waited for nothing.
+                  expect(during[from]).toBeUndefined();
+                  expect(host.room).toBe(room);
+                  expect(asked.now).toBe(false);
+                  expect(tally.most).toBe(0);
+                  if (opened) {
+                    expect(yield* host.tick()).toBe(true);
+                    expect(tally.open).toBe(1);
+                  }
+                  if (then === "close") {
+                    yield* host.close;
+                    expect(tally.open).toBe(0);
+                    return;
+                  }
+                  if (then === "shut") {
+                    yield* host.shut;
+                    expect(host.room).toBeUndefined();
+                    expect(tally.open).toBe(0);
+                  }
+                  expect(yield* host.tick()).toBe(true);
+                  expect(tally.open).toBe(then === "shut" ? 0 : 1);
+                  expect(tally.most).toBe(then === "shut" && !opened ? 0 : 1);
+                  yield* host.shut;
+                  expect(tally.open).toBe(0);
+                  yield* host.open(room, { channel: "hall" });
+                  yield* graced(hub, host, "hall");
+                })
+              );
+            }
+          }
+        }
+      }),
+    30_000
+  );
+
+  it.effect(
+    "leaves what a frame opens, as another fiber's shut closes its channel, to the next tick, which alone dies of it when the room has the channel open already, and the shut returns",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const tally: Tally = { open: 0, most: 0 };
+        const room = slow(counted(yield* hub.join(HOST), tally), 10);
+        const there = yield* Hub.make({ delay: 1 }).join(HOST);
+        yield* there.channel("hall");
+        const tries = { n: 0 };
+        const taken = trying(there, tries);
+        const host = yield* partyAlone();
+        yield* host.open(room, { channel: "hall" });
+        yield* host.tick();
+        const shutting = yield* Effect.forkChild(Effect.exit(host.shut));
+        yield* Effect.yieldNow;
+        // The shut has its turn, and waits for its channel to close.
+        expect(shutting.pollUnsafe()).toBeUndefined();
+        expect(tally.open).toBe(1);
+        during.frame = host.open(taken, { channel: "hall" });
+        yield* host.app.frame();
+        expect(host.room).toBe(taken);
+        expect(Exit.isSuccess(yield* Fiber.join(shutting))).toBe(true);
+        expect(tally.open).toBe(0);
+        expect(tries.n).toBe(0);
+        expect(host.room).toBe(taken);
+        expect(yield* thrown(yield* Effect.exit(host.tick()))).toThrow(
+          'The room has a channel named "hall" open already'
+        );
+        expect(tries.n).toBe(1);
+        expect(host.room).toBeUndefined();
+        expect(yield* host.tick()).toBe(true);
+        expect(tries.n).toBe(1);
+        yield* host.open(room, { channel: "hall" });
+        yield* graced(hub, host, "hall");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "gives the turn to calls in the order they came for it: of an open that waits for a shut and another that comes at any point, as the shut closes its channel or once it has, the first opens the game and the other dies as it is open already",
+    () =>
+      Effect.gen(function* () {
+        for (let lead = 0; lead < 60; lead++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const host = yield* partyAlone();
+              const closes = Latch.makeUnsafe(false);
+              const first = gated(
+                yield* Hub.make({ delay: 1 }).join(HOST),
+                Latch.makeUnsafe(true),
+                closes
+              );
+              const hub = Hub.make({ delay: 1 });
+              const second = yield* hub.join(HOST);
+              const third = yield* Hub.make({ delay: 1 }).join(HOST);
+              yield* host.open(first, { channel: "hall" });
+              const shutting = yield* Effect.forkChild(host.shut);
+              yield* aWhile;
+              const one = yield* Effect.forkChild(
+                Effect.exit(host.open(second, { channel: "hall" }))
+              );
+              yield* aWhile;
+              // The other comes one op at a time: it waits behind the first
+              // by the time the shut ends, or comes as the shut ends, or
+              // after it.
+              const other = yield* Effect.forkChild(
+                Effect.exit(opByOp(host.open(third, { channel: "hall" }))),
+                { startImmediately: false }
+              );
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              yield* closes.open;
+              yield* Fiber.join(shutting);
+              expect(Exit.isSuccess(yield* Fiber.join(one))).toBe(true);
+              expect(yield* thrown(yield* Fiber.join(other))).toThrow(
+                "is open to others already"
+              );
+              expect(host.room).toBe(second);
+              yield* graced(hub, host, "hall");
+            })
+          );
+        }
+      }),
+    30_000
+  );
+
+  it.effect(
+    "plays alone, after the shut that waited before it, a tick that comes at any point as the open the shut waits for ends",
+    () =>
+      Effect.gen(function* () {
+        for (let lead = 0; lead < 60; lead++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const tally: Tally = { open: 0, most: 0 };
+              const opens = Latch.makeUnsafe(false);
+              const room = gated(
+                counted(yield* hub.join(HOST), tally),
+                opens,
+                Latch.makeUnsafe(true)
+              );
+              const host = yield* partyAlone();
+              yield* host.tick();
+              const opening = yield* Effect.forkChild(
+                host.open(room, { channel: "hall" })
+              );
+              yield* aWhile;
+              const shutting = yield* Effect.forkChild(host.shut);
+              yield* aWhile;
+              const ran: number[] = [];
+              during.system = Effect.sync(() => ran.push(tally.open));
+              const ticking = yield* Effect.forkChild(opByOp(host.tick()), {
+                startImmediately: false,
+              });
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              yield* opens.open;
+              yield* Fiber.join(opening);
+              yield* Fiber.join(shutting);
+              expect(yield* Fiber.join(ticking)).toBe(true);
+              // The tick came after the shut, and ran after it.
+              expect(ran).toEqual([0]);
+              expect(tally.most).toBe(1);
+              expect(host.room).toBeUndefined();
+            })
+          );
+        }
+      }),
+    30_000
+  );
+
+  it.effect(
+    "opens whole or not at all what a handler opened when the tick that opens it is interrupted at any point, and the tick after is open on it",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; !seen.has("opened"); lead++) {
+          expect(lead).toBeLessThan(400);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const tally: Tally = { open: 0, most: 0 };
+              const asked = { now: false };
+              const room = counted(
+                tardy(yield* hub.join(HOST), 10, asked),
+                tally
+              );
+              const host = yield* partyAlone();
+              yield* host.tick();
+              during.handler = host.open(room, { channel: "hall" });
+              yield* host.app.enqueue(Call);
+              expect(yield* host.tick()).toBe(true);
+              const ticking = yield* Effect.forkChild(opByOp(host.tick()), {
+                startImmediately: false,
+              });
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              if (tally.open === 1) {
+                seen.add("opened");
+                expect(yield* Fiber.join(ticking)).toBe(true);
+                return;
+              }
+              const opening = asked.now;
+              seen.add(opening ? "opening" : "before");
+              yield* Fiber.interrupt(ticking);
+              // An opening begun is made whole; one not begun may be.
+              expect(tally.open).toBeGreaterThanOrEqual(opening ? 1 : 0);
+              expect(host.room).toBe(room);
+              expect(yield* host.tick()).toBe(true);
+              expect(tally.open).toBe(1);
+              expect(tally.most).toBe(1);
+              yield* graced(hub, host, "hall");
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["before", "opening", "opened"]));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "lets go at once of what a room acquired for a channel it then fails to open, and opens on another room after",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const room = yield* hub.join(HOST);
+        let acquired = 0;
+        const failing: Room.Room = {
+          me: room.me,
+          get members() {
+            return room.members;
+          },
+          changes: room.changes,
+          channel: () =>
+            Effect.andThen(
+              Effect.acquireRelease(
+                Effect.sync(() => acquired++),
+                () => Effect.sync(() => acquired--)
+              ),
+              Effect.die(new Error("The socket of this room won't open"))
+            ),
+        };
+        const host = yield* partyAlone();
+        yield* host.tick();
+        expect(
+          yield* thrown(
+            yield* Effect.exit(host.open(failing, { channel: "hall" }))
+          )
+        ).toThrow("The socket of this room won't open");
+        expect(acquired).toBe(0);
+        expect(host.room).toBeUndefined();
+        during.handler = host.open(failing, { channel: "hall" });
+        yield* host.app.enqueue(Call);
+        expect(yield* host.tick()).toBe(true);
+        expect(yield* thrown(yield* Effect.exit(host.tick()))).toThrow(
+          "The socket of this room won't open"
+        );
+        expect(acquired).toBe(0);
+        expect(host.room).toBeUndefined();
+        expect(yield* host.tick()).toBe(true);
+        yield* host.open(room, { channel: "hall" });
+        yield* graced(hub, host, "hall");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "leaves whole or not at all when the tick a handler leaves in is interrupted at any point",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; !seen.has("ticked"); lead++) {
+          expect(lead).toBeLessThan(2000);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const room = yield* hub.join(HOST);
+              const { ada, host } = yield* party(hub, room);
+              let left = false;
+              during.handler = Effect.andThen(
+                host.leave,
+                Effect.sync(() => {
+                  left = true;
+                })
+              );
+              yield* host.app.enqueue(Call);
+              const ticking = yield* Effect.forkChild(opByOp(host.tick()), {
+                startImmediately: false,
+              });
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              const done = ticking.pollUnsafe() !== undefined;
+              yield* Fiber.interrupt(ticking);
+              during.handler = undefined;
+              seen.add(done ? "ticked" : left ? "left" : "before");
+              let gone: unknown;
+              for (let step = 0; step < 3 * HZ && gone === undefined; step++) {
+                hub.step();
+                yield* Effect.orDie(host.tick());
+                gone = failure(yield* Effect.exit(ada.tick()));
+                yield* TestClock.adjust(1000 / HZ);
+              }
+              const again = yield* Effect.exit(
+                Effect.andThen(host.shut, host.open(room, { channel: "porch" }))
+              );
+              if (left) {
+                expect(gone).toEqual(
+                  new Session.Dropped({ peer: "ada", host: HOST })
+                );
+                expect(yield* thrown(again)).toThrow(
+                  "ended when its host left it with leave"
+                );
+                return;
+              }
+              expect(gone).toBeUndefined();
+              expect(Exit.isSuccess(again)).toBe(true);
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["before", "left", "ticked"]));
+      }),
+    60_000
+  );
+
+  it.effect(
+    "leaves whole or not at all when the fiber that leaves is interrupted at any point: each peer is dropped and nothing opens after, or the game plays on and opens again",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; !seen.has("left"); lead++) {
+          expect(lead).toBeLessThan(400);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const room = yield* hub.join(HOST);
+              const { ada, host } = yield* party(hub, room);
+              const leaving = yield* Effect.forkChild(opByOp(host.leave), {
+                startImmediately: false,
+              });
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              const done = leaving.pollUnsafe() !== undefined;
+              yield* Fiber.interrupt(leaving);
+              const left = yield* Fiber.await(leaving);
+              expect(Exit.isSuccess(left)).toBe(done);
+              let gone: unknown;
+              for (let step = 0; step < 3 * HZ && gone === undefined; step++) {
+                hub.step();
+                yield* Effect.orDie(host.tick());
+                gone = failure(yield* Effect.exit(ada.tick()));
+                yield* TestClock.adjust(1000 / HZ);
+              }
+              const again = yield* Effect.exit(
+                Effect.andThen(host.shut, host.open(room, { channel: "porch" }))
+              );
+              if (gone === undefined) {
+                // Not left: its peer plays on, and it opens again.
+                seen.add("none");
+                expect(done).toBe(false);
+                expect(Exit.isSuccess(again)).toBe(true);
+                yield* graced(hub, host, "porch");
+                return;
+              }
+              // Left: its peer was told, and nobody comes into it after.
+              seen.add(done ? "left" : "whole");
+              expect(gone).toEqual(
+                new Session.Dropped({ peer: "ada", host: HOST })
+              );
+              expect(yield* thrown(again)).toThrow(
+                "ended when its host left it with leave"
+              );
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["none", "whole", "left"]));
+      }),
+    60_000
+  );
 });
 
 /** A room the fuzz opens the game on, on its channel, which it may let go or close for good. */
@@ -2370,8 +2806,9 @@ const died = (exit: Exit.Exit<unknown, unknown>): string | undefined => {
  * socket that drops, from between ticks, from a handler or a system, or from
  * one or two other fibers as the tick yields after each op. Adds to
  * `problems` each time the host does what its docs say it doesn't: more than
- * one channel open, one open once shut, a `room` other than where the game is
- * to be once each call has returned, or a death they don't name. Peers come
+ * one channel open, one open once shut or before the tick after the one its
+ * own code opened it in, a `room` other than where the game is to be once each
+ * call has returned, or a death they don't name. Peers come
  * to where the game is open, now and then, and each that goes is dropped or
  * away too long. Last, the game is shut, and opened to a peer that ends on
  * the host's world. Adds to `seen` what it asked, and what came of it.
@@ -2427,7 +2864,9 @@ const fuzzed = Effect.fnUntraced(function* (
         Seed.withSeed(seed)
       );
   // Where the game is to be, as `room` says, where it is open, and whether
-  // its host left: `want` and `at` are the same once each call returned.
+  // its host left: `want` and `at` are the same once each call returned,
+  // but for what a handler or a system of a tick played alone opened, which
+  // opens before the next tick runs.
   let want = onRoom ? first : undefined;
   let at = want;
   let ended = false;
@@ -2542,8 +2981,11 @@ const fuzzed = Effect.fnUntraced(function* (
         problem(`a call between ticks died: ${death}`);
       } else if (death !== undefined) {
         seen.add(`${label} from between died as its docs say`);
+      } else {
+        // An open that dies opens nothing, not even what the game's own
+        // code asked for: that is the next tick's to open.
+        at = want;
       }
-      at = want;
       check("between ticks");
     } else if (call !== undefined && where === "handler") {
       during.handler = Effect.asVoid(call);
@@ -2581,6 +3023,11 @@ const fuzzed = Effect.fnUntraced(function* (
       one.hub.step();
     }
     yield* live.app.enqueue(Tap, { value: 1 });
+    // A tick played alone with nothing asked uses no channel, and makes
+    // nothing of what its own code asks. Any other first opens what the
+    // game's own code asked for, and makes what it asks as it ends.
+    const makes = at !== undefined || want !== undefined;
+    at = want;
     const death = died(
       yield* Effect.exit(fibers ? opByOp(live.tick()) : live.tick())
     );
@@ -2616,7 +3063,11 @@ const fuzzed = Effect.fnUntraced(function* (
     if (lost !== undefined && want === lost) {
       want = undefined;
     }
-    at = want;
+    if (makes || others.length > 0) {
+      at = want;
+    } else if (want !== undefined) {
+      seen.add(`${label} from ${where} left to the next tick`);
+    }
     check("after the tick");
     if (at !== undefined && !at.over && dice.int(0, 2) === 0) {
       const guest: Guest = { joined: undefined, out: false };
@@ -2705,6 +3156,8 @@ describe("a game opened, shut and left at random", () => {
             "open from between died as its docs say",
             "open from handler died as its docs say",
             "open from system died as its docs say",
+            "open from handler left to the next tick",
+            "open from system left to the next tick",
             "shut and let go from handler died as its docs say",
             "shut and let go from system died as its docs say",
             "another fiber's call died as its docs say",
