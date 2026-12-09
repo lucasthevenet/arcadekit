@@ -9,7 +9,8 @@
  * after the address, and keeps its save in the folder it is started in, the
  * working directory, in a file named after its room: `meadow.save` in
  * `examples/server` with the lines above. Two servers on two rooms started
- * in one folder keep two saves. It says as it starts whether it began from
+ * in one folder keep two saves, and a room whose name is not a plain file
+ * name is refused as it starts. It says as it starts whether it began from
  * its save, and at which tick, or began a new world.
  *
  * Every ten seconds it says how many players are in and what a tick costs.
@@ -25,6 +26,23 @@ import { serve } from "./server.ts";
 const relay = process.argv[2] ?? "ws://localhost:8787";
 const room = process.argv[3] ?? "meadow";
 const folder = process.cwd();
+
+// The save is named after the room, so the room's name has to be a plain
+// file name: "a/b" would put it in a folder that may not be there, and
+// "../a" outside the working directory.
+if (
+  room === "" ||
+  room === "." ||
+  room === ".." ||
+  room.includes("/") ||
+  room.includes("\\") ||
+  room.includes("\0")
+) {
+  console.error(
+    `The server keeps its save in a file named after its room, and "${room}" is not a plain file name: name the room without "/" or "\\", and other than "." or "..".`
+  );
+  process.exit(2);
+}
 
 const main = Effect.gen(function* () {
   const server = yield* serve({ relay, room, folder });

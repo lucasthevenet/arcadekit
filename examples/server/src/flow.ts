@@ -90,10 +90,12 @@ type Player = Effect.Success<ReturnType<typeof come>>;
 
 /**
  * Waits until the relay has let `name` go from `room`, as a peer that joins
- * the room to look sees. The relay lets a peer go once it hears that its
- * socket closed, which can be after the peer is gone, and refuses its name
- * until then: a player or a server that comes back under its name at once
- * waits for it.
+ * the room to look sees.
+ *
+ * Stands in for a defect of the kit: a room joined again at once under its
+ * name is refused, "name taken", since the relay lets the name go only once
+ * it hears the old socket close, and a first connect does not try again. A
+ * player or a server that comes back under its name waits for it here.
  */
 const letGo = (relay: string, room: string, name: string) =>
   Effect.gen(function* () {
@@ -117,7 +119,10 @@ const letGo = (relay: string, room: string, name: string) =>
     );
   });
 
-/** A player that comes back under its name, once the relay let it go. */
+/**
+ * A player that comes back under its name, once the relay let it go: it
+ * stands in for the kit's defect `letGo` says, and is `come` without it.
+ */
 const comeBack = (address: Address, name: string) =>
   Effect.andThen(letGo(address.relay, address.room, name), come(address, name));
 
@@ -347,7 +352,12 @@ export const flow = Effect.fnUntraced(function* ({
   yield* letGo(relay, besideRoom, SERVER);
   const besideAgain = yield* start(relay, besideRoom, folder);
   server = second.server;
-  yield* Effect.sleep(200);
+  // It hears Session.Resumed on the first tick it runs from its save, on a
+  // fiber of its own that says nothing as it ticks: the flow reads its tick
+  // until it is past the save's.
+  for (let i = 0; i < 100 && server.app.time.tick <= stoppedAt; i++) {
+    yield* Effect.sleep(10);
+  }
   const resumed = yield* inServers();
   yield* holds(
     server.began === stoppedAt &&
