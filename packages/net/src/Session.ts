@@ -724,9 +724,12 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * succeeds with false at once, and its tick fails with `Session.Dropped`.
    *
    * The host's `leave` ends the game for every peer: it tells each that it
-   * no longer counts it, whose tick then fails with `Session.Dropped`, and
-   * succeeds with true. Its own tick after that runs nothing. Nobody takes
-   * its place.
+   * no longer counts it, whose tick then fails with `Session.Dropped`, or
+   * its `Session.join`, for one still coming in, and succeeds with true. Its
+   * own tick after that runs nothing, and tells each peer that speaks to it
+   * the same, once a second at most. So tick it on, or close it: a host
+   * that left, stays on its channel and isn't ticked answers nothing, and a
+   * peer that missed its word waits for it. Nobody takes its place.
    */
   readonly leave: Effect.Effect<boolean>;
   /**
@@ -1608,8 +1611,9 @@ type Greeting<Hello> = undefined extends Hello
  * comes, and the host answers each while it decides. Once the host's
  * `admit` lets it in, the host issues `Session.Joined` from it and sends it
  * a save of the game from after that tick, in pieces, then every turn. It
- * makes its app from the save and succeeds once it is loaded. Its
- * recordings begin from that save. Interrupted, it asks no more at once.
+ * makes its app from the save and succeeds once it is loaded, with its host
+ * on the channel. Its recordings begin from that save. Interrupted, it asks
+ * no more at once.
  *
  * Then it sends its host alone what its player issued: no more than 16
  * frames of what it hasn't found on a turn, more as it finds them, and all
@@ -1651,8 +1655,9 @@ type Greeting<Hello> = undefined extends Hello
  * with another `alike`, or when the peer it asked isn't the host, with
  * `Session.AwayTooLong` when the host says nothing and no piece comes for
  * `awayFor`, with `Session.Dropped` when the host let it in and let it go
- * before its save came, and with `Save.LoadRefused` when the save doesn't
- * load. It fails as `App.make` does too.
+ * before its save came, or left its game before it was in, and with
+ * `Save.LoadRefused` when the save doesn't load. It fails as `App.make` does
+ * too.
  *
  * **Gotchas**
  *
@@ -1888,6 +1893,12 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
  * ended the game with `leave`, or shut it to others with `shut`.
  * `Session.join` fails with it when the host let the peer in and let it go
  * before its save came. The peer can join again, as a newcomer.
+ *
+ * It fails `Session.join` too when the host left its game before the peer
+ * was in. A peer takes a host's word that its game is over for the game it
+ * asked to come into, so the host of a game that ended begins the next on a
+ * channel of another name: a peer that asks into one begun on the same
+ * channel may hear the end of the one before, and fail with this.
  *
  * @category Errors
  */

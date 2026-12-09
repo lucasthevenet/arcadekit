@@ -689,6 +689,28 @@ export const order = <E, HU>(
   };
 
   /**
+   * Answers a word of a peer of the game to a host that left it, `bytes`
+   * from `peer`, that it is gone, under the ask the word names, if it names
+   * one, once a second at most.
+   */
+  const bygone = (peer: string, bytes: Uint8Array) => {
+    const kind = kindOf(bytes);
+    // The ask the word names, if it names one.
+    const under: Exit.Exit<number | undefined, Message.Invalid> | undefined =
+      kind === "played"
+        ? Exit.map(Message.decodePlayed(bytes), () => undefined)
+        : kind === "have"
+          ? Exit.map(Message.decodeHave(bytes), ({ id }) => id)
+          : kind === "ask"
+            ? Exit.map(Message.decodeAsk(bytes), ({ id }) => id)
+            : undefined;
+    if (under !== undefined && Exit.isSuccess(under) && due(told, peer)) {
+      const id = under.value;
+      going.push({ peer, ...(id === undefined ? {} : { id }) });
+    }
+  };
+
+  /**
    * Sends the window of a save again, from what its peer has, unless it did
    * within a second: what it sent may be lost.
    */
@@ -1273,6 +1295,15 @@ export const order = <E, HU>(
   const tick = Effect.suspend(() => {
     calls++;
     if (ended !== undefined) {
+      // Once a second, the names it answered a second ago and more: it
+      // answers whoever speaks to it, and keeps none that stopped.
+      if (calls % Math.max(1, Math.round(hz)) === 0) {
+        for (const [peer, at] of told) {
+          if (calls - at >= hz) {
+            told.delete(peer);
+          }
+        }
+      }
       return Effect.succeed(false);
     }
     return door === undefined ? solo : together(door);
@@ -1314,6 +1345,8 @@ export const order = <E, HU>(
   const wireOf = (opened: Door): Wire => ({
     hear(from, bytes) {
       if (ended !== undefined) {
+        // It has no game since, and answers whoever speaks to it so.
+        bygone(from, bytes);
         return false;
       }
       // One decoder, the one for the kind the frame says it is.
@@ -1354,10 +1387,23 @@ export const order = <E, HU>(
     outgoing: () =>
       Effect.suspend(() => {
         if (ended !== undefined) {
-          // Once it left, that every peer is gone, to every one, once.
-          const farewell = said ? [] : [{ tick: ended }];
+          // Once it left, that every peer is gone: to every one, once, to
+          // no peer in particular, and to each that speaks to it since, under
+          // the ask its word names.
+          const tick = ended;
+          const gone: { readonly peer?: string; readonly id?: number }[] = said
+            ? going
+            : [{}, ...going];
           said = true;
-          return gones(farewell);
+          going = [];
+          return Effect.forEach(gone, ({ id, peer }) =>
+            Effect.map(
+              Effect.orDie(
+                Message.encodeGone(id === undefined ? { tick } : { tick, id })
+              ),
+              (bytes) => ({ bytes, to: peer })
+            )
+          );
         }
         const sending = outbox;
         const asking = answering;
@@ -1384,9 +1430,13 @@ export const order = <E, HU>(
           turns(sending),
           ...asking.map((peer) => answers([opened.made], peer)),
           ...refusal.map(({ peer, refused }) => refusals([refused], peer)),
-          ...gone.map(({ id, peer }) =>
-            gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
-          ),
+          // To each it doesn't count alone: a word of a name it let in on
+          // this call was of the one of that name before.
+          ...gone
+            .filter(({ peer }) => !members.has(peer))
+            .map(({ id, peer }) =>
+              gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
+            ),
           ...paced.map(({ pace, peer }) => paces([pace], peer)),
         ]);
       }),
