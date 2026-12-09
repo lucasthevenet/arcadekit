@@ -231,7 +231,7 @@ export const find = <R>(
  * room go.
  */
 const referee = (
-  relay: string,
+  where: Matchmaking,
   match: MatchAddress,
   rules: typeof Rules.Service,
   seed: number,
@@ -239,7 +239,7 @@ const referee = (
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const room = yield* Room.join({ relay, room: match.room, me: REFEREE });
+      const room = yield* joinRoom(where, match.room, REFEREE);
       const live = yield* Session.host(Match, room, {
         channel: match.channel,
         hz: HZ,
@@ -360,13 +360,7 @@ export const stub = (
           players.map((who) => ({ who, team, color: colors[who] ?? "red" }))
         );
         yield* Effect.forkIn(
-          referee(
-            where.relay,
-            match,
-            { map: ticket.map, runners },
-            made,
-            ended
-          ).pipe(
+          referee(where, match, { map: ticket.map, runners }, made, ended).pipe(
             Effect.catchCause((cause) => Effect.logError(cause)),
             // The match is over: a party that asks again wants another.
             Effect.ensuring(

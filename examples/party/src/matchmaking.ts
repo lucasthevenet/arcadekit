@@ -1,7 +1,9 @@
 /**
  * The stub matchmaker under Node, for pages a person plays: it puts two
  * parties that want the same map in one match, and orders each match it
- * makes with a referee of its own, until stopped.
+ * makes with a referee of its own, until stopped. It ends by itself, with
+ * `Room.Closed`, once its relay has been gone for thirty seconds: start it
+ * again after the relay.
  *
  *   bun run --cwd examples/relay start
  *   bun run --cwd examples/party matchmaker ws://localhost:8787

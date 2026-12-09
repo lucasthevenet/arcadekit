@@ -49,6 +49,12 @@
  * again. A leader whose link goes silent while its socket stays open is not
  * noticed: the relay says nothing of it, and the members wait until it
  * comes back.
+ *
+ * A relay that stops and starts again is the same to a party as every page
+ * closing and coming back: one away for a few seconds loses nobody, and one
+ * away for about ten, a member's `awayFor`, ends the party for its members,
+ * while the leader keeps it alone, though each room would have tried to
+ * connect again for longer.
  */
 import { Lobby } from "@arcadekit/net";
 import {

@@ -59,8 +59,13 @@ export const onItsOwnPort = (options?: Relay.Options, port = 0) =>
     Effect.acquireRelease(
       Effect.promise(async () => {
         const server = new WebSocketServer({ port, host: "127.0.0.1" });
-        await new Promise<void>((resolve) => {
-          server.on("listening", () => resolve());
+        // A port that is taken fails here, where its caller can see it.
+        await new Promise<void>((resolve, reject) => {
+          server.once("error", reject);
+          server.once("listening", () => {
+            server.off("error", reject);
+            resolve();
+          });
         });
         carry(server, Relay.make(options));
         return server;

@@ -12,7 +12,8 @@
  * says where, while the party's room stays open. Once the match is over, the
  * leader gathers the party again, and the next match is the same. A relay
  * gone for longer than `reconnectFor` ends the run, for the leader as for a
- * member, with `Room.Closed`, and the player plays alone again.
+ * member, with `Room.Closed`, and the player plays alone again; a member is
+ * let go sooner, after its `awayFor`, as `party.ts` says.
  */
 import { Session } from "@arcadekit/net";
 import { Driver, Seed, Singleton, World } from "arcadekit";

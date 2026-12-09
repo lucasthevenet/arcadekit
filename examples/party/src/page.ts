@@ -95,7 +95,8 @@ const SAY_UNANSWERED_AFTER = 2000;
 /** The page's address says who plays, and where. */
 const where = () => {
   const search = new URLSearchParams(location.search);
-  const reconnectFor = Number(search.get("reconnectFor") ?? Number.NaN);
+  // An empty `reconnectFor=` is none given: `Number("")` would make it 0.
+  const reconnectFor = Number(search.get("reconnectFor") || Number.NaN);
   return {
     relay: search.get("relay") ?? "ws://localhost:8787",
     queue: search.get("queue") ?? "queue",
