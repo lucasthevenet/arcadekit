@@ -735,7 +735,7 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * does in it next. Closing the scope the connection was made in does the
    * same, and closing it again does nothing. `Driver.run` closes it when it
    * ends. A `tick` or a `leave` after it dies, and says the connection is
-   * closed.
+   * closed. Close it between ticks: a tick it is closed in dies.
    */
   readonly close: Effect.Effect<void>;
 }
@@ -1084,10 +1084,10 @@ export interface HostOptions<
 
 /**
  * The connection of the host of a game, which `Session.alone` begins with no
- * room: what a driver steps, as `Session.host` returns it, and the door the
- * game opens to others by, and shuts again. The app is the same object open
- * or alone, and the game goes on through both: the same world, the same
- * entities, and its ticks counted on.
+ * room and `Session.host` begins open on one: what a driver steps, and the
+ * door the game opens to others by, and shuts again. The app is the same
+ * object open or alone, and the game goes on through both: the same world,
+ * the same entities, and its ticks counted on.
  *
  *   const live = yield* Session.alone(Arena, { me: "ada", hz: 30 }).pipe(Seed.withSeed(1))
  *   yield* live.open(room, { channel: "arena" })  // a friend may come in
@@ -1096,6 +1096,13 @@ export interface HostOptions<
  * Alone, it is a host with nobody else in its game: `peers` is its own
  * player, `waitingFor` and `away` are empty, every tick is `confirmed`, and
  * `stats` count nothing of others.
+ *
+ * `open` and `shut` never wait for a tick, and may be called from anywhere:
+ * between ticks, from a handler or a system of the game, or from another
+ * fiber while a tick runs, as a page's button is. A `shut` asked while a
+ * tick or the host's `leave` uses the channel takes effect as that ends, and
+ * an `open` asked after it opens then. `room` says at once what they ask
+ * for.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
@@ -1111,19 +1118,25 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    * Hands the game what arrived on its channel, if it is open, runs its
    * tick, and sends what it produced, as a host's tick does. It succeeds
    * with true once the tick ran, and with false once its player left. It
-   * fails with what a tick of its app fails with, and with `Save.Refused`
-   * when a peer comes in and the game can't be saved for it. A host waits
-   * for nobody, and never drifts, and a room that closes for good under it
-   * leaves it alone: none of that fails its tick.
+   * fails with what a tick of its app fails with, with `Save.Refused` when a
+   * peer comes in and the game can't be saved for it, and, for a game
+   * `Session.host` made, with `Room.Closed` once the room it is open on
+   * closes for good. A host waits for nobody and never drifts, and a room
+   * that closes for good under a game `Session.alone` began leaves it alone:
+   * none of that fails its tick.
    */
   readonly tick: () => Effect.Effect<boolean, E | Save.Refused | X>;
   /**
    * The room the game is open to others on, or undefined while it is played
-   * alone: before `open`, after `shut`, and once the room it was open on
-   * closed for good. A page reads it between ticks, to offer to invite a
-   * friend, or to close the party.
+   * alone: before `open`, after `shut` and `close`, and, for a game
+   * `Session.alone` began, once the room it was open on closed for good. A
+   * page reads it between ticks, to offer to invite a friend, or to close
+   * the party.
    *
    *   live.room === undefined ? "Invite a friend" : "Close the party"
+   *
+   * A `shut` asked while a tick uses the channel, and an `open` asked after
+   * it, show in it at once, though they take effect as the tick ends.
    */
   readonly room: Room.Room | undefined;
   /**
@@ -1137,9 +1150,29 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    *
    *   yield* live.open(room, { channel: "party" })
    *
-   * Once the room's socket closes for good, the tick that finds it lets go
-   * of every peer, as `shut` does, saying nothing, and closes the channel:
-   * the game goes on alone, and may be opened again, on another room.
+   * The game is open on `room` until `shut`, and the room must last as long:
+   * a tick after the room is let go dies, as its channel's calls do. A party
+   * shorter than the game shuts before its room goes.
+   *
+   *   yield* Effect.scoped(
+   *     Effect.gen(function* () {
+   *       const room = yield* Room.join({ relay, room: "blue", me: "ada" })
+   *       yield* live.open(room, { channel: "party" })
+   *       yield* partyIsOver  // the page's "Close the party"
+   *       yield* live.shut    // before the room goes
+   *     })
+   *   )
+   *
+   * Once the room's socket closes for good, a game `Session.alone` began
+   * goes on alone: the tick that finds it lets go of every peer, as `shut`
+   * does, saying nothing, and closes the channel, and the game may be opened
+   * again, on another room. A game `Session.host` made fails its tick with
+   * `Room.Closed` then, on its first room and on each it is opened on later:
+   * `shut` lets it go on alone.
+   *
+   * Asked while a tick runs, after a `shut` asked in that tick, it opens as
+   * the tick ends, once the game is shut: a handler moves the party to
+   * another channel or room so, in one tick.
    *
    * **Gotchas**
    *
@@ -1149,9 +1182,12 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    *   its `alike` makes what it says it was made with take more than a
    *   frame, about 61,400 bytes less what `me` takes, as `Session.host`
    *   does.
-   * - It dies on a game that is open already, on a connection that was
-   *   closed, and on a game its player left with `leave`, which nobody can
-   *   come into.
+   * - It dies on a game that is open already, or that an `open` asked in
+   *   the tick that runs will open, on a connection that was closed, and on
+   *   a game its player left with `leave`, which nobody can come into.
+   * - Its player's action too large for a turn alone, more than 61,374
+   *   bytes with its name, that no tick played alone ran before it opened,
+   *   kills the first tick open, as one issued once the game is open does.
    */
   readonly open: <Hello = undefined, Refusal = never, R = never>(
     room: Room.Room,
@@ -1159,8 +1195,7 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
   ) => Effect.Effect<void, never, R>;
   /**
    * Shuts the game to others, and goes on alone: it tells each peer in its
-   * game that it no longer counts it, whose tick then fails with
-   * `Session.Dropped`, as after the host's `leave`, and issues
+   * game that it no longer counts it, as the host's `leave` does, and issues
    * `Session.Left` from each, vanished, on its next tick, for a game that
    * handles it. It refuses with no reason each peer that asks, and closes
    * the channel, so the others on the room hear that it went from it. Then
@@ -1168,6 +1203,18 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    * game played alone does nothing.
    *
    *   yield* live.shut
+   *
+   * A peer's tick fails with `Session.Dropped` when the farewell reaches it,
+   * within a few ticks. One that is cut off as the game is shut, or whose
+   * channel says the host went before the farewell arrives, fails with
+   * `Session.AwayTooLong` after its `awayFor` instead.
+   *
+   * Between ticks, the game is shut when it returns. Asked while a tick or
+   * the host's `leave` uses the channel, from a handler or a system of the
+   * game or from another fiber, it returns at once, and the game shuts as
+   * that ends: the tick sends all it made, then the farewell. `room` is
+   * undefined from when it is asked. A second `shut` before then undoes an
+   * `open` asked after the first.
    */
   readonly shut: Effect.Effect<void>;
 }
@@ -1185,13 +1232,14 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
  *   // later, from the page's "Invite a friend"
  *   yield* live.open(room, { channel: "arena" })
  *
- * A tick played alone puts what its player issued on that tick, runs the
- * app's tick, and makes no turn and measures nothing for one: it costs what
- * a tick of `App.make`'s app costs, 2% more. On the machine it was measured
- * on, a game of 1,000 entities, two systems and an action from its player
- * on each tick took 34.5 µs a tick alone, 33.7 µs under `App.make`, and
- * 91 µs open with nobody in. A game that is never opened to others is
- * simpler with `Driver.run(game)`.
+ * A tick played alone puts all its player issued on that tick, however
+ * much, where a host open to others puts on the next ticks what a turn
+ * can't carry. It runs the app's tick, and makes no turn and measures
+ * nothing for one: it costs what a tick of `App.make`'s app costs, 2% more.
+ * On the machine it was measured on, a game of 1,000 entities, two systems
+ * and an action from its player on each tick took 34.5 µs a tick alone,
+ * 33.7 µs under `App.make`, and 91 µs open with nobody in. A game that is
+ * never opened to others is simpler with `Driver.run(game)`.
  *
  * It fails as `App.make` fails.
  *
@@ -1199,9 +1247,11 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
  *
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
  *   and when it is given no seed and no save.
- * - Played alone, its tick runs an action of any size. Once it is open, its
- *   tick dies on one too large for a turn alone, more than 61,374 bytes
- *   with its name, as `Session.host`'s does.
+ * - A tick played alone runs an action of any size that its player issued
+ *   before it. Once the game is open, its tick dies on one too large for a
+ *   turn alone, more than 61,374 bytes with its name, as `Session.host`'s
+ *   does: one issued since it opened, or one issued alone that no tick
+ *   played alone ran before `open`.
  *
  * @category Running
  */
@@ -1349,9 +1399,12 @@ const begin = <
 
 /**
  * Begins a game this peer orders, its host, on a channel of a room it opens,
- * and returns the connection a driver steps: `Session.alone`, opened at once
- * on `room`. Every other peer comes into it with `Session.join`, whenever it
- * likes. `me` is `room.me`.
+ * and returns the connection a driver steps: the one `Session.alone`
+ * returns, opened at once on `room`, which may be shut, played alone, and
+ * opened again. Every other peer comes into it with `Session.join`,
+ * whenever it likes. `me` is `room.me`. Made for its room, its tick fails
+ * with `Room.Closed` once the room it is open on closes for good, this one
+ * or one it is opened on later, where a game begun alone goes on alone.
  *
  *   const live = yield* Session.host(Arena, room, { channel: "arena", hz: 30 })
  *     .pipe(Seed.withSeed(1))
