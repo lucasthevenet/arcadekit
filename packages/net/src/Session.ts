@@ -1254,26 +1254,30 @@ const begin = <
     yield* hertz(hz);
     // What the host's player issued and has not put on a tick yet.
     const issued: Message.Issued[] = [];
-    const reins = yield* seeded(
-      maker,
-      options,
-      App.steer(game, {
-        ...options,
-        issued: (name, payload) => {
-          issued.push({ name, payload });
-        },
-      })
-    );
-    const hosted = order(reins, issued, {
-      me,
-      hz,
-      plays: options.plays ?? true,
-      handles: new Set(handledBy(game)),
-    });
     const defined = defines(game);
-    // Nothing an interruption could slip between the app and its closing.
-    return yield* Effect.uninterruptible(
+    // Nothing an interruption could slip between the app and its closing:
+    // the app is made as interruptibly as the caller runs, and its close is
+    // the connection's before anything can interrupt it.
+    return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        const reins = yield* restore(
+          seeded(
+            maker,
+            options,
+            App.steer(game, {
+              ...options,
+              issued: (name, payload) => {
+                issued.push({ name, payload });
+              },
+            })
+          )
+        );
+        const hosted = order(reins, issued, {
+          me,
+          hz,
+          plays: options.plays ?? true,
+          handles: new Set(handledBy(game)),
+        });
         const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
         const door = <Hello, Refusal, R>(
           opening: OpenOptions<Hello, Refusal, R, E, HU>
@@ -1340,7 +1344,7 @@ const begin = <
           });
         return yield* hosting(hosted, scope, door, forGood);
       })
-    ).pipe(Effect.onError(() => reins.close));
+    );
   });
 
 /**

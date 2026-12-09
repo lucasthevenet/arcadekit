@@ -199,14 +199,20 @@ const Talking = App.define({
 /** A game of two heroes, each marching as its player's keys say. */
 const Marching = App.define({ plugins: [Duo] });
 
-/** A game whose plugin notes when its app acquires what it holds, and releases it. */
-const holding = () => {
+/**
+ * A game whose plugin notes when its app acquires what it holds, and releases
+ * it; when `stalls`, its app is never done being made after it acquires.
+ */
+const holding = (stalls = false) => {
   const log: string[] = [];
   const Held = Plugin.make("j/Held", {
     layer: Layer.effectDiscard(
-      Effect.acquireRelease(
-        Effect.sync(() => log.push("acquired")),
-        () => Effect.sync(() => log.push("released"))
+      Effect.andThen(
+        Effect.acquireRelease(
+          Effect.sync(() => log.push("acquired")),
+          () => Effect.sync(() => log.push("released"))
+        ),
+        stalls ? Effect.never : Effect.void
       )
     ),
   });
@@ -1572,6 +1578,24 @@ describe("a game played alone", () => {
         ).toThrow('The room has a channel named "hall" open already');
         expect(log).toEqual(["acquired", "released"]);
       }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "lets go of what its app acquired when the fiber that begins it alone is interrupted as its app is made",
+    () =>
+      Effect.gen(function* () {
+        const { Holding, log } = holding(true);
+        const beginning = yield* Effect.forkChild(
+          Effect.scoped(
+            Session.alone(Holding, { me: HOST, hz: HZ }).pipe(Seed.withSeed(5))
+          )
+        );
+        while (log.length === 0) {
+          yield* Effect.yieldNow;
+        }
+        yield* Fiber.interrupt(beginning);
+        expect(log).toEqual(["acquired", "released"]);
+      })
   );
 
   it.effect(
