@@ -471,7 +471,9 @@ describe("a peer of a host that bids it farewell", () => {
     "runs every turn its host sent before it, and ends on its host's last tick with its world and its log, when its channel said before the farewell that its host went and came back, over hubs that hold each frame 0 to 2 steps",
     () =>
       Effect.gen(function* () {
-        for (let seed = 1; seed <= 3; seed++) {
+        // Enough games for a farewell to come before the turn said ahead of
+        // it.
+        for (let seed = 1; seed <= 10; seed++) {
           const { is, step, toBe } = yield* farewell(
             "leaves on a tick",
             { min: 0, max: 2 },
