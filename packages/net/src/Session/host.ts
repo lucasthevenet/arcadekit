@@ -934,6 +934,15 @@ export const order = <E, HU>(
   const tick = Effect.gen(function* () {
     calls++;
     if (ended !== undefined) {
+      // Once a second, the names it answered a second ago and more: it
+      // answers whoever speaks to it, and keeps none that stopped.
+      if (calls % Math.max(1, Math.round(hz)) === 0) {
+        for (const [peer, at] of told) {
+          if (calls - at >= hz) {
+            told.delete(peer);
+          }
+        }
+      }
       return false;
     }
     const now = app.time.tick;

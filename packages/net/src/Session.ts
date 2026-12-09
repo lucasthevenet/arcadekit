@@ -721,7 +721,9 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * no longer counts it, whose tick then fails with `Session.Dropped`, or
    * its `Session.join`, for one still coming in, and succeeds with true. Its
    * own tick after that runs nothing, and tells each peer that speaks to it
-   * the same, once a second at most. Nobody takes its place.
+   * the same, once a second at most. So tick it on, or close it: a host
+   * that left, stays on its channel and isn't ticked answers nothing, and a
+   * peer that missed its word waits for it. Nobody takes its place.
    */
   readonly leave: Effect.Effect<boolean>;
   /**
@@ -1554,7 +1556,10 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
  * again, as a newcomer.
  *
  * It fails `Session.join` too when the host left its game before the peer
- * was in.
+ * was in. A peer takes a host's word that its game is over for the game it
+ * asked to come into, so the host of a game that ended begins the next on a
+ * channel of another name: a peer that asks into one begun on the same
+ * channel may hear the end of the one before, and fail with this.
  *
  * @category Errors
  */

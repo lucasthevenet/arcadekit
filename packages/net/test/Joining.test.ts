@@ -2,6 +2,9 @@
  * Peers that join a game a host began alone, leave it and vanish from it,
  * each through `Session.Joined` and `Session.Left`, which the host issues.
  */
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Action, App, Replay, Save, Seed, System, World } from "arcadekit";
 import { Rng } from "arcadekit/Ecs";
@@ -4479,7 +4482,7 @@ describe("a peer that comes in as its host goes", () => {
     () =>
       Effect.gen(function* () {
         const ends = yield* Effect.forEach(
-          [undefined, 10, "grace"] as const,
+          [undefined, 10, "grace", "grace comes"] as const,
           (back) =>
             Effect.map(
               scripted(
@@ -4497,6 +4500,9 @@ describe("a peer that comes in as its host goes", () => {
                     ]);
                     if (back === 10) {
                       frames.set(10, [{ joined: "arena" }]);
+                    }
+                    if (back === "grace comes") {
+                      frames.set(5, [{ joined: "grace" }]);
                     }
                     return frames;
                   }),
@@ -4525,6 +4531,15 @@ describe("a peer that comes in as its host goes", () => {
           { call: 10, failed: undefined, whole: 1 },
           // Another went: its host is there.
           { call: 1, failed: undefined, whole: 1 },
+          // Another came since its host went: its host is away all the same.
+          {
+            call: 1 + HZ,
+            failed: new Session.AwayTooLong({
+              peers: ["arena"],
+              awayFor: 1000,
+            }),
+            whole: 0,
+          },
         ]);
       }).pipe(Effect.scoped)
   );
@@ -4577,6 +4592,63 @@ describe("a peer that comes in as its host goes", () => {
         expect((yield* bo.receive()).filter((said) => "bytes" in said)).toEqual(
           []
         );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "keeps none of the names that spoke to it a second ago and more, as a host that left, however many speak to it",
+    () =>
+      Effect.gen(function* () {
+        setFlagsFromString("--expose-gc");
+        const gc = runInNewContext("gc") as () => void;
+        // A room that vouches for any name, as a relay does for a socket's.
+        const inbox: Room.Said[] = [];
+        let answered = 0;
+        const room: Room.Room = {
+          me: "arena",
+          members: ["arena"],
+          changes: Stream.empty,
+          channel: () =>
+            Effect.succeed({
+              send: () =>
+                Effect.sync(() => {
+                  answered++;
+                }),
+              receive: () => Effect.sync(() => inbox.splice(0)),
+            }),
+        };
+        const host = yield* Session.host(Hallway, room, {
+          channel: "hall",
+          hz: HZ,
+        }).pipe(Seed.withSeed(1));
+        yield* host.tick();
+        expect(yield* host.leave).toBe(true);
+        const played = yield* Effect.orDie(
+          Message.encodePlayed({ first: 0, actions: [], heard: 0 })
+        );
+        // 40 names a tick that never spoke before, a word each, for
+        // `seconds`: each is answered, once.
+        let names = 0;
+        const flood = (seconds: number) =>
+          Effect.gen(function* () {
+            for (let tick = 0; tick < seconds * HZ; tick++) {
+              for (let name = 0; name < 40; name++) {
+                inbox.push({ from: `stranger-${names++}`, bytes: played });
+              }
+              yield* host.tick();
+            }
+          });
+        yield* flood(2);
+        gc();
+        const before = process.memoryUsage().heapUsed;
+        answered = 0;
+        const since = names;
+        yield* flood(60);
+        gc();
+        const grown = process.memoryUsage().heapUsed - before;
+        expect(answered).toBe(names - since);
+        // A name kept would be 100 bytes or more: 7 MB for these 72,000.
+        expect(grown).toBeLessThan(2 * 1024 * 1024);
       }).pipe(Effect.scoped)
   );
 
