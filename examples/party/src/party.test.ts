@@ -58,7 +58,7 @@ const relayOnItsOwnPort = Effect.acquireRelease(
 
 describe("a party and its matches", () => {
   it.live(
-    "plays alone, gathers a party by its code, and plays two matches a matchmaker finds with another party",
+    "plays alone, gathers a party by its code, looks for a match and stops, plays two matches a matchmaker finds with another party, and ends a match nobody came to",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -69,7 +69,7 @@ describe("a party and its matches", () => {
             queue: "queue",
             say: (line) => Effect.sync(() => said.push(line)),
           });
-          expect(said).toHaveLength(16);
+          expect(said).toHaveLength(19);
         })
       ),
     30_000

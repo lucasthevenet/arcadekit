@@ -5,12 +5,13 @@
  */
 import { Bridge } from "@arcadekit/effect-ui";
 
-import { GoOnline, Party, Status } from "./party.ts";
+import { GoOnline, Party, Status, StopLooking } from "./party.ts";
 
 export const Play = Bridge.make("party/Play", {
   Status,
   Lobby: Party.View,
   GoOnline,
+  StopLooking,
   Set: Party.Set,
   Pick: Party.Pick,
   Ready: Party.Ready,

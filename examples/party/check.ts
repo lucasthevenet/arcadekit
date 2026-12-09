@@ -18,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
-import { Console, Effect, Exit } from "effect";
+import { Clock, Console, Effect, Exit, Queue } from "effect";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
 
@@ -26,15 +26,16 @@ import {
   begin,
   flow,
   holds,
+  inTheirColors,
   inTwoRooms,
   onOneHash,
   seen,
-  waitFor,
+  within,
 } from "./src/flow.ts";
 import { matchmaker } from "./src/matchmaker.ts";
 import type { Ended } from "./src/matchmaker.ts";
 import { GoOnline, Party, Status } from "./src/party.ts";
-import { alone, joined } from "./src/player.ts";
+import { AWAY_FOR, alone, joined } from "./src/player.ts";
 import type { Played } from "./src/player.ts";
 
 const relay = process.argv[2];
@@ -89,26 +90,43 @@ const browser = Effect.acquireRelease(
 const inPage = <A>(step: () => Promise<A>) =>
   Effect.orDie(Effect.tryPromise(step));
 
+/** Whether a wait of Playwright's came true before its timeout. */
+const came = (wait: () => Promise<unknown>) =>
+  Effect.map(Effect.exit(Effect.tryPromise(wait)), Exit.isSuccess);
+
 /** The line of a page that says where its player's game is. */
 const status = (page: Page) =>
   inPage(() => page.getByTestId("status").textContent()).pipe(
     Effect.map((text) => text ?? "")
   );
 
-/** Waits until the line of a page says what `ok` takes, and returns it. */
-const says = (page: Page, ok: (line: string) => boolean, what: string) =>
+/** Waits until the line of a page matches `text`, and returns it. */
+const says = (page: Page, text: RegExp, what: string) =>
   Effect.gen(function* () {
-    let line = yield* status(page);
-    for (let i = 0; i < 300 && !ok(line); i++) {
-      yield* Effect.sleep(50);
-      line = yield* status(page);
-    }
-    yield* holds(ok(line), `${what}: "${line}"`);
+    const ok = yield* came(() =>
+      page
+        .getByTestId("status")
+        .filter({ hasText: text })
+        .waitFor({ timeout: 15_000 })
+    );
+    const line = yield* status(page);
+    yield* holds(ok, `${what}: "${line}"`);
     return line;
   });
 
 const click = (page: Page, name: string) =>
   inPage(() => page.getByRole("button", { name, exact: true }).click());
+
+/** Waits until a page shows its button `name` pressed: what the game holds. */
+const pressed = (page: Page, name: string) =>
+  Effect.gen(function* () {
+    const ok = yield* came(() =>
+      page
+        .getByRole("button", { name, exact: true, pressed: true })
+        .waitFor({ timeout: 15_000 })
+    );
+    yield* holds(ok, `show ${name} pressed: "${yield* status(page)}"`);
+  });
 
 /** What a page's canvas shows now. */
 const pixels = (page: Page) =>
@@ -118,41 +136,67 @@ const pixels = (page: Page) =>
       .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())
   );
 
+/** Holds that a page's canvas draws something new within 3 seconds: a game that plays. */
+const moves = (page: Page, what: string) =>
+  Effect.gen(function* () {
+    const drawn = yield* pixels(page);
+    const ok = yield* came(() =>
+      page.waitForFunction(
+        (before) => document.querySelector("canvas")?.toDataURL() !== before,
+        drawn,
+        { timeout: 3000 }
+      )
+    );
+    yield* holds(ok, what);
+  });
+
 /** The color each run fills the canvas with: the party's, and each map's. */
 const BACKDROPS = {
-  party: "#181d29",
-  dunes: "#2b2418",
-  isles: "#14262b",
+  party: [0x18, 0x1d, 0x29],
+  dunes: [0x2b, 0x24, 0x18],
+  isles: [0x14, 0x26, 0x2b],
 } as const;
+
+/** Runs in a page: the color of its canvas at a corner, as red, green and blue. */
+const corner = () =>
+  Array.from(
+    document
+      .querySelector("canvas")
+      ?.getContext("2d")
+      ?.getImageData(2, 2, 1, 1)
+      .data.slice(0, 3) ?? []
+  );
 
 /** Waits until a page's canvas is filled with what `run` draws. */
 const shows = (page: Page, run: keyof typeof BACKDROPS, what: string) =>
   Effect.gen(function* () {
-    const corner = () =>
-      inPage(() =>
-        page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => {
-          const [r, g, b] = canvas
-            .getContext("2d")!
-            .getImageData(2, 2, 1, 1).data;
-          return `#${[r, g, b].map((c) => (c ?? 0).toString(16).padStart(2, "0")).join("")}`;
-        })
-      );
-    let color = yield* corner();
-    for (let i = 0; i < 150 && color !== BACKDROPS[run]; i++) {
-      yield* Effect.sleep(20);
-      color = yield* corner();
-    }
-    yield* holds(color === BACKDROPS[run], `${what}: ${color}`);
+    const ok = yield* came(() =>
+      page.waitForFunction(
+        (backdrop) => {
+          const data = document
+            .querySelector("canvas")
+            ?.getContext("2d")
+            ?.getImageData(2, 2, 1, 1).data;
+          return backdrop.every((value, i) => data?.[i] === value);
+        },
+        BACKDROPS[run],
+        { timeout: 3000 }
+      )
+    );
+    const color = yield* inPage(() => page.evaluate(corner));
+    yield* holds(ok, `${what}: ${color.join(", ")}`);
   });
 
 /** The walk with the page: ada and grace in two pages, edsger and linus under Node. */
 const pages = (say: (line: string) => Effect.Effect<void>) =>
   Effect.gen(function* () {
     const queue = `queue-${run}-pages`;
-    const ended: Ended[] = [];
-    const played: Played[] = [];
+    const ended = yield* Queue.unbounded<Ended>();
+    const played = yield* Queue.unbounded<Played>();
     yield* Effect.forkScoped(
-      matchmaker({ relay, queue }, (end) => Effect.sync(() => ended.push(end)))
+      matchmaker({ relay, queue }, (end) =>
+        Effect.asVoid(Queue.offer(ended, end))
+      )
     );
     const { base } = yield* served;
     const chromiumOpened = yield* browser;
@@ -164,7 +208,9 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
         page.on("console", (message) => {
           const text = message.text();
           if (text.startsWith("played ")) {
-            played.push(JSON.parse(text.slice("played ".length)) as Played);
+            // What `told` logs in the page, which is a `Played`.
+            const one = JSON.parse(text.slice("played ".length)) as Played;
+            Queue.offerUnsafe(played, one);
           } else if (message.type() === "error") {
             errors.push(`${me}: ${text}`);
           }
@@ -180,14 +226,9 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
     const grace = yield* open("grace");
 
     // --- each page plays alone first -------------------------------------------
-    yield* says(ada, (line) => line === "ada: alone", "show ada alone");
-    yield* says(grace, (line) => line === "grace: alone", "show grace alone");
-    const drawn = yield* pixels(ada);
-    yield* Effect.sleep(300);
-    yield* holds(
-      (yield* pixels(ada)) !== drawn,
-      "play ada's own game in her page from the first frame"
-    );
+    yield* says(ada, /^ada: alone$/, "show ada alone");
+    yield* says(grace, /^grace: alone$/, "show grace alone");
+    yield* moves(ada, "play ada's own game in her page from the first frame");
     yield* say(
       "✓ two pages, ada's and grace's, each play their own game alone from the first frame"
     );
@@ -196,7 +237,7 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
     yield* click(ada, "Open a party");
     const opened = yield* says(
       ada,
-      (line) => line.startsWith("ada: party "),
+      /^ada: party /,
       "open ada's game to friends"
     );
     const code = /party (\S+),/.exec(opened)?.[1] ?? "";
@@ -204,11 +245,49 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
     yield* click(grace, "Join");
     const lobby = yield* says(
       grace,
-      (line) => line.includes("ada and grace"),
+      /ada and grace/,
       "let grace into ada's party by its code"
     );
     yield* say(
       `✓ ada opened a party in her page, grace typed its code in hers, and sees the lobby: "${lobby}"`
+    );
+
+    // --- ready with no color, and a party that looks until it stops ------------
+    yield* click(ada, "dunes");
+    yield* pressed(ada, "dunes");
+    yield* click(grace, "Ready");
+    yield* says(grace, /ready: grace$/, "take grace's word that she is ready");
+    const waiting = yield* inPage(() =>
+      grace.getByTestId("waiting").textContent()
+    );
+    yield* holds(
+      waiting === "Waiting for ada and grace to pick a color.",
+      `say what the party waits for while grace is ready with no color: "${waiting}"`
+    );
+    yield* say(
+      `✓ grace said she is ready before anyone picked a color, and her page says what the party waits for: "${waiting}"`
+    );
+    yield* click(ada, "red");
+    yield* click(grace, "green");
+    yield* click(ada, "Ready");
+    yield* says(
+      ada,
+      /, looking for a match,/,
+      "look for a match once every member is ready"
+    );
+    yield* says(
+      grace,
+      /, looking for a match,/,
+      "show grace that the party looks for a match"
+    );
+    yield* click(ada, "Stop looking");
+    yield* says(
+      grace,
+      /, gathering$/,
+      "gather the party again once its leader stops looking"
+    );
+    yield* say(
+      "✓ once both were ready, both pages showed the party looking for a match, alone in the queue, until ada stopped looking: it gathers again"
     );
 
     // --- a second party, under Node --------------------------------------------
@@ -216,7 +295,7 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
       relay,
       queue,
       me,
-      told: (one: Played) => Effect.sync(() => played.push(one)),
+      told: (one: Played) => Effect.asVoid(Queue.offer(played, one)),
     });
     const edsger = yield* begin("edsger", alone(as("edsger")));
     yield* Effect.orDie(edsger.ui.send(GoOnline));
@@ -240,14 +319,13 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
     const match = (
       map: "dunes" | "isles",
       colors: {
-        ada: string;
-        grace: string;
+        ada: "red" | "green" | "blue";
+        grace: "red" | "green" | "blue";
         edsger: "red" | "green" | "blue";
         linus: "red" | "green" | "blue";
       }
     ) =>
       Effect.gen(function* () {
-        const count = ended.length;
         yield* click(ada, map);
         yield* click(ada, colors.ada);
         yield* click(grace, colors.grace);
@@ -256,26 +334,24 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
           edsger.ui.send(Party.Pick, { color: colors.edsger })
         );
         yield* Effect.orDie(linus.ui.send(Party.Pick, { color: colors.linus }));
-        // The picks and the map are in before anyone is ready.
-        yield* says(
-          grace,
-          (line) => line.includes("gathering") && !line.includes("ready"),
-          "take the map and the picks"
-        );
-        yield* Effect.sleep(200);
+        // The map and the picks are in the party's game before anyone is
+        // ready: each page shows its own pressed.
+        yield* pressed(ada, map);
+        yield* pressed(ada, colors.ada);
+        yield* pressed(grace, colors.grace);
         yield* click(ada, "Ready");
         yield* click(grace, "Ready");
         yield* Effect.orDie(edsger.ui.send(Party.Ready));
         yield* Effect.orDie(linus.ui.send(Party.Ready));
         const playing = yield* says(
           ada,
-          (line) => line.includes(" playing "),
+          / playing /,
           "take ada's party to its match"
         );
         const room = /playing ([^\s,]+)/.exec(playing)?.[1] ?? "";
         yield* says(
           grace,
-          (line) => line.includes(`playing ${room}`),
+          new RegExp(`playing ${room}`),
           "tell grace where the match plays"
         );
         const theirs = yield* seen(
@@ -299,7 +375,7 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
                 { room: `party-${other.code}`, members: ["edsger", "linus"] },
               ],
               room,
-              () => ended.length > count
+              Effect.map(Queue.size(ended), (size) => size > 0)
             ),
             Effect.forEach([ada, grace], (page) =>
               shows(
@@ -314,25 +390,20 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
         yield* say(
           `✓ both parties were ready for the ${map}, and the matchmaker put them in one match; while it plays, each page's canvas draws the match, and each player is in two rooms: ${both}`
         );
-        yield* waitFor(
-          () =>
-            ended.length > count &&
-            played.filter((one) => one.room === room).length === 4,
-          "end the match, and tell each player, in a page or not, how it ended"
-        );
-        const end = ended[count]!;
-        const mine = played.filter((one) => one.room === room);
+        const end = yield* within("end the match")(Queue.take(ended));
+        const mine = yield* within(
+          "tell each player, in a page or not, how the match ended"
+        )(Queue.takeN(played, 4));
         yield* onOneHash(end, mine);
-        yield* holds(end.map === map, `play the map ada set: ${end.map}`);
+        yield* holds(
+          end.map === map && inTheirColors(mine, colors),
+          `play the map and the colors the parties set: the ${end.map}, ${mine.map((one) => JSON.stringify(one.colors)).join(", ")}`
+        );
         yield* say(
           `✓ the referee ended the match on tick ${end.tick}, the ${end.winner} team won on the ${end.map}, and ${mine.map(({ me }) => me).join(", ")} and the referee are all on hash ${end.hash}`
         );
         for (const page of [ada, grace]) {
-          yield* says(
-            page,
-            (line) => line.includes("gathering"),
-            "bring each page back to its party"
-          );
+          yield* says(page, /gathering/, "bring each page back to its party");
           yield* shows(page, "party", "draw the party on the canvas again");
         }
         const last = yield* inPage(() =>
@@ -355,9 +426,32 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
       edsger: "green",
       linus: "green",
     });
-
     yield* linus.gone;
     yield* edsger.gone;
+
+    // --- the leader's page closes ------------------------------------------------
+    // It says no word as it goes: grace's page hears nothing of ada, and says
+    // so once its `awayFor` is up.
+    const bound = AWAY_FOR + 5000;
+    const closed = yield* Clock.currentTimeMillis;
+    yield* inPage(() => ada.close());
+    const told = yield* came(() =>
+      grace
+        .getByTestId("failure")
+        .filter({ hasText: /^The party ended\.$/ })
+        .waitFor({ timeout: bound })
+    );
+    const after = (yield* Clock.currentTimeMillis) - closed;
+    yield* holds(
+      told,
+      `say in grace's page that the party ended, within ${bound / 1000} seconds of ada's page closing: "${yield* status(grace)}"`
+    );
+    yield* says(grace, /^grace: alone$/, "play grace's own game again");
+    yield* moves(grace, "play grace's own game again in her page");
+    yield* say(
+      `✓ ada closed her page, and ${(after / 1000).toFixed(1)} seconds later grace's page said "The party ended." and plays her own game again`
+    );
+
     yield* holds(errors.length === 0, `no page error: ${errors.join(" | ")}`);
     yield* say("✓ no page error, and nothing logged as one");
   });

@@ -9,9 +9,10 @@
  *
  *   /?me=ada&relay=ws://localhost:8787&queue=queue
  */
+import { Lobby, Room, Session } from "@arcadekit/net";
 import { Component, Mount, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Cause, Schema } from "effect";
+import { Cause, Option, Schema } from "effect";
 
 import { Colors, Maps } from "./match.ts";
 import { Play } from "./play.ts";
@@ -39,7 +40,10 @@ export const PageModel = Schema.Struct({
   members: Schema.Array(Schema.String),
   ready: Schema.Array(Schema.String),
   colors: Schema.Record(Schema.String, Schema.String),
-  failure: Schema.NullOr(Schema.String),
+  /** Why the last run ended: a sentence, or the whole cause of a bug. */
+  failure: Schema.NullOr(
+    Schema.Struct({ text: Schema.String, bug: Schema.Boolean })
+  ),
 });
 export type PageModel = typeof PageModel.Type;
 
@@ -48,6 +52,7 @@ export const PageMessage = UiSchema.TaggedEnum({
   UpdatedCode: { value: Schema.String },
   ClickedJoin: {},
   ClickedLeave: {},
+  ClickedStopLooking: {},
   ClickedMap: { map: Maps },
   ClickedColor: { color: Colors },
   ClickedReady: {},
@@ -64,7 +69,7 @@ export const PageMessage = UiSchema.TaggedEnum({
     ready: Schema.Array(Schema.String),
     colors: Schema.Record(Schema.String, Schema.String),
   },
-  EndedRun: { reason: Schema.String },
+  EndedRun: { text: Schema.String, bug: Schema.Boolean },
 });
 
 /** The page's address says who plays, and where. */
@@ -77,11 +82,72 @@ const where = () => {
   };
 };
 
+/** Where the party is: gathering, looking for a match, or playing one. */
+const phaseOf = (model: PageModel) =>
+  model.match !== null
+    ? `playing ${model.match}`
+    : model.phase === "playing"
+      ? "looking for a match"
+      : model.phase;
+
 /** The line that says where the player's game is. */
 const says = (model: PageModel) =>
   model.code === ""
     ? `${model.me}: alone`
-    : `${model.me}: party ${model.code}, ${model.members.join(" and ")}, ${model.match === null ? model.phase : `playing ${model.match}`}${model.ready.length > 0 ? `, ready: ${model.ready.join(" and ")}` : ""}`;
+    : `${model.me}: party ${model.code}, ${model.members.join(" and ")}, ${phaseOf(model)}${model.ready.length > 0 ? `, ready: ${model.ready.join(" and ")}` : ""}`;
+
+/**
+ * What a gathering party waits for before the lobby begins a match, in the
+ * order the lobby asks it: a friend, the map, a color from each member, and
+ * each member ready. Ready says nothing of what is missing: the lobby takes
+ * it, and begins once nothing is.
+ */
+const waits = (model: PageModel) => {
+  if (model.members.length < 2) {
+    return "Waiting for a friend to join by the code.";
+  }
+  if (model.map === "") {
+    return "Waiting for the leader to set the map.";
+  }
+  const unpicked = model.members.filter((name) => !(name in model.colors));
+  if (unpicked.length > 0) {
+    return `Waiting for ${unpicked.join(" and ")} to pick a color.`;
+  }
+  const unready = model.members.filter((name) => !model.ready.includes(name));
+  return unready.length > 0
+    ? `Waiting for ${unready.join(" and ")} to be ready.`
+    : "";
+};
+
+/**
+ * Why a run ended, as the page says it. A party that ended, its leader gone
+ * or the party gone from this player, a join the party refused and a relay
+ * that closed are what a player meets, each said in a sentence. Anything
+ * else is a bug, and the page shows its whole cause.
+ */
+const why = (cause: Cause.Cause<unknown>) => {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (
+    cause.reasons.length === 0 ||
+    error instanceof Session.AwayTooLong ||
+    error instanceof Session.Dropped
+  ) {
+    return { text: "The party ended.", bug: false };
+  }
+  if (error instanceof Session.JoinRefused) {
+    const full =
+      Schema.is(Lobby.Refused)(error.refusal) &&
+      error.refusal.reason === "too many";
+    return {
+      text: full ? "The party is full." : "The party did not let you in.",
+      bug: false,
+    };
+  }
+  if (error instanceof Room.Closed) {
+    return { text: error.message, bug: false };
+  }
+  return { text: Cause.pretty(cause), bug: true };
+};
 
 const PageView = Html.component({
   name: "Page",
@@ -115,6 +181,7 @@ const PageView = Html.component({
       }),
     ClickedLeave: ($) =>
       $.evolve({ run: { join: null, count: $.model.run.count + 1 } }),
+    ClickedStopLooking: ($) => $.run(Play.StopLooking.make()),
     ClickedMap: ($, { map }) => $.run(Play.Set.make({ map })),
     ClickedColor: ($, { color }) => $.run(Play.Pick.make({ color })),
     ClickedReady: ($) => $.run(Play.Ready.make()),
@@ -122,9 +189,9 @@ const PageView = Html.component({
     ChangedLobby: ($, lobby) => $.evolve(lobby),
     // A party that ended, or a join that was refused: the player plays its
     // own game again.
-    EndedRun: ($, { reason }) =>
+    EndedRun: ($, failure) =>
       $.evolve({
-        failure: reason === "" ? "The party ended." : reason,
+        failure,
         run: { join: null, count: $.model.run.count + 1 },
         code: "",
         match: null,
@@ -167,13 +234,12 @@ const PageView = Html.component({
               join: model.run.join,
               count: model.run.count,
             },
-          }).pipe(
-            Mount.map((cause) =>
-              PageMessage.EndedRun({ reason: Cause.pretty(cause) })
-            )
-          )
+          }).pipe(Mount.map((cause) => PageMessage.EndedRun(why(cause))))
         ),
       h.p.attr("data-testid", "status").children(says(model)),
+      model.code !== "" && model.phase === "gathering" && waits(model) !== ""
+        ? h.p.attr("data-testid", "waiting").children(waits(model))
+        : null,
       model.code === "" && model.run.join === null
         ? h.nav.children(
             h.button
@@ -204,6 +270,13 @@ const PageView = Html.component({
                 .children(color)
             ),
             h.button.on("click", PageMessage.ClickedReady()).children("Ready"),
+            model.leader === model.me &&
+              model.phase === "playing" &&
+              model.match === null
+              ? h.button
+                  .on("click", PageMessage.ClickedStopLooking())
+                  .children("Stop looking")
+              : null,
             model.run.join === null
               ? null
               : h.button
@@ -215,7 +288,9 @@ const PageView = Html.component({
         : h.p.attr("data-testid", "last").children(model.last),
       model.failure === null
         ? null
-        : h.pre.attr("data-testid", "failure").children(model.failure)
+        : (model.failure.bug ? h.pre : h.p)
+            .attr("data-testid", "failure")
+            .children(model.failure.text)
     ),
 });
 

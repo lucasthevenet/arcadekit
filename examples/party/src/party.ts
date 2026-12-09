@@ -6,9 +6,11 @@
  *
  * Who is in the party, what each picked, the map and who is ready are the
  * lobby's, `Lobby.plugin`. Once every member is ready the lobby begins a
- * match, and the leader asks the matchmaker for one. Each plays the match in
- * another room, while the party's stays open, and the leader's `Back`
- * gathers the party again once the match is over.
+ * match, and the leader asks the matchmaker for one: the party looks for a
+ * match until the matchmaker finds one, or its leader stops looking with
+ * `StopLooking`, which gathers it again. Each plays the match in another
+ * room, while the party's stays open, and the leader's `Back` gathers the
+ * party again once the match is over.
  *
  * Two games, not one. This one lasts as long as the party: its leader hosts
  * it, and its friends join it by the code. A match is a game of its own,
@@ -22,16 +24,26 @@
  * game, and joins the match once that tick is final for it. A message to
  * each would reach each at its own moment, and none that came in later.
  *
- * A member that drops, its page closed or its network gone, leaves its
- * runner standing in the match: in its first five seconds the race waits
- * for every runner, and after that goes on without it. It comes back to the
- * party by the code, under its name, and the party's game it is handed as it
- * comes in says where its match plays, so it joins the match again, as it
- * is then. One that comes back after the match ended finds the party
- * gathering. A member the match doesn't count, one that came in while it
- * played, sees the party and "you play the next". The party is the
- * leader's game: once the leader goes, each member's ends, and its page
- * plays its own game again.
+ * A page that closes says no word as it goes, so the others learn it only
+ * once they have heard nothing of it for a while, their `awayFor`. A member
+ * whose page closed during a match keeps its runner in the race for five
+ * seconds, the referee's `awayFor`, in which the runner goes on by itself,
+ * and then the referee lets it go and the runner stands; the race waits for
+ * every runner for its first five seconds, and after that goes on without
+ * those not in it. The leader lets it go from the party after ten seconds.
+ * It comes back to the party by the code, under its name, and the party's
+ * game it is handed as it comes in says where its match plays, so it joins
+ * the match again, as it is then. One that comes back after the match ended
+ * finds the party gathering. A member the match doesn't count, one that came
+ * in while it played, sees the party and "you play the next".
+ *
+ * The party is the leader's game: once the leader goes, each member's ends.
+ * A leader whose program stops shuts its game, which tells each member,
+ * whose game ends with `Session.Dropped`. A leader whose page closed says
+ * nothing, and each member's game ends once it has heard nothing of the
+ * leader for ten seconds, a member's `awayFor`, with `Session.AwayTooLong`.
+ * Either way the member's page says "The party ended." and plays its own
+ * game again.
  */
 import { Lobby } from "@arcadekit/net";
 import {
@@ -49,7 +61,7 @@ import {
 import { Effect, Schema } from "effect";
 
 import { Colors, Maps } from "./match.ts";
-import { Address } from "./matchmaker.ts";
+import { MatchAddress } from "./matchmaker.ts";
 import { HEIGHT, Screen, WIDTH } from "./screen.ts";
 
 /** The party: two friends, a map the leader sets, and a color each picks. */
@@ -71,7 +83,7 @@ const Online = Singleton.define(
 const Trip = Singleton.define(
   "party/Trip",
   {
-    match: Field.json<Address | null>(null),
+    match: Field.json<MatchAddress | null>(null),
     at: Field.i32,
     last: Field.json<string>(""),
   },
@@ -85,7 +97,9 @@ export const Opened = Action.define("party/Opened", {
   payload: Schema.Struct({ code: Schema.String }),
 });
 /** The leader says where the match the matchmaker found plays. */
-export const Found = Action.define("party/Found", { payload: Address });
+export const Found = Action.define("party/Found", { payload: MatchAddress });
+/** The leader stops looking for a match: the party gathers again. */
+export const StopLooking = Action.define("party/StopLooking");
 /** The leader says the match is over, and how it went: the party gathers again. */
 export const Back = Action.define("party/Back", {
   payload: Schema.Struct({ result: Schema.String }),
@@ -117,6 +131,13 @@ const handlers = [
       trip.at = (yield* Time).tick;
     }
   }),
+  Action.handler(StopLooking, function* (_, { from }) {
+    const playing = (yield* State.Reader(Lobby.Phase)).is("playing");
+    const { match } = yield* Singleton.Read(Trip);
+    if (playing && match === null && (yield* leads(from))) {
+      (yield* State.Setter(Lobby.Phase)).set("gathering");
+    }
+  }),
   Action.handler(Back, function* ({ result }, { from }) {
     if (yield* leads(from)) {
       const trip = yield* Singleton.Write(Trip);
@@ -140,7 +161,7 @@ export const Status = View.define("party/Status", {
   players: [] as readonly string[],
   colors: {} as Readonly<Record<string, typeof Colors.Type>>,
   map: "" as "" | typeof Maps.Type,
-  match: null as Address | null,
+  match: null as MatchAddress | null,
   at: 0,
   last: "",
 });

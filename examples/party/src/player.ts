@@ -5,24 +5,34 @@
  * `alone` begins the player's own game, which it plays from the first frame
  * and opens to friends when its player asks. `joined` joins a friend's, by
  * the code it is open on. Beside the game, the program follows what the
- * game shows, `Status`: it opens the room once its player asked, the leader
- * asks the matchmaker for a match once the lobby begins one, and each player
- * of the match plays it in the match's room once the party's game says
- * where, while the party's room stays open. Once the match is over, the
+ * game shows, `Status`, and sends the game's actions as its UI does: it
+ * opens the room once its player asked, the leader asks the matchmaker for a
+ * match once the lobby begins one, for as long as the party looks, and each
+ * player of the match plays it in the match's room once the party's game
+ * says where, while the party's room stays open. Once the match is over, the
  * leader gathers the party again, and the next match is the same.
  */
 import { Room, Session } from "@arcadekit/net";
 import { Driver, Seed, Singleton, World } from "arcadekit";
-import type { App, View } from "arcadekit";
-import { Effect, Fiber, Option, Random, Stream } from "effect";
+import type { View } from "arcadekit";
+import { Effect, Fiber, Option, Predicate, Random, Stream } from "effect";
 
-import { Course, Match } from "./match.ts";
+import { Course, Match, colorsOf } from "./match.ts";
 import { Entry, HZ, find } from "./matchmaker.ts";
-import type { Address, Where } from "./matchmaker.ts";
+import type { MatchAddress, Matchmaking } from "./matchmaker.ts";
 import { Back, Found, Opened, Party, PartyGame, Status } from "./party.ts";
 
 /** The channel of a party's room its game is played on. */
 const CHANNEL = "party";
+/**
+ * How long, in milliseconds, a member waits to hear from its leader, and the
+ * leader from a member, before it lets the other go. A page that closes says
+ * no word as it goes, so it is how long a member's page shows a party whose
+ * leader's page closed before it says the party ended. Ten seconds is a wait
+ * a player bears, and longer than a network takes to come back from a short
+ * drop; the kit's minute is for a game that waits for its host to come back.
+ */
+export const AWAY_FOR = 10_000;
 
 /** The room a party's code names. */
 const roomOf = (code: string) => `party-${code}`;
@@ -30,63 +40,52 @@ const roomOf = (code: string) => `party-${code}`;
 const leaderOf = (code: string) => code.slice(0, code.lastIndexOf("-"));
 
 /** What a player's program is given: the relay, the matchmaker's room on it, and the player's name. */
-export interface Options extends Where {
+export interface Options extends Matchmaking {
   readonly me: string;
   /** Hears how each match the player played ended for it. */
   readonly told?: (played: Played) => Effect.Effect<void>;
 }
 
-/** How a match ended for a player: its room, map and winner, and the player's last tick and hash. */
+/**
+ * How a match ended for a player: its room, map and winner, "" for nobody,
+ * the color of each runner, and the player's last tick and hash.
+ */
 export interface Played {
   readonly me: string;
   readonly room: string;
   readonly map: string;
   readonly winner: string;
+  readonly colors: Readonly<Record<string, string>>;
   readonly tick: number;
   readonly hash: number;
 }
 
 type Seen = typeof Status.initial;
 
-/** What the program reads of the party's game: its views. */
-interface Seeing {
-  readonly changes: <A>(view: View.View<A>) => Stream.Stream<A>;
-}
-
-/** The handlers of a game, whose actions its app takes. */
-type Handled<G> =
-  G extends App.Game<infer _S, infer H, infer P>
-    ? App.AllHandlers<H, P>
-    : never;
-
-/** The party's game as the program reaches it: the session, which takes actions and says how far its ticks are final. */
-interface Gathering {
-  readonly app: Pick<
-    App.Steered<unknown, Handled<typeof PartyGame>>,
-    "enqueue"
-  >;
-  readonly confirmed: number;
-}
-
-/** The first status the party's game shows that `ok` takes. */
-const until = (ui: Seeing, ok: (status: Seen) => boolean) =>
+/** The first of what the party's game shows in which `pick` finds something. */
+const first = <A>(ui: View.Bridge, pick: (status: Seen) => A | undefined) =>
   ui
     .changes(Status)
     .pipe(
-      Stream.filter(ok),
+      Stream.map(pick),
+      Stream.filter(Predicate.isNotUndefined),
       Stream.runHead,
       Effect.flatMap(
         Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })
       )
     );
 
+/** The first status the party's game shows that `ok` takes. */
+const until = (ui: View.Bridge, ok: (status: Seen) => boolean) =>
+  first(ui, (status) => (ok(status) ? status : undefined));
+
 /**
  * Plays a match in its room until its referee ends it, and says how it
  * ended for this player. It runs only the referee's turns, `ahead: 0`: a
  * step shows a trip there and back after the key, and every player ends on
- * the referee's last tick, the one it won on.
+ * the referee's last tick, the one the race ended on.
  */
-const play = ({ relay, me }: Options, match: Address) =>
+const playMatch = ({ relay, me }: Options, match: MatchAddress) =>
   Effect.scoped(
     Effect.gen(function* () {
       const room = yield* Room.join({ relay, room: match.room, me });
@@ -96,6 +95,7 @@ const play = ({ relay, me }: Options, match: Address) =>
         hz: HZ,
         entry: Entry,
         ahead: 0,
+        awayFor: AWAY_FOR,
       });
       yield* Driver.frames(live).pipe(
         Effect.catchTag("SessionDropped", () => Effect.void)
@@ -106,83 +106,112 @@ const play = ({ relay, me }: Options, match: Address) =>
         room: match.room,
         map: course.map,
         winner: course.winner,
+        colors: yield* colorsOf(live.app),
         tick: live.app.time.tick,
         hash: (yield* live.app.read(World)).hash(),
       } satisfies Played;
     })
   );
 
+/** What the leader says of how a match went. */
+const result = (played: Option.Option<Played>) =>
+  Option.match(played, {
+    onNone: () => "The match was lost.",
+    onSome: ({ winner, map }) =>
+      winner === ""
+        ? `Nobody ran the race on the ${map}.`
+        : `The ${winner} team won on the ${map}.`,
+  });
+
 /**
- * Each match the party's game says its player plays: it plays it, once the
- * tick that said where is final, and the leader gathers the party again
- * once it is over. A match it can't play, which ended before it came, is
- * one it waits out in the party.
+ * Each match the party's game says its player plays: it plays it, and the
+ * leader gathers the party again once it is over. A match it can't play,
+ * which ended before it came, is one it waits out in the party.
  */
-const matches = (live: Gathering, ui: Seeing, options: Options) =>
+const matches = (ui: View.Bridge<typeof Back>, options: Options) =>
   Effect.forever(
     Effect.gen(function* () {
-      const status = yield* until(
-        ui,
-        ({ match }) => match?.players.includes(options.me) === true
+      const { match, leader } = yield* first(ui, ({ match, leader }) =>
+        match !== null && match.players.includes(options.me)
+          ? { match, leader }
+          : undefined
       );
-      const match = status.match!;
-      while (live.confirmed < status.at) {
-        yield* Effect.sleep(1000 / HZ);
-      }
       const played = yield* Effect.option(
-        Effect.tapCause(play(options, match), Effect.logWarning)
+        Effect.tapCause(playMatch(options, match), Effect.logWarning)
       );
       if (Option.isSome(played)) {
         yield* options.told?.(played.value) ?? Effect.void;
       }
-      if (status.leader === options.me) {
-        yield* Effect.orDie(
-          live.app.enqueue(Back, {
-            result: Option.isSome(played)
-              ? `The ${played.value.winner} team won on the ${played.value.map}.`
-              : "The match was lost.",
-          })
-        );
+      if (leader === options.me) {
+        yield* Effect.orDie(ui.send(Back, { result: result(played) }));
       }
       yield* until(ui, (now) => now.match?.room !== match.room);
     })
   );
 
-/** The leader's: each match the lobby begins, it asks the matchmaker for, and says where it plays. */
-const finds = (live: Gathering, ui: Seeing, where: Where) =>
+/**
+ * The leader's: each match the lobby begins, it asks the matchmaker for, for
+ * as long as the party looks, and says where it plays. A leader that stops
+ * looking gathers the party again, and its ask ends: `find` leaves the
+ * queue.
+ */
+const finds = (ui: View.Bridge<typeof Found>, options: Options) =>
   Effect.forever(
     Effect.gen(function* () {
-      const status = yield* until(
+      const ticket = yield* first(
         ui,
-        ({ phase, match, map }) =>
+        ({ phase, match, map, code, began, players, colors }) =>
           phase === "playing" && match === null && map !== ""
+            ? // A ticket of its own for each match.
+              { party: `${code}-${began}`, players, colors, map }
+            : undefined
       );
-      // Never so, as `until` took it: it tells the compiler the map is set.
-      if (status.map === "") {
-        return;
+      const found = yield* Effect.raceFirst(
+        Effect.asSome(find(options, ticket)),
+        Effect.as(
+          until(ui, ({ phase }) => phase !== "playing"),
+          Option.none()
+        )
+      );
+      if (Option.isSome(found)) {
+        yield* Effect.orDie(ui.send(Found, found.value));
+        yield* until(
+          ui,
+          (now) => now.match !== null || now.phase !== "playing"
+        );
       }
-      const match = yield* find(where, {
-        // A ticket of its own for each match.
-        party: `${status.code}-${status.began}`,
-        players: status.players,
-        colors: status.colors,
-        map: status.map,
-      });
-      yield* Effect.orDie(live.app.enqueue(Found, match));
-      yield* until(ui, (now) => now.match !== null || now.phase !== "playing");
     })
   );
 
-/** Runs what the program does beside a run, for as long as the run lasts, and ends the run with it. */
+/**
+ * The bridge of a run of the party's game. The game lists `View.plugin`, so
+ * its run has one, which the type of a session's run doesn't say.
+ */
+const bridgeOf = <U>(ui: U | undefined) =>
+  ui === undefined
+    ? Effect.die(
+        new Error("The party's game lists View.plugin: its run has a bridge.")
+      )
+    : Effect.succeed(ui);
+
+/**
+ * The run of the party's game, with what the program does beside it, for
+ * as long as the run lasts. The kit's run has no place for work beside it,
+ * and its `join` ends with its loop alone, so this is the kit's run with a
+ * `join` that ends with that work too: a canvas hears why a run ended from
+ * `join`, and the program's work may fail, as a relay that can't be reached
+ * does.
+ */
 const beside = <A, E, U, X>(
-  run: Driver.Running<A, E, U>,
+  run: Driver.Running<A, E, unknown>,
+  ui: U,
   side: Effect.Effect<never, X>
 ) =>
   Effect.gen(function* () {
     const fiber = yield* Effect.forkScoped(side);
     return {
       app: run.app,
-      ui: run.ui,
+      ui,
       pause: run.pause,
       resume: run.resume,
       get paused() {
@@ -211,7 +240,7 @@ export const alone = (options: Options) =>
       )
     );
     const live = run.app;
-    const ui = run.ui!;
+    const ui = yield* bridgeOf(run.ui);
     // The room lasts as long as the run, and the game shuts before it goes.
     const opens = Effect.gen(function* () {
       yield* until(ui, ({ asked, code }) => asked && code === "");
@@ -225,16 +254,18 @@ export const alone = (options: Options) =>
         channel: CHANNEL,
         entry: Party.entry,
         admit: Party.admit,
+        awayFor: AWAY_FOR,
       });
       yield* Effect.addFinalizer(() => live.shut);
-      yield* Effect.orDie(live.app.enqueue(Opened, { code }));
+      yield* Effect.orDie(ui.send(Opened, { code }));
       return yield* Effect.never;
     });
     return yield* beside(
       run,
+      ui,
       Effect.raceFirst(
         Effect.scoped(opens),
-        Effect.raceFirst(finds(live, ui, options), matches(live, ui, options))
+        Effect.raceFirst(finds(ui, options), matches(ui, options))
       )
     );
   });
@@ -258,8 +289,15 @@ export const joined = (options: Options, code: string) =>
           host: leaderOf(code),
           hz: HZ,
           entry: Party.entry,
+          // It runs only its leader's turns: a click in the lobby shows a
+          // trip there and back after it, which a menu bears, and what the
+          // party's game shows is final as it shows it, such as where a
+          // match plays, so nothing waits for its ticks to be.
+          ahead: 0,
+          awayFor: AWAY_FOR,
         });
       })
     );
-    return yield* beside(run, matches(run.app, run.ui!, options));
+    const ui = yield* bridgeOf(run.ui);
+    return yield* beside(run, ui, matches(ui, options));
   });

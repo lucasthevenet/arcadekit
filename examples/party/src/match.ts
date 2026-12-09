@@ -3,7 +3,9 @@
  * Node orders and the players join. Each player has a runner of its
  * party's team, in the color it picked. A runner that is in goes on a step
  * now and then by itself, and Space gives the player's own a step more. The
- * first runner at the goal wins for its team, and the match is over.
+ * first runner at the goal wins for its team, and the match is over. A race
+ * with no runner in it once it has waited for them is over too, won by
+ * nobody.
  */
 import { Session } from "@arcadekit/net";
 import {
@@ -57,7 +59,7 @@ const Runner = Component.define("match/Runner", {
 });
 const Runners = Query.all(Runner).pipe(Query.writes(Runner));
 const Seen = Query.all(Runner);
-/** The course: its map, how far the goal is, and when and by whom it was won. */
+/** The course: its map, how far the goal is, and when and by whom it was won: "" for nobody. */
 export const Course = Singleton.define(
   "match/Course",
   {
@@ -100,7 +102,7 @@ const left = Action.handler(Session.Left, function* (_, { from }) {
 });
 
 // The race starts once every runner is in, or after WAIT ticks without
-// those that never came.
+// those that never came. Once none is in, it is over, and nobody won.
 const Race = System.tick("match/Race", function* () {
   const course = yield* Singleton.Write(Course);
   if (course.over > 0) {
@@ -109,10 +111,16 @@ const Race = System.tick("match/Race", function* () {
   const runners = yield* Query.View(Runners);
   const { tick } = yield* Time;
   let all = true;
+  let any = false;
   runners.each((runner) => {
     all &&= runner.here;
+    any ||= runner.here;
   });
   if (!all && tick < WAIT) {
+    return;
+  }
+  if (!any) {
+    course.over = tick;
     return;
   }
   const random = yield* Random;
@@ -157,13 +165,25 @@ const Draw = System.frame("match/Draw", function* () {
     screen.fillText(`${runner.who} (${runner.team})`, 8, y + 15);
   });
   screen.fillText(
-    course.over > 0
-      ? `The ${course.winner} team won on the ${course.map}`
-      : `A race on the ${course.map}: Space to run`,
+    course.over === 0
+      ? `A race on the ${course.map}: Space to run`
+      : course.winner === ""
+        ? `Nobody ran the race on the ${course.map}`
+        : `The ${course.winner} team won on the ${course.map}`,
     8,
     HEIGHT - 12
   );
 });
+
+/** Each runner's color, by its player's name, as a match's world holds it. */
+export const colorsOf = (app: Pick<App.Any, "read">) =>
+  Effect.map(app.read(Query.View(Seen)), (runners) => {
+    const colors: Record<string, string> = {};
+    runners.each(({ who, color }) => {
+      colors[who] = color;
+    });
+    return colors;
+  });
 
 export const Match = App.define({
   plugins: [
