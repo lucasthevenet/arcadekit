@@ -639,13 +639,14 @@ export const hosting = <E, HU>(
         }),
       open: (room, options) =>
         Effect.gen(function* () {
+          // Checked as it is asked, and again in its turn.
+          yield* opens(wanted);
           const to = {
             room,
             name: options.channel,
-            door: yield* door(options),
             playing: playing(),
+            door: yield* door(options),
           };
-          yield* opens(undefined);
           if (room.me !== session.me) {
             return yield* Effect.die(
               new Error(
