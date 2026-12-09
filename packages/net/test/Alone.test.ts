@@ -194,6 +194,20 @@ const Talking = App.define({
 /** A game of two heroes, each marching as its player's keys say. */
 const Marching = App.define({ plugins: [Duo] });
 
+/** A game whose plugin notes when its app acquires what it holds, and releases it. */
+const holding = () => {
+  const log: string[] = [];
+  const Held = Plugin.make("j/Held", {
+    layer: Layer.effectDiscard(
+      Effect.acquireRelease(
+        Effect.sync(() => log.push("acquired")),
+        () => Effect.sync(() => log.push("released"))
+      )
+    ),
+  });
+  return { Holding: App.define({ plugins: [Held] }), log };
+};
+
 /** What a room's socket fails with once it closed for good, in these tests. */
 const CLOSED = new Room.Closed({
   url: "wss://relay.test/room",
@@ -897,26 +911,50 @@ describe("a game played alone", () => {
     "closes the app Session.host made for a room that has its channel open already, as it dies",
     () =>
       Effect.gen(function* () {
-        const log: string[] = [];
-        const Held = Plugin.make("j/Held", {
-          layer: Layer.effectDiscard(
-            Effect.acquireRelease(
-              Effect.sync(() => log.push("acquired")),
-              () => Effect.sync(() => log.push("released"))
-            )
-          ),
-        });
+        const { Holding, log } = holding();
         const room = yield* Hub.make().join(HOST);
         yield* room.channel("hall");
         expect(
           yield* thrown(
-            Session.host(App.define({ plugins: [Held] }), room, {
+            Session.host(Holding, room, {
               channel: "hall",
               hz: HZ,
             }).pipe(Seed.withSeed(5))
           )
         ).toThrow('The room has a channel named "hall" open already');
         expect(log).toEqual(["acquired", "released"]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "closes the app of a peer that joined it as the peer's connection closes, and its own as its own does",
+    () =>
+      Effect.gen(function* () {
+        const { Holding, log } = holding();
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* Session.alone(Holding, { me: HOST, hz: HZ }).pipe(
+          Seed.withSeed(5)
+        );
+        yield* host.open(yield* hub.join(HOST), { channel: "hall" });
+        const [joined] = yield* until(
+          hub,
+          [host],
+          [
+            Effect.gen(function* () {
+              return yield* Session.join(Holding, yield* hub.join("grace"), {
+                channel: "hall",
+                host: HOST,
+                hz: HZ,
+                ahead: 0,
+              });
+            }),
+          ]
+        );
+        expect(log).toEqual(["acquired", "acquired"]);
+        yield* unwrap(joined!.exit).close;
+        expect(log).toEqual(["acquired", "acquired", "released"]);
+        yield* host.close;
+        expect(log).toEqual(["acquired", "acquired", "released", "released"]);
       }).pipe(Effect.scoped)
   );
 

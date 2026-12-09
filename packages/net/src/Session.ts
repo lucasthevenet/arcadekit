@@ -82,17 +82,21 @@
  * One peer may order the game instead, a player's or a server's, its host:
  * each other peer sends the host what its player issued, and the host runs
  * each tick with it and sends every peer what the tick held. No peer waits
- * for another, and the host waits for nobody. The host begins alone, with
- * `Session.host`, and every other peer comes in with `Session.join`, at its
- * first tick or at any later one, and goes when it likes. The game hears it
- * through two actions, `Session.Joined` and `Session.Left`. Each other peer
- * runs ahead of the host's turns with what its own player issued, so that
- * its player sees each of its moves on the next tick, and names the tick to
- * the host, which puts the move there. A turn that holds another player's
- * move sends it back, as above.
+ * for another, and the host waits for nobody. The host begins the game
+ * with `Session.host` on a room it has, or with `Session.alone` and no room,
+ * to play it alone until it opens it to others. Every other peer comes in
+ * with `Session.join`, at its first tick or at any later one, and goes when
+ * it likes. The game hears it through two actions, `Session.Joined` and
+ * `Session.Left`. Each other peer runs ahead of the host's turns with what
+ * its own player issued, so that its player sees each of its moves on the
+ * next tick, and names the tick to the host, which puts the move there. A
+ * turn that holds another player's move sends it back, as above.
  *
  *   const live = yield* Session.host(Arena, room, { channel: "arena", hz: 30 })
  *     .pipe(Seed.withSeed(1))
+ *   // or alone, from a menu, and opened to others later
+ *   const live = yield* Session.alone(Arena, { me: "ada", hz: 30 }).pipe(Seed.withSeed(1))
+ *   yield* live.open(room, { channel: "arena" })
  *   // on each other peer
  *   const live = yield* Session.join(Arena, room, { channel: "arena", host: "server", hz: 30 })
  */
@@ -726,7 +730,7 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    */
   readonly leave: Effect.Effect<boolean>;
   /**
-   * Closes the session it connected, then its channel, so the others on it
+   * Closes the session it connected and its channel, so the others on it
    * hear that this peer went. The room stays open, for whatever the program
    * does in it next. Closing the scope the connection was made in does the
    * same, and closing it again does nothing. `Driver.run` closes it when it
@@ -844,11 +848,12 @@ export const Joined = Action.define("arcadekit/Session.Joined");
  * The action the host of a game issues when a peer goes from it, from that
  * peer: once the peer has left with `leave` and its last actions are on the
  * turns, after them, with `vanished: false`; or once it got nowhere for
- * `awayFor`, or comes in again under its name after a crash, with
- * `vanished: true`. A handler of the game takes the player's things away
- * there, or puts a bot in its place. The host issues it only for a game that
- * handles it, for a peer that came into its game, not to watch, whether the
- * game handles `Session.Joined` too or not, and no other peer can issue it.
+ * `awayFor`, comes in again under its name after a crash, or its host shut
+ * the game to others, with `vanished: true`. A handler of the game takes the
+ * player's things away there, or puts a bot in its place. The host issues it
+ * only for a game that handles it, for a peer that came into its game, not
+ * to watch, whether the game handles `Session.Joined` too or not, and no
+ * other peer can issue it.
  *
  * @category Actions
  */
@@ -1125,7 +1130,8 @@ export interface Hosting<E = never, HU = never> extends Omit<
    * game a host orders, as `admit` says, with a save of the game as it is
    * then: the app goes on as it was, and `open` saves and loads nothing. It
    * says nothing until a peer asks, and a peer that asked before comes in
-   * once its join hears the channel open, two trips there and back later.
+   * as soon as its join hears the channel open: it asks at once, and the
+   * host lets it in on the tick it hears it, as `admit` says.
    *
    *   yield* live.open(room, { channel: "party" })
    *
@@ -1376,7 +1382,8 @@ const begin = <
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
  *   when its channel's name takes more than 1,024 bytes, and when its
  *   `alike` makes what it says it was made with take more than a frame:
- *   about 61,400 bytes, less what its name takes.
+ *   about 61,400 bytes, less what its name takes. On all but `hz`, it has
+ *   made its app, and closes it as it dies.
  * - Its tick dies when its player issues an action too large for a turn
  *   alone, more than 61,374 bytes with its name, and puts nothing of it on a
  *   turn.
@@ -1759,8 +1766,9 @@ const fitting = (
 
 /**
  * The host of a game refused to let this peer in, as `Session.join` fails
- * with: its `admit` failed, or died. The host and every other peer of its
- * game go on as before, and the peer may join again.
+ * with: its `admit` failed, or died, or the host shut its game to others
+ * as it decided. The host and every other peer of its game go on as
+ * before, and the peer may join again.
  *
  * @typeParam E What the host may refuse a peer with, as its entry describes
  *   it.
@@ -1785,9 +1793,9 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
  * The host of a game no longer counts this peer in it, as the tick of a peer
  * that joined it fails with: it got nowhere for longer than the host's
  * `awayFor`, so the host issued `Session.Left` from it, vanished, or the host
- * ended the game with `leave`. `Session.join` fails with it when the host
- * let the peer in and let it go before its save came. The peer can join
- * again, as a newcomer.
+ * ended the game with `leave`, or shut it to others with `shut`.
+ * `Session.join` fails with it when the host let the peer in and let it go
+ * before its save came. The peer can join again, as a newcomer.
  *
  * @category Errors
  */
