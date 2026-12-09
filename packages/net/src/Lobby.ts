@@ -50,7 +50,7 @@ import { Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 
 import * as Session from "./Session.ts";
-import { add, addString, finish } from "./Util/hash.ts";
+import { add, finish } from "./Util/hash.ts";
 
 /**
  * Where the game is: its players gather in the lobby, or play a match. A
@@ -76,6 +76,10 @@ export const Phase = State.define("arcadekit/Lobby.Phase", [
  * A peer came into the game, as the lobby heard it from `Session.Joined`,
  * on the tick it came in on. It is a member of the lobby from that tick.
  *
+ *   for (const { peer } of (yield* Event.Reader(Lobby.Joined)).read()) {
+ *     // greet `peer`
+ *   }
+ *
  * @category Events
  */
 export const Joined = Event.define(
@@ -88,6 +92,10 @@ export const Joined = Event.define(
  * left, or vanished. It is no member of the lobby from that tick. A game
  * takes its player's things from a match here, or puts a bot in its place.
  *
+ *   for (const { peer, vanished } of (yield* Event.Reader(Lobby.Left)).read()) {
+ *     // a bot plays for `peer`
+ *   }
+ *
  * @category Events
  */
 export const Left = Event.define(
@@ -97,6 +105,8 @@ export const Left = Event.define(
 
 /**
  * How many peers may play: the fewest and the most, whole numbers from 1.
+ *
+ *   Lobby.plugin({ players: { min: 2, max: 4 } })
  *
  * @category Models
  */
@@ -122,6 +132,10 @@ export interface Players {
  * - `"not asked"`: a part came that the lobby asked nobody for, from a peer
  *   that doesn't play the match or has given one already.
  *
+ * A UI hears its player's refusals as it hears any action's:
+ *
+ *   ui.events(Action.rejected(Party.Begin))   // { error: { reason: "too few" }, ... }
+ *
  * @category Errors
  */
 export class Refused extends Schema.TaggedError<Refused>()("LobbyRefused", {
@@ -141,6 +155,8 @@ export class Refused extends Schema.TaggedError<Refused>()("LobbyRefused", {
  * Options for a lobby: how many play, the schemas of the game's settings and
  * of a player's pick, who sets the settings and begins, and whether a peer
  * comes in while a match plays.
+ *
+ *   Lobby.plugin({ players: 2, settings: Settings, leader: true })
  *
  * @category Options
  */
@@ -185,6 +201,8 @@ export interface Options<
 /**
  * What the lobby shows a UI, as `Party.View` holds it: where the game is, who
  * is in the lobby, the settings, the picks, and who the lobby waits for.
+ *
+ *   Stream.runForEach(ui.changes(Party.View), ({ members, waitingFor }) => ...)
  *
  * @typeParam A The settings.
  * @typeParam P A member's pick.
@@ -263,7 +281,7 @@ const holding = <A, P>(
        * come and while it plays. None while gathering.
        */
       players: Field.json<readonly string[]>([]),
-      /** The part each player gave, by name. */
+      /** The part each player gave when asked last, by name. */
       parts: Field.json<Readonly<Record<string, number>>>({}),
       /** The tick the players were asked for their parts last. */
       since: Field.json<number>(0),
@@ -283,7 +301,10 @@ const holding = <A, P>(
   );
 };
 
-/** Which part this app gave last: the tick the players were asked at. */
+/**
+ * Which ask this app gave its part for last: the tick the players were asked
+ * on, from 1, or 0 before any.
+ */
 const Given = System.local(() => ({ since: 0 }));
 
 /** The part this peer gives: 32 bits of the app's `SecureRandom`, or of the platform's. */
@@ -432,11 +453,8 @@ const build = <
 
   const part = Action.handler(Part, function* ({ part }, { from = "" }) {
     const held = yield* Singleton.Write(Held);
-    if (
-      !(yield* State.Reader(Phase)).is("gathering") ||
-      !held.players.includes(from) ||
-      Object.hasOwn(held.parts, from)
-    ) {
+    // While a match plays, each of its players has given its part.
+    if (!held.players.includes(from) || Object.hasOwn(held.parts, from)) {
       return yield* refuse("not asked");
     }
     held.parts = { ...held.parts, [from]: part };
@@ -470,7 +488,7 @@ const build = <
     const random = yield* Random;
     let mixed = add(0, random.bits());
     for (const name of still) {
-      mixed = add(addString(mixed, name), held.parts[name]!);
+      mixed = add(mixed, held.parts[name]!);
     }
     held.seed = finish(mixed);
     random.seed(held.seed);
@@ -486,7 +504,6 @@ const build = <
       const held = yield* Singleton.Write(Held);
       held.ready = [];
       held.players = [];
-      held.parts = {};
     }
   );
 
@@ -499,8 +516,7 @@ const build = <
       me === undefined ||
       given.since === held.since ||
       !held.players.includes(me) ||
-      Object.hasOwn(held.parts, me) ||
-      !(yield* State.Reader(Phase)).is("gathering")
+      Object.hasOwn(held.parts, me)
     ) {
       return;
     }
@@ -616,6 +632,8 @@ const build = <
 
 /**
  * A lobby of a game, as `Lobby.plugin` makes it: the plugin, and its parts.
+ *
+ *   const Party: Lobby.Lobby<typeof Settings, typeof Hero> = Lobby.plugin({ ... })
  *
  * @typeParam S The schema of the settings.
  * @typeParam P The schema of a member's pick.

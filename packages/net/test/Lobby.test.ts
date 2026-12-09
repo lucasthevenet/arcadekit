@@ -9,6 +9,7 @@ import { Action, App, Save, Singleton, State, Test, View } from "arcadekit";
 import { Effect, Exit, Scope, Stream } from "effect";
 
 import { Lobby, Session } from "../src/index.ts";
+import { failure } from "./hosts.ts";
 import { asks, begun, come, give, go, issue, refused } from "./lobbies.ts";
 import { End, Hero, Match, Party, Rules, Settings } from "./party.ts";
 
@@ -59,25 +60,28 @@ describe("a lobby, in a game's world", () => {
       Effect.gen(function* () {
         const game = yield* gathering();
         yield* gathered(game);
-        yield* come(game.app, "edsger");
+        yield* come(game.app, "edsger", "ada");
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "ada", Party.Ready);
         expect(yield* held(game)).toMatchObject({
           members: ["ada", "grace", "edsger"],
           settings: { map: "dunes" },
           picks: { ada: { hero: "knight" }, grace: { hero: "mage" } },
-          ready: [],
+          ready: ["ada"],
           players: [],
         });
         yield* go(game.app, "ada", true);
         yield* go(game.app, "grace");
         expect(yield* held(game)).toMatchObject({
           members: ["edsger"],
-          picks: {},
+          ready: [],
         });
+        expect((yield* held(game)).picks).toEqual({});
         // The game heard each come and go, as the lobby told it.
         yield* game.step();
         const { came, went } = yield* match(game);
         expect([came, went]).toEqual([
-          ["ada", "grace", "edsger"],
+          ["ada", "grace", "edsger", "ada"],
           ["ada, vanished", "grace"],
         ]);
       })
@@ -168,7 +172,6 @@ describe("a lobby, in a game's world", () => {
           picks: { ada: { hero: "knight" }, grace: { hero: "mage" } },
           ready: [],
           players: [],
-          parts: {},
         });
         // And the next match is one more change of state.
         yield* played(game);
@@ -203,12 +206,28 @@ describe("a lobby, in a game's world", () => {
     () =>
       Effect.gen(function* () {
         const game = yield* gathering();
+        const scope = yield* Scope.make();
+        const pull = yield* Stream.toPull(game.ui.changes(Party.View)).pipe(
+          Scope.provide(scope)
+        );
+        yield* pull;
         yield* gathered(game);
         yield* come(game.app, "edsger");
         yield* issue(game.app, "edsger", Party.Pick, { hero: "mage" });
         yield* issue(game.app, "edsger", Party.Begin);
-        yield* give(game.app, Party.Part, { ada: 1, grace: 2 });
+        yield* give(game.app, Party.Part, { ada: 1 });
         yield* go(game.app, "edsger", true);
+        yield* game.step();
+        // A UI is shown it waits for grace alone.
+        expect(yield* pull).toMatchObject([
+          {
+            phase: "starting",
+            players: ["ada", "grace", "edsger"],
+            waitingFor: ["grace"],
+          },
+        ]);
+        yield* Scope.close(scope, Exit.void);
+        yield* give(game.app, Party.Part, { grace: 2 });
         yield* game.step();
         yield* game.step();
         expect(yield* phase(game)).toBe("playing");
@@ -217,11 +236,18 @@ describe("a lobby, in a game's world", () => {
         yield* game.app.dispatch(End);
         yield* game.step();
         yield* issue(game.app, "ada", Party.Begin);
+        yield* give(game.app, Party.Part, { ada: 5 });
         yield* go(game.app, "ada");
         yield* go(game.app, "grace");
         yield* game.step();
+        yield* game.step();
         expect(yield* phase(game)).toBe("gathering");
         expect((yield* held(game)).players).toEqual([]);
+        // The next asks each player anew.
+        yield* gathered(game);
+        yield* issue(game.app, "grace", Party.Begin);
+        expect(yield* held(game)).toMatchObject({ players: ["ada", "grace"] });
+        expect((yield* held(game)).parts).toEqual({});
       })
   );
 
@@ -244,8 +270,8 @@ describe("a lobby, in a game's world", () => {
         expect(yield* held(game)).toMatchObject({
           members: ["ada"],
           players: [],
-          picks: { ada: { hero: "knight" } },
         });
+        expect((yield* held(game)).picks).toEqual({ ada: { hero: "knight" } });
       })
   );
 
@@ -306,6 +332,28 @@ describe("a lobby, in a game's world", () => {
         "not asked"
       );
       expect((yield* held(game)).settings).toEqual({ map: "dunes" });
+    })
+  );
+
+  it.effect("takes a part of 32 bits, and no other", () =>
+    Effect.gen(function* () {
+      const game = yield* gathering();
+      yield* gathered(game);
+      yield* issue(game.app, "ada", Party.Begin);
+      for (const part of [-1, 4_294_967_296, 1.5]) {
+        expect(
+          failure(
+            yield* Effect.exit(
+              game.app.dispatchByName(Party.Part.name, { part }, "ada")
+            )
+          )
+        ).toBeInstanceOf(Action.InvalidPayload);
+      }
+      yield* give(game.app, Party.Part, { ada: 4_294_967_295, grace: 0 });
+      expect((yield* held(game)).parts).toEqual({
+        ada: 4_294_967_295,
+        grace: 0,
+      });
     })
   );
 
@@ -479,7 +527,14 @@ describe("a lobby's types", () => {
   });
 
   it("throws for players that aren't a whole number from 1, or a min and a max of them", () => {
-    for (const players of [0, 1.5, { min: 3, max: 2 }, { min: 0, max: 2 }]) {
+    for (const players of [
+      0,
+      1.5,
+      { min: 3, max: 2 },
+      { min: 0, max: 2 },
+      { min: 1.5, max: 3 },
+      { min: 1, max: 2.5 },
+    ]) {
       expect(() => Lobby.plugin({ players })).toThrow(
         "A lobby's players are a whole number from 1"
       );

@@ -21,6 +21,7 @@ import {
 } from "arcadekit";
 import { Rng } from "arcadekit/Ecs";
 import { Effect, Exit, Scope, Stream } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { TestClock } from "effect/testing";
 
 import { Ui } from "../../arcadekit/src/ViewServices.ts";
@@ -49,6 +50,8 @@ interface Coming {
   readonly pages?: Pages;
   readonly awayFor?: number;
   readonly watch?: boolean;
+  /** What its parts of a match are drawn from: the platform's by default. */
+  readonly random?: SecureRandom.SecureRandom["Service"];
 }
 
 /** Hands the app made in `self` a UI, whose bridge goes to `pages`. */
@@ -83,7 +86,11 @@ const joining = (room: Room.Room, host: string, coming: Coming = {}) =>
     ahead: 0,
     ...(coming.awayFor === undefined ? {} : { awayFor: coming.awayFor }),
     ...(coming.watch === undefined ? {} : { watch: coming.watch }),
-  }).pipe(shown(room.me, coming.pages));
+  }).pipe(shown(room.me, coming.pages), (joined) =>
+    coming.random === undefined
+      ? joined
+      : Effect.provideService(joined, SecureRandom.SecureRandom, coming.random)
+  );
 
 type Host = Effect.Success<ReturnType<typeof hosting>>;
 
@@ -297,7 +304,43 @@ const lobbying = (log: readonly Action.LogEntry[]) =>
       )
   );
 
+/** A `SecureRandom` that draws `byte` every time. */
+const drawing = (byte: number) =>
+  SecureRandom.make((size) => new Uint8Array(size).fill(byte));
+
 describe("a lobby, in a session", () => {
+  it.effect("has each player give a part drawn from its own SecureRandom", () =>
+    Effect.gen(function* () {
+      const hub = Hub.make({ delay: 1 });
+      const room = yield* hub.join("ada");
+      const host: Seat = {
+        name: "ada",
+        room,
+        start: 0,
+        connected: yield* hosting(room).pipe(
+          Effect.provideService(SecureRandom.SecureRandom, drawing(1))
+        ),
+      };
+      const [grace] = yield* coming(hub, "ada", [host], ["grace"], {
+        random: drawing(2),
+      });
+      const seats = [host, grace!];
+      yield* each(seats, (seat) =>
+        seat.connected.app.enqueue(Party.Pick, { hero: "mage" })
+      );
+      yield* each([host], (seat) =>
+        seat.connected.app.enqueue(Party.Set, { map: "dunes" })
+      );
+      yield* play(hub, seats, 6);
+      yield* each([host], (seat) => seat.connected.app.enqueue(Party.Begin));
+      yield* reaching(hub, seats, "playing");
+      expect((yield* held(grace!)).parts).toEqual({
+        ada: 0x01010101,
+        grace: 0x02020202,
+      });
+    })
+  );
+
   it.effect(
     "gathers a host and two peers, who play a match, come back, change the settings and play another, each on the host's world",
     () =>
@@ -361,6 +404,15 @@ describe("a lobby, in a session", () => {
         const hash = (yield* where(ada)).hash;
         expect(yield* playedBack(ada)).toBe(hash);
         expect(yield* playedBack(grace)).toBe(hash);
+        // Each player gave one part for each match, and no other.
+        const parts = ada.connected.app.actionLog.filter(
+          (entry) => "name" in entry && entry.name === Party.Part.name
+        );
+        expect(parts.map((entry) => "from" in entry && entry.from)).toEqual(
+          expect.arrayContaining(["ada", "grace", "edsger"])
+        );
+        expect(parts).toHaveLength(6);
+        expect(parts.filter((entry) => "refused" in entry)).toEqual([]);
       })
   );
 
@@ -513,6 +565,15 @@ describe("a lobby, in a session", () => {
           "grace",
         ]);
         expectAsHost(yield* beside(ada, [grace, edsger]));
+        // It gave no part for the match it watched.
+        expect(
+          ada.connected.app.actionLog.filter(
+            (entry) =>
+              "name" in entry &&
+              entry.name === Party.Part.name &&
+              "refused" in entry
+          )
+        ).toEqual([]);
 
         // The next match it plays.
         yield* each([grace], (seat) => seat.connected.app.enqueue(End));
