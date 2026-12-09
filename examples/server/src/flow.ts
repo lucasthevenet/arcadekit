@@ -15,13 +15,14 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { Room } from "@arcadekit/net";
 import { World } from "arcadekit";
-import { Deferred, Effect, Exit, Fiber, Option, Scope } from "effect";
+import { Deferred, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
 
 import { Place, inMeadow } from "./game.ts";
 import { play, servers } from "./player.ts";
 import type { Address } from "./player.ts";
-import { HZ, serve } from "./server.ts";
+import { HZ, SERVER, serve } from "./server.ts";
 import type { Server } from "./server.ts";
 
 /** The relay the flow runs against, and how many players come at once. */
@@ -87,7 +88,46 @@ const come = (address: Address, name: string) =>
   });
 type Player = Effect.Success<ReturnType<typeof come>>;
 
-/** Ticks each player as far as the server's turns go, for `ms`. */
+/**
+ * Waits until the relay has let `name` go from `room`, as a peer that joins
+ * the room to look sees. The relay lets a peer go once it hears that its
+ * socket closed, which can be after the peer is gone, and refuses its name
+ * until then: a player or a server that comes back under its name at once
+ * waits for it.
+ */
+const letGo = (relay: string, room: string, name: string) =>
+  Effect.gen(function* () {
+    const gone = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const looking = yield* Room.join({ relay, room, me: "observer" });
+        return yield* looking.changes.pipe(
+          Stream.filter((members) => !members.includes(name)),
+          Stream.runHead,
+          Effect.orDie,
+          Effect.timeoutOrElse({
+            duration: "5 seconds",
+            orElse: () => Effect.succeedNone,
+          })
+        );
+      })
+    );
+    yield* holds(
+      Option.isSome(gone),
+      `let ${name} go from ${room} once it left`
+    );
+  });
+
+/** A player that comes back under its name, once the relay let it go. */
+const comeBack = (address: Address, name: string) =>
+  Effect.andThen(letGo(address.relay, address.room, name), come(address, name));
+
+/**
+ * Ticks each player as far as the server's turns go, for `ms`. The flow
+ * ticks the players itself, not under a driver, so that it can stop each on
+ * the server's tick and read its hash there. A peer's `tick` runs a turn
+ * that has come, or says none has, and nothing waits for the next: it looks
+ * again after half a tick, and `onServersHash` after 5 ms.
+ */
 const keepUp = (players: readonly Player[], ms: number) =>
   Effect.gen(function* () {
     const end = performance.now() + ms;
@@ -188,7 +228,7 @@ export const flow = Effect.fnUntraced(function* ({
   );
 
   // --- one comes back ---------------------------------------------------------
-  const back = yield* come(address, "ada");
+  const back = yield* comeBack(address, "ada");
   yield* keepUp([back], 300);
   const again = yield* inServers();
   const found = yield* inMeadow(back.live.app);
@@ -240,7 +280,8 @@ export const flow = Effect.fnUntraced(function* ({
   yield* Effect.forEach(players, leave, { concurrency: "unbounded" });
 
   // --- stopped, and started again from its save ---------------------------------
-  // It writes its save every 5 seconds, the first on its tick 100.
+  // It writes its save every 5 seconds, the first on its tick 100, and says
+  // nothing as it does: the flow looks for the file.
   const { file } = server;
   for (let i = 0; i < 200 && !existsSync(file); i++) {
     yield* Effect.sleep(50);
@@ -274,7 +315,7 @@ export const flow = Effect.fnUntraced(function* ({
     `✓ a second server, on ${besideRoom} in the same folder, began a new world of its own, and grace left a stone in it`
   );
 
-  const stays = yield* come(address, "ada");
+  const stays = yield* comeBack(address, "ada");
   yield* stays.live.app.enqueue(Place, { x: 9, y: 9 });
   yield* keepUp([stays], 300);
   const before = yield* inServers();
@@ -282,7 +323,8 @@ export const flow = Effect.fnUntraced(function* ({
   // Their last ticks, of which each wrote its save.
   const stoppedAt = server.app.time.tick;
   const besideStoppedAt = beside.server.app.time.tick;
-  // The server ended the game as it left, and the player hears it.
+  // The server ended the game as it left, and the player hears it as it
+  // ticks: on the tick of the turn that says so.
   let ticked: Exit.Exit<unknown, { readonly _tag: string }> = Exit.void;
   for (let i = 0; i < 400 && Exit.isSuccess(ticked); i++) {
     ticked = yield* Effect.exit(stays.live.tick());
@@ -300,7 +342,9 @@ export const flow = Effect.fnUntraced(function* ({
     `✓ the server stopped at tick ${stoppedAt} with ada in: it wrote its save, ${statSync(file).size} bytes, and her game ended (${ended})`
   );
 
+  yield* letGo(relay, room, SERVER);
   const second = yield* start(relay, room, folder);
+  yield* letGo(relay, besideRoom, SERVER);
   const besideAgain = yield* start(relay, besideRoom, folder);
   server = second.server;
   yield* Effect.sleep(200);
@@ -327,7 +371,7 @@ export const flow = Effect.fnUntraced(function* ({
   yield* say(
     `✓ stopped and started again, the second server began from ${path.basename(besideAgain.server.file)} at tick ${besideStoppedAt}, with grace's stone, and the first has none of it`
   );
-  const returns = yield* come(address, "ada");
+  const returns = yield* comeBack(address, "ada");
   yield* keepUp([returns], 300);
   const hers = yield* inMeadow(returns.live.app);
   yield* holds(
