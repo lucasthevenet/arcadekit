@@ -1160,7 +1160,7 @@ describe("a game shut while its tick runs", () => {
   );
 
   it.effect(
-    "shuts as its leave ends when another fiber shuts it while it leaves, and each peer is dropped",
+    "shuts before its leave or after it, by which takes its turn first, when another fiber shuts it while it leaves, and each peer is dropped",
     () =>
       Effect.gen(function* () {
         const when = new Set<string>();
@@ -1168,17 +1168,17 @@ describe("a game shut while its tick runs", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const hub = Hub.make({ delay: 1 });
-              const { ada, host } = yield* party(hub);
-              let done = false;
+              const aloneTo: { readonly to: string; readonly bytes: Uint8Array }[] =
+                [];
+              const { ada, host } = yield* party(
+                hub,
+                aside(yield* hub.join(HOST), aloneTo)
+              );
+              aloneTo.length = 0;
               const other = yield* Effect.forkChild(
                 Effect.andThen(
                   Effect.repeat(Effect.yieldNow, { times: yields }),
-                  Effect.andThen(
-                    host.shut,
-                    Effect.sync(() => {
-                      done = true;
-                    })
-                  )
+                  host.shut
                 ),
                 { startImmediately: false }
               );
@@ -1189,8 +1189,18 @@ describe("a game shut while its tick runs", () => {
                   1
                 )
               ).toBe(true);
-              when.add(done ? "during" : "after");
               yield* Fiber.join(other);
+              // A shut tells each peer it lets go of that it is gone, and a
+              // leave tells every peer at once: after a leave, the shut lets
+              // go of none.
+              when.add(
+                aloneTo.some(
+                  ({ bytes, to }) =>
+                    to === "ada" && Exit.isSuccess(Message.decodeGone(bytes))
+                )
+                  ? "before"
+                  : "after"
+              );
               expect(host.room).toBeUndefined();
               expect(yield* failing(hub, ada, 2)).toEqual(
                 new Session.Dropped({ peer: "ada", host: HOST })
@@ -1199,12 +1209,12 @@ describe("a game shut while its tick runs", () => {
             })
           );
         }
-        expect(when).toEqual(new Set(["during", "after"]));
+        expect(when).toEqual(new Set(["before", "after"]));
       })
   );
 
   it.effect(
-    "shuts once both have ended when another fiber shuts it and leaves while a tick uses its channel",
+    "shuts and leaves in their turns, before a tick that uses its channel or after it, when another fiber shuts it and leaves as the tick runs",
     () =>
       Effect.gen(function* () {
         const when = new Set<string>();
@@ -1227,14 +1237,13 @@ describe("a game shut while its tick runs", () => {
                 { startImmediately: false }
               );
               hub.step();
-              // The tick ends: it is the game's last when the leave came first.
-              yield* Effect.provideService(
+              // The tick runs nothing when the leave took its turn first.
+              const ran = yield* Effect.provideService(
                 host.tick(),
                 Scheduler.MaxOpsBeforeYield,
                 1
               );
-              // Whether the leave ended before the tick did, or after.
-              when.add(left === undefined ? "after" : "during");
+              when.add(ran ? "after" : "before");
               yield* Fiber.join(other);
               expect(left).toBe(true);
               expect(host.room).toBeUndefined();
@@ -1245,7 +1254,7 @@ describe("a game shut while its tick runs", () => {
             })
           );
         }
-        expect(when).toEqual(new Set(["during", "after"]));
+        expect(when).toEqual(new Set(["before", "after"]));
       })
   );
 

@@ -1,5 +1,5 @@
 import type * as Save from "arcadekit/Save";
-import { Effect, Exit, Scope } from "effect";
+import { type Cause, Effect, Exit, Scope, Semaphore } from "effect";
 
 import type * as Drift from "../Drift.ts";
 import * as Message from "../Message.ts";
@@ -334,31 +334,28 @@ export type Opens<E, HU> = <Hello, Refusal, R>(
   options: OpenOptions<Hello, Refusal, R, E, HU>
 ) => Effect.Effect<Door, never, R>;
 
-/** A channel of a room the host's game is open on, and its connection to it. */
-interface Opening<E, HU> {
-  readonly room: Room.Room;
-  readonly name: string;
-  readonly channel: Room.Channel;
-  readonly scope: Scope.Closeable;
-  readonly connected: Connected<E, HU>;
-  /** Shuts the game, and says what it says to its peers as it does. */
-  readonly shut: Effect.Effect<readonly Said[]>;
-  /** Whether the room closed for good under it: it ends after the tick that found it. */
-  readonly lost: () => boolean;
-  /** How many of the host's calls use its channel now: its tick, its leave. */
-  using: number;
-  /**
-   * Open; shut while a call used it, which it ends after; or closing, which
-   * no call uses.
-   */
-  state: "open" | "shut" | "closing";
-}
-
-/** An opening asked for while the one before it shuts: it opens after. */
+/**
+ * An opening asked for: a channel of a room, the door the game opens by, and
+ * whether the game's own code asked for it, a system or a handler.
+ */
 interface Asked {
   readonly room: Room.Room;
   readonly name: string;
   readonly door: Door;
+  readonly playing: boolean;
+}
+
+/** The channel the host's game is open on, as `asked` asked, and its connection to it. */
+interface Opening<E, HU> {
+  readonly asked: Asked;
+  readonly channel: Room.Channel;
+  readonly scope: Scope.Closeable;
+  readonly connected: Connected<E, HU>;
+  readonly wire: Wire;
+  /** Shuts the game, and says what it says to its peers as it does. */
+  readonly shut: Effect.Effect<readonly Said[]>;
+  /** Whether the room closed for good under it: it ends after the tick that found it. */
+  readonly lost: () => boolean;
 }
 
 /**
@@ -383,16 +380,38 @@ const keeping = (channel: Room.Channel, lose: () => void): Room.Channel => ({
     ),
 });
 
+/** Says on `now`'s channel what `saying` says, as far as the channel carries it. */
+const say = <E, HU>(
+  now: Opening<E, HU>,
+  saying: Effect.Effect<readonly Said[]>
+): Effect.Effect<void> =>
+  // A room that closed for good, or was let go, carries nothing more.
+  Effect.asVoid(
+    Effect.exit(
+      Effect.gen(function* () {
+        for (const { bytes, to } of yield* saying) {
+          yield* now.channel.send(bytes, to === undefined ? undefined : { to });
+        }
+      })
+    )
+  );
+
 /**
  * The connection of the host of a game, which it begins alone, with no
  * channel: its tick runs the game's. `open` opens a channel of a room in a
  * scope of its own within `scope`, and links the game to it, as a game a
  * host orders is linked, until `shut` lets go of every peer and closes it.
- * A shut asked while a tick or a leave uses the channel, and an open asked
- * after it, wait for it to end. Closing the connection, or `scope`, closes
- * the channel, then the game's app. A game made `forGood` for its room
- * fails with `Room.Closed` once the room closes for good; any other goes on
- * alone, as after `shut`.
+ *
+ * What changes the channel, or uses it, takes a turn, one at a time: a tick
+ * open to others, and `open`, `shut`, `leave` and `close`, each of which
+ * returns once done. The game's own code, a system or a handler, can't wait
+ * for one: an `open` or a `shut` it calls says where the game is to be, which
+ * the call that has the turn makes so as it ends, or at once when none has
+ * it; its `leave` and `close` run at once. A tick played alone uses no
+ * channel and takes no turn. Closing the connection, or `scope`, closes the
+ * channel, then the game's app. A game made `forGood` for its room fails with
+ * `Room.Closed` once the room closes for good; any other goes on alone, as
+ * after `shut`.
  *
  * @internal
  */
@@ -405,114 +424,172 @@ export const hosting = <E, HU>(
   Effect.gen(function* () {
     const { session } = hosted;
     // Whether the connection is open, whether its player left, the channel
-    // the game is open on, if it is, and the one asked for as it shuts.
+    // the game is open on, and where it is to be, which `room` says: open as
+    // `wanted` asks, or alone.
     let open = true;
     let ended = false;
     let opening: Opening<E, HU> | undefined;
-    let next: Asked | undefined;
+    let wanted: Asked | undefined;
+    // How an opening the game's own code asked for died in another call's
+    // turn: the game's next tick dies of it.
+    let failed: Cause.Cause<never> | undefined;
+    const turns = Semaphore.makeUnsafe(1);
     // Run after each channel it opens closes, since those are added after.
     yield* Scope.addFinalizer(
       scope,
       Effect.suspend(() => {
         open = false;
         opening = undefined;
-        next = undefined;
+        wanted = undefined;
+        failed = undefined;
         return session.close;
       })
     );
     const whileOpen = Effect.suspend(() =>
       open ? Effect.void : usedClosed(session.me)
     );
-    /** Opens the channel `asked` names, and links the game to it. */
-    const connect = ({ door: opened, name, room }: Asked) =>
-      // Nothing an interruption could slip between the channel and its
-      // closing.
-      Effect.uninterruptible(
-        Effect.gen(function* () {
-          const within = yield* Scope.fork(scope, "sequential");
-          const channel = yield* Scope.provide(room.channel(name), within);
-          let lost = false;
-          const { shut, wire } = hosted.open(opened);
-          const connected = yield* link(
-            session,
-            wire,
-            forGood
-              ? channel
-              : keeping(channel, () => {
-                  lost = true;
-                }),
-            within,
-            opened.awayFor
-          );
-          opening = {
-            room,
-            name,
-            channel,
-            scope: within,
-            connected,
-            shut,
-            lost: () => lost,
-            using: 0,
-            state: "open",
-          };
-        })
+    /** Whether the game's own code calls: a system or a handler, which can't wait. */
+    const playing = () => session.app.phase !== "idle";
+    /** Opens the channel `to` names, and links the game to it. */
+    const connect = (to: Asked) =>
+      Effect.gen(function* () {
+        const within = yield* Scope.fork(scope, "sequential");
+        const channel = yield* Effect.onError(
+          Scope.provide(to.room.channel(to.name), within),
+          (cause) =>
+            Effect.andThen(
+              Scope.close(within, Exit.failCause(cause)),
+              Effect.sync(() => {
+                // Nothing opened.
+                if (wanted === to) {
+                  wanted = undefined;
+                }
+              })
+            )
+        );
+        let lost = false;
+        const { shut, wire } = hosted.open(to.door);
+        const connected = yield* link(
+          session,
+          wire,
+          forGood
+            ? channel
+            : keeping(channel, () => {
+                lost = true;
+              }),
+          within,
+          to.door.awayFor
+        );
+        opening = {
+          asked: to,
+          channel,
+          scope: within,
+          connected,
+          wire,
+          shut,
+          lost: () => lost,
+        };
+      });
+    /**
+     * Goes on alone: lets go of every peer, says farewell to them as far as
+     * the channel carries it, and closes the channel, whatever its sends do.
+     */
+    const disconnect = (now: Opening<E, HU>) =>
+      Effect.ensuring(
+        say(now, now.shut),
+        Effect.andThen(
+          Effect.exit(Scope.close(now.scope, Exit.void)),
+          Effect.sync(() => {
+            opening = undefined;
+          })
+        )
       );
     /**
-     * Goes on alone: says farewell to its peers, as far as its channel
-     * carries it, and closes the channel. Then it opens as an open asked
-     * meanwhile says.
+     * Makes the game what `wanted` says, whatever was done of it before, and
+     * whatever is asked as it does: it shuts the channel the game is open on
+     * unless it is the one wanted, and opens the one wanted. A game begun
+     * alone goes on alone once the room it is open on closed for good,
+     * unless another opening was asked. Run for the game's own code or its
+     * tick, `playing`, an opening that dies dies there; run for another
+     * call, one the game's own code asked for dies on the next tick.
      */
-    const alone = (now: Opening<E, HU>) =>
-      Effect.uninterruptible(
-        Effect.gen(function* () {
-          now.state = "closing";
-          for (const { bytes, to } of yield* now.shut) {
-            yield* Effect.ignore(
-              now.channel.send(bytes, to === undefined ? undefined : { to })
-            );
-          }
-          yield* Scope.close(now.scope, Exit.void);
-          opening = undefined;
-          const asked = next;
-          next = undefined;
-          if (asked !== undefined) {
-            yield* connect(asked);
-          }
-        })
-      );
-    /**
-     * Runs `use` on the channel the game is open on, or `solo` while it is
-     * played alone. Once the last call that uses the channel ends, the game
-     * goes on alone if it was shut meanwhile, or its room closed for good.
-     */
-    const onChannel = <A, X>(
-      use: (now: Opening<E, HU>) => Effect.Effect<A, X>,
-      solo: Effect.Effect<A, X>
-    ): Effect.Effect<A, X> => {
-      let now: Opening<E, HU> | undefined;
-      return Effect.onExit(
+    const settling = (playing: boolean): Effect.Effect<void> => {
+      const settle: Effect.Effect<void> = Effect.uninterruptible(
         Effect.suspend(() => {
-          now = opening?.state === "closing" ? undefined : opening;
-          if (now === undefined) {
-            return solo;
-          }
-          now.using++;
-          return use(now);
-        }),
-        () => {
-          if (now === undefined) {
+          if (!open) {
             return Effect.void;
           }
-          now.using--;
-          // Unless the connection closed meanwhile.
-          return now.using === 0 &&
-            opening === now &&
-            (now.state === "shut" || now.lost())
-            ? alone(now)
-            : Effect.void;
-        }
+          if (opening?.lost() === true && wanted === opening.asked) {
+            wanted = undefined;
+          }
+          if (opening !== undefined && wanted !== opening.asked) {
+            return Effect.andThen(disconnect(opening), settle);
+          }
+          if (opening !== undefined || wanted === undefined) {
+            return Effect.void;
+          }
+          const to = wanted;
+          return Effect.andThen(
+            playing || !to.playing
+              ? connect(to)
+              : Effect.flatMap(Effect.exit(connect(to)), (exit) =>
+                  Effect.sync(() => {
+                    if (Exit.isFailure(exit)) {
+                      failed = exit.cause;
+                    }
+                  })
+                ),
+            settle
+          );
+        })
       );
+      return settle;
     };
+    const settle = settling(true);
+    const settleForCall = settling(false);
+    /** Runs `effect` in its turn, and makes the game what it is to be as it ends. */
+    const turn = <A, X>(effect: Effect.Effect<A, X>) =>
+      turns.withPermit(Effect.ensuring(effect, settleForCall));
+    /** Asks for the game the game's own code wants, made so as the turn ends. */
+    const ask = Effect.asVoid(turns.withPermitsIfAvailable(1)(settle));
+    /** Dies when an open can't open the game, which is to be open on `on`. */
+    const opens = (on: Asked | undefined) =>
+      Effect.suspend(() => {
+        if (!open) {
+          return usedClosed(session.me);
+        }
+        if (ended) {
+          return Effect.die(
+            new Error(
+              `The game of "${session.me}" ended when its host left it with leave, and nobody can come into it. Begin another with Session.alone.`
+            )
+          );
+        }
+        return on === undefined
+          ? Effect.void
+          : Effect.die(
+              new Error(
+                `The game of "${session.me}" is open to others already, on the channel "${on.name.slice(0, 16)}" of its room. Shut it before it opens again.`
+              )
+            );
+      });
+    /** Leaves the game, and says so to every peer in it. */
+    const leaving = Effect.suspend(() => {
+      ended = true;
+      // An open asked since the game was last made what it is to be opens
+      // nothing; a shut still shuts.
+      if (wanted !== opening?.asked) {
+        wanted = undefined;
+      }
+      const now = opening;
+      return Effect.as(
+        Effect.andThen(
+          hosted.leave,
+          now === undefined ? Effect.void : say(now, now.wire.outgoing())
+        ),
+        true
+      );
+    });
     const host: Host<E, HU> = {
       app: session.app,
       me: session.me,
@@ -523,40 +600,52 @@ export const hosting = <E, HU>(
       delay: session.delay,
       ahead: session.ahead,
       get room() {
-        return opening?.state === "open" ? opening.room : next?.room;
+        return wanted?.room;
       },
       tick: () =>
         Effect.suspend(() => {
           if (!open) {
             return usedClosed(session.me);
           }
-          return opening === undefined
-            ? session.tick()
-            : onChannel((now) => now.connected.tick(), session.tick());
+          // Played alone, with nothing asked: it uses no channel.
+          if (
+            opening === undefined &&
+            wanted === undefined &&
+            failed === undefined
+          ) {
+            return session.tick();
+          }
+          return turns.withPermit(
+            Effect.andThen(
+              settle,
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (!open) {
+                    return usedClosed(session.me);
+                  }
+                  if (failed !== undefined) {
+                    const died = failed;
+                    failed = undefined;
+                    return Exit.failCause(died);
+                  }
+                  return opening === undefined
+                    ? session.tick()
+                    : opening.connected.tick();
+                }),
+                settle
+              )
+            )
+          );
         }),
       open: (room, options) =>
         Effect.gen(function* () {
-          const asked = {
+          const to = {
             room,
             name: options.channel,
             door: yield* door(options),
+            playing: playing(),
           };
-          yield* whileOpen;
-          if (ended) {
-            return yield* Effect.die(
-              new Error(
-                `The game of "${session.me}" ended when its host left it with leave, and nobody can come into it. Begin another with Session.alone.`
-              )
-            );
-          }
-          const on = opening?.state === "open" ? opening : next;
-          if (on !== undefined) {
-            return yield* Effect.die(
-              new Error(
-                `The game of "${session.me}" is open to others already, on the channel "${on.name.slice(0, 16)}" of its room. Shut it before it opens again.`
-              )
-            );
-          }
+          yield* opens(undefined);
           if (room.me !== session.me) {
             return yield* Effect.die(
               new Error(
@@ -564,39 +653,30 @@ export const hosting = <E, HU>(
               )
             );
           }
-          // The game shuts as the tick that uses its channel ends, and
-          // opens on this one then.
-          if (opening !== undefined) {
-            next = asked;
-            return;
-          }
-          yield* connect(asked);
+          const asking = Effect.suspend(() =>
+            Effect.andThen(
+              opens(wanted),
+              Effect.sync(() => {
+                wanted = to;
+              })
+            )
+          );
+          yield* to.playing ? Effect.andThen(asking, ask) : turn(asking);
         }),
-      shut: Effect.andThen(
-        whileOpen,
-        Effect.suspend(() => {
-          if (opening?.state !== "open") {
-            // An open asked after the shut that waits is undone.
-            next = undefined;
-            return Effect.void;
-          }
-          if (opening.using > 0) {
-            opening.state = "shut";
-            return Effect.void;
-          }
-          return alone(opening);
-        })
-      ),
+      shut: Effect.suspend(() => {
+        const asking = Effect.andThen(
+          whileOpen,
+          Effect.sync(() => {
+            wanted = undefined;
+          })
+        );
+        return playing() ? Effect.andThen(asking, ask) : turn(asking);
+      }),
       leave: Effect.andThen(
         whileOpen,
-        Effect.suspend(() => {
-          ended = true;
-          next = undefined;
-          return onChannel(
-            (now) => now.connected.leave,
-            Effect.as(hosted.leave, true)
-          );
-        })
+        Effect.suspend(() =>
+          playing() ? leaving : turn(Effect.andThen(whileOpen, leaving))
+        )
       ),
       frame: session.frame,
       get drifted() {
@@ -618,7 +698,11 @@ export const hosting = <E, HU>(
       get left() {
         return session.left;
       },
-      close: Scope.close(scope, Exit.void),
+      close: Effect.suspend(() =>
+        playing()
+          ? Scope.close(scope, Exit.void)
+          : turn(Scope.close(scope, Exit.void))
+      ),
     };
     return host;
   });
