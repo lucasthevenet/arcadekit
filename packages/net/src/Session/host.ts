@@ -2206,7 +2206,7 @@ export const follow = <E, HU>(
     let failed: Exit.Exit<never, E | Save.Refused> | undefined;
     // Ticks it runs again, or turns that made it sure of more of those it
     // ran, have hashes to compare before it runs on.
-    const goesBack = settling || bade !== undefined || wrong !== undefined;
+    const goesBack = settling || wrong !== undefined;
     if (settling || bade !== undefined) {
       // It stops on the turns it has, as its host ran them: on the last, as
       // it leaves, and after its host's farewell on the farewell's tick, so
