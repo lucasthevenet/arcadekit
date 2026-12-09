@@ -6,7 +6,7 @@ import {
   expectTypeOf,
   it,
 } from "@effect/vitest";
-import { Driver, Input, Seed, World } from "arcadekit";
+import { Action, App, Driver, Input, Seed, World } from "arcadekit";
 import { Cause, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
@@ -15,6 +15,8 @@ import { WebSocketServer } from "ws";
 import { thrown } from "../../arcadekit/test/checks.ts";
 import { CoinGame, HZ, moves, purseOf } from "../../arcadekit/test/coinGame.ts";
 import { Message, Relay, Room, Session } from "../src/index.ts";
+import { Tap, came, kit, tap, went } from "./hallway.ts";
+import { aside, failure, opening } from "./hosts.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
@@ -811,6 +813,52 @@ const whenClosed = (channel: Room.Channel, what: string) =>
     return (yield* closedOf(channel))!;
   });
 
+/** A room whose channels each add what they hear from a peer to an array of `heard` of their own. */
+const listening = (room: Room.Room, heard: Room.Said[][]): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => {
+      const mine: Room.Said[] = [];
+      heard.push(mine);
+      return {
+        send: channel.send,
+        receive: () =>
+          Effect.tap(channel.receive(), (arrived) =>
+            Effect.sync(() => {
+              mine.push(
+                ...arrived.filter((one): one is Room.Said => "bytes" in one)
+              );
+            })
+          ),
+      };
+    }),
+});
+
+/** What the next app to run `Call`'s handler runs there, once. */
+const during: { handler: Effect.Effect<void> | undefined } = {
+  handler: undefined,
+};
+const Call = Action.define("r/Call");
+/** A hall whose host shuts its game, or opens it, from a handler. */
+const Doorway = App.define({
+  handlers: [
+    came,
+    went,
+    tap,
+    Action.handler(Call, function* () {
+      const running = during.handler;
+      during.handler = undefined;
+      if (running !== undefined) {
+        yield* running;
+      }
+    }),
+  ] as const,
+});
+
 /** Joins a member's room of the relay at `url`. */
 const joinAt = (url: string, member: Relay.Member, reconnectFor?: number) =>
   Room.join({
@@ -1255,6 +1303,135 @@ describe("a room of a relay, over a WebSocket", () => {
             `The channel "game" was used after its room, the room "blue" of ${served.url.replaceAll(/[.?]/gu, "\\$&")}, was let go`,
             "u"
           )
+        );
+      })
+  );
+
+  it.effect(
+    "leaves a host's channel before it joins it again when a handler shuts the game and opens it on the same channel in one tick, and a peer of the first opening that still sends is not in the second",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const heard: Room.Said[][] = [];
+            const room = listening(
+              yield* joinAt(served.url, { room: "blue", peer: "arena" }),
+              heard
+            );
+            const host = yield* Session.alone(Doorway, {
+              me: "arena",
+              hz: HZ,
+              hashEvery: 1,
+            }).pipe(Seed.withSeed(5));
+            yield* host.open(room, { channel: "hall", awayFor: 2000 });
+            const spy = yield* (yield* joinAt(served.url, edsger)).channel(
+              "hall"
+            );
+            const toHost: {
+              readonly to: string;
+              readonly bytes: Uint8Array;
+            }[] = [];
+            let hers: Room.Channel | undefined;
+            const joining = yield* Effect.forkChild(
+              Effect.flatMap(joinAt(served.url, ada), (joined) =>
+                Session.join(
+                  Doorway,
+                  opening(aside(joined, toHost), (channel) => {
+                    hers = channel;
+                  }),
+                  {
+                    channel: "hall",
+                    host: "arena",
+                    hz: HZ,
+                    hashEvery: 1,
+                    ahead: 0,
+                    awayFor: 2000,
+                  }
+                )
+              )
+            );
+            for (
+              let i = 0;
+              i < 400 && joining.pollUnsafe() === undefined;
+              i++
+            ) {
+              yield* host.tick();
+              yield* TestClock.adjust(1000 / HZ);
+              yield* Effect.promise(() => later(2));
+            }
+            const guest = yield* Fiber.join(joining);
+            /** Ticks the host, then ada as her player taps. */
+            const both = Effect.gen(function* () {
+              yield* host.tick();
+              yield* guest.app.enqueue(Tap, { value: 1 });
+              const ticked = yield* Effect.exit(guest.tick());
+              yield* TestClock.adjust(1000 / HZ);
+              yield* Effect.promise(() => later(2));
+              return ticked;
+            });
+            for (let i = 0; i < 10; i++) {
+              expect(Exit.isSuccess(yield* both)).toBe(true);
+            }
+            const taps = () =>
+              host.app.actionLog.filter(
+                (entry) =>
+                  "name" in entry &&
+                  entry.name === Tap.name &&
+                  entry.from === "ada"
+              ).length;
+            expect(taps()).toBeGreaterThan(0);
+            during.handler = Effect.andThen(
+              host.shut,
+              host.open(room, { channel: "hall", awayFor: 2000 })
+            );
+            yield* host.app.enqueue(Call);
+            yield* host.tick();
+            const tapped = taps();
+            // What ada said to the host in the first opening, said again in
+            // the second, as a peer that hasn't heard it is gone does.
+            yield* hers!.send(toHost.at(-1)!.bytes, { to: "arena" });
+            let ended: Exit.Exit<boolean, unknown> | undefined;
+            for (let i = 0; i < 400 && ended === undefined; i++) {
+              const ticked = yield* both;
+              ended = Exit.isFailure(ticked) ? ticked : undefined;
+            }
+            expect(failure(ended!)).toEqual(
+              new Session.Dropped({ peer: "ada", host: "arena" })
+            );
+            yield* waitUntil(
+              Effect.gen(function* () {
+                yield* host.tick();
+                return (heard[1] ?? []).some(({ from }) => from === "ada");
+              }),
+              "the host heard ada on its second opening"
+            );
+            const told: Message.Notice[] = [];
+            yield* waitUntil(
+              Effect.gen(function* () {
+                for (const one of yield* spy.receive()) {
+                  if (!("bytes" in one) && Object.values(one)[0] === "arena") {
+                    told.push(one);
+                  }
+                }
+                return told.length >= 3;
+              }),
+              "the spy heard the host leave and come back"
+            );
+            expect(told).toEqual([
+              { joined: "arena" },
+              { left: "arena" },
+              { joined: "arena" },
+            ]);
+            expect(heard).toHaveLength(2);
+            expect(host.peers).toEqual(["arena"]);
+            expect(kit(host.app.actionLog, Session.Joined.name)).toEqual([
+              "arena",
+              "ada",
+            ]);
+            expect(taps()).toBe(tapped);
+          })
         );
       })
   );
