@@ -1097,12 +1097,17 @@ export interface HostOptions<
  * player, `waitingFor` and `away` are empty, every tick is `confirmed`, and
  * `stats` count nothing of others.
  *
- * `open` and `shut` never wait for a tick, and may be called from anywhere:
- * between ticks, from a handler or a system of the game, or from another
- * fiber while a tick runs, as a page's button is. A `shut` asked while a
- * tick or the host's `leave` uses the channel takes effect as that ends, and
- * an `open` asked after it opens then. `room` says at once what they ask
- * for.
+ * What uses the game's channel, or changes it, takes its turn, one at a
+ * time: a tick open to others, and an `open`, a `shut`, a `leave` or a
+ * `close` called between ticks or from another fiber, as a page's button
+ * is. Each waits for the one before it, a tick in flight among them, and
+ * returns once done: when `open` returns, the game is open, and when `shut`
+ * returns, it is shut. The game's own code, a handler or a system, runs in
+ * a tick and can't wait for a turn: an `open` or a `shut` it calls returns
+ * at once, `room` says at once where the game is to be, and the game is
+ * made so as the turn in flight ends, the tick's or another call's, or at
+ * once when none is. A tick played alone uses no channel, and waits for no
+ * turn.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
@@ -1135,8 +1140,9 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    *
    *   live.room === undefined ? "Invite a friend" : "Close the party"
    *
-   * A `shut` asked while a tick uses the channel, and an `open` asked after
-   * it, show in it at once, though they take effect as the tick ends.
+   * It says where the game is to be: once each call has returned, where it
+   * is. An `open` or a `shut` that a handler or a system calls shows in it
+   * at once, though it takes effect as the tick ends.
    */
   readonly room: Room.Room | undefined;
   /**
@@ -1170,9 +1176,11 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    * `Room.Closed` then, on its first room and on each it is opened on later:
    * `shut` lets it go on alone.
    *
-   * Asked while a tick runs, after a `shut` asked in that tick, it opens as
-   * the tick ends, once the game is shut: a handler moves the party to
-   * another channel or room so, in one tick.
+   * Called between ticks or from another fiber, it waits for its turn, and
+   * returns once the game is open. Called from a handler or a system, it
+   * returns at once, and the game opens as the tick ends, after a `shut`
+   * called before it in that tick: a handler moves the party to another
+   * channel or room so, in one tick.
    *
    * **Gotchas**
    *
@@ -1182,12 +1190,20 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    *   its `alike` makes what it says it was made with take more than a
    *   frame, about 61,400 bytes less what `me` takes, as `Session.host`
    *   does.
-   * - It dies on a game that is open already, or that an `open` asked in
-   *   the tick that runs will open, on a connection that was closed, and on
-   *   a game its player left with `leave`, which nobody can come into.
+   * - It dies on a game that is open already, or is to be, as `room` says
+   *   when it is called and again when its turn comes; on a connection that
+   *   was closed; and on a game its player left with `leave`, which nobody
+   *   can come into.
+   * - One that a handler or a system calls opens the channel only as the
+   *   turn ends, and the tick dies then when the room has a channel of that
+   *   name open already, which the call couldn't know. When another
+   *   fiber's call has the turn, as it may while a tick played alone runs,
+   *   the game's next tick dies of it instead. Either way, the game goes on
+   *   alone.
    * - Its player's action too large for a turn alone, more than 61,374
-   *   bytes with its name, that no tick played alone ran before it opened,
-   *   kills the first tick open, as one issued once the game is open does.
+   *   bytes with its name, kills the tick it lands on once the game is open:
+   *   one issued since it opened, or one issued alone that no tick played
+   *   alone ran before it opened.
    */
   readonly open: <Hello = undefined, Refusal = never, R = never>(
     room: Room.Room,
@@ -1209,12 +1225,21 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    * channel says the host went before the farewell arrives, fails with
    * `Session.AwayTooLong` after its `awayFor` instead.
    *
-   * Between ticks, the game is shut when it returns. Asked while a tick or
-   * the host's `leave` uses the channel, from a handler or a system of the
-   * game or from another fiber, it returns at once, and the game shuts as
-   * that ends: the tick sends all it made, then the farewell. `room` is
-   * undefined from when it is asked. A second `shut` before then undoes an
-   * `open` asked after the first.
+   * Called between ticks or from another fiber, it waits for its turn, and
+   * returns once the game is shut: the channel is closed whatever the
+   * farewell met on its way, a room let go or closed for good among it, and
+   * the room may be let go then. Called from a handler or a system, it
+   * returns at once, `room` is undefined from then, and the game shuts as the
+   * tick ends: the tick sends all it made, then the farewell. A `shut` after
+   * an `open` in one tick undoes it, and nothing opens.
+   *
+   * **Gotchas**
+   *
+   * - A handler or a system that shuts the game must not let its room go in
+   *   the same tick: the game shuts only as the tick ends, and the tick dies
+   *   when it sends on the channel then, as any channel used after its room
+   *   is let go does. The game is shut all the same, and may be opened
+   *   again.
    */
   readonly shut: Effect.Effect<void>;
 }
@@ -1248,10 +1273,10 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
  *   and when it is given no seed and no save.
  * - A tick played alone runs an action of any size that its player issued
- *   before it. Once the game is open, its tick dies on one too large for a
- *   turn alone, more than 61,374 bytes with its name, as `Session.host`'s
- *   does: one issued since it opened, or one issued alone that no tick
- *   played alone ran before `open`.
+ *   before it. Once the game is open, one too large for a turn alone, more
+ *   than 61,374 bytes with its name, kills the tick it lands on, as on
+ *   `Session.host`'s: one issued since it opened, or one issued alone that
+ *   no tick played alone ran before `open`.
  *
  * @category Running
  */

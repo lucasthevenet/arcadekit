@@ -407,8 +407,9 @@ const say = <E, HU>(
  * returns once done. The game's own code, a system or a handler, can't wait
  * for one: an `open` or a `shut` it calls says where the game is to be, which
  * the call that has the turn makes so as it ends, or at once when none has
- * it; its `leave` and `close` run at once. A tick played alone uses no
- * channel and takes no turn. Closing the connection, or `scope`, closes the
+ * it, and an opening it asked for that dies in another call's turn kills the
+ * next tick; its `leave` and `close` run at once. A tick played alone uses
+ * no channel and takes no turn. Closing the connection, or `scope`, closes the
  * channel, then the game's app. A game made `forGood` for its room fails with
  * `Room.Closed` once the room closes for good; any other goes on alone, as
  * after `shut`.
