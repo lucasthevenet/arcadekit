@@ -400,7 +400,7 @@ const grace = Effect.gen(function* () {
 - A tick played alone runs all its player issued before it, of any size. Once the game is open, what a turn can't carry goes on the next ticks, and an action too large for a turn alone kills the tick it lands on: one issued since it opened, or one issued alone that no tick played alone ran before `open`.
 - The host's recording plays back alone with `Replay.verify`, across all of it: alone, open, peers coming and going, shut and open again. So does each friend's, from its save.
 
-A game that is never played with others is simpler with `Driver.run(game)`. A tick played alone costs about what the same game's tick costs under `App.make`, since it makes no turn and measures nothing. On the machine these were measured on, under Node, a game of 1,000 entities, two systems and an action from its player on each tick took 34.5 µs a tick played alone, 33.7 µs under `App.make`, and 91 µs open with nobody in, which makes a turn of each tick and sends it. `packages/net/bench/net.ts` measures the three, as `appTick`, `hostAlone` and `hostOpen`.
+A game that is never played with others is simpler with `Driver.run(game)`. A tick played alone costs about what the same game's tick costs under `App.make`, since it makes no turn and measures nothing. On the machine these were measured on, under Node, a game of 1,000 entities, two systems and an action from its player on each tick took 35.5 µs a tick played alone, 34.5 µs under `App.make`, and 92 µs open with nobody in, which makes a turn of each tick and sends it. `packages/net/bench/net.ts` measures the three, as `appTick`, `hostAlone` and `hostOpen`.
 
 ## Keep playing in a background tab
 

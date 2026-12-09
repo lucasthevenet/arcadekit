@@ -1263,11 +1263,12 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
  * A tick played alone puts all its player issued on that tick, however
  * much, where a host open to others puts on the next ticks what a turn
  * can't carry. It runs the app's tick, and makes no turn and measures
- * nothing for one: it costs what a tick of `App.make`'s app costs, 2% more.
- * On the machine it was measured on, a game of 1,000 entities, two systems
- * and an action from its player on each tick took 34.5 µs a tick alone,
- * 33.7 µs under `App.make`, and 91 µs open with nobody in. A game that is
- * never opened to others is simpler with `Driver.run(game)`.
+ * nothing for one: it costs what a tick of `App.make`'s app costs, and a
+ * few per cent more. On the machine it was measured on, a game of 1,000
+ * entities, two systems and an action from its player on each tick took
+ * 35.5 µs a tick alone, 34.5 µs under `App.make`, and 92 µs open with
+ * nobody in. A game that is never opened to others is simpler with
+ * `Driver.run(game)`.
  *
  * It fails as `App.make` fails.
  *
