@@ -57,12 +57,13 @@ export interface AskOptions<Refusal> {
  * save the host sends, in any order and however often, says how many it has
  * once a second and every few, and returns the save, with the host's turns
  * from its tick on that came after a piece said what tick that is. It holds
- * no turn before, and says with its last word how far it has them, so that
- * its host sends it the rest. It fails when the host refuses it, when the
- * peer it asked answers with what it was made with, otherwise, when the host
- * let it in and has let it go, and when the host says nothing and no piece
- * comes for `awayFor`: the host says what it was made with once a second as
- * it decides.
+ * no turn before, and says with its last word, once its host is on the
+ * channel, how far it has them, so that its host sends it the rest. It fails
+ * when the host refuses it, when the peer it asked answers with what it was
+ * made with, otherwise, when the host let it in and has let it go, or left
+ * the game from the save's tick on, and when the host says nothing and no
+ * piece comes for `awayFor`: the host says what it was made with once a
+ * second as it decides.
  *
  * @internal
  */
@@ -96,6 +97,13 @@ export const asking = <Refusal>(
     // The host's turns from the save's tick on. Before a piece says that
     // tick it can't tell which it needs, and holds none.
     const turns = new Map<number, Turn>();
+    // The latest tick its host said, under no ask, that it is gone at: as
+    // it left, or to one of its name it doesn't count. Before a piece says
+    // the save's tick it can't tell whether that is this peer.
+    let farewell: number | undefined;
+    // Whether the channel said its host went from it, and not since that it
+    // came back: it waits for its host before it says it has the save.
+    let away = false;
     // Its calls, and the calls it last asked, last said what it has, and
     // last heard an answer or a new piece at.
     let calls = 0;
@@ -107,7 +115,12 @@ export const asking = <Refusal>(
       let back = false;
       for (const arrived of yield* channel.receive()) {
         if (!("bytes" in arrived)) {
-          back ||= "joined" in arrived && arrived.joined === host;
+          if ("joined" in arrived) {
+            back ||= arrived.joined === host;
+            away &&= arrived.joined !== host;
+          } else {
+            away ||= arrived.left === host;
+          }
           continue;
         }
         if (arrived.from !== host) {
@@ -139,8 +152,11 @@ export const asking = <Refusal>(
         }
         const gone = Message.decodeGone(bytes);
         if (Exit.isSuccess(gone)) {
-          // The host let this ask in, and has let it go since.
-          if (gone.value.id === id) {
+          const { id: under, tick } = gone.value;
+          if (under === undefined) {
+            farewell = Math.max(farewell ?? tick, tick);
+          } else if (under === id) {
+            // The host let this ask in, and has let it go since.
             return yield* new Dropped({ peer: me, host });
           }
           continue;
@@ -174,13 +190,17 @@ export const asking = <Refusal>(
         }
       }
       if (save !== undefined) {
+        if (farewell !== undefined && farewell >= save.tick) {
+          // Said once the host had made the save: it was said to this peer.
+          return yield* new Dropped({ peer: me, host });
+        }
         while (have < save.of && pieces[have] !== undefined) {
           have++;
         }
-        if (have === save.of) {
-          // All of it: the host lets go of the save, and sends the turns
-          // from the first it is missing, which came before it knew the
-          // save's tick, or are on their way.
+        if (have === save.of && !away) {
+          // All of it, its host on the channel: the host lets go of the
+          // save, and sends the turns from the first it is missing, which
+          // came before it knew the save's tick, or are on their way.
           let heard = save.tick;
           while (turns.has(heard)) {
             heard++;

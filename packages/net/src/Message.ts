@@ -337,7 +337,8 @@ export type Have = typeof Have.Type;
  * What the host of a game says to a peer it no longer counts in it, to that
  * peer alone, when the peer speaks to it, once a second at most: one that
  * left, one that got nowhere for too long, or one it never let in. A host
- * that leaves says it to every peer.
+ * that leaves says it to every peer, once, and then to each that speaks to
+ * it, as it does to one it no longer counts.
  *
  * @category Schemas
  */
@@ -349,8 +350,9 @@ export const Gone = Schema.Struct({
   tick: Count,
   /**
    * The ask the host let in, when it answers what was said under it: a copy
-   * of that ask, or how much of its save the peer has. Only the peer that
-   * asked it is the one it is said to. Omitted otherwise.
+   * of that ask, or how much of its save the peer has. A host that left
+   * answers any ask so. Only the peer that asked it is the one it is said
+   * to. Omitted otherwise.
    */
   id: Schema.optionalKey(Count),
 });
