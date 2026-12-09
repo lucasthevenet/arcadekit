@@ -1304,9 +1304,13 @@ export const order = <E, HU>(
           turns(sending),
           ...asking.map((peer) => answers([made], peer)),
           ...refusal.map(({ peer, refused }) => refusals([refused], peer)),
-          ...gone.map(({ id, peer }) =>
-            gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
-          ),
+          // To each it doesn't count alone: a word of a name it let in on
+          // this call was of the one of that name before.
+          ...gone
+            .filter(({ peer }) => !members.has(peer))
+            .map(({ id, peer }) =>
+              gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
+            ),
           ...paced.map(({ pace, peer }) => paces([pace], peer)),
         ]);
       }),
