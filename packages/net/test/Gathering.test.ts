@@ -95,6 +95,26 @@ const hosting = (room: Room.Room, coming: Coming = {}) =>
     ...(coming.awayFor === undefined ? {} : { awayFor: coming.awayFor }),
   }).pipe(Seed.withSeed(5), shown(room.me, coming.pages));
 
+/**
+ * The host of the party, in `room`, whose own `admit` takes a second to
+ * check a peer, as a matchmaker might, then calls `Party.admit`: before the
+ * check as well, if `before`.
+ */
+const checking = (room: Room.Room, before: boolean) =>
+  Session.host(Gathering, room, {
+    channel: CHANNEL,
+    hz: HZ,
+    hashEvery: 1,
+    entry: Party.entry,
+    admit: (asking) =>
+      Effect.andThen(
+        before
+          ? Effect.andThen(Party.admit(asking), Effect.sleep("1 second"))
+          : Effect.sleep("1 second"),
+        Party.admit(asking)
+      ),
+  }).pipe(Seed.withSeed(5));
+
 /** The host of the party, in `room`, which goes on from `save`: a server, unless it `plays`. */
 const resuming = (room: Room.Room, save: Save.Save, plays = true) =>
   Session.host(Gathering, room, {
@@ -987,6 +1007,86 @@ describe("who a lobby lets in, of peers that ask together", () => {
             })
           );
         }
+      })
+  );
+
+  it.effect(
+    "lets in no more than it has places for, with a host's own admit that checks each peer for a second and calls Party.admit last, or before the check as well",
+    () =>
+      Effect.gen(function* () {
+        for (const before of [false, true]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const host = yield* checking(yield* hub.join("ada"), before);
+              const names = ["p0", "p1", "p2", "p3", "p4"];
+              const rooms = yield* Effect.forEach(names, (name) =>
+                hub.join(name)
+              );
+              // Each asks a few ticks after the one before, while the checks
+              // of those before it take their second.
+              const done = yield* until(
+                hub,
+                [host],
+                rooms.map((room, at) =>
+                  Effect.andThen(
+                    Effect.sleep(`${at * 170} millis`),
+                    joining(room, "ada")
+                  )
+                )
+              );
+              const came = done.filter(({ exit }) => Exit.isSuccess(exit));
+              expect(came).toHaveLength(Party.players.max - 1);
+              expect(
+                done.flatMap(({ exit }) =>
+                  Exit.isSuccess(exit) ? [] : [failure(exit)]
+                )
+              ).toEqual(
+                Array.from({ length: names.length - came.length }, () =>
+                  tooMany("ada")
+                )
+              );
+              expect(mostIn(host.app.actionLog)).toBe(Party.players.max);
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "refuses a peer while the lobby is full before a host's own slow check, with Party.admit called before it as well, and after it otherwise",
+    () =>
+      Effect.gen(function* () {
+        const steps: number[] = [];
+        for (const before of [false, true]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const room = yield* hub.join("ada");
+              const ada: Seat = {
+                name: "ada",
+                room,
+                start: 0,
+                connected: yield* checking(room, before),
+              };
+              const seats = [
+                ada,
+                ...(yield* coming(hub, "ada", [ada], ["grace", "edsger"])),
+              ];
+              const [refused] = yield* until(
+                hub,
+                seats.map((seat) => seat.connected),
+                [joining(yield* hub.join("barbara"), "ada")]
+              );
+              expect(failure(refused!.exit)).toEqual(tooMany("ada"));
+              steps.push(refused!.step);
+            })
+          );
+        }
+        // A second is 30 of these steps: refused as it asks, or once its
+        // check is done.
+        expect(steps[0]).toBeGreaterThanOrEqual(30);
+        expect(steps[1]).toBeLessThan(5);
       })
   );
 

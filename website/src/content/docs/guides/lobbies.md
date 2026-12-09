@@ -236,7 +236,7 @@ export const join = (room: Room.Room) =>
 
 - A peer that comes to watch is let in, and is in the lobby for nobody.
 - A peer may come in while a match begins or plays, by default: it is a member of the lobby, sees the match as every peer does, and plays the next. With `joinWhilePlaying: false`, `admit` refuses it then with `"begun"`, so a party stays the players of its match. A player of the match that comes back under its name, after its page crashed, is let in either way.
-- A host's own `admit` that does more, such as check a ticket, calls `Party.admit` from it.
+- A host's own `admit` that does more, such as check a ticket, calls `Party.admit` from it, last: what is slow or may refuse goes first. `Party.admit` holds the peer's place from then until it comes in, and an `admit` that calls it and then waits lets the peer in once its place is no longer held, past `players.max`. Calling `Party.admit` before the slow part as well refuses a peer at once while the lobby is full, and holds the place for the tick the peer asked on and the next.
 
 ## Play the next match
 

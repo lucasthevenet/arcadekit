@@ -479,7 +479,15 @@ export interface Lobby<
   readonly View: View.View<Room<S["Type"], P["Type"]>>;
   /** What a host and each peer that joins give the session, to say why a join was refused. */
   readonly entry: Session.Entry<undefined, Refused>;
-  /** Decides on a peer that asks the host to come in. */
+  /**
+   * Decides on a peer that asks the host to come in, and holds its place
+   * until the session lets it in. A host's own `admit` that does more, such
+   * as check a ticket, does what is slow or may refuse first, and calls this
+   * last: one that calls it and then waits lets the peer in once its place
+   * is no longer held, past `players.max`. Called before the slow part as
+   * well, it refuses a peer at once while the lobby is full, and holds the
+   * place for the tick the peer asked on and the next.
+   */
   readonly admit: <E, HU>(
     asking: Session.Asking<undefined, E, HU>
   ) => Effect.Effect<void, Refused>;
