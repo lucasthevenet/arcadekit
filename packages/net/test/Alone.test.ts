@@ -1433,6 +1433,34 @@ describe("a game shut while its tick runs", () => {
   );
 
   it.effect(
+    "ends the tick a handler closes it in when it is played alone, and dies on each tick after, or dies on that tick too when a frame opened it before",
+    () =>
+      Effect.gen(function* () {
+        for (const toBe of [false, true]) {
+          const hub = Hub.make({ delay: 1 });
+          const host = yield* partyAlone();
+          yield* host.tick();
+          if (toBe) {
+            during.frame = host.open(yield* hub.join(HOST), {
+              channel: "hall",
+            });
+            yield* host.app.frame();
+          }
+          during.handler = host.close;
+          yield* host.app.enqueue(Call);
+          const closing = yield* Effect.exit(host.tick());
+          expect(Exit.isSuccess(closing)).toBe(!toBe);
+          expect(host.room).toBeUndefined();
+          for (let after = 0; after < 2; after++) {
+            expect(yield* thrown(yield* Effect.exit(host.tick()))).toThrow(
+              'The connection of "arena" was used after it was closed'
+            );
+          }
+        }
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "ends a tick a handler shuts, opens and leaves in, and opens nothing as it ends",
     () =>
       Effect.gen(function* () {
@@ -2765,6 +2793,9 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
       Effect.gen(function* () {
         const hub = Hub.make({ delay: 1 });
         const opens = Latch.makeUnsafe(false);
+        // An open that has its turn runs whole: the room opens for it as
+        // the test ends, whatever it found.
+        yield* Effect.addFinalizer(() => opens.open);
         const room = gated(
           yield* hub.join(HOST),
           opens,

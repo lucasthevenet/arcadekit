@@ -1119,8 +1119,9 @@ export interface HostOptions<
  * latest. Another call's turn shuts what is to be shut as it ends, and
  * opens nothing the game's own code asked for. A `leave` or a `close` that
  * the game's own code calls runs at once, in the app's run: the `leave`
- * sends its farewell there, and the `close` closes the channel and kills
- * the tick.
+ * sends its farewell there, and the `close` closes the connection there.
+ * The tick it is called in dies of it when the game is open to others, or
+ * is to be, and each tick after it dies.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
