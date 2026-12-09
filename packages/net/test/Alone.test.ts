@@ -18,8 +18,18 @@ import {
   World,
 } from "arcadekit";
 import type { Save } from "arcadekit";
-import { Context, Effect, Exit, Fiber, Layer, Scheduler, Schema } from "effect";
-import type { Scope } from "effect";
+import { Rng } from "arcadekit/Ecs";
+import {
+  Cause,
+  Context,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Scheduler,
+  Schema,
+  Scope,
+} from "effect";
 import { TestClock } from "effect/testing";
 
 import { thrown, unwrap } from "../../arcadekit/test/checks.ts";
@@ -261,6 +271,70 @@ const slow = (room: Room.Room, turns: number): Room.Room => ({
     ),
 });
 
+/** How many channels are open on the rooms that count them, and the most at once. */
+interface Tally {
+  open: number;
+  most: number;
+}
+
+/** A room that counts in `tally` each channel open on it, until it closes. */
+const counted = (room: Room.Room, tally: Tally): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.tap(room.channel(name), () =>
+      Effect.andThen(
+        Effect.sync(() => {
+          tally.open++;
+          tally.most = Math.max(tally.most, tally.open);
+        }),
+        Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            tally.open--;
+          })
+        )
+      )
+    ),
+});
+
+/**
+ * A room whose channels take `turns` turns of the scheduler to open, as a
+ * socket's might, with `opening.now` true meanwhile.
+ */
+const tardy = (
+  room: Room.Room,
+  turns: number,
+  opening: { now: boolean }
+): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.andThen(
+      Effect.andThen(
+        Effect.sync(() => {
+          opening.now = true;
+        }),
+        Effect.repeat(Effect.yieldNow, { times: turns })
+      ),
+      Effect.ensuring(
+        room.channel(name),
+        Effect.sync(() => {
+          opening.now = false;
+        })
+      )
+    ),
+});
+
+/** Runs `effect` one op at a time, each followed by a turn of the scheduler. */
+const opByOp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.provideService(effect, Scheduler.MaxOpsBeforeYield, 1);
+
 /** What the host of a hall with tickets asks, and refuses with. */
 const Ticket = Session.entry({
   hello: Schema.Struct({ ticket: Schema.String }),
@@ -329,13 +403,19 @@ const partying = (
     });
   });
 
+/** The party begun alone by its host. */
+const partyAlone = () =>
+  Session.alone(Party, { me: HOST, hz: HZ, hashEvery: 1 }).pipe(
+    Seed.withSeed(5)
+  );
+
+/** The connection of the host of the party, begun alone or on a room. */
+type PartyHost = Omit<Effect.Success<ReturnType<typeof partyAlone>>, "tick"> &
+  Pick<Host, "tick">;
+
 /** The party begun alone by its host, opened on "hall" of `room`, and ada in it. */
 const party = Effect.fnUntraced(function* (hub: Hub.Hub, room?: Room.Room) {
-  const host = yield* Session.alone(Party, {
-    me: HOST,
-    hz: HZ,
-    hashEvery: 1,
-  }).pipe(Seed.withSeed(5));
+  const host = yield* partyAlone();
   yield* host.open(room ?? (yield* hub.join(HOST)), {
     channel: "hall",
     awayFor: 2000,
@@ -1168,8 +1248,10 @@ describe("a game shut while its tick runs", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const hub = Hub.make({ delay: 1 });
-              const aloneTo: { readonly to: string; readonly bytes: Uint8Array }[] =
-                [];
+              const aloneTo: {
+                readonly to: string;
+                readonly bytes: Uint8Array;
+              }[] = [];
               const { ada, host } = yield* party(
                 hub,
                 aside(yield* hub.join(HOST), aloneTo)
@@ -1310,6 +1392,901 @@ describe("a game shut while its tick runs", () => {
         expect(yield* host.tick()).toBe(false);
         expect(notices(yield* porch.receive())).toEqual([]);
       }).pipe(Effect.scoped)
+  );
+});
+
+describe("a game opened, shut, left and let go by calls that take turns", () => {
+  it.effect(
+    "shuts in its turn when another fiber shuts it and lets its room go at any point of a tick, which runs whole, and opens again on another room",
+    () =>
+      Effect.gen(function* () {
+        const when = new Set<string>();
+        // A tick yields some 70 times, each op its own.
+        for (let yields = 0; yields < 90; yields++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const held = yield* Scope.make();
+              const { ada, host } = yield* party(
+                hub,
+                yield* Scope.provide(hub.join(HOST), held)
+              );
+              // The party's scope, as the guide sketches it: shut, then
+              // let the room go.
+              const other = yield* Effect.forkChild(
+                Effect.andThen(
+                  Effect.repeat(Effect.yieldNow, { times: yields }),
+                  Effect.andThen(host.shut, Scope.close(held, Exit.void))
+                ),
+                { startImmediately: false }
+              );
+              hub.step();
+              expect(yield* opByOp(host.tick())).toBe(true);
+              // A tick after the shut runs alone, and takes ada's player out.
+              when.add(
+                leaving(host.app.actionLog).length > 0 ? "before" : "after"
+              );
+              yield* Fiber.join(other);
+              expect(host.room).toBeUndefined();
+              expect(yield* failing(hub, ada, 2)).toEqual(
+                new Session.Dropped({ peer: "ada", host: HOST })
+              );
+              yield* stroll(hub, host, [], 2);
+              const elsewhere = Hub.make({ delay: 1 });
+              yield* host.open(yield* elsewhere.join(HOST), {
+                channel: "hall",
+              });
+              yield* graced(elsewhere, host, "hall");
+            })
+          );
+        }
+        expect(when).toEqual(new Set(["before", "after"]));
+      }),
+    60_000
+  );
+
+  it.effect(
+    "lets go of its peers when shut after its room was let go, and opens again on another room",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const held = yield* Scope.make();
+        const { host } = yield* party(
+          hub,
+          yield* Scope.provide(hub.join(HOST), held)
+        );
+        yield* Scope.close(held, Exit.void);
+        yield* host.shut;
+        expect(host.room).toBeUndefined();
+        expect(host.peers).toEqual([HOST]);
+        yield* stroll(hub, host, [], 1);
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "ada", vanished: true },
+        ]);
+        const elsewhere = Hub.make({ delay: 1 });
+        yield* host.open(yield* elsewhere.join(HOST), { channel: "hall" });
+        yield* graced(elsewhere, host, "hall");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "dies on the tick a handler shuts it and lets its room go in, as any channel used after its room is let go does, and is opened, shut and opened again after",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const held = yield* Scope.make();
+        const { host } = yield* party(
+          hub,
+          yield* Scope.provide(hub.join(HOST), held)
+        );
+        during.handler = Effect.andThen(
+          host.shut,
+          Scope.close(held, Exit.void)
+        );
+        yield* host.app.enqueue(Call);
+        hub.step();
+        expect(yield* thrown(host.tick())).toThrow(
+          'The channel "hall" was used after its room'
+        );
+        expect(host.room).toBeUndefined();
+        expect(host.peers).toEqual([HOST]);
+        yield* stroll(hub, host, [], 2);
+        yield* host.shut;
+        const second = Hub.make({ delay: 1 });
+        yield* host.open(yield* second.join(HOST), { channel: "hall" });
+        yield* graced(second, host, "hall");
+        expect(
+          yield* thrown(
+            host.open(yield* Hub.make().join(HOST), { channel: "porch" })
+          )
+        ).toThrow("is open to others already");
+        yield* host.shut;
+        expect(host.room).toBeUndefined();
+        const third = Hub.make({ delay: 1 });
+        yield* host.open(yield* third.join(HOST), { channel: "hall" });
+        yield* graced(third, host, "hall");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "opens one channel when two fibers open it at once, on two rooms or on two channels of one, and the other open dies as it is open already",
+    () =>
+      Effect.gen(function* () {
+        const first = new Set<number>();
+        for (const rooms of [1, 2]) {
+          // The first waits `lead` turns, and the second 20.
+          for (let lead = 0; lead < 40; lead++) {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const tally: Tally = { open: 0, most: 0 };
+                const host = yield* begun();
+                yield* host.tick();
+                const one = counted(
+                  yield* Hub.make({ delay: 1 }).join(HOST),
+                  tally
+                );
+                const two =
+                  rooms === 1
+                    ? one
+                    : counted(yield* Hub.make({ delay: 1 }).join(HOST), tally);
+                const asked = [
+                  { room: one, channel: "hall", waits: lead },
+                  { room: two, channel: "porch", waits: 20 },
+                ];
+                const opens = yield* Effect.forEach(
+                  asked,
+                  ({ channel, room, waits }) =>
+                    Effect.forkChild(
+                      Effect.exit(
+                        opByOp(
+                          Effect.andThen(
+                            Effect.repeat(Effect.yieldNow, { times: waits }),
+                            host.open(room, { channel })
+                          )
+                        )
+                      ),
+                      { startImmediately: false }
+                    )
+                );
+                const exits = yield* Effect.forEach(opens, Fiber.join);
+                const opened = exits.findIndex(Exit.isSuccess);
+                expect(exits.filter(Exit.isSuccess)).toHaveLength(1);
+                expect(yield* thrown(exits[1 - opened]!)).toThrow(
+                  `is open to others already, on the channel "${asked[opened]!.channel}"`
+                );
+                expect(host.room).toBe(asked[opened]!.room);
+                expect(tally).toEqual({ open: 1, most: 1 });
+                first.add(opened);
+                yield* host.shut;
+                expect(tally.open).toBe(0);
+              })
+            );
+          }
+        }
+        expect(first).toEqual(new Set([0, 1]));
+      })
+  );
+
+  it.effect(
+    "is shut after both when another fiber shuts it as an open from another fiber opens its channel, and open or shut by which took its turn first otherwise",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; lead < 40; lead++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const tally: Tally = { open: 0, most: 0 };
+              const opening = { now: false };
+              const host = yield* begun();
+              yield* host.tick();
+              const room = counted(
+                tardy(yield* Hub.make({ delay: 1 }).join(HOST), 10, opening),
+                tally
+              );
+              let asked = "";
+              const opener = yield* Effect.forkChild(
+                opByOp(host.open(room, { channel: "hall" })),
+                { startImmediately: false }
+              );
+              const shutter = yield* Effect.forkChild(
+                opByOp(
+                  Effect.andThen(
+                    Effect.repeat(Effect.yieldNow, { times: lead }),
+                    Effect.suspend(() => {
+                      // Before the open opened its channel, as it did, or after.
+                      asked = opening.now
+                        ? "as it opens"
+                        : tally.open === 0
+                          ? "before"
+                          : "after";
+                      return host.shut;
+                    })
+                  )
+                ),
+                { startImmediately: false }
+              );
+              yield* Fiber.join(opener);
+              yield* Fiber.join(shutter);
+              seen.add(asked);
+              // A shut asked before the open opened anything takes its
+              // turn before the open or after it.
+              if (asked === "before") {
+                expect(tally.open).toBe(host.room === room ? 1 : 0);
+              } else {
+                expect(host.room).toBeUndefined();
+                expect(tally.open).toBe(0);
+              }
+              expect(tally.most).toBe(1);
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["before", "as it opens", "after"]));
+      })
+  );
+
+  it.effect(
+    "opens once the shut has closed its channel when another fiber opens it as a shut from another closes it, and dies as it is open already before the shut",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; lead < 600; lead += 12) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const tally: Tally = { open: 0, most: 0 };
+              // Its count goes down once the channel is let go.
+              const room = slow(counted(yield* hub.join(HOST), tally), 10);
+              const { ada, host } = yield* party(hub, room);
+              const shutter = yield* Effect.forkChild(
+                opByOp(
+                  Effect.andThen(
+                    Effect.repeat(Effect.yieldNow, { times: 5 }),
+                    host.shut
+                  )
+                ),
+                { startImmediately: false }
+              );
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              // Whether the shut has not begun, closes the channel, or is done.
+              const asked =
+                host.room !== undefined
+                  ? "open"
+                  : tally.open === 1
+                    ? "closing"
+                    : "shut";
+              const opened = yield* Effect.exit(
+                host.open(room, { channel: "hall" })
+              );
+              yield* Fiber.join(shutter);
+              seen.add(asked);
+              expect(tally.most).toBe(1);
+              expect(yield* failing(hub, ada, 2)).toEqual(
+                new Session.Dropped({ peer: "ada", host: HOST })
+              );
+              if (asked === "open") {
+                expect(yield* thrown(opened)).toThrow(
+                  "is open to others already"
+                );
+                expect(host.room).toBeUndefined();
+                expect(tally.open).toBe(0);
+                return;
+              }
+              expect(Exit.isSuccess(opened)).toBe(true);
+              expect(host.room).toBe(room);
+              expect(tally.open).toBe(1);
+              yield* graced(hub, host, "hall");
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["open", "closing", "shut"]));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "opens nothing after its leave when a handler shut it and asked to open it on another room as another fiber left",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; lead < 120; lead += 3) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const room = yield* hub.join(HOST);
+              const { host } = yield* party(hub, room);
+              const tally: Tally = { open: 0, most: 0 };
+              const events: string[] = [];
+              const there = opening(
+                counted(yield* Hub.make({ delay: 1 }).join(HOST), tally),
+                () => events.push("opened")
+              );
+              during.handler = Effect.andThen(
+                host.shut,
+                host.open(there, { channel: "hall" })
+              );
+              yield* host.app.enqueue(Call);
+              const leaver = yield* Effect.forkChild(
+                Effect.andThen(
+                  Effect.repeat(Effect.yieldNow, { times: lead }),
+                  Effect.andThen(
+                    host.leave,
+                    Effect.sync(() => events.push("left"))
+                  )
+                ),
+                { startImmediately: false }
+              );
+              hub.step();
+              // A tick after the leave runs nothing, its handler included.
+              const ran = yield* opByOp(host.tick());
+              yield* Fiber.join(leaver);
+              during.handler = undefined;
+              seen.add(events.join());
+              expect(events.at(-1)).toBe("left");
+              expect(host.room).toBe(ran ? there : room);
+              expect(tally.open).toBe(ran ? 1 : 0);
+              expect(
+                yield* thrown(host.open(there, { channel: "porch" }))
+              ).toThrow("ended when its host left it with leave");
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["left", "opened,left"]));
+      })
+  );
+
+  it.effect(
+    "dies as the tick ends when a handler opens it on a room that has the channel open already, after the tick's farewell, and plays alone after",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const { ada, host } = yield* party(hub);
+        const elsewhere = Hub.make({ delay: 1 });
+        const there = yield* elsewhere.join(HOST);
+        yield* there.channel("hall");
+        during.handler = Effect.andThen(
+          host.shut,
+          host.open(there, { channel: "hall" })
+        );
+        yield* host.app.enqueue(Call);
+        expect(yield* thrown(host.tick())).toThrow(
+          'The room has a channel named "hall" open already'
+        );
+        expect(host.room).toBeUndefined();
+        expect(yield* failing(hub, ada, 2)).toEqual(
+          new Session.Dropped({ peer: "ada", host: HOST })
+        );
+        yield* stroll(hub, host, [], 2);
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "ada", vanished: true },
+        ]);
+        yield* host.open(there, { channel: "porch" });
+        yield* graced(elsewhere, host, "porch");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "dies on the tick a handler opens it on a room that has the channel open already in, or on the next when another fiber's shut has its turn then, or stays shut when that shut comes after, and the shut returns",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; lead < 40; lead++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const host = yield* partyAlone();
+              const elsewhere = Hub.make({ delay: 1 });
+              const there = yield* elsewhere.join(HOST);
+              yield* there.channel("hall");
+              yield* host.tick();
+              const shutter = yield* Effect.forkChild(
+                Effect.exit(opByOp(host.shut)),
+                { startImmediately: false }
+              );
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              during.handler = host.open(there, { channel: "hall" });
+              yield* host.app.enqueue(Call);
+              const ticks = [
+                yield* Effect.exit(host.tick()),
+                yield* Effect.exit(host.tick()),
+              ];
+              expect(Exit.isSuccess(yield* Fiber.join(shutter))).toBe(true);
+              const died = ticks.findIndex(Exit.isFailure);
+              // The shut's own change made after the open, or before it.
+              seen.add(died === -1 ? "none" : died === 0 ? "this" : "next");
+              if (died !== -1) {
+                expect(yield* thrown(ticks[died]!)).toThrow(
+                  'The room has a channel named "hall" open already'
+                );
+              }
+              expect(ticks.filter(Exit.isFailure).length).toBeLessThan(2);
+              expect(host.room).toBeUndefined();
+              expect(yield* host.tick()).toBe(true);
+              yield* host.open(there, { channel: "porch" });
+              yield* graced(elsewhere, host, "porch");
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["this", "next", "none"]));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "opens whole or not at all when the fiber that opens it is interrupted at any point, and opens again after",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; lead < 40; lead++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const tally: Tally = { open: 0, most: 0 };
+              const opening = { now: false };
+              const room = counted(
+                tardy(yield* hub.join(HOST), 10, opening),
+                tally
+              );
+              const host = yield* partyAlone();
+              yield* host.tick();
+              const opener = yield* Effect.forkChild(
+                opByOp(host.open(room, { channel: "hall" })),
+                { startImmediately: false }
+              );
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              seen.add(
+                opening.now
+                  ? "opening"
+                  : host.room === undefined
+                    ? "before"
+                    : "opened"
+              );
+              yield* Fiber.interrupt(opener);
+              expect(tally.open).toBe(host.room === room ? 1 : 0);
+              if (host.room === undefined) {
+                yield* host.open(room, { channel: "hall" });
+              }
+              yield* graced(hub, host, "hall");
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["before", "opening", "opened"]));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "shuts when an admit shuts it, which the shut interrupts, and opens again after",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const tally: Tally = { open: 0, most: 0 };
+        const room = counted(yield* hub.join(HOST), tally);
+        const host = yield* begun();
+        let shut: Exit.Exit<void> | undefined;
+        yield* host.open(room, {
+          channel: "hall",
+          admit: () =>
+            Effect.andThen(
+              Effect.onExit(host.shut, (exit) =>
+                Effect.sync(() => {
+                  shut = exit;
+                })
+              ),
+              Effect.never
+            ),
+        });
+        const asking = yield* Effect.forkChild(
+          Effect.exit(coming(hub, "grace", { ahead: 0 }))
+        );
+        while (shut === undefined) {
+          yield* stroll(hub, host, [], 1);
+        }
+        yield* stroll(hub, host, [], 2);
+        expect(host.room).toBeUndefined();
+        expect(tally.open).toBe(0);
+        expect(failure(yield* Fiber.join(asking))).toEqual(
+          new Session.JoinRefused({ host: HOST, refusal: undefined })
+        );
+        yield* host.open(room, { channel: "porch" });
+        const [again] = yield* until(
+          hub,
+          [tapping(host)],
+          [coming(hub, "ada", { channel: "porch", ahead: 0 })]
+        );
+        expect(Exit.isSuccess(again!.exit)).toBe(true);
+      }).pipe(Effect.scoped)
+  );
+});
+
+/** A room the fuzz opens the game on, on its channel, which it may let go or close for good. */
+interface Place {
+  readonly hub: Hub.Hub;
+  readonly room: Room.Room;
+  readonly channel: string;
+  readonly held: Scope.Closeable;
+  readonly socket: { closed: boolean };
+  /** Let go or closed for good: nothing opens on it after. */
+  over: boolean;
+  /** The step the host's socket on it comes back at, once it dropped. */
+  back: number | undefined;
+}
+
+/** A peer of the fuzz, once its join is done, and whether its game ended. */
+interface Guest {
+  joined: Exit.Exit<Walker, unknown> | undefined;
+  out: boolean;
+}
+
+/** What a call dies with, in part, where its docs say it does. */
+const ALREADY = "is open to others already";
+const ENDED = "ended when its host left it with leave";
+const LET_GO = "was used after its room";
+
+/** What `exit` died or failed with, in a line, or undefined when it succeeded. */
+const died = (exit: Exit.Exit<unknown, unknown>): string | undefined => {
+  if (Exit.isSuccess(exit)) {
+    return undefined;
+  }
+  const squashed = Cause.squash(exit.cause);
+  return squashed instanceof Error
+    ? `${squashed.name}: ${squashed.message}`
+    : String(squashed);
+};
+
+/**
+ * Plays the party, its host begun alone or on a room, and asks at random for
+ * an open, a shut, a leave, a close, a room let go or closed for good, a
+ * socket that drops, from between ticks, from a handler or a system, or from
+ * one or two other fibers as the tick yields after each op. Adds to
+ * `problems` each time the host does what its docs say it doesn't: more than
+ * one channel open, one open once shut, a `room` other than where the game is
+ * to be once each call has returned, or a death they don't name. Peers come
+ * to where the game is open, now and then, and each that goes is dropped or
+ * away too long. Last, the game is shut, and opened to a peer that ends on
+ * the host's world. Adds to `seen` what it asked, and what came of it.
+ */
+const fuzzed = Effect.fnUntraced(function* (
+  seed: number,
+  fibers: boolean,
+  problems: string[],
+  seen: Set<string>
+) {
+  const scope = yield* Effect.scope;
+  const dice = new Rng(seed * 104_729 + (fibers ? 7 : 1));
+  const tally: Tally = { open: 0, most: 0 };
+  const places: Place[] = [];
+  let step = 0;
+  const problem = (what: string) =>
+    problems.push(
+      `seed ${seed}${fibers ? ", with fibers" : ""}, step ${step}: ${what}`
+    );
+  const place = Effect.fnUntraced(function* () {
+    const hub = Hub.make({
+      delay: { min: 0, max: 2 },
+      seed: seed * 31 + places.length,
+    });
+    const held = yield* Scope.make();
+    const socket = { closed: false };
+    const made: Place = {
+      hub,
+      room: closing(
+        counted(yield* Scope.provide(hub.join(HOST), held), tally),
+        socket
+      ),
+      channel: places.length === 0 || dice.int(0, 1) === 0 ? "a" : "b",
+      held,
+      socket,
+      over: false,
+      back: undefined,
+    };
+    places.push(made);
+    yield* Scope.addFinalizer(scope, Scope.close(held, Exit.void));
+    return made;
+  });
+  const first = yield* place();
+  const onRoom = dice.int(0, 3) === 0;
+  const live: PartyHost = onRoom
+    ? yield* Session.host(Party, first.room, {
+        channel: first.channel,
+        hz: HZ,
+        hashEvery: 1,
+        awayFor: 1000,
+      }).pipe(Seed.withSeed(seed))
+    : yield* Session.alone(Party, { me: HOST, hz: HZ, hashEvery: 1 }).pipe(
+        Seed.withSeed(seed)
+      );
+  // Where the game is to be, as `room` says, where it is open, and whether
+  // its host left: `want` and `at` are the same once each call returned.
+  let want = onRoom ? first : undefined;
+  let at = want;
+  let ended = false;
+  const which = (room: Room.Room | undefined) =>
+    room === undefined
+      ? "none"
+      : `${places.findIndex((one) => one.room === room)}`;
+  const check = (when: string) => {
+    if (live.room !== want?.room) {
+      problem(`${when}: room ${which(live.room)}, ${which(want?.room)} asked`);
+    }
+    if (tally.open !== (at === undefined ? 0 : 1) || tally.most > 1) {
+      problem(
+        `${when}: ${tally.open} channels open, ${tally.most} at once, on ${which(at?.room)}`
+      );
+    }
+  };
+  /** An open, and what it dies with: by the rule when `ruled`, which it then follows. */
+  const anOpen = Effect.fnUntraced(function* (ruled: boolean) {
+    const open = places.filter(({ over }) => !over);
+    const to =
+      open.length < 2 || dice.int(0, 4) === 0
+        ? yield* place()
+        : open[dice.int(0, open.length - 1)]!;
+    const asked = { dies: undefined as string | undefined };
+    return {
+      asked,
+      call: Effect.suspend(() => {
+        if (ruled) {
+          asked.dies = ended ? ENDED : want !== undefined ? ALREADY : undefined;
+          want = asked.dies === undefined ? to : want;
+        }
+        return live.open(to.room, { channel: to.channel, awayFor: 1000 });
+      }),
+    };
+  });
+  const aShut = (ruled: boolean) =>
+    Effect.suspend(() => {
+      if (ruled) {
+        want = undefined;
+      }
+      return live.shut;
+    });
+  const guests: Guest[] = [];
+  for (const steps = dice.int(15, 40); step < steps; step++) {
+    const kind = dice.int(0, 99);
+    const where = ended
+      ? "between"
+      : (["between", "handler", "system", "fiber"] as const)[
+          dice.int(0, fibers ? 3 : 2)
+        ]!;
+    const ruled = where !== "fiber";
+    let call: Effect.Effect<unknown> | undefined;
+    let asked: { dies: string | undefined } | undefined;
+    let mayDie: string | undefined;
+    let lost: Place | undefined;
+    let left = false;
+    let label = "";
+    if (kind < 35) {
+      label = "open";
+      ({ asked, call } = yield* anOpen(ruled));
+    } else if (kind < 60) {
+      label = "shut";
+      call = aShut(ruled);
+    } else if (kind < 66 && at !== undefined) {
+      label = "shut and let go";
+      // The guide's sketch: shut, then let the room go.
+      const gone = at;
+      gone.over = true;
+      call = Effect.andThen(aShut(ruled), Scope.close(gone.held, Exit.void));
+      mayDie = ruled && where !== "between" ? LET_GO : undefined;
+    } else if (kind < 70 && at !== undefined && !onRoom) {
+      seen.add("closed for good");
+      lost = at;
+      lost.over = true;
+      lost.socket.closed = true;
+      lost.hub.disconnect(HOST);
+    } else if (kind < 76 && at !== undefined && at.back === undefined) {
+      seen.add("socket dropped");
+      at.hub.disconnect(HOST);
+      at.back = step + dice.int(1, 10);
+    } else if (kind < 78) {
+      label = "leave";
+      call = Effect.andThen(
+        live.leave,
+        Effect.sync(() => {
+          left = true;
+          if (ruled) {
+            ended = true;
+            want = want === at ? want : undefined;
+          }
+        })
+      );
+    } else if (kind === 78) {
+      seen.add("close");
+      yield* live.close;
+      if (tally.open !== 0 || live.room !== undefined) {
+        problem(`closed, ${tally.open} channels open, on ${which(live.room)}`);
+      }
+      return;
+    }
+    if (call !== undefined) {
+      seen.add(`${label} from ${where}`);
+    }
+    const others: Fiber.Fiber<Exit.Exit<unknown>>[] = [];
+    if (call !== undefined && where === "between") {
+      const death = died(yield* Effect.exit(call));
+      if (
+        death !== undefined &&
+        !(asked?.dies !== undefined && death.includes(asked.dies))
+      ) {
+        problem(`a call between ticks died: ${death}`);
+      } else if (death !== undefined) {
+        seen.add(`${label} from between died as its docs say`);
+      }
+      at = want;
+      check("between ticks");
+    } else if (call !== undefined && where === "handler") {
+      during.handler = Effect.asVoid(call);
+      yield* live.app.enqueue(Call);
+    } else if (call !== undefined && where === "system") {
+      during.system = Effect.asVoid(call);
+    } else if (call !== undefined) {
+      const calls = [call];
+      if (dice.int(0, 3) === 0) {
+        calls.push(
+          dice.int(0, 1) === 0 ? (yield* anOpen(false)).call : aShut(false)
+        );
+      }
+      for (const one of calls) {
+        others.push(
+          yield* Effect.forkChild(
+            Effect.exit(
+              Effect.andThen(
+                Effect.repeat(Effect.yieldNow, { times: dice.int(0, 120) }),
+                one
+              )
+            ),
+            { startImmediately: false }
+          )
+        );
+      }
+    }
+    for (const one of places) {
+      if (one.back !== undefined && one.back <= step) {
+        if (!one.over) {
+          one.hub.reconnect(HOST);
+        }
+        one.back = undefined;
+      }
+      one.hub.step();
+    }
+    yield* live.app.enqueue(Tap, { value: 1 });
+    const death = died(
+      yield* Effect.exit(fibers ? opByOp(live.tick()) : live.tick())
+    );
+    // What the tick didn't run is run by no other.
+    during.handler = undefined;
+    during.system = undefined;
+    if (
+      death !== undefined &&
+      !(asked?.dies !== undefined && death.includes(asked.dies)) &&
+      !(mayDie !== undefined && death.includes(mayDie))
+    ) {
+      problem(`the tick died: ${death}`);
+    } else if (death !== undefined) {
+      seen.add(`${label} from ${where} died as its docs say`);
+    }
+    for (const other of others) {
+      const otherDeath = died(yield* Fiber.join(other));
+      if (
+        otherDeath !== undefined &&
+        !otherDeath.includes(ALREADY) &&
+        !otherDeath.includes(ENDED)
+      ) {
+        problem(`another fiber's call died: ${otherDeath}`);
+      } else if (otherDeath !== undefined) {
+        seen.add("another fiber's call died as its docs say");
+      }
+    }
+    if (others.length > 0) {
+      // The call that had its turn last made the game what it is.
+      want = places.find(({ room }) => room === live.room);
+      ended ||= left;
+    }
+    if (lost !== undefined && want === lost) {
+      want = undefined;
+    }
+    at = want;
+    check("after the tick");
+    if (at !== undefined && !at.over && dice.int(0, 2) === 0) {
+      const guest: Guest = { joined: undefined, out: false };
+      guests.push(guest);
+      yield* Effect.forkIn(
+        Effect.flatMap(
+          Effect.exit(partying(at.hub, `p${guests.length}`, at.channel)),
+          (joined) =>
+            Effect.sync(() => {
+              guest.joined = joined;
+            })
+        ),
+        scope
+      );
+    }
+    for (const guest of guests) {
+      if (
+        guest.out ||
+        guest.joined === undefined ||
+        Exit.isFailure(guest.joined)
+      ) {
+        continue;
+      }
+      seen.add("a peer came in");
+      const ticked = yield* Effect.exit(guest.joined.value.tick());
+      const gone = failure(ticked);
+      if (gone !== undefined) {
+        seen.add("a peer's game ended");
+        guest.out = true;
+        if (
+          !(
+            gone instanceof Session.Dropped ||
+            gone instanceof Session.AwayTooLong
+          )
+        ) {
+          problem(`a peer's game ended: ${died(ticked)}`);
+        }
+      }
+    }
+    yield* TestClock.adjust(1000 / HZ);
+    yield* Effect.yieldNow;
+  }
+  yield* live.shut;
+  const lastTick = died(yield* Effect.exit(live.tick()));
+  if (lastTick !== undefined) {
+    problem(`the tick after the last shut died: ${lastTick}`);
+  }
+  at = want = undefined;
+  check("shut at last");
+  const last = yield* place();
+  const opened = yield* Effect.exit(
+    Effect.andThen(
+      live.open(last.room, { channel: last.channel }),
+      graced(last.hub, live, last.channel)
+    )
+  );
+  if (died(opened) !== undefined && !(ended && died(opened)!.includes(ENDED))) {
+    problem(`opened at last: ${died(opened)}`);
+  } else {
+    seen.add(died(opened) === undefined ? "opened at last" : "ended at last");
+  }
+});
+
+describe("a game opened, shut and left at random", () => {
+  it.effect(
+    "keeps at most one channel open, and none once shut, says in room where it is to be, dies only where its docs say, and opens to a peer after",
+    () =>
+      Effect.gen(function* () {
+        const problems: string[] = [];
+        const seen = new Set<string>();
+        for (const fibers of [false, true]) {
+          for (let seed = 1; seed <= 60; seed++) {
+            yield* Effect.scoped(fuzzed(seed, fibers, problems, seen));
+          }
+        }
+        expect(problems).toEqual([]);
+        const asked = ["open", "shut", "shut and let go", "leave"].flatMap(
+          (call) =>
+            ["between", "handler", "system", "fiber"].map(
+              (where) => `${call} from ${where}`
+            )
+        );
+        expect(seen).toEqual(
+          new Set([
+            ...asked,
+            "open from between died as its docs say",
+            "open from handler died as its docs say",
+            "open from system died as its docs say",
+            "shut and let go from handler died as its docs say",
+            "shut and let go from system died as its docs say",
+            "another fiber's call died as its docs say",
+            "closed for good",
+            "socket dropped",
+            "close",
+            "a peer came in",
+            "a peer's game ended",
+            "opened at last",
+            "ended at last",
+          ])
+        );
+      }),
+    60_000
   );
 });
 
