@@ -1889,6 +1889,40 @@ describe("a room of a relay, when its socket drops", () => {
   );
 
   it.effect(
+    "sends a socket that comes back what was said since the last one came back, and nothing it sent before",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, join, last } = stubbed();
+          const channel = yield* (yield* join).channel("game");
+          const send = (byte: number) => channel.send(new Uint8Array([byte]));
+          const back = Effect.gen(function* () {
+            const dialed = relay.dialed.length;
+            last().drop();
+            yield* TestClock.adjust(0);
+            yield* send(dialed);
+            yield* TestClock.adjust(50);
+            expect(relay.dialed.length).toBe(dialed + 1);
+            last().open();
+            yield* TestClock.adjust(0);
+            last().say(notice({ joined: "ada" }));
+            return last();
+          });
+          const second = yield* back;
+          yield* send(10);
+          expect(second.sent).toEqual([
+            yield* sealed("ada", new Uint8Array([1])),
+            yield* sealed("ada", new Uint8Array([10])),
+          ]);
+          const third = yield* back;
+          expect(third.sent).toEqual([
+            yield* sealed("ada", new Uint8Array([2])),
+          ]);
+        })
+      )
+  );
+
+  it.effect(
     "fails Driver.run of the game with Room.Closed, which the program catches by its tag",
     () =>
       run(

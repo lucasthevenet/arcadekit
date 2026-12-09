@@ -904,8 +904,8 @@ const losingTheFirst = (room: Room.Room): Room.Room => {
  * frame `delay` steps, as her host bids its game farewell as `how` says,
  * `after` ticks after the tick of her save, and the first turn she needs is
  * lost on its way. Returns how she ended: by her join, or by her tick, and
- * then as she is and as she is to be; and how many turns her host sent after
- * its farewell.
+ * then as she is and as she is to be; whether every turn her host sent went
+ * on the wire before its farewell; and how many turns it sent after.
  */
 const comesAsHostGoes = (
   how: Farewell,
@@ -958,6 +958,14 @@ const comesAsHostGoes = (
       }
       // The farewell went, every turn before it with it.
       const farewell = sent.length;
+      const bidAt = sent.findIndex((bytes) =>
+        Exit.isSuccess(Message.decodeGone(bytes))
+      );
+      const turnsFirst =
+        bidAt >= 0 &&
+        sent.findLastIndex((bytes) =>
+          Exit.isSuccess(Message.decodeTurn(bytes))
+        ) < bidAt;
       const resent = () =>
         sent
           .slice(farewell)
@@ -973,6 +981,7 @@ const comesAsHostGoes = (
             return {
               by: "join",
               failed: failure(done),
+              turnsFirst,
               resent: resent(),
             } as const;
           }
@@ -990,6 +999,7 @@ const comesAsHostGoes = (
               by: "tick",
               is: yield* ending(ada, failure(ticked)),
               toBe: ended(ada, last),
+              turnsFirst,
               resent: resent(),
             } as const;
           }
@@ -1012,13 +1022,14 @@ describe("a peer that comes in as its host bids it farewell", () => {
     "shuts on a tick",
   ] as const) {
     it.effect(
-      `runs the turns that came as it loaded its save, and ends on its host's last tick with its world and its log, when its host ${how} 1 to 3 ticks after its save's tick, or with Session.Dropped by its join, too, when on that tick, running ahead 0, 1 or as it does unless told, over hubs that hold each frame 1 or 2 steps, and its host sends no turn after its farewell`,
+      `runs the turns that came as it loaded its save, and ends on its host's last tick with its world and its log, when its host ${how} 1 to 3 ticks after its save's tick, or with Session.Dropped by its join, too, when on that tick, running ahead 0, 1 or as it does unless told, over hubs that hold each frame 1 or 2 steps, and its host sends every turn before its farewell and none after`,
       () =>
         Effect.gen(function* () {
           for (const delay of [1, 2]) {
             for (let after = 0; after <= 3; after++) {
               for (const ahead of AHEAD) {
                 const came = yield* comesAsHostGoes(how, delay, after, ahead);
+                expect(came.turnsFirst).toBe(true);
                 expect(came.resent).toBe(0);
                 if (came.by === "tick") {
                   expect(came.is).toEqual(came.toBe);
