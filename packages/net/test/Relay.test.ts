@@ -13,10 +13,18 @@ import { TestClock } from "effect/testing";
 import { WebSocketServer } from "ws";
 
 import { thrown } from "../../arcadekit/test/checks.ts";
-import { CoinGame, HZ, moves, purseOf } from "../../arcadekit/test/coinGame.ts";
+import {
+  CoinGame,
+  HZ,
+  Tip,
+  moves,
+  purseOf,
+} from "../../arcadekit/test/coinGame.ts";
 import { Message, Relay, Room, Session } from "../src/index.ts";
+import { FRAME } from "../src/Session/frame.ts";
 import { Tap, came, kit, tap, went } from "./hallway.ts";
-import { aside, failure, opening } from "./hosts.ts";
+import { aside, failure, hosting, opening } from "./hosts.ts";
+import type { Coins } from "./hosts.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
@@ -927,6 +935,123 @@ describe("a room of a relay, over a WebSocket", () => {
   );
 
   it.effect(
+    "carries, in order, all a peer's channels said before its room was let go, frames a save's pieces fill too",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const two = yield* (yield* joinAt(served.url, grace)).channel(
+              "game"
+            );
+            const leaving = yield* Scope.make();
+            const one = yield* Effect.flatMap(joinAt(served.url, ada), (room) =>
+              room.channel("game")
+            ).pipe(Scope.provide(leaving));
+            const heard: (Room.Said | Message.Notice)[] = [];
+            const hearing = (what: string) =>
+              waitUntil(
+                Effect.map(two.receive(), (arrived) => {
+                  heard.push(...arrived);
+                  return heard.some((one) => what in one);
+                }),
+                `grace heard ada ${what}`
+              );
+            yield* hearing("joined");
+            const sent = Array.from({ length: 40 }, (_, i) =>
+              new Uint8Array(i % 2 === 0 ? 1 : FRAME).fill(i)
+            );
+            for (const bytes of sent) {
+              yield* one.send(bytes);
+            }
+            // Let go at once, as a host that has just left lets its room go.
+            yield* Scope.close(leaving, Exit.void);
+            yield* hearing("left");
+            expect(heard).toEqual([
+              { joined: "ada" },
+              ...sent.map((bytes) => ({ from: "ada", bytes })),
+              { left: "ada" },
+            ]);
+          })
+        );
+      })
+  );
+
+  it.effect(
+    "carries a host's farewell when it lets its room go right after it leaves, and each peer ends with Session.Dropped",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        const rooms = {
+          join: (peer: string) =>
+            Effect.orDie(joinAt(served.url, { room: "blue", peer })),
+        };
+        // Far longer than the test: a peer that waits it out fails it.
+        const awayFor = 600_000;
+        const leaving = yield* Scope.make();
+        const host = yield* hosting(rooms, "arena", { awayFor }).pipe(
+          Scope.provide(leaving)
+        );
+        const tick = Effect.gen(function* () {
+          yield* host.tick();
+          yield* TestClock.adjust(1000 / HZ);
+          yield* Effect.promise(() => later(2));
+        });
+        const peers: Coins[] = [];
+        for (const [name, ahead] of [
+          ["ada", 0],
+          ["grace", 1],
+          ["edsger", undefined],
+        ] as const) {
+          const joining = yield* Effect.forkChild(
+            Effect.flatMap(rooms.join(name), (room) =>
+              Session.join(CoinGame, room, {
+                channel: "arena",
+                host: "arena",
+                hz: HZ,
+                hashEvery: 1,
+                awayFor,
+                ...(ahead === undefined ? {} : { ahead }),
+              })
+            ).pipe(Effect.provide(Input.layer(Input.makeManualSource())))
+          );
+          for (let i = 0; i < 400 && joining.pollUnsafe() === undefined; i++) {
+            yield* tick;
+          }
+          peers.push(yield* Fiber.join(joining));
+        }
+        for (let i = 0; i < 20; i++) {
+          yield* tick;
+          for (const peer of peers) {
+            yield* peer.app.enqueue(Tip, { amount: 1 });
+            yield* peer.tick();
+          }
+        }
+        yield* host.leave;
+        yield* Scope.close(leaving, Exit.void);
+        const ended = yield* Effect.forEach(peers, (peer) =>
+          Effect.gen(function* () {
+            for (let i = 0; i < 400; i++) {
+              const ticked = yield* Effect.exit(peer.tick());
+              if (Exit.isFailure(ticked)) {
+                return failure(ticked);
+              }
+              yield* Effect.promise(() => later(2));
+            }
+            return "still playing";
+          })
+        );
+        expect(ended).toEqual(
+          ["ada", "grace", "edsger"].map(
+            (peer) => new Session.Dropped({ peer, host: "arena" })
+          )
+        );
+      })
+  );
+
+  it.effect(
     "holds two rooms at once, and nothing said in one arrives in the other",
     () =>
       Effect.gen(function* () {
@@ -1793,6 +1918,75 @@ describe("a room of a relay, when its socket drops", () => {
           );
           expect(display.pending).toBe(0);
           expect(relay.dialed).toHaveLength(1);
+        })
+      )
+  );
+
+  it.effect(
+    "hands its open socket what its channels say as they say it, so the socket has it all before it closes with the scope",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { join, last } = stubbed();
+          const leaving = yield* Scope.make();
+          const room = yield* join.pipe(Scope.provide(leaving));
+          const socket = last();
+          const channel = yield* room
+            .channel("game")
+            .pipe(Scope.provide(leaving));
+          yield* channel.send(new Uint8Array([0]));
+          yield* channel.send(new Uint8Array([1]));
+          // No time has passed, and nothing else has run.
+          expect(socket.sent).toEqual([
+            yield* sealed("ada"),
+            yield* sealed("ada", new Uint8Array([0])),
+            yield* sealed("ada", new Uint8Array([1])),
+          ]);
+          yield* Scope.close(leaving, Exit.void);
+          expect(socket.sent.at(-1)).toEqual(
+            yield* Message.encodeEnvelope({
+              from: "ada",
+              channel: "game",
+              toggles: 2,
+            })
+          );
+          expect(socket.closedWith).toEqual([1000]);
+        })
+      )
+  );
+
+  it.effect(
+    "keeps for the next socket what is said as its socket drops, and closes at once with the scope while none is open, dropping what it kept",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, join, last } = stubbed();
+          const leaving = yield* Scope.make();
+          const room = yield* join.pipe(Scope.provide(leaving));
+          const first = last();
+          const channel = yield* room.channel("game");
+          first.drop();
+          yield* channel.send(new Uint8Array([1]));
+          expect(first.sent).toEqual([yield* sealed("ada")]);
+          yield* TestClock.adjust(50);
+          last().open();
+          yield* TestClock.adjust(0);
+          expect(last().sent).toEqual([
+            yield* sealed("ada", new Uint8Array([1])),
+          ]);
+          last().drop();
+          relay.down = true;
+          yield* TestClock.adjust(50);
+          yield* channel.send(new Uint8Array([2]));
+          const dialed = relay.dialed.length;
+          const closing = yield* Effect.forkChild(
+            Scope.close(leaving, Exit.void),
+            { startImmediately: true }
+          );
+          yield* TestClock.adjust(0);
+          expect(closing.pollUnsafe()).toEqual(Exit.void);
+          expect(relay.dialed).toHaveLength(dialed);
+          expect(relay.dialed.flatMap((socket) => socket.sent).length).toBe(2);
         })
       )
   );

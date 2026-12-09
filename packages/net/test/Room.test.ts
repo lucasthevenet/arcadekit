@@ -30,6 +30,7 @@ import {
   setGlitch,
 } from "../../arcadekit/test/coinGame.ts";
 import { Drift, Hub, Message, Room, Session } from "../src/index.ts";
+import { FRAME } from "../src/Session/frame.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
@@ -364,6 +365,43 @@ describe("a hub, the network in memory", () => {
         expect(order).not.toEqual(order.toSorted((a, b) => a - b));
         expect(yield* run(1)).toEqual(order);
         expect(yield* run(2)).not.toEqual(order);
+      })
+  );
+
+  it.effect(
+    "brings the others all a peer said before its room was let go, frames a save's pieces fill too, and then that it left",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: { min: 0, max: 4 }, seed: 3 });
+        const grace = yield* (yield* hub.join("grace")).channel("duel");
+        const leaving = yield* Scope.make();
+        const room = yield* hub.join("ada").pipe(Scope.provide(leaving));
+        const ada = yield* room.channel("duel");
+        for (let i = 0; i < 8; i++) {
+          hub.step();
+        }
+        expect(yield* grace.receive()).toEqual([{ joined: "ada" }]);
+        const sent = Array.from({ length: 20 }, (_, i) =>
+          new Uint8Array(i % 2 === 0 ? 1 : FRAME).fill(i)
+        );
+        for (const one of sent) {
+          yield* ada.send(one);
+        }
+        // Let go at once, with all of it on its way.
+        yield* Scope.close(leaving, Exit.void);
+        const heard: (Room.Said | Message.Notice)[] = [];
+        for (let i = 0; i < 6; i++) {
+          hub.step();
+          heard.push(...(yield* grace.receive()));
+        }
+        expect(hub.inFlight).toBe(0);
+        expect(heard.at(-1)).toEqual({ left: "ada" });
+        expect(
+          heard
+            .slice(0, -1)
+            .map((one) => ("bytes" in one ? one.bytes : one))
+            .toSorted((a, b) => (a as Uint8Array)[0]! - (b as Uint8Array)[0]!)
+        ).toEqual(sent);
       })
   );
 

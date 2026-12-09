@@ -620,13 +620,23 @@ const endOf = (
  *
  * - The socket closes when the scope closes. A channel of the room used after
  *   that dies and says so.
+ * - What its channels say goes into the socket as they say it, while the
+ *   socket is open, and the socket sends all it was handed, in order, before
+ *   it closes. So a scope closed right after something was said, as a host
+ *   that has just left its game closes it, loses none of it. Closing waits
+ *   for nothing, and so takes no timeout: the room holds back nothing the
+ *   socket could take, and what the socket was handed is its to send.
  * - When a socket that was open drops, it connects again, waiting longer each
  *   time, up to two seconds, for as long as `reconnectFor` says. What is sent
  *   meanwhile is buffered, and what was on its way as it dropped may be
  *   lost. The relay tells the room it joined again, each channel hears the
  *   peers on it come back, and the sessions send each other again what was
  *   lost. Once it hears from the relay again, a later drop is given the whole
- *   of `reconnectFor` again.
+ *   of `reconnectFor` again. A scope that closes while no socket is open
+ *   closes at once, and what was buffered is dropped.
+ * - A page that is closed promises nothing: the browser may end its socket
+ *   before the socket sends what it holds. `pagehide` is the last a page
+ *   hears, and what is said then may be lost too.
  * - A name that is taken is tried again too, when it connects again, since
  *   the relay may not have seen the old socket close yet.
  * - The `send` and `receive` of its channels fail with `Room.Closed`, with
@@ -659,39 +669,48 @@ export const join = (
     // What it opens is let go at once when the relay doesn't let it in.
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
     const opening = Effect.gen(function* () {
-      const made = yield* Effect.serviceOption(Socket.WebSocketConstructor);
-      const socket = yield* Option.match(made, {
-        onNone: () =>
-          Effect.provide(
-            Socket.makeWebSocket(url),
-            Socket.layerWebSocketConstructorGlobal
-          ),
-        onSome: (construct) =>
-          Effect.provideService(
-            Socket.makeWebSocket(url),
-            Socket.WebSocketConstructor,
-            construct
-          ),
-      });
-      const outbox = yield* Queue.unbounded<Uint8Array>();
+      const construct = yield* Option.match(
+        yield* Effect.serviceOption(Socket.WebSocketConstructor),
+        {
+          onNone: () =>
+            Effect.provide(
+              Effect.service(Socket.WebSocketConstructor),
+              Socket.layerWebSocketConstructorGlobal
+            ),
+          onSome: Effect.succeed,
+        }
+      );
+      // The socket it dialed last, and the last one that opened. What the
+      // room says goes into that one as it says it, while it is open, and
+      // waits in `unsent`, in order, until one opens: the room holds nothing
+      // back from a socket that could take it, so closing the room's scope
+      // leaves nothing behind that the socket was not handed.
+      let dialed: Socket.WebSocketLike | undefined;
+      let open: Socket.WebSocketLike | undefined;
+      const unsent: Uint8Array<ArrayBuffer>[] = [];
+      const write = (bytes: Uint8Array<ArrayBuffer>): void => {
+        if (open?.readyState === 1) {
+          open.send(bytes);
+        } else {
+          unsent.push(bytes);
+        }
+      };
+      const socket = yield* Effect.provideService(
+        Socket.makeWebSocket(url),
+        Socket.WebSocketConstructor,
+        (address, protocols) => {
+          dialed = construct(address, protocols);
+          return dialed;
+        }
+      );
       const admitted = Deferred.makeUnsafe<void, Closed>();
       const room = yield* make(
         options.me,
-        (bytes) => {
-          Queue.offerUnsafe(outbox, bytes);
-        },
+        write,
         `the room "${options.room}" of ${options.relay}`,
         () => {
           Deferred.doneUnsafe(admitted, Exit.void);
         }
-      );
-
-      const writer = yield* socket.writer;
-      yield* Queue.takeAll(outbox).pipe(
-        Effect.flatMap(writer.writeAll),
-        Effect.ignore,
-        Effect.forever,
-        Effect.forkScoped
       );
 
       let opened = false;
@@ -709,6 +728,10 @@ export const join = (
           heard = false;
           const { pull } = yield* socket.reader;
           opened = true;
+          open = dialed;
+          for (const bytes of unsent.splice(0)) {
+            write(bytes);
+          }
           return yield* Effect.forever(
             Effect.map(pull, (frames) => {
               heard = true;
