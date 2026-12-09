@@ -547,6 +547,85 @@ describe("a peer its host lets go", () => {
       }),
     60_000
   );
+
+  it.effect(
+    "runs, once its host tells it, the turns before the tick it names, and ends there with its host's world and log, though it played on past it, its own words lost until its host let it go, running ahead 1 or as it does unless told, over hubs that hold each frame 0 to 2 steps",
+    () =>
+      Effect.gen(function* () {
+        for (const ahead of [1, undefined]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const dice = new Rng(7);
+              const hub = Hub.make({ delay: { min: 0, max: 2 }, seed: 7 });
+              const host = yield* Effect.flatMap(hub.join("arena"), (room) =>
+                hostOf(room, 2000)
+              );
+              // The ticks of each word that ada is gone, as she hears it.
+              const words: number[] = [];
+              let mute = false;
+              const [ada] = yield* seat(
+                hub,
+                host,
+                ["ada"],
+                () => ahead,
+                600_000,
+                (_, joined) =>
+                  muting(
+                    losing(joined, ({ bytes }) => {
+                      const gone = Message.decodeGone(bytes);
+                      if (Exit.isSuccess(gone)) {
+                        words.push(gone.value.tick);
+                      }
+                      return false;
+                    }),
+                    () => mute
+                  )
+              );
+              const stood = new Map<number, Stood>();
+              let failed: unknown;
+              for (let step = 0; failed === undefined; step++) {
+                if (step === 10 * HZ) {
+                  return yield* Effect.die(new Error("ada never ended"));
+                }
+                hub.step();
+                yield* act(host.app, dice);
+                yield* Effect.orDie(host.tick());
+                stood.set(host.app.time.tick, {
+                  tick: host.app.time.tick,
+                  hash: yield* hashOf(host.app),
+                  log: [...host.app.actionLog],
+                });
+                // What she says is lost from step 20 until her host let her
+                // go: she hears its turns, and plays on.
+                mute = step >= 20 && host.peers.includes("ada");
+                yield* act(ada!.peer.app, dice);
+                failed = failure(yield* Effect.exit(ada!.peer.tick()));
+                yield* TestClock.adjust(1000 / HZ);
+              }
+              expect(yield* ending(ada!, failed)).toEqual(
+                ended(ada!, stood.get(words[0]!)!)
+              );
+            })
+          );
+        }
+      }),
+    60_000
+  );
+});
+
+/** A room whose channels lose all they send while `mute` says so. */
+const muting = (room: Room.Room, mute: () => boolean): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.map(room.channel(name), (channel) => ({
+      send: (bytes: Uint8Array, options?: { readonly to?: string }) =>
+        mute() ? Effect.void : channel.send(bytes, options),
+      receive: channel.receive,
+    })),
 });
 
 /** A room whose channels lose each of its host's turns from `from` to before `to`. */
