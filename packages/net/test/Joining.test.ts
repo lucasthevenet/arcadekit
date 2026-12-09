@@ -4473,7 +4473,7 @@ describe("a peer that comes in as its host goes", () => {
   );
 
   it.effect(
-    "hears from its host that left, as it speaks to it, that it no longer counts it, under the ask it names: once a second at most, however often it speaks, and nothing for what is no word of a peer, which takes none of that second",
+    "hears from its host that left, as it speaks to it, that it no longer counts it, to it alone, under the ask it names: once a second at most, however often it speaks, and nothing for what is no word of a peer, which takes none of that second",
     () =>
       Effect.gen(function* () {
         const hub = Hub.make({ delay: 1 });
@@ -4483,8 +4483,9 @@ describe("a peer that comes in as its host goes", () => {
         const ended = host.app.time.tick;
         // Ada comes to the channel after her host left, and says a word of
         // each kind on every step for a second, each after two that are no
-        // word.
+        // word. Bo comes too, and says nothing.
         const ada = yield* (yield* hub.join("ada")).channel("hall");
+        const bo = yield* (yield* hub.join("bo")).channel("hall");
         const played = yield* Effect.orDie(
           Message.encodePlayed({ first: 0, actions: [], heard: 0 })
         );
@@ -4516,6 +4517,9 @@ describe("a peer that comes in as its host goes", () => {
           [1, { tick: ended, id: 7 }],
           [2, { tick: ended, id: 8 }],
         ]);
+        expect((yield* bo.receive()).filter((said) => "bytes" in said)).toEqual(
+          []
+        );
       }).pipe(Effect.scoped)
   );
 
