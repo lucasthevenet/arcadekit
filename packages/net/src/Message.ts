@@ -344,8 +344,9 @@ export type Have = typeof Have.Type;
  */
 export const Gone = Schema.Struct({
   /**
-   * The tick the host was about to run when it said it. A peer let in after
-   * it, at a later tick, isn't the one it was said to.
+   * The tick the host was about to run when it said it, after every turn
+   * before it: the peer runs those, and ends there. A peer let in after it,
+   * at a later tick, isn't the one it was said to.
    */
   tick: Count,
   /**

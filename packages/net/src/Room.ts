@@ -623,9 +623,11 @@ const endOf = (
  * - What its channels say goes into the socket as they say it, while the
  *   socket is open, and the socket sends all it was handed, in order, before
  *   it closes. So a scope closed right after something was said, as a host
- *   that has just left its game closes it, loses none of it. Closing waits
- *   for nothing, and so takes no timeout: the room holds back nothing the
- *   socket could take, and what the socket was handed is its to send.
+ *   that has just left its game closes it, loses none of it: each of its
+ *   peers runs every turn the host sent, and ends on the host's last tick.
+ *   Closing waits for nothing, and so takes no timeout: the room holds back
+ *   nothing the socket could take, and what the socket was handed is its to
+ *   send.
  * - When a socket that was open drops, it connects again, waiting longer each
  *   time, up to two seconds, for as long as `reconnectFor` says. What is sent
  *   meanwhile is buffered, and what was on its way as it dropped may be
