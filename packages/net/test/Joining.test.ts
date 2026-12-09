@@ -878,7 +878,10 @@ describe("the host's admit", () => {
             })
           );
         }
-      })
+      }),
+    // Forty-one games of hundreds of ticks each: two seconds of a machine
+    // alone, more than the five Vitest gives on one that is busy.
+    60_000
   );
 
   it.effect(
