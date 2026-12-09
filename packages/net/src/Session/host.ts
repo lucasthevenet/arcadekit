@@ -644,6 +644,29 @@ export const order = <E, HU>(
   };
 
   /**
+   * Answers a word of a peer of the game to a host that left it, `bytes`
+   * from `peer`, that it is gone, under the ask the word names, if it names
+   * one, once a second at most.
+   */
+  const bygone = (peer: string, bytes: Uint8Array) => {
+    const kind = kindOf(bytes);
+    const word =
+      kind === "played"
+        ? Message.decodePlayed(bytes)
+        : kind === "have"
+          ? Message.decodeHave(bytes)
+          : kind === "ask"
+            ? Message.decodeAsk(bytes)
+            : undefined;
+    if (word !== undefined && Exit.isSuccess(word) && due(told, peer)) {
+      going.push({
+        peer,
+        ...("id" in word.value ? { id: word.value.id } : {}),
+      });
+    }
+  };
+
+  /**
    * Sends the window of a save again, from what its peer has, unless it did
    * within a second: what it sent may be lost.
    */
@@ -1197,6 +1220,8 @@ export const order = <E, HU>(
   const wire: Wire = {
     hear(from, bytes) {
       if (ended !== undefined) {
+        // It has no game since, and answers whoever speaks to it so.
+        bygone(from, bytes);
         return false;
       }
       // One decoder, the one for the kind the frame says it is.
@@ -1237,10 +1262,19 @@ export const order = <E, HU>(
     outgoing: () =>
       Effect.suspend(() => {
         if (ended !== undefined) {
-          // Once it left, that every peer is gone, to every one, once.
-          const farewell = said ? [] : [{ tick: ended }];
+          // Once it left, that every peer is gone, to every one, once, and
+          // to each that speaks to it since.
+          const tick = ended;
+          const farewell = said ? [] : [{ tick }];
           said = true;
-          return gones(farewell);
+          const gone = going;
+          going = [];
+          return saying([
+            gones(farewell),
+            ...gone.map(({ id, peer }) =>
+              gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
+            ),
+          ]);
         }
         const sending = outbox;
         const asking = answering;
