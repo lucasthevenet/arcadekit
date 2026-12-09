@@ -979,7 +979,7 @@ describe("a room of a relay, over a WebSocket", () => {
   );
 
   it.effect(
-    "carries a host's farewell when it lets its room go right after it leaves, and each peer ends with Session.Dropped",
+    "carries a host's farewell when it lets its room go right after it leaves, and each peer runs the turns it has and ends with Session.Dropped on its host's last tick, with its world, whether 0, 5 or 40 ticks behind",
     () =>
       Effect.gen(function* () {
         const served = yield* Effect.promise(() => serve());
@@ -999,12 +999,14 @@ describe("a room of a relay, over a WebSocket", () => {
           yield* TestClock.adjust(1000 / HZ);
           yield* Effect.promise(() => later(2));
         });
+        const seats = [
+          ["ada", 0, 0],
+          ["grace", 1, 5],
+          ["edsger", undefined, 0],
+          ["linus", 0, 40],
+        ] as const;
         const peers: Coins[] = [];
-        for (const [name, ahead] of [
-          ["ada", 0],
-          ["grace", 1],
-          ["edsger", undefined],
-        ] as const) {
+        for (const [name, ahead] of seats) {
           const joining = yield* Effect.forkChild(
             Effect.flatMap(rooms.join(name), (room) =>
               Session.join(CoinGame, room, {
@@ -1022,21 +1024,32 @@ describe("a room of a relay, over a WebSocket", () => {
           }
           peers.push(yield* Fiber.join(joining));
         }
-        for (let i = 0; i < 20; i++) {
+        // Each stops ticking so many ticks before its host leaves.
+        for (let i = 0; i < 60; i++) {
           yield* tick;
-          for (const peer of peers) {
-            yield* peer.app.enqueue(Tip, { amount: 1 });
-            yield* peer.tick();
+          for (const [at, peer] of peers.entries()) {
+            if (i < 60 - seats[at]![2]) {
+              yield* peer.app.enqueue(Tip, { amount: 1 });
+              yield* peer.tick();
+            }
           }
         }
         yield* host.leave;
+        const last = {
+          tick: host.app.time.tick,
+          hash: (yield* host.app.read(World)).hash(),
+        };
         yield* Scope.close(leaving, Exit.void);
         const ended = yield* Effect.forEach(peers, (peer) =>
           Effect.gen(function* () {
             for (let i = 0; i < 400; i++) {
               const ticked = yield* Effect.exit(peer.tick());
               if (Exit.isFailure(ticked)) {
-                return failure(ticked);
+                return {
+                  failed: failure(ticked),
+                  tick: peer.app.time.tick,
+                  hash: (yield* peer.app.read(World)).hash(),
+                };
               }
               yield* Effect.promise(() => later(2));
             }
@@ -1044,9 +1057,10 @@ describe("a room of a relay, over a WebSocket", () => {
           })
         );
         expect(ended).toEqual(
-          ["ada", "grace", "edsger"].map(
-            (peer) => new Session.Dropped({ peer, host: "arena" })
-          )
+          seats.map(([peer]) => ({
+            failed: new Session.Dropped({ peer, host: "arena" }),
+            ...last,
+          }))
         );
       })
   );
