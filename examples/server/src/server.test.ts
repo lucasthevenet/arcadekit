@@ -72,7 +72,7 @@ const folderOfItsOwn = Effect.acquireRelease(
 
 describe("the dedicated server", () => {
   it.live(
-    `hosts the meadow, keeps it across a restart, and takes ${CROWD} players at once`,
+    `hosts the meadow, keeps it across a restart beside a server of another room, and takes ${CROWD} players at once`,
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -82,11 +82,11 @@ describe("the dedicated server", () => {
           yield* flow({
             relay: url,
             room: "meadow",
-            file: path.join(folder, "meadow.save"),
+            folder,
             crowd: CROWD,
             say: (line) => Effect.sync(() => said.push(line)),
           });
-          expect(said).toHaveLength(10);
+          expect(said).toHaveLength(12);
         })
       ),
     30_000

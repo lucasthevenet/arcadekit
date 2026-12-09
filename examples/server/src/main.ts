@@ -6,10 +6,15 @@
  *   bun run --cwd examples/server start ws://localhost:8787
  *
  * It hosts the meadow in the room "meadow" of that relay, or the room given
- * after the address, and keeps its save in `meadow.save` beside this
- * package. Every ten seconds it says how many players are in and what a tick
- * costs. Stopped, with Ctrl-C, it writes its save, ends the game for the
- * players in it, and leaves the room.
+ * after the address, and keeps its save in the folder it is started in, the
+ * working directory, in a file named after its room: `meadow.save` in
+ * `examples/server` with the lines above. Two servers on two rooms started
+ * in one folder keep two saves. It says as it starts whether it began from
+ * its save, and at which tick, or began a new world.
+ *
+ * Every ten seconds it says how many players are in and what a tick costs.
+ * Stopped, with Ctrl-C, it writes its save, ends the game for the players in
+ * it, and leaves the room.
  */
 import { NodeRuntime, NodeSocket } from "@effect/platform-node";
 import { Console, Effect, Schedule } from "effect";
@@ -19,11 +24,17 @@ import { serve } from "./server.ts";
 
 const relay = process.argv[2] ?? "ws://localhost:8787";
 const room = process.argv[3] ?? "meadow";
+const folder = process.cwd();
 
 const main = Effect.gen(function* () {
-  const server = yield* serve({ relay, room, file: "meadow.save" });
+  const server = yield* serve({ relay, room, folder });
   yield* Console.log(
-    `The server hosts the meadow in the room ${room} of ${relay}`
+    `The server hosts the meadow in the room ${room} of ${relay}.`
+  );
+  yield* Console.log(
+    server.began === undefined
+      ? `It began a new world: there is no ${server.file} to begin from. It keeps its save there.`
+      : `It began from its save, ${server.file}, at tick ${server.began}.`
   );
   const report = Effect.gen(function* () {
     const meadow = yield* server.between(inMeadow(server.app));

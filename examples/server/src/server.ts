@@ -3,13 +3,16 @@
  * meadow there for whoever comes. It plays nothing itself, and ticks at its
  * rate whether or not anyone is in.
  *
- * It keeps the game in a file: written every five seconds as it runs, and
- * when it stops, and read when it starts. A server begun from its save hears
- * `Session.Resumed` on its first tick, and the meadow takes away the bodies
- * of the players of the run before, none of whom is in this one.
+ * It keeps the game in a file named after its room, `<room>.save`: written
+ * every five seconds as it runs, and when it stops, and read when it starts.
+ * Two servers on two rooms in one folder keep two files. A server begun from
+ * its save hears `Session.Resumed` on its first tick, and the meadow takes
+ * away the bodies of the players of the run before, none of whom is in this
+ * one.
  */
 import { existsSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
 
 import { Room, Session } from "@arcadekit/net";
 import { Save, Seed } from "arcadekit";
@@ -26,11 +29,11 @@ export const HZ = 20;
 /** How often the server writes its save as it runs: every five seconds. */
 const SAVE_EVERY = HZ * 5;
 
-/** Where a server runs: its relay, its room, and the file it keeps its save in. */
+/** Where a server runs: its relay, its room, and the folder it keeps its save in. */
 export interface Where {
   readonly relay: string;
   readonly room: string;
-  readonly file: string;
+  readonly folder: string;
 }
 
 /** Reads the save `file` holds, or undefined for a server never run before. */
@@ -44,15 +47,17 @@ const load = (file: string) =>
 
 /**
  * Begins the server, in the current scope: it joins its room and hosts the
- * meadow, from its save if it has one. Its ticks run once `run` does, and
- * end when `run` is interrupted. When the scope closes, the server writes its
- * save, then leaves the game, which ends it for every player in it.
+ * meadow, from its save in `folder` if it has one. Its ticks run once `run`
+ * does, and end when `run` is interrupted. When the scope closes, the server
+ * writes its save, then leaves the game, which ends it for every player in
+ * it.
  */
 export const serve = Effect.fnUntraced(function* ({
   relay,
   room,
-  file,
+  folder,
 }: Where) {
+  const file = path.join(folder, `${room}.save`);
   const saved = yield* load(file);
   const joined = yield* Room.join({ relay, room, me: SERVER });
   const options = { channel: CHANNEL, hz: HZ, plays: false };
@@ -72,7 +77,8 @@ export const serve = Effect.fnUntraced(function* ({
   });
 
   // The ticks and anything that reads the game from outside take turns, one
-  // at a time, so that what reads it reads it between two ticks.
+  // at a time, so that what reads several things of it reads them all on one
+  // tick: a fiber may give way to another between two of its reads.
   const turn = yield* Semaphore.make(1);
   const between = turn.withPermits(1);
   // How long each tick took, in milliseconds, since the last call to `took`.
@@ -98,19 +104,19 @@ export const serve = Effect.fnUntraced(function* ({
       Effect.gen(function* () {
         yield* keep;
         yield* live.leave;
-        // It ticks on for a second before it lets its room go, which drops
-        // what the socket has yet to write: the word that the game ended
-        // goes out, and a player that missed it is told again when it
-        // speaks.
-        for (let i = 0; i < HZ; i++) {
-          yield* live.tick();
-          yield* Effect.sleep(1000 / HZ);
-        }
+        // Stands in for a defect of the kit, which a room let go right after
+        // `leave` has: it drops the word that the game ended, which the
+        // socket has yet to write. A second is time to write it.
+        yield* Effect.sleep("1 second");
       })
     ).pipe(Effect.orDie)
   );
 
   return {
+    /** The file it keeps its save in, `<room>.save` in its folder. */
+    file,
+    /** The tick of the save it began from, or undefined for a new world. */
+    began: saved === undefined ? undefined : live.app.time.tick,
     /** The server's game, which `between` reads. */
     app: live.app,
     /** Runs `effect` between two of the server's ticks. */
@@ -122,9 +128,11 @@ export const serve = Effect.fnUntraced(function* ({
       return since;
     },
     /**
-     * Ticks the game at its rate until interrupted, on a timer of its own:
-     * `Driver.interval` would tick it too, but leaves no place between two
-     * ticks for the save and for what reads the game.
+     * Ticks the game at its rate until interrupted, on a timer of its own
+     * rather than a driver's, so that it can say what each tick costs: a
+     * driver runs the tick where nothing outside it can time it. The save
+     * would find a place between two ticks under a driver too, since a tick
+     * runs to its end at once.
      */
     run: Effect.schedule(beat, Schedule.fixed(Duration.millis(1000 / HZ))),
   };

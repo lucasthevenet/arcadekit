@@ -1,15 +1,19 @@
 /**
  * What the check shows of the server, step by step, against a relay: it
  * ticks with nobody in; players pick it from the list, join, leave stones,
- * end on its hash and leave; a crowd plays at once, and what a tick costs it
- * is said; stopped and started again from its save, it has the world it had,
- * and a player that comes back finds what it left.
+ * end on its hash and leave; one comes back to the same world, on its hash;
+ * a crowd plays at once, and what a tick costs it is said; stopped and
+ * started again from its save, it has the world it had, and a player that
+ * comes back finds what it left; and a second server, on another room in
+ * the same folder, keeps a world and a save of its own across a stop and a
+ * start.
  *
  * `check.ts` runs it against a relay a person started, and `server.test.ts`
  * against one of its own. It dies on the first step that fails, and says
  * which.
  */
 import { existsSync, statSync } from "node:fs";
+import path from "node:path";
 
 import { World } from "arcadekit";
 import { Deferred, Effect, Exit, Fiber, Option, Scope } from "effect";
@@ -24,10 +28,10 @@ import type { Server } from "./server.ts";
 export interface Options {
   /** The relay's address, which takes `crowd` and two more in a room. */
   readonly relay: string;
-  /** A room of the relay no one else is in. */
+  /** A room of the relay no one else is in, and the room after it with `-beside`. */
   readonly room: string;
-  /** The file the server keeps its save in, which does not exist yet. */
-  readonly file: string;
+  /** The folder the servers keep their saves in, which holds none yet. */
+  readonly folder: string;
   /** How many players come at once. */
   readonly crowd: number;
   /** Says a step that held. */
@@ -48,13 +52,13 @@ const costOf = (took: readonly number[]) =>
  * Starts the server in a fiber of its own, and returns it once it hosts the
  * game, with what stops it: its ticks end, it writes its save, and leaves.
  */
-const start = (relay: string, room: string, file: string) =>
+const start = (relay: string, room: string, folder: string) =>
   Effect.gen(function* () {
     const ready = yield* Deferred.make<Server>();
     const fiber = yield* Effect.forkChild(
       Effect.scoped(
         Effect.gen(function* () {
-          const server = yield* serve({ relay, room, file });
+          const server = yield* serve({ relay, room, folder });
           yield* Deferred.succeed(ready, server);
           return yield* server.run;
         })
@@ -131,11 +135,11 @@ const leave = (player: Player) =>
 export const flow = Effect.fnUntraced(function* ({
   relay,
   room,
-  file,
+  folder,
   crowd,
   say,
 }: Options) {
-  const first = yield* start(relay, room, file);
+  const first = yield* start(relay, room, folder);
   let server = first.server;
   const inServers = () => server.between(inMeadow(server.app));
 
@@ -152,9 +156,10 @@ export const flow = Effect.fnUntraced(function* ({
   );
 
   // --- players pick it from the list, join, leave stones, and go -------------
-  const [address] = servers(relay, [room]);
-  if (address === undefined) {
-    return yield* Effect.die(new Error("the list of servers is empty"));
+  const besideRoom = `${room}-beside`;
+  const [address, besideAddress] = servers(relay, [room, besideRoom]);
+  if (address === undefined || besideAddress === undefined) {
+    return yield* Effect.die(new Error("the list of servers is short"));
   }
   const ada = yield* come(address, "ada");
   const grace = yield* come(address, "grace");
@@ -193,8 +198,9 @@ export const flow = Effect.fnUntraced(function* ({
       found.stones.join() === empty.stones.join(),
     `keep its world for a player that comes back: ${JSON.stringify(found)}`
   );
+  const backTick = yield* onServersHash(server, [back]);
   yield* say(
-    `✓ ada came back to the same world, with a body again, and found the ${found.stones.length} stones`
+    `✓ ada came back to the same world, with a body again, found the ${found.stones.length} stones, and is on the server's hash at tick ${backTick}`
   );
   yield* leave(back);
 
@@ -235,23 +241,47 @@ export const flow = Effect.fnUntraced(function* ({
 
   // --- stopped, and started again from its save ---------------------------------
   // It writes its save every 5 seconds, the first on its tick 100.
+  const { file } = server;
   for (let i = 0; i < 200 && !existsSync(file); i++) {
     yield* Effect.sleep(50);
   }
   yield* holds(
-    existsSync(file),
-    `write its save as it runs, to ${file}, every 5 seconds`
+    existsSync(file) && file === path.join(folder, `${room}.save`),
+    `write its save as it runs, to ${room}.save in its folder, every 5 seconds: ${file}`
   );
   yield* say(
-    `✓ the server wrote its save as it ran, before it was stopped: ${statSync(file).size} bytes`
+    `✓ the server wrote its save as it ran, before it was stopped: ${path.basename(file)}, ${statSync(file).size} bytes`
   );
+
+  // A second server, on another room, in the same folder.
+  const beside = yield* start(relay, besideRoom, folder);
+  yield* holds(
+    beside.server.began === undefined && beside.server.file !== file,
+    `begin a new world for another room, with a save of its own: ${beside.server.file}`
+  );
+  const visitor = yield* come(besideAddress, "grace");
+  yield* visitor.live.app.enqueue(Place, { x: 4, y: 4 });
+  yield* keepUp([visitor], 300);
+  yield* leave(visitor);
+  const besideBefore = yield* beside.server.between(
+    inMeadow(beside.server.app)
+  );
+  yield* holds(
+    besideBefore.stones.join() === "grace at 4,4",
+    `keep a world of its own beside the first: ${JSON.stringify(besideBefore)}`
+  );
+  yield* say(
+    `✓ a second server, on ${besideRoom} in the same folder, began a new world of its own, and grace left a stone in it`
+  );
+
   const stays = yield* come(address, "ada");
   yield* stays.live.app.enqueue(Place, { x: 9, y: 9 });
   yield* keepUp([stays], 300);
   const before = yield* inServers();
-  yield* first.stop;
-  // Its last tick, of which it wrote its save.
+  yield* Effect.all([first.stop, beside.stop], { concurrency: "unbounded" });
+  // Their last ticks, of which each wrote its save.
   const stoppedAt = server.app.time.tick;
+  const besideStoppedAt = beside.server.app.time.tick;
   // The server ended the game as it left, and the player hears it.
   let ticked: Exit.Exit<unknown, { readonly _tag: string }> = Exit.void;
   for (let i = 0; i < 400 && Exit.isSuccess(ticked); i++) {
@@ -270,19 +300,32 @@ export const flow = Effect.fnUntraced(function* ({
     `✓ the server stopped at tick ${stoppedAt} with ada in: it wrote its save, ${statSync(file).size} bytes, and her game ended (${ended})`
   );
 
-  const second = yield* start(relay, room, file);
+  const second = yield* start(relay, room, folder);
+  const besideAgain = yield* start(relay, besideRoom, folder);
   server = second.server;
   yield* Effect.sleep(200);
   const resumed = yield* inServers();
   yield* holds(
-    resumed.resumed === 1 &&
+    server.began === stoppedAt &&
+      resumed.resumed === 1 &&
       resumed.bodies.length === 0 &&
       resumed.stones.join() === before.stones.join() &&
       server.app.time.tick > stoppedAt,
-    `start again from its save, hear Session.Resumed, and keep no body of the run before: ${JSON.stringify(resumed)} at tick ${server.app.time.tick}`
+    `start again from its save at tick ${stoppedAt}, hear Session.Resumed, and keep no body of the run before: began at ${server.began}, ${JSON.stringify(resumed)} at tick ${server.app.time.tick}`
   );
   yield* say(
-    `✓ started again from its save, it went on from tick ${stoppedAt}, heard Session.Resumed, took away ada's body of the run before, and has its ${resumed.stones.length} stones`
+    `✓ started again, it began from its save at tick ${stoppedAt}, heard Session.Resumed, took away ada's body of the run before, and has its ${resumed.stones.length} stones`
+  );
+  const besideResumed = yield* besideAgain.server.between(
+    inMeadow(besideAgain.server.app)
+  );
+  yield* holds(
+    besideAgain.server.began === besideStoppedAt &&
+      besideResumed.stones.join() === besideBefore.stones.join(),
+    `begin the second server again from a save of its own, at tick ${besideStoppedAt}: began at ${besideAgain.server.began}, ${JSON.stringify(besideResumed)}`
+  );
+  yield* say(
+    `✓ stopped and started again, the second server began from ${path.basename(besideAgain.server.file)} at tick ${besideStoppedAt}, with grace's stone, and the first has none of it`
   );
   const returns = yield* come(address, "ada");
   yield* keepUp([returns], 300);
@@ -296,5 +339,7 @@ export const flow = Effect.fnUntraced(function* ({
     `✓ ada came back to the server begun again, found the stone she left before it stopped, and is on its hash at tick ${lastTick}`
   );
   yield* leave(returns);
-  yield* second.stop;
+  yield* Effect.all([second.stop, besideAgain.stop], {
+    concurrency: "unbounded",
+  });
 });

@@ -4,13 +4,14 @@
  * hash and leave; one comes back to the same world; the crowd plays, and
  * what a tick costs the server is said; stopped and started again from its
  * save, it has the world it had, and a player that comes back finds what it
- * left.
+ * left; and a second server on another room, in the same folder, keeps its
+ * own.
  *
  *   bun run --cwd examples/relay start
  *   bun run --cwd examples/server check ws://localhost:8787
  *
  * The relay must take 33 peers in a room, as `examples/relay` does. The
- * server keeps its save in a temporary folder, which the check removes.
+ * servers keep their saves in a temporary folder, which the check removes.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,13 +32,7 @@ const room = `server-${Math.random().toString(36).slice(2, 10)}`;
 const folder = mkdtempSync(path.join(tmpdir(), "meadow-"));
 
 const check = Effect.gen(function* () {
-  yield* flow({
-    relay,
-    room,
-    file: path.join(folder, "meadow.save"),
-    crowd: 32,
-    say: Console.log,
-  });
+  yield* flow({ relay, room, folder, crowd: 32, say: Console.log });
   yield* Console.log(`The server does what a server does, on ${relay}.`);
 }).pipe(
   Effect.ensuring(Effect.sync(() => rmSync(folder, { recursive: true })))

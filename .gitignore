@@ -6,4 +6,5 @@ dist
 .claude/worktrees
 .test-times/
 test-times-*.json
-/examples/server/meadow.save*
+/examples/server/*.save
+/examples/server/*.save.new
