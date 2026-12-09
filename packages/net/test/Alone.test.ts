@@ -66,6 +66,11 @@ const begun = (options: { readonly plays?: boolean } = {}) =>
 /** The connection of the host of the hallway, begun alone. */
 type Alone = Effect.Success<ReturnType<typeof begun>>;
 
+/** The connection of the host of a game with the hallway's handlers, begun alone or on a room. */
+type Host = Omit<Alone, "tick"> & {
+  readonly tick: () => Effect.Effect<boolean, Save.Refused | Room.Closed>;
+};
+
 /** How a peer joins the hallway: on "hall", and as far ahead as a peer runs by default. */
 interface Coming {
   readonly channel?: string;
@@ -92,7 +97,7 @@ const coming = (
   });
 
 /** The host, whose player taps once on each tick before it runs, as `until` ticks it. */
-const tapping = (host: Alone) => ({
+const tapping = (host: Host) => ({
   tick: () => Effect.andThen(host.app.enqueue(Tap, { value: 1 }), host.tick()),
 });
 
@@ -102,7 +107,7 @@ const tapping = (host: Alone) => ({
  */
 const stroll = Effect.fnUntraced(function* (
   rooms: Pick<Rooms, "step">,
-  host: Alone,
+  host: Host,
   peers: readonly Walker[],
   steps: number
 ) {
@@ -354,7 +359,7 @@ const failing = Effect.fnUntraced(function* (
 /** Joins grace to the party on `channel` of `rooms`, and checks she ends on its host's world. */
 const graced = Effect.fnUntraced(function* (
   rooms: Rooms,
-  host: Alone,
+  host: Host,
   channel: string
 ) {
   const [joined] = yield* until(
@@ -1359,6 +1364,43 @@ describe("a game whose room closes for good while it is open", () => {
   );
 
   it.effect(
+    "fails the tick of a game Session.host made with Room.Closed on each room it is opened on, and is played alone once shut",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* Session.host(Hallway, yield* hub.join(HOST), {
+          channel: "hall",
+          hz: HZ,
+          hashEvery: 1,
+        }).pipe(Seed.withSeed(5));
+        const [ada] = yield* entered(hub, [host], HOST, ["ada"]);
+        yield* walk(hub, [host, ada!], 10);
+        yield* host.shut;
+        expect(host.room).toBeUndefined();
+        expect(yield* failing(hub, ada!, 2)).toEqual(
+          new Session.Dropped({ peer: "ada", host: HOST })
+        );
+        yield* stroll(hub, host, [], HZ);
+        const elsewhere = Hub.make({ delay: 1 });
+        const socket = { closed: false };
+        const there = closing(yield* elsewhere.join(HOST), socket);
+        yield* host.open(there, { channel: "hall" });
+        expect(host.room).toBe(there);
+        const [grace] = yield* entered(elsewhere, [host], HOST, ["grace"]);
+        const start = grace!.app.time.tick;
+        yield* stroll(elsewhere, host, [grace!], HZ);
+        yield* level(elsewhere, host, [grace!]);
+        expectAsHost(yield* beside(host, grace!, start));
+        socket.closed = true;
+        expect(failure(yield* Effect.exit(host.tick()))).toEqual(CLOSED);
+        expect(host.room).toBe(there);
+        yield* host.shut;
+        expect(host.room).toBeUndefined();
+        expect(yield* host.tick()).toBe(true);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "shuts once, as the tick that finds its room closed for good ends, when a handler shut it on that tick",
     () =>
       Effect.gen(function* () {
@@ -1571,6 +1613,23 @@ describe("a game played alone", () => {
     expectTypeOf<
       Effect.Error<ReturnType<Effect.Success<typeof live>["tick"]>>
     >().toEqualTypeOf<Save.Refused>();
+    // Session.host returns the same connection, made for its room.
+    const made = Effect.flatMap(room, (on) =>
+      Session.host(Hallway, on, { channel: "hall", hz: HZ })
+    );
+    expectTypeOf<
+      Effect.Error<ReturnType<Effect.Success<typeof made>["tick"]>>
+    >().toEqualTypeOf<Save.Refused | Room.Closed>();
+    const label = <E, HU>(host: Session.Hosting<E, HU, Room.Closed>) =>
+      host.room === undefined ? "Invite a friend" : "Close the party";
+    const steps = <E, HU, X>(connected: Session.Connected<E, HU, X>) =>
+      connected.tick();
+    void Effect.map(Effect.all([live, made]), ([alone, hosted]) => [
+      label(alone),
+      label(hosted),
+      steps(alone),
+      steps(hosted),
+    ]);
     const opened = Effect.flatMap(Effect.all([live, room]), ([host, on]) =>
       host.open(on, {
         channel: "hall",

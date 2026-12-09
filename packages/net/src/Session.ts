@@ -1099,9 +1099,11 @@ export interface HostOptions<
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.
+ * @typeParam X What else its tick can fail with: `Room.Closed`, for a game
+ *   `Session.host` made for its room.
  * @category Models
  */
-export interface Hosting<E = never, HU = never> extends Omit<
+export interface Hosting<E = never, HU = never, X = never> extends Omit<
   Connected<E, HU>,
   "tick"
 > {
@@ -1114,7 +1116,7 @@ export interface Hosting<E = never, HU = never> extends Omit<
    * for nobody, and never drifts, and a room that closes for good under it
    * leaves it alone: none of that fails its tick.
    */
-  readonly tick: () => Effect.Effect<boolean, E | Save.Refused>;
+  readonly tick: () => Effect.Effect<boolean, E | Save.Refused | X>;
   /**
    * The room the game is open to others on, or undefined while it is played
    * alone: before `open`, after `shut`, and once the room it was open on
@@ -1426,7 +1428,7 @@ export const host = <
     App.AllHandlers<H, P>
   >
 ): Effect.Effect<
-  Connected<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Hosting<App.TickError<S, P>, App.AllHandlers<H, P>, Room.Closed>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P> | Scope.Scope | R
 > =>
@@ -1438,7 +1440,13 @@ export const host = <
       true
     );
     yield* Effect.onError(live.open(room, options), () => live.close);
-    return live;
+    // A host waits for nobody and never drifts: its tick fails with its
+    // app's and a save's, and with Room.Closed, made for its room as it is.
+    return live as Hosting<
+      App.TickError<S, P>,
+      App.AllHandlers<H, P>,
+      Room.Closed
+    >;
   });
 
 /**
