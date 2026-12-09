@@ -1936,6 +1936,47 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
   );
 
   it.effect(
+    "closes once the tick in flight has ended when another fiber closes it as a tick open to others runs, and the tick ends whole",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; !seen.has("after"); lead++) {
+          expect(lead).toBeLessThan(5000);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const tally: Tally = { open: 0, most: 0 };
+              const room = counted(yield* hub.join(HOST), tally);
+              const host = yield* partyAlone();
+              yield* host.open(room, { channel: "hall" });
+              const ticker = yield* Effect.forkChild(opByOp(host.tick()), {
+                startImmediately: false,
+              });
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              const done = ticker.pollUnsafe() !== undefined;
+              yield* host.close;
+              expect(tally.open).toBe(0);
+              // The tick ends whole before the close, or dies as closed
+              // after it, and never in the middle.
+              const ticked = yield* Fiber.await(ticker);
+              if (Exit.isSuccess(ticked)) {
+                seen.add(done ? "after" : "while");
+                expect(ticked.value).toBe(true);
+                return;
+              }
+              seen.add("before");
+              expect(yield* thrown(ticked)).toThrow(
+                'The connection of "arena" was used after it was closed'
+              );
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["before", "while", "after"]));
+      }),
+    30_000
+  );
+
+  it.effect(
     "dies as closed on a tick open to others that waits for its turn as another fiber closes it, or ticks before the close",
     () =>
       Effect.gen(function* () {
