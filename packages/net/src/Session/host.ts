@@ -1775,10 +1775,10 @@ export const follow = <E, HU>(
   let dropped: Dropped | undefined;
   // The tick of its host's farewell, once its host said it no longer counts
   // it: every turn before it was sent before the farewell, and it runs them
-  // and ends there. The call it last took one of those it lacked at, and
-  // whether the channel said its host went from it since.
+  // and ends there. The call the farewell came at, and whether the channel
+  // said its host went from it since.
   let bade: number | undefined;
-  let lacked = 0;
+  let badeAt = 0;
   let went = false;
   // It leaves on the turn that holds `Session.Left` from it, not vanished,
   // for a game that handles it, and otherwise once its host says it no
@@ -1881,9 +1881,6 @@ export const follow = <E, HU>(
       return;
     }
     turns.set(tick, turn);
-    if (bade !== undefined && tick < bade) {
-      lacked = calls;
-    }
     drift.heard(host, tick, hashChecks ?? []);
     // A tick it ran without it, with other actions than it holds.
     const mine = guessed.get(tick);
@@ -2062,13 +2059,13 @@ export const follow = <E, HU>(
    * The tick it ends on after its host's farewell: the farewell's, or the
    * first it is missing the turn for, when that is before, once no more of
    * them can come: once the channel says its host went from it, or a second
-   * went by with none of those it lacked coming. A carrier that keeps
-   * order, as a relay's socket does, brings every turn before the farewell,
-   * or lost it as it dropped, and a host that left sends nothing again; one
-   * that doesn't keep order brings a turn close behind.
+   * after the farewell came. A carrier that keeps order, as a relay's
+   * socket does, brings every turn before the farewell, or lost it as it
+   * dropped, and a host that left sends nothing again; one that doesn't
+   * keep order brings a turn close behind.
    */
   const goal = (farewell: number): number =>
-    went || calls - lacked >= hz ? Math.min(farewell, through) : farewell;
+    went || calls - badeAt >= hz ? Math.min(farewell, through) : farewell;
 
   /** Ends it once it stands on the tick it ends on after its host's farewell. */
   const bidden = (): void => {
@@ -2391,7 +2388,7 @@ export const follow = <E, HU>(
             // Its host no longer counts it: it runs the turns sent before
             // this, and ends.
             bade = tick;
-            lacked = calls;
+            badeAt = calls;
           }
         }
         return true;

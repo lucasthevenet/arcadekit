@@ -1961,9 +1961,9 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
  * goes back to the turns it has: what it guessed past them, and what its player
  * issued that the host put on no turn, never happens. A turn it lacks for good,
  * lost as its socket dropped, ends it on the first tick it is missing the turn
- * for, once its channel says the host went, or a second after the word with
- * none of those it lacks coming. Once it has the word it waits for its host no
- * more, and never fails with `Session.AwayTooLong`.
+ * for, once its channel says the host went, or a second after the word. Once
+ * it has the word it waits for its host no more, and never fails with
+ * `Session.AwayTooLong`.
  *
  * It fails `Session.join` too when the host left its game before the peer
  * was in. A peer takes a host's word that its game is over for the game it

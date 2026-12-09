@@ -561,7 +561,7 @@ const lacking = (room: Room.Room, from: number, to: number): Room.Room =>
 describe("a peer whose host bids it farewell as turns before it never come", () => {
   for (const how of ["leaves", "leaves and lets its room go"] as const) {
     it.effect(
-      `ends with Session.Dropped on the first tick it is missing the turn for, with its host's world and log there, ${how === "leaves" ? "a second after the farewell came, as none of those it lacks came, when its host stays on its channel" : "as soon as the channel says its host went from it"}, running ahead 0, 1 or as it does unless told`,
+      `ends with Session.Dropped on the first tick it is missing the turn for, with its host's world and log there, ${how === "leaves" ? "a second after the farewell came, when its host stays on its channel" : "as soon as the channel says its host went from it"}, running ahead 0, 1 or as it does unless told`,
       () =>
         Effect.scoped(
           Effect.gen(function* () {
