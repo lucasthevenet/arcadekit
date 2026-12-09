@@ -4714,3 +4714,149 @@ describe("a peer that comes in as its host goes", () => {
     );
   }
 });
+
+/**
+ * Joins the hallway as ada, seated as `seat` says, over a hub of `seed`
+ * that holds each frame 0 to 2 steps, as its host shuts its game, from a
+ * system of it or between two ticks, as `when` says, and goes on alone, and
+ * returns what ended her, by her join or her tick, and on which step after
+ * her host shut: nothing in 5 seconds.
+ */
+const comesAsHostShuts = (
+  from: "a system" | "between ticks",
+  when: When,
+  seed: number,
+  seat: { readonly ahead?: number; readonly watch?: boolean }
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const awayFor = 1500;
+      const hub = Hub.make({ delay: { min: 0, max: 2 }, seed });
+      const room = yield* hub.join("arena");
+      const host = yield* Session.host(
+        Going,
+        typeof when === "number"
+          ? room
+          : shedding(room, when === "between its pieces" ? 1 : 0),
+        { channel: "hall", hz: HZ, hashEvery: 1, awayFor }
+      ).pipe(Seed.withSeed(5));
+      if (typeof when !== "number") {
+        yield* host.app.enqueue(Pile, { count: 20_000 });
+      }
+      yield* walk(hub, [host], 5);
+      let done: Exit.Exit<Walker, unknown> | undefined;
+      yield* Effect.forkChild(
+        Effect.flatMap(
+          Effect.exit(
+            Session.join(Going, yield* hub.join("ada"), {
+              channel: "hall",
+              host: "arena",
+              hz: HZ,
+              hashEvery: 1,
+              awayFor,
+              ahead: seat.ahead ?? 0,
+              ...(seat.watch === undefined ? {} : { watch: seat.watch }),
+            })
+          ),
+          (exit) =>
+            Effect.sync(() => {
+              done = exit;
+            })
+        )
+      );
+      yield* Effect.yieldNow;
+      // The tick it counts her on, then so many more.
+      const after = typeof when === "number" ? when : 0;
+      for (let counted = -1, step = 0; counted < after; step++) {
+        if (step === 200) {
+          return yield* Effect.die(new Error("ada was never counted"));
+        }
+        hub.step();
+        yield* Effect.orDie(host.tick());
+        if (counted >= 0 || host.stats.saves > 0) {
+          counted++;
+        }
+        yield* TestClock.adjust(1000 / HZ);
+        yield* Effect.yieldNow;
+      }
+      if (from === "a system") {
+        onTick = host.shut;
+      } else {
+        yield* host.shut;
+      }
+      let ada: Walker | undefined;
+      for (let step = 0; step < 5 * HZ; step++) {
+        hub.step();
+        // It goes on alone.
+        yield* Effect.orDie(host.tick());
+        if (ada === undefined && done !== undefined) {
+          if (Exit.isFailure(done)) {
+            return { ended: failure(done), by: "join", step };
+          }
+          ada = done.value;
+        }
+        if (ada !== undefined) {
+          const ticked = yield* Effect.exit(ada.tick());
+          if (Exit.isFailure(ticked)) {
+            return { ended: failure(ticked), by: "tick", step };
+          }
+        }
+        yield* TestClock.adjust(1000 / HZ);
+        yield* Effect.yieldNow;
+      }
+      return { ended: undefined, by: undefined, step: 5 * HZ };
+    })
+  );
+
+describe("a peer that comes in as its host shuts", () => {
+  for (const [peer, seat] of [
+    ["runs nothing ahead", {}],
+    ["runs ahead", { ahead: 8 }],
+    ["watches", { watch: true }],
+  ] as const) {
+    it.effect(
+      `ends, as one that ${peer}, with Session.Dropped within a trip and a tick of its host shutting, or with Session.AwayTooLong within its awayFor and a trip, from its join or its tick, whenever its host shuts as it comes in, from a system or between two ticks, and goes on alone, over hubs that hold each frame 0 to 2 steps`,
+      () =>
+        Effect.gen(function* () {
+          const odd: string[] = [];
+          for (const from of ["a system", "between ticks"] as const) {
+            for (const when of [
+              0,
+              1,
+              2,
+              "before its first piece",
+              "between its pieces",
+            ] as const) {
+              for (let seed = 1; seed <= 20; seed++) {
+                const { by, ended, step } = yield* comesAsHostShuts(
+                  from,
+                  when,
+                  seed,
+                  seat
+                );
+                // Its host's farewell, or the channel's word that its host
+                // went, and its awayFor from then.
+                const dropped =
+                  ended instanceof Session.Dropped &&
+                  ended.peer === "ada" &&
+                  ended.host === "arena" &&
+                  step <= 3;
+                const away =
+                  ended instanceof Session.AwayTooLong &&
+                  ended.peers.join() === "arena" &&
+                  ended.awayFor === 1500 &&
+                  step <= 1.5 * HZ + 3;
+                if (!dropped && !away) {
+                  odd.push(
+                    `${from}, ${when}, seed ${seed}: ${by} ${String(ended)} on step ${step}`
+                  );
+                }
+              }
+            }
+          }
+          expect(odd).toEqual([]);
+        }),
+      60_000
+    );
+  }
+});
