@@ -1262,19 +1262,23 @@ export const order = <E, HU>(
     outgoing: () =>
       Effect.suspend(() => {
         if (ended !== undefined) {
-          // Once it left, that every peer is gone, to every one, once, and
-          // to each that speaks to it since.
+          // Once it left, that every peer is gone: to every one, once, to
+          // no peer in particular, and to each that speaks to it since, under
+          // the ask its word names.
           const tick = ended;
-          const farewell = said ? [] : [{ tick }];
+          const gone: { readonly peer?: string; readonly id?: number }[] = said
+            ? going
+            : [{}, ...going];
           said = true;
-          const gone = going;
           going = [];
-          return saying([
-            gones(farewell),
-            ...gone.map(({ id, peer }) =>
-              gones([{ tick, ...(id === undefined ? {} : { id }) }], peer)
-            ),
-          ]);
+          return Effect.forEach(gone, ({ id, peer }) =>
+            Effect.map(
+              Effect.orDie(
+                Message.encodeGone(id === undefined ? { tick } : { tick, id })
+              ),
+              (bytes) => ({ bytes, to: peer })
+            )
+          );
         }
         const sending = outbox;
         const asking = answering;
