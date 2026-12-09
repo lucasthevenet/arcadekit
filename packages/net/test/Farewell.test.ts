@@ -697,6 +697,10 @@ describe("a peer whose host bids it farewell as turns before it never come", () 
                   const ticked = yield* Effect.exit(peer.tick());
                   if (Exit.isFailure(ticked)) {
                     failed.set(name, { failed: failure(ticked), step });
+                  } else if (step >= 2) {
+                    // The farewell came: it guesses no tick past the first
+                    // it lacks the turn for as it waits.
+                    expect(peer.app.time.tick).toBeLessThanOrEqual(begun + 60);
                   }
                 }
               }
