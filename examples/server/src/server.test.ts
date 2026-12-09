@@ -24,7 +24,7 @@ const folderOfItsOwn = Effect.acquireRelease(
 
 describe("the dedicated server", () => {
   it.live(
-    `hosts the meadow, keeps it across a restart beside a server of another room, and takes ${CROWD} players at once`,
+    `hosts the meadow, keeps it across a restart beside a server of another room, takes ${CROWD} players at once, and refuses a room that is not a plain file name`,
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -39,7 +39,7 @@ describe("the dedicated server", () => {
             crowd: CROWD,
             say: (line) => Effect.sync(() => said.push(line)),
           });
-          expect(said).toHaveLength(12);
+          expect(said).toHaveLength(13);
         })
       ),
     30_000

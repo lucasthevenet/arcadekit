@@ -27,23 +27,6 @@ const relay = process.argv[2] ?? "ws://localhost:8787";
 const room = process.argv[3] ?? "meadow";
 const folder = process.cwd();
 
-// The save is named after the room, so the room's name has to be a plain
-// file name: "a/b" would put it in a folder that may not be there, and
-// "../a" outside the working directory.
-if (
-  room === "" ||
-  room === "." ||
-  room === ".." ||
-  room.includes("/") ||
-  room.includes("\\") ||
-  room.includes("\0")
-) {
-  console.error(
-    `The server keeps its save in a file named after its room, and "${room}" is not a plain file name: name the room without "/" or "\\", and other than "." or "..".`
-  );
-  process.exit(2);
-}
-
 const main = Effect.gen(function* () {
   const server = yield* serve({ relay, room, folder });
   yield* Console.log(
@@ -69,5 +52,16 @@ const main = Effect.gen(function* () {
 });
 
 NodeRuntime.runMain(
-  Effect.scoped(main).pipe(Effect.provide(NodeSocket.layerWebSocketConstructor))
+  Effect.scoped(main).pipe(
+    // A room `serve` refuses is said in a sentence, and the server exits 2.
+    Effect.catchTag("ServerNotAFileName", (refused) =>
+      Effect.andThen(
+        Console.error(refused.message),
+        Effect.sync(() => {
+          process.exitCode = 2;
+        })
+      )
+    ),
+    Effect.provide(NodeSocket.layerWebSocketConstructor)
+  )
 );

@@ -5,7 +5,8 @@
  *
  * It keeps the game in a file named after its room, `<room>.save`: written
  * every five seconds as it runs, and when it stops, and read when it starts.
- * Two servers on two rooms in one folder keep two files. A server begun from
+ * Two servers on two rooms in one folder keep two files, and a room whose
+ * name is not a plain file name is refused. A server begun from
  * its save hears `Session.Resumed` on its first tick, and the meadow takes
  * away the bodies of the players of the run before, none of whom is in this
  * one.
@@ -16,7 +17,7 @@ import path from "node:path";
 
 import { Room, Session } from "@arcadekit/net";
 import { Save, Seed } from "arcadekit";
-import { Duration, Effect, Schedule, Semaphore } from "effect";
+import { Data, Duration, Effect, Schedule, Semaphore } from "effect";
 
 import { Meadow } from "./game.ts";
 
@@ -36,6 +37,28 @@ export interface Where {
   readonly folder: string;
 }
 
+/**
+ * A room whose name is not a plain file name, which `serve` refuses: it
+ * keeps its save in a file named after its room, and "a/b" would put it in a
+ * folder that may not be there, "../a" outside its folder.
+ */
+export class NotAFileName extends Data.TaggedError("ServerNotAFileName")<{
+  readonly room: string;
+}> {
+  override get message(): string {
+    return `The server keeps its save in a file named after its room, and "${this.room}" is not a plain file name: name the room without "/" or "\\", and other than "." or "..".`;
+  }
+}
+
+/** Whether `room` names a file of its own in a folder. */
+const plain = (room: string) =>
+  room !== "" &&
+  room !== "." &&
+  room !== ".." &&
+  !room.includes("/") &&
+  !room.includes("\\") &&
+  !room.includes("\0");
+
 /** Reads the save `file` holds, or undefined for a server never run before. */
 const load = (file: string) =>
   Effect.gen(function* () {
@@ -50,13 +73,17 @@ const load = (file: string) =>
  * meadow, from its save in `folder` if it has one. Its ticks run once `run`
  * does, and end when `run` is interrupted. When the scope closes, the server
  * writes its save, then leaves the game, which ends it for every player in
- * it.
+ * it. A room whose name is not a plain file name it refuses before it does
+ * anything, with `NotAFileName`.
  */
 export const serve = Effect.fnUntraced(function* ({
   relay,
   room,
   folder,
 }: Where) {
+  if (!plain(room)) {
+    return yield* new NotAFileName({ room });
+  }
   const file = path.join(folder, `${room}.save`);
   const saved = yield* load(file);
   const joined = yield* Room.join({ relay, room, me: SERVER });

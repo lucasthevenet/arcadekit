@@ -6,7 +6,8 @@
  * started again from its save, it has the world it had, and a player that
  * comes back finds what it left; and a second server, on another room in
  * the same folder, keeps a world and a save of its own across a stop and a
- * start.
+ * start; and a server on a room whose name is not a plain file name refuses
+ * to begin.
  *
  * `check.ts` runs it against a relay a person started, and `server.test.ts`
  * against one of its own. It dies on the first step that fails, and says
@@ -22,7 +23,7 @@ import { Deferred, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
 import { Place, inMeadow } from "./game.ts";
 import { play, servers } from "./player.ts";
 import type { Address } from "./player.ts";
-import { HZ, SERVER, serve } from "./server.ts";
+import { HZ, NotAFileName, SERVER, serve } from "./server.ts";
 import type { Server } from "./server.ts";
 
 /** The relay the flow runs against, and how many players come at once. */
@@ -396,4 +397,24 @@ export const flow = Effect.fnUntraced(function* ({
   yield* Effect.all([second.stop, besideAgain.stop], {
     concurrency: "unbounded",
   });
+
+  // Rooms whose names a save can't be named after: one in a folder of its
+  // own, and one outside the folder.
+  const unnamed = [`${room}/x`, `../${room}`];
+  const refusals = yield* Effect.forEach(unnamed, (name) =>
+    Effect.map(
+      Effect.exit(Effect.scoped(serve({ relay, room: name, folder }))),
+      (exit) =>
+        Exit.isFailure(exit)
+          ? Option.getOrUndefined(Exit.findErrorOption(exit))
+          : undefined
+    )
+  );
+  yield* holds(
+    refusals.every((refusal) => refusal instanceof NotAFileName),
+    `refuse a room that is not a plain file name as it begins: ${refusals.map((refusal) => refusal?.message ?? "no refusal").join(" | ")}`
+  );
+  yield* say(
+    `✓ a server on ${unnamed.map((name) => `"${name}"`).join(" or ")} refused to begin, before it joined the room or read a save: "${refusals[0]?.message}"`
+  );
 });
