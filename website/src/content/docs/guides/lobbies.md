@@ -1,252 +1,283 @@
 ---
 title: "Lobbies"
-description: "A lobby is where the peers of a game meet before it begins. Learn how peers that know only a room agree on who plays, a seed, the game's settings and each player's pick, and start the same game."
+description: "A lobby is where the players of a game a host orders gather between matches. Learn how its plugin holds the settings, each player's pick and who is ready in the game's world, begins a match, refuses a join, and gives each match randomness of its own."
 ---
 
-A **lobby** is where the peers of a game meet before it begins. Peers that know only the room agree there on who plays, a seed, the game's settings and what each player picked, and each makes its [session](sessions.md) from what they agreed, so every peer begins the same game.
+A **lobby** is where the players of a game a [host orders](sessions.md#let-one-peer-order-the-game) gather between matches: the game's settings, what each player picked, and who is ready. `Lobby.plugin` makes it a plugin of the game, and all it holds is in the game's world, so a save, a [recording](replays.md) and a peer that joins have it as they have any state. The game plays its matches in the same session, one after the other.
 
-## Meet in a lobby
+## Gather in a lobby
 
-```ts
-import { Lobby, Room, Session } from "@arcadekit/net";
-import { App, Driver, Plugin } from "arcadekit";
-import { Browser } from "arcadekit/Browser";
-import { Effect, Schema } from "effect";
+```ts title="party.ts"
+import { Lobby } from "@arcadekit/net";
+import { Action, App, Plugin, Singleton, State, View } from "arcadekit";
+import { Schema } from "effect";
 
-const Duel = App.define({ plugins: [Plugin.make("game/Game", {})] });
-const Settings = Schema.Struct({ map: Schema.String });
+export const Party = Lobby.plugin({
+  players: { min: 2, max: 4 },
+  settings: Schema.Struct({ map: Schema.String }),
+  pick: Schema.Struct({ hero: Schema.Literals(["knight", "mage"]) }),
+});
 
-// Only the room is the page's: the peer names itself, and gives no seed.
-const name = new URLSearchParams(location.search).get("room") ?? "lobby";
-
-const program = Effect.scoped(
-  Effect.gen(function* () {
-    const room = yield* Room.join({
-      relay: "wss://relay.example.com/rooms",
-      room: name,
-      me: crypto.randomUUID().slice(0, 8),
-    });
-    return yield* Driver.run(
-      Effect.gen(function* () {
-        const lobby = yield* Lobby.join(room, {
-          channel: "match-1",
-          players: 2,
-          settings: Settings,
-        });
-        yield* lobby.set({ map: "dunes" }); // any peer may, and the last set wins
-        yield* lobby.ready(); // ready for these settings, with whoever is here
-        const start = yield* lobby.start; // { me, others, seed, settings }
-        const session = yield* Session.make(Duel, { ...start, hz: 60 });
-        return yield* lobby.connect(session);
-      })
-    );
-  })
+// The match begins: spawn each player's hero on the map set last.
+const Spawn = State.onEnter(
+  Lobby.Phase,
+  "playing",
+  "arena/Spawn",
+  function* () {
+    const { players, picks, settings } = yield* Singleton.Read(Party.Held);
+    for (const name of players) {
+      console.log(`${name} plays a ${picks[name]?.hero} on ${settings?.map}`);
+    }
+  }
 );
 
-Browser.runMain(program, { target: document.querySelector("canvas")! });
+// The match is over: back to the lobby.
+export const Over = Action.define("arena/Over");
+const over = Action.handler(Over, function* () {
+  (yield* State.Setter(Lobby.Phase)).set("gathering");
+});
+
+export const Arena = App.define({
+  plugins: [
+    View.plugin,
+    Party,
+    Plugin.make("arena/Rules", { systems: [Spawn], handlers: [over] }),
+  ],
+});
 ```
 
-`Lobby.join(room, options)` opens a channel of its own in the room, and the lobby says what it has to say to the others on it. This peer is the room's `me`. `lobby.start` waits until each peer in the lobby is ready for the settings set last, when `players` lets that many play, and succeeds with what they agreed, in the words `Session.make` takes.
+```ts
+import { Room, Session } from "@arcadekit/net";
+import { Seed } from "arcadekit";
+import { Effect } from "effect";
+
+import { Arena, Party } from "./party.ts";
+
+const relay = "wss://relay.example.com/rooms";
+
+export const host = Effect.gen(function* () {
+  const room = yield* Room.join({ relay, room: "blue", me: "ada" });
+  const live = yield* Session.host(Arena, room, {
+    channel: "arena",
+    hz: 60,
+    entry: Party.entry,
+    admit: Party.admit,
+  }).pipe(Seed.withSeed(1));
+  yield* live.app.enqueue(Party.Set, { map: "dunes" });
+  yield* live.app.enqueue(Party.Pick, { hero: "knight" });
+  yield* live.app.enqueue(Party.Ready);
+  return live;
+});
+
+export const friend = Effect.gen(function* () {
+  const room = yield* Room.join({ relay, room: "blue", me: "grace" });
+  const live = yield* Session.join(Arena, room, {
+    channel: "arena",
+    host: "ada",
+    hz: 60,
+    entry: Party.entry,
+  });
+  yield* live.app.enqueue(Party.Pick, { hero: "mage" });
+  yield* live.app.enqueue(Party.Ready);
+  return live;
+});
+```
+
+Who is in the lobby is who is in the game. The lobby hears each peer come and go through `Session.Joined` and `Session.Left`, on the same tick on every peer, and a member's peer issues the lobby's actions as it issues any: from its app, or from its UI through the bridge.
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `channel` |  | The name of the lobby's channel in the room. Its session plays on the channel of this name with `"/session"` after it. Each match's lobby takes a name of its own |
-| `players` |  | How many peers play: a whole number, or the fewest and the most, `{ min: 2, max: 4 }`. The game begins with whoever is in the lobby, when that many may play |
-| `settings` | none | The schema of the game's settings. With one, the game begins only once a peer has set them. Without one, `start.settings` is `undefined` |
-| `pick` | none | The schema of what each peer picks for itself, such as its hero. With one, the game begins only once every player has picked. Without one, each pick is `undefined` |
+| `players` |  | How many peers play a match: a whole number from 1, or the fewest and the most, `{ min: 2, max: 4 }`. A match begins with every member, once that many may play |
+| `settings` | none | The schema of the game's settings. With one, a match begins only once a member has set them. Without one, the settings are `undefined` |
+| `pick` | none | The schema of what each member picks for itself. With one, a match begins only once every member has picked. Without one, each pick is `undefined` |
+| `leader` | `false` | Whether only the leader, the member in the lobby longest, sets the settings and begins a match |
+| `joinWhilePlaying` | `true` | Whether a peer may come in while a match plays. See [refuse a join](#refuse-a-join) |
 
-- A peer may set the settings at any time before the game begins, and the settings set last win, the same on every peer. A change of the settings takes back every peer's word that it is ready, so `lobby.ready()` is called again for the new ones.
-- `lobby.members` lists who is in the lobby, and `lobby.waitingFor` who isn't ready for the settings set last. A peer that leaves is out of the lobby, and one that comes later takes the seat.
-- Every peer gives a part of the seed, and the seed is a hash of every player's part and pick and the settings, so no one peer chooses it.
-- A peer that joins a room whose game has begun without it fails with `Lobby.Full`, caught by its tag, `"LobbyFull"`.
+- `Party.Held` is the singleton of what the lobby holds: `members`, the one in the lobby longest first, `settings`, `picks` by name, `ready`, `players`, and the match's `seed`. A system reads it as it reads any singleton, `yield* Singleton.Read(Party.Held)`.
+- A member that sets the settings takes back every member's word that it is ready, its own too, so each says `Party.Ready` again for the new ones. A pick takes back none.
+- The game hears who comes and goes as the events `Lobby.Joined` and `Lobby.Left`. The lobby handles `Session.Joined` and `Session.Left` itself, and an action has one handler, so a game with a lobby gives them none of its own.
+- The game lists `View.plugin` beside the lobby, which shows a UI the lobby. Without it, the game's type says it needs `View.Port`.
+- A program makes one lobby. A save names the singleton `"arcadekit/Lobby"`, and a program that made two would load a save, and a peer that joins, with the one made last. A game of two modes says which in its settings.
+
+## Begin a match
+
+A match begins at the end of the tick whose actions leave every member ready for the settings set last, as many as `players` lets play, the settings set when the game takes them, and a pick from each member when it takes one. Then each player gives its part of the match's randomness, which the lobby draws and sends for it, and once each has, the game enters `"playing"` of `Lobby.Phase`, on the same tick on every peer.
+
+- The game spawns the match in a hook of entering `"playing"`, runs its match's systems while it is, `System.runIf(State.is(Lobby.Phase, "playing"))`, and ends the match by entering `"gathering"` again, as it enters any [state](states.md).
+- Who plays is fixed as the match begins, `players`. A peer that comes in on the tick the last member says it is ready holds the match back, since it isn't ready. One that comes in after is a member, and plays the next match.
+- A player that leaves as its part comes is not waited for, and the match begins with the others.
+- While a match plays, the lobby refuses `Party.Set`, `Party.Pick`, `Party.Ready` and `Party.Begin`, with `Lobby.Refused`.
 
 ## Begin with whoever is here
 
-A game where a host opens the room and starts it takes a range of players, and its host calls `lobby.begin()`. The game begins at once with the peers in the lobby, the settings set last and what each player picked, ready or not, and every other peer's `lobby.start` succeeds with the same players, seed, settings and picks:
+A game where one player starts the match, ready or not, has it issue `Party.Begin`. The match begins with every member, at once:
 
 ```ts
-import { Lobby } from "@arcadekit/net";
-import type { Room } from "@arcadekit/net";
-import { Effect, Schema } from "effect";
-
-const Settings = Schema.Struct({ map: Schema.String });
-const Hero = Schema.Struct({ hero: Schema.Literals(["knight", "mage"]) });
-
-export const host = (room: Room.Room) =>
-  Effect.gen(function* () {
-    const lobby = yield* Lobby.join(room, {
-      channel: "match-1",
-      players: { min: 2, max: 4 },
-      settings: Settings,
-      pick: Hero,
-    });
-    yield* lobby.set({ map: "dunes" });
-    yield* lobby.pick({ hero: "knight" }); // each peer picks its own
-    // Once the player presses Start, with two to four in the room.
-    yield* lobby.begin();
-    const start = yield* lobby.start;
-    start.picks.get(room.me); // { hero: "knight" }
-    return start;
-  });
-```
-
-- `lobby.begin()` fails with `Lobby.Refused`, caught by its tag, `"LobbyRefused"`, when the lobby can't begin as it is. Its `reason` says why: `"too few"` or `"too many"` peers are in it, `"no settings"` for a game whose settings nobody has set, or `"no pick"` for a game that takes a pick a peer hasn't made.
-- Any peer may begin, and the lobby has no host of its own: a game lets one peer begin, such as the one that opened the room. Two peers that begin in the moment a peer joins or leaves can begin with other players, and their sessions stop with `Drift.Unlike`.
-- Once the game has begun, `lobby.begin()` does nothing.
-
-## Pick each player's own
-
-A value that is each player's, such as a hero or the name a player shows, is a pick. A game gives its schema as `pick`, each peer calls `lobby.pick(value)` for its own, and `lobby.picks` maps each peer in the lobby to what it picked, or to `undefined` while it hasn't. `start.picks` maps each player to its pick, the same on every peer.
-
-- A peer may pick again at any time before the game begins, and its later pick stands for the earlier. A pick takes back no peer's word that it is ready.
-- A pick travels in its JSON form, as the settings do.
-
-## Show the lobby
-
-The lobby reads what arrives every 20 milliseconds, from the moment the peer joins until the game begins, whether or not anything waits on `lobby.start`. `lobby.members`, `lobby.settings`, `lobby.picks` and `lobby.waitingFor` say what it read last. `lobby.changes` is a Stream of the room, `Lobby.Room`, which holds the four of them: the room now, then the room each time what one of them says changes:
-
-```ts
-import { Lobby } from "@arcadekit/net";
-import type { Room } from "@arcadekit/net";
+import { Action } from "arcadekit";
+import type { View } from "arcadekit";
 import { Effect, Stream } from "effect";
 
-const list = document.querySelector("ul")!;
+import { Party } from "./party.ts";
 
-export const meet = (room: Room.Room) =>
+const status = document.querySelector("output")!;
+
+// The page's Start button, and why the lobby refused it, if it did.
+export const start = (ui: View.Bridge<typeof Party.Begin>) =>
   Effect.gen(function* () {
-    const lobby = yield* Lobby.join(room, { channel: "match-1", players: 2 });
     yield* Effect.forkScoped(
-      Stream.runForEach(lobby.changes, ({ members, waitingFor }) =>
+      Stream.runForEach(ui.events(Action.rejected(Party.Begin)), ({ error }) =>
         Effect.sync(() => {
-          list.replaceChildren(
-            ...members.map((name) => {
-              const item = document.createElement("li");
-              const ready = !waitingFor.includes(name);
-              item.textContent = ready ? `${name}, ready` : name;
-              return item;
-            })
-          );
+          status.textContent = `Not yet: ${error.reason}`;
         })
       )
     );
-    return yield* lobby.start;
+    yield* ui.send(Party.Begin);
   });
 ```
 
-- The Stream ends once the game has begun, or can't.
-- A reader that falls behind gets the room as it is last, and none of the rooms between.
+`Party.Begin` is refused with `Lobby.Refused` when the lobby can't begin as it is. Its `reason` says why:
 
-## Connect the session through the lobby
+| `reason` | Why |
+| --- | --- |
+| `"too few"`, `"too many"` | That many members can't play a match |
+| `"no settings"` | Nobody has set the settings of a game that takes them |
+| `"no pick"` | A member hasn't picked, in a game that takes a pick |
+| `"begun"` | A match has begun, or its parts are being given |
+| `"not in the lobby"` | The action came from a peer that isn't a member: a server, or one that watches |
+| `"not the leader"` | A member that isn't the leader set the settings or began, with `leader: true` |
+| `"not asked"` | A part came that the lobby asked nobody for |
 
-`lobby.connect(session)` opens the session's channel, named after the lobby's, and connects the session to it as `Session.connect` does. A peer that hears the last word begins a moment before the others, and a player whose session comes to the channel late is sent again what the others' sessions said before. `lobby.connect` dies for a session made from anything but the lobby's start.
+With `leader: true`, only the member in the lobby longest sets the settings and begins. Any member picks and says it is ready. When the leader goes, the member in it longest after it leads.
 
-## Play the next match in the same room
+## Show the lobby
 
-A room outlives its matches. Each match meets in a lobby with a channel of its own:
+`Party.View` is a [view](ui.md) of `Lobby.Room`: `phase`, `"gathering"`, `"starting"` while the players give their parts, or `"playing"`; `members`, `leader`, `settings`, `picks`, `ready`, `players`, and `waitingFor`, the members that aren't ready while it gathers and the players that haven't given their part while it starts. A UI reads it through its bridge:
 
 ```ts
-import { Lobby } from "@arcadekit/net";
+import { Room, Session } from "@arcadekit/net";
+import { Driver } from "arcadekit";
+import { Effect, Stream } from "effect";
+
+import { Arena, Party } from "./party.ts";
+
+const list = document.querySelector("ul")!;
+
+export const page = Effect.gen(function* () {
+  const run = yield* Driver.start(
+    Effect.gen(function* () {
+      const room = yield* Room.join({
+        relay: "wss://relay.example.com/rooms",
+        room: "blue",
+        me: "grace",
+      });
+      return yield* Session.join(Arena, room, {
+        channel: "arena",
+        host: "ada",
+        hz: 60,
+        entry: Party.entry,
+      });
+    })
+  );
+  // A session's bridge, for a game that lists View.plugin.
+  const ui = run.ui!;
+  yield* Effect.forkScoped(
+    Stream.runForEach(ui.changes(Party.View), ({ members, waitingFor }) =>
+      Effect.sync(() => {
+        list.replaceChildren(
+          ...members.map((name) => {
+            const item = document.createElement("li");
+            item.textContent = waitingFor.includes(name)
+              ? name
+              : `${name}, ready`;
+            return item;
+          })
+        );
+      })
+    )
+  );
+  yield* ui.send(Party.Ready);
+});
+```
+
+A peer that comes in reads the lobby from its save, as it reads the rest of the world: it is shown the settings, the picks and who is ready on its first frame, though no action of the lobby reached it.
+
+## Refuse a join
+
+`Party.entry` and `Party.admit`, given to `Session.host` or to `open` of a game `Session.alone` began, refuse a peer that asks to come in once the lobby holds `players.max` members, with `Lobby.Refused` and `"too many"`. The peer gives `Party.entry` to `Session.join`, which fails with `Session.JoinRefused` whose `refusal` is that `Lobby.Refused`:
+
+```ts
+import { Session } from "@arcadekit/net";
 import type { Room } from "@arcadekit/net";
 import { Effect } from "effect";
 
-// A lobby, and the session it connects, on channels named after the match.
-const match = (room: Room.Room, name: string) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const lobby = yield* Lobby.join(room, { channel: name, players: 2 });
-      return yield* lobby.start;
-    })
-  );
+import { Arena, Party } from "./party.ts";
 
-export const twice = (room: Room.Room) =>
-  Effect.gen(function* () {
-    yield* match(room, "match-1");
-    yield* match(room, "match-2");
-  });
+const banner = document.querySelector("output")!;
+
+export const join = (room: Room.Room) =>
+  Session.join(Arena, room, {
+    channel: "arena",
+    host: "ada",
+    hz: 60,
+    entry: Party.entry,
+  }).pipe(
+    Effect.tapErrorTag("SessionJoinRefused", ({ refusal }) =>
+      Effect.sync(() => {
+        // "too many", or "begun" while a match plays.
+        banner.textContent = `The party said no: ${refusal?.reason ?? "no reason"}`;
+      })
+    )
+  );
 ```
 
-A name is one conversation. A peer still in the first match, its lobby and session open, goes on speaking under that match's names, and a lobby of the second under the same name would hear it: it would begin with the first match's players, or fail with `Lobby.Full`.
+- A peer that comes to watch is let in, and is in the lobby for nobody.
+- A peer may come in while a match plays, by default: it is a member of the lobby, sees the match as every peer does, and plays the next. With `joinWhilePlaying: false`, `admit` refuses it then with `"begun"`, so a party stays the players of its match. A player of the match that comes back under its name, after its page crashed, is let in either way.
+- A host's own `admit` that does more, such as check a ticket, calls `Party.admit` from it.
 
-## Bring the settings and picks into the game
+## Play the next match
 
-The lobby is outside the game, so the game learns what the peers agreed from an [action](events-and-actions.md), as it learns anything from outside. Each peer issues one action with the settings and its own pick, before it connects its session:
+The game ends a match by entering `"gathering"`. Coming back takes back every member's word that it is ready, keeps the settings and the picks, and lets go of who played: the next match begins as the first did, with whoever is in the lobby then. A game that counts its matches counts them in a singleton of its own.
+
+A game played alone, with `Session.alone`, gathers too: its player is the lobby's one member, and a game of `players: { min: 2, max: 4 }` waits for a friend. Once the game is [opened](sessions.md#play-alone-then-let-a-friend-in) with `Party.entry` and `Party.admit`, a friend joins, sees the lobby, and the two begin a match.
+
+## A match's randomness
+
+Each player gives a part of its match's randomness, 32 bits of its own `SecureRandom`, or of the platform's, as the match begins. The lobby mixes the parts with a draw of the world's own generator and seeds the world's generator with them, so every system that draws with `Random` in the match draws from what every player gave. The seed is `Party.Held`'s `seed`.
+
+- Two matches with the same parts draw differently, since the world's generator has drawn on between them.
+- A recording holds the parts, so it replays the match as it was.
+- With a host that orders, the last player to give its part has seen the others'. A host stamps who issued each action, so it can give any part it likes, and every peer checks every action but none can check where a part came from. A game whose players mustn't trust its host has it play no part, as a server does with `plays: false`.
+
+## A game every peer orders
+
+The lobby is a plugin of a game a host orders: in a game every peer orders, `Session.make`, nobody joins, so the lobby has no member. A game whose matches every peer orders gathers in a game a host orders, and each program makes the match from what the lobby holds as it enters `"playing"`, on a channel of its own in the same room:
 
 ```ts
-import { Lobby, Session } from "@arcadekit/net";
+import { Session } from "@arcadekit/net";
 import type { Room } from "@arcadekit/net";
-import { Action, App, Field, Plugin, Seed, Singleton } from "arcadekit";
-import { Effect, Schema } from "effect";
+import { App, Seed, Singleton } from "arcadekit";
+import { Effect } from "effect";
 
-const Settings = Schema.Struct({ map: Schema.String });
-const Kind = Schema.Literals(["knight", "mage"]);
-type Kind = typeof Kind.Type;
+import { Party } from "./party.ts";
 
-// What the game holds of the lobby: the map, and each player's hero by name.
-const Match = Singleton.define(
-  "duel/Match",
-  {
-    map: Field.json<string>(""),
-    heroes: Field.json<Readonly<Record<string, Kind>>>({}),
-  },
-  { map: "", heroes: {} }
-);
+const Duel = App.define({});
 
-class AlreadyIn extends Schema.TaggedError<AlreadyIn>()("AlreadyIn", {}) {}
-const Join = Action.define("duel/Join", {
-  payload: Schema.Struct({ map: Schema.String, hero: Kind }),
-  error: AlreadyIn,
-});
-const join = Action.handler(Join, function* ({ hero, map }, { from = "" }) {
-  const match = yield* Singleton.Write(Match);
-  if (from in match.heroes) {
-    return yield* AlreadyIn.make({});
-  }
-  match.map = map;
-  match.heroes = { ...match.heroes, [from]: hero };
-});
-const Duel = App.define({
-  plugins: [Plugin.make("duel/Rules", { handlers: [join] })],
-});
-
-export const play = (room: Room.Room) =>
+// `lobby` is the app of the game the players gathered in.
+export const match = (lobby: App.Any, room: Room.Room, name: string) =>
   Effect.gen(function* () {
-    const lobby = yield* Lobby.join(room, {
-      channel: "match-1",
-      players: 2,
-      settings: Settings,
-      pick: Schema.Struct({ hero: Kind }),
-    });
-    const { picks, seed, settings, ...peers } = yield* lobby.start;
-    const session = yield* Session.make(Duel, { ...peers, hz: 60 }).pipe(
-      Seed.withSeed(seed)
-    );
-    // This peer's own pick. Every peer applies every peer's.
-    yield* session.app.enqueue(Join, {
-      map: settings.map,
-      hero: picks.get(peers.me)?.hero ?? "knight",
-    });
-    return yield* lobby.connect(session);
+    const { players, seed } = yield* lobby.read(Singleton.Read(Party.Held));
+    const session = yield* Session.make(Duel, {
+      me: room.me,
+      others: players.filter((one) => one !== room.me),
+      hz: 60,
+    }).pipe(Seed.withSeed(seed));
+    return yield* Session.connect(session, room, { channel: name });
   });
 ```
 
-Every peer applies each of these actions on the same tick, and the handler reads who issued one from `from`. The log holds them, so a [recording](replays.md) replays the game with nothing given beside it, and a save holds what the handlers wrote.
-
-- Each peer issues its own pick and no other's. `from` is that peer's name on every peer, so no payload says whose hero it is.
-- The lobby agreed on the settings, so every peer's action carries the same ones. The handler writes them each time, and the world is the same after the first.
-- The actions apply on the game's first tick, or `delay` ticks later in a session with a `delay`. A game that must not play before every player is in keeps a [state](states.md) for it, such as `"choosing"`, and its handler enters `"playing"` once each player has joined.
-- A plugin's `setup` runs before any action, so it can't spawn what depends on a pick. Spawn a player's hero in the handler, or in a hook of the state it enters.
-- A game of one begins the same way, with `app.enqueue` on the app it made. See [use the app while it runs](running-a-game.md#use-the-app-while-it-runs).
-- A [`Resource`](plugins.md#configure-a-plugin-with-a-resource) that a layer provides would reach a `setup`, but no recording holds it, and a replay would need the same layer again.
-
-## What every peer agrees on
-
-The game begins on every peer with the same names, seed, settings and picks, before its first tick, and the sessions check it as they check any game: peers with other names stop with `Drift.Unlike`, and peers with another seed, other settings or other picks with `Drift.Drifted` on the state they begin from. See [detecting drift](detecting-drift.md).
-
-- A peer that joins or leaves in the moment the last player says it is ready can see the lobby otherwise than the others. A player says what it began with as it begins, and a peer that hears it begins with the same, or fails with `Lobby.Full` when it isn't among the players.
-- A player says it again whenever a peer speaks in the lobby or joins the room, for as long as its connection is open. A peer that lost the first saying, because its socket or the player's dropped, begins once the two hear each other again, and doesn't wait in the lobby for a game that began.
-- The lobby is outside the game. Nothing of it is in the world, a save or a replay. A game that uses its settings or picks [brings them in with an action](#bring-the-settings-and-picks-into-the-game).
+Every peer reads the same players and seed, from the same tick of the lobby's game. Each match takes a channel of its own, `"match-1"`, `"match-2"`, since a peer still in the first goes on speaking on its channel. The lobby's game sits in `"playing"` until a peer ends the match there, and the next match is made from another seed.
 
 ## Read more
 
-- [Sessions](sessions.md) and [rooms and relays](transports-and-relays.md).
-- [`Lobby`](/reference/net/Lobby) and [`Message`](/reference/net/Message) in the API reference.
+- [Sessions](sessions.md), [states](states.md) and [UI](ui.md).
+- [`Lobby`](/reference/net/Lobby) in the API reference.

@@ -17,7 +17,7 @@
  * A room is a value, which lasts as long as the scope it is joined in. It
  * goes over one socket, or whatever else carries bytes, and so does every
  * channel of it. A channel is a conversation of its own: a session plays
- * over one, with `Session.connect`, a lobby speaks over another, and what is
+ * over one, with `Session.connect`, the next match over another, and what is
  * said on one never reaches another. A room outlives the sessions played in
  * it.
  *
@@ -92,8 +92,8 @@ export interface Room {
 }
 
 /**
- * A channel of a room: what a session, a lobby or anything else that speaks
- * in the room says to the others with the same channel open. Its two calls
+ * A channel of a room: what a session or anything else that speaks in the
+ * room says to the others with the same channel open. Its two calls
  * don't wait, so a tick that uses them stays one synchronous step.
  *
  * Both fail with `Room.Closed` once the room's socket has closed for good,

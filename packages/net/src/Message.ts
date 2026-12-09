@@ -415,8 +415,8 @@ const NoticeSchema = Schema.fromJsonString(
  * member it is for if it is for one alone, the channel it is for, where the
  * sender is on that channel, and what it says there. A relay reads `from`,
  * to hold the sender to its name, and `to`, to pass it to that member
- * alone, and nothing else. What a session or a lobby says is in `bytes`,
- * which only the peers with the channel open read.
+ * alone, and nothing else. What a session says is in `bytes`, which only the
+ * peers with the channel open read.
  *
  * @category Schemas
  */

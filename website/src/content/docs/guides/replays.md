@@ -137,7 +137,7 @@ Whatever stops a replay, the error's `app` is the replay's app where it stopped.
 
 ## Compare two games
 
-The world has two hashes. `world.hash()` covers everything a simulation can tell apart, the game's time included: a hash check, a replay's `endHash`, a session's check for [drift](detecting-drift.md) and a lobby compare it. `world.hash({ time: false })` covers the same but the game's time, `Time`, which every tick moves on. A test that pauses a game compares that one:
+The world has two hashes. `world.hash()` covers everything a simulation can tell apart, the game's time included: a hash check, a replay's `endHash` and a session's check for [drift](detecting-drift.md) compare it. `world.hash({ time: false })` covers the same but the game's time, `Time`, which every tick moves on. A test that pauses a game compares that one:
 
 ```ts title="pause.test.ts"
 import { expect, it } from "@effect/vitest";

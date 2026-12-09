@@ -14,7 +14,8 @@
  * - `Room`: where a program meets other peers, with a channel for each
  *   thing that speaks there.
  * - `Hub`: a room in memory, for tests, with no socket.
- * - `Lobby`: where peers agree on who plays, a seed and settings first.
+ * - `Lobby`: the plugin of a game a host orders where its players gather
+ *   between matches.
  * - `Session`: one peer of a game, with the app it makes and steps.
  * - `Relay`: the rules of a server that passes messages on between peers.
  * - `Message`: what peers send each other, and its form in bytes.

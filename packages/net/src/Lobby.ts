@@ -9,7 +9,7 @@
  *     settings: Schema.Struct({ map: Schema.String }),
  *     pick: Schema.Struct({ hero: Schema.String }),
  *   })
- *   const Arena = App.define({ plugins: [Party, Rules] })
+ *   const Arena = App.define({ plugins: [View.plugin, Party, Rules] })
  *
  *   yield* ui.send(Party.Set, { map: "dunes" })
  *   yield* ui.send(Party.Pick, { hero: "knight" })

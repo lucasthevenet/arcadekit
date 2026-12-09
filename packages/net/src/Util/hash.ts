@@ -1,8 +1,9 @@
 /**
  * The hash of what peers compare as numbers: what a game simulates, and the
- * seed a lobby agrees on. It is built one 32-bit word at a time, with only
- * 32-bit integer arithmetic, so it is the same number on every machine and in
- * every JavaScript engine: MurmurHash3's steps, as `World.hash` takes them.
+ * seed a lobby mixes from its players' parts. It is built one 32-bit word at
+ * a time, with only 32-bit integer arithmetic, so it is the same number on
+ * every machine and in every JavaScript engine: MurmurHash3's steps, as
+ * `World.hash` takes them.
  */
 
 /** Folds one 32-bit word into a hash state. */
