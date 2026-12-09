@@ -443,7 +443,7 @@ export default defineConfig({
     {
       // Effect UI is experimental throughout: every API of it these files
       // use is marked so, and the binding and its example are built on it.
-      files: ["packages/effect-ui/**", "examples/page/**"],
+      files: ["packages/effect-ui/**", "examples/page/**", "examples/party/**"],
       rules: { "effecttsgo/experimental-api-usage": "off" },
     },
     {

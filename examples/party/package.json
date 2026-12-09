@@ -1,0 +1,30 @@
+{
+  "name": "@arcadekit/example-party",
+  "private": true,
+  "description": "A page that plays alone from its first frame, gathers a party of friends by a code, and plays a match a matchmaker finds",
+  "type": "module",
+  "scripts": {
+    "start": "vite",
+    "build": "vite build",
+    "matchmaker": "tsx --conditions=source src/matchmaking.ts",
+    "check": "vite build && tsx --conditions=source check.ts",
+    "typecheck": "bun check --no-script -p ."
+  },
+  "dependencies": {
+    "@arcadekit/effect-ui": "workspace:*",
+    "@arcadekit/net": "workspace:*",
+    "@effect/platform-browser": "~4.1.4",
+    "@effect/platform-node": "~4.1.4",
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
+    "arcadekit": "workspace:*",
+    "effect": "~4.1.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "playwright": "1.63.0",
+    "tsx": "^4.23.15",
+    "vite": "^8.3.5",
+    "ws": "^8.23.0"
+  }
+}

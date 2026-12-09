@@ -1,5 +1,6 @@
 {
   "examples/page/src/page.test.ts": 0.04,
+  "examples/party/src/party.test.ts": 5.76,
   "examples/server/src/server.test.ts": 8.75,
   "packages/arcadekit/test/App.test.ts": 0.05,
   "packages/arcadekit/test/Assets.test.ts": 0.73,
