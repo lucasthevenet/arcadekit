@@ -4193,9 +4193,13 @@ const scripted = Effect.fnUntraced(function* (
  * host sends them.
  */
 const halves = Effect.fnUntraced(function* (id: number) {
-  const host = yield* hosting(Hub.make(), "arena");
-  yield* walk({ step: () => {} }, [host], 5);
-  const bytes = Save.encode(yield* Save.make(host.app));
+  const bytes = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const host = yield* hosting(Hub.make(), "arena");
+      yield* walk({ step: () => {} }, [host], 5);
+      return Save.encode(yield* Effect.orDie(Save.make(host.app)));
+    })
+  );
   const half = Math.ceil(bytes.length / 2);
   return yield* Effect.forEach([0, 1], (at) =>
     Effect.map(

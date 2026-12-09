@@ -650,19 +650,18 @@ export const order = <E, HU>(
    */
   const bygone = (peer: string, bytes: Uint8Array) => {
     const kind = kindOf(bytes);
-    const word =
+    // The ask the word names, if it names one.
+    const under: Exit.Exit<number | undefined, Message.Invalid> | undefined =
       kind === "played"
-        ? Message.decodePlayed(bytes)
+        ? Exit.map(Message.decodePlayed(bytes), () => undefined)
         : kind === "have"
-          ? Message.decodeHave(bytes)
+          ? Exit.map(Message.decodeHave(bytes), ({ id }) => id)
           : kind === "ask"
-            ? Message.decodeAsk(bytes)
+            ? Exit.map(Message.decodeAsk(bytes), ({ id }) => id)
             : undefined;
-    if (word !== undefined && Exit.isSuccess(word) && due(told, peer)) {
-      going.push({
-        peer,
-        ...("id" in word.value ? { id: word.value.id } : {}),
-      });
+    if (under !== undefined && Exit.isSuccess(under) && due(told, peer)) {
+      const id = under.value;
+      going.push({ peer, ...(id === undefined ? {} : { id }) });
     }
   };
 
