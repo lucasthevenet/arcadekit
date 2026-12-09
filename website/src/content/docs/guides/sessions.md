@@ -331,6 +331,77 @@ A host lets in every peer that asks, unless it has `admit`.
 - Taking the save costs the host that tick. On the machine these were measured on, under Bun, the host's longest tick while a peer came in was 1 to 4 ms for a save of 304 KB, 6 to 7 ms for 3.2 MB, and 12 to 16 ms for 6.4 MB. Through the example relay on that machine, a peer was in with a save of 304 KB in 44 to 82 ms, and of 3.2 MB in 208 to 310 ms.
 - 48 peers with names as long as a relay lets them be, asking within one second over a hub that held frames up to 6 steps, were all in by the 39th tick.
 
+## Play alone, then let a friend in
+
+```ts
+import { Room, Session } from "@arcadekit/net";
+import { Action, App, Driver, Plugin, Seed } from "arcadekit";
+import { Browser } from "arcadekit/Browser";
+import { Effect, Schema } from "effect";
+
+const Move = Action.define("game/Move", {
+  payload: Schema.Struct({ dx: Schema.Int }),
+});
+const move = Action.handler(Move, function* ({ dx }, { from }) {
+  // Move the hero of `from`.
+});
+const joined = Action.handler(Session.Joined, function* (_, { from }) {
+  // Give `from` a hero.
+});
+const left = Action.handler(Session.Left, function* ({ vanished }, { from }) {
+  // Take the hero of `from` away.
+});
+const Duel = App.define({
+  plugins: [Plugin.make("game/Game", { handlers: [move, joined, left] })],
+});
+const relay = "wss://relay.example.com/rooms";
+const invite = document.querySelector<HTMLButtonElement>("#invite")!;
+
+// Ada plays from the menu at once, alone, and invites a friend when she
+// likes: the same game goes on.
+const ada = Effect.gen(function* () {
+  const run = yield* Driver.start(
+    Session.alone(Duel, { me: "ada", hz: 60 }).pipe(Seed.withSeed(1))
+  );
+  yield* Effect.callback<void>((resume) => {
+    invite.onclick = () => {
+      resume(Effect.void);
+    };
+  });
+  const room = yield* Room.join({ relay, room: "blue", me: "ada" });
+  yield* run.app.open(room, { channel: "duel" });
+  return yield* run.join;
+}).pipe(Effect.scoped);
+
+Browser.runMain(ada, { target: document.querySelector("canvas")! });
+
+// Her friend joins it, as any game a host orders.
+const grace = Effect.gen(function* () {
+  const room = yield* Room.join({ relay, room: "blue", me: "grace" });
+  return yield* Session.join(Duel, room, {
+    channel: "duel",
+    host: "ada",
+    hz: 60,
+  });
+});
+```
+
+`Session.alone` begins a game a host orders with no room: its player plays it alone until `open` lets others in, on a room it joins then. It is the game `Session.host` begins, with the same plugin and handlers: the host issues `Session.Joined` from itself on its first tick, its player's moves go on its ticks through `app.enqueue`, and a friend joins with `Session.join` as into any game a host orders. `Session.host(game, room, options)` is `Session.alone` opened at once on `room`, for a server and for a program that has its room first. It returns the same connection, which may be shut, played alone and opened again.
+
+- `open(room, options)` takes what `Session.host` takes for others: `channel`, `alike`, `awayFor`, `entry` and `admit`. The app goes on as it was, the same object, with the same world, the same entities and its ticks counted on. `open` saves and loads nothing; a peer that comes in costs a save, as with any host.
+- Alone, the game opens no channel and says nothing. A friend that asked before it opened comes in as soon as its join hears the channel open: over a hub whose frames take a tick, 3 ticks after `open`.
+- `room` is the room the game is open on, or undefined while it is played alone. A page reads it between ticks to offer "Invite a friend" or "Close the party".
+- `shut` closes the party. Each peer in the game is told the host no longer counts it, and its tick fails with `Session.Dropped` when that reaches it, within a few ticks. A friend cut off as the game is shut, or whose channel says the host went before the word arrives, fails with `Session.AwayTooLong` after its `awayFor` instead. The host issues `Session.Left` from each, vanished, on its next tick, refuses each that asks, interrupts its `admit`, closes the channel, and goes on alone. The game may be opened again, on the same room or another.
+- What uses the channel or changes it takes its turn: a tick open to others, and `open`, `shut`, `leave` and `close` called from a page's button, between ticks or from another fiber. Each waits for a tick open to others in flight and for the others before it, and returns once done: the game is open when `open` returns, and shut when `shut` returns, so a party's scope lets its room go after its `shut`.
+- The game's own handler or system can't wait, and an `open` or a `shut` it calls uses no channel: it returns at once, and `room` says at once what it asked for. The game's ticks make it so. In a tick of a game open to others, it takes effect as the tick ends, once the tick has sent all it made, and an `open` after a `shut` opens then: a handler moves the party to another channel or room in one tick. In a tick played alone, which uses no channel, or in a frame drawn between ticks, it takes effect before the next tick runs. A handler that shuts the game doesn't let the room go in that tick, whose channel the tick still uses. A `leave` a handler calls sends its farewell at once. A `close` it calls closes the connection at once: the tick dies of it when the game is open to others, or is to be, and each tick after it dies.
+- The room must last as long as the game is open on it: a tick after the room is let go dies. A party in a scope shorter than the game's shuts before that scope ends.
+- A room that closes for good while the game is open leaves it alone, as `shut` does, saying nothing. The player plays on; each friend's game ends with `Session.AwayTooLong` after its `awayFor`; and `open` may be called again with another room. A game `Session.host` made for its room fails with `Room.Closed` instead, on that room and on each it is opened on later, and `shut` then lets it go on alone.
+- `open` dies when `room.me` isn't the host's `me`, on a game that is open already or is to be, on a connection that was closed, on a game its player left with `leave`, and on a channel's name or an `alike` too long, as `Session.host` does. One a handler calls opens later, as its tick ends or before the next runs, and the tick that opens it dies when the room has a channel of that name open already.
+- A tick played alone runs all its player issued before it, of any size. Once the game is open, what a turn can't carry goes on the next ticks, and an action too large for a turn alone kills the tick it lands on: one issued since it opened, or one issued alone that no tick played alone ran before `open`.
+- The host's recording plays back alone with `Replay.verify`, across all of it: alone, open, peers coming and going, shut and open again. So does each friend's, from its save.
+
+A game that is never played with others is simpler with `Driver.run(game)`. A tick played alone costs about what the same game's tick costs under `App.make`, since it makes no turn and measures nothing. On the machine these were measured on, under Node, a game of 1,000 entities, two systems and an action from its player on each tick took 35.5 µs a tick played alone, 34.5 µs under `App.make`, and 92 µs open with nobody in, which makes a turn of each tick and sends it. `packages/net/bench/net.ts` measures the three, as `appTick`, `hostAlone` and `hostOpen`.
+
 ## Keep playing in a background tab
 
 ```ts sketch

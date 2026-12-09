@@ -82,17 +82,21 @@
  * One peer may order the game instead, a player's or a server's, its host:
  * each other peer sends the host what its player issued, and the host runs
  * each tick with it and sends every peer what the tick held. No peer waits
- * for another, and the host waits for nobody. The host begins alone, with
- * `Session.host`, and every other peer comes in with `Session.join`, at its
- * first tick or at any later one, and goes when it likes. The game hears it
- * through two actions, `Session.Joined` and `Session.Left`. Each other peer
- * runs ahead of the host's turns with what its own player issued, so that
- * its player sees each of its moves on the next tick, and names the tick to
- * the host, which puts the move there. A turn that holds another player's
- * move sends it back, as above.
+ * for another, and the host waits for nobody. The host begins the game
+ * with `Session.host` on a room it has, or with `Session.alone` and no room,
+ * to play it alone until it opens it to others. Every other peer comes in
+ * with `Session.join`, at its first tick or at any later one, and goes when
+ * it likes. The game hears it through two actions, `Session.Joined` and
+ * `Session.Left`. Each other peer runs ahead of the host's turns with what
+ * its own player issued, so that its player sees each of its moves on the
+ * next tick, and names the tick to the host, which puts the move there. A
+ * turn that holds another player's move sends it back, as above.
  *
  *   const live = yield* Session.host(Arena, room, { channel: "arena", hz: 30 })
  *     .pipe(Seed.withSeed(1))
+ *   // or alone, from a menu, and opened to others later
+ *   const live = yield* Session.alone(Arena, { me: "ada", hz: 30 }).pipe(Seed.withSeed(1))
+ *   yield* live.open(room, { channel: "arena" })
  *   // on each other peer
  *   const live = yield* Session.join(Arena, room, { channel: "arena", host: "server", hz: 30 })
  */
@@ -118,7 +122,8 @@ import {
 import type * as Drift from "./Drift.ts";
 import * as Message from "./Message.ts";
 import type * as Room from "./Room.ts";
-import { connection, link, overlong } from "./Session/connection.ts";
+import { connection, hosting, link, overlong } from "./Session/connection.ts";
+import type { Host } from "./Session/connection.ts";
 import {
   CHANNEL,
   FRAME,
@@ -127,6 +132,7 @@ import {
   madeLength,
 } from "./Session/frame.ts";
 import { follow, order } from "./Session/host.ts";
+import type { Door } from "./Session/host.ts";
 import { asking, fits } from "./Session/join.ts";
 import { build as buildPeer } from "./Session/peer.ts";
 import { add, addString, finish } from "./Util/hash.ts";
@@ -727,12 +733,12 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    */
   readonly leave: Effect.Effect<boolean>;
   /**
-   * Closes the session it connected, then its channel, so the others on it
+   * Closes the session it connected and its channel, so the others on it
    * hear that this peer went. The room stays open, for whatever the program
    * does in it next. Closing the scope the connection was made in does the
    * same, and closing it again does nothing. `Driver.run` closes it when it
    * ends. A `tick` or a `leave` after it dies, and says the connection is
-   * closed.
+   * closed. Close it between ticks: a tick it is closed in dies.
    */
   readonly close: Effect.Effect<void>;
 }
@@ -845,11 +851,12 @@ export const Joined = Action.define("arcadekit/Session.Joined");
  * The action the host of a game issues when a peer goes from it, from that
  * peer: once the peer has left with `leave` and its last actions are on the
  * turns, after them, with `vanished: false`; or once it got nowhere for
- * `awayFor`, or comes in again under its name after a crash, with
- * `vanished: true`. A handler of the game takes the player's things away
- * there, or puts a bot in its place. The host issues it only for a game that
- * handles it, for a peer that came into its game, not to watch, whether the
- * game handles `Session.Joined` too or not, and no other peer can issue it.
+ * `awayFor`, comes in again under its name after a crash, or its host shut
+ * the game to others, with `vanished: true`. A handler of the game takes the
+ * player's things away there, or puts a bot in its place. The host issues it
+ * only for a game that handles it, for a peer that came into its game, not
+ * to watch, whether the game handles `Session.Joined` too or not, and no
+ * other peer can issue it.
  *
  * @category Actions
  */
@@ -936,38 +943,23 @@ export interface Asking<Hello = undefined, E = never, HU = never> {
 }
 
 /**
- * Options for the host of a game: how its game starts, as `App.make` takes
- * it, the channel of the room it plays on, how many ticks a second, and who
- * it lets in.
+ * Options for a game a host begins alone: how it starts, as `App.make` takes
+ * it, the host's name, how many ticks a second, and whether its player
+ * plays.
  *
- * @typeParam Hello What a peer says as it asks to come in.
- * @typeParam Refusal What `admit` may refuse it with.
- * @typeParam R What `admit` needs, which `Session.host` needs in its place.
  * @category Options
  */
-export interface HostOptions<
+export interface AloneOptions<
   SV extends Save.Save | undefined = undefined,
-  Hello = undefined,
-  Refusal = never,
-  R = never,
-  E = never,
-  HU = never,
 > extends App.StartOptions<SV> {
   /**
-   * The name of the channel of the room the game is played on, the same on
-   * the host and every peer that joins it. It takes 1,024 bytes at most, so
-   * that a relay takes each frame said on it.
+   * The host's name: the `from` of what its player issues, and what its
+   * frame and input systems read with `yield* Me`. A room the game is opened
+   * on knows the host by it.
    */
-  readonly channel: string;
+  readonly me: string;
   /** The ticks per second the game runs at, as every peer that joins gives it. */
   readonly hz: number;
-  /**
-   * What the game's data is, as `Options.alike` says. A peer that joins with
-   * another is refused with `Drift.Unlike`. It goes in a frame beside the
-   * host's name, so that a relay takes it: it takes about 61,400 bytes at
-   * most, less what the name takes.
-   */
-  readonly alike?: string;
   /**
    * Whether the host's own player is in the game, `true` by default: it is
    * from the first tick, on which the host issues `Session.Joined` from
@@ -975,6 +967,39 @@ export interface HostOptions<
    * app issues is dropped.
    */
   readonly plays?: boolean;
+}
+
+/**
+ * Options for opening a game a host orders to others: the channel of the
+ * room it is played on, what the game's data is, how long a peer may get
+ * nowhere, and who comes in.
+ *
+ * @typeParam Hello What a peer says as it asks to come in.
+ * @typeParam Refusal What `admit` may refuse it with.
+ * @typeParam R What `admit` needs, which opening the game needs in its
+ *   place.
+ * @category Options
+ */
+export interface OpenOptions<
+  Hello = undefined,
+  Refusal = never,
+  R = never,
+  E = never,
+  HU = never,
+> {
+  /**
+   * The name of the channel of the room the game is played on, the same on
+   * the host and every peer that joins it. It takes 1,024 bytes at most, so
+   * that a relay takes each frame said on it.
+   */
+  readonly channel: string;
+  /**
+   * What the game's data is, as `Options.alike` says. A peer that joins with
+   * another is refused with `Drift.Unlike`. It goes in a frame beside the
+   * host's name, so that a relay takes it: it takes about 61,400 bytes at
+   * most, less what the name takes.
+   */
+  readonly alike?: string;
   /**
    * How long, in milliseconds of the host's ticks, a peer in its game may
    * get nowhere before the host issues `Session.Left` from it, vanished, and
@@ -1027,7 +1052,8 @@ export interface HostOptions<
    * `awayFor`.
    *
    * One that dies refuses the peer with no reason, a `Session.JoinRefused`
-   * whose `refusal` is undefined, and the host logs the defect.
+   * whose `refusal` is undefined, and the host logs the defect. One that
+   * runs as the host shuts its game is interrupted.
    */
   readonly admit?: (
     asking: Asking<NoInfer<Hello>, E, HU>
@@ -1035,9 +1061,394 @@ export interface HostOptions<
 }
 
 /**
- * Begins a game this peer orders, its host, alone, on a channel of a room
- * it opens, and returns the connection a driver steps. Every other peer comes
- * into it with `Session.join`, whenever it likes. `me` is `room.me`.
+ * Options for the host of a game made for its room: how its game starts, as
+ * `App.make` takes it, how many ticks a second, whether its player plays,
+ * and what opening the game takes, as `Session.alone` and `open` take them.
+ *
+ * @typeParam Hello What a peer says as it asks to come in.
+ * @typeParam Refusal What `admit` may refuse it with.
+ * @typeParam R What `admit` needs, which `Session.host` needs in its place.
+ * @category Options
+ */
+export interface HostOptions<
+  SV extends Save.Save | undefined = undefined,
+  Hello = undefined,
+  Refusal = never,
+  R = never,
+  E = never,
+  HU = never,
+>
+  extends App.StartOptions<SV>, OpenOptions<Hello, Refusal, R, E, HU> {
+  /** The ticks per second the game runs at, as every peer that joins gives it. */
+  readonly hz: number;
+  /** Whether the host's own player is in the game, as `AloneOptions.plays` says. */
+  readonly plays?: boolean;
+}
+
+/**
+ * The connection of the host of a game, which `Session.alone` begins with no
+ * room and `Session.host` begins open on one: what a driver steps, and the
+ * door the game opens to others by, and shuts again. The app is the same
+ * object open or alone, and the game goes on through both: the same world,
+ * the same entities, and its ticks counted on.
+ *
+ *   const live = yield* Session.alone(Arena, { me: "ada", hz: 30 }).pipe(Seed.withSeed(1))
+ *   yield* live.open(room, { channel: "arena" })  // a friend may come in
+ *   yield* live.shut                              // alone again
+ *
+ * Alone, it is a host with nobody else in its game: `peers` is its own
+ * player, `waitingFor` and `away` are empty, every tick is `confirmed`, and
+ * `stats` count nothing of others.
+ *
+ * What uses the game's channel, or changes it, takes its turn, one at a
+ * time: a tick open to others, and an `open`, a `shut`, a `leave` or a
+ * `close` called between ticks or from another fiber, as a page's button
+ * is. Each waits for the one before it, a tick in flight among them, and
+ * returns once done: when `open` returns, the game is open, and when `shut`
+ * returns, it is shut. One of those four interrupted as it waits for its
+ * turn does nothing, and once it has its turn it runs whole.
+ *
+ * The game's own code, a handler or a system, can't wait for a turn, and an
+ * `open` or a `shut` it calls uses no channel: it returns at once, and says
+ * where the game is to be, which `room` shows from then. The
+ * game's ticks make it so. A tick that begins with the game open to others,
+ * or to be, has the turn, and makes what its own code asks as it ends. A
+ * tick that begins with the game played alone, and to stay so, uses no
+ * channel and waits for no turn: what its own code asks, as what a frame
+ * drawn between ticks asks, the next tick makes before it runs, at the
+ * latest. Another call's turn shuts what is to be shut as it ends, and
+ * opens nothing the game's own code asked for. A `leave` or a `close` that
+ * the game's own code calls runs at once, in the app's run: the `leave`
+ * sends its farewell there, and the `close` closes the connection there.
+ * The tick it is called in dies of it when the game is open to others, or
+ * is to be, and each tick after it dies.
+ *
+ * @typeParam E What a tick of its app can fail with.
+ * @typeParam HU The actions its handlers accept.
+ * @typeParam X What else its tick can fail with: `Room.Closed`, for a game
+ *   `Session.host` made for its room.
+ * @category Models
+ */
+export interface Hosting<E = never, HU = never, X = never> extends Omit<
+  Connected<E, HU>,
+  "tick"
+> {
+  /**
+   * Hands the game what arrived on its channel, if it is open, runs its
+   * tick, and sends what it produced, as a host's tick does. It succeeds
+   * with true once the tick ran, and with false once its player left. It
+   * fails with what a tick of its app fails with, with `Save.Refused` when a
+   * peer comes in and the game can't be saved for it, and, for a game
+   * `Session.host` made, with `Room.Closed` once the room it is open on
+   * closes for good. A host waits for nobody and never drifts, and a room
+   * that closes for good under a game `Session.alone` began leaves it alone:
+   * none of that fails its tick.
+   */
+  readonly tick: () => Effect.Effect<boolean, E | Save.Refused | X>;
+  /**
+   * The room the game is open to others on, or undefined while it is played
+   * alone: before `open`, after `shut` and `close`, and, for a game
+   * `Session.alone` began, once the room it was open on closed for good. A
+   * page reads it between ticks, to offer to invite a friend, or to close
+   * the party.
+   *
+   *   live.room === undefined ? "Invite a friend" : "Close the party"
+   *
+   * It says where the game is to be: once each call has returned, where it
+   * is. An `open` or a `shut` that a handler or a system calls shows in it
+   * at once, though the game's ticks make it so: the tick it is called in
+   * as it ends, or the next before it runs.
+   */
+  readonly room: Room.Room | undefined;
+  /**
+   * Opens the game to others on a channel of `room`, which it opens. From
+   * then on every peer that asks comes in with `Session.join`, as into any
+   * game a host orders, as `admit` says, with a save of the game as it is
+   * then: the app goes on as it was, and `open` saves and loads nothing. It
+   * says nothing until a peer asks, and a peer that asked before comes in
+   * as soon as its join hears the channel open: it asks at once, and the
+   * host lets it in on the tick it hears it, as `admit` says.
+   *
+   *   yield* live.open(room, { channel: "party" })
+   *
+   * The game is open on `room` until `shut`, and the room must last as long:
+   * a tick after the room is let go dies, as its channel's calls do. A party
+   * shorter than the game shuts before its room goes.
+   *
+   *   yield* Effect.scoped(
+   *     Effect.gen(function* () {
+   *       const room = yield* Room.join({ relay, room: "blue", me: "ada" })
+   *       yield* live.open(room, { channel: "party" })
+   *       yield* partyIsOver  // the page's "Close the party"
+   *       yield* live.shut    // before the room goes
+   *     })
+   *   )
+   *
+   * Once the room's socket closes for good, a game `Session.alone` began
+   * goes on alone: the tick that finds it lets go of every peer, as `shut`
+   * does, saying nothing, and closes the channel, and the game may be opened
+   * again, on another room. A game `Session.host` made fails its tick with
+   * `Room.Closed` then, on its first room and on each it is opened on later:
+   * `shut` lets it go on alone.
+   *
+   * Called between ticks or from another fiber, it waits for its turn, and
+   * returns once the game is open. Called from a handler or a system, it
+   * returns at once, and opens nothing itself. Called in a tick played
+   * alone, or in a frame, the game opens before its next tick runs. Called
+   * after a `shut` in a tick of a game open to others, it opens as that tick
+   * ends, after the shut: a handler moves the party to another channel or
+   * room so, in one tick.
+   *
+   * **Gotchas**
+   *
+   * - It dies when `room.me` isn't the name the game was begun with, `me`:
+   *   the room carries the host's actions under the room's name.
+   * - It dies when the channel's name takes more than 1,024 bytes, and when
+   *   its `alike` makes what it says it was made with take more than a
+   *   frame, about 61,400 bytes less what `me` takes, as `Session.host`
+   *   does.
+   * - It dies on a game that is open already, or is to be, as `room` says
+   *   when it is called and again when its turn comes; on a connection that
+   *   was closed; and on a game its player left with `leave`, which nobody
+   *   can come into.
+   * - One that a handler or a system calls opens the channel later, and the
+   *   tick that opens it dies when the room can't: it has a channel of that
+   *   name open already, say, which the call couldn't know. That is the tick
+   *   it was called in, as it ends, or the next, before it runs. The game
+   *   goes on alone after, and may be opened again.
+   * - Its player's action too large for a turn alone, more than 61,374
+   *   bytes with its name, kills the tick it lands on once the game is open:
+   *   one issued since it opened, or one issued alone that no tick played
+   *   alone ran before it opened.
+   */
+  readonly open: <Hello = undefined, Refusal = never, R = never>(
+    room: Room.Room,
+    options: OpenOptions<Hello, Refusal, R, E, HU>
+  ) => Effect.Effect<void, never, R>;
+  /**
+   * Shuts the game to others, and goes on alone: it tells each peer in its
+   * game that it no longer counts it, as the host's `leave` does, and issues
+   * `Session.Left` from each, vanished, on its next tick, for a game that
+   * handles it. It refuses with no reason each peer that asks, and closes
+   * the channel, so the others on the room hear that it went from it. Then
+   * the game may be opened again, on the same room or another. Shutting a
+   * game played alone does nothing.
+   *
+   *   yield* live.shut
+   *
+   * A peer's tick fails with `Session.Dropped` when the farewell reaches it,
+   * within a few ticks. One that is cut off as the game is shut, or whose
+   * channel says the host went before the farewell arrives, fails with
+   * `Session.AwayTooLong` after its `awayFor` instead.
+   *
+   * Called between ticks or from another fiber, it waits for its turn, and
+   * returns once the game is shut: the channel is closed whatever the
+   * farewell met on its way, a room let go or closed for good among it, and
+   * the room may be let go then. Called from a handler or a system, it
+   * returns at once, `room` is undefined from then, and the game shuts as the
+   * tick ends: the tick sends all it made, then the farewell. Called from a
+   * frame drawn between ticks, it shuts before the next tick runs, at the
+   * latest. A `shut` after an `open` in one tick undoes it, and nothing
+   * opens.
+   *
+   * **Gotchas**
+   *
+   * - A handler or a system that shuts the game must not let its room go in
+   *   the same tick: the game shuts only as the tick ends, and the tick dies
+   *   when it sends on the channel then, as any channel used after its room
+   *   is let go does. The game is shut all the same, and may be opened
+   *   again.
+   */
+  readonly shut: Effect.Effect<void>;
+}
+
+/**
+ * Begins a game a host orders, with no room, and returns the connection a
+ * driver steps: its player plays it alone until `open` lets others in. It
+ * opens no channel and says nothing. The game is the one `Session.host`
+ * begins, with the same plugin and handlers: the host issues
+ * `Session.Joined` from itself on its first tick, and its player's actions
+ * go on its ticks as with others.
+ *
+ *   const live = yield* Session.alone(Arena, { me: "ada", hz: 30 }).pipe(Seed.withSeed(1))
+ *   yield* Driver.frames(live)
+ *   // later, from the page's "Invite a friend"
+ *   yield* live.open(room, { channel: "arena" })
+ *
+ * A tick played alone puts all its player issued on that tick, however
+ * much, where a host open to others puts on the next ticks what a turn
+ * can't carry. It runs the app's tick, and makes no turn and measures
+ * nothing for one: it costs what a tick of `App.make`'s app costs, and a
+ * few per cent more. On the machine it was measured on, a game of 1,000
+ * entities, two systems and an action from its player on each tick took
+ * 35.5 µs a tick alone, 34.5 µs under `App.make`, and 92 µs open with
+ * nobody in. A game that is never opened to others is simpler with
+ * `Driver.run(game)`.
+ *
+ * It fails as `App.make` fails.
+ *
+ * **Gotchas**
+ *
+ * - The Effect it returns dies when its `hz` isn't a finite number above 0,
+ *   and when it is given no seed and no save.
+ * - A tick played alone runs an action of any size that its player issued
+ *   before it. Once the game is open, one too large for a turn alone, more
+ *   than 61,374 bytes with its name, kills the tick it lands on, as on
+ *   `Session.host`'s: one issued since it opened, or one issued alone that
+ *   no tick played alone ran before `open`.
+ *
+ * @category Running
+ */
+export const alone = <
+  S extends App.Systems = readonly [],
+  H extends App.Handlers = readonly [],
+  P extends App.Plugins = readonly [],
+  SV extends Save.Save | undefined = undefined,
+>(
+  game: App.Game<S, H, P>,
+  options: AloneOptions<SV>
+): Effect.Effect<
+  Hosting<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P> | Scope.Scope
+> =>
+  Effect.map(
+    begin("Session.alone", game, options, false),
+    // A host waits for nobody and never drifts, and a game begun alone goes
+    // on alone when its room closes for good: its tick fails with none of
+    // what a connection's does but its app's and a save's.
+    (live): Hosting<App.TickError<S, P>, App.AllHandlers<H, P>> =>
+      live as Hosting<App.TickError<S, P>, App.AllHandlers<H, P>>
+  );
+
+/**
+ * Begins the game a host orders, alone, as `maker`, and returns its
+ * connection. A game made `forGood` for its room fails with `Room.Closed`
+ * once that room closes for good: any other goes on alone.
+ */
+const begin = <
+  S extends App.Systems,
+  H extends App.Handlers,
+  P extends App.Plugins,
+  SV extends Save.Save | undefined,
+>(
+  maker: string,
+  game: App.Game<S, H, P>,
+  options: AloneOptions<SV>,
+  forGood: boolean
+): Effect.Effect<
+  Host<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
+  App.External<S, H, P> | Scope.Scope
+> =>
+  Effect.gen(function* () {
+    type E = App.TickError<S, P>;
+    type HU = App.AllHandlers<H, P>;
+    const { hz, me } = options;
+    yield* hertz(hz);
+    // What the host's player issued and has not put on a tick yet.
+    const issued: Message.Issued[] = [];
+    const defined = defines(game);
+    // Nothing an interruption could slip between the app and its closing:
+    // the app is made as interruptibly as the caller runs, and its close is
+    // the connection's before anything can interrupt it.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const reins = yield* restore(
+          seeded(
+            maker,
+            options,
+            App.steer(game, {
+              ...options,
+              issued: (name, payload) => {
+                issued.push({ name, payload });
+              },
+            })
+          )
+        );
+        const hosted = order(reins, issued, {
+          me,
+          hz,
+          plays: options.plays ?? true,
+          handles: new Set(handledBy(game)),
+        });
+        const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+        const door = <Hello, Refusal, R>(
+          opening: OpenOptions<Hello, Refusal, R, E, HU>
+        ): Effect.Effect<Door, never, R> =>
+          Effect.gen(function* () {
+            const { admit, alike, channel, entry: given } = opening;
+            yield* relayed(channel);
+            const made: Message.Made = {
+              ...(alike === undefined ? {} : { alike }),
+              game: defined,
+              hz,
+              host: me,
+            };
+            // What it was made with, as it answers a peer that asks.
+            yield* fitting(alike, [madeLength(made)]);
+            const services = yield* Effect.context<R>();
+            return {
+              made,
+              awayFor: opening.awayFor ?? 60_000,
+              hello:
+                given === undefined
+                  ? undefined
+                  : (said) =>
+                      Schema.decodeUnknownExit(
+                        Schema.fromJsonString(given.hello)
+                      )(
+                        said === undefined
+                          ? undefined
+                          : new TextDecoder().decode(said)
+                      ),
+              refusal:
+                given === undefined
+                  ? undefined
+                  : (refusal) =>
+                      Schema.encodeUnknownExit(given.refusal)(refusal),
+              admit:
+                admit === undefined
+                  ? undefined
+                  : ({ hello, peer, watch }) =>
+                      Effect.exit(
+                        Effect.provideContext(
+                          admit({
+                            peer,
+                            hello: hello as Hello,
+                            watch,
+                            app: reins.app,
+                          }),
+                          services
+                        ).pipe(
+                          // The peer is refused with no reason, and the
+                          // defect is the game's to see.
+                          Effect.tapCause((cause) =>
+                            Cause.hasDies(cause)
+                              ? Effect.logError(
+                                  `The host's admit died deciding on "${peer}", which is refused`,
+                                  cause
+                                )
+                              : Effect.void
+                          )
+                        )
+                      ),
+              fork: (effect) => Effect.forkIn(effect, scope),
+            };
+          });
+        return yield* hosting(hosted, scope, door, forGood);
+      })
+    );
+  });
+
+/**
+ * Begins a game this peer orders, its host, on a channel of a room it opens,
+ * and returns the connection a driver steps: the one `Session.alone`
+ * returns, opened at once on `room`, which may be shut, played alone, and
+ * opened again. Every other peer comes into it with `Session.join`,
+ * whenever it likes. `me` is `room.me`. Made for its room, its tick fails
+ * with `Room.Closed` once the room it is open on closes for good, this one
+ * or one it is opened on later, where a game begun alone goes on alone.
  *
  *   const live = yield* Session.host(Arena, room, { channel: "arena", hz: 30 })
  *     .pipe(Seed.withSeed(1))
@@ -1076,7 +1487,8 @@ export interface HostOptions<
  * - The Effect it returns dies when its `hz` isn't a finite number above 0,
  *   when its channel's name takes more than 1,024 bytes, and when its
  *   `alike` makes what it says it was made with take more than a frame:
- *   about 61,400 bytes, less what its name takes.
+ *   about 61,400 bytes, less what its name takes. On all but `hz`, it has
+ *   made its app, and closes it as it dies.
  * - Its tick dies when its player issues an action too large for a turn
  *   alone, more than 61,374 bytes with its name, and puts nothing of it on a
  *   turn.
@@ -1117,91 +1529,25 @@ export const host = <
     App.AllHandlers<H, P>
   >
 ): Effect.Effect<
-  Connected<App.TickError<S, P>, App.AllHandlers<H, P>>,
+  Hosting<App.TickError<S, P>, App.AllHandlers<H, P>, Room.Closed>,
   Plugin.ErrorOf<P[number]> | (SV extends Save.Save ? Save.LoadRefused : never),
   App.External<S, H, P> | Scope.Scope | R
 > =>
   Effect.gen(function* () {
-    const { channel, hz } = options;
-    yield* within(channel, hz);
-    const made: Message.Made = {
-      ...(options.alike === undefined ? {} : { alike: options.alike }),
-      game: defines(game),
-      hz,
-      host: room.me,
-    };
-    // What it was made with, as it answers a peer that asks.
-    yield* fitting(options.alike, [madeLength(made)]);
-    const services = yield* Effect.context<R>();
-    // What the host's player issued and has not put on a turn yet.
-    const issued: Message.Issued[] = [];
-    const reins = yield* seeded(
+    const live = yield* begin(
       "Session.host",
-      options,
-      App.steer(game, {
-        ...options,
-        me: room.me,
-        issued: (name, payload) => {
-          issued.push({ name, payload });
-        },
-      })
+      game,
+      { ...options, me: room.me },
+      true
     );
-    const { entry: given, admit } = options;
-    // Nothing an interruption could slip between the channel and its closing.
-    return yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-        const opened = yield* Scope.provide(room.channel(channel), scope);
-        const { session, wire } = order(reins, issued, {
-          me: room.me,
-          made,
-          plays: options.plays ?? true,
-          awayFor: options.awayFor ?? 60_000,
-          handles: new Set(handledBy(game)),
-          hello:
-            given === undefined
-              ? undefined
-              : (said) =>
-                  Schema.decodeUnknownExit(Schema.fromJsonString(given.hello))(
-                    said === undefined
-                      ? undefined
-                      : new TextDecoder().decode(said)
-                  ),
-          refusal:
-            given === undefined
-              ? undefined
-              : (refusal) => Schema.encodeUnknownExit(given.refusal)(refusal),
-          admit:
-            admit === undefined
-              ? undefined
-              : ({ hello, peer, watch }) =>
-                  Effect.exit(
-                    Effect.provideContext(
-                      admit({
-                        peer,
-                        hello: hello as Hello,
-                        watch,
-                        app: reins.app,
-                      }),
-                      services
-                    ).pipe(
-                      // The peer is refused with no reason, and the defect
-                      // is the game's to see.
-                      Effect.tapCause((cause) =>
-                        Cause.hasDies(cause)
-                          ? Effect.logError(
-                              `The host's admit died deciding on "${peer}", which is refused`,
-                              cause
-                            )
-                          : Effect.void
-                      )
-                    )
-                  ),
-          fork: (effect) => Effect.forkIn(effect, scope),
-        });
-        return yield* link(session, wire, opened, scope, options.awayFor);
-      })
-    ).pipe(Effect.onError(() => reins.close));
+    yield* Effect.onError(live.open(room, options), () => live.close);
+    // A host waits for nobody and never drifts: its tick fails with its
+    // app's and a save's, and with Room.Closed, made for its room as it is.
+    return live as Hosting<
+      App.TickError<S, P>,
+      App.AllHandlers<H, P>,
+      Room.Closed
+    >;
   });
 
 /**
@@ -1453,7 +1799,7 @@ export const join = <
           },
         });
         return yield* Effect.onError(
-          Effect.suspend(() => {
+          Effect.gen(function* () {
             const { session, wire } = follow(reins, issued, {
               me: room.me,
               host: by,
@@ -1464,7 +1810,10 @@ export const join = <
               handles: new Set(handledBy(game)),
               turns: loaded.turns,
             });
-            return link(session, wire, opened, scope, awayFor);
+            // Run before the channel closes, since it was added after it
+            // opened.
+            yield* Scope.addFinalizer(scope, session.close);
+            return yield* link(session, wire, opened, scope, awayFor);
           }),
           () => reins.close
         );
@@ -1474,29 +1823,34 @@ export const join = <
   });
 
 /**
- * Dies when a game a host orders can't be played on `channel` at `hz`: a
- * channel's name of more than `CHANNEL` bytes, which a relay takes no frame
- * on, or an `hz` that isn't a finite number above 0.
+ * Dies when a game a host orders can't be played on `channel`: a name of
+ * more than `CHANNEL` bytes, which a relay takes no frame on.
  */
-const within = (channel: string, hz: number): Effect.Effect<void> =>
+const relayed = (channel: string): Effect.Effect<void> =>
   Effect.suspend(() => {
     const length = overlong(channel);
-    if (length !== undefined) {
-      return Effect.die(
-        new Error(
-          `The channel of a game a host orders has a name of ${CHANNEL} bytes at most, so that a relay takes each of its frames, and "${channel.slice(0, 16)}…" takes ${length} bytes. Give it a shorter name.`
-        )
-      );
-    }
-    if (!(hz > 0) || !Number.isFinite(hz)) {
-      return Effect.die(
+    return length === undefined
+      ? Effect.void
+      : Effect.die(
+          new Error(
+            `The channel of a game a host orders has a name of ${CHANNEL} bytes at most, so that a relay takes each of its frames, and "${channel.slice(0, 16)}…" takes ${length} bytes. Give it a shorter name.`
+          )
+        );
+  });
+
+/** Dies when `hz` isn't a finite number above 0: no game runs at it. */
+const hertz = (hz: number): Effect.Effect<void> =>
+  hz > 0 && Number.isFinite(hz)
+    ? Effect.void
+    : Effect.die(
         new Error(
           `A game's hz is the ticks a second it runs at, more than 0, and this one is ${hz}.`
         )
       );
-    }
-    return Effect.void;
-  });
+
+/** Dies when a game a host orders can't be played on `channel` at `hz`. */
+const within = (channel: string, hz: number): Effect.Effect<void> =>
+  Effect.andThen(relayed(channel), hertz(hz));
 
 /**
  * Dies when the game's `alike` makes a frame it goes in take more than a
@@ -1525,8 +1879,9 @@ const fitting = (
 
 /**
  * The host of a game refused to let this peer in, as `Session.join` fails
- * with: its `admit` failed, or died. The host and every other peer of its
- * game go on as before, and the peer may join again.
+ * with: its `admit` failed, or died, or the host shut its game to others
+ * as it decided. The host and every other peer of its game go on as
+ * before, and the peer may join again.
  *
  * @typeParam E What the host may refuse a peer with, as its entry describes
  *   it.
@@ -1551,9 +1906,9 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
  * The host of a game no longer counts this peer in it, as the tick of a peer
  * that joined it fails with: it got nowhere for longer than the host's
  * `awayFor`, so the host issued `Session.Left` from it, vanished, or the host
- * ended the game with `leave`. `Session.join` fails with it when the host
- * let the peer in and let it go before its save came. The peer can join
- * again, as a newcomer.
+ * ended the game with `leave`, or shut it to others with `shut`.
+ * `Session.join` fails with it when the host let the peer in and let it go
+ * before its save came. The peer can join again, as a newcomer.
  *
  * It fails `Session.join` too when the host left its game before the peer
  * was in. A peer takes a host's word that its game is over for the game it
