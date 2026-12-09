@@ -1,0 +1,23 @@
+{
+  "name": "@arcadekit/example-server",
+  "private": true,
+  "description": "A dedicated server on Node, which hosts a game for whoever comes and keeps it in a save",
+  "type": "module",
+  "scripts": {
+    "start": "tsx --conditions=source src/main.ts",
+    "check": "tsx --conditions=source src/check.ts",
+    "typecheck": "bun check --no-script -p ."
+  },
+  "dependencies": {
+    "@arcadekit/net": "workspace:*",
+    "@effect/platform-node": "~4.1.4",
+    "arcadekit": "workspace:*",
+    "effect": "~4.1.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "ws": "^8.23.0"
+  }
+}

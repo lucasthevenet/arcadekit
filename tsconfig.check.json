@@ -17,6 +17,7 @@
     { "path": "./examples/page" },
     { "path": "./examples/relay" },
     { "path": "./examples/relay-cloudflare" },
+    { "path": "./examples/server" },
     { "path": "./examples/three" },
     { "path": "./tooling" }
   ]

@@ -17,7 +17,10 @@ import { Exit, Option } from "effect";
 import { WebSocketServer } from "ws";
 
 const port = Number(process.env.PORT ?? 8787);
-const relay = Relay.make();
+// A room holds 8 peers by default, enough for a party or a match. A
+// dedicated server's room holds every player of its game, by the dozen, as
+// `examples/server` has it: this one takes 64.
+const relay = Relay.make({ maxPeers: 64 });
 const server = new WebSocketServer({ port });
 
 server.on("connection", (socket, request) => {

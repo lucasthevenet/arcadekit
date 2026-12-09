@@ -16,5 +16,6 @@ npm install @arcadekit/net arcadekit effect
 - [Sessions](https://arcadekit.dev/guides/sessions): the guide.
 - [Reference](https://arcadekit.dev/reference/net): the API of each module.
 - [Examples](https://github.com/lucasthevenet/arcadekit/tree/main/examples/relay): a relay on Node, and a check of any relay.
+- [A dedicated server](https://github.com/lucasthevenet/arcadekit/tree/main/examples/server): a server on Node that hosts a game for whoever comes, and keeps it in a save.
 - [Releases](https://github.com/lucasthevenet/arcadekit/releases): what changed, and what breaks.
 - [Issues](https://github.com/lucasthevenet/arcadekit/issues): bug reports and feature requests.

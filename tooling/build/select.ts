@@ -74,6 +74,8 @@ export const READS_ONLY_WHAT_IT_IMPORTS: Readonly<Record<string, string>> = {
   "packages/arcadekit/test/Policy.test.ts": "runs policyGame.ts, which it imports",
   "packages/net/test/Cloudflare.test.ts":
     "runs gameRelay.ts, which it imports, in workerd, and writes what Alchemy keeps to a temporary folder",
+  "examples/server/src/server.test.ts":
+    "writes the save of the server it runs to a temporary folder",
 };
 
 /**
