@@ -847,11 +847,63 @@ const telling = (room: Room.Room, sent: Uint8Array[]): Room.Room => ({
 });
 
 /**
+ * A room whose channels lose the first copy of the host's turn for the tick
+ * of the save a piece names, unless it comes with a farewell: the first turn
+ * a peer that comes in needs, which its host sends it again once it hears
+ * what it has, or with its farewell. One the farewell carries is lost for
+ * good.
+ */
+const losingTheFirst = (room: Room.Room): Room.Room => {
+  let save: number | undefined;
+  let lost = false;
+  return {
+    me: room.me,
+    get members() {
+      return room.members;
+    },
+    changes: room.changes,
+    channel: (name) =>
+      Effect.map(room.channel(name), (channel) => ({
+        send: channel.send,
+        receive: () =>
+          Effect.map(channel.receive(), (all) => {
+            const bade = all.some(
+              (one) =>
+                "bytes" in one && Exit.isSuccess(Message.decodeGone(one.bytes))
+            );
+            return all.filter((one) => {
+              if (!("bytes" in one)) {
+                return true;
+              }
+              const piece = Message.decodePiece(one.bytes);
+              if (Exit.isSuccess(piece)) {
+                save = piece.value.tick;
+                return true;
+              }
+              const turn = Message.decodeTurn(one.bytes);
+              if (
+                !lost &&
+                !bade &&
+                Exit.isSuccess(turn) &&
+                turn.value.tick === save
+              ) {
+                lost = true;
+                return false;
+              }
+              return true;
+            });
+          }),
+      })),
+  };
+};
+
+/**
  * Ada comes in, running ahead as `ahead` says, over a hub that holds each
  * frame `delay` steps, as her host bids its game farewell as `how` says,
- * `after` ticks after the tick of her save. Returns how she ended: by her
- * join, or by her tick, and then as she is and as she is to be; and how many
- * turns her host sent after its farewell.
+ * `after` ticks after the tick of her save, and the first turn she needs is
+ * lost on its way. Returns how she ended: by her join, or by her tick, and
+ * then as she is and as she is to be; and how many turns her host sent after
+ * its farewell.
  */
 const comesAsHostGoes = (
   how: Farewell,
@@ -874,7 +926,7 @@ const comesAsHostGoes = (
         Effect.flatMap(
           Effect.exit(
             Effect.flatMap(hub.join("ada"), (room) =>
-              joinOf(room, ahead, 600_000)
+              joinOf(losingTheFirst(room), ahead, 600_000)
             )
           ),
           (exit) =>
