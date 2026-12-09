@@ -640,7 +640,7 @@ const lacking = (room: Room.Room, from: number, to: number): Room.Room =>
 describe("a peer whose host bids it farewell as turns before it never come", () => {
   for (const how of ["leaves", "leaves and lets its room go"] as const) {
     it.effect(
-      `ends with Session.Dropped on the first tick it is missing the turn for, with its host's world and log there, ${how === "leaves" ? "a second after the farewell came, when its host stays on its channel" : "as soon as the channel says its host went from it"}, running ahead 0, 1 or as it does unless told`,
+      `ends with Session.Dropped on the first tick it is missing the turn for, with its host's world and log there, ${how === "leaves" ? "a second after the farewell came, when its host stays on its channel, though another goes from it" : "as soon as the channel says its host went from it"}, running ahead 0, 1 or as it does unless told`,
       () =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -651,6 +651,12 @@ describe("a peer whose host bids it farewell as turns before it never come", () 
               hostOf(room, 600_000)
             ).pipe(Scope.provide(leaving));
             const dice = new Rng(3);
+            // Linus is on the channel, and goes from it as they wait.
+            const bystander = yield* Scope.make();
+            yield* Effect.addFinalizer(() => Scope.close(bystander, Exit.void));
+            yield* Effect.flatMap(hub.join("linus"), (room) =>
+              room.channel("hall")
+            ).pipe(Scope.provide(bystander));
             const names = ["ada", "grace", "edsger"];
             const begun = host.app.time.tick;
             const seats = yield* seat(
@@ -690,6 +696,9 @@ describe("a peer whose host bids it farewell as turns before it never come", () 
               hub.step();
               if (how === "leaves") {
                 yield* Effect.orDie(host.tick());
+              }
+              if (step === 5) {
+                yield* Scope.close(bystander, Exit.void);
               }
               for (const { name, peer } of seats) {
                 if (!failed.has(name)) {
