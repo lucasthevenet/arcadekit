@@ -1,8 +1,9 @@
 /**
  * Checks a relay, wherever it runs: two peers of a small game play through
- * it and have to end on the same world, two peers that know only the room
- * meet in its lobby, agree on a map and a seed, and play the same game, what
- * a peer says to one other has to reach that one alone, the relay has to
+ * it and have to end on the same world, two peers gather in the lobby of a
+ * game one of them hosts, refuse a third, agree on a map, and play a match
+ * of the same game, what a peer says to one other has to reach that one
+ * alone, the relay has to
  * refuse a name that is taken and an envelope in another's name, it has to
  * tell a room who joined it and who left, and a peer has to join a game a
  * host began, whose save of 300 KB, then of 3.2 MB, it carries in pieces.
@@ -24,6 +25,8 @@ import {
   Save,
   Seed,
   Singleton,
+  State,
+  View,
   World,
 } from "arcadekit";
 import { Console, Effect, Exit, Fiber, Random, Schema, Stream } from "effect";
@@ -72,6 +75,28 @@ const until = (holds: () => boolean, what: string) =>
       return yield* Effect.die(new Error(`the relay never did this: ${what}`));
     }
   });
+
+/** The lobby of a game of two, who agree on a map. */
+const Party = Lobby.plugin({
+  players: 2,
+  settings: Schema.Struct({ map: Schema.String }),
+});
+/** How often the players of a match tipped. */
+const Tipped = Singleton.define(
+  "check/Tipped",
+  { tips: Field.i32 },
+  { tips: 0 }
+);
+const Toss = Action.define("check/Toss");
+const toss = Action.handler(Toss, function* () {
+  if ((yield* State.Reader(Lobby.Phase)).is("playing")) {
+    (yield* Singleton.Write(Tipped)).tips += 1;
+  }
+});
+const Gathering = App.define({
+  plugins: [View.plugin, Party],
+  handlers: [toss],
+});
 
 /** A pebble on the floor of a game whose save a test makes grow. */
 const Pebble = Component.define("check/Pebble", { value: Field.i32 });
@@ -207,98 +232,112 @@ const check = Effect.gen(function* () {
     `✓ two peers played ${ada.app.time.tick} ticks through it and hold the same world (${ada.session.stats.rewinds + grace.session.stats.rewinds} rewinds)`
   );
 
-  // --- two peers that know only the room meet in its lobby ------------------
-  // Each names itself, and nobody gives a seed: the lobby makes one.
+  // --- two peers gather in a lobby, and play a match -------------------------
+  // One hosts the game and the other joins it, each under a name of its own.
+  // A third is refused, with the lobby's reason, through the relay.
   const lobbyRoom = `${room}-lobby`;
-  const Settings = Schema.Struct({ map: Schema.String });
-  const met = [];
-  for (let i = 0; i < 2; i++) {
-    const me = `peer-${(yield* Random.nextIntBetween(0, 2_147_483_647)).toString(36)}`;
-    const lobby = yield* Lobby.join(yield* joinAs(me, lobbyRoom), {
+  const [hostName, peerName, thirdName] = yield* Effect.forEach([0, 1, 2], () =>
+    Effect.map(
+      Random.nextIntBetween(0, 2_147_483_647),
+      (n) => `peer-${n.toString(36)}`
+    )
+  );
+  const host = yield* Session.host(
+    Gathering,
+    yield* joinAs(hostName!, lobbyRoom),
+    {
       channel: "check",
-      players: 2,
-      settings: Settings,
-    });
-    met.push(lobby);
-  }
-  const [first, second] = met as [(typeof met)[0], (typeof met)[0]];
-  const starting = [
-    yield* Effect.forkChild(first.start),
-    yield* Effect.forkChild(second.start),
-  ];
-  yield* first.set({ map: "dunes" });
-  for (let i = 0; i < 200 && second.settings === undefined; i++) {
-    yield* wait(10);
-  }
-  yield* first.ready();
-  yield* second.ready();
-  const starts = [];
-  for (const fiber of starting) {
-    starts.push(
-      yield* Fiber.join(fiber).pipe(
-        Effect.timeoutOrElse({
-          duration: "10 seconds",
-          orElse: () =>
-            Effect.die(new Error("the peers in the lobby never agreed")),
-        })
-      )
+      hz: 30,
+      entry: Party.entry,
+      admit: Party.admit,
+    }
+  ).pipe(Seed.withSeed(0));
+  let hosting = true;
+  const ticking = yield* Effect.forkChild(
+    Effect.gen(function* () {
+      while (hosting) {
+        yield* host.tick();
+        yield* wait(1000 / 30);
+      }
+    })
+  );
+  const comes = (name: string) =>
+    Effect.flatMap(joinAs(name, lobbyRoom), (joined) =>
+      Session.join(Gathering, joined, {
+        channel: "check",
+        host: hostName!,
+        hz: 30,
+        entry: Party.entry,
+        // It runs the host's turns alone, to stop on the host's last tick.
+        ahead: 0,
+      })
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: "20 seconds",
+        orElse: () =>
+          Effect.die(new Error(`${name} never came into the lobby's game`)),
+      })
+    );
+  const peer = yield* comes(peerName!);
+  const third = yield* Effect.flip(comes(thirdName!));
+  if (
+    third._tag !== "SessionJoinRefused" ||
+    !Schema.is(Lobby.Refused)(third.refusal) ||
+    third.refusal.reason !== "too many"
+  ) {
+    return yield* Effect.die(
+      new Error(`a third peer was not refused as too many: ${String(third)}`)
     );
   }
-  const [one, two] = starts as [(typeof starts)[0], (typeof starts)[0]];
+  hosting = false;
+  yield* Fiber.join(ticking);
+  yield* host.app.enqueue(Party.Set, { map: "dunes" });
+  yield* host.app.enqueue(Party.Ready);
+  yield* peer.app.enqueue(Party.Ready);
+  const playing = (app: typeof host.app) =>
+    Effect.map(app.read(State.Reader(Lobby.Phase)), (phase) =>
+      phase.is("playing")
+    );
+  for (
+    let i = 0;
+    i < 400 && !((yield* playing(host.app)) && (yield* playing(peer.app)));
+    i++
+  ) {
+    yield* host.tick();
+    yield* peer.tick();
+    yield* wait(1000 / 30);
+  }
+  for (let round = 0; round < 30; round++) {
+    if (round % 3 === 0) {
+      yield* host.app.enqueue(Toss);
+      yield* peer.app.enqueue(Toss);
+    }
+    yield* host.tick();
+    yield* peer.tick();
+    yield* wait(1000 / 30);
+  }
+  for (let i = 0; i < 200 && peer.app.time.tick < host.app.time.tick; i++) {
+    yield* peer.tick();
+    yield* wait(10);
+  }
+  const held = yield* host.app.read(Singleton.Read(Party.Held));
+  const tips = (yield* host.app.read(Singleton.Read(Tipped))).tips;
   if (
-    one.seed !== two.seed ||
-    one.settings.map !== "dunes" ||
-    two.settings.map !== "dunes"
+    peer.app.time.tick !== host.app.time.tick ||
+    (yield* peer.app.read(World)).hash() !==
+      (yield* host.app.read(World)).hash() ||
+    held.players.length !== 2 ||
+    held.settings?.map !== "dunes" ||
+    tips !== 20
   ) {
     return yield* Effect.die(
       new Error(
-        `the peers in the lobby did not agree: ${JSON.stringify(starts)}`
+        `the peers that gathered in the lobby did not play the same match: ticks ${peer.app.time.tick} and ${host.app.time.tick}, ${tips} tips`
       )
     );
   }
-  const played = [];
-  for (const [at, lobby] of met.entries()) {
-    const { seed, ...agreed } = starts[at]!;
-    const session = yield* Session.make(App.define({ handlers: [tip] }), {
-      me: agreed.me,
-      others: agreed.others,
-      hashEvery: 1,
-      hz: 30,
-    }).pipe(Seed.withSeed(seed));
-    played.push({
-      session,
-      connected: yield* lobby.connect(session),
-    });
-  }
-  for (let round = 0; round < 40; round++) {
-    for (const seat of played) {
-      yield* seat.connected.tick();
-      yield* wait(5);
-    }
-  }
-  const [a, b] = played as [(typeof played)[0], (typeof played)[0]];
-  for (
-    let i = 0;
-    i < 200 &&
-    (a.session.app.time.tick !== b.session.app.time.tick ||
-      a.session.confirmed < a.session.app.time.tick - 1);
-    i++
-  ) {
-    yield* wait(30);
-    yield* (
-      a.session.app.time.tick <= b.session.app.time.tick ? a : b
-    ).connected.tick();
-  }
-  if (
-    a.session.app.time.tick !== b.session.app.time.tick ||
-    (yield* hashOf(a.session.app)) !== (yield* hashOf(b.session.app))
-  ) {
-    return yield* Effect.die(
-      new Error("the peers that met in the lobby did not play the same game")
-    );
-  }
   yield* Console.log(
-    `✓ two peers that knew only the room met in its lobby, agreed on a map and the seed ${one.seed}, and played ${a.session.app.time.tick} ticks of the same game`
+    `✓ two peers gathered in a lobby, refused a third as ${third.refusal.reason}, agreed on a map and the seed ${held.seed}, and played ${host.app.time.tick} ticks of the same match`
   );
 
   // --- what is said to one peer reaches it alone -------------------------------

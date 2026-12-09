@@ -1,65 +1,36 @@
 import { describe, expect, it } from "@effect/vitest";
 import { App, Driver, Input, Seed, World } from "arcadekit";
-import { Effect, Exit, Schema, Scope } from "effect";
-import { TestClock } from "effect/testing";
+import { Effect, Exit, Scope } from "effect";
 
 import { CoinGame, DELTA, HZ } from "../../arcadekit/test/coinGame.ts";
-import { Hub, Lobby, Room, Session } from "../src/index.ts";
+import { Hub, Room, Session } from "../src/index.ts";
 import { players } from "./peers.ts";
 
-const Settings = Schema.Struct({ map: Schema.String });
-
 /**
- * Steps the hub, lets each lobby read what arrived, and runs `meanwhile`
- * each step, for a game a peer plays all the while.
+ * A player's seat in a match of the coin game, on a channel of its own in a
+ * room it stays in, connected for the scope.
  */
-const wait = <E = never>(
-  hub: Hub.Hub,
-  meanwhile: Effect.Effect<void, E> = Effect.void
+const seat = (
+  room: Room.Room,
+  others: readonly string[],
+  channel: string,
+  seed: number
 ) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 10; i++) {
-      hub.step();
-      yield* TestClock.adjust("20 millis");
-      yield* meanwhile;
-    }
-  });
-
-/** Sets the settings, and makes each lobby ready for them. */
-const agree = <E = never>(
-  hub: Hub.Hub,
-  lobbies: readonly Lobby.Lobby<typeof Settings.Type>[],
-  settings: typeof Settings.Type,
-  meanwhile: Effect.Effect<void, E> = Effect.void
-) =>
-  Effect.gen(function* () {
-    yield* lobbies[0]!.set(settings);
-    yield* wait(hub, meanwhile);
-    for (const lobby of lobbies) {
-      yield* lobby.ready();
-    }
-    yield* wait(hub, meanwhile);
-  });
-
-/** A player's seat in the match its lobby began, connected for the scope. */
-const seat = (lobby: Lobby.Lobby<typeof Settings.Type>) =>
-  Effect.gen(function* () {
-    const start = yield* lobby.start;
     const source = Input.makeManualSource();
     const session = yield* Session.make(CoinGame, {
-      me: start.me,
-      others: start.others,
+      me: room.me,
+      others,
       hz: HZ,
       hashEvery: 1,
       ahead: 4,
-    }).pipe(Seed.withSeed(start.seed), Effect.provide(Input.layer(source)));
+    }).pipe(Seed.withSeed(seed), Effect.provide(Input.layer(source)));
     const connected = yield* Effect.acquireRelease(
-      lobby.connect(session),
+      Session.connect(session, room, { channel }),
       (made) => made.close
     );
     return {
-      start,
-      name: lobby.me,
+      name: room.me,
       app: session.app,
       session,
       connected,
@@ -91,26 +62,27 @@ const evened = Effect.fnUntraced(function* (
 });
 
 /**
- * One match, on channels named after it, in rooms the peers stay in: agree
- * in a lobby, play, and go back to the menu.
+ * One match, on a channel named after it, in rooms the peers stay in: play,
+ * and go back to the menu.
  */
 const match = (
   hub: Hub.Hub,
   rooms: readonly Room.Room[],
   name: string,
+  seed: number,
   tail: number
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const lobbies = yield* Effect.forEach(rooms, (room) =>
-        Lobby.join(room, {
-          channel: name,
-          players: rooms.length,
-          settings: Settings,
-        })
+      const names = rooms.map((room) => room.me);
+      const seats = yield* Effect.forEach(rooms, (room) =>
+        seat(
+          room,
+          names.filter((one) => one !== room.me),
+          name,
+          seed
+        )
       );
-      yield* agree(hub, lobbies, { map: "dunes" });
-      const seats = yield* Effect.forEach(lobbies, seat);
       const act = players(29);
       const steps = seats.map((seat) => Driver.fixedStep(seat.connected));
       const failures: unknown[] = [];
@@ -161,11 +133,11 @@ describe("a room a program joins while its game runs", () => {
         // The players go online from the menu, and stay in the room.
         const rooms = [yield* hub.join("ada"), yield* hub.join("grace")];
 
-        const first = yield* match(hub, rooms, "first", 6);
+        const first = yield* match(hub, rooms, "first", 1, 6);
         for (let i = 0; i < 30; i++) {
           yield* menu.tick(DELTA);
         }
-        const second = yield* match(hub, rooms, "second", 0);
+        const second = yield* match(hub, rooms, "second", 2, 0);
         for (let i = 0; i < 30; i++) {
           yield* menu.tick(DELTA);
         }
@@ -198,24 +170,13 @@ describe("a room a program joins while its game runs", () => {
           yield* hub.join("edsger"),
         ];
         // Ada and grace play "m1". Grace goes back to the menu when this
-        // scope closes, and ada stays in the match, its lobby and its
-        // session's channel open.
+        // scope closes, and ada stays in the match, its session's channel
+        // open.
         const graceInM1 = yield* Scope.make();
-        const m1 = [
-          yield* Lobby.join(ada, {
-            channel: "m1",
-            players: 2,
-            settings: Settings,
-          }),
-          yield* Lobby.join(grace, {
-            channel: "m1",
-            players: 2,
-            settings: Settings,
-          }).pipe(Scope.provide(graceInM1)),
-        ];
-        yield* agree(hub, m1, { map: "dunes" });
-        const adaSeat = yield* seat(m1[0]!);
-        const graceSeat = yield* seat(m1[1]!).pipe(Scope.provide(graceInM1));
+        const adaSeat = yield* seat(ada, ["grace"], "m1", 1);
+        const graceSeat = yield* seat(grace, ["ada"], "m1", 1).pipe(
+          Scope.provide(graceInM1)
+        );
         const act = players(29);
         const adaStep = Driver.fixedStep(adaSeat.connected);
         const failures: unknown[] = [];
@@ -235,29 +196,11 @@ describe("a room a program joins while its game runs", () => {
         }
         yield* Scope.close(graceInM1, Exit.void);
 
-        // Grace and edsger meet in "m2", while ada plays on in "m1".
-        const m2 = [
-          yield* Lobby.join(grace, {
-            channel: "m2",
-            players: 2,
-            settings: Settings,
-          }),
-          yield* Lobby.join(edsger, {
-            channel: "m2",
-            players: 2,
-            settings: Settings,
-          }),
+        // Grace and edsger play "m2", while ada plays on in "m1".
+        const seats = [
+          yield* seat(grace, ["edsger"], "m2", 2),
+          yield* seat(edsger, ["grace"], "m2", 2),
         ];
-        yield* agree(hub, m2, { map: "isles" }, adaPlays);
-        const seats = yield* Effect.forEach(m2, seat);
-        for (const { start } of seats) {
-          expect([start.me, ...start.others].toSorted()).toEqual([
-            "edsger",
-            "grace",
-          ]);
-          expect(start.settings).toEqual({ map: "isles" });
-          expect(start.seed).toBe(seats[0]!.start.seed);
-        }
         const steps = seats.map((seat) => Driver.fixedStep(seat.connected));
         for (let i = 0; i < 120; i++) {
           hub.step();
