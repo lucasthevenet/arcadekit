@@ -2,8 +2,10 @@
  * Checks a relay, wherever it runs: two peers of a small game play through
  * it and have to end on the same world, two peers gather in the lobby of a
  * game one of them hosts, refuse a third, agree on a map, and play a match
- * of the same game, what a peer says to one other has to reach that one
- * alone, the relay has to
+ * of the same game, two gather in a lobby with one ahead of its host and
+ * play a match every peer orders from what the lobby says, on another
+ * channel of the same room, what a peer says to one other has to reach that
+ * one alone, the relay has to
  * refuse a name that is taken and an envelope in another's name, it has to
  * tell a room who joined it and who left, and a peer has to join a game a
  * host began, whose save of 300 KB, then of 3.2 MB, it carries in pieces.
@@ -21,11 +23,14 @@ import {
   App,
   Commands,
   Component,
+  Random as Draws,
   Field,
+  Plugin,
   Save,
   Seed,
   Singleton,
   State,
+  System,
   View,
   World,
 } from "arcadekit";
@@ -97,6 +102,31 @@ const Gathering = App.define({
   plugins: [View.plugin, Party],
   handlers: [toss],
 });
+
+/** A lobby's game that draws on every tick, as a lobby screen's bots would. */
+const Churn = System.tick("check/Churn", function* () {
+  (yield* Draws).int(0, 9);
+});
+const Churning = App.define({
+  plugins: [
+    View.plugin,
+    Party,
+    Plugin.make("check/Churning", { systems: [Churn] }),
+  ],
+});
+/** A match every peer orders, of dice drawn from the match's seed. */
+const Rolled = Singleton.define(
+  "check/Rolled",
+  { total: Field.i32, rolls: Field.i32 },
+  { total: 0, rolls: 0 }
+);
+const Roll = Action.define("check/Roll");
+const roll = Action.handler(Roll, function* () {
+  const rolled = yield* Singleton.Write(Rolled);
+  rolled.total += (yield* Draws).int(1, 6);
+  rolled.rolls += 1;
+});
+const Dice = App.define({ handlers: [roll] });
 
 /** A pebble on the floor of a game whose save a test makes grow. */
 const Pebble = Component.define("check/Pebble", { value: Field.i32 });
@@ -338,6 +368,137 @@ const check = Effect.gen(function* () {
   }
   yield* Console.log(
     `✓ two peers gathered in a lobby, refused a third as ${third.refusal.reason}, agreed on a map and the seed ${held.seed}, and played ${host.app.time.tick} ticks of the same match`
+  );
+
+  // --- a match every peer orders, made from what a lobby says -----------------
+  // Two gather in a game one hosts, which draws on every tick, and the other
+  // runs ahead of its host as a peer does. Each makes a match every peer
+  // orders from what `Party.match` says it began with, once it is sure, on
+  // another channel of the same room, and both end on the same world.
+  const orderRoom = `${room}-order`;
+  const [leadName, followName] = yield* Effect.forEach([0, 1], () =>
+    Effect.map(
+      Random.nextIntBetween(0, 2_147_483_647),
+      (n) => `peer-${n.toString(36)}`
+    )
+  );
+  const leadRoom = yield* joinAs(leadName!, orderRoom);
+  const lead = yield* Session.host(Churning, leadRoom, {
+    channel: "lobby",
+    hz: 30,
+    entry: Party.entry,
+    admit: Party.admit,
+  }).pipe(Seed.withSeed(2));
+  let leading = true;
+  const leadTicks = yield* Effect.forkChild(
+    Effect.gen(function* () {
+      while (leading) {
+        yield* lead.tick();
+        yield* wait(1000 / 30);
+      }
+    })
+  );
+  const followRoom = yield* joinAs(followName!, orderRoom);
+  const follow = yield* Session.join(Churning, followRoom, {
+    channel: "lobby",
+    host: leadName!,
+    hz: 30,
+    entry: Party.entry,
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "20 seconds",
+      orElse: () =>
+        Effect.die(new Error(`${followName} never came into the lobby's game`)),
+    })
+  );
+  leading = false;
+  yield* Fiber.join(leadTicks);
+  yield* lead.app.enqueue(Party.Set, { map: "isles" });
+  yield* lead.app.enqueue(Party.Ready);
+  yield* follow.app.enqueue(Party.Ready);
+  const gathered = [
+    { name: leadName!, room: leadRoom, lobby: lead },
+    { name: followName!, room: followRoom, lobby: follow },
+  ];
+  const sure: (Lobby.Begun<{ readonly map: string }, undefined> | undefined)[] =
+    [undefined, undefined];
+  const sureOn: number[] = [];
+  for (let i = 0; i < 400 && sure.some((one) => one === undefined); i++) {
+    for (const [at, { lobby }] of gathered.entries()) {
+      yield* lobby.tick();
+      if (sure[at] === undefined) {
+        sure[at] = yield* Party.match(lobby);
+        sureOn[at] = lobby.app.time.tick;
+      }
+    }
+    yield* wait(1000 / 30);
+  }
+  const [atLead, atFollow] = sure;
+  if (
+    atLead === undefined ||
+    atFollow === undefined ||
+    JSON.stringify(atLead) !== JSON.stringify(atFollow)
+  ) {
+    return yield* Effect.die(
+      new Error(
+        `the peers of a lobby were not sure of the same match: ${JSON.stringify(sure)}`
+      )
+    );
+  }
+  const matched = [];
+  for (const { name, room: joined } of gathered) {
+    const session = yield* Session.make(Dice, {
+      hashEvery: 1,
+      me: name,
+      others: atLead.players.filter((one) => one !== name),
+      hz: 30,
+    }).pipe(Seed.withSeed(atLead.seed));
+    const connected = yield* Session.connect(session, joined, {
+      channel: `match-${atLead.began}`,
+    });
+    matched.push({ app: session.app, session, connected });
+  }
+  for (let round = 0; round < 45; round++) {
+    for (const seat of matched) {
+      if (round < 30 && round % 3 === 0) {
+        yield* seat.app.enqueue(Roll);
+      }
+      yield* seat.connected.tick();
+    }
+    yield* lead.tick();
+    yield* follow.tick();
+    yield* wait(1000 / 30);
+  }
+  const [one, two] = matched as [(typeof matched)[0], (typeof matched)[0]];
+  for (
+    let i = 0;
+    i < 200 &&
+    (one.app.time.tick !== two.app.time.tick ||
+      one.session.confirmed < one.app.time.tick - 1);
+    i++
+  ) {
+    yield* wait(30);
+    yield* (
+      one.app.time.tick <= two.app.time.tick ? one : two
+    ).connected.tick();
+  }
+  const rolled = { ...(yield* one.app.read(Singleton.Read(Rolled))) };
+  if (
+    one.app.time.tick !== two.app.time.tick ||
+    (yield* one.app.read(World)).hash() !==
+      (yield* two.app.read(World)).hash() ||
+    one.session.drifted !== undefined ||
+    two.session.drifted !== undefined ||
+    rolled.rolls !== 20
+  ) {
+    return yield* Effect.die(
+      new Error(
+        `the peers of a lobby did not play the same match every peer orders: ticks ${one.app.time.tick} and ${two.app.time.tick}, ${rolled.rolls} rolls`
+      )
+    );
+  }
+  yield* Console.log(
+    `✓ two peers gathered in a lobby, one ahead of its host, were sure of the match on ticks ${sureOn.join(" and ")} of the lobby's game, and played ${one.app.time.tick} ticks of a match every peer orders, from the seed ${atLead.seed}, on the channel match-${atLead.began} (${rolled.total} from ${rolled.rolls} rolls)`
   );
 
   // --- what is said to one peer reaches it alone -------------------------------
