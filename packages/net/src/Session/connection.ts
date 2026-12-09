@@ -349,13 +349,16 @@ interface Opening<E, HU> {
 
 /**
  * A channel that takes its room's closing for good as `lose` says, in place
- * of failing with `Room.Closed`: what it sends then goes nowhere, and it
- * hears nothing more.
+ * of failing with `Room.Closed`: what it sends then goes nowhere, and the
+ * receive that finds it hears nothing, as each after it. A tick receives
+ * before it sends, so that receive is the tick's.
  */
 const keeping = (channel: Room.Channel, lose: () => void): Room.Channel => ({
   send: (bytes, options) =>
-    Effect.catchTag(channel.send(bytes, options), "RoomClosed", () =>
-      Effect.sync(lose)
+    Effect.catchTag(
+      channel.send(bytes, options),
+      "RoomClosed",
+      () => Effect.void
     ),
   receive: () =>
     Effect.catchTag(channel.receive(), "RoomClosed", () =>
@@ -401,18 +404,18 @@ export const hosting = <E, HU>(
     const whileOpen = Effect.suspend(() =>
       open ? Effect.void : usedClosed(session.me)
     );
-    /** Goes on alone, after saying its farewell if told to, and closes the channel. */
-    const alone = (now: Opening<E, HU>, farewell: boolean) =>
+    /**
+     * Goes on alone: says farewell to its peers, as far as its channel
+     * carries it, and closes the channel.
+     */
+    const alone = (now: Opening<E, HU>) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           opening = undefined;
-          const said = yield* now.shut;
-          if (farewell) {
-            for (const { bytes, to } of said) {
-              yield* Effect.ignore(
-                now.channel.send(bytes, to === undefined ? undefined : { to })
-              );
-            }
+          for (const { bytes, to } of yield* now.shut) {
+            yield* Effect.ignore(
+              now.channel.send(bytes, to === undefined ? undefined : { to })
+            );
           }
           yield* Scope.close(now.scope, Exit.void);
         })
@@ -439,7 +442,7 @@ export const hosting = <E, HU>(
             return session.tick();
           }
           return Effect.onExit(now.connected.tick(), () =>
-            now.lost() ? alone(now, false) : Effect.void
+            now.lost() ? alone(now) : Effect.void
           );
         }),
       open: (room, options) =>
@@ -504,7 +507,7 @@ export const hosting = <E, HU>(
       shut: Effect.andThen(
         whileOpen,
         Effect.suspend(() =>
-          opening === undefined ? Effect.void : alone(opening, true)
+          opening === undefined ? Effect.void : alone(opening)
         )
       ),
       leave: Effect.andThen(

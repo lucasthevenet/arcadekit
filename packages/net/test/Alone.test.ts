@@ -8,6 +8,8 @@ import {
   Action,
   App,
   Field,
+  Input,
+  Plugin,
   Query,
   Replay,
   Seed,
@@ -16,13 +18,14 @@ import {
   World,
 } from "arcadekit";
 import type { Save } from "arcadekit";
-import { Context, Effect, Exit, Fiber, Schema } from "effect";
+import { Context, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import type { Scope } from "effect";
 import { TestClock } from "effect/testing";
 
 import { thrown, unwrap } from "../../arcadekit/test/checks.ts";
-import { Hub, Room, Session } from "../src/index.ts";
-import type { Message } from "../src/index.ts";
+import { Duo, placesOf } from "../../arcadekit/test/duo.ts";
+import { withSource } from "../../arcadekit/test/platformer.ts";
+import { Hub, Message, Room, Session } from "../src/index.ts";
 import {
   HZ,
   Hall,
@@ -45,7 +48,7 @@ import {
   went,
 } from "./hallway.ts";
 import type { Walker } from "./hallway.ts";
-import { failure, opening, saying, until } from "./hosts.ts";
+import { aside, failure, opening, saying, until } from "./hosts.ts";
 import type { Rooms } from "./hosts.ts";
 
 /** The name the host begins its game under, and joins its rooms as. */
@@ -187,6 +190,9 @@ const Talking = App.define({
     Action.handler(Say, function* () {}),
   ] as const,
 });
+
+/** A game of two heroes, each marching as its player's keys say. */
+const Marching = App.define({ plugins: [Duo] });
 
 /** What a room's socket fails with once it closed for good, in these tests. */
 const CLOSED = new Room.Closed({
@@ -555,15 +561,22 @@ describe("a game a host shuts", () => {
   );
 
   it.effect(
-    "tells a peer that left, and waits for the turn that holds its going, that it is gone, and runs its Session.Left alone",
+    "tells a peer that left, and waits for the turn that holds its going, that it is gone, runs its Session.Left alone, and sends it nothing of the game it shut on its next opening",
     () =>
       Effect.gen(function* () {
         const hub = Hub.make({ delay: 1 });
         const host = yield* begun();
-        yield* host.open(yield* hub.join(HOST), { channel: "hall" });
-        const [ada] = yield* entered(hub, [host], HOST, ["ada"]);
-        yield* stroll(hub, host, [ada!], 5);
-        const going = yield* Effect.forkChild(ada!.leave);
+        const room = yield* hub.join(HOST);
+        yield* host.open(room, { channel: "hall" });
+        const adas = yield* hub.join("ada");
+        const [joined] = yield* until(
+          hub,
+          [host],
+          [coming(hub, "ada", { ahead: 0 }, adas)]
+        );
+        const ada = unwrap(joined!.exit);
+        yield* stroll(hub, host, [ada], 5);
+        const going = yield* Effect.forkChild(ada.leave);
         // The host takes her last, and lets her go: the turn that holds
         // her going is the next.
         while (host.peers.includes("ada")) {
@@ -581,6 +594,25 @@ describe("a game a host shuts", () => {
           went: 1,
           vanished: 0,
         });
+        // She comes to its next opening: the host tells her it let her go,
+        // as it tells any it let go of, and sends her alone no turn.
+        const aloneTo: { readonly to: string; readonly bytes: Uint8Array }[] =
+          [];
+        yield* host.open(aside(room, aloneTo), { channel: "porch" });
+        yield* stroll(hub, host, [], 3);
+        yield* adas.channel("porch");
+        yield* stroll(hub, host, [], 3);
+        const heard = aloneTo.flatMap(({ bytes, to }) =>
+          to === "ada"
+            ? [
+                {
+                  gone: Exit.isSuccess(Message.decodeGone(bytes)),
+                  turn: Exit.isSuccess(Message.decodeTurn(bytes)),
+                },
+              ]
+            : []
+        );
+        expect(heard).toEqual([{ gone: true, turn: false }]);
       }).pipe(Effect.scoped)
   );
 
@@ -815,18 +847,76 @@ describe("a game played alone", () => {
   );
 
   it.effect(
-    "runs an action of any size alone, and dies on one too large for a turn once it is open",
+    "runs an action of any size alone, before it opens and after it shuts, and dies on one too large for a turn while it is open",
     () =>
       Effect.gen(function* () {
         const host = yield* Session.alone(Talking, {
           me: HOST,
           hz: HZ,
         }).pipe(Seed.withSeed(5));
-        yield* host.app.enqueue(Say, { text: "s".repeat(70_000) });
+        const room = yield* Hub.make().join(HOST);
+        const large = { text: "s".repeat(70_000) };
+        yield* host.app.enqueue(Say, large);
         expect(yield* host.tick()).toBe(true);
-        yield* host.open(yield* Hub.make().join(HOST), { channel: "hall" });
-        yield* host.app.enqueue(Say, { text: "s".repeat(70_000) });
-        expect(yield* thrown(host.tick())).toThrow("70");
+        yield* host.open(room, { channel: "hall" });
+        yield* host.shut;
+        yield* host.app.enqueue(Say, large);
+        expect(yield* host.tick()).toBe(true);
+        expect(kit(host.app.actionLog, Say.name)).toEqual([HOST, HOST]);
+        yield* host.open(room, { channel: "hall" });
+        yield* host.app.enqueue(Say, large);
+        expect(yield* thrown(host.tick())).toThrow(
+          /An action of "j\/Say" that "arena" issued takes 7\d{4} bytes on a turn/u
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "reads its player's controls on each tick, alone as once it is open",
+    () =>
+      Effect.gen(function* () {
+        const keys = Input.makeManualSource();
+        const host = yield* Session.alone(Marching, { me: "ada", hz: HZ }).pipe(
+          Seed.withSeed(1),
+          withSource(keys)
+        );
+        keys.press("KeyD");
+        for (let tick = 0; tick < 10; tick++) {
+          yield* host.tick();
+        }
+        expect(yield* placesOf(host.app)).toEqual({ ada: 10, grace: 0 });
+        yield* host.open(yield* Hub.make().join("ada"), { channel: "duo" });
+        for (let tick = 0; tick < 10; tick++) {
+          yield* host.tick();
+        }
+        expect(yield* placesOf(host.app)).toEqual({ ada: 20, grace: 0 });
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "closes the app Session.host made for a room that has its channel open already, as it dies",
+    () =>
+      Effect.gen(function* () {
+        const log: string[] = [];
+        const Held = Plugin.make("j/Held", {
+          layer: Layer.effectDiscard(
+            Effect.acquireRelease(
+              Effect.sync(() => log.push("acquired")),
+              () => Effect.sync(() => log.push("released"))
+            )
+          ),
+        });
+        const room = yield* Hub.make().join(HOST);
+        yield* room.channel("hall");
+        expect(
+          yield* thrown(
+            Session.host(App.define({ plugins: [Held] }), room, {
+              channel: "hall",
+              hz: HZ,
+            }).pipe(Seed.withSeed(5))
+          )
+        ).toThrow('The room has a channel named "hall" open already');
+        expect(log).toEqual(["acquired", "released"]);
       }).pipe(Effect.scoped)
   );
 
