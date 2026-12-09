@@ -415,9 +415,9 @@ const say = <E, HU>(
  * What changes the channel, or uses it, takes a turn, one at a time: a tick
  * open to others, and `open`, `shut`, `leave` and `close`, each of which
  * returns once done, and runs whole once it has the turn. The game's own
- * code, a system or a handler, can't wait for one, and nothing it calls
- * touches a channel while the app runs: an `open` or a `shut` it calls says
- * where the game is to be, and no more. The tick that has the turn makes it
+ * code, a system or a handler, can't wait for one, and an `open` or a
+ * `shut` it calls touches no channel while the app runs: it says where the
+ * game is to be, and no more. The tick that has the turn makes it
  * so as it ends, and otherwise the next tick does before it runs; another
  * call's turn shuts what is to be shut, and leaves an opening the game's own
  * code asked for to the next tick, which dies of it when it can't be made.
@@ -594,9 +594,8 @@ export const hosting = <E, HU>(
             if (at !== -1) {
               waiting.splice(at, 1);
             }
-            if (!held) {
-              waiting[0]?.wake();
-            }
+            // The first may have been woken for this one: it looks again.
+            waiting[0]?.wake();
           })
         );
       });

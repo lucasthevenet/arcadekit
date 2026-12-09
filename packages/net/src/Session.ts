@@ -1108,16 +1108,19 @@ export interface HostOptions<
  * returns, it is shut. One of those four interrupted as it waits for its
  * turn does nothing, and once it has its turn it runs whole.
  *
- * The game's own code, a handler or a system, can't wait for a turn, and
- * nothing it calls uses a channel: an `open` or a `shut` it calls returns at
- * once, and says where the game is to be, which `room` shows from then. The
+ * The game's own code, a handler or a system, can't wait for a turn, and an
+ * `open` or a `shut` it calls uses no channel: it returns at once, and says
+ * where the game is to be, which `room` shows from then. The
  * game's ticks make it so. A tick that begins with the game open to others,
  * or to be, has the turn, and makes what its own code asks as it ends. A
  * tick that begins with the game played alone, and to stay so, uses no
  * channel and waits for no turn: what its own code asks, as what a frame
  * drawn between ticks asks, the next tick makes before it runs, at the
  * latest. Another call's turn shuts what is to be shut as it ends, and
- * opens nothing the game's own code asked for.
+ * opens nothing the game's own code asked for. A `leave` or a `close` that
+ * the game's own code calls runs at once, in the app's run: the `leave`
+ * sends its farewell there, and the `close` closes the channel and kills
+ * the tick.
  *
  * @typeParam E What a tick of its app can fail with.
  * @typeParam HU The actions its handlers accept.

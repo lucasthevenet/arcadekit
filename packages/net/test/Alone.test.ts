@@ -2714,6 +2714,129 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
   );
 
   it.effect(
+    "keeps what a frame opens elsewhere as another fiber's open fails on its room, and opens it before the next tick runs",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const room = yield* hub.join(HOST);
+        const refused = yield* Hub.make({ delay: 1 }).join(HOST);
+        const refusing: Room.Room = {
+          me: refused.me,
+          get members() {
+            return refused.members;
+          },
+          changes: refused.changes,
+          channel: () =>
+            Effect.andThen(
+              Effect.repeat(Effect.yieldNow, { times: 3 }),
+              Effect.die(new Error("The socket of this room won't open"))
+            ),
+        };
+        const host = yield* partyAlone();
+        yield* host.tick();
+        const opening = yield* Effect.forkChild(
+          Effect.exit(host.open(refusing, { channel: "hall" }))
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        // The open has its turn, and waits for its room.
+        expect(opening.pollUnsafe()).toBeUndefined();
+        expect(host.room).toBe(refusing);
+        during.frame = Effect.andThen(
+          host.shut,
+          host.open(room, { channel: "hall" })
+        );
+        yield* host.app.frame();
+        expect(host.room).toBe(room);
+        expect(yield* thrown(yield* Fiber.join(opening))).toThrow(
+          "The socket of this room won't open"
+        );
+        // The open that failed undoes its own asking, and no other.
+        expect(host.room).toBe(room);
+        expect(yield* host.tick()).toBe(true);
+        expect(host.room).toBe(room);
+        yield* graced(hub, host, "hall");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "dies at once on an open of a game that is to be open, as another fiber's open waits for its room, and waits for no turn",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const opens = Latch.makeUnsafe(false);
+        const room = gated(
+          yield* hub.join(HOST),
+          opens,
+          Latch.makeUnsafe(true)
+        );
+        const other = yield* Hub.make({ delay: 1 }).join(HOST);
+        const host = yield* partyAlone();
+        yield* host.tick();
+        const opening = yield* Effect.forkChild(
+          host.open(room, { channel: "hall" })
+        );
+        yield* aWhile;
+        expect(opening.pollUnsafe()).toBeUndefined();
+        const second = yield* Effect.forkChild(
+          Effect.exit(host.open(other, { channel: "hall" }))
+        );
+        yield* aWhile;
+        // The first still has the turn: the second didn't wait for it.
+        expect(opening.pollUnsafe()).toBeUndefined();
+        const died = second.pollUnsafe();
+        expect(died).toBeDefined();
+        expect(yield* thrown(yield* Fiber.join(second))).toThrow(
+          "is open to others already"
+        );
+        yield* opens.open;
+        yield* Fiber.join(opening);
+        expect(host.room).toBe(room);
+        yield* graced(hub, host, "hall");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "holds the turn for the shut that has it when a call that waits behind another is interrupted at any point: the open that waits first opens once the shut has closed its channel, and never beside it",
+    () =>
+      Effect.gen(function* () {
+        for (let lead = 0; lead < 12; lead++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const tally: Tally = { open: 0, most: 0 };
+              const host = yield* partyAlone();
+              yield* host.open(
+                slow(
+                  counted(yield* Hub.make({ delay: 1 }).join(HOST), tally),
+                  20
+                ),
+                { channel: "hall" }
+              );
+              const shutting = yield* Effect.forkChild(host.shut);
+              yield* Effect.yieldNow;
+              const room = counted(yield* hub.join(HOST), tally);
+              const opening = yield* Effect.forkChild(
+                Effect.exit(host.open(room, { channel: "porch" }))
+              );
+              yield* Effect.yieldNow;
+              const behind = yield* Effect.forkChild(Effect.exit(host.shut));
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              yield* Fiber.interrupt(behind);
+              yield* Fiber.join(shutting);
+              expect(Exit.isSuccess(yield* Fiber.join(opening))).toBe(true);
+              expect(tally.most).toBe(1);
+              expect(tally.open).toBe(1);
+              expect(host.room).toBe(room);
+              yield* graced(hub, host, "porch");
+            })
+          );
+        }
+      }),
+    30_000
+  );
+
+  it.effect(
     "leaves whole or not at all when the fiber that leaves is interrupted at any point: each peer is dropped and nothing opens after, or the game plays on and opens again",
     () =>
       Effect.gen(function* () {
