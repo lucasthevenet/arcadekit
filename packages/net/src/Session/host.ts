@@ -1210,7 +1210,8 @@ export const order = <E, HU>(
     // as what the others issue does.
     yield* app.input();
     if (ended !== undefined) {
-      // It left as they ran: the tick runs no more than one after it does.
+      // It left as the devices were read: the tick its farewell names
+      // doesn't run.
       return false;
     }
     for (const action of issued.splice(0)) {
@@ -2410,7 +2411,8 @@ export const follow = <E, HU>(
         }
         return sending;
       }),
-    // A host that said farewell comes back to say nothing more.
+    // A host that said its farewell says nothing more: it waits for it no
+    // longer.
     awaits: (peer) => peer === host && !left && bade === undefined,
     went: (peer) => {
       if (peer === host && bade !== undefined) {
