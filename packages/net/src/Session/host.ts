@@ -1117,28 +1117,33 @@ export const order = <E, HU>(
    * a turn as it shut, and what it issued since, all on this tick, as an app
    * no host orders runs it.
    */
-  const solo = Effect.gen(function* () {
-    yield* app.input();
-    for (const next of coming) {
-      for (const action of announced(next, undefined)) {
-        reins.deliver(action.name, action.payload, action.from);
-      }
-    }
-    coming.length = 0;
-    for (const { action } of own.queue) {
-      reins.deliver(action.name, action.payload, me);
-    }
-    own.queue.length = 0;
-    for (const { name, payload } of issued) {
-      // A server is in the game for nobody, and the kit alone issues its own.
-      if (playing && !kit(name)) {
-        reins.deliver(name, payload, me);
-      }
-    }
-    issued.length = 0;
-    yield* reins.tick(delta);
-    return true;
-  });
+  const solo = Effect.as(
+    Effect.andThen(
+      Effect.suspend(() => app.input()),
+      Effect.suspend(() => {
+        for (const next of coming) {
+          for (const action of announced(next, undefined)) {
+            reins.deliver(action.name, action.payload, action.from);
+          }
+        }
+        coming.length = 0;
+        for (const { action } of own.queue) {
+          reins.deliver(action.name, action.payload, me);
+        }
+        own.queue.length = 0;
+        for (const { name, payload } of issued) {
+          // A server is in the game for nobody, and the kit alone issues
+          // its own.
+          if (playing && !kit(name)) {
+            reins.deliver(name, payload, me);
+          }
+        }
+        issued.length = 0;
+        return reins.tick(delta);
+      })
+    ),
+    true
+  );
 
   /** A tick of the game open to others, as `opened` says. */
   const together = Effect.fnUntraced(function* (opened: Door) {
