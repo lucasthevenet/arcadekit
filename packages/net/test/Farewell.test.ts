@@ -315,17 +315,47 @@ const bid = (how: Farewell, host: Host, hub: Hub.Hub, dice: Rng) =>
   });
 
 /**
+ * A room whose channels say, once `blink` does, that the host went from the
+ * channel and came back, before what arrived since.
+ */
+const blinking = (room: Room.Room, blink: () => boolean): Room.Room => {
+  let blinked = false;
+  return {
+    me: room.me,
+    get members() {
+      return room.members;
+    },
+    changes: room.changes,
+    channel: (name) =>
+      Effect.map(room.channel(name), (channel) => ({
+        send: channel.send,
+        receive: () =>
+          Effect.map(channel.receive(), (all) => {
+            if (blinked || !blink()) {
+              return all;
+            }
+            blinked = true;
+            return [{ left: "arena" }, { joined: "arena" }, ...all];
+          }),
+      })),
+  };
+};
+
+/**
  * A game of a host and twelve peers over a hub of `seed` that holds each
  * frame as `delay` says, and rooms that hand what arrives at once the other
  * way round, some of it twice: each runs ahead as one of `AHEAD` says, and
  * stops ticking for one of `BEHIND` ticks before the host bids them farewell
- * as `how` says. Each player acts up to the end. Returns how each peer
- * ended, as it is and as it is to be, and the step of the last to end.
+ * as `how` says. Each player acts up to the end. With `blinks`, each room
+ * says halfway through that the host went from the channel and came back.
+ * Returns how each peer ended, as it is and as it is to be, and the step of
+ * the last to end.
  */
 const farewell = (
   how: Farewell,
   delay: NonNullable<Hub.Options["delay"]>,
-  seed: number
+  seed: number,
+  blinks = false
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -344,16 +374,21 @@ const farewell = (
           behind,
         }))
       );
+      const PLAY = 60;
+      let played = 0;
       const seats = yield* seat(
         hub,
         host,
         ways.map(({ name }) => name),
         (name) => ways.find((way) => way.name === name)!.ahead,
         awayFor,
-        (name, joined) => shaken(joined, new Rng(seed * 100 + name.length))
+        (name, joined) =>
+          shaken(
+            blinks ? blinking(joined, () => played >= PLAY / 2) : joined,
+            new Rng(seed * 100 + name.length)
+          )
       );
-      const PLAY = 60;
-      for (let step = 0; step < PLAY; step++) {
+      for (let step = 0; step < PLAY; step++, played++) {
         hub.step();
         yield* act(host.app, dice);
         yield* Effect.orDie(host.tick());
@@ -431,6 +466,24 @@ describe("a peer of a host that bids it farewell", () => {
       60_000
     );
   }
+
+  it.effect(
+    "runs every turn its host sent before it, and ends on its host's last tick with its world and its log, when its channel said before the farewell that its host went and came back, over hubs that hold each frame 0 to 2 steps",
+    () =>
+      Effect.gen(function* () {
+        for (let seed = 1; seed <= 3; seed++) {
+          const { is, step, toBe } = yield* farewell(
+            "leaves on a tick",
+            { min: 0, max: 2 },
+            seed,
+            true
+          );
+          expect(is).toEqual(toBe);
+          expect(step).toBeLessThan(HZ);
+        }
+      }),
+    60_000
+  );
 });
 
 describe("a peer its host lets go", () => {
