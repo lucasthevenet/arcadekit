@@ -2489,13 +2489,15 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
               yield* host.open(first, { channel: "hall" });
               const shutting = yield* Effect.forkChild(host.shut);
               yield* aWhile;
+              // Woken, the first goes on one op at a time.
               const one = yield* Effect.forkChild(
-                Effect.exit(host.open(second, { channel: "hall" }))
+                Effect.exit(opByOp(host.open(second, { channel: "hall" })))
               );
               yield* aWhile;
+              yield* aWhile;
               // The other comes one op at a time: it waits behind the first
-              // by the time the shut ends, or comes as the shut ends, or
-              // after it.
+              // by the time the shut ends, or comes as the shut ends, with
+              // the first woken and yet to take the turn, or after it.
               const other = yield* Effect.forkChild(
                 Effect.exit(opByOp(host.open(third, { channel: "hall" }))),
                 { startImmediately: false }
@@ -2537,7 +2539,8 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
                 host.open(room, { channel: "hall" })
               );
               yield* aWhile;
-              const shutting = yield* Effect.forkChild(host.shut);
+              // Woken, the shut goes on one op at a time.
+              const shutting = yield* Effect.forkChild(opByOp(host.shut));
               yield* aWhile;
               const ran: number[] = [];
               during.system = Effect.sync(() => ran.push(tally.open));
