@@ -45,7 +45,7 @@ Everything a multiplayer game needs is in `@arcadekit/net`, a package of its own
 
 Pass each message from another peer to `session.receive(message)`. Usually a [room](transports-and-relays.md) carries messages both ways and a driver steps the session, so your game never calls these itself. To carry messages some other way, turn them into bytes with `yield* Message.encode(message)` and back with `Message.decode(bytes)`, which returns an `Exit`. Each fails with `Message.Invalid` for what isn't a message.
 
-- Every peer makes its session from the same names and seed. A game whose players gather first, in a [lobby](lobbies.md) of a game a host orders, makes each match from what the lobby holds: [a game every peer orders](lobbies.md#a-game-every-peer-orders) shows how.
+- Every peer makes its session from the same names and seed. A game whose players gather first, in a [lobby](lobbies.md) of a game a host orders, makes each match from what the lobby says it began with, once each peer is sure of it: [a game every peer orders](lobbies.md#a-game-every-peer-orders) shows how.
 - Make every peer alike: the same game, the same seed or save, the same `alike`, the same `hz` and the same peer names. A peer made with another game, `alike`, `hz`, names or starting tick stops every peer with `Drift.Unlike`. A different seed shows as `Drift.Drifted`. See [detecting drift](detecting-drift.md).
 - A session begins at whatever tick its app does, so a game can start from a save that every peer loaded.
 - Give each peer its own name as `me`, and every other peer's name in `others`, in any order. A name given twice, as `me` and in `others` or twice in `others`, doesn't compile when the compiler knows the names. When it knows them only as strings, `Session.make` throws.

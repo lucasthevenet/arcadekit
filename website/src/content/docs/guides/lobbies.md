@@ -91,22 +91,25 @@ Who is in the lobby is who is in the game. The lobby hears each peer come and go
 | `settings` | none | The schema of the game's settings. With one, a match begins only once a member has set them. Without one, the settings are `undefined` |
 | `pick` | none | The schema of what each member picks for itself. With one, a match begins only once every member has picked. Without one, each pick is `undefined` |
 | `leader` | `false` | Whether only the leader, the member in the lobby longest, sets the settings and begins a match |
-| `joinWhilePlaying` | `true` | Whether a peer may come in while a match plays. See [refuse a join](#refuse-a-join) |
+| `joinWhilePlaying` | `true` | Whether a peer may come in while a match begins or plays. See [refuse a join](#refuse-a-join) |
+| `name` | `"arcadekit/Lobby"` | What the lobby names its singleton, its actions and its view from |
 
-- `Party.Held` is the singleton of what the lobby holds: `members`, the one in the lobby longest first, `settings`, `picks` by name, `ready`, `players`, and the match's `seed`. A system reads it as it reads any singleton, `yield* Singleton.Read(Party.Held)`.
+- `Party.Held` is the singleton of what the lobby holds: `members`, the one in the lobby longest first, `settings`, `picks` by name, `ready`, `players`, and the match's `seed` and the tick it `began` on, 0 while no match plays. `parts` and `since` are the lobby's own. A system reads it as it reads any singleton, `yield* Singleton.Read(Party.Held)`.
 - A member that sets the settings takes back every member's word that it is ready, its own too, so each says `Party.Ready` again for the new ones. A pick takes back none.
 - The game hears who comes and goes as the events `Lobby.Joined` and `Lobby.Left`. The lobby handles `Session.Joined` and `Session.Left` itself, and an action has one handler, so a game with a lobby gives them none of its own.
 - The game lists `View.plugin` beside the lobby, which shows a UI the lobby. Without it, the game's type says it needs `View.Port`.
-- A program makes one lobby. A save names the singleton `"arcadekit/Lobby"`, and a program that made two would load a save, and a peer that joins, with the one made last. A game of two modes says which in its settings.
+- A save, and a peer that joins, find what the world holds by its name. A program of two games, each with a lobby of its own settings or picks, gives each a `name`: `"race/Lobby"` makes `Race.Set` the action `"race/Lobby.Set"`. Every lobby shares `Lobby.Phase`, `Lobby.Joined` and `Lobby.Left`, which are the same in every game, and a game has one lobby, since the lobby handles `Session.Joined`.
 
 ## Begin a match
 
-A match begins at the end of the tick whose actions leave every member ready for the settings set last, as many as `players` lets play, the settings set when the game takes them, and a pick from each member when it takes one. Then each player gives its part of the match's randomness, which the lobby draws and sends for it, and once each has, the game enters `"playing"` of `Lobby.Phase`, on the same tick on every peer.
+A match begins at the end of the tick whose actions leave every member ready for the settings set last, as many as `players` lets play, the settings set when the game takes them, and a pick from each member when it takes one. Then each player gives its part of the match's randomness, which the lobby draws and sends for it. At the end of the tick the last part comes on, the lobby seeds the world's generator from the parts and asks for `"playing"` of `Lobby.Phase`, and the game enters it at the start of the next tick, the same on every peer.
 
 - The game spawns the match in a hook of entering `"playing"`, runs its match's systems while it is, `System.runIf(State.is(Lobby.Phase, "playing"))`, and ends the match by entering `"gathering"` again, as it enters any [state](states.md).
 - Who plays is fixed as the match begins, `players`. A peer that comes in on the tick the last member says it is ready holds the match back, since it isn't ready. One that comes in after is a member, and plays the next match.
-- A player that leaves as its part comes is not waited for, and the match begins with the others.
-- While a match plays, the lobby refuses `Party.Set`, `Party.Pick`, `Party.Ready` and `Party.Begin`, with `Lobby.Refused`.
+- A player that goes while the parts come plays no part in the match, which begins with the others. If it comes back, it is a member, and plays the next.
+- Once fewer than `players.min` are left of those asked, no match begins. The lobby gathers again, with those that were ready still ready, and a player's view goes from `"starting"` back to `"gathering"`, waiting for the members that aren't ready. The next match asks each player for a new part.
+- While a match plays, who plays doesn't change, and each player has a pick in a game that takes one. A player that goes stays in `players`, with its pick, until the match ends: the game hears it go as `Lobby.Left`, and takes its things from the match or puts a bot in its place.
+- While a match begins or plays, the lobby refuses `Party.Set`, `Party.Pick`, `Party.Ready` and `Party.Begin`, with `Lobby.Refused`.
 
 ## Begin with whoever is here
 
@@ -203,7 +206,7 @@ A peer that comes in reads the lobby from its save, as it reads the rest of the 
 
 ## Refuse a join
 
-`Party.entry` and `Party.admit`, given to `Session.host` or to `open` of a game `Session.alone` began, refuse a peer that asks to come in once the lobby holds `players.max` members, with `Lobby.Refused` and `"too many"`. The peer gives `Party.entry` to `Session.join`, which fails with `Session.JoinRefused` whose `refusal` is that `Lobby.Refused`:
+`Party.entry` and `Party.admit`, given to `Session.host` or to `open` of a game `Session.alone` began, refuse a peer that asks to come in once the lobby holds `players.max` members, with `Lobby.Refused` and `"too many"`. They count each peer they let in that the world doesn't hold yet, so of peers that ask together, as many come in as there are places, and a place one never takes, or leaves, is free again. The peer gives `Party.entry` to `Session.join`, which fails with `Session.JoinRefused` whose `refusal` is that `Lobby.Refused`:
 
 ```ts
 import { Session } from "@arcadekit/net";
@@ -223,7 +226,7 @@ export const join = (room: Room.Room) =>
   }).pipe(
     Effect.tapErrorTag("SessionJoinRefused", ({ refusal }) =>
       Effect.sync(() => {
-        // "too many", or "begun" while a match plays.
+        // "too many", or "begun" while a match begins or plays.
         banner.textContent = `The party said no: ${refusal?.reason ?? "no reason"}`;
       })
     )
@@ -231,12 +234,12 @@ export const join = (room: Room.Room) =>
 ```
 
 - A peer that comes to watch is let in, and is in the lobby for nobody.
-- A peer may come in while a match plays, by default: it is a member of the lobby, sees the match as every peer does, and plays the next. With `joinWhilePlaying: false`, `admit` refuses it then with `"begun"`, so a party stays the players of its match. A player of the match that comes back under its name, after its page crashed, is let in either way.
+- A peer may come in while a match begins or plays, by default: it is a member of the lobby, sees the match as every peer does, and plays the next. With `joinWhilePlaying: false`, `admit` refuses it then with `"begun"`, so a party stays the players of its match. A player of the match that comes back under its name, after its page crashed, is let in either way.
 - A host's own `admit` that does more, such as check a ticket, calls `Party.admit` from it.
 
 ## Play the next match
 
-The game ends a match by entering `"gathering"`. Coming back takes back every member's word that it is ready, keeps the settings and the picks, and lets go of who played: the next match begins as the first did, with whoever is in the lobby then. A game that counts its matches counts them in a singleton of its own.
+The game ends a match by entering `"gathering"`. Coming back takes back every member's word that it is ready, keeps the settings and the picks of the members, and lets go of who played and of the picks of those that went: the next match begins as the first did, with whoever is in the lobby then. A game that counts its matches counts them in a singleton of its own.
 
 A game played alone, with `Session.alone`, gathers too: its player is the lobby's one member, and a game of `players: { min: 2, max: 4 }` waits for a friend. Once the game is [opened](sessions.md#play-alone-then-let-a-friend-in) with `Party.entry` and `Party.admit`, a friend joins, sees the lobby, and the two begin a match.
 
@@ -244,38 +247,48 @@ A game played alone, with `Session.alone`, gathers too: its player is the lobby'
 
 Each player gives a part of its match's randomness, 32 bits of its own `SecureRandom`, or of the platform's, as the match begins. The lobby mixes the parts with a draw of the world's own generator and seeds the world's generator with them, so every system that draws with `Random` in the match draws from what every player gave. The seed is `Party.Held`'s `seed`.
 
+- The lobby seeds the generator in its own system, at the end of the tick the last part came on. The systems that run after it on that tick, and every system on the ticks after, draw from the match's seed, from before the game enters `"playing"`.
 - Two matches with the same parts draw differently, since the world's generator has drawn on between them.
 - A recording holds the parts, so it replays the match as it was.
-- With a host that orders, the last player to give its part has seen the others'. A host stamps who issued each action, so it can give any part it likes, and every peer checks every action but none can check where a part came from. A game whose players mustn't trust its host has it play no part, as a server does with `plays: false`.
+- With a host that orders, the last player to give its part has seen the others'. A host stamps who issued each action, so it can give any part it likes in any player's name, whether it plays or not, and every peer checks every action but none can check where a part came from. A match's randomness is as fair as its host.
 
 ## A game every peer orders
 
-The lobby is a plugin of a game a host orders: in a game every peer orders, `Session.make`, nobody joins, so the lobby has no member. A game whose matches every peer orders gathers in a game a host orders, and each program makes the match from what the lobby holds as it enters `"playing"`, on a channel of its own in the same room:
+The lobby is a plugin of a game a host orders: in a game every peer orders, `Session.make`, nobody joins, so the lobby has no member. A game whose matches every peer orders gathers in a game a host orders, and each program makes the match from what `Party.match` says it began with, on a channel of its own in the same room:
 
 ```ts
 import { Session } from "@arcadekit/net";
-import type { Room } from "@arcadekit/net";
-import { App, Seed, Singleton } from "arcadekit";
+import type { Lobby, Room } from "@arcadekit/net";
+import { App, Seed } from "arcadekit";
 import { Effect } from "effect";
 
 import { Party } from "./party.ts";
 
 const Duel = App.define({});
 
-// `lobby` is the app of the game the players gathered in.
-export const match = (lobby: App.Any, room: Room.Room, name: string) =>
+let made = 0;
+
+// After each tick of `lobby`, the session the players gathered in: the
+// match, the first time this peer is sure of it.
+export const next = (lobby: Lobby.Running, room: Room.Room) =>
   Effect.gen(function* () {
-    const { players, seed } = yield* lobby.read(Singleton.Read(Party.Held));
+    const begun = yield* Party.match(lobby);
+    if (begun === undefined || begun.began === made) {
+      return undefined;
+    }
+    made = begun.began;
     const session = yield* Session.make(Duel, {
       me: room.me,
-      others: players.filter((one) => one !== room.me),
+      others: begun.players.filter((one) => one !== room.me),
       hz: 60,
-    }).pipe(Seed.withSeed(seed));
-    return yield* Session.connect(session, room, { channel: name });
+    }).pipe(Seed.withSeed(begun.seed));
+    return yield* Session.connect(session, room, {
+      channel: `match-${begun.began}`,
+    });
   });
 ```
 
-Every peer reads the same players and seed, from the same tick of the lobby's game. Each match takes a channel of its own, `"match-1"`, `"match-2"`, since a peer still in the first goes on speaking on its channel. The lobby's game sits in `"playing"` until a peer ends the match there, and the next match is made from another seed.
+A peer that joins runs ahead of its host, by `ahead` ticks, and its world is what it predicts: it may enter `"playing"` with players and a seed its host orders otherwise, and take them back. `Party.match` reads the session's `confirmed` too, and says what the match began with only once this peer is sure of the tick it began on: on the host at once, on a peer once that tick is final. So every peer makes the match from the same players and seed, on a channel named by the tick it began on, since a peer still in the last match goes on speaking on its own. The lobby's game sits in `"playing"` until a peer ends the match there, and the next match is made from another seed.
 
 ## Read more
 

@@ -9,7 +9,7 @@ A single-player game's action log already records exactly that. Each peer plays 
 
 ## Players gather in a lobby
 
-The players of a game a host orders gather between matches in a **lobby**, a plugin of the game: who is in it, the game's settings, what each player picked, and who is ready, all in the game's world, which every peer runs. A match begins once each player is ready for the same settings, when that many may play, or once one of them begins it with whoever is there, on the same tick on every peer. Each player gives a part of the match's randomness, so no one player chooses it, though the last to give one has seen the others'. [Lobbies](../guides/lobbies.md) shows how.
+The players of a game a host orders gather between matches in a **lobby**, a plugin of the game: who is in it, the game's settings, what each player picked, and who is ready, all in the game's world, which every peer runs. A match begins once each player is ready for the same settings, when that many may play, or once one of them begins it with whoever is there, on the same tick on every peer. Each player gives a part of the match's randomness, which the lobby mixes, though the last to give one has seen the others', and the host can give any part in any player's name. [Lobbies](../guides/lobbies.md) shows how.
 
 What a lobby holds, the sessions check as they check any game: a peer whose world differs stops on the first tick it is sure of.
 
