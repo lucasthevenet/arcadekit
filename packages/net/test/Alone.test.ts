@@ -1792,7 +1792,10 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
     () =>
       Effect.gen(function* () {
         const seen = new Set<string>();
-        for (let lead = 0; lead < 40; lead++) {
+        for (let lead = 0; lead < 80; lead++) {
+          // The next tick right after the handler's, or once the shut
+          // returned.
+          const next = lead % 2 === 1;
           yield* Effect.scoped(
             Effect.gen(function* () {
               const host = yield* partyAlone();
@@ -1805,16 +1808,19 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
                 Effect.exit(opByOp(host.shut)),
                 { startImmediately: false }
               );
-              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              yield* Effect.repeat(Effect.yieldNow, { times: lead >> 1 });
               during.handler = host.open(trying(there, tries), {
                 channel: "hall",
               });
               yield* host.app.enqueue(Call);
-              const ticks = [
-                yield* Effect.exit(host.tick()),
-                yield* Effect.exit(host.tick()),
-              ];
+              const ticks = [yield* Effect.exit(host.tick())];
+              if (next) {
+                ticks.push(yield* Effect.exit(host.tick()));
+              }
               expect(Exit.isSuccess(yield* Fiber.join(shutter))).toBe(true);
+              if (!next) {
+                ticks.push(yield* Effect.exit(host.tick()));
+              }
               const died = ticks.findIndex(Exit.isFailure);
               // The shut's own change made after the open, or before it.
               seen.add(died === -1 ? "none" : died === 0 ? "this" : "next");
@@ -1945,7 +1951,8 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
                 startImmediately: false,
               });
               yield* Effect.repeat(Effect.yieldNow, { times: lead });
-              const closed = closer.pollUnsafe() !== undefined;
+              // The close lets go of the room as it closes the connection.
+              const closed = host.room === undefined;
               const ticked = yield* Effect.exit(host.tick());
               yield* Fiber.join(closer);
               if (Exit.isSuccess(ticked)) {
