@@ -18,7 +18,7 @@ import {
   World,
 } from "arcadekit";
 import type { Save } from "arcadekit";
-import { Context, Effect, Exit, Fiber, Layer, Schema } from "effect";
+import { Context, Effect, Exit, Fiber, Layer, Scheduler, Schema } from "effect";
 import type { Scope } from "effect";
 import { TestClock } from "effect/testing";
 
@@ -235,6 +235,21 @@ const closing = (room: Room.Room, socket: { closed: boolean }): Room.Room => ({
     })),
 });
 
+/** A room whose channels take `turns` turns of the scheduler to let go of, as a socket's might. */
+const slow = (room: Room.Room, turns: number): Room.Room => ({
+  me: room.me,
+  get members() {
+    return room.members;
+  },
+  changes: room.changes,
+  channel: (name) =>
+    Effect.tap(room.channel(name), () =>
+      Effect.addFinalizer(() =>
+        Effect.repeat(Effect.yieldNow, { times: turns })
+      )
+    ),
+});
+
 /** What the host of a hall with tickets asks, and refuses with. */
 const Ticket = Session.entry({
   hello: Schema.Struct({ ticket: Schema.String }),
@@ -246,6 +261,113 @@ class Matchmaker extends Context.Service<
   Matchmaker,
   { readonly good: (ticket: string) => Effect.Effect<boolean> }
 >()("test/Matchmaker") {}
+
+/** Each frame the host said: a turn's tick and its actions, or its farewell. */
+const heard = (said: readonly Uint8Array[]) =>
+  said.map((bytes) =>
+    Exit.isSuccess(Message.decodeGone(bytes))
+      ? "gone"
+      : Exit.match(Message.decodeTurn(bytes), {
+          onFailure: () => "other",
+          onSuccess: ({ actions, tick }) =>
+            `${tick}: ${actions.map(({ name }) => name).join()}`,
+        })
+  );
+
+/** What the next app to run `Call`'s handler, or `Calling`, runs there, once. */
+const during: {
+  handler: Effect.Effect<void> | undefined;
+  system: Effect.Effect<void> | undefined;
+} = { handler: undefined, system: undefined };
+const Call = Action.define("j/Call");
+const call = Action.handler(Call, function* () {
+  const running = during.handler;
+  during.handler = undefined;
+  if (running !== undefined) {
+    yield* running;
+  }
+});
+const Calling = System.tick("j/Calling", function* () {
+  const running = during.system;
+  during.system = undefined;
+  if (running !== undefined) {
+    yield* running;
+  }
+});
+/** The hallway, whose host shuts it or opens it from a handler or a system. */
+const Party = App.define({
+  systems: [Calling],
+  handlers: [came, went, pile, tap, call] as const,
+});
+
+/** Joins the party its host orders as `name`, in `room` if given, at its tick. */
+const partying = (
+  rooms: Pick<Rooms, "join">,
+  name: string,
+  channel = "hall",
+  room?: Room.Room
+) =>
+  Effect.gen(function* () {
+    return yield* Session.join(Party, room ?? (yield* rooms.join(name)), {
+      channel,
+      host: HOST,
+      hz: HZ,
+      hashEvery: 1,
+      ahead: 0,
+      awayFor: 2000,
+    });
+  });
+
+/** The party begun alone by its host, opened on "hall" of `room`, and ada in it. */
+const party = Effect.fnUntraced(function* (hub: Hub.Hub, room?: Room.Room) {
+  const host = yield* Session.alone(Party, {
+    me: HOST,
+    hz: HZ,
+    hashEvery: 1,
+  }).pipe(Seed.withSeed(5));
+  yield* host.open(room ?? (yield* hub.join(HOST)), {
+    channel: "hall",
+    awayFor: 2000,
+  });
+  const [joined] = yield* until(hub, [tapping(host)], [partying(hub, "ada")]);
+  const ada = unwrap(joined!.exit);
+  yield* stroll(hub, host, [ada], 5);
+  return { host, ada };
+});
+
+/** What `walker`'s tick fails with within `steps` steps of `rooms`, or undefined. */
+const failing = Effect.fnUntraced(function* (
+  rooms: Pick<Rooms, "step">,
+  walker: Walker,
+  steps: number
+) {
+  for (let step = 0; step < steps; step++) {
+    rooms.step();
+    const failed = failure(yield* Effect.exit(walker.tick()));
+    if (failed !== undefined) {
+      return failed;
+    }
+  }
+  return undefined;
+});
+
+/** Joins grace to the party on `channel` of `rooms`, and checks she ends on its host's world. */
+const graced = Effect.fnUntraced(function* (
+  rooms: Rooms,
+  host: Alone,
+  channel: string
+) {
+  const [joined] = yield* until(
+    rooms,
+    [tapping(host)],
+    [partying(rooms, "grace", channel)]
+  );
+  const grace = unwrap(joined!.exit);
+  const start = grace.app.time.tick;
+  yield* stroll(rooms, host, [grace], HZ);
+  yield* level(rooms, host, [grace]);
+  expectAsHost(yield* beside(host, grace, start));
+});
 
 describe("a game a host begins alone", () => {
   it.effect(
@@ -431,6 +553,28 @@ describe("a game a host begins alone", () => {
           });
         }
         expectAsHost(yield* beside(host, grace, start));
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "tells each peer it is gone before its host's leave returns, so that each is dropped though the host closes at once",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const { ada, host } = yield* party(hub);
+        const [joined] = yield* until(
+          hub,
+          [tapping(host), ada],
+          [partying(hub, "grace")]
+        );
+        const grace = unwrap(joined!.exit);
+        expect(yield* host.leave).toBe(true);
+        yield* host.close;
+        for (const peer of [ada, grace]) {
+          expect(yield* failing(hub, peer, 2)).toEqual(
+            new Session.Dropped({ peer: peer.me, host: HOST })
+          );
+        }
       }).pipe(Effect.scoped)
   );
 });
@@ -718,6 +862,437 @@ describe("a game a host shuts", () => {
   );
 });
 
+describe("a game shut while its tick runs", () => {
+  it.effect(
+    "shuts as the tick ends when a handler or a system shuts it: the tick goes out whole, then the farewell, and the game goes on alone and opens again",
+    () =>
+      Effect.gen(function* () {
+        for (const from of ["handler", "system"] as const) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const said: Uint8Array[] = [];
+              const room = saying(yield* hub.join(HOST), said);
+              const { ada, host } = yield* party(hub, room);
+              const shutOn = host.app.time.tick;
+              if (from === "handler") {
+                during.handler = host.shut;
+                yield* host.app.enqueue(Call);
+              } else {
+                during.system = host.shut;
+              }
+              yield* host.app.enqueue(Tap, { value: 7 });
+              said.length = 0;
+              expect(yield* host.tick()).toBe(true);
+              expect(host.room).toBeUndefined();
+              expect(host.peers).toEqual([HOST]);
+              expect(heard(said)).toEqual([
+                `${shutOn}: ${from === "handler" ? `${Call.name},` : ""}${Tap.name}`,
+                "gone",
+              ]);
+              expect(yield* failing(hub, ada, 2)).toEqual(
+                new Session.Dropped({ peer: "ada", host: HOST })
+              );
+              yield* stroll(hub, host, [], 1);
+              expect(leaving(host.app.actionLog)).toEqual([
+                { from: "ada", vanished: true },
+              ]);
+              yield* host.open(room, { channel: "porch" });
+              yield* graced(hub, host, "porch");
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "shuts as the tick ends, or at once between ticks, when another fiber shuts it at any point, and opens again after it on the same channel",
+    () =>
+      Effect.gen(function* () {
+        const when = new Set<string>();
+        // A tick yields some 70 times, each op its own.
+        for (let yields = 0; yields < 90; yields++) {
+          for (const again of [false, true]) {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const hub = Hub.make({ delay: 1 });
+                const room = yield* hub.join(HOST);
+                const { ada, host } = yield* party(hub, room);
+                let done = false;
+                const other = yield* Effect.forkChild(
+                  Effect.andThen(
+                    Effect.repeat(Effect.yieldNow, { times: yields }),
+                    Effect.andThen(
+                      host.shut,
+                      again
+                        ? host.open(room, { channel: "hall" })
+                        : Effect.sync(() => {
+                            done = true;
+                          })
+                    )
+                  ),
+                  { startImmediately: false }
+                );
+                hub.step();
+                expect(
+                  yield* Effect.provideService(
+                    host.tick(),
+                    Scheduler.MaxOpsBeforeYield,
+                    1
+                  )
+                ).toBe(true);
+                // Shut before the tick began, as it ran, or after it.
+                if (!again) {
+                  when.add(
+                    !done
+                      ? "after"
+                      : leaving(host.app.actionLog).length > 0
+                        ? "before"
+                        : "during"
+                  );
+                }
+                yield* Fiber.join(other);
+                expect(host.room).toBe(again ? room : undefined);
+                expect(yield* failing(hub, ada, 2)).toEqual(
+                  new Session.Dropped({ peer: "ada", host: HOST })
+                );
+                yield* stroll(hub, host, [], 1);
+                expect(leaving(host.app.actionLog)).toEqual([
+                  { from: "ada", vanished: true },
+                ]);
+                if (!again) {
+                  yield* host.open(room, { channel: "hall" });
+                }
+                yield* graced(hub, host, "hall");
+              })
+            );
+          }
+        }
+        expect(when).toEqual(new Set(["before", "during", "after"]));
+      }),
+    60_000
+  );
+
+  it.effect(
+    "plays alone a tick that begins as another fiber shuts it between ticks, says nothing after its farewell, and opens again after it",
+    () =>
+      Effect.gen(function* () {
+        const when = new Set<string>();
+        // Its ops and the shut's take turns, one each.
+        const turns = <A, E>(effect: Effect.Effect<A, E>) =>
+          Effect.provideService(effect, Scheduler.MaxOpsBeforeYield, 1);
+        for (let lead = 0; lead < 60; lead++) {
+          for (const again of [false, true]) {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const hub = Hub.make({ delay: 1 });
+                const said: Uint8Array[] = [];
+                const room = saying(slow(yield* hub.join(HOST), 10), said);
+                const { ada, host } = yield* party(hub, room);
+                let shut = false;
+                const other = yield* Effect.forkChild(
+                  turns(
+                    Effect.andThen(
+                      host.shut,
+                      Effect.suspend(() => {
+                        shut = true;
+                        return again
+                          ? host.open(room, { channel: "hall" })
+                          : Effect.void;
+                      })
+                    )
+                  ),
+                  { startImmediately: false }
+                );
+                hub.step();
+                said.length = 0;
+                expect(
+                  yield* turns(
+                    Effect.andThen(
+                      Effect.repeat(Effect.yieldNow, { times: lead }),
+                      Effect.suspend(() => {
+                        // Whether the tick begins before the shut, as it
+                        // shuts, or after.
+                        when.add(
+                          shut
+                            ? "after"
+                            : host.room === undefined
+                              ? "shutting"
+                              : "before"
+                        );
+                        return host.tick();
+                      })
+                    )
+                  )
+                ).toBe(true);
+                yield* Fiber.join(other);
+                if (!again) {
+                  expect(heard(said).slice(-1)).toEqual(["gone"]);
+                  expect(heard(said).filter((one) => one === "gone")).toEqual([
+                    "gone",
+                  ]);
+                }
+                expect(host.room).toBe(again ? room : undefined);
+                expect(yield* failing(hub, ada, 2)).toEqual(
+                  new Session.Dropped({ peer: "ada", host: HOST })
+                );
+                yield* stroll(hub, host, [], 1);
+                expect(leaving(host.app.actionLog)).toEqual([
+                  { from: "ada", vanished: true },
+                ]);
+                if (!again) {
+                  yield* host.open(room, { channel: "hall" });
+                }
+                yield* graced(hub, host, "hall");
+              })
+            );
+          }
+        }
+        // A tick that begins before the shut is the sweep's above.
+        expect(when).toEqual(new Set(["shutting", "after"]));
+      }),
+    60_000
+  );
+
+  it.effect(
+    "opens as the tick ends, after the shut, what a handler opens on the same room or another, says so in room at once, and undoes it on a second shut",
+    () =>
+      Effect.gen(function* () {
+        for (const elsewhere of [false, true]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const room = yield* hub.join(HOST);
+              const { ada, host } = yield* party(hub, room);
+              const rooms = elsewhere ? Hub.make({ delay: 1 }) : hub;
+              const there = elsewhere ? yield* rooms.join(HOST) : room;
+              const seen: (Room.Room | undefined)[] = [];
+              during.handler = Effect.gen(function* () {
+                yield* host.shut;
+                seen.push(host.room);
+                yield* host.open(there, { channel: "hall" });
+                seen.push(host.room);
+              });
+              yield* host.app.enqueue(Call);
+              expect(yield* host.tick()).toBe(true);
+              expect(seen).toEqual([undefined, there]);
+              expect(host.room).toBe(there);
+              expect(yield* failing(hub, ada, 2)).toEqual(
+                new Session.Dropped({ peer: "ada", host: HOST })
+              );
+              yield* graced(rooms, host, "hall");
+              // What it opened as the tick ended is shut as any opening is.
+              yield* host.shut;
+              expect(host.room).toBeUndefined();
+            })
+          );
+        }
+        // Shut, opened, and shut again: the game is alone, and the open
+        // never opened its channel. A second open after the shut dies.
+        const hub = Hub.make({ delay: 1 });
+        const { host } = yield* party(hub);
+        const elsewhere = Hub.make({ delay: 1 });
+        const there = yield* elsewhere.join(HOST);
+        const porch = yield* (yield* elsewhere.join("spy")).channel("porch");
+        const seen: (Room.Room | undefined)[] = [];
+        let twice: Exit.Exit<void> | undefined;
+        during.handler = Effect.gen(function* () {
+          yield* host.shut;
+          yield* host.open(there, { channel: "porch" });
+          twice = yield* Effect.exit(host.open(there, { channel: "patio" }));
+          yield* host.shut;
+          seen.push(host.room);
+        });
+        yield* host.app.enqueue(Call);
+        expect(yield* host.tick()).toBe(true);
+        expect(yield* thrown(twice!)).toThrow(
+          'is open to others already, on the channel "porch"'
+        );
+        expect(seen).toEqual([undefined]);
+        expect(host.room).toBeUndefined();
+        yield* stroll(elsewhere, host, [], 2);
+        expect(yield* porch.receive()).toEqual([]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "opens and shuts at once from a handler of a tick played alone, which uses no channel",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const room = yield* hub.join(HOST);
+        const hall = yield* (yield* hub.join("spy")).channel("hall");
+        const host = yield* Session.alone(Party, {
+          me: HOST,
+          hz: HZ,
+          hashEvery: 1,
+        }).pipe(Seed.withSeed(5));
+        yield* stroll(hub, host, [], 5);
+        during.handler = Effect.andThen(
+          host.open(room, { channel: "hall" }),
+          host.shut
+        );
+        yield* host.app.enqueue(Call);
+        expect(yield* host.tick()).toBe(true);
+        expect(host.room).toBeUndefined();
+        hub.step();
+        expect(notices(yield* hall.receive())).toEqual([
+          { joined: HOST },
+          { left: HOST },
+        ]);
+        during.handler = host.open(room, { channel: "hall" });
+        yield* host.app.enqueue(Call);
+        expect(yield* host.tick()).toBe(true);
+        expect(host.room).toBe(room);
+        yield* graced(hub, host, "hall");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "shuts as its leave ends when another fiber shuts it while it leaves, and each peer is dropped",
+    () =>
+      Effect.gen(function* () {
+        const when = new Set<string>();
+        for (let yields = 0; yields < 45; yields++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const { ada, host } = yield* party(hub);
+              let done = false;
+              const other = yield* Effect.forkChild(
+                Effect.andThen(
+                  Effect.repeat(Effect.yieldNow, { times: yields }),
+                  Effect.andThen(
+                    host.shut,
+                    Effect.sync(() => {
+                      done = true;
+                    })
+                  )
+                ),
+                { startImmediately: false }
+              );
+              expect(
+                yield* Effect.provideService(
+                  host.leave,
+                  Scheduler.MaxOpsBeforeYield,
+                  1
+                )
+              ).toBe(true);
+              when.add(done ? "during" : "after");
+              yield* Fiber.join(other);
+              expect(host.room).toBeUndefined();
+              expect(yield* failing(hub, ada, 2)).toEqual(
+                new Session.Dropped({ peer: "ada", host: HOST })
+              );
+              expect(yield* host.tick()).toBe(false);
+            })
+          );
+        }
+        expect(when).toEqual(new Set(["during", "after"]));
+      })
+  );
+
+  it.effect(
+    "shuts once both have ended when another fiber shuts it and leaves while a tick uses its channel",
+    () =>
+      Effect.gen(function* () {
+        const when = new Set<string>();
+        for (let yields = 0; yields < 80; yields++) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const { ada, host } = yield* party(hub);
+              let left: boolean | undefined;
+              const other = yield* Effect.forkChild(
+                Effect.andThen(
+                  Effect.repeat(Effect.yieldNow, { times: yields }),
+                  Effect.andThen(
+                    host.shut,
+                    Effect.map(host.leave, (done) => {
+                      left = done;
+                    })
+                  )
+                ),
+                { startImmediately: false }
+              );
+              hub.step();
+              // The tick ends: it is the game's last when the leave came first.
+              yield* Effect.provideService(
+                host.tick(),
+                Scheduler.MaxOpsBeforeYield,
+                1
+              );
+              // Whether the leave ended before the tick did, or after.
+              when.add(left === undefined ? "after" : "during");
+              yield* Fiber.join(other);
+              expect(left).toBe(true);
+              expect(host.room).toBeUndefined();
+              expect(yield* failing(hub, ada, 2)).toEqual(
+                new Session.Dropped({ peer: "ada", host: HOST })
+              );
+              expect(yield* host.tick()).toBe(false);
+            })
+          );
+        }
+        expect(when).toEqual(new Set(["during", "after"]));
+      })
+  );
+
+  it.effect(
+    "dies on a tick a handler closes it in, shut and opened again or not, as any connection does, and is open on no room after",
+    () =>
+      Effect.gen(function* () {
+        for (const again of [false, true]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const room = yield* hub.join(HOST);
+              const { host } = yield* party(hub, room);
+              during.handler = Effect.andThen(
+                again
+                  ? Effect.andThen(
+                      host.shut,
+                      host.open(room, { channel: "porch" })
+                    )
+                  : host.shut,
+                host.close
+              );
+              yield* host.app.enqueue(Call);
+              expect(yield* thrown(host.tick())).toThrow("was used after");
+              expect(host.room).toBeUndefined();
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "ends a tick a handler shuts, opens and leaves in, and opens nothing as it ends",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const room = yield* hub.join(HOST);
+        const { ada, host } = yield* party(hub, room);
+        const porch = yield* (yield* hub.join("spy")).channel("porch");
+        let left: boolean | undefined;
+        during.handler = Effect.gen(function* () {
+          yield* host.shut;
+          yield* host.open(room, { channel: "porch" });
+          left = yield* host.leave;
+        });
+        yield* host.app.enqueue(Call);
+        expect(yield* host.tick()).toBe(true);
+        expect(left).toBe(true);
+        expect(host.room).toBeUndefined();
+        expect(yield* failing(hub, ada, 2)).toEqual(
+          new Session.Dropped({ peer: "ada", host: HOST })
+        );
+        expect(yield* host.tick()).toBe(false);
+        expect(notices(yield* porch.receive())).toEqual([]);
+      }).pipe(Effect.scoped)
+  );
+});
+
 describe("a game whose room closes for good while it is open", () => {
   it.effect(
     "goes on alone when it was begun alone, lets go of its peers, and may be opened again on another room",
@@ -782,6 +1357,35 @@ describe("a game whose room closes for good while it is open", () => {
         expect(failure(yield* Effect.exit(host.tick()))).toEqual(CLOSED);
       }).pipe(Effect.scoped)
   );
+
+  it.effect(
+    "shuts once, as the tick that finds its room closed for good ends, when a handler shut it on that tick",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const socket = { closed: false };
+        const { ada, host } = yield* party(
+          hub,
+          closing(yield* hub.join(HOST), socket)
+        );
+        socket.closed = true;
+        hub.disconnect(HOST);
+        during.handler = host.shut;
+        yield* host.app.enqueue(Call);
+        expect(yield* host.tick()).toBe(true);
+        expect(host.room).toBeUndefined();
+        yield* stroll(hub, host, [], 1);
+        expect(leaving(host.app.actionLog)).toEqual([
+          { from: "ada", vanished: true },
+        ]);
+        expect(yield* failing(hub, ada, 3 * HZ)).toEqual(
+          new Session.AwayTooLong({ peers: [HOST], awayFor: 2000 })
+        );
+        const elsewhere = Hub.make({ delay: 1 });
+        yield* host.open(yield* elsewhere.join(HOST), { channel: "hall" });
+        yield* graced(elsewhere, host, "hall");
+      }).pipe(Effect.scoped)
+  );
 });
 
 describe("a game played alone", () => {
@@ -822,7 +1426,9 @@ describe("a game played alone", () => {
         ).toThrow("ended when its host left it with leave");
 
         const closed = yield* begun();
+        yield* closed.open(yield* Hub.make().join(HOST), { channel: "hall" });
         yield* closed.close;
+        expect(closed.room).toBeUndefined();
         for (const call of [
           closed.open(yield* Hub.make().join(HOST), { channel: "hall" }),
           closed.shut,
