@@ -12,10 +12,13 @@ import {
   App,
   Driver,
   Input,
+  Plugin,
+  Random,
   Replay,
   Seed,
   Singleton,
   State,
+  System,
   View,
   World,
 } from "arcadekit";
@@ -38,8 +41,20 @@ import { players } from "./peers.ts";
 const HZ = 60;
 const CHANNEL = "party";
 
-/** The party's game: its lobby, its rules, and a UI's views. */
-const Gathering = App.define({ plugins: [View.plugin, Party, Rules] });
+/** What a lobby screen does as its players gather: it draws on every tick. */
+const Churn = System.tick("party/Churn", function* () {
+  (yield* Random).int(0, 9);
+});
+
+/** The party's game: its lobby, its rules, a UI's views, and its churn. */
+const Gathering = App.define({
+  plugins: [
+    View.plugin,
+    Party,
+    Rules,
+    Plugin.make("party/Churning", { systems: [Churn] }),
+  ],
+});
 
 /** Each peer's page, by name: the bridge its app hands its UI. */
 type Pages = Map<string, View.Bridge<Action.Any>>;
@@ -52,6 +67,10 @@ interface Coming {
   readonly watch?: boolean;
   /** What its parts of a match are drawn from: the platform's by default. */
   readonly random?: SecureRandom.SecureRandom["Service"];
+  /** The channel of the party's game: `"party"` by default. */
+  readonly channel?: string;
+  /** Whether it runs ahead as far as a peer does by default, not in lockstep. */
+  readonly runsAhead?: boolean;
 }
 
 /** Hands the app made in `self` a UI, whose bridge goes to `pages`. */
@@ -67,7 +86,7 @@ const shown =
 /** The host of the party, in `room`. */
 const hosting = (room: Room.Room, coming: Coming = {}) =>
   Session.host(Gathering, room, {
-    channel: CHANNEL,
+    channel: coming.channel ?? CHANNEL,
     hz: HZ,
     hashEvery: 1,
     entry: Party.entry,
@@ -78,12 +97,12 @@ const hosting = (room: Room.Room, coming: Coming = {}) =>
 /** A peer that joins the party `host` hosts, in `room`, and runs its turns alone. */
 const joining = (room: Room.Room, host: string, coming: Coming = {}) =>
   Session.join(Gathering, room, {
-    channel: CHANNEL,
+    channel: coming.channel ?? CHANNEL,
     host,
     hz: HZ,
     hashEvery: 1,
     entry: Party.entry,
-    ahead: 0,
+    ...(coming.runsAhead === true ? {} : { ahead: 0 }),
     ...(coming.awayFor === undefined ? {} : { awayFor: coming.awayFor }),
     ...(coming.watch === undefined ? {} : { watch: coming.watch }),
   }).pipe(shown(room.me, coming.pages), (joined) =>
@@ -99,7 +118,7 @@ interface Seat {
   readonly name: string;
   readonly room: Room.Room;
   readonly start: number;
-  readonly connected: Pick<Host, "app" | "drifted" | "leave"> & {
+  readonly connected: Pick<Host, "app" | "drifted" | "leave" | "confirmed"> & {
     readonly tick: () => Effect.Effect<boolean, { readonly _tag: string }>;
   };
 }
@@ -307,6 +326,77 @@ const lobbying = (log: readonly Action.LogEntry[]) =>
 /** A `SecureRandom` that draws `byte` every time. */
 const drawing = (byte: number) =>
   SecureRandom.make((size) => new Uint8Array(size).fill(byte));
+
+/** The most members a host's game held at once, from its log. */
+const mostIn = (log: readonly Action.LogEntry[]): number => {
+  const inside = new Set<string>();
+  let most = 0;
+  for (const entry of log) {
+    if (Action.isHashCheck(entry) || entry.from === undefined) {
+      continue;
+    }
+    if (entry.name === Session.Joined.name) {
+      inside.add(entry.from);
+    } else if (entry.name === Session.Left.name) {
+      inside.delete(entry.from);
+    }
+    most = Math.max(most, inside.size);
+  }
+  return most;
+};
+
+/** How `host` refuses a peer past the most that play. */
+const tooMany = (host: string) =>
+  new Session.JoinRefused({
+    host,
+    refusal: Lobby.Refused.make({ reason: "too many" }),
+  });
+
+/** Plays until the host has asked its players for their parts. */
+const asked = Effect.fnUntraced(function* (
+  hub: Hub.Hub,
+  host: Seat,
+  seats: readonly Seat[]
+) {
+  for (let step = 0; step < 40; step++) {
+    if ((yield* held(host)).players.length > 0) {
+      return;
+    }
+    yield* play(hub, seats, 1);
+  }
+  return yield* Effect.die(new Error("the host asked for no part"));
+});
+
+/** `name` joins in a scope of its own, which `crash` closes as its program would end. */
+const crashing = Effect.fnUntraced(function* (
+  hub: Hub.Hub,
+  host: string,
+  seats: readonly Seat[],
+  name: string,
+  options: Coming = {}
+) {
+  const scope = yield* Scope.make();
+  const room = yield* hub.join(name).pipe(Scope.provide(scope));
+  const [joined] = yield* until(
+    hub,
+    seats.map((seat) => seat.connected),
+    [joining(room, host, options).pipe(Scope.provide(scope))]
+  );
+  if (!Exit.isSuccess(joined!.exit)) {
+    return yield* Effect.die(failure(joined!.exit));
+  }
+  const seat: Seat = {
+    name,
+    room,
+    start: joined!.exit.value.app.time.tick,
+    connected: joined!.exit.value,
+  };
+  const crash = Effect.suspend(() => {
+    hub.disconnect(name);
+    return Scope.close(scope, Exit.void);
+  });
+  return { seat, crash };
+});
 
 describe("a lobby, in a session", () => {
   it.effect("has each player give a part drawn from its own SecureRandom", () =>
@@ -704,9 +794,259 @@ describe("a lobby, in a session", () => {
   );
 });
 
+describe("a lobby, in a session, as players go while the parts come", () => {
+  it.effect(
+    "plays a match without a player whose program crashed then, which comes back and plays the next",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const [ada, edsger] = (yield* party(hub, "ada", ["edsger"])) as [
+          Seat,
+          Seat,
+        ];
+        const { seat: grace, crash } = yield* crashing(
+          hub,
+          "ada",
+          [ada, edsger],
+          "grace"
+        );
+        const seats = [ada, grace, edsger];
+        yield* each([ada], (seat) =>
+          seat.connected.app.enqueue(Party.Set, { map: "dunes" })
+        );
+        yield* each(seats, (seat) =>
+          seat.connected.app.enqueue(Party.Pick, { hero: "knight" })
+        );
+        yield* play(hub, seats, 8);
+        yield* each(seats, (seat) => seat.connected.app.enqueue(Party.Ready));
+        yield* asked(hub, ada, seats);
+        // Edsger's socket drops, and grace's program crashes.
+        hub.disconnect("edsger");
+        yield* crash;
+        yield* play(hub, [ada], 5);
+        const [back] = (yield* coming(hub, "ada", [ada], ["grace"])) as [Seat];
+        hub.reconnect("edsger");
+        const all = [ada, back, edsger];
+        yield* reaching(hub, all, "playing");
+        expect(yield* held(ada)).toMatchObject({
+          members: ["ada", "edsger", "grace"],
+          players: ["ada", "edsger"],
+        });
+        expect(Object.keys((yield* held(ada)).picks)).toEqual([
+          "ada",
+          "edsger",
+        ]);
+        expect(Object.keys((yield* match(ada)).points)).toEqual([
+          "ada",
+          "edsger",
+        ]);
+
+        // The next it plays.
+        yield* each([ada], (seat) => seat.connected.app.enqueue(End));
+        yield* reaching(hub, all, "gathering");
+        yield* each([back], (seat) =>
+          seat.connected.app.enqueue(Party.Pick, { hero: "mage" })
+        );
+        yield* play(hub, all, 8);
+        yield* each(all, (seat) => seat.connected.app.enqueue(Party.Ready));
+        yield* reaching(hub, all, "playing");
+        expect((yield* held(ada)).players).toEqual(["ada", "edsger", "grace"]);
+        yield* level(hub, ada, all);
+        expectAsHost(yield* beside(ada, [back, edsger]));
+      })
+  );
+
+  it.effect(
+    "gathers again once too few are left, with the one that stayed ready, and asks anew for parts once the other is back",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const [ada] = (yield* party(hub, "ada", [], { awayFor: 500 })) as [
+          Seat,
+        ];
+        const { seat: grace, crash } = yield* crashing(
+          hub,
+          "ada",
+          [ada],
+          "grace",
+          { awayFor: 500 }
+        );
+        const both = [ada, grace];
+        yield* each([ada], (seat) =>
+          seat.connected.app.enqueue(Party.Set, { map: "dunes" })
+        );
+        yield* each(both, (seat) =>
+          seat.connected.app.enqueue(Party.Pick, { hero: "knight" })
+        );
+        yield* play(hub, both, 8);
+        yield* each(both, (seat) => seat.connected.app.enqueue(Party.Ready));
+        yield* asked(hub, ada, both);
+        const since = (yield* held(ada)).since;
+        // Grace vanishes before she gives her part.
+        yield* crash;
+        yield* play(hub, [ada], 60);
+        expect(yield* phase(ada)).toBe("gathering");
+        expect(yield* held(ada)).toMatchObject({
+          members: ["ada"],
+          players: [],
+          ready: ["ada"],
+          parts: {},
+        });
+        expect((yield* match(ada)).went).toEqual(["grace, vanished"]);
+
+        const [back] = (yield* coming(hub, "ada", [ada], ["grace"])) as [Seat];
+        const again = [ada, back];
+        yield* each([back], (seat) =>
+          seat.connected.app.enqueue(Party.Pick, { hero: "mage" })
+        );
+        yield* play(hub, again, 4);
+        yield* each([back], (seat) => seat.connected.app.enqueue(Party.Ready));
+        yield* reaching(hub, again, "playing");
+        expect((yield* held(ada)).since).toBeGreaterThan(since);
+        expect(Object.keys((yield* held(ada)).parts)).toEqual(["ada", "grace"]);
+      })
+  );
+});
+
+describe("who a lobby lets in, of peers that ask together", () => {
+  it.effect(
+    "lets in as many as it has places for, and refuses the others with the lobby's reason",
+    () =>
+      Effect.gen(function* () {
+        for (const [inside, asking] of [
+          [1, 2],
+          [1, 5],
+          [2, 2],
+          [2, 4],
+          [3, 2],
+        ] as const) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const seats = yield* party(
+                hub,
+                "ada",
+                ["grace", "edsger"].slice(0, inside - 1)
+              );
+              const [ada] = seats as [Seat];
+              const names = Array.from(
+                { length: asking },
+                (_, at) => `peer${at}`
+              );
+              const rooms = yield* Effect.forEach(names, (name) =>
+                hub.join(name)
+              );
+              const done = yield* until(
+                hub,
+                seats.map((seat) => seat.connected),
+                rooms.map((room) => joining(room, "ada"))
+              );
+              const came = done.flatMap(({ exit }, at): Seat[] =>
+                Exit.isSuccess(exit)
+                  ? [
+                      {
+                        name: names[at]!,
+                        room: rooms[at]!,
+                        start: exit.value.app.time.tick,
+                        connected: exit.value,
+                      },
+                    ]
+                  : []
+              );
+              const places = Party.players.max - inside;
+              expect(came).toHaveLength(Math.min(places, asking));
+              expect(
+                done.flatMap(({ exit }) =>
+                  Exit.isSuccess(exit) ? [] : [failure(exit)]
+                )
+              ).toEqual(
+                Array.from({ length: asking - came.length }, () =>
+                  tooMany("ada")
+                )
+              );
+              yield* play(hub, [...seats, ...came], 10);
+              expect((yield* held(ada)).members).toHaveLength(
+                inside + came.length
+              );
+              expect(mostIn(ada.connected.app.actionLog)).toBe(
+                inside + came.length
+              );
+            })
+          );
+        }
+      })
+  );
+
+  it.effect(
+    "frees the place of a peer it let in that vanished at once, for a peer it refused that asks again",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const seats = yield* party(hub, "ada", ["grace"], { awayFor: 2_000 });
+        const [ada] = seats as [Seat];
+        const { crash } = yield* crashing(hub, "ada", seats, "edsger", {
+          awayFor: 2_000,
+        });
+        yield* crash;
+        const asking = yield* hub.join("barbara");
+        const ticking = seats.map((seat) => seat.connected);
+        const [refused] = yield* until(hub, ticking, [joining(asking, "ada")]);
+        expect(failure(refused!.exit)).toEqual(tooMany("ada"));
+        yield* play(hub, seats, 150);
+        expect((yield* held(ada)).members).toEqual(["ada", "grace"]);
+        const [again] = yield* until(hub, ticking, [joining(asking, "ada")]);
+        expect(Exit.isSuccess(again!.exit)).toBe(true);
+      })
+  );
+
+  it.effect("frees the place of a peer it let in that left at once", () =>
+    Effect.gen(function* () {
+      const hub = Hub.make({ delay: 1 });
+      const seats = yield* party(hub, "ada", ["grace"]);
+      const [ada] = seats as [Seat];
+      const ticking = seats.map((seat) => seat.connected);
+      const { seat: edsger } = yield* crashing(hub, "ada", seats, "edsger");
+      const [left] = yield* until(hub, ticking, [edsger.connected.leave]);
+      expect(left!.exit).toEqual(Exit.succeed(true));
+      yield* play(hub, seats, 5);
+      expect((yield* held(ada)).members).toEqual(["ada", "grace"]);
+      const [came] = yield* until(hub, ticking, [
+        joining(yield* hub.join("barbara"), "ada"),
+      ]);
+      expect(Exit.isSuccess(came!.exit)).toBe(true);
+    })
+  );
+
+  it.effect(
+    "counts no peer that another host let in, with the same lobby, in one program",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const one = yield* party(hub, "ada", ["grace"], { channel: "one" });
+        const two = yield* party(hub, "bo", ["barbara"], { channel: "two" });
+        // Each host has one place left, and a peer asks each at once.
+        const done = yield* until(
+          hub,
+          [...one, ...two].map((seat) => seat.connected),
+          [
+            joining(yield* hub.join("edsger"), "ada", { channel: "one" }),
+            joining(yield* hub.join("carl"), "bo", { channel: "two" }),
+          ]
+        );
+        expect(done.map(({ exit }) => Exit.isSuccess(exit))).toEqual([
+          true,
+          true,
+        ]);
+      })
+  );
+});
+
 /** A player's seat in a match every peer orders, of the coin game, on a channel of its own. */
-const seatIn = Effect.fnUntraced(function* (seat: Seat, channel: string) {
-  const { players: playing, seed } = yield* held(seat);
+const seatIn = Effect.fnUntraced(function* (
+  seat: Seat,
+  channel: string,
+  { players: playing, seed }: Lobby.Begun<unknown, unknown>
+) {
   const source = Input.makeManualSource();
   const session = yield* Session.make(CoinGame, {
     me: seat.name,
@@ -731,85 +1071,116 @@ const seatIn = Effect.fnUntraced(function* (seat: Seat, channel: string) {
   };
 });
 
+/** Plays until each of `seats` is sure of what the match began with, and returns it from each. */
+const sure = Effect.fnUntraced(function* (
+  hub: Hub.Hub,
+  seats: readonly Seat[]
+) {
+  for (let step = 0; step < 300; step++) {
+    const begun = yield* Effect.forEach(seats, (seat) =>
+      Party.match(seat.connected)
+    );
+    if (begun.every((one) => one !== undefined)) {
+      return begun;
+    }
+    yield* play(hub, seats, 1);
+  }
+  return yield* Effect.die(new Error("a peer is never sure of the match"));
+});
+
 describe("a match every peer orders, after a lobby", () => {
   it.effect(
-    "is made from what the lobby holds, on a channel of its own, and the next from another seed",
+    "is made from what each peer is sure the match began with, on a channel of its own, and the next from another seed",
     () =>
       Effect.gen(function* () {
-        const hub = Hub.make({ delay: { min: 0, max: 3 }, seed: 8 });
-        const seats = yield* party(hub, "ada", ["grace"]);
-        const [ada, grace] = seats as [Seat, Seat];
-        const played = Effect.fnUntraced(function* (
-          map: string,
-          channel: string
-        ) {
-          yield* each([grace], (seat) =>
-            seat.connected.app.enqueue(Party.Set, { map })
-          );
-          yield* each(seats, (seat) =>
-            seat.connected.app.enqueue(Party.Pick, { hero: "knight" })
-          );
-          yield* play(hub, seats, 8);
-          yield* each(seats, (seat) => seat.connected.app.enqueue(Party.Ready));
-          yield* reaching(hub, seats, "playing");
-          yield* level(hub, ada, seats);
-          // Each program reads the lobby's world, and makes the match.
-          const [one, two] = yield* Effect.scoped(
-            Effect.gen(function* () {
-              const matched = [
-                yield* seatIn(ada, channel),
-                yield* seatIn(grace, channel),
-              ] as const;
-              const act = players(29);
-              for (let step = 0; step < 120; step++) {
-                hub.step();
-                for (const seat of seats) {
-                  yield* Effect.orDie(seat.connected.tick());
-                }
-                for (const seat of matched) {
-                  if (step < 80) {
-                    yield* act(seat);
-                  }
-                  yield* Effect.orDie(seat.step(DELTA));
-                }
-              }
-              for (
-                let step = 0;
-                step < 100 &&
-                (matched[0].app.time.tick !== matched[1].app.time.tick ||
-                  matched[0].session.confirmed < matched[0].app.time.tick);
-                step++
-              ) {
-                hub.step();
-                yield* Effect.orDie(
-                  (matched[0].app.time.tick <= matched[1].app.time.tick
-                    ? matched[0]
-                    : matched[1]
-                  ).connected.tick()
-                );
-              }
-              return yield* Effect.forEach(matched, (seat) =>
-                Effect.map(seat.app.read(World), (world) => ({
-                  tick: seat.app.time.tick,
-                  hash: world.hash(),
-                  drifted: seat.session.drifted,
-                }))
-              );
-            })
-          );
-          expect(one!.drifted).toBeUndefined();
-          expect(two).toEqual(one);
-          // The match is over: back to the lobby.
-          yield* each([ada], (seat) => seat.connected.app.enqueue(End));
-          yield* reaching(hub, seats, "gathering");
-          return { ...one!, seed: (yield* held(ada)).seed };
-        });
-        const first = yield* played("dunes", "match-1");
-        const second = yield* played("isles", "match-2");
-        expect(second.seed).not.toBe(first.seed);
-        expect(second.hash).not.toBe(first.hash);
-        yield* level(hub, ada, seats);
-        expectAsHost(yield* beside(ada, [grace]));
+        for (const seed of [1, 2, 3, 4, 5, 6]) {
+          const [first, second] = yield* Effect.scoped(matches(seed));
+          for (const { atHost, atPeer, seed: held, at } of [first, second]) {
+            expect(atPeer).toEqual(atHost);
+            expect(atHost.seed).toBe(held);
+            expect(at[0].drifted).toBeUndefined();
+            expect(at[1]).toEqual(at[0]);
+          }
+          expect(second.seed).not.toBe(first.seed);
+          expect(second.at[0].hash).not.toBe(first.at[0].hash);
+        }
       })
   );
+});
+
+/**
+ * A host and a peer that runs ahead, as far as a peer does by default,
+ * gather and play two matches, each in a `Session.make` of its own.
+ */
+const matches = Effect.fnUntraced(function* (seed: number) {
+  const hub = Hub.make({ delay: { min: 0, max: 3 }, seed });
+  const seats = yield* party(hub, "ada", ["grace"], { runsAhead: true });
+  const [ada, grace] = seats as [Seat, Seat];
+  const played = Effect.fnUntraced(function* (map: string, channel: string) {
+    yield* each([grace], (seat) =>
+      seat.connected.app.enqueue(Party.Set, { map })
+    );
+    yield* each(seats, (seat) =>
+      seat.connected.app.enqueue(Party.Pick, { hero: "knight" })
+    );
+    yield* play(hub, seats, 8);
+    yield* each(seats, (seat) => seat.connected.app.enqueue(Party.Ready));
+    // Each program makes the match from what it is sure it began with.
+    const [atHost, atPeer] = (yield* sure(hub, seats)) as [
+      Lobby.Begun<unknown, unknown>,
+      Lobby.Begun<unknown, unknown>,
+    ];
+    const { seed } = yield* held(ada);
+    const at = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const matched = [
+          yield* seatIn(ada, channel, atHost),
+          yield* seatIn(grace, channel, atPeer),
+        ] as const;
+        const act = players(29);
+        for (let step = 0; step < 120; step++) {
+          hub.step();
+          for (const seat of seats) {
+            yield* Effect.orDie(seat.connected.tick());
+          }
+          for (const seat of matched) {
+            if (step < 80) {
+              yield* act(seat);
+            }
+            yield* Effect.orDie(seat.step(DELTA));
+          }
+        }
+        for (
+          let step = 0;
+          step < 100 &&
+          (matched[0].app.time.tick !== matched[1].app.time.tick ||
+            matched[0].session.confirmed < matched[0].app.time.tick);
+          step++
+        ) {
+          hub.step();
+          yield* Effect.orDie(
+            (matched[0].app.time.tick <= matched[1].app.time.tick
+              ? matched[0]
+              : matched[1]
+            ).connected.tick()
+          );
+        }
+        return yield* Effect.forEach(matched, (seat) =>
+          Effect.map(seat.app.read(World), (world) => ({
+            tick: seat.app.time.tick,
+            hash: world.hash(),
+            drifted: seat.session.drifted,
+          }))
+        );
+      })
+    );
+    // The match is over: back to the lobby.
+    yield* each([ada], (seat) => seat.connected.app.enqueue(End));
+    yield* reaching(hub, seats, "gathering");
+    return { atHost, atPeer, seed, at };
+  });
+  return [
+    yield* played("dunes", "match-1"),
+    yield* played("isles", "match-2"),
+  ] as const;
 });

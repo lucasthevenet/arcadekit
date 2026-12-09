@@ -6,11 +6,21 @@
  */
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Action, App, Save, Singleton, State, Test, View } from "arcadekit";
+import { Rng } from "arcadekit/Ecs";
 import { Effect, Exit, Scope, Stream } from "effect";
 
 import { Lobby, Session } from "../src/index.ts";
 import { failure } from "./hosts.ts";
-import { asks, begun, come, give, go, issue, refused } from "./lobbies.ts";
+import {
+  asks,
+  begun,
+  come,
+  give,
+  go,
+  issue,
+  refused,
+  sent,
+} from "./lobbies.ts";
 import { End, Hero, Match, Party, Rules, Settings } from "./party.ts";
 
 /** The party's game: its lobby, its rules, and a UI's views. */
@@ -179,6 +189,42 @@ describe("a lobby, in a game's world", () => {
       })
   );
 
+  it.effect(
+    "says what a match began with to a peer sure of the tick it began on, and nothing before it or once it ends",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        const sure = (confirmed: number) =>
+          Party.match({ app: game.app, confirmed });
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        yield* give(game.app, Party.Part, { ada: 1, grace: 2 });
+        expect(yield* sure(1_000)).toBeUndefined();
+        // The seed is mixed on this tick, and the game plays on the next.
+        yield* game.step();
+        const began = game.app.time.tick;
+        expect(yield* phase(game)).toBe("gathering");
+        expect(yield* sure(began - 1)).toBeUndefined();
+        expect(yield* sure(began)).toEqual({
+          players: ["ada", "grace"],
+          seed: (yield* held(game)).seed,
+          settings: { map: "dunes" },
+          picks: { ada: { hero: "knight" }, grace: { hero: "mage" } },
+          began,
+        });
+        expect((yield* held(game)).began).toBe(began);
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        expect((yield* held(game)).began).toBe(0);
+        expect(yield* sure(1_000)).toBeUndefined();
+      })
+  );
+
   it.effect("begins with whoever is in it, ready or not", () =>
     Effect.gen(function* () {
       const game = yield* gathering();
@@ -202,7 +248,7 @@ describe("a lobby, in a game's world", () => {
   );
 
   it.effect(
-    "waits for no part of a player that went, and plays with the others",
+    "plays a match without a player that went as the parts came, which plays the next",
     () =>
       Effect.gen(function* () {
         const game = yield* gathering();
@@ -215,63 +261,196 @@ describe("a lobby, in a game's world", () => {
         yield* come(game.app, "edsger");
         yield* issue(game.app, "edsger", Party.Pick, { hero: "mage" });
         yield* issue(game.app, "edsger", Party.Begin);
-        yield* give(game.app, Party.Part, { ada: 1 });
+        yield* give(game.app, Party.Part, { ada: 1, edsger: 3 });
+        // Edsger's program crashes, and it comes back under its name: a
+        // member, with no part in the match and no pick.
         yield* go(game.app, "edsger", true);
+        yield* come(game.app, "edsger");
+        expect(
+          yield* refused(game.app, "edsger", Party.Part, { part: 4 })
+        ).toBe("not asked");
         yield* game.step();
-        // A UI is shown it waits for grace alone.
         expect(yield* pull).toMatchObject([
           {
             phase: "starting",
-            players: ["ada", "grace", "edsger"],
+            players: ["ada", "grace"],
             waitingFor: ["grace"],
           },
         ]);
         yield* Scope.close(scope, Exit.void);
+        expect((yield* held(game)).parts).toEqual({ ada: 1 });
         yield* give(game.app, Party.Part, { grace: 2 });
         yield* game.step();
         yield* game.step();
         expect(yield* phase(game)).toBe("playing");
-        expect((yield* held(game)).players).toEqual(["ada", "grace"]);
-        // A match whose players all went begins none.
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada", "grace", "edsger"],
+          players: ["ada", "grace"],
+        });
+        expect((yield* held(game)).picks).toEqual({
+          ada: { hero: "knight" },
+          grace: { hero: "mage" },
+        });
+        // The next it plays.
         yield* game.app.dispatch(End);
         yield* game.step();
-        yield* issue(game.app, "ada", Party.Begin);
-        yield* give(game.app, Party.Part, { ada: 5 });
-        yield* go(game.app, "ada");
-        yield* go(game.app, "grace");
-        yield* game.step();
-        yield* game.step();
-        expect(yield* phase(game)).toBe("gathering");
-        expect((yield* held(game)).players).toEqual([]);
-        // The next asks each player anew.
-        yield* gathered(game);
-        yield* issue(game.app, "grace", Party.Begin);
-        expect(yield* held(game)).toMatchObject({ players: ["ada", "grace"] });
-        expect((yield* held(game)).parts).toEqual({});
+        yield* issue(game.app, "edsger", Party.Pick, { hero: "mage" });
+        yield* issue(game.app, "edsger", Party.Begin);
+        expect((yield* held(game)).players).toEqual(["ada", "grace", "edsger"]);
       })
   );
 
   it.effect(
-    "keeps who plays a match as it plays, and tells the game of one that goes",
+    "gathers again once fewer than may play are left as the parts come, with those that were ready still ready",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        yield* give(game.app, Party.Part, { ada: 5 });
+        yield* go(game.app, "grace", true);
+        yield* game.step();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: [],
+          ready: ["ada"],
+        });
+        expect((yield* held(game)).parts).toEqual({});
+        // Grace comes back and picks: a Begin asks each player anew.
+        yield* come(game.app, "grace");
+        yield* issue(game.app, "grace", Party.Pick, { hero: "mage" });
+        yield* game.step();
+        expect((yield* held(game)).players).toEqual([]);
+        yield* issue(game.app, "grace", Party.Begin);
+        const since = (yield* held(game)).since;
+        expect(yield* held(game)).toMatchObject({ players: ["ada", "grace"] });
+        expect((yield* held(game)).parts).toEqual({});
+        yield* give(game.app, Party.Part, { ada: 6, grace: 7 });
+        yield* game.step();
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* held(game)).toMatchObject({
+          since,
+          parts: { ada: 6, grace: 7 },
+        });
+      })
+  );
+
+  it.effect(
+    "keeps who plays a match, and their picks, as one goes and comes back while it plays, and tells the game",
     () =>
       Effect.gen(function* () {
         const game = yield* gathering();
         yield* gathered(game);
         yield* played(game);
+        const picks = { ada: { hero: "knight" }, grace: { hero: "mage" } };
         yield* go(game.app, "grace");
         yield* game.step();
         expect(yield* held(game)).toMatchObject({
           members: ["ada"],
           players: ["ada", "grace"],
         });
+        expect((yield* held(game)).picks).toEqual(picks);
         expect((yield* match(game)).went).toEqual(["grace"]);
+        yield* come(game.app, "grace");
+        yield* go(game.app, "grace", true);
+        yield* game.step();
+        expect((yield* held(game)).players).toEqual(["ada", "grace"]);
+        expect((yield* held(game)).picks).toEqual(picks);
+        // The match is over: the pick of one that went goes.
         yield* game.app.dispatch(End);
         yield* game.step();
         expect(yield* held(game)).toMatchObject({
           members: ["ada"],
           players: [],
+          began: 0,
         });
         expect((yield* held(game)).picks).toEqual({ ada: { hero: "knight" } });
+        // And a member that goes while it gathers takes its pick with it.
+        yield* come(game.app, "grace");
+        yield* issue(game.app, "grace", Party.Pick, { hero: "mage" });
+        yield* go(game.app, "grace");
+        expect((yield* held(game)).picks).toEqual({ ada: { hero: "knight" } });
+      })
+  );
+
+  it.effect(
+    "has a pick for each player of a match, who don't change while it plays, whatever comes and goes",
+    () =>
+      Effect.gen(function* () {
+        let matches = 0;
+        const broken: string[] = [];
+        for (let seed = 1; seed <= 40; seed++) {
+          const dice = new Rng(seed);
+          const game = yield* gathering();
+          const { app } = game;
+          let playing: readonly string[] | undefined;
+          for (let step = 0; step < 300; step++) {
+            const now = yield* held(game);
+            const name = ["ada", "grace", "edsger", "barbara"][dice.int(0, 3)]!;
+            const roll = dice.int(0, 99);
+            if (roll < 12) {
+              if ((yield* asks(Party.admit, app, name)) === "in") {
+                yield* come(app, name);
+              }
+            } else if (roll < 22) {
+              if (now.members.includes(name)) {
+                yield* go(app, name, roll < 17);
+              }
+            } else if (roll < 30) {
+              yield* sent(app, name, Party.Set, {
+                map: dice.int(0, 1) === 0 ? "dunes" : "isles",
+              });
+            } else if (roll < 45) {
+              yield* sent(app, name, Party.Pick, { hero: "knight" });
+            } else if (roll < 65) {
+              yield* sent(app, name, Party.Ready);
+            } else if (roll < 70) {
+              yield* sent(app, name, Party.Begin);
+            } else if (roll < 73) {
+              yield* app.dispatch(End);
+            }
+            // Each player in the lobby gives its part, some of them late.
+            for (const player of now.players) {
+              if (
+                now.members.includes(player) &&
+                !Object.hasOwn(now.parts, player) &&
+                dice.int(0, 2) === 0
+              ) {
+                yield* sent(app, player, Party.Part, { part: dice.int(0, 99) });
+              }
+            }
+            yield* game.step();
+            const after = yield* held(game);
+            if ((yield* phase(game)) !== "playing") {
+              playing = undefined;
+              continue;
+            }
+            if (playing === undefined) {
+              matches++;
+              playing = after.players;
+            }
+            if (after.players.join() !== playing.join()) {
+              broken.push(
+                `${seed}: ${playing.join()} became ${after.players.join()}`
+              );
+            }
+            for (const player of after.players) {
+              if (!Object.hasOwn(after.picks, player)) {
+                broken.push(`${seed}: no pick of ${player}`);
+              }
+            }
+            if (after.players.length < Party.players.min) {
+              broken.push(`${seed}: ${after.players.length} play`);
+            }
+          }
+        }
+        expect(broken).toEqual([]);
+        expect(matches).toBeGreaterThan(40);
       })
   );
 
@@ -466,6 +645,28 @@ describe("who a lobby lets in", () => {
         expect(yield* asks(Party.admit, game.app, "barbara", true)).toBe("in");
         // A member that comes back under its name is let in.
         expect(yield* asks(Party.admit, game.app, "grace")).toBe("in");
+      })
+  );
+
+  it.effect(
+    "counts each peer it let in until it comes in, or until the host's tick after next, when its place is free",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* come(game.app, "ada");
+        // The host hands the two it lets in over on its next tick, or the
+        // one after.
+        expect(yield* asks(Party.admit, game.app, "edsger")).toBe("in");
+        expect(yield* asks(Party.admit, game.app, "barbara")).toBe("in");
+        expect(yield* asks(Party.admit, game.app, "grace")).toBe("too many");
+        yield* game.step();
+        // Edsger came in, and counts once. Barbara hasn't yet.
+        yield* come(game.app, "edsger");
+        expect(yield* asks(Party.admit, game.app, "grace")).toBe("too many");
+        yield* game.step();
+        // Barbara never took her place, and it is free.
+        expect(yield* asks(Party.admit, game.app, "grace")).toBe("in");
+        expect(yield* asks(Party.admit, game.app, "barbara")).toBe("too many");
       })
   );
 

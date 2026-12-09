@@ -1,8 +1,7 @@
 /**
  * What a test of a lobby does to a game's app: issues each peer's action as
  * a host applies it, by name and from that peer, and asks the lobby to let a
- * peer in. It makes no lobby: a program makes one, since a save names its
- * singleton, and a test file makes its own.
+ * peer in. It makes no lobby: each test file makes its own.
  */
 import { App, Seed, Test } from "arcadekit";
 import type { Action } from "arcadekit";
@@ -35,7 +34,7 @@ export const begun = <
   });
 
 /** How what `name`'s peer issued ended, applied as a host applies it. */
-const sent = <X, N extends string, P, E>(
+export const sent = <X, N extends string, P, E>(
   app: Applying<X>,
   name: string,
   action: Action.Action<N, P, E>,
@@ -82,11 +81,7 @@ export const go = <X>(app: Applying<X>, name: string, vanished = false) =>
 /** Each player gives the part it is given, with the lobby's `Part`. */
 export const give = <X>(
   app: Applying<X>,
-  part: Action.Action<
-    "arcadekit/Lobby.Part",
-    { readonly part: number },
-    Lobby.Refused
-  >,
+  part: Action.Action<string, { readonly part: number }, Lobby.Refused>,
   parts: Readonly<Record<string, number>>
 ) =>
   Effect.forEach(

@@ -1,8 +1,7 @@
 /**
  * A lobby of no settings and no pick, whose leader alone sets the settings
- * and begins a match, and that lets no peer in while a match plays:
- * `leader: true` and `joinWhilePlaying: false`. It is this file's only
- * lobby, since a program makes one.
+ * and begins a match, and that lets no peer in while a match begins or
+ * plays: `leader: true` and `joinWhilePlaying: false`.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { App, Save, Seed, Singleton, State, View } from "arcadekit";
@@ -52,15 +51,16 @@ describe("a lobby with a leader", () => {
 
 describe("a lobby closed while a match plays", () => {
   it.effect(
-    "refuses a peer while a match plays, and lets in one that watches and a player that comes back",
+    "refuses a peer while a match begins and plays, and lets in one that watches and a player that comes back",
     () =>
       Effect.gen(function* () {
         const game = yield* begun(Game);
         const { app } = game;
         yield* come(app, "ada", "grace");
         yield* issue(app, "ada", Strict.Begin);
-        // While the parts come, it lets peers in: the match hasn't begun.
-        expect(yield* asks(Strict.admit, app, "edsger")).toBe("in");
+        // From the tick the players are asked for their parts.
+        expect(yield* asks(Strict.admit, app, "edsger")).toBe("begun");
+        expect(yield* asks(Strict.admit, app, "grace")).toBe("in");
         yield* give(app, Strict.Part, { ada: 1, grace: 2 });
         yield* game.step();
         yield* game.step();
