@@ -24,8 +24,9 @@
  * game, and joins the match once that tick is final for it. A message to
  * each would reach each at its own moment, and none that came in later.
  *
- * A page that closes says no word as it goes, so the others learn it only
- * once they have heard nothing of it for a while, their `awayFor`. A member
+ * A page that closes says no word as it goes: the others hear from the
+ * relay that its socket closed, and wait for it to come back for a while,
+ * their `awayFor`, before they let it go. A member
  * whose page closed during a match keeps its runner in the race for five
  * seconds, the referee's `awayFor`, in which the runner goes on by itself,
  * and then the referee lets it go and the runner stands; the race waits for
@@ -40,10 +41,12 @@
  * The party is the leader's game: once the leader goes, each member's ends.
  * A leader whose program stops shuts its game, which tells each member,
  * whose game ends with `Session.Dropped`. A leader whose page closed says
- * nothing, and each member's game ends once it has heard nothing of the
- * leader for ten seconds, a member's `awayFor`, with `Session.AwayTooLong`.
- * Either way the member's page says "The party ended." and plays its own
- * game again.
+ * nothing, and each member's game ends ten seconds after the relay said its
+ * socket closed, a member's `awayFor`, with `Session.AwayTooLong`. Either
+ * way the member's page says "The party ended." and plays its own game
+ * again. A leader whose link goes silent while its socket stays open is not
+ * noticed: the relay says nothing of it, and the members wait until it
+ * comes back.
  */
 import { Lobby } from "@arcadekit/net";
 import {

@@ -201,7 +201,9 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
     const { base } = yield* served;
     const chromiumOpened = yield* browser;
     const errors: string[] = [];
-    const open = (me: string) =>
+    // A page with no relay to reach logs that its socket failed, as the
+    // browser does: only the pages on the relay count what they log.
+    const open = (me: string, via = relay) =>
       Effect.gen(function* () {
         const page = yield* inPage(() => chromiumOpened.newPage());
         page.on("pageerror", (error) => errors.push(`${me}: ${String(error)}`));
@@ -211,17 +213,54 @@ const pages = (say: (line: string) => Effect.Effect<void>) =>
             // What `told` logs in the page, which is a `Played`.
             const one = JSON.parse(text.slice("played ".length)) as Played;
             Queue.offerUnsafe(played, one);
-          } else if (message.type() === "error") {
+          } else if (message.type() === "error" && via === relay) {
             errors.push(`${me}: ${text}`);
           }
         });
         yield* inPage(() =>
           page.goto(
-            `${base}/?me=${me}&relay=${encodeURIComponent(relay)}&queue=${queue}`
+            `${base}/?me=${me}&relay=${encodeURIComponent(via)}&queue=${queue}`
           )
         );
         return page;
       });
+
+    // --- a page whose relay is not there -------------------------------------------
+    // Nothing listens on port 1, and "nonsense" is no address of a relay.
+    for (const [via, sentence] of [
+      [
+        "ws://127.0.0.1:1",
+        /^The relay at ws:\/\/127\.0\.0\.1:1 can't be reached/,
+      ],
+      ["nonsense", /^The relay's address, "nonsense", is not one/],
+    ] as const) {
+      const lonely = yield* open("lonely", via);
+      yield* says(lonely, /^lonely: alone$/, "show a page alone");
+      yield* click(lonely, "Open a party");
+      const told = yield* came(() =>
+        lonely
+          .getByTestId("failure")
+          .filter({ hasText: sentence })
+          .waitFor({ timeout: 15_000 })
+      );
+      const failure = yield* inPage(() =>
+        lonely.getByTestId("failure").evaluate((shown) => ({
+          tag: shown.tagName.toLowerCase(),
+          text: shown.textContent ?? "",
+        }))
+      );
+      yield* holds(
+        told && failure.tag === "p",
+        `say in a sentence, in no <pre>, that the relay ${via} is not there: <${failure.tag}> "${failure.text}"`
+      );
+      yield* says(lonely, /^lonely: alone$/, "go on alone with no relay");
+      yield* moves(lonely, "go on playing its own game with no relay");
+      yield* say(
+        `✓ a page whose relay is ${via} said so as it asked to open a party, "${failure.text}", and goes on playing its own game`
+      );
+      yield* inPage(() => lonely.close());
+    }
+
     const ada = yield* open("ada");
     const grace = yield* open("grace");
 

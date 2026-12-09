@@ -25,12 +25,15 @@ import { Back, Found, Opened, Party, PartyGame, Status } from "./party.ts";
 /** The channel of a party's room its game is played on. */
 const CHANNEL = "party";
 /**
- * How long, in milliseconds, a member waits to hear from its leader, and the
- * leader from a member, before it lets the other go. A page that closes says
- * no word as it goes, so it is how long a member's page shows a party whose
- * leader's page closed before it says the party ended. Ten seconds is a wait
- * a player bears, and longer than a network takes to come back from a short
- * drop; the kit's minute is for a game that waits for its host to come back.
+ * How long, in milliseconds, a member waits for its leader, and the leader
+ * for a member, from when the relay says the other's socket closed, before
+ * it lets the other go. A page that closes says no word as it goes, so it is
+ * how long a member's page shows a party whose leader's page closed before
+ * it says the party ended. A leader whose link goes silent while its socket
+ * stays open is not let go after it: the relay says nothing of it, and the
+ * member waits until the link comes back. Ten seconds is a wait a player
+ * bears, and longer than a network takes to come back from a short drop;
+ * the kit's minute is for a game that waits for its host to come back.
  */
 export const AWAY_FOR = 10_000;
 
@@ -198,9 +201,9 @@ const bridgeOf = <U>(ui: U | undefined) =>
  * The run of the party's game, with what the program does beside it, for
  * as long as the run lasts. The kit's run has no place for work beside it,
  * and its `join` ends with its loop alone, so this is the kit's run with a
- * `join` that ends with that work too: a canvas hears why a run ended from
- * `join`, and the program's work may fail, as a relay that can't be reached
- * does.
+ * `join` that ends with that work too, and fails with what it fails with: a
+ * canvas hears why a run ended from `join`, and the program's work may fail,
+ * as a relay that can't be reached does, which the page says in a sentence.
  */
 const beside = <A, E, U, X>(
   run: Driver.Running<A, E, unknown>,
@@ -223,8 +226,8 @@ const beside = <A, E, U, X>(
         return run.aside;
       },
       stop: run.stop,
-      join: Effect.raceFirst(run.join, Effect.orDie(Fiber.join(fiber))),
-    } satisfies Driver.Running<A, E, U>;
+      join: Effect.raceFirst(run.join, Fiber.join(fiber)),
+    } satisfies Driver.Running<A, E | X, U>;
   });
 
 /**

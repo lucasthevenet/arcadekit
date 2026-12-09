@@ -82,6 +82,20 @@ const where = () => {
   };
 };
 
+/**
+ * Whether the page's relay is the address of one: a WebSocket's, `ws://` or
+ * `wss://`. Another would be read from the page's own address, and lead
+ * nowhere a player could see.
+ */
+const isRelay = (relay: string) =>
+  URL.canParse(relay) && ["ws:", "wss:"].includes(new URL(relay).protocol);
+
+/** What the page says of a relay's address that is not one. */
+const notARelay = (relay: string) => ({
+  text: `The relay's address, "${relay}", is not one: it begins with ws:// or wss://.`,
+  bug: false,
+});
+
 /** Where the party is: gathering, looking for a match, or playing one. */
 const phaseOf = (model: PageModel) =>
   model.match !== null
@@ -121,11 +135,12 @@ const waits = (model: PageModel) => {
 
 /**
  * Why a run ended, as the page says it. A party that ended, its leader gone
- * or the party gone from this player, a join the party refused and a relay
- * that closed are what a player meets, each said in a sentence. Anything
+ * or the party gone from this player, a join the party refused, and a relay
+ * that can't be reached or closed the way to it, for the party's room or the
+ * matchmaker's, are what a player meets, each said in a sentence. Anything
  * else is a bug, and the page shows its whole cause.
  */
-const why = (cause: Cause.Cause<unknown>) => {
+const why = (cause: Cause.Cause<unknown>, relay: string) => {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
   if (
     cause.reasons.length === 0 ||
@@ -144,7 +159,15 @@ const why = (cause: Cause.Cause<unknown>) => {
     };
   }
   if (error instanceof Room.Closed) {
-    return { text: error.message, bug: false };
+    return {
+      text:
+        error.reason !== ""
+          ? `The relay at ${relay} turned this player away: ${error.reason}.`
+          : error.code === 1006
+            ? `The relay at ${relay} can't be reached, or the connection to it was lost.`
+            : `The relay at ${relay} closed the connection to it (code ${error.code}).`,
+      bug: false,
+    };
   }
   return { text: Cause.pretty(cause), bug: true };
 };
@@ -154,31 +177,40 @@ const PageView = Html.component({
   model: PageModel,
   message: PageMessage,
 }).make({
-  init: () => ({
-    ...where(),
-    run: { join: null, count: 0 },
-    typed: "",
-    code: "",
-    phase: "gathering",
-    leader: "",
-    map: "",
-    match: null,
-    last: "",
-    members: [],
-    ready: [],
-    colors: {},
-    failure: null,
-  }),
+  init: () => {
+    const at = where();
+    return {
+      ...at,
+      run: { join: null, count: 0 },
+      typed: "",
+      code: "",
+      phase: "gathering",
+      leader: "",
+      map: "",
+      match: null,
+      last: "",
+      members: [],
+      ready: [],
+      colors: {},
+      failure: isRelay(at.relay) ? null : notARelay(at.relay),
+    };
+  },
   update: {
-    ClickedOpen: ($) => $.run(Play.GoOnline.make()),
+    // With no relay, the player plays alone, and the page says why.
+    ClickedOpen: ($) =>
+      isRelay($.model.relay)
+        ? $.run(Play.GoOnline.make())
+        : $.evolve({ failure: notARelay($.model.relay) }),
     UpdatedCode: ($, { value }) => $.evolve({ typed: value }),
     // Another run on the canvas: the player leaves its own game for its
     // friend's, as it is now.
     ClickedJoin: ($) =>
-      $.evolve({
-        run: { join: $.model.typed.trim(), count: $.model.run.count + 1 },
-        failure: null,
-      }),
+      isRelay($.model.relay)
+        ? $.evolve({
+            run: { join: $.model.typed.trim(), count: $.model.run.count + 1 },
+            failure: null,
+          })
+        : $.evolve({ failure: notARelay($.model.relay) }),
     ClickedLeave: ($) =>
       $.evolve({ run: { join: null, count: $.model.run.count + 1 } }),
     ClickedStopLooking: ($) => $.run(Play.StopLooking.make()),
@@ -234,7 +266,9 @@ const PageView = Html.component({
               join: model.run.join,
               count: model.run.count,
             },
-          }).pipe(Mount.map((cause) => PageMessage.EndedRun(why(cause))))
+          }).pipe(
+            Mount.map((cause) => PageMessage.EndedRun(why(cause, model.relay)))
+          )
         ),
       h.p.attr("data-testid", "status").children(says(model)),
       model.code !== "" && model.phase === "gathering" && waits(model) !== ""

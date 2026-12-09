@@ -39,9 +39,10 @@ const REFEREE = "referee";
 /** The channel tickets and answers go on. */
 const TICKETS = "tickets";
 /**
- * How long, in milliseconds, the referee waits for a player it hears nothing
- * of before it lets it go, and its runner stands. A page that closes says no
- * word as it goes, and its runner goes on by itself until then: five
+ * How long, in milliseconds, the referee waits for a player from when the
+ * relay says its socket closed, before it lets it go, and its runner stands.
+ * A page that closes says no word as it goes, and its runner goes on by
+ * itself until then: five
  * seconds keeps it from running much of the race alone, and is longer than
  * a network takes to come back from a short drop.
  */
