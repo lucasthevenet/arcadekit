@@ -20,7 +20,15 @@ import { Effect, Fiber, Option, Predicate, Random, Stream } from "effect";
 import { Course, Match, colorsOf } from "./match.ts";
 import { Entry, HZ, find } from "./matchmaker.ts";
 import type { MatchAddress, Matchmaking } from "./matchmaker.ts";
-import { Back, Found, Opened, Party, PartyGame, Status } from "./party.ts";
+import {
+  Back,
+  Found,
+  Opened,
+  Party,
+  PartyGame,
+  Status,
+  Stopped,
+} from "./party.ts";
 
 /** The channel of a party's room its game is played on. */
 const CHANNEL = "party";
@@ -153,12 +161,15 @@ const matches = (ui: View.Bridge<typeof Back>, options: Options) =>
   );
 
 /**
- * The leader's: each match the lobby begins, it asks the matchmaker for, for
- * as long as the party looks, and says where it plays. A leader that stops
- * looking gathers the party again, and its ask ends: `find` leaves the
- * queue.
+ * The leader's: each match the lobby begins, it asks the matchmaker for, and
+ * says where it plays. A leader that stops looking asks the matchmaker to
+ * withdraw the ticket instead, and gathers the party again once it did, or
+ * says where the match it was already put in plays.
  */
-const finds = (ui: View.Bridge<typeof Found>, options: Options) =>
+const finds = (
+  ui: View.Bridge<typeof Found | typeof Stopped>,
+  options: Options
+) =>
   Effect.forever(
     Effect.gen(function* () {
       const ticket = yield* first(
@@ -169,20 +180,16 @@ const finds = (ui: View.Bridge<typeof Found>, options: Options) =>
               { party: `${code}-${began}`, players, colors, map }
             : undefined
       );
-      const found = yield* Effect.raceFirst(
-        Effect.asSome(find(options, ticket)),
-        Effect.as(
-          until(ui, ({ phase }) => phase !== "playing"),
-          Option.none()
-        )
+      const found = yield* find(
+        options,
+        ticket,
+        until(ui, ({ stopping }) => stopping)
       );
-      if (Option.isSome(found)) {
-        yield* Effect.orDie(ui.send(Found, found.value));
-        yield* until(
-          ui,
-          (now) => now.match !== null || now.phase !== "playing"
-        );
-      }
+      yield* Option.match(found, {
+        onSome: (match) => Effect.orDie(ui.send(Found, match)),
+        onNone: () => Effect.orDie(ui.send(Stopped)),
+      });
+      yield* until(ui, (now) => now.match !== null || now.phase !== "playing");
     })
   );
 

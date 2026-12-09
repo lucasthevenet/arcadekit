@@ -8,9 +8,11 @@
  * lobby's, `Lobby.plugin`. Once every member is ready the lobby begins a
  * match, and the leader asks the matchmaker for one: the party looks for a
  * match until the matchmaker finds one, or its leader stops looking with
- * `StopLooking`, which gathers it again. Each plays the match in another
- * room, while the party's stays open, and the leader's `Back` gathers the
- * party again once the match is over.
+ * `StopLooking`. Then the leader asks the matchmaker to withdraw the ticket,
+ * and the party gathers again once it did, `Stopped`, or plays the match
+ * the matchmaker had already put it in, `Found`, and says so. Each plays the
+ * match in another room, while the party's stays open, and the leader's
+ * `Back` gathers the party again once the match is over.
  *
  * Two games, not one. This one lasts as long as the party: its leader hosts
  * it, and its friends join it by the code. A match is a game of its own,
@@ -82,15 +84,20 @@ const Online = Singleton.define(
   { asked: Field.bool, code: Field.json<string>("") },
   { asked: false, code: "" }
 );
-/** The match the party plays, from the tick the leader said where it is. */
+/**
+ * The match the party plays, from the tick the leader said where it is;
+ * whether its leader stopped looking for one, and waits for the
+ * matchmaker's word; and what the party says of its last match.
+ */
 const Trip = Singleton.define(
   "party/Trip",
   {
     match: Field.json<MatchAddress | null>(null),
     at: Field.i32,
+    stopping: Field.bool,
     last: Field.json<string>(""),
   },
-  { match: null, at: 0, last: "" }
+  { match: null, at: 0, stopping: false, last: "" }
 );
 
 /** The player asks, from the menu, to open its game to friends. */
@@ -99,10 +106,15 @@ export const GoOnline = Action.define("party/GoOnline");
 export const Opened = Action.define("party/Opened", {
   payload: Schema.Struct({ code: Schema.String }),
 });
-/** The leader says where the match the matchmaker found plays. */
+/**
+ * The leader says where the match the matchmaker found plays, which the
+ * party plays even if its leader stopped looking as the matchmaker found it.
+ */
 export const Found = Action.define("party/Found", { payload: MatchAddress });
-/** The leader stops looking for a match: the party gathers again. */
+/** The leader stops looking for a match, and asks the matchmaker to withdraw its ticket. */
 export const StopLooking = Action.define("party/StopLooking");
+/** The matchmaker withdrew the party's ticket: the party gathers again. */
+export const Stopped = Action.define("party/Stopped");
 /** The leader says the match is over, and how it went: the party gathers again. */
 export const Back = Action.define("party/Back", {
   payload: Schema.Struct({ result: Schema.String }),
@@ -132,12 +144,24 @@ const handlers = [
       const trip = yield* Singleton.Write(Trip);
       trip.match = match;
       trip.at = (yield* Time).tick;
+      if (trip.stopping) {
+        trip.stopping = false;
+        trip.last = "A match was found as the party stopped looking.";
+      }
     }
   }),
   Action.handler(StopLooking, function* (_, { from }) {
     const playing = (yield* State.Reader(Lobby.Phase)).is("playing");
     const { match } = yield* Singleton.Read(Trip);
     if (playing && match === null && (yield* leads(from))) {
+      (yield* Singleton.Write(Trip)).stopping = true;
+    }
+  }),
+  Action.handler(Stopped, function* (_, { from }) {
+    const playing = (yield* State.Reader(Lobby.Phase)).is("playing");
+    const { match, stopping } = yield* Singleton.Read(Trip);
+    if (playing && match === null && stopping && (yield* leads(from))) {
+      (yield* Singleton.Write(Trip)).stopping = false;
       (yield* State.Setter(Lobby.Phase)).set("gathering");
     }
   }),
@@ -145,6 +169,7 @@ const handlers = [
     if (yield* leads(from)) {
       const trip = yield* Singleton.Write(Trip);
       trip.match = null;
+      trip.stopping = false;
       trip.last = result;
       (yield* State.Setter(Lobby.Phase)).set("gathering");
     }
@@ -166,6 +191,7 @@ export const Status = View.define("party/Status", {
   map: "" as "" | typeof Maps.Type,
   match: null as MatchAddress | null,
   at: 0,
+  stopping: false,
   last: "",
 });
 
@@ -186,6 +212,7 @@ const ShowStatus = View.publish(Status, function* () {
     map: held.settings?.map ?? "",
     match: trip.match,
     at: trip.at,
+    stopping: trip.stopping,
     last: trip.last,
   };
 });

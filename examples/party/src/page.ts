@@ -32,6 +32,8 @@ export const PageModel = Schema.Struct({
   typed: Schema.String,
   code: Schema.String,
   phase: Schema.String,
+  /** Whether the leader stopped looking, and waits for the matchmaker's word. */
+  stopping: Schema.Boolean,
   leader: Schema.String,
   map: Schema.String,
   /** The room of the match the party plays, or none. */
@@ -59,6 +61,7 @@ export const PageMessage = UiSchema.TaggedEnum({
   ChangedStatus: {
     code: Schema.String,
     phase: Schema.String,
+    stopping: Schema.Boolean,
     leader: Schema.String,
     map: Schema.String,
     match: Schema.NullOr(Schema.String),
@@ -96,13 +99,18 @@ const notARelay = (relay: string) => ({
   bug: false,
 });
 
-/** Where the party is: gathering, looking for a match, or playing one. */
+/**
+ * Where the party is: gathering, looking for a match, stopping looking
+ * while the matchmaker withdraws its ticket, or playing one.
+ */
 const phaseOf = (model: PageModel) =>
   model.match !== null
     ? `playing ${model.match}`
-    : model.phase === "playing"
-      ? "looking for a match"
-      : model.phase;
+    : model.phase !== "playing"
+      ? model.phase
+      : model.stopping
+        ? "stopping looking"
+        : "looking for a match";
 
 /** The line that says where the player's game is. */
 const says = (model: PageModel) =>
@@ -185,6 +193,7 @@ const PageView = Html.component({
       typed: "",
       code: "",
       phase: "gathering",
+      stopping: false,
       leader: "",
       map: "",
       match: null,
@@ -232,10 +241,11 @@ const PageView = Html.component({
       }),
   },
   subscriptions: () => [
-    Play.Status.watch(({ code, phase, leader, map, match, last }) =>
+    Play.Status.watch(({ code, phase, stopping, leader, map, match, last }) =>
       PageMessage.ChangedStatus({
         code,
         phase,
+        stopping,
         leader,
         map,
         match: match?.room ?? null,
@@ -306,7 +316,8 @@ const PageView = Html.component({
             h.button.on("click", PageMessage.ClickedReady()).children("Ready"),
             model.leader === model.me &&
               model.phase === "playing" &&
-              model.match === null
+              model.match === null &&
+              !model.stopping
               ? h.button
                   .on("click", PageMessage.ClickedStopLooking())
                   .children("Stop looking")

@@ -23,7 +23,7 @@ NodeRuntime.runMain(
       Console.log(`The matchmaker hears tickets in ${queue} on ${relay}.`),
       matchmaker({ relay, queue }, ({ room, map, winner, tick, hash }) =>
         Console.log(
-          `${room}: the ${winner} team won on the ${map}, on tick ${tick} and hash ${hash}`
+          `${room}: ${winner === "" ? "nobody won, with no runner in the race" : `the ${winner} team won`} on the ${map}, on tick ${tick} and hash ${hash}`
         )
       )
     )

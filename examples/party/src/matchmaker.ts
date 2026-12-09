@@ -9,9 +9,19 @@
  * its players alone, and ends it once the race is over: won, or with no
  * runner left in it.
  *
- * A party asks for as long as it is in the queue's room. One that stops
- * asking, or whose leader goes, leaves the room, and the matchmaker drops
- * its ticket, so that no party is matched with one that is not coming.
+ * A party that stops looking asks the matchmaker to withdraw its ticket,
+ * and waits for the answer: that the ticket is withdrawn, or the match the
+ * matchmaker had already put the party in, which the party then plays. The
+ * matchmaker answers each party in the order it heard them, so no party
+ * plays a match the other was told nothing of. A party whose leader goes
+ * leaves the queue's room, and the matchmaker drops its ticket if it still
+ * waits; one whose leader goes after it was matched leaves the other party
+ * to race without it, as a player whose page closes does.
+ *
+ * The matchmaker is a stub a test can step: `stub` hands a `heard` that
+ * waits for a party's words to arrive, and a `step` that answers what one
+ * party said, so a test orders two parties' words as it likes;
+ * `matchmaker` steps it, for every party, ten times a second.
  *
  * The referee runs where the matchmaker does, under Node, and never in a
  * page: a page that hosted the match would end it for everyone as it
@@ -54,8 +64,15 @@ export interface Matchmaking {
   readonly queue: string;
 }
 
-/** What a party hands the matchmaker: its code, who plays, in which colors, and on which map. */
+/**
+ * What a party hands the matchmaker: a name of its own for this match, who
+ * plays, in which colors, and on which map.
+ */
 export const Ticket = Schema.Struct({
+  /**
+   * The party's name in the queue's room: its code and the tick its lobby
+   * began this match on, `<code>-<tick>`.
+   */
   party: Schema.String,
   players: Schema.Array(Schema.String),
   colors: Schema.Record(Schema.String, Colors),
@@ -92,8 +109,24 @@ export interface Ended {
   readonly hash: number;
 }
 
-const TicketJson = Schema.fromJsonString(Ticket);
-const AddressJson = Schema.fromJsonString(MatchAddress);
+/** A party asks for a match with its ticket. */
+const Ask = Schema.TaggedStruct("Ask", { ticket: Ticket });
+/** A party that stops looking asks the matchmaker to withdraw its ticket. */
+const Withdraw = Schema.TaggedStruct("Withdraw", {});
+/** What a party says to the matchmaker. */
+const Request = Schema.Union([Ask, Withdraw]);
+type Request = typeof Request.Type;
+
+/** The matchmaker put the party in a match, which it plays. */
+const Matched = Schema.TaggedStruct("Matched", { match: MatchAddress });
+/** The matchmaker withdrew the party's ticket: it plays no match of it. */
+const Withdrawn = Schema.TaggedStruct("Withdrawn", {});
+/** What the matchmaker answers a party. */
+const Answer = Schema.Union([Matched, Withdrawn]);
+type Answer = typeof Answer.Type;
+
+const RequestJson = Schema.fromJsonString(Request);
+const AnswerJson = Schema.fromJsonString(Answer);
 const text = new TextDecoder();
 const bytes = new TextEncoder();
 
@@ -106,12 +139,21 @@ const bytes = new TextEncoder();
 const LOOK_EVERY = 100;
 
 /**
- * Asks the matchmaker for a match for a party, and waits for the address of
- * its room. It says the ticket again every two seconds until it is
+ * Asks the matchmaker for a match for a party, and hands back the address of
+ * its room. Once `stop` ends, it asks the matchmaker to withdraw the ticket
+ * instead, and hands back what the matchmaker answers: none, the ticket
+ * withdrawn, or the match the matchmaker had already put the party in,
+ * which the party plays. It says each again every two seconds until it is
  * answered, since the matchmaker hears nothing said before it was there.
- * Interrupted, it leaves the queue, and the matchmaker drops the ticket.
+ *
+ * One fiber says both, in order: the matchmaker hears nothing of a party
+ * after it withdrew, and so never puts in a match a party that withdrew.
  */
-export const find = (where: Matchmaking, ticket: Ticket) =>
+export const find = <R>(
+  where: Matchmaking,
+  ticket: Ticket,
+  stop: Effect.Effect<unknown, never, R>
+) =>
   Effect.scoped(
     Effect.gen(function* () {
       const room = yield* Room.join({
@@ -120,21 +162,46 @@ export const find = (where: Matchmaking, ticket: Ticket) =>
         me: ticket.party,
       });
       const channel = yield* room.channel(TICKETS);
-      const said = bytes.encode(
-        yield* Effect.orDie(Schema.encodeEffect(TicketJson)(ticket))
+      const encode = (request: Request) =>
+        Effect.map(
+          Effect.orDie(Schema.encodeEffect(RequestJson)(request)),
+          (json) => bytes.encode(json)
+        );
+      const asks = yield* encode(Ask.make({ ticket }));
+      const withdraws = yield* encode(Withdraw.make({}));
+      let stopped = false;
+      yield* Effect.forkScoped(
+        Effect.andThen(
+          stop,
+          Effect.sync(() => {
+            stopped = true;
+          })
+        )
       );
+      let withdrawing = false;
       for (let looked = 0; ; looked++) {
+        if (stopped && !withdrawing) {
+          withdrawing = true;
+          looked = 0;
+        }
         if (looked % (2000 / LOOK_EVERY) === 0) {
-          yield* channel.send(said, { to: MATCHMAKER });
+          yield* channel.send(withdrawing ? withdraws : asks, {
+            to: MATCHMAKER,
+          });
         }
         for (const heard of yield* channel.receive()) {
-          if ("bytes" in heard && heard.from === MATCHMAKER) {
-            const answer = Schema.decodeOption(AddressJson)(
-              text.decode(heard.bytes)
-            );
-            if (Option.isSome(answer)) {
-              return answer.value;
-            }
+          const answer =
+            "bytes" in heard && heard.from === MATCHMAKER
+              ? Schema.decodeOption(AnswerJson)(text.decode(heard.bytes))
+              : Option.none<Answer>();
+          if (Option.isNone(answer)) {
+            continue;
+          }
+          if (answer.value._tag === "Matched") {
+            return Option.some(answer.value.match);
+          }
+          if (withdrawing) {
+            return Option.none<MatchAddress>();
           }
         }
         yield* Effect.sleep(LOOK_EVERY);
@@ -203,81 +270,91 @@ const referee = (
     })
   );
 
+/** What a party said that the matchmaker has yet to answer, or that it left. */
+interface Arrived {
+  readonly from: string;
+  readonly said: Request | "left";
+}
+
 /**
- * The matchmaker, until interrupted: it hears tickets in its room, puts two
- * parties that want the same map in one match, starts the match's referee,
- * and answers each party with the address of the match's room. It drops the
- * ticket of a party that left the room, and tells `ended` of each match its
- * referee ends.
+ * The matchmaker, stepped by its caller: it hears what parties say in its
+ * room and holds it, and `step` answers what one party said, or every
+ * party, in the order it arrived. It puts two parties that want the same
+ * map in one match, starts the match's referee, and answers each party with
+ * the address of the match's room; it withdraws the ticket of a party that
+ * asks, unless the party is in a match already, which it answers with; and
+ * it drops the ticket of a party that left the room. It tells `ended` of
+ * each match its referee ends. A caller steps it, or runs it, not both.
  */
-export const matchmaker = (
+export const stub = (
   where: Matchmaking,
   ended: (match: Ended) => Effect.Effect<void> = () => Effect.void
 ) =>
   Effect.gen(function* () {
+    const scope = yield* Effect.scope;
     const room = yield* Room.join({
       relay: where.relay,
       room: where.queue,
       me: MATCHMAKER,
     });
     const tickets = yield* room.channel(TICKETS);
+    const arrived: Arrived[] = [];
     const waiting: Ticket[] = [];
-    // Each party's match while it plays, for a party that says its ticket
-    // again.
+    // Each party's match while it plays, for a party that asks again, or
+    // withdraws after it was put in it.
     const answered = new Map<string, MatchAddress>();
-    const answer = (party: string, match: MatchAddress) =>
-      Effect.flatMap(
-        Effect.orDie(Schema.encodeEffect(AddressJson)(match)),
-        (json) => tickets.send(bytes.encode(json), { to: party })
-      );
-    for (let made = 0; ;) {
+    let made = 0;
+
+    const hear = Effect.gen(function* () {
       for (const heard of yield* tickets.receive()) {
         if ("left" in heard) {
-          const gone = waiting.findIndex(({ party }) => party === heard.left);
-          if (gone !== -1) {
-            waiting.splice(gone, 1);
+          arrived.push({ from: heard.left, said: "left" });
+        } else if ("bytes" in heard) {
+          const said = Schema.decodeOption(RequestJson)(
+            text.decode(heard.bytes)
+          );
+          if (Option.isSome(said)) {
+            arrived.push({ from: heard.from, said: said.value });
           }
-          continue;
         }
-        const ticket =
-          "bytes" in heard
-            ? Schema.decodeOption(TicketJson)(text.decode(heard.bytes))
-            : Option.none();
-        if (Option.isNone(ticket)) {
-          continue;
-        }
-        const { party, map } = ticket.value;
-        const known = answered.get(party);
-        if (known !== undefined) {
-          yield* answer(party, known);
-          continue;
-        }
-        if (waiting.some((one) => one.party === party)) {
-          continue;
-        }
-        const other = waiting.find((one) => one.map === map);
+      }
+    });
+    const answer = (party: string, said: Answer) =>
+      Effect.flatMap(
+        Effect.orDie(Schema.encodeEffect(AnswerJson)(said)),
+        (json) => tickets.send(bytes.encode(json), { to: party })
+      );
+    const asks = (ticket: Ticket) =>
+      Effect.gen(function* () {
+        const other = waiting.find((one) => one.map === ticket.map);
         if (other === undefined) {
-          waiting.push(ticket.value);
-          continue;
+          waiting.push(ticket);
+          return;
         }
         waiting.splice(waiting.indexOf(other), 1);
         const teams = [
           { team: "east", ticket: other },
-          { team: "west", ticket: ticket.value },
+          { team: "west", ticket },
         ];
         made += 1;
         const match: MatchAddress = {
           room: `${where.queue}-match-${made}`,
           host: REFEREE,
           channel: "race",
-          map,
+          map: ticket.map,
           players: teams.flatMap(({ ticket: { players } }) => players),
         };
         const runners = teams.flatMap(({ team, ticket: { players, colors } }) =>
           players.map((who) => ({ who, team, color: colors[who] ?? "red" }))
         );
-        yield* Effect.forkScoped(
-          referee(where.relay, match, { map, runners }, made, ended).pipe(
+        yield* Effect.forkIn(
+          referee(
+            where.relay,
+            match,
+            { map: ticket.map, runners },
+            made,
+            ended
+          ).pipe(
             Effect.catchCause((cause) => Effect.logError(cause)),
             // The match is over: a party that asks again wants another.
             Effect.ensuring(
@@ -287,13 +364,96 @@ export const matchmaker = (
                 }
               })
             )
-          )
+          ),
+          scope
         );
         for (const { ticket: one } of teams) {
           answered.set(one.party, match);
-          yield* answer(one.party, match);
+          yield* answer(one.party, Matched.make({ match }));
         }
-      }
-      yield* Effect.sleep(LOOK_EVERY);
-    }
+      });
+    const answers = ({ from, said }: Arrived) =>
+      Effect.gen(function* () {
+        const at = waiting.findIndex(({ party }) => party === from);
+        if (said === "left") {
+          if (at !== -1) {
+            waiting.splice(at, 1);
+          }
+          return;
+        }
+        const known = answered.get(from);
+        if (known !== undefined) {
+          yield* answer(from, Matched.make({ match: known }));
+          return;
+        }
+        switch (said._tag) {
+          case "Withdraw": {
+            if (at !== -1) {
+              waiting.splice(at, 1);
+            }
+            yield* answer(from, Withdrawn.make({}));
+            return;
+          }
+          case "Ask": {
+            // A party asks again until it is answered: one that waits has
+            // its ticket in already.
+            if (at === -1 && said.ticket.party === from) {
+              yield* asks(said.ticket);
+            }
+            return;
+          }
+          default: {
+            const never: never = said;
+            return never;
+          }
+        }
+      });
+
+    /** Waits until `party` said `said`, or left, and holds it for a step. */
+    const heard = (party: string, said: Request["_tag"] | "left") =>
+      Effect.gen(function* () {
+        for (;;) {
+          yield* hear;
+          if (
+            arrived.some(
+              (one) =>
+                one.from === party &&
+                (one.said === "left" ? "left" : one.said._tag) === said
+            )
+          ) {
+            return;
+          }
+          yield* Effect.sleep(LOOK_EVERY);
+        }
+      });
+    /**
+     * Answers what `party` said, or what every party said, in the order it
+     * arrived, and holds the rest.
+     */
+    const step = (party?: string) =>
+      Effect.gen(function* () {
+        yield* hear;
+        const now = arrived.filter(
+          (one) => party === undefined || one.from === party
+        );
+        const rest = arrived.filter((one) => !now.includes(one));
+        arrived.splice(0, arrived.length, ...rest);
+        for (const one of now) {
+          yield* answers(one);
+        }
+      });
+    /** Steps it for every party ten times a second, until interrupted. */
+    const run = Effect.forever(
+      Effect.andThen(step(), Effect.sleep(LOOK_EVERY))
+    );
+    return { heard, step, run };
   });
+
+/**
+ * The matchmaker, until interrupted: the stub, stepped for every party ten
+ * times a second.
+ */
+export const matchmaker = (
+  where: Matchmaking,
+  ended?: (match: Ended) => Effect.Effect<void>
+) => Effect.flatMap(stub(where, ended), ({ run }) => run);

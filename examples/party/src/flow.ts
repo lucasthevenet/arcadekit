@@ -2,8 +2,10 @@
  * What the check shows of parties and matches, step by step, against a
  * relay, with no page: each player's program plays alone first; one opens
  * a party, a friend joins it by its code and sees the lobby, and one more is
- * refused; the party, alone in the queue, looks for a match until its
- * leader stops looking; two parties are matched into one match, which a
+ * refused; a second party opens; a party's leader stops looking just as the
+ * other party asks, and the flow steps the matchmaker by hand to hear the
+ * two in each order: the withdraw first, and neither party plays, then the
+ * ask first, and both do; two parties are matched into one match, which a
  * referee under Node orders while each player is in two rooms; the match
  * ends on one hash for all; each is back in its party; a second match plays
  * from other settings, other colors and another seed, with a player that
@@ -18,7 +20,7 @@ import { Room } from "@arcadekit/net";
 import type { View } from "arcadekit";
 import { Effect, Exit, Fiber, Option, Queue, Scope, Stream } from "effect";
 
-import { find, matchmaker } from "./matchmaker.ts";
+import { find, matchmaker, stub } from "./matchmaker.ts";
 import type { Ended, Matchmaking } from "./matchmaker.ts";
 import { GoOnline, Party, Status, StopLooking } from "./party.ts";
 import { alone, joined } from "./player.ts";
@@ -183,10 +185,10 @@ export const flow = Effect.fnUntraced(function* ({
   // the order they come.
   const ended = yield* Queue.unbounded<Ended>();
   const played = yield* Queue.unbounded<Played>();
-  yield* Effect.forkScoped(
-    matchmaker({ relay, queue }, (end) =>
-      Effect.asVoid(Queue.offer(ended, end))
-    )
+  // The matchmaker, which the flow steps by hand until both parties have
+  // stopped looking as the other asked, and which runs by itself after.
+  const queued = yield* stub({ relay, queue }, (end) =>
+    Effect.asVoid(Queue.offer(ended, end))
   );
   const as = (me: string): PlayerOptions => ({
     relay,
@@ -203,12 +205,11 @@ export const flow = Effect.fnUntraced(function* ({
     matchmaker(empty, (end) => Effect.asVoid(Queue.offer(deserted, end)))
   );
   const ghost = (party: string, who: string) =>
-    find(empty, {
-      party,
-      players: [who],
-      colors: { [who]: "red" },
-      map: "dunes",
-    });
+    find(
+      empty,
+      { party, players: [who], colors: { [who]: "red" }, map: "dunes" },
+      Effect.never
+    );
   const ghosts = yield* Effect.forkScoped(
     Effect.all([ghost("ghosts-1", "casper"), ghost("ghosts-2", "boo")], {
       concurrency: "unbounded",
@@ -277,39 +278,6 @@ export const flow = Effect.fnUntraced(function* ({
     `✓ barbara, a third, was refused by the party of two: ${refused?._tag === "SessionJoinRefused" ? JSON.stringify(refused.refusal) : ""}`
   );
 
-  // --- alone in the queue, the party looks until its leader stops --------------
-  yield* Effect.orDie(ada.ui.send(Party.Set, { map: "dunes" }));
-  yield* Effect.orDie(ada.ui.send(Party.Pick, { color: "red" }));
-  yield* Effect.orDie(grace.ui.send(Party.Pick, { color: "green" }));
-  yield* Effect.orDie(ada.ui.send(Party.Ready));
-  yield* Effect.orDie(grace.ui.send(Party.Ready));
-  yield* seen(
-    grace.ui,
-    Status,
-    ({ phase, match }) => phase === "playing" && match === null,
-    "look for a match once every member is ready"
-  );
-  const asking = yield* inRoom(relay, queue, (members) => members.length > 1);
-  yield* Effect.orDie(ada.ui.send(StopLooking));
-  yield* seen(
-    grace.ui,
-    Status,
-    ({ phase }) => phase === "gathering",
-    "gather the party again once its leader stops looking"
-  );
-  const left = yield* inRoom(
-    relay,
-    queue,
-    (members) => members.join() === "matchmaker"
-  );
-  yield* holds(
-    asking.length === 2 && left.join() === "matchmaker",
-    `ask in the queue while the party looks, and leave it once it stops: ${asking.join(", ")}, then ${left.join(", ")}`
-  );
-  yield* say(
-    `✓ ready, the party looked for a match, alone in the queue with the matchmaker as ${asking.filter((one) => one !== "matchmaker").join()}, until ada stopped looking: it gathers again, and its ticket left the queue`
-  );
-
   // --- a second party ------------------------------------------------------------
   const edsger = yield* begin("edsger", alone(as("edsger")));
   yield* Effect.orDie(edsger.ui.send(GoOnline));
@@ -331,32 +299,142 @@ export const flow = Effect.fnUntraced(function* ({
   );
 
   const adas = { leader: ada, members: [ada, grace], room: `party-${code}` };
-  const parties = [
-    adas,
-    { leader: edsger, members: [edsger, linus], room: `party-${other.code}` },
-  ];
+  const edsgers = {
+    leader: edsger,
+    members: [edsger, linus],
+    room: `party-${other.code}`,
+  };
+  const parties = [adas, edsgers];
+  type Colors = Readonly<Record<"ada" | "grace" | "edsger" | "linus", Color>>;
 
-  /**
-   * Plays a match on `map`, with these colors, and holds all of it. With
-   * `drops`, grace's program stops as the match begins, and she comes back.
-   */
-  const match = (
+  /** Sets a party's map, and each member's color, and readies each member. */
+  const readies = (
+    { leader, members }: (typeof parties)[number],
     map: "dunes" | "isles",
-    colors: Readonly<Record<"ada" | "grace" | "edsger" | "linus", Color>>,
-    drops = false
+    colors: Colors
   ) =>
     Effect.gen(function* () {
-      for (const { leader, members } of parties) {
-        yield* Effect.orDie(leader.ui.send(Party.Set, { map }));
-        for (const member of members) {
-          yield* Effect.orDie(
-            member.ui.send(Party.Pick, { color: colors[member.name] })
-          );
-        }
-        for (const member of members) {
-          yield* Effect.orDie(member.ui.send(Party.Ready));
-        }
+      yield* leader.ui.send(Party.Set, { map });
+      for (const member of members) {
+        yield* member.ui.send(Party.Pick, { color: colors[member.name] });
       }
+      for (const member of members) {
+        yield* member.ui.send(Party.Ready);
+      }
+    }).pipe(Effect.orDie);
+
+  /**
+   * The name a party looks for a match under in the queue, once its leader's
+   * game says it looks: its code and the tick its lobby began the match on.
+   */
+  const looks = ({ leader }: (typeof parties)[number]) =>
+    Effect.map(
+      seen(
+        leader.ui,
+        Status,
+        ({ phase, match, stopping }) =>
+          phase === "playing" && match === null && !stopping,
+        `have ${leader.name}'s party look for a match once every member is ready`
+      ),
+      (now) => `${now.code}-${now.began}`
+    );
+
+  /** Waits until the matchmaker heard `party` say `said`, and holds it for a step. */
+  const heard = (party: string, said: "Ask" | "Withdraw") =>
+    within(`have the matchmaker hear ${party} ${said}`)(
+      queued.heard(party, said)
+    );
+
+  // --- a party stops looking as another asks: the withdraw heard first ---------
+  const dunes: Colors = {
+    ada: "red",
+    grace: "green",
+    edsger: "blue",
+    linus: "red",
+  };
+  yield* readies(adas, "dunes", dunes);
+  const adaWent = yield* looks(adas);
+  yield* heard(adaWent, "Ask");
+  yield* queued.step(adaWent);
+  yield* readies(edsgers, "dunes", dunes);
+  const edsgerWent = yield* looks(edsgers);
+  yield* Effect.orDie(ada.ui.send(StopLooking));
+  yield* heard(edsgerWent, "Ask");
+  yield* heard(adaWent, "Withdraw");
+  // Ada's withdraw, then edsger's ask.
+  yield* queued.step(adaWent);
+  yield* queued.step(edsgerWent);
+  yield* seen(
+    grace.ui,
+    Status,
+    ({ phase, match }) => phase === "gathering" && match === null,
+    "gather ada's party again, with no match, once the matchmaker withdrew its ticket"
+  );
+  yield* seen(
+    linus.ui,
+    Status,
+    ({ phase, match }) => phase === "playing" && match === null,
+    "have edsger's party look on, alone in the queue"
+  );
+  yield* Effect.orDie(edsger.ui.send(StopLooking));
+  yield* heard(edsgerWent, "Withdraw");
+  yield* queued.step(edsgerWent);
+  yield* seen(
+    linus.ui,
+    Status,
+    ({ phase, match }) => phase === "gathering" && match === null,
+    "gather edsger's party again, with no match, once the matchmaker withdrew its ticket"
+  );
+  const left = yield* inRoom(
+    relay,
+    queue,
+    (members) => members.join() === "matchmaker"
+  );
+  yield* holds(
+    left.join() === "matchmaker",
+    `leave the queue once the matchmaker withdrew each party's ticket: ${left.join(", ")}`
+  );
+  yield* say(
+    `✓ ada stopped looking as edsger's party asked, and the matchmaker heard her withdraw first: it withdrew her ticket, and edsger's party looked on alone in the queue until edsger stopped too; neither played, each party gathers again, and both tickets left the queue`
+  );
+
+  // --- a party stops looking as another asks: the ask heard first --------------
+  yield* readies(adas, "dunes", dunes);
+  const adaWentAgain = yield* looks(adas);
+  yield* heard(adaWentAgain, "Ask");
+  yield* queued.step(adaWentAgain);
+  yield* readies(edsgers, "dunes", dunes);
+  const edsgerWentAgain = yield* looks(edsgers);
+  yield* Effect.orDie(ada.ui.send(StopLooking));
+  yield* heard(edsgerWentAgain, "Ask");
+  yield* heard(adaWentAgain, "Withdraw");
+  // Edsger's ask, then ada's withdraw.
+  yield* queued.step(edsgerWentAgain);
+  yield* queued.step(adaWentAgain);
+  // From here the matchmaker steps itself.
+  yield* Effect.forkScoped(queued.run);
+  const told = yield* seen(
+    ada.ui,
+    Status,
+    ({ match, last }) =>
+      match !== null && /found as the party stopped looking/.test(last),
+    "have ada's party play the match it was put in as it stopped looking, and say so"
+  );
+  yield* holds(
+    told.match?.room === `${queue}-match-1`,
+    `make no match of a ticket withdrawn: the first match made is ${told.match?.room}`
+  );
+  yield* say(
+    `✓ ada stopped looking as edsger's party asked again, and the matchmaker heard edsger's party first: it put both in its first match, ${told.match?.room}, and answered ada's withdraw with it, so her party plays it too: "${told.last}"`
+  );
+
+  /**
+   * Plays the match both parties are ready for, on `map`, with these
+   * colors, and holds all of it. With `drops`, grace's program stops as the
+   * match begins, and she comes back.
+   */
+  const plays = (map: "dunes" | "isles", colors: Colors, drops = false) =>
+    Effect.gen(function* () {
       // Each party's game says where its match plays, on one tick for all.
       const where = yield* Effect.forEach(parties, ({ members }) =>
         Effect.forEach(members, (member) =>
@@ -470,17 +548,17 @@ export const flow = Effect.fnUntraced(function* ({
       return { end, mine };
     });
 
-  const first = yield* match("dunes", {
-    ada: "red",
-    grace: "green",
-    edsger: "blue",
-    linus: "red",
-  });
-  const second = yield* match(
-    "isles",
-    { ada: "blue", grace: "red", edsger: "green", linus: "green" },
-    true
-  );
+  const first = yield* plays("dunes", dunes);
+  const isles: Colors = {
+    ada: "blue",
+    grace: "red",
+    edsger: "green",
+    linus: "green",
+  };
+  for (const party of parties) {
+    yield* readies(party, "isles", isles);
+  }
+  const second = yield* plays("isles", isles, true);
   // Each runner of the second match in another color than in the first, in
   // every player's world.
   const recolored = second.mine.every((now) =>
@@ -499,7 +577,11 @@ export const flow = Effect.fnUntraced(function* ({
   );
 
   // --- a match nobody came to -----------------------------------------------------
-  const [nobodys] = yield* Fiber.join(ghosts);
+  const [found] = yield* Fiber.join(ghosts);
+  if (Option.isNone(found)) {
+    return yield* failed("put the ghosts in a match");
+  }
+  const nobodys = found.value;
   const deserts = yield* within("end a match nobody came to")(
     Queue.take(deserted)
   );
