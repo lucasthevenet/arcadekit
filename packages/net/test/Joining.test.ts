@@ -4422,6 +4422,59 @@ describe("a peer that comes in as its host goes", () => {
   );
 
   it.effect(
+    "comes in when its host hears a word of the one of its name before it on the call it lets it in on, which its host answers to no one",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make({ delay: 1 });
+        const host = yield* hosting(hub, "arena");
+        yield* walk(hub, [host], 5);
+        // The last word of a game ada was in, which her host forgot, goes
+        // out with her ask, and reaches her host on the same step.
+        const played = yield* Effect.orDie(
+          Message.encodePlayed({ first: 0, actions: [], heard: 0 })
+        );
+        const late = (room: Room.Room): Room.Room => ({
+          me: room.me,
+          get members() {
+            return room.members;
+          },
+          changes: room.changes,
+          channel: (name) =>
+            Effect.map(room.channel(name), (channel) => {
+              let asked = false;
+              return {
+                receive: channel.receive,
+                send: (bytes, options) =>
+                  Effect.suspend(() => {
+                    const first =
+                      !asked && Exit.isSuccess(Message.decodeAsk(bytes));
+                    asked ||= first;
+                    return first
+                      ? Effect.andThen(
+                          channel.send(played, options),
+                          channel.send(bytes, options)
+                        )
+                      : channel.send(bytes, options);
+                  }),
+              };
+            }),
+        });
+        const [ada] = yield* until(
+          hub,
+          [host],
+          [
+            joining(
+              { join: (name) => Effect.map(hub.join(name), late) },
+              "ada",
+              "arena"
+            ),
+          ]
+        );
+        expect(failure(ada!.exit)).toBeUndefined();
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "waits for its host when the channel says it went as its last piece comes, and succeeds once it is back, saying then that it has its save, or fails its join with Session.AwayTooLong its awayFor after",
     () =>
       Effect.gen(function* () {
