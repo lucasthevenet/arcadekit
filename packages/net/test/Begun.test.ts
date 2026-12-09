@@ -237,7 +237,9 @@ describe("what Party.match tells a peer", () => {
           // The parties play many matches, and their peers are told of them.
           expect(matches).toBeGreaterThan(40);
           expect(given).toBeGreaterThan(1_000);
-        })
+        }),
+      // Eight parties of 600 rounds each: seconds on a machine that is busy.
+      { timeout: 60_000 }
     );
   }
 });

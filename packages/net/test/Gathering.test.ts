@@ -1369,6 +1369,46 @@ describe("a lobby of a game that goes on from a save", () => {
         }
       })
   );
+
+  it.effect(
+    "lets in a peer whose ask was there before its first tick, though the lobby the save holds is full",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedParty(["grace", "edsger"], false);
+        const hub = Hub.make({ delay: 1 });
+        const room = yield* hub.join("ada");
+        const ada: Seat = {
+          name: "ada",
+          room,
+          start: 0,
+          connected: yield* resuming(room, save),
+        };
+        const began = ada.connected.app.time.tick;
+        const done: Exit.Exit<unknown, unknown>[] = [];
+        const asking = yield* hub.join("barbara");
+        yield* Effect.forkChild(
+          Effect.flatMap(Effect.exit(joining(asking, "ada")), (exit) =>
+            Effect.sync(() => done.push(exit))
+          )
+        );
+        // Her ask crosses the room before the host runs a tick, and the
+        // lobby it would be decided on holds the save's three members.
+        for (let step = 0; step < 5; step++) {
+          yield* Effect.yieldNow;
+          hub.step();
+        }
+        expect(ada.connected.app.time.tick).toBe(began);
+        expect((yield* held(ada)).members).toEqual(["ada", "grace", "edsger"]);
+        for (let step = 0; step < 300 && done.length === 0; step++) {
+          hub.step();
+          yield* Effect.orDie(ada.connected.tick());
+          yield* TestClock.adjust(1000 / HZ);
+          yield* Effect.yieldNow;
+        }
+        expect(done.map((exit) => Exit.isSuccess(exit))).toEqual([true]);
+        expect((yield* held(ada)).members).toEqual(["ada", "barbara"]);
+      })
+  );
 });
 
 /** A player's seat in a match every peer orders, of the coin game, on a channel of its own. */
