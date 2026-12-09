@@ -1,5 +1,5 @@
 import type * as Save from "arcadekit/Save";
-import { type Cause, Effect, Exit, Scope, Semaphore } from "effect";
+import { type Cause, Effect, Exit, Option, Scope, Semaphore } from "effect";
 
 import type * as Drift from "../Drift.ts";
 import * as Message from "../Message.ts";
@@ -548,9 +548,26 @@ export const hosting = <E, HU>(
     };
     const settle = settling(true);
     const settleForCall = settling(false);
+    /**
+     * Makes the game what it is to be, once a turn is over, when the game's
+     * own code asked for it as the turn ended, after the turn made the game,
+     * and found the turn taken. A turn taken since makes it instead: a tick
+     * as it begins, another call as it ends.
+     */
+    const handOver: Effect.Effect<void> = Effect.suspend(() =>
+      open && wanted !== opening?.asked
+        ? Effect.flatMap(
+            turns.withPermitsIfAvailable(1)(settleForCall),
+            (took) => (Option.isSome(took) ? handOver : Effect.void)
+          )
+        : Effect.void
+    );
     /** Runs `effect` in its turn, and makes the game what it is to be as it ends. */
     const turn = <A, X>(effect: Effect.Effect<A, X>) =>
-      turns.withPermit(Effect.ensuring(effect, settleForCall));
+      Effect.ensuring(
+        turns.withPermit(Effect.ensuring(effect, settleForCall)),
+        handOver
+      );
     /** Asks for the game the game's own code wants, made so as the turn ends. */
     const ask = Effect.asVoid(turns.withPermitsIfAvailable(1)(settle));
     /** Dies when an open can't open the game, which is to be open on `on`. */
@@ -616,26 +633,29 @@ export const hosting = <E, HU>(
           ) {
             return session.tick();
           }
-          return turns.withPermit(
-            Effect.andThen(
-              settle,
-              Effect.ensuring(
-                Effect.suspend(() => {
-                  if (!open) {
-                    return usedClosed(session.me);
-                  }
-                  if (failed !== undefined) {
-                    const died = failed;
-                    failed = undefined;
-                    return Exit.failCause(died);
-                  }
-                  return opening === undefined
-                    ? session.tick()
-                    : opening.connected.tick();
-                }),
-                settle
+          return Effect.ensuring(
+            turns.withPermit(
+              Effect.andThen(
+                settle,
+                Effect.ensuring(
+                  Effect.suspend(() => {
+                    if (!open) {
+                      return usedClosed(session.me);
+                    }
+                    if (failed !== undefined) {
+                      const died = failed;
+                      failed = undefined;
+                      return Exit.failCause(died);
+                    }
+                    return opening === undefined
+                      ? session.tick()
+                      : opening.connected.tick();
+                  }),
+                  settle
+                )
               )
-            )
+            ),
+            handOver
           );
         }),
       open: (room, options) =>

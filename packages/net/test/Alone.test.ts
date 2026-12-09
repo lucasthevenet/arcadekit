@@ -363,7 +363,8 @@ const heard = (said: readonly Uint8Array[]) =>
 const during: {
   handler: Effect.Effect<void> | undefined;
   system: Effect.Effect<void> | undefined;
-} = { handler: undefined, system: undefined };
+  frame: Effect.Effect<void> | undefined;
+} = { handler: undefined, system: undefined, frame: undefined };
 const Call = Action.define("j/Call");
 const call = Action.handler(Call, function* () {
   const running = during.handler;
@@ -379,9 +380,16 @@ const Calling = System.tick("j/Calling", function* () {
     yield* running;
   }
 });
+const Drawing = System.frame("j/Drawing", function* () {
+  const running = during.frame;
+  during.frame = undefined;
+  if (running !== undefined) {
+    yield* running;
+  }
+});
 /** The hallway, whose host shuts it or opens it from a handler or a system. */
 const Party = App.define({
-  systems: [Calling],
+  systems: [Calling, Drawing],
   handlers: [came, went, pile, tap, call] as const,
 });
 
@@ -1806,6 +1814,97 @@ describe("a game opened, shut, left and let go by calls that take turns", () => 
           );
         }
         expect(seen).toEqual(new Set(["this", "next", "none"]));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "is open once a handler that opens it and another fiber's shut have both returned, or shut when the shut's turn came after the open, wherever the shut is as the handler runs",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; lead < 120; lead++) {
+          // The next tick right after the handler's, or none until both
+          // have returned.
+          const next = lead % 2 === 1;
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const tally: Tally = { open: 0, most: 0 };
+              const room = counted(yield* hub.join(HOST), tally);
+              const host = yield* partyAlone();
+              yield* host.tick();
+              const shutter = yield* Effect.forkChild(opByOp(host.shut), {
+                startImmediately: false,
+              });
+              yield* Effect.repeat(Effect.yieldNow, { times: lead >> 1 });
+              during.handler = host.open(room, { channel: "hall" });
+              yield* host.app.enqueue(Call);
+              expect(yield* host.tick()).toBe(true);
+              const opened: number[] = [];
+              if (next) {
+                during.system = Effect.sync(() => opened.push(tally.open));
+                // Waits for the shut's turn when the handler asked in it.
+                expect(yield* host.tick()).toBe(true);
+              }
+              yield* Fiber.join(shutter);
+              seen.add(host.room === undefined ? "shut" : "open");
+              // Made as the turn in flight ends, before any tick after.
+              expect(tally.open).toBe(host.room === room ? 1 : 0);
+              if (next && host.room === room) {
+                expect(opened).toEqual([1]);
+              }
+              if (host.room === undefined) {
+                yield* host.open(room, { channel: "hall" });
+              }
+              yield* graced(hub, host, "hall");
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["open", "shut"]));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "is shut once a tick open to others and a frame drawn on another fiber that shuts it have both returned, wherever in the tick the frame is drawn",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        for (let lead = 0; !seen.has("after"); lead++) {
+          expect(lead).toBeLessThan(5000);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const hub = Hub.make({ delay: 1 });
+              const tally: Tally = { open: 0, most: 0 };
+              const room = counted(yield* hub.join(HOST), tally);
+              const host = yield* partyAlone();
+              yield* host.open(room, { channel: "hall" });
+              let ticked = false;
+              const ticker = yield* Effect.forkChild(
+                opByOp(
+                  Effect.tap(
+                    host.tick(),
+                    Effect.sync(() => {
+                      ticked = true;
+                    })
+                  )
+                ),
+                { startImmediately: false }
+              );
+              yield* Effect.repeat(Effect.yieldNow, { times: lead });
+              seen.add(ticked ? "after" : "while");
+              // The tick runs its game whole, between two of the frame's.
+              during.frame = host.shut;
+              yield* host.app.frame();
+              expect(yield* Fiber.join(ticker)).toBe(true);
+              expect(host.room).toBeUndefined();
+              // Shut as the tick's turn ends, at the latest.
+              expect(tally.open).toBe(0);
+            })
+          );
+        }
+        expect(seen).toEqual(new Set(["while", "after"]));
       }),
     30_000
   );
