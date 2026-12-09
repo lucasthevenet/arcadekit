@@ -260,6 +260,21 @@ describe("a hub, the network in memory", () => {
   );
 
   it.effect(
+    "gives a name back the moment the peer that had it lets its room go, so it can join again under it at once",
+    () =>
+      Effect.gen(function* () {
+        const hub = Hub.make();
+        const grace = yield* hub.join("grace");
+        for (let i = 0; i < 3; i++) {
+          yield* Effect.scoped(hub.join("ada"));
+        }
+        const ada = yield* hub.join("ada");
+        expect(ada.members).toEqual(["ada", "grace"]);
+        expect(grace.members).toEqual(["ada", "grace"]);
+      })
+  );
+
+  it.effect(
     "says who is in the room, and each time that changes, until the room is let go",
     () =>
       Effect.gen(function* () {

@@ -46,7 +46,9 @@ export interface Hub {
    * the scope closes. As a relay does, it tells the others this peer joined,
    * and this peer who is there, and then the others that it left, once all
    * it sent has arrived. A peer hears what is sent from the moment it has
-   * joined. It dies for a name that is in the room already.
+   * joined. It dies for a name that is in the room already. A name is free
+   * again the moment the scope of the peer that had it closes, so a peer
+   * joins again under its name at once, as `Room.join` does to a relay.
    */
   readonly join: (me: string) => Effect.Effect<Room.Room, never, Scope.Scope>;
   /** Advances time by one step: everything in transit is one step closer. */

@@ -7,7 +7,16 @@ import {
   it,
 } from "@effect/vitest";
 import { Action, App, Driver, Input, Seed, World } from "arcadekit";
-import { Cause, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
+import {
+  Cause,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Scope,
+  Stream,
+} from "effect";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 import { WebSocketServer } from "ws";
@@ -1335,8 +1344,8 @@ describe("a room of a relay, over a WebSocket", () => {
       })
   );
 
-  it.effect(
-    "fails to join, and says why, when the relay would not let it in",
+  it.live(
+    "fails to join, and says why, when the relay would not let it in, a second or so after it is asked for a name another peer holds",
     () =>
       Effect.gen(function* () {
         const served = yield* Effect.promise(() => serve());
@@ -1344,7 +1353,12 @@ describe("a room of a relay, over a WebSocket", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const first = yield* joinAt(served.url, ada);
-            const closed = yield* Effect.flip(joinAt(served.url, ada));
+            const [took, closed] = yield* Effect.timed(
+              Effect.flip(joinAt(served.url, ada))
+            );
+            // It tried the name again for a second, as it would its own.
+            expect(Duration.toMillis(took)).toBeGreaterThanOrEqual(1000);
+            expect(Duration.toMillis(took)).toBeLessThan(2500);
             expect(closed).toEqual(
               new Room.Closed({
                 url: Relay.address(served.url, ada),
@@ -1363,7 +1377,24 @@ describe("a room of a relay, over a WebSocket", () => {
       })
   );
 
-  it.effect(
+  it.live(
+    "comes in under its name again at once, 50 times, after it let its room go, though the relay may not have seen its socket close yet",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        for (let i = 0; i < 50; i++) {
+          yield* Effect.scoped(joinAt(served.url, ada));
+          const members = yield* Effect.scoped(
+            Effect.map(joinAt(served.url, ada), (room) => room.members)
+          );
+          expect(members).toEqual(["ada"]);
+        }
+      }),
+    30_000
+  );
+
+  it.live(
     "is told why in the few words a close frame has room for, however long the names",
     () =>
       Effect.gen(function* () {
@@ -1837,7 +1868,7 @@ describe("a room of a relay, when its socket drops", () => {
   );
 
   it.effect(
-    "tries a taken name again while it connects again, since the relay may not have seen its old socket close, and not the first time",
+    "tries a taken name again while it connects again, since the relay may not have seen its old socket close",
     () =>
       run(
         Effect.gen(function* () {
@@ -1868,22 +1899,114 @@ describe("a room of a relay, when its socket drops", () => {
               reason: "speaks for another",
             })
           );
+        })
+      )
+  );
 
-          // The first time, the name is someone else's: it doesn't join.
-          const second = stubbed();
-          const taken = yield* Effect.forkChild(Effect.flip(second.joining), {
+  /**
+   * Moves the clock on `ms`, a millisecond at a time, as the relay refuses
+   * each socket the room dials meanwhile: its name is taken. Returns when the
+   * room dialed each, from now.
+   */
+  const refusing = (relay: { readonly dialed: Stub[] }, ms: number) =>
+    Effect.gen(function* () {
+      const dialedAt: number[] = [];
+      for (let now = 0; now <= ms; now++) {
+        const last = relay.dialed.at(-1)!;
+        if (last.readyState === 0) {
+          dialedAt.push(now);
+          last.open();
+          yield* TestClock.adjust(0);
+          last.drop(1008, "name taken");
+        }
+        yield* TestClock.adjust(1);
+      }
+      return dialedAt;
+    });
+
+  it.effect(
+    "tries a name taken as it comes in again for a second, soon and then less often, as its own may be held by a socket the relay hasn't seen close, and then says it is taken",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, joining } = stubbed();
+          const taken = yield* Effect.forkChild(Effect.flip(joining), {
             startImmediately: true,
           });
           yield* TestClock.adjust(0);
-          second.last().open();
-          yield* TestClock.adjust(0);
-          second.last().drop(1008, "name taken");
-          yield* TestClock.adjust(0);
+          expect(yield* refusing(relay, 3000)).toEqual([
+            0, 10, 30, 70, 150, 310, 510, 710, 910, 1110,
+          ]);
           expect(yield* Fiber.join(taken)).toEqual(
             new Room.Closed({ url, code: 1008, reason: "name taken" })
           );
-          yield* TestClock.adjust(10_000);
-          expect(second.relay.dialed.length).toBe(1);
+        })
+      )
+  );
+
+  it.effect(
+    "comes in on a later try once the relay has seen the socket that held its name close",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, joining, last } = stubbed({ reconnectFor: 0 });
+          const fiber = yield* Effect.forkChild(joining, {
+            startImmediately: true,
+          });
+          yield* TestClock.adjust(0);
+          last().open();
+          yield* TestClock.adjust(0);
+          last().drop(1008, "name taken");
+          yield* TestClock.adjust(9);
+          expect(relay.dialed.length).toBe(1);
+          yield* TestClock.adjust(1);
+          expect(relay.dialed.length).toBe(2);
+          last().open();
+          yield* TestClock.adjust(0);
+          last().say(notice({ joined: "ada" }));
+          const room = yield* Fiber.join(fiber);
+          expect(room.members).toEqual(["ada"]);
+        })
+      )
+  );
+
+  it.effect(
+    "tries a name taken after it came in again for as long as reconnectFor says, and no longer",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, join, last } = stubbed({ reconnectFor: 1000 });
+          const channel = yield* (yield* join).channel("game");
+          last().drop();
+          expect(yield* refusing(relay, 3000)).toEqual([
+            50, 150, 350, 750, 1550,
+          ]);
+          expect(yield* closedOf(channel)).toEqual(
+            new Room.Closed({ url, code: 1008, reason: "name taken" })
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "fails to join, at once, when the relay refuses it for another reason than its name",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, joining, last } = stubbed();
+          const refused = yield* Effect.forkChild(Effect.flip(joining), {
+            startImmediately: true,
+          });
+          yield* TestClock.adjust(0);
+          last().open();
+          yield* TestClock.adjust(0);
+          last().drop(1008, "room full");
+          yield* TestClock.adjust(0);
+          expect(yield* Fiber.join(refused)).toEqual(
+            new Room.Closed({ url, code: 1008, reason: "room full" })
+          );
+          yield* TestClock.adjust(60_000);
+          expect(relay.dialed.length).toBe(1);
         })
       )
   );

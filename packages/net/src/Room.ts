@@ -588,6 +588,17 @@ export interface JoinOptions {
 const FIRST_WAIT = "50 millis";
 
 /**
+ * How long a peer coming in tries again a name the relay says is taken: the
+ * name may be its own, held by a socket of a room let go just before, whose
+ * close the relay hasn't seen yet. On one machine that takes a few
+ * milliseconds, and across the internet about a round trip: a second covers
+ * both with room to spare, and refuses a name another peer holds while its
+ * player still waits on it. It tries again after 10 ms, then twice as long
+ * each time, up to 200 ms apart.
+ */
+const TAKEN_FOR = "1 second";
+
+/**
  * Whether a relay refused a socket for a reason a new one would meet too. A
  * name that is taken is not, for a socket that connects again: the relay may
  * not have seen the old one close yet.
@@ -596,6 +607,10 @@ const refused = (code: number, reason: string, again: boolean): boolean =>
   code === 1007 ||
   code === 1009 ||
   (code === 1008 && !(again && reason === "name taken"));
+
+/** Whether a relay refused a socket because its name is taken. */
+const taken = (code: number, reason: string): boolean =>
+  code === 1008 && reason === "name taken";
 
 /** The close code and reason a socket ended with: 1006 when it was lost. */
 const endOf = (
@@ -639,8 +654,13 @@ const endOf = (
  * - A page that is closed promises nothing: the browser may end its socket
  *   before the socket sends what it holds. `pagehide` is the last a page
  *   hears, and what is said then may be lost too.
- * - A name that is taken is tried again too, when it connects again, since
- *   the relay may not have seen the old socket close yet.
+ * - A name that is taken is tried again, since the relay may not have seen
+ *   the socket that held it close yet: for as long as `reconnectFor` says
+ *   when it connects again, and for a second as it first comes in, as when a
+ *   room is let go and joined again at once under its name, whatever
+ *   `reconnectFor` says. The relay can't tell that from a name another peer
+ *   holds, so `Room.join` refuses one of those a second or so after it is
+ *   asked, not at once.
  * - The `send` and `receive` of its channels fail with `Room.Closed`, with
  *   the close code and the relay's reason, once the socket closes for good:
  *   when the relay closed it for any other reason, or when it could not
@@ -706,11 +726,14 @@ export const join = (
         }
       );
       const admitted = Deferred.makeUnsafe<void, Closed>();
+      // Whether the relay has let this peer in, on any socket.
+      let inside = false;
       const room = yield* make(
         options.me,
         write,
         `the room "${options.room}" of ${options.relay}`,
         () => {
+          inside = true;
           Deferred.doneUnsafe(admitted, Exit.void);
         }
       );
@@ -744,6 +767,13 @@ export const join = (
           );
         })
       );
+      // A name taken as it first comes in, before the relay let it in: a
+      // socket the relay refused so counts as never open, and the name is
+      // tried again for `TAKEN_FOR`, soon and then less often.
+      const firstTaken = (error: Socket.SocketError): boolean => {
+        const { code, reason } = endOf(error);
+        return !inside && taken(code, reason);
+      };
       yield* dial.pipe(
         Effect.retry({
           schedule: backoff,
@@ -752,6 +782,20 @@ export const join = (
         Effect.retry({
           schedule: Schedule.spaced(FIRST_WAIT),
           while: (error) => heard && reconnects(error),
+        }),
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            if (firstTaken(error)) {
+              opened = false;
+            }
+          })
+        ),
+        Effect.retry({
+          schedule: Schedule.min([
+            Schedule.exponential("10 millis"),
+            Schedule.spaced("200 millis"),
+          ]).pipe(Schedule.upTo({ duration: TAKEN_FOR })),
+          while: firstTaken,
         }),
         Effect.catchCause((cause) =>
           Effect.sync(() => {
