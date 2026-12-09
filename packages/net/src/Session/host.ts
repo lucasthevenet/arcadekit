@@ -6,7 +6,7 @@ import type { Schema } from "effect";
 import * as Drift from "../Drift.ts";
 import * as Message from "../Message.ts";
 import type { Issued, Made, Played, Turn } from "../Message.ts";
-import { Dropped, Joined, Left } from "../Session.ts";
+import { Dropped, Joined, Left, Resumed } from "../Session.ts";
 import type { Said, Steps, Wire } from "./connection.ts";
 import {
   FRAME,
@@ -289,9 +289,12 @@ const share = (
   return taken;
 };
 
-/** Whether an action is one the kit alone issues: `Session.Joined` or `Session.Left`. */
+/**
+ * Whether an action is one the kit alone issues: `Session.Joined`,
+ * `Session.Left` or `Session.Resumed`.
+ */
 const kit = (name: string): boolean =>
-  name === Joined.name || name === Left.name;
+  name === Joined.name || name === Left.name || name === Resumed.name;
 
 /** How `admit` ended for the ask `id` of `peer`, as the host hears it. */
 interface Decided {
@@ -302,8 +305,8 @@ interface Decided {
 
 /**
  * What the host is told of its game as it begins it, alone: who it is, the
- * ticks a second, whether its player plays, and the actions the game
- * handles.
+ * ticks a second, whether its player plays, the actions the game handles,
+ * and whether it begins from a save.
  *
  * @internal
  */
@@ -312,6 +315,7 @@ export interface HostOptions {
   readonly hz: number;
   readonly plays: boolean;
   readonly handles: ReadonlySet<string>;
+  readonly resumed: boolean;
 }
 
 /**
@@ -442,7 +446,7 @@ interface Refusal extends Answer {
 
 /**
  * What the host issues on its turns, in the order it comes: a peer that
- * comes in, or one that goes.
+ * comes in, one that goes, or the game resumed from a save.
  */
 type Coming =
   | {
@@ -450,7 +454,8 @@ type Coming =
       readonly id: number;
       readonly watch: boolean;
     }
-  | { readonly left: string; readonly vanished: boolean };
+  | { readonly left: string; readonly vanished: boolean }
+  | { readonly resumed: true };
 
 /** What a session a connection steps is, and what carries what it says. */
 interface Ordering<E, HU, X = never> {
@@ -509,7 +514,7 @@ export const order = <E, HU>(
   options: HostOptions
 ): Hosted<E, HU> => {
   const { app } = reins;
-  const { handles, hz, me, plays: playing } = options;
+  const { handles, hz, me, plays: playing, resumed } = options;
   const delta = 1 / hz;
   // What it was opened with, while it is open to others.
   let door: Door | undefined;
@@ -525,8 +530,14 @@ export const order = <E, HU>(
   const own = sender();
   const members = new Map<string, Member>();
   const loads = new Map<string, Load>();
-  // What goes first on the next turns: the host itself first, if it plays.
-  const coming: Coming[] = playing ? [{ joined: me, id: 0, watch: false }] : [];
+  // What goes first on the next turns: the game resumed from a save, for a
+  // game that handles it, then the host itself, if it plays.
+  const coming: Coming[] = [
+    ...(resumed && handles.has(Resumed.name)
+      ? [{ resumed: true } as const]
+      : []),
+    ...(playing ? [{ joined: me, id: 0, watch: false }] : []),
+  ];
   // Per name, the ask the host decides on, until it is refused, forgotten or
   // on a turn, and how each `admit` ended.
   const pending = new Map<string, Pending>();
@@ -902,11 +913,15 @@ export const order = <E, HU>(
   };
 
   /**
-   * The kit's actions for what goes first on a turn, `next`: from a peer
-   * that went, or from one that came, after its name's going when the same
-   * name is in the game already, `old`.
+   * The kit's actions for what goes first on a turn, `next`: from the host,
+   * for a game resumed from a save, from a peer that went, or from one that
+   * came, after its name's going when the same name is in the game already,
+   * `old`.
    */
   const announced = (next: Coming, old: Member | undefined): Ordered[] => {
+    if ("resumed" in next) {
+      return [{ from: me, name: Resumed.name, payload: null }];
+    }
     if ("left" in next) {
       return [
         {
@@ -945,9 +960,9 @@ export const order = <E, HU>(
     while (coming.length > 0) {
       const next = coming[0]!;
       const old =
-        "left" in next || next.joined === me
-          ? undefined
-          : members.get(next.joined);
+        "joined" in next && next.joined !== me
+          ? members.get(next.joined)
+          : undefined;
       const these = announced(next, old);
       let bytes = 0;
       for (const action of these) {

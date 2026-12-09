@@ -87,7 +87,9 @@
  * to play it alone until it opens it to others. Every other peer comes in
  * with `Session.join`, at its first tick or at any later one, and goes when
  * it likes. The game hears it through two actions, `Session.Joined` and
- * `Session.Left`. Each other peer runs ahead of the host's turns with what
+ * `Session.Left`, and a game begun from a save hears through a third,
+ * `Session.Resumed`, that none of the players it holds is in it yet. Each
+ * other peer runs ahead of the host's turns with what
  * its own player issued, so that its player sees each of its moves on the
  * next tick, and names the tick to the host, which puts the move there. A
  * turn that holds another player's move sends it back, as above.
@@ -868,6 +870,27 @@ export const Left = Action.define("arcadekit/Session.Left", {
 });
 
 /**
+ * The action the host of a game begun from a save, with `Session.alone` or
+ * `Session.host`, issues from itself on its first tick, before its own
+ * `Session.Joined`. The save holds the players of the game it was taken in,
+ * and none of them is in this one yet: a handler of the game takes their
+ * things away there, as on `Session.Left`, vanished, and each that comes in
+ * again is a newcomer.
+ *
+ *   Action.handler(Session.Resumed, function* () { ... })
+ *
+ * The host issues it only for a game that handles it, whether its player
+ * plays or not, on the turn every peer runs, so a recording plays it back. A
+ * game begun with no save hears none, and so does a peer that joins, which
+ * is sent a save but not begun from one. No other peer can issue it: the
+ * host drops one that comes in a peer's actions, and a session drops one its
+ * own player issues.
+ *
+ * @category Actions
+ */
+export const Resumed = Action.define("arcadekit/Session.Resumed");
+
+/**
  * What the host of a game asks of a peer that comes to it, `hello`, and what
  * it may refuse it with, `refusal`, as `Session.entry` makes them. The host
  * and every peer that joins it give the same one.
@@ -963,8 +986,9 @@ export interface AloneOptions<
   /**
    * Whether the host's own player is in the game, `true` by default: it is
    * from the first tick, on which the host issues `Session.Joined` from
-   * itself. A server gives `false`, and is in the game for nobody: what its
-   * app issues is dropped.
+   * itself, after `Session.Resumed` for a game begun from a save. A server
+   * gives `false`, and is in the game for nobody: what its app issues is
+   * dropped.
    */
   readonly plays?: boolean;
 }
@@ -1371,6 +1395,7 @@ const begin = <
           hz,
           plays: options.plays ?? true,
           handles: new Set(handledBy(game)),
+          resumed: options.save !== undefined,
         });
         const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
         const door = <Hello, Refusal, R>(

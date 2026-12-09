@@ -411,6 +411,69 @@ describe("a lobby, in a game's world", () => {
   );
 
   it.effect(
+    "takes out every member, vanished, as a game begun from a save goes on while it gathers or the parts come, and keeps the settings",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* issue(game.app, "ada", Party.Ready);
+        yield* issue(game.app, "grace", Party.Ready);
+        yield* game.step();
+        yield* give(game.app, Party.Part, { ada: 1 });
+        // The host goes on from a save of this game: it issues
+        // Session.Resumed, then its own Session.Joined.
+        yield* issue(game.app, "ada", Session.Resumed);
+        yield* come(game.app, "ada");
+        yield* game.step();
+        expect(yield* phase(game)).toBe("gathering");
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: [],
+          ready: [],
+          settings: { map: "dunes" },
+        });
+        expect((yield* held(game)).parts).toEqual({});
+        expect((yield* held(game)).picks).toEqual({});
+        expect((yield* match(game)).went).toEqual([
+          "ada, vanished",
+          "grace, vanished",
+        ]);
+        expect((yield* match(game)).came).toEqual(["ada", "grace", "ada"]);
+      })
+  );
+
+  it.effect(
+    "keeps who plays a match, and their picks, until it ends, as a game begun from a save goes on while it plays",
+    () =>
+      Effect.gen(function* () {
+        const game = yield* gathering();
+        yield* gathered(game);
+        yield* played(game);
+        const picks = { ada: { hero: "knight" }, grace: { hero: "mage" } };
+        yield* issue(game.app, "ada", Session.Resumed);
+        yield* come(game.app, "ada");
+        yield* game.step();
+        expect(yield* phase(game)).toBe("playing");
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: ["ada", "grace"],
+          ready: [],
+        });
+        expect((yield* held(game)).picks).toEqual(picks);
+        // The match is over: the pick of one that isn't back goes.
+        yield* game.app.dispatch(End);
+        yield* game.step();
+        expect(yield* held(game)).toMatchObject({
+          members: ["ada"],
+          players: [],
+          began: 0,
+          settings: { map: "dunes" },
+        });
+        expect((yield* held(game)).picks).toEqual({ ada: { hero: "knight" } });
+      })
+  );
+
+  it.effect(
     "has a pick for each player of a match, who don't change while it plays, whatever comes and goes",
     () =>
       Effect.gen(function* () {

@@ -26,7 +26,8 @@
  * and go through `Session.Joined` and `Session.Left`, on the same tick on
  * every peer, and hands the game each as an event, `Lobby.Joined` and
  * `Lobby.Left`. A peer that watches, and a server that plays nothing, are in
- * none.
+ * none. A game begun from a save hears `Session.Resumed` on its first tick,
+ * and each member the save holds goes, vanished: none is in this game yet.
  *
  * The game gathers in `"gathering"`, the first value of `Lobby.Phase`. A
  * match begins once every member is ready for the settings set last, when
@@ -99,10 +100,12 @@ export const Joined = Event.define(
 
 /**
  * A peer went from the game, as the lobby heard it from `Session.Left`: it
- * left, or vanished. It is no member of the lobby from that tick. A player
- * of a match that plays stays one of its players, with its pick, until the
- * match ends: a game takes its things from the match here, or puts a bot in
- * its place. One that goes while the parts come plays no part in the match.
+ * left, or vanished, as each member the save holds does for a game begun
+ * from one, on `Session.Resumed`. It is no member of the lobby from that
+ * tick. A player of a match that plays stays one of its players, with its
+ * pick, until the match ends: a game takes its things from the match here,
+ * or puts a bot in its place. One that goes while the parts come plays no
+ * part in the match.
  *
  *   for (const { peer, vanished } of (yield* Event.Reader(Lobby.Left)).read()) {
  *     // a bot plays for `peer`
@@ -398,6 +401,13 @@ type Handlers<A, P, N extends string> = readonly [
     Action.InvalidPayload,
     Events | World
   >,
+  Action.Handler<
+    typeof Session.Resumed.name,
+    void,
+    void,
+    Action.InvalidPayload,
+    Events | World
+  >,
   Action.Handler<`${N}.Set`, A, void, Action.InvalidPayload | Refused, World>,
   Action.Handler<`${N}.Pick`, P, void, Action.InvalidPayload | Refused, World>,
   Action.Handler<
@@ -624,8 +634,9 @@ const drawPart = Effect.flatMap(
  *   `Session.make`, nobody joins, so the lobby has no member and refuses
  *   every action. Such a match takes what a lobby holds from the game its
  *   players gathered in, with `Party.match`.
- * - It handles `Session.Joined` and `Session.Left`, which an action has one
- *   handler of: the game hears them as `Lobby.Joined` and `Lobby.Left`.
+ * - It handles `Session.Joined`, `Session.Left` and `Session.Resumed`,
+ *   which an action has one handler of: the game hears them as
+ *   `Lobby.Joined` and `Lobby.Left`.
  * - The game lists `View.plugin` beside it, which publishes `Party.View`:
  *   without it, the game's type says it needs `View.Port`.
  * - A save finds what the world holds by its name. Two lobbies of other
@@ -728,22 +739,37 @@ export const plugin = <
     (yield* Event.Emitter(Joined)).emit({ peer: from });
   });
 
+  /** Takes `peer` out of the lobby, as it goes from the game. */
+  const goes = (held: Held, peer: string): void => {
+    held.members = held.members.filter((name) => name !== peer);
+    held.ready = held.ready.filter((name) => name !== peer);
+    // A player of a match that began keeps its place and its pick until the
+    // match ends. One that goes before plays no part in it.
+    if (held.began === 0) {
+      held.players = held.players.filter((name) => name !== peer);
+      held.parts = without(held.parts, peer);
+      held.picks = without(held.picks, peer);
+    }
+  };
+
   const left = Action.handler(
     Session.Left,
     function* ({ vanished }, { from = "" }) {
-      const held = yield* Singleton.Write(Held);
-      held.members = held.members.filter((name) => name !== from);
-      held.ready = held.ready.filter((name) => name !== from);
-      // A player of a match that began keeps its place and its pick until
-      // the match ends. One that goes before plays no part in it.
-      if (held.began === 0) {
-        held.players = held.players.filter((name) => name !== from);
-        held.parts = without(held.parts, from);
-        held.picks = without(held.picks, from);
-      }
+      goes(yield* Singleton.Write(Held), from);
       (yield* Event.Emitter(Left)).emit({ peer: from, vanished });
     }
   );
+
+  // The members of the game a save was taken in are none of this one's:
+  // each goes, vanished.
+  const resumed = Action.handler(Session.Resumed, function* () {
+    const held = yield* Singleton.Write(Held);
+    const emitter = yield* Event.Emitter(Left);
+    for (const peer of held.members) {
+      goes(held, peer);
+      emitter.emit({ peer, vanished: true });
+    }
+  });
 
   const set = Action.handler(Set, function* (settings, { from }) {
     const held = yield* Singleton.Write(Held);
@@ -921,7 +947,7 @@ export const plugin = <
 
   const made = Plugin.make(name, {
     systems: [Back, Gather, Give, Show],
-    handlers: [joined, left, set, pick, ready, begin, part],
+    handlers: [joined, left, resumed, set, pick, ready, begin, part],
   });
 
   const entry = Session.entry({ refusal: Refused });

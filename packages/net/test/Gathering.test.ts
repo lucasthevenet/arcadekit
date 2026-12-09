@@ -15,6 +15,7 @@ import {
   Plugin,
   Random,
   Replay,
+  Save,
   Seed,
   Singleton,
   State,
@@ -93,6 +94,18 @@ const hosting = (room: Room.Room, coming: Coming = {}) =>
     admit: Party.admit,
     ...(coming.awayFor === undefined ? {} : { awayFor: coming.awayFor }),
   }).pipe(Seed.withSeed(5), shown(room.me, coming.pages));
+
+/** The host of the party, in `room`, which goes on from `save`: a server, unless it `plays`. */
+const resuming = (room: Room.Room, save: Save.Save, plays = true) =>
+  Session.host(Gathering, room, {
+    channel: CHANNEL,
+    hz: HZ,
+    hashEvery: 1,
+    entry: Party.entry,
+    admit: Party.admit,
+    save,
+    plays,
+  });
 
 /** A peer that joins the party `host` hosts, in `room`, and runs its turns alone. */
 const joining = (room: Room.Room, host: string, coming: Coming = {}) =>
@@ -1037,6 +1050,177 @@ describe("who a lobby lets in, of peers that ask together", () => {
           true,
           true,
         ]);
+      })
+  );
+});
+
+/**
+ * A save of the party ada hosts, with each of `names` in it, the settings set
+ * and a pick each, as it gathers, or once a match plays.
+ */
+const savedParty = Effect.fnUntraced(function* (
+  names: readonly string[],
+  playing: boolean
+) {
+  const hub = Hub.make({ delay: 1 });
+  const seats = yield* party(hub, "ada", names);
+  yield* each([seats[0]!], (seat) =>
+    seat.connected.app.enqueue(Party.Set, { map: "dunes" })
+  );
+  yield* each(seats, (seat, at) =>
+    seat.connected.app.enqueue(Party.Pick, {
+      hero: at === 0 ? "knight" : "mage",
+    })
+  );
+  yield* play(hub, seats, 8);
+  if (playing) {
+    yield* each(seats, (seat) => seat.connected.app.enqueue(Party.Ready));
+    yield* reaching(hub, seats, "playing");
+  }
+  return yield* Save.make(seats[0]!.connected.app);
+});
+
+/** The party, gone on from `save` with `host` as its host, and each of `names` that joins it. */
+const resumed = Effect.fnUntraced(function* (
+  hub: Hub.Hub,
+  host: string,
+  save: Save.Save,
+  names: readonly string[],
+  plays = true
+) {
+  const room = yield* hub.join(host);
+  const seat: Seat = {
+    name: host,
+    room,
+    start: 0,
+    connected: yield* resuming(room, save, plays),
+  };
+  return [seat, ...(yield* coming(hub, host, [seat], names))];
+});
+
+describe("a lobby of a game that goes on from a save", () => {
+  it.effect(
+    "takes out every member of the game the save was taken in, vanished, keeps the settings, lets a new peer in at once, and an old one back under its name to play the next match",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedParty(["grace", "edsger"], false);
+        const hub = Hub.make({ delay: 1 });
+        // The lobby was full: Barbara asks at once, and comes in.
+        const seats = yield* resumed(hub, "ada", save, ["barbara"]);
+        const [ada, barbara] = seats as [Seat, Seat];
+        yield* play(hub, seats, 5);
+        expect(yield* held(ada)).toMatchObject({
+          members: ["ada", "barbara"],
+          ready: [],
+          settings: { map: "dunes" },
+          picks: {},
+        });
+        expect((yield* match(ada)).went).toEqual([
+          "ada, vanished",
+          "grace, vanished",
+          "edsger, vanished",
+        ]);
+        yield* each(seats, (seat) =>
+          seat.connected.app.enqueue(Party.Pick, { hero: "mage" })
+        );
+        yield* play(hub, seats, 5);
+        yield* each(seats, (seat) => seat.connected.app.enqueue(Party.Ready));
+        yield* reaching(hub, seats, "playing");
+        expect((yield* held(ada)).players).toEqual(["ada", "barbara"]);
+        yield* each([ada], (seat) => seat.connected.app.enqueue(End));
+        yield* reaching(hub, seats, "gathering");
+        // Grace comes back under her name, and plays the next.
+        const [grace] = (yield* coming(hub, "ada", seats, ["grace"])) as [Seat];
+        const all = [ada, barbara, grace];
+        yield* each([grace], (seat) =>
+          seat.connected.app.enqueue(Party.Pick, { hero: "knight" })
+        );
+        yield* play(hub, all, 5);
+        yield* each(all, (seat) => seat.connected.app.enqueue(Party.Ready));
+        yield* reaching(hub, all, "playing");
+        expect((yield* held(ada)).players).toEqual(["ada", "barbara", "grace"]);
+        yield* level(hub, ada, all);
+        expectAsHost(yield* beside(ada, [barbara, grace]));
+        for (const seat of all) {
+          expect(yield* playedBack(seat)).toBe((yield* where(seat)).hash);
+        }
+      })
+  );
+
+  it.effect(
+    "keeps who plays the match the save was taken in, and their picks, until it ends",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedParty(["grace"], true);
+        const hub = Hub.make({ delay: 1 });
+        const seats = yield* resumed(hub, "ada", save, ["barbara"]);
+        const [ada, barbara] = seats as [Seat, Seat];
+        yield* play(hub, seats, 5);
+        expect(yield* phase(ada)).toBe("playing");
+        expect(yield* held(ada)).toMatchObject({
+          members: ["ada", "barbara"],
+          players: ["ada", "grace"],
+          ready: [],
+          settings: { map: "dunes" },
+        });
+        expect((yield* held(ada)).picks).toEqual({
+          ada: { hero: "knight" },
+          grace: { hero: "mage" },
+        });
+        // The match is over: the pick of one that isn't a member goes.
+        yield* each([ada], (seat) => seat.connected.app.enqueue(End));
+        yield* reaching(hub, seats, "gathering");
+        expect(yield* held(ada)).toMatchObject({
+          members: ["ada", "barbara"],
+          players: [],
+          began: 0,
+          settings: { map: "dunes" },
+        });
+        expect((yield* held(ada)).picks).toEqual({ ada: { hero: "knight" } });
+        yield* level(hub, ada, seats);
+        expectAsHost(yield* beside(ada, [barbara]));
+        for (const seat of seats) {
+          expect(yield* playedBack(seat)).toBe((yield* where(seat)).hash);
+        }
+      })
+  );
+
+  it.effect(
+    "has a server that goes on from it with no member, and lets in peers to play",
+    () =>
+      Effect.gen(function* () {
+        const save = yield* savedParty(["grace"], false);
+        const hub = Hub.make({ delay: 1 });
+        const seats = yield* resumed(
+          hub,
+          "server",
+          save,
+          ["grace", "edsger"],
+          false
+        );
+        const [server, grace, edsger] = seats as [Seat, Seat, Seat];
+        yield* play(hub, seats, 5);
+        expect(yield* held(server)).toMatchObject({
+          members: ["grace", "edsger"],
+          picks: {},
+        });
+        expect((yield* match(server)).went).toEqual([
+          "ada, vanished",
+          "grace, vanished",
+        ]);
+        const players = [grace, edsger];
+        yield* each(players, (seat) =>
+          seat.connected.app.enqueue(Party.Pick, { hero: "mage" })
+        );
+        yield* play(hub, seats, 5);
+        yield* each(players, (seat) => seat.connected.app.enqueue(Party.Ready));
+        yield* reaching(hub, seats, "playing");
+        expect((yield* held(server)).players).toEqual(["grace", "edsger"]);
+        yield* level(hub, server, seats);
+        expectAsHost(yield* beside(server, players));
+        for (const seat of seats) {
+          expect(yield* playedBack(seat)).toBe((yield* where(seat)).hash);
+        }
       })
   );
 });
