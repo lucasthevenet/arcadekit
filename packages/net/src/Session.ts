@@ -730,16 +730,19 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * peer runs those turns, its ticks succeeding, and stands on the tick the
    * farewell names, the host's last, with the host's world there. Its tick
    * after that fails with `Session.Dropped`, as does the `Session.join` of one
-   * still coming in. One that runs ahead goes back to the turns it has first:
-   * the ticks it guessed past them never happen, and what its player issued
-   * that the host put on no turn never happens either. Called from a handler or
-   * a system, it says its farewell as that tick ends, after the tick's turn:
-   * the host's last tick is the one after it. Its own tick after that runs
-   * nothing, and tells each peer that speaks to it the same, once a second at
-   * most. So tick it on, or close it: a host that left, stays on its channel
-   * and isn't ticked answers nothing, and a peer that missed its word waits for
-   * it. Nobody takes its place. Closing it, or letting its room go, right after
-   * `leave` loses none of the farewell: the room sends what was said first.
+   * still coming in. A peer that is leaving itself stops where it is instead,
+   * as its own `leave` says, and one that lost a turn for good ends short of
+   * it, as `Session.Dropped` says. One that runs ahead goes back to the turns
+   * it has first: the ticks it guessed past them never happen, and what its
+   * player issued that the host put on no turn never happens either. Called
+   * from a handler or a system, it says its farewell as that tick ends, after
+   * the tick's turn: the host's last tick is the one after it. Its own tick
+   * after that runs nothing, and tells each peer that speaks to it the same,
+   * once a second at most. So tick it on, or close it: a host that left, stays
+   * on its channel and isn't ticked answers nothing, and a peer that missed its
+   * word waits for it. Nobody takes its place. Closing it, or letting its room
+   * go, right after `leave` loses none of the farewell: the room sends what was
+   * said first.
    */
   readonly leave: Effect.Effect<boolean>;
   /**
@@ -1278,7 +1281,9 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    * Each peer runs every turn the host sent before the farewell, its ticks
    * succeeding, and stands on the tick the farewell names, with the host's
    * world there, as after the host's `leave`. Its tick after that fails with
-   * `Session.Dropped`. One that is cut off as the game is shut, or whose
+   * `Session.Dropped`. As after `leave`, a peer that is leaving itself stops
+   * where it is, and one that lost a turn for good ends short of it, as
+   * `Session.Dropped` says. One that is cut off as the game is shut, or whose
    * channel says the host went before the farewell arrives, fails with
    * `Session.AwayTooLong` after its `awayFor` instead.
    *
@@ -1956,14 +1961,20 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
  * about to run: its last, as it leaves or shuts. It tells a peer it let go so
  * when it next hears from it. The peer runs every turn before that tick first,
  * its ticks succeeding, and stands on it, its world the host's there: its tick
- * after that fails. A game that handles `Session.Left` ends a peer let go on
- * the turn that holds its going, vanished, which it runs. One that runs ahead
- * goes back to the turns it has: what it guessed past them, and what its player
- * issued that the host put on no turn, never happens. A turn it lacks for good,
- * lost as its socket dropped, ends it on the first tick it is missing the turn
- * for, once its channel says the host went, or a second after the word. Once
- * it has the word it waits for its host no more, and never fails with
- * `Session.AwayTooLong`.
+ * after that fails. A peer let go that never speaks again is told nothing, and
+ * runs the host's turns on. A game that handles `Session.Left` ends a peer let
+ * go on the turn that holds its going, vanished, which it runs. One that runs
+ * ahead goes back to the turns it has: what it guessed past them, and what its
+ * player issued that the host put on no turn, never happens. A turn it lacks
+ * for good, lost as its socket dropped, ends it on the first tick it is missing
+ * the turn for, short of the host's last, once its channel says the host went,
+ * or once it was ticked `hz` times after the word: a second of the game,
+ * counted in its ticks and not by a clock. Over a carrier that keeps order, as
+ * a relay's socket does, every turn sent before the word has come by then, or
+ * was lost as the socket dropped. Over one that doesn't, a turn sent before the
+ * word that comes after those ticks comes too late: the peer has ended short of
+ * the host's last tick, and nothing tells it so. Once it has the word it waits
+ * for its host no more, and never fails with `Session.AwayTooLong`.
  *
  * It fails `Session.join` too when the host left its game before the peer
  * was in. A peer takes a host's word that its game is over for the game it

@@ -2058,11 +2058,13 @@ export const follow = <E, HU>(
   /**
    * The tick it ends on after its host's farewell: the farewell's, or the
    * first it is missing the turn for, when that is before, once no more of
-   * them can come: once the channel says its host went from it, or a second
-   * after the farewell came. A carrier that keeps order, as a relay's
-   * socket does, brings every turn before the farewell, or lost it as it
-   * dropped, and a host that left sends nothing again; one that doesn't
-   * keep order brings a turn close behind.
+   * them can come: once the channel says its host went from it, or once it
+   * was called `hz` times after the farewell came, a second of its driver's,
+   * counted in calls and not by a clock. A carrier that keeps order, as a
+   * relay's socket does, brings every turn before the farewell, or lost it
+   * as it dropped, and a host that left sends nothing again. Over one that
+   * doesn't, a turn that comes later than that comes too late: it ends
+   * short of its host's last tick, and nothing tells it so.
    */
   const goal = (farewell: number): number =>
     went || calls - badeAt >= hz ? Math.min(farewell, through) : farewell;

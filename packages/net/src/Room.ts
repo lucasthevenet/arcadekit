@@ -639,7 +639,7 @@ const endOf = (
  *   socket is open, and the socket sends all it was handed, in order, before
  *   it closes. So a scope closed right after something was said, as a host
  *   that has just left its game closes it, loses none of it: each of its
- *   peers runs every turn the host sent, and ends on the host's last tick.
+ *   peers gets every turn the host sent, and its farewell after them.
  *   Closing waits for nothing, and so takes no timeout: the room holds back
  *   nothing the socket could take, and what the socket was handed is its to
  *   send.
