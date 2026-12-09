@@ -579,9 +579,12 @@ export const order = <E, HU>(
   let parting: { readonly peer: string; readonly missed: Turn[] }[] = [];
   let calls = 0;
   // The tick the host left its game at, once it has, and whether it has
-  // said so.
+  // said so: the first whose turn no peer is sent. Every turn before it
+  // goes before its farewell, and the turns each peer that came in may lack
+  // with them, which it sends until then.
   let ended: number | undefined;
   let said = false;
+  let owed: Effect.Effect<readonly Said[]>[] = [];
 
   /** No longer keeps the turns every peer in the game has. */
   const forget = (): void => {
@@ -622,6 +625,21 @@ export const order = <E, HU>(
     member.loaded = app.time.tick;
     loaded.push({ peer, id: member.id });
   };
+
+  /**
+   * The turns from the first it is missing, for each peer that came in and
+   * may have its whole save but wasn't sent them since: those that came
+   * before a piece told it its save's tick, which a farewell would leave it
+   * without.
+   */
+  const lacking = (): Effect.Effect<readonly Said[]>[] =>
+    Array.from(members)
+      .filter(
+        ([peer, { id }]) =>
+          loads.has(peer) ||
+          loaded.some((one) => one.peer === peer && one.id === id)
+      )
+      .map(([peer, member]) => turns(missing(member), peer));
 
   /**
    * Whether `peer` is answered now, once `every` calls at most, a second
@@ -1191,6 +1209,10 @@ export const order = <E, HU>(
     // The devices first: what the host's own player issues goes on a turn
     // as what the others issue does.
     yield* app.input();
+    if (ended !== undefined) {
+      // It left as they ran: the tick runs no more than one after it does.
+      return false;
+    }
     for (const action of issued.splice(0)) {
       // A server is in the game for nobody, and the kit alone issues its own.
       if (!playing || kit(action.name)) {
@@ -1255,6 +1277,11 @@ export const order = <E, HU>(
       reins.deliver(action.name, action.payload, action.from);
     }
     const exit = yield* Effect.exit(reins.tick(delta));
+    if (ended !== undefined) {
+      // It left as the tick ran, from a handler or a system: it left once
+      // the tick ran, and the tick's turn goes before its farewell.
+      ended = app.time.tick;
+    }
     if (Exit.isFailure(exit) && app.time.tick === now) {
       return yield* Exit.failCause(exit.cause);
     }
@@ -1353,6 +1380,7 @@ export const order = <E, HU>(
   const leave = Effect.sync(() => {
     if (ended === undefined) {
       ended = app.time.tick;
+      owed = lacking();
       loads.clear();
       members.clear();
       kept.clear();
@@ -1405,23 +1433,29 @@ export const order = <E, HU>(
     outgoing: () =>
       Effect.suspend(() => {
         if (ended !== undefined) {
+          if (app.phase === "tick") {
+            // It left as a tick runs: its farewell goes after the tick's
+            // turn, once the tick ran.
+            return Effect.succeed([]);
+          }
           // Once it left, that every peer is gone: to every one, once, to
-          // no peer in particular, and to each that speaks to it since, under
-          // the ask its word names.
+          // no peer in particular, after every turn before, and to each
+          // that speaks to it since, under the ask its word names.
           const tick = ended;
           const gone: { readonly peer?: string; readonly id?: number }[] = said
             ? going
             : [{}, ...going];
+          const before = [...owed, turns(outbox)];
           said = true;
           going = [];
-          return Effect.forEach(gone, ({ id, peer }) =>
-            Effect.map(
-              Effect.orDie(
-                Message.encodeGone(id === undefined ? { tick } : { tick, id })
-              ),
-              (bytes) => ({ bytes, to: peer })
-            )
-          );
+          owed = [];
+          outbox = [];
+          return saying([
+            ...before,
+            ...gone.map(({ id, peer }) =>
+              gones([id === undefined ? { tick } : { tick, id }], peer)
+            ),
+          ]);
         }
         const sending = outbox;
         const asking = answering;
@@ -1503,6 +1537,7 @@ export const order = <E, HU>(
         return saying(each);
       }),
     awaits: () => false,
+    went: () => undefined,
     leave,
     left: () => ended !== undefined,
     ticksAsItLeaves: false,
@@ -1516,10 +1551,11 @@ export const order = <E, HU>(
     Effect.suspend(() => {
       door = undefined;
       const tick = app.time.tick;
-      // Each in its game is gone, under the ask it came in with, as is each
-      // that left and waits for the turn that holds its going, and each
-      // that asks is refused, with no reason.
+      // Each in its game is gone, under the ask it came in with, after the
+      // turns it may lack, as is each that left and waits for the turn that
+      // holds its going, and each that asks is refused, with no reason.
       const farewell = saying([
+        ...lacking(),
         ...Array.from(members, ([peer, { id }]) => gones([{ tick, id }], peer)),
         ...Array.from(quit.keys(), (peer) =>
           gones([{ tick, id: lost.get(peer)!.id }], peer)
@@ -1740,6 +1776,13 @@ export const follow = <E, HU>(
   let left = false;
   let settling = false;
   let dropped: Dropped | undefined;
+  // The tick of its host's farewell, once its host said it no longer counts
+  // it: every turn before it was sent before the farewell, and it runs them
+  // and ends there. The call it last took one of those it lacked at, and
+  // whether the channel said its host went from it since.
+  let bade: number | undefined;
+  let lacked = 0;
+  let went = false;
   // It leaves on the turn that holds `Session.Left` from it, not vanished,
   // for a game that handles it, and otherwise once its host says it no
   // longer counts it with all it issued on the turns it has. On a turn that
@@ -1841,6 +1884,9 @@ export const follow = <E, HU>(
       return;
     }
     turns.set(tick, turn);
+    if (bade !== undefined && tick < bade) {
+      lacked = calls;
+    }
     drift.heard(host, tick, hashChecks ?? []);
     // A tick it ran without it, with other actions than it holds.
     const mine = guessed.get(tick);
@@ -2016,6 +2062,29 @@ export const follow = <E, HU>(
     dropped ?? drift.drifted;
 
   /**
+   * The tick it ends on after its host's farewell: the farewell's, or the
+   * first it is missing the turn for, when that is before, once no more of
+   * them can come: once the channel says its host went from it, or a second
+   * went by with none of those it lacked coming. A carrier that keeps
+   * order, as a relay's socket does, brings every turn before the farewell,
+   * or lost it as it dropped, and a host that left sends nothing again; one
+   * that doesn't keep order brings a turn close behind.
+   */
+  const goal = (farewell: number): number =>
+    went || calls - lacked >= hz ? Math.min(farewell, through) : farewell;
+
+  /** Ends it once it stands on the tick it ends on after its host's farewell. */
+  const bidden = (): void => {
+    if (
+      bade !== undefined &&
+      dropped === undefined &&
+      app.time.tick >= goal(bade)
+    ) {
+      dropped = new Dropped({ peer: me, host });
+    }
+  };
+
+  /**
    * Keeps its lead after a call that ran `ran` ticks past the one it began
    * at, `capped` when it stopped at `ahead` ticks past the turns it has.
    */
@@ -2079,6 +2148,7 @@ export const follow = <E, HU>(
     E | Drift.Unlike | Drift.Drifted | Save.Refused | Dropped
   > = Effect.gen(function* () {
     calls++;
+    bidden();
     const stopped = ended();
     if (stopped !== undefined) {
       return yield* Exit.fail(stopped);
@@ -2097,7 +2167,8 @@ export const follow = <E, HU>(
       ran < CATCH_UP &&
       drift.drifted === undefined &&
       !left &&
-      dropped === undefined;
+      dropped === undefined &&
+      app.time.tick < (bade ?? Number.POSITIVE_INFINITY);
       turn = turns.get(app.time.tick)
     ) {
       const now = app.time.tick;
@@ -2141,19 +2212,22 @@ export const follow = <E, HU>(
     let failed: Exit.Exit<never, E | Save.Refused> | undefined;
     // Ticks it runs again, or turns that made it sure of more of those it
     // ran, have hashes to compare before it runs on.
-    const goesBack = settling || wrong !== undefined;
-    if (settling) {
-      // It stops on the last turn it has, as its host ran it.
+    const goesBack = settling || bade !== undefined || wrong !== undefined;
+    if (settling || bade !== undefined) {
+      // It stops on the turns it has, as its host ran them: on the last, as
+      // it leaves, and after its host's farewell on the farewell's tick, so
+      // it guesses no tick more, and forgets those it guessed.
       const from = Math.min(wrong ?? through, through);
       wrong = undefined;
       if (from < app.time.tick) {
         failed = yield* timeline.back(
           from,
-          Math.min(app.time.tick, through),
+          Math.min(app.time.tick, through, bade ?? through),
           step
         );
       }
-      left = true;
+      left = settling;
+      bidden();
     } else if (wrong !== undefined) {
       // A turn came for a tick that ran otherwise. Back to before that
       // tick, and forward again with what it has now.
@@ -2186,7 +2260,7 @@ export const follow = <E, HU>(
     // runs no tick `ahead` or more past the first it is missing the turn
     // for, though it has that tick's turn.
     const most =
-      ahead === 0
+      ahead === 0 || bade !== undefined
         ? 0
         : owed < 0
           ? rested
@@ -2204,7 +2278,7 @@ export const follow = <E, HU>(
     ) {
       const now = app.time.tick;
       const turn = turns.get(now);
-      if (turn === undefined && past >= most) {
+      if ((turn === undefined && past >= most) || now >= (bade ?? now + 1)) {
         break;
       }
       // Capped only when it stops short of a tick it would run.
@@ -2297,7 +2371,13 @@ export const follow = <E, HU>(
         // it, it isn't for it.
         const { id: under, tick } = gone.value;
         const mine = under === undefined ? tick >= start : under === id;
-        if (mine && !left && !settling && dropped === undefined) {
+        if (
+          mine &&
+          !left &&
+          !settling &&
+          dropped === undefined &&
+          bade === undefined
+        ) {
           if (leaving && !waitsForLeft && unsure.length === 0) {
             // Once it ran no tick past the turns it has, and each as its
             // host did, it stops where it is.
@@ -2306,10 +2386,15 @@ export const follow = <E, HU>(
             } else {
               settling = true;
             }
-          } else {
-            // Its host forgot it, as it left or not: one that waits for
-            // the turn that holds its going isn't told when it goes.
+          } else if (leaving) {
+            // Its host forgot it as it left: one that waits for the turn
+            // that holds its going isn't told when it goes.
             dropped = new Dropped({ peer: me, host });
+          } else {
+            // Its host no longer counts it: it runs the turns sent before
+            // this, and ends.
+            bade = tick;
+            lacked = calls;
           }
         }
         return true;
@@ -2325,7 +2410,13 @@ export const follow = <E, HU>(
         }
         return sending;
       }),
-    awaits: (peer) => peer === host && !left,
+    // A host that said farewell comes back to say nothing more.
+    awaits: (peer) => peer === host && !left && bade === undefined,
+    went: (peer) => {
+      if (peer === host && bade !== undefined) {
+        went = true;
+      }
+    },
     leave: Effect.suspend(() =>
       leaving
         ? Effect.void
