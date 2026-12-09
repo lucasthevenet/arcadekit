@@ -51,7 +51,7 @@ Pass each message from another peer to `session.receive(message)`. Usually a [ro
 - Give each peer its own name as `me`, and every other peer's name in `others`, in any order. A name given twice, as `me` and in `others` or twice in `others`, doesn't compile when the compiler knows the names. When it knows them only as strings, `Session.make` throws.
 - Every peer sends one message per tick, usually empty, which tells the others it has nothing more for that tick.
 - Messages can arrive in any order and more than once. A duplicate, or a message from a name that isn't one of the other peers, is dropped. A message with actions for a tick that ran without them makes the session rewind and run that tick again, as [run ahead of the network](#run-ahead-of-the-network) shows.
-- `session.waitingFor` names the peers the next tick is waiting for. The peers are fixed, though one can [leave](#leave-a-game), and every message must arrive. [A session needs every peer on every tick](../concepts/several-players.md#a-session-needs-every-peer-on-every-tick) explains why.
+- `session.waitingFor` names the peers the next tick is waiting for. The peers are fixed, though one can [leave](#leave-a-game), and every message must arrive. [Choose who orders](../concepts/several-players.md#choose-who-orders) explains why.
 - A session's tick runs the input stage first, as a driver does before an app's tick. A key pressed while the peer waits for another goes into its next message.
 
 ## Run ahead of the network
