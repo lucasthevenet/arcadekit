@@ -272,17 +272,8 @@ const referee = (
         tick: live.app.time.tick,
         hash: (yield* live.app.read(World)).hash(),
       };
-      // Stands in for a defect of the kit: a player stops as it hears the
-      // match ended, before the turns it has yet to run. The referee stands
-      // on its last tick for half a second first, so that each player runs
-      // every turn and ends on that tick.
-      yield* Effect.sleep(500);
       yield* live.leave;
       yield* ended(last);
-      // Stands in for a defect of the kit, which a room let go right after
-      // `leave` has: it drops the word that the match ended, which the
-      // socket has yet to write. A second is time to write it.
-      yield* Effect.sleep("1 second");
     })
   );
 
