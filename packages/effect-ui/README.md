@@ -15,6 +15,7 @@ The Effect UI snapshot above is the one this release is built and tested with.
 ## Links
 
 - [Example](https://github.com/lucasthevenet/arcadekit/tree/main/examples/page): a game in a page built with Effect UI.
+- [A party](https://github.com/lucasthevenet/arcadekit/tree/main/examples/party): a page whose canvas plays a party's game and the matches it plays, built with Effect UI.
 - [Reference](https://arcadekit.dev/reference/effect-ui): the API.
 - [Releases](https://github.com/lucasthevenet/arcadekit/releases): what changed, and what breaks.
 - [Issues](https://github.com/lucasthevenet/arcadekit/issues): bug reports and feature requests.

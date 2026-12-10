@@ -15,8 +15,10 @@
     { "path": "./examples/demo" },
     { "path": "./examples/duel" },
     { "path": "./examples/page" },
+    { "path": "./examples/party" },
     { "path": "./examples/relay" },
     { "path": "./examples/relay-cloudflare" },
+    { "path": "./examples/server" },
     { "path": "./examples/three" },
     { "path": "./tooling" }
   ]

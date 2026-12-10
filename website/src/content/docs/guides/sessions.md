@@ -548,4 +548,6 @@ In a game a host orders, the host decides that a peer went, and issues `Session.
 ## Read more
 
 - [Detecting drift](detecting-drift.md), [capturing and rewinding](capturing-and-rewinding.md), and [rooms and relays](transports-and-relays.md).
+- [`examples/server`](../../../../../examples/server): a dedicated server on Node, which hosts a game with `plays: false` for whoever comes, keeps it in a save across restarts, and takes 32 players at once.
+- [`examples/party`](../../../../../examples/party): a page that plays alone from its first frame with `Session.alone`, opens its game to friends on a room named by a code, and plays each match a stub matchmaker finds in a room of its own, while its party's stays open.
 - [`@arcadekit/net`](/reference/net) in the API reference: [`Session`](/reference/net/Session), [`Message`](/reference/net/Message) and [`Drift`](/reference/net/Drift).

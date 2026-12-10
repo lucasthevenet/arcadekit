@@ -6,3 +6,5 @@ dist
 .claude/worktrees
 .test-times/
 test-times-*.json
+/examples/server/*.save
+/examples/server/*.save.new

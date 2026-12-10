@@ -294,4 +294,5 @@ A peer that joins runs ahead of its host, by `ahead` ticks, and its world is wha
 ## Read more
 
 - [Sessions](sessions.md), [states](states.md) and [UI](ui.md).
+- [`examples/party`](../../../../../examples/party): a party of two whose leader asks a stub matchmaker for each match the lobby begins, says where it plays as state of the game, and gathers the party again once it is over.
 - [`Lobby`](/reference/net/Lobby) in the API reference.
