@@ -3,7 +3,7 @@ title: "Sessions"
 description: "A session is one peer of a game played on several machines. Learn how to make a session, how far it runs ahead of the network, how to drive it, and what your game must do to play online."
 ---
 
-A **session** is one peer of a game played on several machines. It makes its app, steps it, and exchanges with the other peers what their players do. [Several players](../concepts/several-players.md) explains the model, and [detecting drift](detecting-drift.md) covers peers that end up with different games.
+A **session** is one peer of a game played on several machines. It makes its app, steps it, and exchanges with the other peers what their players do. One peer can order every tick with [`Session.host`](#let-one-peer-order-the-game) or [`Session.alone`](#play-alone-then-let-a-friend-in), and every other peer joins with `Session.join`. Or every peer orders together with [`Session.make`](#make-a-session) and `Session.connect`. [Several players](../concepts/several-players.md#choose-who-orders) explains when to choose which, [flows](flows.md) shows the common setups, and [detecting drift](detecting-drift.md) covers peers that end up with different games.
 
 ## Make a session
 
@@ -43,7 +43,7 @@ const program = Effect.gen(function* () {
 
 Everything a multiplayer game needs is in `@arcadekit/net`, a package of its own beside `arcadekit` (`npm install @arcadekit/net`), so a single-player game installs none of it. `Session.make` takes the game, as `App.make` does, and makes the session's app with it. `session.app` has no `tick` and no `dispatch`, since either would move this machine's game alone, so stepping it yourself doesn't compile. Its world, its `enqueue`, its saves and its recordings are an app's. It has no `close` either. `session.close` closes it, as `app.close` closes an app.
 
-Pass each message from another peer to `session.receive(message)`. Usually a [room](transports-and-relays.md) carries messages both ways and a driver steps the session, so your game never calls these itself. To carry messages some other way, turn them into bytes with `yield* Message.encode(message)` and back with `Message.decode(bytes)`, which returns an `Exit`. Each fails with `Message.Invalid` for what isn't a message.
+Pass each message from another peer to `session.receive(message)`. Usually a [room](rooms.md) carries messages both ways and a driver steps the session, so your game never calls these itself. To carry messages some other way, turn them into bytes with `yield* Message.encode(message)` and back with `Message.decode(bytes)`, which returns an `Exit`. Each fails with `Message.Invalid` for what isn't a message.
 
 - Every peer makes its session from the same names and seed. A game whose players gather first, in a [lobby](lobbies.md) of a game a host orders, makes each match from what the lobby says it began with, once each peer is sure of it: [a game every peer orders](lobbies.md#a-game-every-peer-orders) shows how.
 - Make every peer alike: the same game, the same seed or save, the same `alike`, the same `hz` and the same peer names. A peer made with another game, `alike`, `hz`, names or starting tick stops every peer with `Drift.Unlike`. A different seed shows as `Drift.Drifted`. See [detecting drift](detecting-drift.md).
@@ -146,7 +146,7 @@ const program = Effect.scoped(
 Browser.runMain(program, { target: document.querySelector("canvas")! });
 ```
 
-`Session.connect` opens a channel of a [room](transports-and-relays.md), connects the session to it, and returns the session connected, which a driver steps in the session's place. The driver ticks it `hz` times a second, the rate every peer is made with, and draws the game through it. A driver of a session takes neither `hz` nor `ticks`, and giving it either doesn't compile.
+`Session.connect` opens a channel of a [room](rooms.md), connects the session to it, and returns the session connected, which a driver steps in the session's place. The driver ticks it `hz` times a second, the rate every peer is made with, and draws the game through it. A driver of a session takes neither `hz` nor `ticks`, and giving it either doesn't compile.
 
 - The connection is the session and more: its `app`, `waitingFor`, `confirmed`, `drifted` and `stats` are the session's, and `away` lists the peers the channel said left. `Driver.start` hands it back as `run.app`, where a page reads what to show the player.
 - What ends the game is a failure of the run's `join`, caught by its tag: `"DriftDrifted"` and `"DriftUnlike"` for peers that are [no longer playing one game](detecting-drift.md), `"SessionAwayTooLong"` for a peer that stayed away, `"RoomClosed"` for a socket closed for good, and `"SaveRefused"` for a game that can't be captured.
@@ -548,7 +548,7 @@ In a game a host orders, the host decides that a peer went, and issues `Session.
 
 ## Read more
 
-- [Detecting drift](detecting-drift.md), [capturing and rewinding](capturing-and-rewinding.md), and [rooms and relays](transports-and-relays.md).
+- [Flows](flows.md), [rooms](rooms.md), [relays and wires](transports-and-relays.md), [detecting drift](detecting-drift.md), and [capturing and rewinding](capturing-and-rewinding.md).
 - [`examples/server`](../../../../../examples/server): a dedicated server on Node, which hosts a game with `plays: false` for whoever comes, keeps it in a save across restarts, and takes 32 players at once.
 - [`examples/party`](../../../../../examples/party): a page that plays alone from its first frame with `Session.alone`, opens its game to friends on a room named by a code, and plays each match a stub matchmaker finds in a room of its own, while its party's stays open.
 - [`@arcadekit/net`](/reference/net) in the API reference: [`Session`](/reference/net/Session), [`Message`](/reference/net/Message) and [`Drift`](/reference/net/Drift).

@@ -61,4 +61,4 @@ The rest of the game sees each tick once: the frame and input stages, the action
 ## Read more
 
 - [Sessions](sessions.md), and [detecting drift](detecting-drift.md) between peers.
-- [Rooms and relays](transports-and-relays.md), what carries messages between machines.
+- [Rooms](rooms.md) and [relays and wires](transports-and-relays.md), what carries messages between machines.

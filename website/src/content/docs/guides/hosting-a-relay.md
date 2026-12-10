@@ -3,7 +3,7 @@ title: "Hosting a relay"
 description: "Peers on different machines meet at a relay. Learn the functions a relay host calls, how peers are identified, and how to host a relay on Node or Cloudflare."
 ---
 
-A **relay** is where peers on different machines meet. Each peer opens a WebSocket to it, at an address that names a room and the peer, and the relay forwards what one peer sends to the others in the room. [Rooms and relays](transports-and-relays.md) covers the peer's side.
+A **relay** is where peers on different machines meet. Each peer opens a WebSocket to it, at an address that names a room and the peer, and the relay forwards what one peer sends to the others in the room. [Rooms](rooms.md) and [relays and wires](transports-and-relays.md) cover the peer's side.
 
 `@arcadekit/net/Relay` is a handler, not a server. Its plain functions decide what to do with a connection and with what it sends, and whatever accepts the sockets calls them. The module imports only Effect, so it runs anywhere Effect does.
 

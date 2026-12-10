@@ -1,9 +1,9 @@
 ---
-title: "Rooms and relays"
+title: "Relays and wires"
 description: "A session holds no socket. A room carries its messages: between tabs of one browser, between machines through a relay, or over a wire of your own."
 ---
 
-A **room** is where a program meets the other peers, since a session holds no socket. A program joins one while its game runs, and stays in it across games. `room.members` says who is in it, and `room.channel(name)` opens a **channel** of it, which has two calls that don't wait: `send(bytes)` to every other peer with that channel open, and `receive()`, which returns what has arrived on it since the last call. Each returns an Effect. Between machines, a room is held by a **relay**.
+A **room** is where a program meets the other peers, since a session holds no socket. A program joins one while its game runs, and stays in it across games. `room.members` says who is in it, and `room.channel(name)` opens a **channel** of it, which has two calls that don't wait: `send(bytes)` to every other peer with that channel open, and `receive()`, which returns what has arrived on it since the last call. Each returns an Effect. Between machines, a room is held by a **relay**. [Rooms](rooms.md) shows how to join a room while a game runs, hold several at once, watch `room.changes`, and speak on channels.
 
 ## Connect a session to a channel
 
@@ -117,5 +117,5 @@ Whatever carries neither bytes nor text can carry a room too: the wire's `send` 
 
 ## Read more
 
-- [Hosting a relay](hosting-a-relay.md).
+- [Rooms](rooms.md), [flows](flows.md), and [hosting a relay](hosting-a-relay.md).
 - [`Room`](/reference/net/Room) and [`Relay`](/reference/net/Relay) in the API reference.

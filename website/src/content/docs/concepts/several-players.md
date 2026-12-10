@@ -49,7 +49,7 @@ export const grace = (code: string) =>
 
 A **room** is where a program meets other peers. A program joins one while its game runs, and stays in it across matches. It may hold several at once, such as a party and a match. A room says who is in it, and carries a **channel** for each thing that speaks in it: a session plays on one, the next match on another, and what is said on one never reaches another. A room outlives the sessions played in it.
 
-Between machines, a **relay** holds the room. Each peer opens a WebSocket to it, and the relay forwards what one sends to the others. It runs no game. Between the tabs of one browser, a `BroadcastChannel` holds it, and in a test, a hub in memory. [Rooms and relays](../guides/transports-and-relays.md) shows how to join one.
+Between machines, a **relay** holds the room. Each peer opens a WebSocket to it, and the relay forwards what one sends to the others. It runs no game. Between the tabs of one browser, a `BroadcastChannel` holds it, and in a test, a hub in memory. [Rooms](../guides/rooms.md) shows how a program uses a room, and [relays and wires](../guides/transports-and-relays.md) shows how it connects.
 
 ## A session says who orders its actions
 
@@ -107,7 +107,7 @@ What a lobby holds, the sessions check as they check any game: a peer whose worl
 
 ## Finding peers is outside the kit
 
-A peer needs to know where a game is: a relay, a room, and the host's name and channel there. A matchmaker, a list of servers, or a code a friend reads out hands that back, and the kit's part begins with `Room.join`. The kit has no matchmaker and no list of servers. The short case, among friends, is a room read from the address of the page.
+A peer needs to know where a game is: a relay, a room, and the host's name and channel there. A matchmaker, a list of servers, or a code a friend reads out hands that back, and the kit's part begins with `Room.join`. The kit has no matchmaker and no list of servers. The short case, among friends, is a [room read from the address of the page](../guides/flows.md#a-room-from-the-address-of-the-page). [Flows](../guides/flows.md) shows each common flow in a few lines.
 
 ## Choose who orders
 
@@ -132,7 +132,7 @@ No peer joins a session every peer orders. Every peer would have to agree on the
 A session every peer orders needs every peer on every tick:
 
 - The peers are fixed when the session is made. A peer can [leave](#a-peer-can-leave), but one that stops without leaving, such as one whose tab closed, is waited for, and after `awayFor` the game ends for every peer.
-- Every message must arrive. A lost message leaves a tick that no peer can confirm, and the game stops for everyone. A room sends again what a dropped socket lost, as [rooms and relays](../guides/transports-and-relays.md#connect-machines-through-a-relay) shows.
+- Every message must arrive. A lost message leaves a tick that no peer can confirm, and the game stops for everyone. A room sends again what a dropped socket lost, as [relays and wires](../guides/transports-and-relays.md#connect-machines-through-a-relay) shows.
 - A session can't rest. The other peers wait for its message on every tick, so it ticks at its `hz` even when nothing moves. `ticks: "whenNeeded"` is for single-player games.
 - A page pauses while it is hidden, so the others wait for a peer whose player shows another tab, unless the page [keeps playing in a background tab](../guides/sessions.md#keep-playing-in-a-background-tab).
 
@@ -194,6 +194,6 @@ These are not in the kit yet. Each is an open issue:
 
 ## Read more
 
-- [Rooms and relays](../guides/transports-and-relays.md), [sessions](../guides/sessions.md), [lobbies](../guides/lobbies.md) and [detecting drift](../guides/detecting-drift.md).
+- [Flows](../guides/flows.md), [rooms](../guides/rooms.md), [sessions](../guides/sessions.md), [lobbies](../guides/lobbies.md), [relays and wires](../guides/transports-and-relays.md), and [detecting drift](../guides/detecting-drift.md).
 - [`examples/party`](../../../../../examples/party): a page that plays alone from its first frame, opens its game to friends by a code, and plays the matches a stub matchmaker finds. [`examples/server`](../../../../../examples/server): a dedicated server under Node.
 - [`@arcadekit/net`](/reference/net): [`Session`](/reference/net/Session), [`Room`](/reference/net/Room), [`Lobby`](/reference/net/Lobby) and [`Relay`](/reference/net/Relay) in the API reference.
