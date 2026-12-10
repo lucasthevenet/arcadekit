@@ -1394,11 +1394,14 @@ describe("a room of a relay, over a WebSocket", () => {
     30_000
   );
 
-  it.live(
+  it.effect(
     "is told why in the few words a close frame has room for, however long the names",
     () =>
       Effect.gen(function* () {
-        const served = yield* Effect.promise(() => serve());
+        const long = { room: "r".repeat(64), peer: "p".repeat(64) };
+        const served = yield* Effect.promise(() =>
+          serve({ peers: [long.peer, ada.peer] })
+        );
         stop = served.stop;
         // Every reason fits: a close frame carries 123 bytes at most, and a
         // server that is handed more throws.
@@ -1417,20 +1420,24 @@ describe("a room of a relay, over a WebSocket", () => {
             123
           );
         }
-        const long = { room: "r".repeat(64), peer: "p".repeat(64) };
+        // A peer the room doesn't list is refused at once, where a name that
+        // is taken is refused only after a second.
+        const stranger = { room: long.room, peer: "q".repeat(64) };
         expect(
           refusal(
-            Relay.join(Relay.address("/rooms", long), Relay.anyone, [long])
+            Relay.join(Relay.address("/rooms", stranger), Relay.anyone, [], {
+              peers: [long.peer],
+            })
           ).message.length
         ).toBeGreaterThan(123);
         yield* Effect.scoped(
           Effect.gen(function* () {
             yield* joinAt(served.url, long);
-            const taken = yield* Effect.flip(joinAt(served.url, long));
+            const outside = yield* Effect.flip(joinAt(served.url, stranger));
             const nowhere = yield* Effect.flip(
               Room.join({ relay: served.url, room: "blue", me: "" })
             );
-            expect(taken.reason).toBe("name taken");
+            expect(outside.reason).toBe("not a peer");
             expect(nowhere.reason).toBe("not an address");
             // The server is still there for whoever comes next.
             const next = yield* joinAt(served.url, ada);
@@ -1925,21 +1932,25 @@ describe("a room of a relay, when its socket drops", () => {
     });
 
   it.effect(
-    "tries a name taken as it comes in again for a second, soon and then less often, as its own may be held by a socket the relay hasn't seen close, and then says it is taken",
+    "tries a name taken as it comes in again for a second, soon and then less often, as its own may be held by a socket the relay hasn't seen close, and then says it is taken, whatever reconnectFor says",
     () =>
       run(
         Effect.gen(function* () {
-          const { relay, joining } = stubbed();
-          const taken = yield* Effect.forkChild(Effect.flip(joining), {
-            startImmediately: true,
-          });
-          yield* TestClock.adjust(0);
-          expect(yield* refusing(relay, 3000)).toEqual([
-            0, 10, 30, 70, 150, 310, 510, 710, 910, 1110,
-          ]);
-          expect(yield* Fiber.join(taken)).toEqual(
-            new Room.Closed({ url, code: 1008, reason: "name taken" })
-          );
+          for (const reconnectFor of [undefined, 0]) {
+            const { relay, joining } = stubbed(
+              reconnectFor === undefined ? {} : { reconnectFor }
+            );
+            const taken = yield* Effect.forkChild(Effect.flip(joining), {
+              startImmediately: true,
+            });
+            yield* TestClock.adjust(0);
+            expect(yield* refusing(relay, 3000)).toEqual([
+              0, 10, 30, 70, 150, 310, 510, 710, 910, 1110,
+            ]);
+            expect(yield* Fiber.join(taken)).toEqual(
+              new Room.Closed({ url, code: 1008, reason: "name taken" })
+            );
+          }
         })
       )
   );
@@ -1966,6 +1977,32 @@ describe("a room of a relay, when its socket drops", () => {
           last().say(notice({ joined: "ada" }));
           const room = yield* Fiber.join(fiber);
           expect(room.members).toEqual(["ada"]);
+        })
+      )
+  );
+
+  it.effect(
+    "tries a name taken a second more once reconnectFor is out, when its first socket dropped before the relay let it in",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, joining, last } = stubbed({ reconnectFor: 1000 });
+          const taken = yield* Effect.forkChild(Effect.flip(joining), {
+            startImmediately: true,
+          });
+          yield* TestClock.adjust(0);
+          last().open();
+          yield* TestClock.adjust(0);
+          last().drop();
+          // For reconnectFor as it connects again, then a second as it
+          // first comes in, since the relay never let it in.
+          expect(yield* refusing(relay, 5000)).toEqual([
+            100, 300, 700, 1500, 1510, 1530, 1570, 1650, 1810, 2010, 2210, 2410,
+            2610,
+          ]);
+          expect(yield* Fiber.join(taken)).toEqual(
+            new Room.Closed({ url, code: 1008, reason: "name taken" })
+          );
         })
       )
   );
