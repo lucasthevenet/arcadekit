@@ -69,26 +69,35 @@ const relay = (
 };
 
 /**
- * The display of one run, made from the one provided to it: hidden while that
- * one is, as a hidden tab hides it, and while the run is set aside. The run's
- * loop and the app it plays watch it, and it watches the provided one once,
- * so the run lets go of the provided one when they let go of it.
+ * The display of one run, made from the one provided to it. `display` is the
+ * one its app reads: hidden while the provided one is, as a hidden tab hides
+ * it, and while the run is set aside. `ticking` is the one the loop of a
+ * session follows: only a hidden tab hides it, so a session set aside goes on
+ * with its ticks. Both watch the provided one once, so the run lets go of the
+ * provided one when its loop and its app let go of these.
  *
  * @internal
  */
-export const ownDisplay = (
-  provided: DisplayShape
-): {
+export interface OwnDisplay {
   readonly display: DisplayShape;
+  readonly ticking: DisplayShape;
   readonly aside: boolean;
   readonly setAside: (aside: boolean) => void;
-} => {
+}
+
+/** @internal */
+export const ownDisplay = (provided: DisplayShape): OwnDisplay => {
   let aside = false;
   const told = relay(provided);
   return {
     display: {
       request: (callback) => provided.request(callback),
       hidden: () => aside || provided.hidden(),
+      onVisibilityChange: told.watch,
+    },
+    ticking: {
+      request: (callback) => provided.request(callback),
+      hidden: () => provided.hidden(),
       onVisibilityChange: told.watch,
     },
     get aside() {
