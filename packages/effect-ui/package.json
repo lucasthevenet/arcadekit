@@ -1,6 +1,6 @@
 {
   "name": "@arcadekit/effect-ui",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Plays arcadekit games in an Effect UI app",
   "keywords": [
     "arcadekit",
