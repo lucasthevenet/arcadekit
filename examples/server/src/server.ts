@@ -127,16 +127,7 @@ export const serve = Effect.fnUntraced(function* ({
   );
 
   yield* Effect.addFinalizer(() =>
-    between(
-      Effect.gen(function* () {
-        yield* keep;
-        yield* live.leave;
-        // Stands in for a defect of the kit, which a room let go right after
-        // `leave` has: it drops the word that the game ended, which the
-        // socket has yet to write. A second is time to write it.
-        yield* Effect.sleep("1 second");
-      })
-    ).pipe(Effect.orDie)
+    between(Effect.andThen(keep, live.leave)).pipe(Effect.orDie)
   );
 
   return {

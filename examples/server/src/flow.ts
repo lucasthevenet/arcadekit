@@ -16,14 +16,13 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { Room } from "@arcadekit/net";
 import { World } from "arcadekit";
-import { Deferred, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Option, Scope } from "effect";
 
 import { Place, inMeadow } from "./game.ts";
 import { play, servers } from "./player.ts";
 import type { Address } from "./player.ts";
-import { HZ, NotAFileName, SERVER, serve } from "./server.ts";
+import { HZ, NotAFileName, serve } from "./server.ts";
 import type { Server } from "./server.ts";
 
 /** The relay the flow runs against, and how many players come at once. */
@@ -88,44 +87,6 @@ const come = (address: Address, name: string) =>
     return { name, live, gone: Scope.close(scope, Exit.void) };
   });
 type Player = Effect.Success<ReturnType<typeof come>>;
-
-/**
- * Waits until the relay has let `name` go from `room`, as a peer that joins
- * the room to look sees.
- *
- * Stands in for a defect of the kit: a room joined again at once under its
- * name is refused, "name taken", since the relay lets the name go only once
- * it hears the old socket close, and a first connect does not try again. A
- * player or a server that comes back under its name waits for it here.
- */
-const letGo = (relay: string, room: string, name: string) =>
-  Effect.gen(function* () {
-    const gone = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const looking = yield* Room.join({ relay, room, me: "observer" });
-        return yield* looking.changes.pipe(
-          Stream.filter((members) => !members.includes(name)),
-          Stream.runHead,
-          Effect.orDie,
-          Effect.timeoutOrElse({
-            duration: "5 seconds",
-            orElse: () => Effect.succeedNone,
-          })
-        );
-      })
-    );
-    yield* holds(
-      Option.isSome(gone),
-      `let ${name} go from ${room} once it left`
-    );
-  });
-
-/**
- * A player that comes back under its name, once the relay let it go: it
- * stands in for the kit's defect `letGo` says, and is `come` without it.
- */
-const comeBack = (address: Address, name: string) =>
-  Effect.andThen(letGo(address.relay, address.room, name), come(address, name));
 
 /**
  * Ticks each player as far as the server's turns go, for `ms`. The flow
@@ -234,7 +195,7 @@ export const flow = Effect.fnUntraced(function* ({
   );
 
   // --- one comes back ---------------------------------------------------------
-  const back = yield* comeBack(address, "ada");
+  const back = yield* come(address, "ada");
   yield* keepUp([back], 300);
   const again = yield* inServers();
   const found = yield* inMeadow(back.live.app);
@@ -321,7 +282,7 @@ export const flow = Effect.fnUntraced(function* ({
     `✓ a second server, on ${besideRoom} in the same folder, began a new world of its own, and grace left a stone in it`
   );
 
-  const stays = yield* comeBack(address, "ada");
+  const stays = yield* come(address, "ada");
   yield* stays.live.app.enqueue(Place, { x: 9, y: 9 });
   yield* keepUp([stays], 300);
   const before = yield* inServers();
@@ -348,9 +309,7 @@ export const flow = Effect.fnUntraced(function* ({
     `✓ the server stopped at tick ${stoppedAt} with ada in: it wrote its save, ${statSync(file).size} bytes, and her game ended (${ended})`
   );
 
-  yield* letGo(relay, room, SERVER);
   const second = yield* start(relay, room, folder);
-  yield* letGo(relay, besideRoom, SERVER);
   const besideAgain = yield* start(relay, besideRoom, folder);
   server = second.server;
   // It hears Session.Resumed on the first tick it runs from its save, on a
@@ -382,7 +341,7 @@ export const flow = Effect.fnUntraced(function* ({
   yield* say(
     `✓ stopped and started again, the second server began from ${path.basename(besideAgain.server.file)} at tick ${besideStoppedAt}, with grace's stone, and the first has none of it`
   );
-  const returns = yield* comeBack(address, "ada");
+  const returns = yield* come(address, "ada");
   yield* keepUp([returns], 300);
   const hers = yield* inMeadow(returns.live.app);
   yield* holds(
