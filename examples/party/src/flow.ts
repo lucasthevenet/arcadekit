@@ -465,22 +465,6 @@ export const flow = Effect.fnUntraced(function* ({
         // Her page closed, say. The race waits for her runner, for five
         // seconds at most, and her party's game still says where it plays.
         yield* grace.gone;
-        // Stands in for a defect of the kit: a room joined again at once
-        // under its name is refused, "name taken", since the relay lets the
-        // name go only once it hears the old socket close, and a first
-        // connect does not try again. She comes back once the relay let her
-        // go from both rooms.
-        for (const one of [adas.room, room]) {
-          const there = yield* inRoom(
-            relay,
-            one,
-            (members) => !members.includes("grace")
-          );
-          yield* holds(
-            !there.includes("grace"),
-            `let grace go from ${one} once her program stopped: ${there.join(", ")}`
-          );
-        }
         grace = yield* begin("grace", joined(as("grace"), code));
         adas.members = [ada, grace];
         const told = yield* seen(
