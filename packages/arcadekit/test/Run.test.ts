@@ -1293,7 +1293,7 @@ describe("Driver.start", () => {
   );
 
   it.effect(
-    "sets a session aside as it sets a game aside, with the sound and the devices the session was made with",
+    "sets a session aside with its ticks going on, and without the sound and the devices the session was made with",
     () =>
       Effect.gen(function* () {
         const Tracks = Sound.sheet("run/Online", { theme: "/theme.ogg" });
@@ -1334,7 +1334,9 @@ describe("Driver.start", () => {
         keys.press("Space");
         yield* run.bringBack;
         turn(display, 3, 2000 / 60);
-        expect(pressed).toEqual([false, false, false]);
+        // Its ticks went on while it was aside, so no frame starts its time
+        // over when it comes back: three frames are three ticks.
+        expect(pressed).toEqual([false, false, false, false]);
         expect(Object.fromEntries(sound.playing)).toEqual({ music: "theme" });
       }).pipe(Effect.scoped)
   );

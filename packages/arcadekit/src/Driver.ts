@@ -154,6 +154,13 @@ interface Pace<E> {
   readonly lead: () => number;
   /** Whether the run is paused, which runs frames and no tick. */
   readonly paused?: () => boolean;
+  /**
+   * Whether a run set aside goes on with its ticks, and runs no frame stage
+   * between them. A session does, since its peers wait for its ticks.
+   */
+  readonly ticksAside: boolean;
+  /** Whether the run is set aside. */
+  readonly aside?: () => boolean;
 }
 
 /** The lead at which a driver runs a session's ticks at half their rate. */
@@ -173,6 +180,7 @@ const paceOf = <E>(
       maxSteps,
       whenNeeded: false,
       lead: () => target.lead ?? 0,
+      ticksAside: true,
     };
   }
   // The signatures give an app the options with `hz`.
@@ -183,6 +191,7 @@ const paceOf = <E>(
     maxSteps,
     whenNeeded: ticks === "whenNeeded",
     lead: () => 0,
+    ticksAside: false,
   };
 };
 
@@ -196,6 +205,7 @@ const stepper = <E>({
   whenNeeded,
   lead,
   paused,
+  aside,
 }: Pace<E>): ((realDelta: number) => Effect.Effect<number, E>) => {
   let accumulator = 0;
   // Whether the call before this one found the game at rest.
@@ -204,7 +214,7 @@ const stepper = <E>({
     if (paused?.() === true) {
       // The time paused is not owed, and the frame stays where it was
       // between two ticks.
-      if (app.frame !== undefined) {
+      if (app.frame !== undefined && aside?.() !== true) {
         yield* app.frame(Math.min(1, accumulator / dt), realDelta);
       }
       return 0;
@@ -242,7 +252,7 @@ const stepper = <E>({
       accumulator = 0;
     }
     // What is left is part of a tick: how far the frame is into the next.
-    if (app.frame !== undefined) {
+    if (app.frame !== undefined && aside?.() !== true) {
       yield* app.frame(Math.min(1, accumulator / dt), realDelta);
     }
     return steps;
@@ -501,12 +511,14 @@ const followerOf = (
 const loop = Effect.fnUntraced(function* <E>(
   pace: Pace<E>,
   played: object,
-  run?: DisplayShape
+  run?: DriverDisplay.OwnDisplay
 ) {
   // The loop and the app it plays watch the run's display, which watches the
-  // display provided while they do.
-  const display = run ?? DriverDisplay.ownDisplay(yield* Display).display;
-  const advance = stepper(pace);
+  // display provided while they do. The app's is hidden while the run is
+  // aside. The loop's is too, unless the run goes on with its ticks then.
+  const own = run ?? DriverDisplay.ownDisplay(yield* Display);
+  const display = pace.ticksAside ? own.ticking : own.display;
+  const advance = stepper({ ...pace, aside: () => own.aside });
   // When the frame before this one was, or undefined when time starts
   // over: at the first frame, and after the tab was hidden.
   let last: number | undefined;
@@ -554,7 +566,7 @@ const loop = Effect.fnUntraced(function* <E>(
   });
   // The app watches the run's display for as long as the loop plays it.
   const follow = followerOf(played);
-  follow?.(display);
+  follow?.(own.display);
   return yield* Effect.ensuring(
     Effect.forever(
       Effect.flatMap(next, (now) => {
@@ -645,7 +657,7 @@ const runMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R>(
   made: Effect.Effect<A, E, R>,
   options: StepOptions | PacedOptions | undefined,
   paused: () => boolean = () => false,
-  display?: DisplayShape
+  display?: DriverDisplay.OwnDisplay
 ): Effect.Effect<never, E | E3, Exclude<R, Scope.Scope>> =>
   // Closed however the loop ends, with nothing between the making and it
   // that an interruption could slip into.
@@ -792,6 +804,9 @@ export interface Running<A, E = never, U = undefined> {
    * falls silent but for a channel another run has played on since. Its app
    * stays open and its world stays as it was. Setting aside a run set aside,
    * or one that has stopped, does nothing.
+   *
+   * A session set aside goes on with its ticks, since its peers wait for
+   * them. It runs no frame stage, reads no device and plays no sound.
    */
   readonly setAside: Effect.Effect<void>;
   /**
@@ -869,7 +884,7 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
           ),
           options,
           () => paused,
-          own.display
+          own
         ),
         { startImmediately: true }
       );
@@ -949,8 +964,8 @@ const startMade = <E3, A extends (Tickable<E3> | Paced<E3>) & Closes, E, R, U>(
  *   the program hides: it does what it does while its tab is hidden, and
  *   comes back as a tab shown again does, where it stood, with what its
  *   plugins' layers acquired, its frame stage's time and the fields no save
- *   holds. A session's peers wait for its ticks, so the run to set aside is
- *   the program's own.
+ *   holds. A session's peers wait for its ticks, so a session set aside
+ *   goes on with them, and only its frame stage, devices and sound stop.
  *
  * It fails with what making the app fails with. Given an effect that makes a
  * session connected to its room, it runs the session at its own `hz`,
