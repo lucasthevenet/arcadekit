@@ -442,7 +442,12 @@ export interface Server {
  *     const connection = relay.connect(request.url, Relay.anyone, (data) =>
  *       socket.send(data)
  *     )
- *     if (Exit.isFailure(connection)) return socket.close(1008, "refused")
+ *     if (Exit.isFailure(connection)) {
+ *       const refused = Option.getOrUndefined(
+ *         Exit.findErrorOption(connection)
+ *       )
+ *       return socket.close(refused?.code, refused?.reason)
+ *     }
  *     socket.on("message", (data) => connection.value.receive(data))
  *     socket.on("close", () => connection.value.close())
  *   })

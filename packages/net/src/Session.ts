@@ -725,22 +725,39 @@ export interface Connected<E = never, HU = never, X = never> extends Omit<
    * forgot it while it was away says so when it hears it, and then it
    * succeeds with false at once, and its tick fails with `Session.Dropped`.
    *
-   * The host's `leave` ends the game for every peer: it tells each that it
-   * no longer counts it, whose tick then fails with `Session.Dropped`, or
-   * its `Session.join`, for one still coming in, and succeeds with true. Its
-   * own tick after that runs nothing, and tells each peer that speaks to it
-   * the same, once a second at most. So tick it on, or close it: a host
-   * that left, stays on its channel and isn't ticked answers nothing, and a
-   * peer that missed its word waits for it. Nobody takes its place.
+   * The host's `leave` ends the game for every peer: it tells each that it no
+   * longer counts it, after every turn it sent, and succeeds with true. Each
+   * peer runs those turns, its ticks succeeding, and stands on the tick the
+   * farewell names, the host's last, with the host's world there. Its tick
+   * after that fails with `Session.Dropped`, as does the `Session.join` of one
+   * still coming in. A peer that is leaving itself stops where it is instead,
+   * as its own `leave` says, and one that lost a turn for good ends short of
+   * it, as `Session.Dropped` says. One that runs ahead goes back to the turns
+   * it has first: the ticks it guessed past them never happen, and what its
+   * player issued that the host put on no turn never happens either. Called
+   * from a handler or a system, it says its farewell as that tick ends, after
+   * the tick's turn: the host's last tick is the one after it. Its own tick
+   * after that runs nothing, and tells each peer that speaks to it the same,
+   * once a second at most. So tick it on, or close it: a host that left, stays
+   * on its channel and isn't ticked answers nothing, and a peer that missed its
+   * word waits for it. Nobody takes its place. Closing it, or letting its room
+   * go, right after `leave` loses none of the farewell: the room sends what was
+   * said first.
    */
   readonly leave: Effect.Effect<boolean>;
   /**
    * Closes the session it connected and its channel, so the others on it
-   * hear that this peer went. The room stays open, for whatever the program
-   * does in it next. Closing the scope the connection was made in does the
-   * same, and closing it again does nothing. `Driver.run` closes it when it
-   * ends. A `tick` or a `leave` after it dies, and says the connection is
-   * closed. Close it between ticks: a tick it is closed in dies.
+   * hear that this peer went, after all it said before. The room stays
+   * open, for whatever the program does in it next. Closing the scope the
+   * connection was made in does the same, and closing it again does
+   * nothing. `Driver.run` closes it when it ends. A `tick` or a `leave` after
+   * it dies, and says the connection is closed. Close it between ticks: a
+   * tick it is closed in dies.
+   *
+   * A host's `close` says no farewell: each peer runs the turns it has, and
+   * waits for its host, as for one whose socket dropped, until it fails with
+   * `Session.AwayTooLong` after its `awayFor`. To end the game at once for
+   * every peer, on the host's last tick, `leave` first.
    */
   readonly close: Effect.Effect<void>;
 }
@@ -1142,9 +1159,10 @@ export interface HostOptions<
  * drawn between ticks asks, the next tick makes before it runs, at the
  * latest. Another call's turn shuts what is to be shut as it ends, and
  * opens nothing the game's own code asked for. A `leave` or a `close` that
- * the game's own code calls runs at once, in the app's run: the `leave`
- * sends its farewell there, and the `close` closes the connection there.
- * The tick it is called in dies of it when the game is open to others, or
+ * the game's own code calls runs at once, in the app's run. The `leave`
+ * ends the game there, and its farewell goes once the tick it is called in
+ * has run, after that tick's turn. The `close` closes the connection there:
+ * the tick it is called in dies of it when the game is open to others, or
  * is to be, and each tick after it dies.
  *
  * @typeParam E What a tick of its app can fail with.
@@ -1260,20 +1278,24 @@ export interface Hosting<E = never, HU = never, X = never> extends Omit<
    *
    *   yield* live.shut
    *
-   * A peer's tick fails with `Session.Dropped` when the farewell reaches it,
-   * within a few ticks. One that is cut off as the game is shut, or whose
+   * Each peer runs every turn the host sent before the farewell, its ticks
+   * succeeding, and stands on the tick the farewell names, with the host's
+   * world there, as after the host's `leave`. Its tick after that fails with
+   * `Session.Dropped`. As after `leave`, a peer that is leaving itself stops
+   * where it is, and one that lost a turn for good ends short of it, as
+   * `Session.Dropped` says. One that is cut off as the game is shut, or whose
    * channel says the host went before the farewell arrives, fails with
    * `Session.AwayTooLong` after its `awayFor` instead.
    *
    * Called between ticks or from another fiber, it waits for its turn, and
-   * returns once the game is shut: the channel is closed whatever the
-   * farewell met on its way, a room let go or closed for good among it, and
-   * the room may be let go then. Called from a handler or a system, it
-   * returns at once, `room` is undefined from then, and the game shuts as the
-   * tick ends: the tick sends all it made, then the farewell. Called from a
-   * frame drawn between ticks, it shuts before the next tick runs, at the
-   * latest. A `shut` after an `open` in one tick undoes it, and nothing
-   * opens.
+   * returns once the game is shut: the channel is closed whatever the farewell
+   * met on its way, a room let go or closed for good among it, and the room may
+   * be let go then, which sends what was said first. Called from a handler or a
+   * system, it returns at once, `room` is undefined from then, and the game
+   * shuts as the tick ends: the tick sends all it made, then the farewell.
+   * Called from a frame drawn between ticks, it shuts before the next tick
+   * runs, at the latest. A `shut` after an `open` in one tick undoes it, and
+   * nothing opens.
    *
    * **Gotchas**
    *
@@ -1934,6 +1956,25 @@ export class JoinRefused<E> extends Data.TaggedError("SessionJoinRefused")<{
  * ended the game with `leave`, or shut it to others with `shut`.
  * `Session.join` fails with it when the host let the peer in and let it go
  * before its save came. The peer can join again, as a newcomer.
+ *
+ * The host says it after every turn it sent before, and names the tick it is
+ * about to run: its last, as it leaves or shuts. It tells a peer it let go so
+ * when it next hears from it. The peer runs every turn before that tick first,
+ * its ticks succeeding, and stands on it, its world the host's there: its tick
+ * after that fails. A peer let go that never speaks again is told nothing, and
+ * runs the host's turns on. A game that handles `Session.Left` ends a peer let
+ * go on the turn that holds its going, vanished, which it runs. One that runs
+ * ahead goes back to the turns it has: what it guessed past them, and what its
+ * player issued that the host put on no turn, never happens. A turn it lacks
+ * for good, lost as its socket dropped, ends it on the first tick it is missing
+ * the turn for, short of the host's last, once its channel says the host went,
+ * or once it was ticked `hz` times after the word: a second of the game,
+ * counted in its ticks and not by a clock. Over a carrier that keeps order, as
+ * a relay's socket does, every turn sent before the word has come by then, or
+ * was lost as the socket dropped. Over one that doesn't, a turn sent before the
+ * word that comes after those ticks comes too late: the peer has ended short of
+ * the host's last tick, and nothing tells it so. Once it has the word it waits
+ * for its host no more, and never fails with `Session.AwayTooLong`.
  *
  * It fails `Session.join` too when the host left its game before the peer
  * was in. A peer takes a host's word that its game is over for the game it

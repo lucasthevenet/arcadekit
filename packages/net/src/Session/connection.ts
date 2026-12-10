@@ -58,6 +58,11 @@ export interface Wire {
   readonly again: (came: readonly string[]) => Effect.Effect<readonly Said[]>;
   /** Whether the session's game stops when this peer stays away. */
   readonly awaits: (peer: string) => boolean;
+  /**
+   * Tells the session the channel said this peer went from it: nothing the
+   * peer said before comes after.
+   */
+  readonly went: (peer: string) => void;
   /** Makes the session leave the game: what it says next says so. */
   readonly leave: Effect.Effect<void>;
   /** Whether what the session's leaving waits for has come. */
@@ -94,6 +99,7 @@ const everyPeer = <E, HU>(session: Session<E, HU>): Wire => {
     again: () => Effect.suspend(() => said(session.resend())),
     awaits: (peer) =>
       !session.left.includes(session.me) && !session.left.includes(peer),
+    went: () => undefined,
     leave: session.leave,
     left: () => session.stats.unheard === 0,
     ticksAsItLeaves: false,
@@ -204,8 +210,11 @@ export const link = <E, HU, X>(
         } else if ("joined" in arrived) {
           away.delete(arrived.joined);
           came.push(arrived.joined);
-        } else if (!away.has(arrived.left)) {
-          away.set(arrived.left, ticks);
+        } else {
+          wire.went(arrived.left);
+          if (!away.has(arrived.left)) {
+            away.set(arrived.left, ticks);
+          }
         }
       }
       // A peer that left the game is not waited for.

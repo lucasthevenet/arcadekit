@@ -7,16 +7,33 @@ import {
   it,
 } from "@effect/vitest";
 import { Action, App, Driver, Input, Seed, World } from "arcadekit";
-import { Cause, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
+import {
+  Cause,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Scope,
+  Stream,
+} from "effect";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 import { WebSocketServer } from "ws";
 
 import { thrown } from "../../arcadekit/test/checks.ts";
-import { CoinGame, HZ, moves, purseOf } from "../../arcadekit/test/coinGame.ts";
+import {
+  CoinGame,
+  HZ,
+  Tip,
+  moves,
+  purseOf,
+} from "../../arcadekit/test/coinGame.ts";
 import { Message, Relay, Room, Session } from "../src/index.ts";
+import { FRAME } from "../src/Session/frame.ts";
 import { Tap, came, kit, tap, went } from "./hallway.ts";
-import { aside, failure, opening } from "./hosts.ts";
+import { aside, failure, hosting, opening } from "./hosts.ts";
+import type { Coins } from "./hosts.ts";
 import { players } from "./peers.ts";
 import type { Peer } from "./peers.ts";
 
@@ -927,6 +944,137 @@ describe("a room of a relay, over a WebSocket", () => {
   );
 
   it.effect(
+    "carries, in order, all a peer's channels said before its room was let go, frames a save's pieces fill too",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const two = yield* (yield* joinAt(served.url, grace)).channel(
+              "game"
+            );
+            const leaving = yield* Scope.make();
+            const one = yield* Effect.flatMap(joinAt(served.url, ada), (room) =>
+              room.channel("game")
+            ).pipe(Scope.provide(leaving));
+            const heard: (Room.Said | Message.Notice)[] = [];
+            const hearing = (what: string) =>
+              waitUntil(
+                Effect.map(two.receive(), (arrived) => {
+                  heard.push(...arrived);
+                  return heard.some((one) => what in one);
+                }),
+                `grace heard ada ${what}`
+              );
+            yield* hearing("joined");
+            const sent = Array.from({ length: 40 }, (_, i) =>
+              new Uint8Array(i % 2 === 0 ? 1 : FRAME).fill(i)
+            );
+            for (const bytes of sent) {
+              yield* one.send(bytes);
+            }
+            // Let go at once, as a host that has just left lets its room go.
+            yield* Scope.close(leaving, Exit.void);
+            yield* hearing("left");
+            expect(heard).toEqual([
+              { joined: "ada" },
+              ...sent.map((bytes) => ({ from: "ada", bytes })),
+              { left: "ada" },
+            ]);
+          })
+        );
+      })
+  );
+
+  it.effect(
+    "carries a host's farewell when it lets its room go right after it leaves, and each peer runs the turns it has and ends with Session.Dropped on its host's last tick, with its world, whether 0, 5 or 40 ticks behind",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        const rooms = {
+          join: (peer: string) =>
+            Effect.orDie(joinAt(served.url, { room: "blue", peer })),
+        };
+        // Far longer than the test: a peer that waits it out fails it.
+        const awayFor = 600_000;
+        const leaving = yield* Scope.make();
+        const host = yield* hosting(rooms, "arena", { awayFor }).pipe(
+          Scope.provide(leaving)
+        );
+        const tick = Effect.gen(function* () {
+          yield* host.tick();
+          yield* TestClock.adjust(1000 / HZ);
+          yield* Effect.promise(() => later(2));
+        });
+        const seats = [
+          ["ada", 0, 0],
+          ["grace", 1, 5],
+          ["edsger", undefined, 0],
+          ["linus", 0, 40],
+        ] as const;
+        const peers: Coins[] = [];
+        for (const [name, ahead] of seats) {
+          const joining = yield* Effect.forkChild(
+            Effect.flatMap(rooms.join(name), (room) =>
+              Session.join(CoinGame, room, {
+                channel: "arena",
+                host: "arena",
+                hz: HZ,
+                hashEvery: 1,
+                awayFor,
+                ...(ahead === undefined ? {} : { ahead }),
+              })
+            ).pipe(Effect.provide(Input.layer(Input.makeManualSource())))
+          );
+          for (let i = 0; i < 400 && joining.pollUnsafe() === undefined; i++) {
+            yield* tick;
+          }
+          peers.push(yield* Fiber.join(joining));
+        }
+        // Each stops ticking so many ticks before its host leaves.
+        for (let i = 0; i < 60; i++) {
+          yield* tick;
+          for (const [at, peer] of peers.entries()) {
+            if (i < 60 - seats[at]![2]) {
+              yield* peer.app.enqueue(Tip, { amount: 1 });
+              yield* peer.tick();
+            }
+          }
+        }
+        yield* host.leave;
+        const last = {
+          tick: host.app.time.tick,
+          hash: (yield* host.app.read(World)).hash(),
+        };
+        yield* Scope.close(leaving, Exit.void);
+        const ended = yield* Effect.forEach(peers, (peer) =>
+          Effect.gen(function* () {
+            for (let i = 0; i < 400; i++) {
+              const ticked = yield* Effect.exit(peer.tick());
+              if (Exit.isFailure(ticked)) {
+                return {
+                  failed: failure(ticked),
+                  tick: peer.app.time.tick,
+                  hash: (yield* peer.app.read(World)).hash(),
+                };
+              }
+              yield* Effect.promise(() => later(2));
+            }
+            return "still playing";
+          })
+        );
+        expect(ended).toEqual(
+          seats.map(([peer]) => ({
+            failed: new Session.Dropped({ peer, host: "arena" }),
+            ...last,
+          }))
+        );
+      })
+  );
+
+  it.effect(
     "holds two rooms at once, and nothing said in one arrives in the other",
     () =>
       Effect.gen(function* () {
@@ -1196,8 +1344,8 @@ describe("a room of a relay, over a WebSocket", () => {
       })
   );
 
-  it.effect(
-    "fails to join, and says why, when the relay would not let it in",
+  it.live(
+    "fails to join, and says why, when the relay would not let it in, a second or so after it is asked for a name another peer holds",
     () =>
       Effect.gen(function* () {
         const served = yield* Effect.promise(() => serve());
@@ -1205,7 +1353,12 @@ describe("a room of a relay, over a WebSocket", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const first = yield* joinAt(served.url, ada);
-            const closed = yield* Effect.flip(joinAt(served.url, ada));
+            const [took, closed] = yield* Effect.timed(
+              Effect.flip(joinAt(served.url, ada))
+            );
+            // It tried the name again for a second, as it would its own.
+            expect(Duration.toMillis(took)).toBeGreaterThanOrEqual(1000);
+            expect(Duration.toMillis(took)).toBeLessThan(2500);
             expect(closed).toEqual(
               new Room.Closed({
                 url: Relay.address(served.url, ada),
@@ -1224,11 +1377,31 @@ describe("a room of a relay, over a WebSocket", () => {
       })
   );
 
+  it.live(
+    "comes in under its name again at once, 50 times, after it let its room go, though the relay may not have seen its socket close yet",
+    () =>
+      Effect.gen(function* () {
+        const served = yield* Effect.promise(() => serve());
+        stop = served.stop;
+        for (let i = 0; i < 50; i++) {
+          yield* Effect.scoped(joinAt(served.url, ada));
+          const members = yield* Effect.scoped(
+            Effect.map(joinAt(served.url, ada), (room) => room.members)
+          );
+          expect(members).toEqual(["ada"]);
+        }
+      }),
+    30_000
+  );
+
   it.effect(
     "is told why in the few words a close frame has room for, however long the names",
     () =>
       Effect.gen(function* () {
-        const served = yield* Effect.promise(() => serve());
+        const long = { room: "r".repeat(64), peer: "p".repeat(64) };
+        const served = yield* Effect.promise(() =>
+          serve({ peers: [long.peer, ada.peer] })
+        );
         stop = served.stop;
         // Every reason fits: a close frame carries 123 bytes at most, and a
         // server that is handed more throws.
@@ -1247,20 +1420,24 @@ describe("a room of a relay, over a WebSocket", () => {
             123
           );
         }
-        const long = { room: "r".repeat(64), peer: "p".repeat(64) };
+        // A peer the room doesn't list is refused at once, where a name that
+        // is taken is refused only after a second.
+        const stranger = { room: long.room, peer: "q".repeat(64) };
         expect(
           refusal(
-            Relay.join(Relay.address("/rooms", long), Relay.anyone, [long])
+            Relay.join(Relay.address("/rooms", stranger), Relay.anyone, [], {
+              peers: [long.peer],
+            })
           ).message.length
         ).toBeGreaterThan(123);
         yield* Effect.scoped(
           Effect.gen(function* () {
             yield* joinAt(served.url, long);
-            const taken = yield* Effect.flip(joinAt(served.url, long));
+            const outside = yield* Effect.flip(joinAt(served.url, stranger));
             const nowhere = yield* Effect.flip(
               Room.join({ relay: served.url, room: "blue", me: "" })
             );
-            expect(taken.reason).toBe("name taken");
+            expect(outside.reason).toBe("not a peer");
             expect(nowhere.reason).toBe("not an address");
             // The server is still there for whoever comes next.
             const next = yield* joinAt(served.url, ada);
@@ -1698,7 +1875,7 @@ describe("a room of a relay, when its socket drops", () => {
   );
 
   it.effect(
-    "tries a taken name again while it connects again, since the relay may not have seen its old socket close, and not the first time",
+    "tries a taken name again while it connects again, since the relay may not have seen its old socket close",
     () =>
       run(
         Effect.gen(function* () {
@@ -1729,22 +1906,178 @@ describe("a room of a relay, when its socket drops", () => {
               reason: "speaks for another",
             })
           );
+        })
+      )
+  );
 
-          // The first time, the name is someone else's: it doesn't join.
-          const second = stubbed();
-          const taken = yield* Effect.forkChild(Effect.flip(second.joining), {
+  /**
+   * Moves the clock on `ms`, a millisecond at a time, as the relay refuses
+   * each socket the room dials meanwhile: its name is taken. Returns when the
+   * room dialed each, from now.
+   */
+  const refusing = (relay: { readonly dialed: Stub[] }, ms: number) =>
+    Effect.gen(function* () {
+      const dialedAt: number[] = [];
+      for (let now = 0; now <= ms; now++) {
+        const last = relay.dialed.at(-1)!;
+        if (last.readyState === 0) {
+          dialedAt.push(now);
+          last.open();
+          yield* TestClock.adjust(0);
+          last.drop(1008, "name taken");
+        }
+        yield* TestClock.adjust(1);
+      }
+      return dialedAt;
+    });
+
+  it.effect(
+    "tries a name taken as it comes in again for a second, soon and then less often, as its own may be held by a socket the relay hasn't seen close, and then says it is taken, whatever reconnectFor says",
+    () =>
+      run(
+        Effect.gen(function* () {
+          for (const reconnectFor of [undefined, 0]) {
+            const { relay, joining } = stubbed(
+              reconnectFor === undefined ? {} : { reconnectFor }
+            );
+            const taken = yield* Effect.forkChild(Effect.flip(joining), {
+              startImmediately: true,
+            });
+            yield* TestClock.adjust(0);
+            expect(yield* refusing(relay, 3000)).toEqual([
+              0, 10, 30, 70, 150, 310, 510, 710, 910, 1110,
+            ]);
+            expect(yield* Fiber.join(taken)).toEqual(
+              new Room.Closed({ url, code: 1008, reason: "name taken" })
+            );
+          }
+        })
+      )
+  );
+
+  it.effect(
+    "comes in on a later try once the relay has seen the socket that held its name close",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, joining, last } = stubbed({ reconnectFor: 0 });
+          const fiber = yield* Effect.forkChild(joining, {
             startImmediately: true,
           });
           yield* TestClock.adjust(0);
-          second.last().open();
+          last().open();
           yield* TestClock.adjust(0);
-          second.last().drop(1008, "name taken");
+          last().drop(1008, "name taken");
+          yield* TestClock.adjust(9);
+          expect(relay.dialed.length).toBe(1);
+          yield* TestClock.adjust(1);
+          expect(relay.dialed.length).toBe(2);
+          last().open();
           yield* TestClock.adjust(0);
+          last().say(notice({ joined: "ada" }));
+          const room = yield* Fiber.join(fiber);
+          expect(room.members).toEqual(["ada"]);
+        })
+      )
+  );
+
+  it.effect(
+    "tries a name taken a second more once reconnectFor is out, when its first socket dropped before the relay let it in",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, joining, last } = stubbed({ reconnectFor: 1000 });
+          const taken = yield* Effect.forkChild(Effect.flip(joining), {
+            startImmediately: true,
+          });
+          yield* TestClock.adjust(0);
+          last().open();
+          yield* TestClock.adjust(0);
+          last().drop();
+          // For reconnectFor as it connects again, then a second as it
+          // first comes in, since the relay never let it in.
+          expect(yield* refusing(relay, 5000)).toEqual([
+            100, 300, 700, 1500, 1510, 1530, 1570, 1650, 1810, 2010, 2210, 2410,
+            2610,
+          ]);
           expect(yield* Fiber.join(taken)).toEqual(
             new Room.Closed({ url, code: 1008, reason: "name taken" })
           );
-          yield* TestClock.adjust(10_000);
-          expect(second.relay.dialed.length).toBe(1);
+        })
+      )
+  );
+
+  it.effect(
+    "tries a name taken after it came in again for as long as reconnectFor says, and no longer",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, join, last } = stubbed({ reconnectFor: 1000 });
+          const channel = yield* (yield* join).channel("game");
+          last().drop();
+          expect(yield* refusing(relay, 3000)).toEqual([
+            50, 150, 350, 750, 1550,
+          ]);
+          expect(yield* closedOf(channel)).toEqual(
+            new Room.Closed({ url, code: 1008, reason: "name taken" })
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "fails to join, at once, when the relay refuses it for another reason than its name",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, joining, last } = stubbed();
+          const refused = yield* Effect.forkChild(Effect.flip(joining), {
+            startImmediately: true,
+          });
+          yield* TestClock.adjust(0);
+          last().open();
+          yield* TestClock.adjust(0);
+          last().drop(1008, "room full");
+          yield* TestClock.adjust(0);
+          expect(yield* Fiber.join(refused)).toEqual(
+            new Room.Closed({ url, code: 1008, reason: "room full" })
+          );
+          yield* TestClock.adjust(60_000);
+          expect(relay.dialed.length).toBe(1);
+        })
+      )
+  );
+
+  it.effect(
+    "sends a socket that comes back what was said since the last one came back, and nothing it sent before",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, join, last } = stubbed();
+          const channel = yield* (yield* join).channel("game");
+          const send = (byte: number) => channel.send(new Uint8Array([byte]));
+          const back = Effect.gen(function* () {
+            const dialed = relay.dialed.length;
+            last().drop();
+            yield* TestClock.adjust(0);
+            yield* send(dialed);
+            yield* TestClock.adjust(50);
+            expect(relay.dialed.length).toBe(dialed + 1);
+            last().open();
+            yield* TestClock.adjust(0);
+            last().say(notice({ joined: "ada" }));
+            return last();
+          });
+          const second = yield* back;
+          yield* send(10);
+          expect(second.sent).toEqual([
+            yield* sealed("ada", new Uint8Array([1])),
+            yield* sealed("ada", new Uint8Array([10])),
+          ]);
+          const third = yield* back;
+          expect(third.sent).toEqual([
+            yield* sealed("ada", new Uint8Array([2])),
+          ]);
         })
       )
   );
@@ -1793,6 +2126,75 @@ describe("a room of a relay, when its socket drops", () => {
           );
           expect(display.pending).toBe(0);
           expect(relay.dialed).toHaveLength(1);
+        })
+      )
+  );
+
+  it.effect(
+    "hands its open socket what its channels say as they say it, so the socket has it all before it closes with the scope",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { join, last } = stubbed();
+          const leaving = yield* Scope.make();
+          const room = yield* join.pipe(Scope.provide(leaving));
+          const socket = last();
+          const channel = yield* room
+            .channel("game")
+            .pipe(Scope.provide(leaving));
+          yield* channel.send(new Uint8Array([0]));
+          yield* channel.send(new Uint8Array([1]));
+          // No time has passed, and nothing else has run.
+          expect(socket.sent).toEqual([
+            yield* sealed("ada"),
+            yield* sealed("ada", new Uint8Array([0])),
+            yield* sealed("ada", new Uint8Array([1])),
+          ]);
+          yield* Scope.close(leaving, Exit.void);
+          expect(socket.sent.at(-1)).toEqual(
+            yield* Message.encodeEnvelope({
+              from: "ada",
+              channel: "game",
+              toggles: 2,
+            })
+          );
+          expect(socket.closedWith).toEqual([1000]);
+        })
+      )
+  );
+
+  it.effect(
+    "keeps for the next socket what is said as its socket drops, and closes at once with the scope while none is open, dropping what it kept",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { relay, join, last } = stubbed();
+          const leaving = yield* Scope.make();
+          const room = yield* join.pipe(Scope.provide(leaving));
+          const first = last();
+          const channel = yield* room.channel("game");
+          first.drop();
+          yield* channel.send(new Uint8Array([1]));
+          expect(first.sent).toEqual([yield* sealed("ada")]);
+          yield* TestClock.adjust(50);
+          last().open();
+          yield* TestClock.adjust(0);
+          expect(last().sent).toEqual([
+            yield* sealed("ada", new Uint8Array([1])),
+          ]);
+          last().drop();
+          relay.down = true;
+          yield* TestClock.adjust(50);
+          yield* channel.send(new Uint8Array([2]));
+          const dialed = relay.dialed.length;
+          const closing = yield* Effect.forkChild(
+            Scope.close(leaving, Exit.void),
+            { startImmediately: true }
+          );
+          yield* TestClock.adjust(0);
+          expect(closing.pollUnsafe()).toEqual(Exit.void);
+          expect(relay.dialed).toHaveLength(dialed);
+          expect(relay.dialed.flatMap((socket) => socket.sent).length).toBe(2);
         })
       )
   );

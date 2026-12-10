@@ -579,13 +579,25 @@ export interface JoinOptions {
   /**
    * How long it keeps trying to connect again once its socket has dropped, in
    * milliseconds. Defaults to 30,000. With 0 it never does, and a socket that
-   * drops closes the room for this peer.
+   * drops closes the room for this peer. A name taken as it first comes in is
+   * tried again for a second whatever it says, as `Room.join` tells.
    */
   readonly reconnectFor?: number;
 }
 
 /** How long it waits before it connects again to a relay it has heard from. */
 const FIRST_WAIT = "50 millis";
+
+/**
+ * How long a peer coming in tries again a name the relay says is taken: the
+ * name may be its own, held by a socket of a room let go just before, whose
+ * close the relay hasn't seen yet. On one machine that takes a few
+ * milliseconds, and across the internet about a round trip: a second covers
+ * both with room to spare, and refuses a name another peer holds while its
+ * player still waits on it. It tries again after 10 ms, then twice as long
+ * each time, up to 200 ms apart.
+ */
+const TAKEN_FOR = "1 second";
 
 /**
  * Whether a relay refused a socket for a reason a new one would meet too. A
@@ -596,6 +608,10 @@ const refused = (code: number, reason: string, again: boolean): boolean =>
   code === 1007 ||
   code === 1009 ||
   (code === 1008 && !(again && reason === "name taken"));
+
+/** Whether a relay refused a socket because its name is taken. */
+const taken = (code: number, reason: string): boolean =>
+  code === 1008 && reason === "name taken";
 
 /** The close code and reason a socket ended with: 1006 when it was lost. */
 const endOf = (
@@ -620,15 +636,37 @@ const endOf = (
  *
  * - The socket closes when the scope closes. A channel of the room used after
  *   that dies and says so.
+ * - What its channels say goes into the socket as they say it, while the
+ *   socket is open, and the socket sends all it was handed, in order, before
+ *   it closes. So a scope closed right after something was said, as a host
+ *   that has just left its game closes it, loses none of it: each of its
+ *   peers gets every turn the host sent, and its farewell after them.
+ *   Closing waits for nothing, and so takes no timeout: the room holds back
+ *   nothing the socket could take, and what the socket was handed is its to
+ *   send.
  * - When a socket that was open drops, it connects again, waiting longer each
  *   time, up to two seconds, for as long as `reconnectFor` says. What is sent
  *   meanwhile is buffered, and what was on its way as it dropped may be
  *   lost. The relay tells the room it joined again, each channel hears the
  *   peers on it come back, and the sessions send each other again what was
  *   lost. Once it hears from the relay again, a later drop is given the whole
- *   of `reconnectFor` again.
- * - A name that is taken is tried again too, when it connects again, since
- *   the relay may not have seen the old socket close yet.
+ *   of `reconnectFor` again. A scope that closes while no socket is open
+ *   closes at once, and what was buffered is dropped.
+ * - A page that is closed promises nothing: the browser may end its socket
+ *   before the socket sends what it holds. `pagehide` is the last a page
+ *   hears, and what is said then may be lost too.
+ * - A name that is taken is tried again, since the relay may not have seen
+ *   the socket that held it close yet: for as long as `reconnectFor` says
+ *   when it connects again, and for a second as it first comes in, as when a
+ *   room is let go and joined again at once under its name, whatever
+ *   `reconnectFor` says. That is when the relay closes the socket with 1008
+ *   and the reason `"name taken"`, as a host that closes it with the
+ *   `Relay.Refused`'s code and reason does. The relay can't tell that from a
+ *   name another peer holds, so `Room.join` refuses one of those a second or
+ *   so after it is asked, not at once. A host that turns the peer away at
+ *   the door, with an HTTP status, as the kit's Cloudflare room does, tells
+ *   the room nothing: it fails at once with 1006, and a name taken as it
+ *   comes in is not tried again there.
  * - The `send` and `receive` of its channels fail with `Room.Closed`, with
  *   the close code and the relay's reason, once the socket closes for good:
  *   when the relay closed it for any other reason, or when it could not
@@ -659,39 +697,51 @@ export const join = (
     // What it opens is let go at once when the relay doesn't let it in.
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
     const opening = Effect.gen(function* () {
-      const made = yield* Effect.serviceOption(Socket.WebSocketConstructor);
-      const socket = yield* Option.match(made, {
-        onNone: () =>
-          Effect.provide(
-            Socket.makeWebSocket(url),
-            Socket.layerWebSocketConstructorGlobal
-          ),
-        onSome: (construct) =>
-          Effect.provideService(
-            Socket.makeWebSocket(url),
-            Socket.WebSocketConstructor,
-            construct
-          ),
-      });
-      const outbox = yield* Queue.unbounded<Uint8Array>();
-      const admitted = Deferred.makeUnsafe<void, Closed>();
-      const room = yield* make(
-        options.me,
-        (bytes) => {
-          Queue.offerUnsafe(outbox, bytes);
-        },
-        `the room "${options.room}" of ${options.relay}`,
-        () => {
-          Deferred.doneUnsafe(admitted, Exit.void);
+      const construct = yield* Option.match(
+        yield* Effect.serviceOption(Socket.WebSocketConstructor),
+        {
+          onNone: () =>
+            Effect.provide(
+              Effect.service(Socket.WebSocketConstructor),
+              Socket.layerWebSocketConstructorGlobal
+            ),
+          onSome: Effect.succeed,
         }
       );
-
-      const writer = yield* socket.writer;
-      yield* Queue.takeAll(outbox).pipe(
-        Effect.flatMap(writer.writeAll),
-        Effect.ignore,
-        Effect.forever,
-        Effect.forkScoped
+      // The socket it dialed last, and the last one that opened. What the
+      // room says goes into that one as it says it, while it is open, and
+      // waits in `unsent`, in order, until one opens: the room holds nothing
+      // back from a socket that could take it, so closing the room's scope
+      // leaves nothing behind that the socket was not handed.
+      let dialed: Socket.WebSocketLike | undefined;
+      let open: Socket.WebSocketLike | undefined;
+      const unsent: Uint8Array<ArrayBuffer>[] = [];
+      const write = (bytes: Uint8Array<ArrayBuffer>): void => {
+        if (open?.readyState === 1) {
+          open.send(bytes);
+        } else {
+          unsent.push(bytes);
+        }
+      };
+      const socket = yield* Effect.provideService(
+        Socket.makeWebSocket(url),
+        Socket.WebSocketConstructor,
+        (address, protocols) => {
+          dialed = construct(address, protocols);
+          return dialed;
+        }
+      );
+      const admitted = Deferred.makeUnsafe<void, Closed>();
+      // Whether the relay has let this peer in, on any socket.
+      let inside = false;
+      const room = yield* make(
+        options.me,
+        write,
+        `the room "${options.room}" of ${options.relay}`,
+        () => {
+          inside = true;
+          Deferred.doneUnsafe(admitted, Exit.void);
+        }
       );
 
       let opened = false;
@@ -709,6 +759,10 @@ export const join = (
           heard = false;
           const { pull } = yield* socket.reader;
           opened = true;
+          open = dialed;
+          for (const bytes of unsent.splice(0)) {
+            write(bytes);
+          }
           return yield* Effect.forever(
             Effect.map(pull, (frames) => {
               heard = true;
@@ -719,6 +773,13 @@ export const join = (
           );
         })
       );
+      // A name taken as it first comes in, before the relay let it in: a
+      // socket the relay refused so counts as never open, and the name is
+      // tried again for `TAKEN_FOR`, soon and then less often.
+      const firstTaken = (error: Socket.SocketError): boolean => {
+        const { code, reason } = endOf(error);
+        return !inside && taken(code, reason);
+      };
       yield* dial.pipe(
         Effect.retry({
           schedule: backoff,
@@ -727,6 +788,20 @@ export const join = (
         Effect.retry({
           schedule: Schedule.spaced(FIRST_WAIT),
           while: (error) => heard && reconnects(error),
+        }),
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            if (firstTaken(error)) {
+              opened = false;
+            }
+          })
+        ),
+        Effect.retry({
+          schedule: Schedule.min([
+            Schedule.exponential("10 millis"),
+            Schedule.spaced("200 millis"),
+          ]).pipe(Schedule.upTo({ duration: TAKEN_FOR })),
+          while: firstTaken,
         }),
         Effect.catchCause((cause) =>
           Effect.sync(() => {

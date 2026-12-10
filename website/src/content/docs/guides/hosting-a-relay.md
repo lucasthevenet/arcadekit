@@ -75,7 +75,7 @@ A refusal is a `Relay.Refused`:
 
 - The host closes the socket with its `code` and `reason`. The reason is short, such as `"name taken"`, since a close frame carries at most 123 bytes, and the room of the peer whose socket closed fails with it, in its `Room.Closed`.
 - Its `message` gives more detail, with names, for logs.
-- Its `status` is the matching HTTP status, for a host that rejects the request instead of upgrading it. A page learns nothing from an HTTP rejection, so a host that wants the peer to know why accepts the socket and then closes it.
+- Its `status` is the matching HTTP status, for a host that rejects the request instead of upgrading it. A page learns nothing from an HTTP rejection, so a host that wants the peer to know why accepts the socket and then closes it. A room turned away with a status fails at once with 1006, so `Room.join` doesn't try a taken name again for a second, as it does when the socket closes with `"name taken"`.
 
 `Exit.findErrorOption` reads the refusal out of the `Exit`, typed, as an `Option<Relay.Refused>`. It is `None` only when the relay failed with a defect, a bug in the relay, and the host above then closes the socket with no code. A host written in `Effect.gen` can `yield*` the `Exit` instead, since an `Exit` is an `Effect`, and handle the refusal with `Effect.catchTag("RelayRefused", ...)`.
 
