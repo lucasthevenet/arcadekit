@@ -579,7 +579,8 @@ export interface JoinOptions {
   /**
    * How long it keeps trying to connect again once its socket has dropped, in
    * milliseconds. Defaults to 30,000. With 0 it never does, and a socket that
-   * drops closes the room for this peer.
+   * drops closes the room for this peer. A name taken as it first comes in is
+   * tried again for a second whatever it says, as `Room.join` tells.
    */
   readonly reconnectFor?: number;
 }
@@ -658,9 +659,14 @@ const endOf = (
  *   the socket that held it close yet: for as long as `reconnectFor` says
  *   when it connects again, and for a second as it first comes in, as when a
  *   room is let go and joined again at once under its name, whatever
- *   `reconnectFor` says. The relay can't tell that from a name another peer
- *   holds, so `Room.join` refuses one of those a second or so after it is
- *   asked, not at once.
+ *   `reconnectFor` says. That is when the relay closes the socket with 1008
+ *   and the reason `"name taken"`, as a host that closes it with the
+ *   `Relay.Refused`'s code and reason does. The relay can't tell that from a
+ *   name another peer holds, so `Room.join` refuses one of those a second or
+ *   so after it is asked, not at once. A host that turns the peer away at
+ *   the door, with an HTTP status, as the kit's Cloudflare room does, tells
+ *   the room nothing: it fails at once with 1006, and a name taken as it
+ *   comes in is not tried again there.
  * - The `send` and `receive` of its channels fail with `Room.Closed`, with
  *   the close code and the relay's reason, once the socket closes for good:
  *   when the relay closed it for any other reason, or when it could not

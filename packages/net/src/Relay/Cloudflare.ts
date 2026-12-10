@@ -207,7 +207,8 @@ const handlers = <R>(
           // learns only that it did not connect: a host that closes an
           // accepted socket instead can tell it why, but a socket closed in
           // the same breath as it is accepted was left half-closed by
-          // workerd when this was tried.
+          // workerd when this was tried. So a room turned away here is not
+          // tried again for a taken name, since it never hears the reason.
           Effect.catchTag("RelayRefused", (refused) =>
             Effect.succeed(
               HttpServerResponse.text(refused.message, {
