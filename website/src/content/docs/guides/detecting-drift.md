@@ -15,13 +15,15 @@ A peer's first message says what the peer was made with: a hash of what its game
 - A peer that the others leave out of their names is found too, since its own list of names differs from theirs.
 - Peers that begin at different ticks, from different saves, are found, where they would otherwise wait for each other.
 - The seed is not compared, nor what two systems of one name do. The worlds' hashes find a difference in either, as below.
+- In a game a host orders, a peer whose game, `hz`, or `alike` differs from the host's fails `Session.join` with `Drift.Unlike` before entering the game.
 
 ## Read where peers drifted apart
 
-Each peer sends the others the [hash checks](replays.md#verify-a-replay-with-hash-checks) its log records, each the world's hash at a tick, inside the messages it sends anyway. When every peer has reported its hash for a tick and the hashes differ, every session stops with `Drift.Drifted`. `session.tick()` fails with it, and the failure stops a driver, on that tick and every later one. `session.drifted` keeps it for a UI to show, and so does the connection `Driver.run` hands to `ready`. `Driver.run` fails with it, so a program catches it by its tag, `"DriftDrifted"`, as [drive a session](sessions.md#drive-a-session) shows.
+Each peer sends the others the [hash checks](replays.md#verify-a-replay-with-hash-checks) its log records, each the world's hash at a tick, inside the messages it sends anyway. When every peer has reported its hash for a tick and the hashes differ, every session stops with `Drift.Drifted`. `session.tick()` fails with it, and the failure stops a driver, on that tick and every later one. `session.drifted` keeps it for a UI to show, and so does the connection `Driver.start` hands back as `run.app`. `run.join` fails with it, so a program catches it by its tag, `"DriftDrifted"`, as [drive a session](sessions.md#drive-a-session) shows.
 
 - The report holds the tick, every peer's hash by name, and `agreedAt`, the last tick the hashes matched. With three or more peers, the hashes show which peer is the odd one out. With a hash check every tick, `agreedAt` is the tick before they diverged.
 - A peer that stops sends its hash first, so the others stop with the same report instead of waiting for it.
+- In a game a host orders, each peer compares its world's hash with the host's on the ticks it is sure of, up to `confirmed`. A peer whose hash differs stops with `Drift.Drifted` alone, and the host and the other peers play on.
 - A hash check adds about 30 bytes to a message. The hash is the one the app already computes for its log.
 
 What the hash doesn't cover is detected only once it [reaches the world](../concepts/several-players.md#peers-that-drift-apart-stop).

@@ -78,6 +78,14 @@ export const OUTLINE: readonly (Group & {
         label: "Ten thousand objects in Three.js",
         link: examples("three"),
       },
+      {
+        label: "A party with a matchmaker",
+        link: examples("party"),
+      },
+      {
+        label: "A dedicated server",
+        link: examples("server"),
+      },
     ],
   },
   {
@@ -132,6 +140,8 @@ export const OUTLINE: readonly (Group & {
     topic: "guides",
     label: "Several players",
     items: [
+      "guides/flows",
+      "guides/rooms",
       "guides/sessions",
       "guides/lobbies",
       "guides/detecting-drift",

@@ -56,16 +56,18 @@ import { Arena, Party } from "./party.ts";
 const relay = "wss://relay.example.com/rooms";
 
 export const host = Effect.gen(function* () {
-  const room = yield* Room.join({ relay, room: "blue", me: "ada" });
-  const live = yield* Session.host(Arena, room, {
-    channel: "arena",
-    hz: 60,
-    entry: Party.entry,
-    admit: Party.admit,
-  }).pipe(Seed.withSeed(1));
+  const live = yield* Session.alone(Arena, { me: "ada", hz: 60 }).pipe(
+    Seed.withSeed(1)
+  );
   yield* live.app.enqueue(Party.Set, { map: "dunes" });
   yield* live.app.enqueue(Party.Pick, { hero: "knight" });
   yield* live.app.enqueue(Party.Ready);
+  const room = yield* Room.join({ relay, room: "blue", me: "ada" });
+  yield* live.open(room, {
+    channel: "arena",
+    entry: Party.entry,
+    admit: Party.admit,
+  });
   return live;
 });
 
@@ -83,7 +85,7 @@ export const friend = Effect.gen(function* () {
 });
 ```
 
-Who is in the lobby is who is in the game. The lobby hears each peer come and go through `Session.Joined` and `Session.Left`, on the same tick on every peer, and a member's peer issues the lobby's actions as it issues any: from its app, or from its UI through the bridge.
+Who is in the lobby is who is in the game. The host can start alone with `Session.alone` and open the game on a room later, or begin on a room already open with `Session.host`. The lobby hears each peer come and go through `Session.Joined` and `Session.Left`, on the same tick on every peer, and a member's peer issues the lobby's actions as it issues any: from its app, or from its UI through the bridge.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -293,6 +295,6 @@ A peer that joins runs ahead of its host, by `ahead` ticks, and its world is wha
 
 ## Read more
 
-- [Sessions](sessions.md), [states](states.md) and [UI](ui.md).
+- [Flows](flows.md), [rooms](rooms.md), [sessions](sessions.md), [states](states.md), and [UI](ui.md).
 - [`examples/party`](../../../../../examples/party): a party of two whose leader asks a stub matchmaker for each match the lobby begins, says where it plays as state of the game, and gathers the party again once it is over.
 - [`Lobby`](/reference/net/Lobby) in the API reference.
