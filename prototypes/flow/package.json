@@ -1,0 +1,10 @@
+{
+  "name": "@arcadekit/flow-prototype",
+  "private": true,
+  "description": "A throwaway prototype of scenes as schemas, with behaviour on a Layer",
+  "type": "module",
+  "dependencies": {
+    "arcadekit": "workspace:*",
+    "effect": "~4.1.4"
+  }
+}

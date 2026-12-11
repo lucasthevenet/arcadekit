@@ -20,6 +20,7 @@
     { "path": "./examples/relay-cloudflare" },
     { "path": "./examples/server" },
     { "path": "./examples/three" },
+    { "path": "./prototypes/flow" },
     { "path": "./tooling" }
   ]
 }

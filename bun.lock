@@ -216,6 +216,13 @@
         "@types/three",
       ],
     },
+    "prototypes/flow": {
+      "name": "@arcadekit/flow-prototype",
+      "dependencies": {
+        "arcadekit": "workspace:*",
+        "effect": "~4.1.4",
+      },
+    },
     "website": {
       "name": "@arcadekit/website",
       "version": "0.0.0",
@@ -287,6 +294,8 @@
     "@arcadekit/example-server": ["@arcadekit/example-server@workspace:examples/server"],
 
     "@arcadekit/example-three": ["@arcadekit/example-three@workspace:examples/three"],
+
+    "@arcadekit/flow-prototype": ["@arcadekit/flow-prototype@workspace:prototypes/flow"],
 
     "@arcadekit/net": ["@arcadekit/net@workspace:packages/net"],
 
