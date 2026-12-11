@@ -76,6 +76,8 @@ export const READS_ONLY_WHAT_IT_IMPORTS: Readonly<Record<string, string>> = {
     "runs gameRelay.ts, which it imports, in workerd, and writes what Alchemy keeps to a temporary folder",
   "examples/server/src/server.test.ts":
     "writes the save of the server it runs to a temporary folder",
+  "prototypes/flow/Flow.test.ts":
+    "reads Solo.scene.ts, Run.world.ts and Coop.scene.ts, which its imports reach",
 };
 
 /**
