@@ -1,0 +1,5 @@
+export * as Body from "./Body.js"
+export * as Groups from "./Groups.js"
+export * as Physics2D from "./Physics2D.js"
+export * as Rapier2D from "./Rapier2D.js"
+export * as Shape from "./Shape.js"
