@@ -1,0 +1,138 @@
+import type * as Cause from "effect/Cause"
+import * as Data from "effect/Data"
+import type * as Effect from "effect/Effect"
+import * as Pipeable from "effect/Pipeable"
+import type * as Stream from "effect/Stream"
+import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed, Ticket } from "./Game.js"
+import type * as Route from "./Route.js"
+import type * as Scene from "./Scene.js"
+
+export interface Definition<S extends Scene.Any, I extends S> {
+  readonly name: string
+  readonly scenes: readonly S[]
+  readonly initial: I
+  readonly routes?: readonly Route.Route<S, S>[]
+}
+
+interface BoundPolicy<S extends Scene.Any, E, R> {
+  readonly scene: S
+  readonly tag: string
+  readonly run: (state: never, event: never) => Effect.Effect<void, E, R>
+}
+
+export class Composition<S extends Scene.Any, I extends S, E = never, R = never, P = never> extends Pipeable.Class {
+  constructor(
+    readonly definition: Definition<S, I>,
+    readonly policies: readonly BoundPolicy<S, E, R>[] = [],
+    readonly preparations: readonly Scene.Preparation<S, P, R>[] = []
+  ) {
+    super()
+    for (const item of [...policies, ...preparations]) {
+      if (!definition.scenes.includes(item.scene)) throw new TypeError(`Unregistered scene ${item.scene.spec.name}`)
+    }
+    Object.freeze(policies)
+    Object.freeze(preparations)
+    Object.freeze(this)
+  }
+}
+
+/** Build a closed set of scenes, all sharing one fixed tick boundary. */
+export function make<const S extends Scene.Any, I extends S>(definition: {
+  readonly name: string
+  readonly scenes: readonly S[]
+  readonly initial: I
+  readonly routes?: readonly Route.Route<NoInfer<S>, NoInfer<S>>[]
+}): Composition<S, I> {
+  const { name, scenes, initial, routes = [] } = definition
+  if (!name.trim() || !scenes.includes(initial)) throw new TypeError("Expected a name and registered initial scene")
+  const names = new Set<string>()
+  for (const scene of scenes) {
+    if (names.has(scene.spec.name)) throw new TypeError(`Duplicate scene ${scene.spec.name}`)
+    names.add(scene.spec.name)
+    if (scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Scenes must use the same fixed tick rate")
+  }
+  const seen = new Map<Scene.Any, Set<string>>()
+  for (const route of routes) {
+    if (!scenes.includes(route.source)) throw new TypeError(`Unregistered route source ${route.source.spec.name}`)
+    const tags = seen.get(route.source) ?? new Set<string>()
+    if (tags.has(route.tag)) throw new TypeError(`Duplicate route ${route.source.spec.name}.${route.tag}`)
+    tags.add(route.tag)
+    seen.set(route.source, tags)
+  }
+  return new Composition(Object.freeze({
+    name, initial, scenes: Object.freeze([...scenes]), routes: Object.freeze([...routes])
+  }))
+}
+
+export function withPreparation<T extends Scene.Any, P, R>(preparation: Scene.Preparation<T, P, R>) {
+  return <S extends Scene.Any, I extends S, E, R0, P0>(
+    game: Composition<S, I, E, R0, P0> & ([T] extends [S] ? unknown : never)
+  ): Composition<S, I, E, R | R0, P | P0> =>
+    new Composition<S, I, E, R | R0, P | P0>(game.definition, game.policies, [
+      ...game.preparations, preparation as Scene.Preparation<T & S, P, R>
+    ])
+}
+
+export class Inactive extends Data.TaggedError("Inactive")<{ readonly scene: string }> {}
+export class Superseded extends Data.TaggedError("Superseded")<{ readonly key: number }> {}
+export class TransitionFailed<P> extends Data.TaggedError("TransitionFailed")<{
+  readonly key: number
+  readonly cause: Cause.Cause<P>
+}> {}
+
+export interface TransitionTicket<P> {
+  readonly key: number
+  readonly awaitReady: Effect.Effect<void, TransitionFailed<P> | Superseded | Closed>
+  readonly awaitCommitted: Effect.Effect<void, TransitionFailed<P> | Superseded | Closed>
+}
+
+export type Instance<S extends Scene.Any> = S extends Scene.Any ? {
+  readonly id: number
+  readonly scene: S
+  readonly name: S["spec"]["name"]
+  readonly status: Scene.Status
+  readonly state: Scene.State<S["spec"]>
+} : never
+
+export interface Snapshot<S extends Scene.Any, P = never> {
+  readonly tick: number
+  readonly current: Instance<S>
+  /** Bottom to top, including parallel scenes in insertion order. */
+  readonly scenes: readonly Instance<S>[]
+  readonly pending: number | undefined
+  readonly lastTransition: { readonly _tag: "Applied"; readonly key: number } | TransitionFailed<P> | undefined
+}
+
+export type Inputs<S extends Scene.Any> = {
+  readonly [T in S as T["spec"]["name"]]?: Partial<Scene.Controls<T["spec"]>>
+}
+
+export type MatchFrame<S extends Scene.Any, P> = {
+  readonly state: Snapshot<S, P>
+  readonly frames: readonly (S extends Scene.Any ? {
+    readonly id: number
+    readonly name: S["spec"]["name"]
+    readonly frame: Scene.Frame<S["spec"]>
+  } : never)[]
+}
+
+export type MatchEvent<S extends Scene.Any> = S extends Scene.Any ? {
+  readonly name: S["spec"]["name"]
+  readonly id: number
+  readonly tick: number
+  readonly index: number
+  readonly event: Scene.Fact<S["spec"]>
+} : never
+
+export interface Match<S extends Scene.Any, E = never, P = never> {
+  readonly send: <T extends S, A extends Scene.Intent<T["spec"]>>(
+    scene: T, action: A
+  ) => Effect.Effect<Ticket<Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>>, Closed | Inactive | InputFull>
+  readonly transition: (request: Scene.Transition<S>) => Effect.Effect<TransitionTicket<P>, Closed>
+  readonly step: (inputs?: Inputs<S>) => Effect.Effect<MatchFrame<S, P>, Closed | PolicyBusy | TickFailed>
+  readonly read: <A>(select: (state: Snapshot<S, P>) => A) => Effect.Effect<A, Closed>
+  readonly changes: <A>(select: (state: Snapshot<S, P>) => A) => Stream.Stream<A, Closed>
+  readonly events: Stream.Stream<MatchEvent<S>, Closed | Lagged>
+  readonly awaitExit: Effect.Effect<void, E | TickFailed>
+  readonly stop: Effect.Effect<void>
+}
