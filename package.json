@@ -23,6 +23,10 @@
       "types": "./dist/ecs/index.d.ts",
       "import": "./dist/ecs/index.js"
     },
+    "./assets": {
+      "types": "./dist/assets/index.d.ts",
+      "import": "./dist/assets/index.js"
+    },
     "./physics2d": {
       "types": "./dist/physics2d/index.d.ts",
       "import": "./dist/physics2d/index.js"
@@ -38,6 +42,7 @@
     "example:relay": "npm run build && node examples/play-relay.ts",
     "example:ecs": "npm run build && node examples/play-couriers.ts",
     "example:physics": "npm run build && node examples/play-physics.ts",
+    "example:assets": "npm run build && node examples/play-assets.ts",
     "bench:ecs": "npm run build && node bench/ecs.ts",
     "bench:physics": "npm run build && node bench/run-physics2d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test test/*.test.ts",

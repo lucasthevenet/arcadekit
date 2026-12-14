@@ -13,6 +13,8 @@ export interface Spec {
   readonly version?: number
   readonly clock: Tick.Fixed
   readonly props?: Schema.ConstraintCodec<unknown, unknown>
+  /** Immutable simulation data obtained before init, included in checkpoints. */
+  readonly prepared?: Schema.ConstraintCodec<unknown, unknown>
   readonly model: Schema.ConstraintCodec<unknown, unknown>
   readonly actions?: readonly Action.Any[]
   readonly events?: readonly Event.Any[]
@@ -21,6 +23,10 @@ export interface Spec {
 }
 
 export type Props<D extends Spec> = D extends { props: Schema.Constraint } ? D["props"]["Type"] : Record<string, never>
+export type Prepared<D extends Spec> = D extends { prepared: Schema.Constraint } ? D["prepared"]["Type"] : undefined
+export type InitialArgs<D extends Spec> = D extends { prepared: Schema.Constraint }
+  ? [options: { readonly prepared: Prepared<D>; readonly seed?: number }]
+  : [options?: { readonly seed?: number; readonly prepared?: never }]
 export type Model<D extends Spec> = D["model"]["Type"]
 export type Controls<D extends Spec> = D extends { input: Input.Layout } ? Input.State<D["input"]> : Record<string, never>
 export type Actions<D extends Spec> = D extends { actions: readonly Action.Any[] } ? D["actions"][number] : never
@@ -39,6 +45,7 @@ export interface Read<D extends Spec, W = World.Read<D>> {
   readonly world: W
   readonly model: Model<D>
   readonly props: Props<D>
+  readonly prepared: Prepared<D>
   readonly tick: number
   readonly input: Controls<D>
   readonly dt: number
@@ -54,7 +61,12 @@ export interface Step<D extends Spec> extends Read<D, World.Write<D>> {
 type Decision<A extends Action.Any> = ReadonlyArray<A["events"][number]["Type"]> | A["rejects"][number]["Type"]
 
 export type Rules<D extends Spec> = {
-  readonly init: (ctx: { readonly props: Props<D>; readonly random: () => number; readonly world: World.Write<D> }) => Next<D>
+  readonly init: (ctx: {
+    readonly props: Props<D>
+    readonly prepared: Prepared<D>
+    readonly random: () => number
+    readonly world: World.Write<D>
+  }) => Next<D>
   readonly step?: (ctx: Step<D>) => Next<D>
   readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
 } & ([Actions<D>] extends [never] ? { readonly decide?: never } : {
@@ -67,6 +79,7 @@ export interface State<D extends Spec> {
   readonly world: World.Read<D>
   readonly tick: number
   readonly props: Props<D>
+  readonly prepared: Prepared<D>
   readonly model: Model<D>
   readonly randomState: number
 }
@@ -92,7 +105,7 @@ export interface Frame<D extends Spec> {
 
 export interface Scene<D extends Spec> {
   readonly spec: D
-  readonly initial: (props: Props<D>, options?: { readonly seed?: number }) => State<D>
+  readonly initial: (props: Props<D>, ...options: InitialArgs<D>) => State<D>
   readonly step: (previous: State<D>, batch?: Batch<D>) => Frame<D>
   readonly decodeAction: (input: unknown) => Effect.Effect<Intent<D>, InvalidAction>
   readonly checkpoint: (state: State<D>) => string
@@ -120,7 +133,7 @@ export function define<const D extends Spec>(spec: D) {
 /** Common identity of heterogeneous scenes. Each exported builder retains the concrete spec. */
 export interface Any {
   readonly spec: Spec
-  readonly initial: (props: never) => unknown
+  readonly initial: (...args: never[]) => unknown
   readonly step: (state: never) => unknown
 }
 
@@ -163,13 +176,30 @@ export const stop = <S extends Any>(scene: S) => ({ _tag: "Stop", scene } as con
 
 export interface Preparation<S extends Any, E, R> {
   readonly scene: S
-  readonly run: (state: never) => Effect.Effect<unknown, E, R>
+  readonly phase: "data" | "resources"
+  readonly run: (input: never, instance: number) => Effect.Effect<unknown, E, R>
 }
 
-/** Acquire resources in the candidate instance's scope. The scope follows it into play. */
-export function prepare<S extends Any, A, E, R>(
+type PreparationInput<D extends Spec> = D extends { prepared: Schema.Constraint }
+  ? { readonly props: Props<D> }
+  : State<D>
+type PreparationResult<D extends Spec> = D extends { prepared: Schema.Constraint } ? Prepared<D> : unknown
+
+/** A prepared schema requests data before init. Resource-only hooks see the initialized state. */
+export function prepare<S extends Any, A extends PreparationResult<NoInfer<S>["spec"]>, E, R>(
   scene: S,
-  acquire: Effect.Effect<A, E, R> | ((state: State<S["spec"]>) => Effect.Effect<A, E, R>)
+  acquire: Effect.Effect<A, E, R> | ((input: PreparationInput<S["spec"]>) => Effect.Effect<A, E, R>)
 ): Preparation<S, E, R> {
-  return { scene, run: typeof acquire === "function" ? acquire : () => acquire }
+  return {
+    scene, phase: scene.spec.prepared ? "data" : "resources",
+    run: typeof acquire === "function" ? acquire : () => acquire
+  }
+}
+
+/** Acquire presentation resources after init, even for scenes with prepared data. */
+export function resources<S extends Any, E, R>(
+  scene: S,
+  acquire: (state: State<S["spec"]>, instance: number) => Effect.Effect<unknown, E, R>
+): Preparation<S, E, R> {
+  return { scene, phase: "resources", run: acquire }
 }

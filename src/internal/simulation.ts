@@ -59,6 +59,12 @@ type Message = { readonly _tag: string }
 type Folds<D extends Scene.Spec> = Record<string, (m: Scene.Model<D>, e: Message, ctx: Scene.Read<D, World.Write<D>>) => Scene.Model<D>>
 type Decisions<D extends Scene.Spec> = Record<string, (ctx: Scene.Read<D>, a: Message) => unknown>
 
+export function propCodec(spec: Scene.Spec) {
+  // An empty Struct accepts any non-nullish value. A scene without props requires an empty record.
+  const schema = spec.props ?? Schema.Record(Schema.String, Schema.Never)
+  return { schema, check: Schema.decodeUnknownSync(Schema.toType(schema), strict) }
+}
+
 export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): Scene.Scene<D> {
   const { name, version = 1, clock, actions = [], events = [], input = {} } = spec
   if (!name.trim() || !Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid scene name or version")
@@ -80,13 +86,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
     events: registry("Event", a.events),
     rejects: registry("Rejection", a.rejects)
   }]))
-  // An empty Struct accepts any non-nullish value. A scene without props requires an empty record.
-  const propsSchema = spec.props ?? Schema.Record(Schema.String, Schema.Never)
-  const checkProps = Schema.decodeUnknownSync(Schema.toType(propsSchema), strict)
+  const { schema: propsSchema, check: checkProps } = propCodec(spec)
+  const checkPrepared = spec.prepared && Schema.decodeUnknownSync(Schema.toType(spec.prepared), strict)
   const checkModel = Schema.decodeUnknownSync(Schema.toType(spec.model), strict)
   const envelope = Schema.Struct({
     scene: Schema.Literal(name), version: Schema.Literal(version), hz: Schema.Literal(clock.hz),
     props: propsSchema, model: spec.model, tick: Schema.Int, randomState: Schema.Int,
+    prepared: spec.prepared ?? Schema.optionalKey(Schema.Never),
     world: world ? Schema.Unknown : Schema.optionalKey(Schema.Never)
   })
   const encode = Schema.encodeUnknownSync(envelope, strict)
@@ -94,7 +100,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
   const owned = new WeakSet<object>()
 
   function commit(
-    props: Scene.Props<D>, candidate: unknown, tick: number, randomState: number, snapshot: unknown
+    props: Scene.Props<D>, prepared: Scene.Prepared<D>, candidate: unknown, tick: number, randomState: number, snapshot: unknown
   ): Scene.State<D> {
     if (tick < 0 || !Number.isSafeInteger(tick) || !uint32(randomState)) throw new RangeError("Invalid tick or seed")
     sync(candidate)
@@ -105,7 +111,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
     for (const [rule, check] of checks) {
       if (check(model, view) !== true) throw new InvariantViolation({ scene: name, tick, rule })
     }
-    const state = Object.freeze({ props, model, tick, randomState, world: view })
+    const state = Object.freeze({ props, prepared, model, tick, randomState, world: view })
     owned.add(state)
     return state
   }
@@ -116,14 +122,16 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
 
   return {
     spec,
-    initial(rawProps, { seed = 0 } = {}) {
+    initial(rawProps, ...options) {
+      const seed = options[0]?.seed ?? 0
       if (!uint32(seed)) throw new RangeError("Seed must be an unsigned 32-bit integer")
       const props = freeze(checkProps(rawProps)) as Scene.Props<D>
+      const prepared = freeze(checkPrepared?.(options[0]?.prepared)) as Scene.Prepared<D>
       const rng = randomSource(seed)
       const tx = world?.begin()
       try {
-        const model = init({ props, random: rng.random, world: tx?.writer as World.Write<D> })
-        return commit(props, model, 0, rng.state(), tx?.finish())
+        const model = init({ props, prepared, random: rng.random, world: tx?.writer as World.Write<D> })
+        return commit(props, prepared, model, 0, rng.state(), tx?.finish())
       } finally {
         tx?.revoke()
       }
@@ -141,9 +149,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
     },
     checkpoint(state) {
       verify(state)
-      const { world: snapshot, ...rest } = state
+      const { world: snapshot, prepared, ...rest } = state
       const data = encode({
         ...rest, scene: name, version, hz: clock.hz,
+        ...(spec.prepared && { prepared }),
         ...(world && { world: world.encode(snapshot) })
       })
       return JSON.stringify(data, (_, value: unknown) => {
@@ -158,14 +167,17 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
       return Effect.try({
         try: () => {
           const data = decode(JSON.parse(json))
-          return commit(freeze(data.props) as Scene.Props<D>, data.model, data.tick, data.randomState, world?.decode(data.world))
+          return commit(
+            freeze(data.props) as Scene.Props<D>, freeze(data.prepared) as Scene.Prepared<D>,
+            data.model, data.tick, data.randomState, world?.decode(data.world)
+          )
         },
         catch: cause => new InvalidCheckpoint({ cause })
       })
     },
     step(previous, batch = {}) {
       verify(previous)
-      const { props } = previous
+      const { props, prepared } = previous
       const tick = previous.tick + 1
       const sampled = Input.sample(input, batch.input) as Scene.Controls<D>
       const rng = randomSource(previous.randomState)
@@ -181,7 +193,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
         if (!eventTypes.get(tag)?.check(event)) throw new TypeError(`Invalid event ${tag}`)
         const fact = freeze(event) as Scene.Fact<D>
         const next = handler(folds, tag)(model, fact, {
-          props, model, tick, input: sampled, dt: clock.dt, world: writer
+          props, prepared, model, tick, input: sampled, dt: clock.dt, world: writer
         })
         sync(next)
         model = freeze(next)
@@ -194,7 +206,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
           const tag = tagOf(action)
           const route = routes.get(tag)
           if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
-          const result = route.decide({ props, model, tick, input: sampled, dt: clock.dt, world: reader }, freeze(action))
+          const result = route.decide({ props, prepared, model, tick, input: sampled, dt: clock.dt, world: reader }, freeze(action))
           sync(result)
           if (Array.isArray(result)) {
             for (const event of result) {
@@ -214,7 +226,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
         if (step) {
           model = step({
             get model() { return model },
-            props, tick, dt: clock.dt, input: sampled, random: rng.random, world: writer,
+            props, prepared, tick, dt: clock.dt, input: sampled, random: rng.random, world: writer,
             set: next => next as Scene.Next<D>,
             record,
             evolve(patch) {
@@ -240,7 +252,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
           decide()
           gameplay()
         }
-        const state = commit(props, model, tick, rng.state(), tx?.finish())
+        const state = commit(props, prepared, model, tick, rng.state(), tx?.finish())
         return Object.freeze({ state, events: Object.freeze(facts), receipts: Object.freeze(receipts) })
       } finally {
         tx?.revoke()

@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { Effect, Exit, Fiber, Scope } from "effect"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Game, Input, Scene } from "arcadekit"
+import { Asset } from "arcadekit/assets"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 import { Lobby, Pause } from "../examples/relay.ts"
 import { Boost, Race } from "../examples/race.ts"
@@ -223,4 +224,43 @@ test("a crossfade holds pixels while the outgoing scene releases its owner", asy
     assert.deepEqual(alphas, [1, 0.5])
   })))
   s.assertReleased()
+})
+
+test("view assets are isolated per mount and remain leased until a replacement commits", async () => {
+  const a = surface()
+  const b = surface()
+  const ref = Asset.text("title")
+  const frames: string[] = []
+  const game = Game.make({ name: "Menu", initial: Lobby, scenes: [Lobby] })
+  const screen = Canvas.game(game).withAssets({ Lobby: { title: ref } }).make({
+    size: [80, 40],
+    views: { Lobby: { view: (_, f) => { frames.push(f.assets.title); return [] } } }
+  })
+
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    let version = 0
+    const store = yield* Asset.make({ maxEntries: 0, fetch: async () => new Response("v" + ++version) })
+    const mount = (target: HTMLCanvasElement) =>
+      BrowserHost.mountEffect(screen, {}, target).pipe(Effect.provideService(Asset.Store, store))
+    const left = yield* mount(a.canvas)
+    yield* store.invalidate(ref)
+    const right = yield* mount(b.canvas)
+    yield* Effect.promise(() => a.advance(0))
+    assert.deepEqual(frames, ["v1", "v2", "v1"])
+    const ticket = yield* left.transition(Scene.replace(Lobby, {}))
+    yield* ticket.awaitReady
+    assert.equal((yield* store.stats).leases, 3)
+    yield* Effect.promise(() => a.advance(5))
+    assert.equal(frames.at(-1), "v1")
+    yield* Effect.promise(() => a.advance(17))
+    yield* ticket.awaitCommitted
+    assert.equal(frames.at(-1), "v2")
+    assert.equal((yield* store.stats).resident, 1)
+    yield* left.stop
+    assert.equal((yield* store.stats).leases, 1)
+    yield* right.stop
+    assert.equal((yield* store.stats).resident, 0)
+  })).pipe(Effect.timeout("3 seconds")))
+  a.assertReleased()
+  b.assertReleased()
 })

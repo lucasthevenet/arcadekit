@@ -14,16 +14,19 @@ export { Closed, InputFull, Lagged, PolicyBusy, TickFailed, type Confirmed }
 export * from "./Composition.js"
 
 export class Game<D extends Scene.Spec, E = never, R = never> extends Pipeable.Class {
+  readonly initialization: Scene.InitialArgs<D>
   constructor(
     readonly scene: Scene.Scene<D>,
-    readonly policies: readonly Policy.Policy<D, E, R>[]
+    readonly policies: readonly Policy.Policy<D, E, R>[],
+    ...options: Scene.InitialArgs<D>
   ) {
     super()
+    this.initialization = options
   }
 }
 
-export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>): Game<D> {
-  return new Game(scene, [])
+export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): Game<D> {
+  return new Game(scene, [], ...options)
 }
 
 type Installed<G, E, R> =
@@ -40,7 +43,7 @@ export function withPolicy<D extends Scene.Spec, E, R>(policy: Policy.Policy<D, 
       return new Composition(game.definition, [...game.policies, policy], game.preparations) as Installed<G, E, R>
     }
     if (game.scene !== policy.scene) throw new TypeError("Policy belongs to a different scene")
-    return new Game(game.scene, [...game.policies, policy]) as Installed<G, E, R>
+    return new Game(game.scene, [...game.policies, policy], ...game.initialization) as Installed<G, E, R>
   }
 }
 
@@ -95,7 +98,9 @@ function openScene<D extends Scene.Spec, E, R>(
 ): Effect.Effect<Session<D, E>, never, R | Scope.Scope> {
   return Effect.gen(function*() {
     const { scene, policies } = game
-    let state = scene.initial(props, options)
+    const initial = [...game.initialization] as Scene.InitialArgs<D>
+    initial[0] = { ...initial[0], ...options }
+    let state = scene.initial(props, ...initial)
     const input = inbox<Scene.Intent<D>, Outcome<D>>(capacity(options.inputCapacity ?? 256))
     const observers = observations<Scene.State<D>, Confirmed<D>>(() => state, capacity(options.eventCapacity ?? 256))
     const match = yield* runtime<E, R>(options.policyCapacity ?? 64, () => {

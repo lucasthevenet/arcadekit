@@ -15,6 +15,7 @@ npm run example
 npm run example:relay
 npm run example:ecs
 npm run example:physics
+npm run example:assets
 ```
 
 [The console example](examples/play.ts) queues boosts at ticks 1, 2 and 31. The middle boost is refused. The runner finishes at tick 76, and a score service prints the result. No graphics or external services are required.
@@ -25,13 +26,16 @@ The [courier example](examples/play-couriers.ts) dispatches two parcels, saves t
 
 The [physics example](examples/play-physics.ts) restores a falling ball halfway through a sensor crossing and detects the landing on tick 60.
 
-To try this branch in another app, run `npm pack` here, then install the resulting tarball alongside `effect@^4.2.1`. The package exposes five entry points.
+The [asset example](examples/play-assets.ts) verifies and loads a course, clears the cache, then finishes the race on tick 204 from a saved checkpoint. All its sources are inline, so it works offline.
+
+To try this branch in another app, run `npm pack` here, then install the resulting tarball alongside `effect@^4.2.1`. The package exposes six entry points.
 
 | Import | Use |
 | --- | --- |
 | `arcadekit` | Scenes, tick clocks, typed messages, policies and scoped sessions |
 | `arcadekit/ecs` | Optional entity worlds, components, queries, systems and relationships |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
+| `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
 | `arcadekit/testing` | A story cursor with an explicit clock and assertions |
 | `arcadekit/browser` | Canvas 2D views, keyboard input and a scoped animation loop |
 
@@ -175,7 +179,9 @@ Each step evaluates active scenes from the bottom of the stack upward, with sibl
 
 ### Load and switch safely
 
-Use `Game.withPreparation(Scene.prepare(Race, state => acquireCourse(state.props.runId)))` with a scoped Effect to load required resources. Hooks run in registration order. Use `Effect.acquireRelease` or `Effect.addFinalizer` to tie resource lifetimes to the instance. Preparation results stay outside the simulation. The initial scene finishes preparation before `Game.open` returns. Later loads run in the background while the old stack keeps ticking.
+For scenes without a `prepared` schema, `Game.withPreparation(Scene.prepare(Race, state => acquireCourse(state.props.runId)))` runs after initialization. These resource hooks run in registration order and discard their results. Use `Effect.acquireRelease` or `Effect.addFinalizer` to tie resource lifetimes to the instance. A scene that needs data in `init` can declare a `prepared` schema as shown below. `Scene.resources` adds an after-init hook to either kind of scene.
+
+The initial scene finishes preparation before `Game.open` returns. Later loads run in the background while the old stack keeps ticking.
 
 A manual driver can wait for readiness, advance the boundary, then observe the outcome.
 
@@ -193,6 +199,90 @@ A browser driver advances automatically. Watch `snapshot.pending` and `snapshot.
 [The Canvas example](examples/relay-canvas.ts) supplies a typed view for every registered scene using `Canvas.game(Relay).make({ size, views })`. In a browser app, start `Effect.runFork(play(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
 
 Only the active foreground scene receives keyboard input. Use `onPress` for actions and `onTransition` for local shortcuts. Input clears on a foreground change. Set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input.
+
+## Load assets
+
+Declare references once and reuse them across scenes. Declaring a reference, bundle or manifest does no I/O.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Game, Scene, Tick } from "arcadekit"
+import { Asset, Manifest } from "arcadekit/assets"
+
+const Course = Schema.Struct({ start: Schema.Int, speed: Schema.Int })
+const Art = Asset.bundle("sprint", {
+  course: Asset.json("/course.json", Course),
+  car: Asset.texture("/car.webp", { fallback: "/car.png" }),
+  chime: Asset.sound("/finish.ogg")
+})
+const manifest = Manifest.version("1", Art)
+
+const Sprint = Scene.define({
+  name: "Sprint", clock: Tick.fixed(60),
+  prepared: Schema.Struct({ course: Course }),
+  model: Schema.Struct({ x: Schema.Int })
+}).logic({
+  init: $ => ({ x: $.prepared.course.start }),
+  step: $ => $.evolve({ x: x => x + $.prepared.course.speed })
+})
+
+const Circuit = Game.make({ name: "Circuit", scenes: [Sprint], initial: Sprint }).pipe(
+  Game.withPreparation(Scene.prepare(Sprint, Effect.gen(function*() {
+    const course = yield* Asset.acquire(Art.course)
+    return { course }
+  })))
+)
+```
+
+A scene with `prepared` needs one data preparation. Its callback can read validated `props`. The engine checks the result against the type side of the schema, freezes it and passes it to `init`, ticks and views. Checkpoints encode that data so restore works offline. Keep it small and JSON-compatible. For a story or a standalone scene, supply a fixture with `Sprint.initial({}, { prepared: { course: { start: 0, speed: 2 } } })`. `Story.start`, `Story.make`, `Game.fromScene` and `Canvas.scene` accept the same options.
+
+### Give each view its own assets
+
+```ts
+import { BrowserHost, Canvas } from "arcadekit/browser"
+
+const screen = Canvas.game(Circuit).withAssets({
+  Sprint: { car: Art.car }
+}).make({
+  size: [480, 160],
+  views: {
+    Sprint: {
+      view: (h, f) => h.image("car", {
+        image: f.assets.car, x: f.lerp(m => m.x), y: 68, width: 48, height: 32
+      })
+    }
+  }
+})
+
+const play = (canvas: HTMLCanvasElement) =>
+  BrowserHost.run(screen, {}, canvas).pipe(Effect.provide(Asset.layer({ retries: 2 })))
+```
+
+Provide the layer around the entire game or host so the store outlives its leases. The browser waits for the incoming view's assets before switching. A paused or sleeping scene keeps its leases. A failed transition releases its candidate resources. The headless game loads only the course. Run the [Canvas example](examples/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(canvas))` and press Space to restart.
+
+### Loading and lifetime
+
+| API | Behavior |
+| --- | --- |
+| `Asset.acquire(ref)` | Return a typed value and hold a lease until the current scope closes. |
+| `Asset.load(Art)` | Load a bundle or record and return its named values. A failed batch releases successful siblings. |
+| `Asset.preload([Art.car, Art.chime], { concurrency: 2 })` | Hold leases for a list of references. `Asset.prefetch` warms the cache and immediately drops the leases. |
+| `Asset.progress` | Stream queue, transfer, retry, fallback, completion, cancellation and eviction events. A slow subscriber retains the latest 256 events. Batch `onProgress` reports completed items and total. |
+| `Asset.stats` | Read loading, resident, idle and lease counts with estimated CPU and GPU bytes. |
+| `Asset.invalidate(ref)` | Let the next acquisition reload. Existing leases keep their original value until released. |
+| `Asset.clear` | Release idle entries. Closing the store releases all remaining resources. |
+
+The cache key is the reference object. Concurrent callers sharing a reference share the work, including dependency loads. Interrupting the last waiter cancels the fetch. Reusing a URL with a different schema or loader creates a separate entry. `yield* Asset.Store` returns the service, including a synchronous `peek(ref)` that returns an `Option` without taking a lease. `yield* Asset.make(settings)` creates an independent scoped store.
+
+The in-memory cache defaults to 256 entries, 64 MiB of CPU data and 128 MiB of GPU data. Set `maxEntries`, `cpuBytes` and `gpuBytes` to change the limits. Eviction selects the least recently used idle entry. Leased values can exceed the budgets. Use `maxEntries: 0` for immediate release after the last lease.
+
+### Sources and loaders
+
+- Set `sha256` to the hex digest of the downloaded bytes to pin simulation data. Web Crypto verifies it before decode. Verified references need a hash on each alternative source too. A mismatch stops loading with `Asset.LoadError` at stage `integrity`. The [course definition](examples/assets.ts) includes a working digest.
+- `Manifest.version` produces serializable source metadata. Set `variants: { mobile: "/small.png" }` on a reference and `variants: ["mobile"]` on the store to select a source. The first matching variant wins, or the default URL if none match. An explicit `fallback` handles a fetch, decode or upload failure.
+- The store runs up to six transfers and decodes concurrently. Higher `priority` values go first among queued requests. Dependencies acquire leases before a dependent takes a slot. Retries default to zero. Network errors, 408, 429 and server errors can retry with exponential backoff starting at `retryDelayMs` (100 ms by default). Override `fetch` for testing or authenticated requests.
+- `Asset.bytes` and `Asset.text` load binary data and UTF-8. `Asset.json` checks a synchronous Effect Schema and rejects excess fields. `Asset.texture` creates a browser `ImageBitmap` and closes it on release. `Asset.sound` and `Asset.gltf` currently expose encoded `{ kind, url, bytes }` for a mixer or renderer. Treat shared buffers as read-only.
+- For another format use `Asset.from(url, Asset.loader(kind, { decode, upload, size, release }))`. Only `decode` is required. Decode and upload return scoped Effects. Use `Effect.acquireRelease` for intermediate resources. `size(value, byteLength)` reports `{ cpuBytes, gpuBytes }` and defaults to the download length on CPU. The optional `release(value)` Effect can await pending device work before freeing the resource.
 
 ## Add an entity component system
 
