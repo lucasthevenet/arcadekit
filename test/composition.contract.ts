@@ -15,15 +15,23 @@ const submit = Policy.on(Race, Finished).make(({ event, props }) => Effect.gen(f
 }))
 const program = Relay.pipe(Game.withPolicy(submit), Game.withPreparation(prepare))
 const opening = Game.open(program, {})
+const restoring = Game.restore(program, "json")
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 export type Checks = [
   Check<Equal<Effect.Services<typeof opening>, Scope.Scope | Scores>>,
   Check<Equal<Effect.Error<typeof opening>, "no run">>,
+  Check<Equal<Effect.Services<typeof restoring>, Scope.Scope | Scores>>,
+  Check<Equal<Effect.Error<typeof restoring>, Game.InvalidCheckpoint | "no run">>,
+  Check<Equal<Effect.Success<typeof restoring>, Effect.Success<typeof opening>>>,
   Check<Equal<Effect.Error<Effect.Success<typeof opening>["awaitExit"]>, Game.TickFailed | Unavailable>>
 ]
 
 declare const match: Effect.Success<typeof opening>
+// @ts-expect-error restored games retain the original seed
+Game.restore(program, "json", { seed: 5 })
+// @ts-expect-error checkpoints must be serialized
+Game.restore(program, { runId: "wrong" })
 match.transition(Scene.replace(Race, { runId: "1" }))
 match.transition(Scene.pop())
 match.send(Race, new Boost())
@@ -63,10 +71,15 @@ Relay.pipe(Game.withPreparation(Scene.prepare(Rink, Effect.void)))
 Effect.runPromise(Effect.scoped(opening))
 
 declare const canvas: HTMLCanvasElement
-const mounted = BrowserHost.mountEffect(Canvas.game(program).make({
+const screen = Canvas.game(program).make({
   size: [480, 160], views: RelayScreen.views
-}), {}, canvas)
+})
+const mounted = BrowserHost.mountEffect(screen, {}, canvas)
+const resumed = BrowserHost.restore(screen, "json", canvas)
 export type BrowserChecks = [
+  Check<Equal<Effect.Services<typeof resumed>, Scores | Scope.Scope>>,
+  Check<Equal<Effect.Success<typeof resumed>, Effect.Success<typeof mounted>>>,
+  Check<Equal<Effect.Error<typeof resumed>, Game.InvalidCheckpoint | BrowserHost.CanvasUnavailable | "no run">>,
   Check<Equal<Effect.Services<typeof mounted>, Scores | Scope.Scope>>,
   Check<Equal<Effect.Error<typeof mounted>, BrowserHost.CanvasUnavailable | "no run">>
 ]
@@ -78,6 +91,8 @@ match.step({ Race: { steer: 1 } })
 BrowserHost.mountEffect(RelayScreen, { runId: "bad" }, canvas)
 // @ts-expect-error the host owns the tick driver
 Effect.map(mounted, handle => handle.step())
+// @ts-expect-error restoring on a canvas still gives the host exclusive control over ticks
+Effect.map(resumed, handle => handle.step())
 
 const rinkGame = Game.make({ name: "Rinks", initial: Rink, scenes: [Rink, Race] })
 const rink = Game.open(rinkGame, {})

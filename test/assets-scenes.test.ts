@@ -45,12 +45,16 @@ test("prepared input is validated before init, shared across ticks, encoded and 
     assert.equal(state.model.position, 27)
     assert.equal((yield* store.stats).leases, 1)
     const checkpoint = Race.checkpoint(state)
+    const stack = yield* match.checkpoint
     assert.deepEqual(JSON.parse(checkpoint).prepared, { track: { speed: "9" } })
     yield* match.stop
     assert.equal((yield* store.stats).resident, 0)
     const restored = yield* Race.restore(checkpoint)
     assert.ok(Object.isFrozen(restored.prepared.track))
     assert.deepEqual(Race.step(restored), Race.step(state))
+    const resumed = yield* Game.restore(game, stack).pipe(Effect.provideService(Asset.Store, store))
+    assert.deepEqual((yield* resumed.step()).state.current.state, Race.step(state).state)
+    assert.equal((yield* store.stats).leases, 0)
     assert.equal(requests, 1)
     for (const prepared of [undefined, { track: { speed: 9 } }, { track: { speed: "1", extra: true } }]) {
       const modified = JSON.stringify({ ...JSON.parse(checkpoint), prepared })

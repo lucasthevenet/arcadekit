@@ -27,4 +27,6 @@ The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arc
 
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
+Capture a single scene or a full match with `yield* handle.checkpoint`. Resume that JSON checkpoint with `yield* Game.restore(game, json)` headlessly or `yield* BrowserHost.restore(screen, json, canvas)` in the browser.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.

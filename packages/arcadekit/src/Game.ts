@@ -4,13 +4,14 @@ import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Policy from "./Policy.js"
 import type * as Scene from "./Scene.js"
+import { restore as restoreStack } from "./internal/checkpoint.js"
 import { openMatch } from "./internal/match.js"
 import { Composition, type Match } from "./Composition.js"
 import { capacity, inbox, runtime } from "./internal/runtime.js"
-import { Closed, InputFull, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
+import { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
 import { observations, type Confirmed } from "./internal/observations.js"
 
-export { Closed, InputFull, Lagged, PolicyBusy, TickFailed, type Confirmed }
+export { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed, type Confirmed }
 export * from "./Composition.js"
 
 export class Game<D extends Scene.Spec, E = never, R = never> extends Pipeable.Class {
@@ -47,11 +48,14 @@ export function withPolicy<D extends Scene.Spec, E, R>(policy: Policy.Policy<D, 
   }
 }
 
-export interface Options {
-  readonly seed?: number
+export interface RestoreOptions {
   readonly inputCapacity?: number
   readonly policyCapacity?: number
   readonly eventCapacity?: number
+}
+
+export interface Options extends RestoreOptions {
+  readonly seed?: number
 }
 
 type Outcome<D extends Scene.Spec> = Scene.Receipt<Scene.Actions<D>>
@@ -88,20 +92,35 @@ export function open<S extends Scene.Any, I extends S, D extends Scene.Spec, E, 
   options: Options = {}
 ) {
   return game instanceof Composition
-    ? openMatch(game, props as Scene.Props<I["spec"]>, options)
-    : openScene(game, props as Scene.Props<D>, options)
+    ? openMatch(game, { props: props as Scene.Props<I["spec"]>, seed: options.seed ?? 0 }, options)
+    : openScene(game, { props: props as Scene.Props<D> }, options)
+}
+
+/** Start a fresh scoped runtime from committed simulation data, without re-running init or replaying effects. */
+export function restore<S extends Scene.Any, I extends S, E, R, P>(
+  game: Composition<S, I, E, R, P>, checkpoint: string, options?: RestoreOptions
+): Effect.Effect<Match<S, E, P>, InvalidCheckpoint | P, R | Scope.Scope>
+export function restore<D extends Scene.Spec, E, R>(
+  game: Game<D, E, R>, checkpoint: string, options?: RestoreOptions
+): Effect.Effect<Session<D, E>, InvalidCheckpoint, R | Scope.Scope>
+export function restore<S extends Scene.Any, I extends S, D extends Scene.Spec, E, R, P>(
+  game: Composition<S, I, E, R, P> | Game<D, E, R>, checkpoint: string, options: RestoreOptions = {}
+) {
+  return game instanceof Composition
+    ? Effect.flatMap(restoreStack(game.definition, checkpoint), start => openMatch(game, start, options))
+    : Effect.flatMap(game.scene.restore(checkpoint), state => openScene(game, { state }, options))
 }
 
 function openScene<D extends Scene.Spec, E, R>(
   game: Game<D, E, R>,
-  props: Scene.Props<D>,
-  options: Options = {}
+  start: { readonly props: Scene.Props<D> } | { readonly state: Scene.State<D> },
+  options: Options
 ): Effect.Effect<Session<D, E>, never, R | Scope.Scope> {
   return Effect.gen(function*() {
     const { scene, policies } = game
     const initial = [...game.initialization] as Scene.InitialArgs<D>
     initial[0] = { ...initial[0], ...options }
-    let state = scene.initial(props, ...initial)
+    let state = "state" in start ? start.state : scene.initial(start.props, ...initial)
     const input = inbox<Scene.Intent<D>, Outcome<D>>(capacity(options.inputCapacity ?? 256))
     const observers = observations<Scene.State<D>, Confirmed<D>>(() => state, capacity(options.eventCapacity ?? 256))
     const match = yield* runtime<E, R>(options.policyCapacity ?? 64, () => {

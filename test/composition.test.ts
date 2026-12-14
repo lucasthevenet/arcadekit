@@ -121,6 +121,7 @@ test("a failure in one sibling commits no tickets, events or policies from anoth
     yield* match.transition(Scene.parallel(broken, {}))
     yield* match.step()
     const events = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
+    const prior = yield* match.checkpoint
     const ticket = yield* match.send(Lobby, new Start({ runId: "a" }))
     const failed = yield* Effect.flip(match.step())
     assert.ok(failed instanceof Game.TickFailed)
@@ -129,6 +130,7 @@ test("a failure in one sibling commits no tickets, events or policies from anoth
     assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Game.Closed)
     assert.deepEqual(yield* Fiber.join(events), [])
     assert.equal(published, false)
+    assert.equal(yield* match.checkpoint, prior)
   })))
 
 test("invalid topology and duplicate routes fail early", () => {

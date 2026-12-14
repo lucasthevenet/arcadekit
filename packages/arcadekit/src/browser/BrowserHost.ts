@@ -8,10 +8,11 @@ import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import { CanvasUnavailable } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
-import { composed, single } from "./drivers.js"
+import { composed, single, type Start } from "./drivers.js"
 
 export { CanvasUnavailable }
 export type Options = Tick.Options & Game.Options
+export type RestoreOptions = Tick.Options & Game.RestoreOptions
 export type RuntimeError = Game.TickFailed | Game.InputFull | Game.PolicyBusy | Game.Closed | Game.Inactive
 
 export type Handle<D extends Scene.Spec, E> =
@@ -50,6 +51,29 @@ export function mountEffect<D extends Scene.Spec, E, R, H, N, F, S extends Scene
   canvas: HTMLCanvasElement,
   options: Options = {}
 ) {
+  return start(screen, { props }, canvas, options)
+}
+
+/** Mount a checkpoint on a new surface with fresh controls, assets and frame timing. */
+export function restore<
+  D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never
+>(
+  screen: Surface<D, S, I, E, R, P, H, N, F>, checkpoint: string, canvas: HTMLCanvasElement, options?: RestoreOptions
+): Effect.Effect<
+  [S] extends [never] ? Handle<D, E> : MatchHandle<S, E, P>, Game.InvalidCheckpoint | CanvasUnavailable | P | F, Scope.Scope | R
+>
+export function restore<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
+  screen: Surface<D, S, I, E, R, P, H, N, F>, checkpoint: string, canvas: HTMLCanvasElement, options: RestoreOptions = {}
+) {
+  return start(screen, { checkpoint }, canvas, options)
+}
+
+function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
+  screen: Surface<D, S, I, E, R, P, H, N, F>,
+  source: Start<Scene.Props<D> | Scene.Props<I["spec"]>>,
+  canvas: HTMLCanvasElement,
+  options: Options
+) {
   return Effect.gen(function*() {
     const win = canvas.ownerDocument.defaultView
     if (!win) return yield* Effect.fail(new CanvasUnavailable())
@@ -59,8 +83,8 @@ export function mountEffect<D extends Scene.Spec, E, R, H, N, F, S extends Scene
       const fade = "views" in screen ? screen.crossfadeMs ?? 0 : 0
       const device = yield* screen.adapter.open(canvas, size, fade)
       const driver = "views" in screen
-        ? yield* composed(screen, props as Scene.Props<I["spec"]>, canvas, options)
-        : yield* single(screen, props as Scene.Props<D>, canvas, options)
+        ? yield* composed(screen, source as Start<Scene.Props<I["spec"]>>, canvas, options)
+        : yield* single(screen, source as Start<Scene.Props<D>>, canvas, options)
       driver.draw(device, { steps: 0, alpha: 0, dropped: 0, backlog: 0 }, 0, size)
       return { driver, device }
     }).pipe(Scope.provide(lifetime), Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))

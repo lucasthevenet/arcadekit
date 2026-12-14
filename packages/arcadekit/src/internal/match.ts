@@ -8,6 +8,7 @@ import {
 } from "../Composition.js"
 import type { Options, Ticket } from "../Game.js"
 import type * as Scene from "../Scene.js"
+import type { Start } from "./checkpoint.js"
 import { Closed, InputFull, PolicyBusy } from "./errors.js"
 import { foreground, members, simulate, type Frame, type Slot } from "./layers.js"
 import { observations } from "./observations.js"
@@ -20,17 +21,17 @@ interface Staged<S extends Scene.Any> {
 }
 
 export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
-  game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options: Options
+  game: Composition<S, I, E, R, P>, start: Start<S, I>, options: Options
 ): Effect.Effect<Match<S, E, P>, P, R | Scope.Scope> {
   return Effect.gen(function*() {
     const inputLimit = capacity(options.inputCapacity ?? 256)
     const eventLimit = capacity(options.eventCapacity ?? 256)
     const policyLimit = capacity(options.policyCapacity ?? 64)
     const owner = yield* Scope.fork(yield* Effect.scope)
-    const tree = yield* transitions(game, props, options, inputLimit, owner).pipe(
+    const tree = yield* transitions(game, start, inputLimit, owner).pipe(
       Effect.onError(cause => Scope.close(owner, Exit.failCause(cause)))
     )
-    let tick = 0
+    let tick = "tick" in start ? start.tick : 0
 
     function snapshot(): Snapshot<S, P> {
       const current = foreground(tree.stack)
@@ -149,6 +150,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),
       changes: observers.changes,
       events: observers.events,
+      checkpoint: Effect.sync(() => tree.checkpoint(tick)),
       stop: match.stop,
       awaitExit: match.awaitExit
     }
