@@ -31,7 +31,7 @@ The [asset example](examples/play-assets.ts) verifies and loads a course, clears
 
 The [audio example](examples/play-audio.ts) runs the same race cues on a silent mixer and reports what played. The [browser example](examples/feedback-canvas.ts) adds Web Audio and an Effect UI control.
 
-To try this branch in another app, run `npm pack` here for the core, then install the resulting tarball alongside `effect@^4.2.1`. Use `npm pack --workspace @arcadekit/pixi` or `npm pack --workspace @arcadekit/three` to pack one renderer. Install its tarball alongside the matching core and renderer peer. `npm pack --workspaces --include-workspace-root` builds all packages.
+To try this branch in another app, run `npm pack` here for the core, then install the resulting tarball alongside `effect@^4.2.1`. To pack a renderer, run `npm pack --workspace @arcadekit/vgpu` with the desired workspace name. Install its tarball alongside the matching core and renderer peer. `npm pack --workspaces --include-workspace-root` builds all packages.
 
 | Import | Use |
 | --- | --- |
@@ -45,6 +45,7 @@ To try this branch in another app, run `npm pack` here for the core, then instal
 | `arcadekit/browser` | Canvas 2D views, keyboard input, Web Audio and a scoped animation loop |
 | `@arcadekit/pixi` | Optional PixiJS views, sprite frames, text, graphics and particle batches |
 | `@arcadekit/three` | Optional Three.js views, cameras, lights, meshes, instancing and glTF |
+| `@arcadekit/vgpu` | WebGPU views, batched 2D graphics, WGSL effects and custom draws |
 
 ## A first scene
 
@@ -95,7 +96,7 @@ Use `mount` with a canvas in a browser app and click or tab into it to steer. Th
 
 The clock rounds absolute timestamps to microseconds. The local default runs up to five ticks per frame, discards any excess elapsed time and reports the dropped count to the view. Use `{ backlog: "retain" }` to catch up across frames. Drawing interpolates between the last two committed states.
 
-### Draw with PixiJS or Three.js
+### Draw with PixiJS, Three.js or vgpu
 
 Import the renderer from its scoped package. The former `arcadekit/pixi` and `arcadekit/three` subpaths have been removed. Canvas and headless apps only need the core and Effect.
 
@@ -103,18 +104,25 @@ Import the renderer from its scoped package. The former `arcadekit/pixi` and `ar
 | --- | --- |
 | [`@arcadekit/pixi`](packages/pixi) | `pixi.js@8.23.0` |
 | [`@arcadekit/three`](packages/three) | `three@0.187.0` and `@types/three@0.187.0` for TypeScript |
+| [`@arcadekit/vgpu`](packages/vgpu) | `vgpu@0.6.0` in a WebGPU-capable browser |
 
-The same `Rink` can draw a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass either screen to `BrowserHost.mountEffect(screen, {}, canvas)`, `BrowserHost.mount` or `BrowserHost.run`.
+The same `Rink` can draw a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass any screen to `BrowserHost.mountEffect(screen, {}, canvas)`, `BrowserHost.mount` or `BrowserHost.run`.
 
 ```ts
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
+import { Vgpu } from "@arcadekit/vgpu"
 
 const bindings = { steer: Input.keys("ArrowLeft", "ArrowRight") }
 const side = Pixi.scene(Rink).make({
   size: [320, 180], bindings,
   view: (h, f) => h.container("rink",
     h.circle("skater", { x: f.lerp(m => m.x), y: 90, radius: 8, fill: 0x52dfc4 }))
+})
+
+const webgpu = Vgpu.scene(Rink).make({
+  size: [320, 180], bindings,
+  view: (h, f) => h.circle("skater", { x: f.lerp(m => m.x), y: 90, radius: 8, fill: 0x52dfc4 })
 })
 
 const front = Three.scene(Rink).make({
@@ -128,20 +136,23 @@ const front = Three.scene(Rink).make({
 })
 ```
 
-The [PixiJS](examples/pixi-circuit.ts) and [Three.js](examples/three-circuit.ts) versions of Coral Loop share one game, course and restart transition. Import `play` from either example and run `Effect.runFork(play(canvas))` on localhost or HTTPS. Focus the canvas and press Space to restart. Interrupt the fiber to close the host.
+The [PixiJS](examples/pixi-circuit.ts), [Three.js](examples/three-circuit.ts) and [vgpu](examples/vgpu-circuit.ts) versions of Coral Loop share one game, course and restart transition. Import `play` from any example and run `Effect.runFork(play(canvas))` on localhost or HTTPS. Focus the canvas and press Space to restart. Interrupt the fiber to close the host.
 
-**Keys and ownership.** Return a node or an array of nodes. Keys must be unique among siblings. Each visible scene instance has its own tree. A compatible node at the same key keeps its native object across frames and sibling reordering. Changing its kind, removing it or replacing the scene retires that object. Sleeping scenes keep their asset leases and rebuild their trees on wake.
+**Keys and ownership.** Return a node or an array of nodes. Keys must be unique among siblings. PixiJS and Three.js keep a native tree per visible scene instance. Compatible nodes retain their native objects across frames and sibling reordering. Changing a node's kind, removing it or replacing the scene retires that object. The vgpu adapter uses a flat draw list with keyed shader bindings per scene. Sleeping scenes keep their asset leases and rebuild their views on wake.
 
 - `Pixi` draws `rect`, `circle`, `text`, `sprite` and `batch` nodes inside containers. Register a bitmap with `Pixi.scene(Rink).withAssets({ car: Asset.texture("/car.png") })` and draw `h.sprite("car", f.assets.car, { frame: [0, 0, 24, 16] })`. The asset store owns the bitmap. Use `Pixi.configure({ scaleMode: "nearest" })` for pixel art. Native Pixi textures retain their own sampling and ownership.
 - `Three` supports one perspective or orthographic camera per panel, defaulting to a perspective camera at `[0, 0, 5]`. Boxes, planes and spheres have unit dimensions and use unlit materials unless `lit: true`. Add ambient, directional or point lights as needed. Supply your own geometry and material to `h.mesh` or `h.instances` and dispose them after their last use.
 - `Three.gltf("/car.glb")` loads a self-contained GLB or embedded glTF with the asset store. Use it in `withAssets` and pass `f.assets.car` to `h.model`. Instances have separate transforms and skeletons. The store releases shared geometry, materials and textures on eviction. External image and buffer URLs fail at decode. The store accounts for the encoded byte length. GPU memory and decoded model sizes are outside that estimate.
-- For large groups, write directly into retained particles with `h.batch(key, image, count, (particle, i) => { ... })` or instance transforms with `h.instances(key, geometry, material, count, (matrix, i) => { ... })`. Write all changing particle fields each frame. The instance callback gets a scratch matrix reset to identity for each index.
+- [`Vgpu`](packages/vgpu/README.md) submits one WebGPU frame with panels in scene order. It batches adjacent rectangles, circles and sprites sharing an image. Use `h.batch(key, image, count, write)` for explicit instance data, with `null` as the image for solid rectangles. Use `h.effect` for a prepared WGSL fragment shader or `h.draw` for a custom vgpu draw. The example uses `prepareShader` from `@vgpu/wgsl/prepare`. The built-in shapes require no shader loader.
+- For large groups in PixiJS and Three.js, write directly into retained particles with `h.batch(key, image, count, (particle, i) => { ... })` or instance transforms with `h.instances(key, geometry, material, count, (matrix, i) => { ... })`. Write all changing particle fields each frame. The instance callback gets a scratch matrix reset to identity for each index.
 
-**Surface lifetime.** The browser host drives one game clock. `yield* handle.resize([width, height])` updates the logical `frame.size` for subsequent views without changing the game. `Pixi.configure` and `Three.configure` accept `pixelRatio` (default 1), `background`, `antialias` and a synchronous `beforeRender` hook. The hook receives `(stage, renderer)` in PixiJS or `(scene, camera, renderer)` per panel in Three.js. Native references can change on remount or WebGL restoration. Keep them out of game state.
+**Surface lifetime.** The browser host drives one game clock. `yield* handle.resize([width, height])` updates the logical `frame.size` for subsequent views without changing the game. `Pixi.configure`, `Three.configure` and `Vgpu.configure` accept `pixelRatio` (default 1), `background`, `antialias` and a synchronous `beforeRender` hook. The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` per panel in Three.js or `(gpu, surface)` in vgpu. Native references can change on remount or recovery. Keep them out of game state.
 
-WebGL startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context loss the game continues ticking and presentation pauses. The next frame after restoration rebuilds the visible tree from the latest state. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device implementing `resize` and `present`.
+WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device implementing `resize` and `present`.
 
-Run `npm run test:renderers` with Chromium at `/usr/bin/chromium` or set `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, resize, five forced context losses and same-canvas remounts. `npm test` runs the type checks and headless suite independently. PixiJS 8.23's bitmap font declarations conflict with `exactOptionalPropertyTypes`. This checkout applies `skipLibCheck` only to the PixiJS build and its fixtures. If TypeScript reports an error in PixiJS’s `AbstractBitmapFont.d.ts`, enable `skipLibCheck` in the project that imports PixiJS.
+Run `npm run test:renderers` with Chromium at `/usr/bin/chromium` or set `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, resize, five forced losses per renderer and same-canvas remounts. `npm test` runs the type checks and headless suite independently.
+
+PixiJS 8.23's bitmap font declarations and vgpu 0.6's optional depth declarations conflict with `exactOptionalPropertyTypes`. The wgpu-matrix declarations also contain extensionless ESM imports. This checkout applies `skipLibCheck` to the PixiJS and vgpu workspaces and their fixtures. Projects encountering those dependency errors can use the same workaround.
 
 ## Decisions and facts
 
@@ -253,7 +264,7 @@ A browser driver advances automatically. Watch `snapshot.pending` and `snapshot.
 
 [The Canvas example](examples/relay-canvas.ts) supplies a typed view for every registered scene using `Canvas.game(Relay).make({ size, views })`. In a browser app, start `Effect.runFork(play(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
 
-Only the active foreground scene receives keyboard input. Use `onPress` for actions and `onTransition` for local shortcuts. Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.
+Only the active foreground scene receives keyboard input. Use `onPress` for actions and `onTransition` for local shortcuts. Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL and WebGPU adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.
 
 ## Load assets
 

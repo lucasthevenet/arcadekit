@@ -1,0 +1,38 @@
+{
+  "name": "@arcadekit/vgpu",
+  "version": "1.0.0-alpha.0",
+  "description": "WebGPU renderer for Arcadekit using vgpu",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/vgpu"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node prepare.mjs",
+    "prepack": "npm --prefix ../.. run build:core && npm run build"
+  },
+  "peerDependencies": {
+    "arcadekit": "1.0.0-alpha.0",
+    "effect": "^4.2.1",
+    "vgpu": "^0.6.0"
+  },
+  "devDependencies": {
+    "arcadekit": "file:../..",
+    "@vgpu/wgsl": "0.6.0",
+    "@webgpu/types": "0.1.74",
+    "vgpu": "0.6.0"
+  }
+}
