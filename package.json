@@ -1,76 +1,24 @@
 {
-  "name": "arcadekit",
-  "version": "1.0.0-alpha.0",
-  "description": "Typed, deterministic game scenes and scoped runtimes for Effect",
+  "name": "arcadekit-workspace",
+  "private": true,
   "type": "module",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/lucasthevenet/arcadekit.git"
-  },
-  "sideEffects": false,
   "workspaces": ["packages/*"],
-  "files": ["dist"],
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./testing": {
-      "types": "./dist/testing/index.d.ts",
-      "import": "./dist/testing/index.js"
-    },
-    "./ecs": {
-      "types": "./dist/ecs/index.d.ts",
-      "import": "./dist/ecs/index.js"
-    },
-    "./assets": {
-      "types": "./dist/assets/index.d.ts",
-      "import": "./dist/assets/index.js"
-    },
-    "./ui": {
-      "types": "./dist/ui/index.d.ts",
-      "import": "./dist/ui/index.js"
-    },
-    "./audio": {
-      "types": "./dist/audio/index.d.ts",
-      "import": "./dist/audio/index.js"
-    },
-    "./physics2d": {
-      "types": "./dist/physics2d/index.d.ts",
-      "import": "./dist/physics2d/index.js"
-    },
-    "./browser": {
-      "types": "./dist/browser/index.d.ts",
-      "import": "./dist/browser/index.js"
-    }
-  },
   "scripts": {
-    "build:core": "tsc -p tsconfig.json",
-    "build": "npm run build:core && npm run build --workspaces",
-    "example": "npm run build && node examples/play.ts",
-    "example:relay": "npm run build && node examples/play-relay.ts",
-    "example:ecs": "npm run build && node examples/play-couriers.ts",
-    "example:physics": "npm run build && node examples/play-physics.ts",
-    "example:assets": "npm run build && node examples/play-assets.ts",
-    "example:audio": "npm run build && node examples/play-audio.ts",
-    "bench:ecs": "npm run build && node bench/ecs.ts",
-    "bench:physics": "npm run build && node bench/run-physics2d.ts",
+    "build:core": "npm run build --workspace arcadekit",
+    "build": "npm run build --workspaces",
+    "example": "npm run build:core && node examples/play.ts",
+    "example:relay": "npm run build:core && node examples/play-relay.ts",
+    "example:ecs": "npm run build:core && node examples/play-couriers.ts",
+    "example:physics": "npm run build:core && node examples/play-physics.ts",
+    "example:assets": "npm run build:core && node examples/play-assets.ts",
+    "example:audio": "npm run build:core && node examples/play-audio.ts",
+    "bench:ecs": "npm run build:core && node bench/ecs.ts",
+    "bench:physics": "npm run build:core && node bench/run-physics2d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
-    "test:renderers": "npm run build && node test/renderers.mjs",
-    "prepack": "npm run build:core"
-  },
-  "peerDependencies": {
-    "@dimforge/rapier2d-compat": "0.21.0",
-    "effect": "^4.2.1"
-  },
-  "peerDependenciesMeta": {
-    "@dimforge/rapier2d-compat": { "optional": true }
+    "test:renderers": "npm run build && node test/renderers.mjs"
   },
   "devDependencies": {
-    "@dimforge/rapier2d-compat": "0.21.0",
     "@types/node": "^24.19.5",
-    "effect": "4.2.1",
     "esbuild": "0.25.12",
     "playwright-core": "1.62.1",
     "typescript": "7.0.2"

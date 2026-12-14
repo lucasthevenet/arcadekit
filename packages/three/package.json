@@ -21,8 +21,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "prepack": "npm --prefix ../.. run build:core && npm run build"
+    "build": "tsc -b",
+    "prepack": "npm run build"
   },
   "peerDependencies": {
     "arcadekit": "1.0.0-alpha.0",
@@ -30,7 +30,6 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "arcadekit": "file:../..",
     "@types/three": "0.187.0",
     "three": "0.187.0"
   }

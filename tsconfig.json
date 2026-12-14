@@ -11,10 +11,14 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "verbatimModuleSyntax": true,
-    "declaration": true,
-    "rootDir": "src",
-    "outDir": "dist",
+    "composite": true,
     "noEmitOnError": true
   },
-  "include": ["src"]
+  "files": [],
+  "references": [
+    { "path": "packages/arcadekit" },
+    { "path": "packages/pixi" },
+    { "path": "packages/three" },
+    { "path": "packages/vgpu" }
+  ]
 }
