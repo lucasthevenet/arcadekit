@@ -10,6 +10,7 @@
     "example:relay": "npm run build:core && node examples/play-relay.ts",
     "example:save": "npm run build:core && node examples/play-save.ts",
     "example:replay": "npm run build:core && node examples/play-replay.ts",
+    "example:inspector": "npm run build:core && node examples/play-inspector.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
     "example:physics": "npm run build:core && node examples/play-physics.ts",
     "example:assets": "npm run build:core && node examples/play-assets.ts",
@@ -19,7 +20,8 @@
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
     "test:renderers": "npm run build && node test/renderers.mjs",
     "test:save": "npm run build:core && node test/save.mjs",
-    "test:replay": "npm run build:core && node test/replay.mjs"
+    "test:replay": "npm run build:core && node test/replay.mjs",
+    "test:inspector": "npm run build:core && node test/inspector.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

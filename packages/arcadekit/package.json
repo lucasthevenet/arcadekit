@@ -39,6 +39,10 @@
       "types": "./dist/replay/index.d.ts",
       "import": "./dist/replay/index.js"
     },
+    "./inspector": {
+      "types": "./dist/inspector/index.d.ts",
+      "import": "./dist/inspector/index.js"
+    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui/index.js"

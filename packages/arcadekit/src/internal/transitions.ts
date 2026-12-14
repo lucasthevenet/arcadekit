@@ -160,6 +160,15 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       get last() { return last },
       get applied() { return applied },
       checkpoint: (tick: number) => checkpoint(game.definition, stack, { tick, seed, lastId, lastKey }),
+      capture(tick: number) {
+        // Do not retain mutable slots, scopes or inboxes in a historical snapshot.
+        const counters = { tick, seed, lastId, lastKey }
+        const saved = stack.map(group => ({
+          below: group.below,
+          members: group.members.map(({ slot: { id, scene, state }, status }) => ({ slot: { id, scene, state }, status }))
+        }))
+        return () => checkpoint(game.definition, saved, counters)
+      },
       request,
       commit,
       close() {

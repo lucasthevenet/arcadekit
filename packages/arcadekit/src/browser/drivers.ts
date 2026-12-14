@@ -4,7 +4,7 @@ import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import type * as Renderer from "./Renderer.js"
 import { keyboard } from "./keyboard.js"
-import { Trace } from "../internal/trace.js"
+import { Trace, type Sample } from "../internal/trace.js"
 
 type Options = Tick.Options & Game.Options
 export type Start<Props> = { readonly props: Props } | { readonly checkpoint: string }
@@ -58,8 +58,9 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
     const { scene, read, changes, events, send, checkpoint } = session
     return {
       clock, tick, session, keys, handle: { scene, read, changes, events, send, checkpoint, [Trace]: session[Trace] },
-      draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size) {
-        const frame = interpolate(current, previous, timing, size)
+      draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
+        const shown = preview ? preview.scenes[0]!.state as Scene.State<D> : current
+        const frame = interpolate(shown, preview ? shown : previous, timing, size)
         device.present([batch(0, screen, screen.adapter.draw, frame, assets)], 0, now)
       }
     }
@@ -105,16 +106,18 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     const { read, changes, events, send, transition, checkpoint } = session
     return {
       clock, tick, session, keys, handle: { read, changes, events, send, transition, checkpoint, [Trace]: session[Trace] },
-      draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size) {
+      draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const batches: Renderer.Batch<N>[] = []
-        for (const entry of current.scenes) {
+        // A historical view may only borrow resources from instances still owned by the host.
+        const shown = preview && preview.scenes.every(p => current.scenes.some(s => s.id === p.id)) ? preview : current
+        for (const entry of shown.scenes as readonly Game.Instance<S>[]) {
           if (entry.status === "sleeping") continue
           const prior = previous.scenes.find(s => s.id === entry.id)
-          const from = entry.status === "active" && prior?.status === "active" ? prior.state : entry.state
+          const from = !preview && entry.status === "active" && prior?.status === "active" ? prior.state : entry.state
           const frame = interpolate<S["spec"]>(entry.state, from, timing, size)
           batches.push(batch(entry.id, panel(entry), screen.adapter.draw, frame, binding?.assets.get(entry.id)))
         }
-        device.present(batches, current.current.id, now)
+        device.present(batches, shown.current.id, now)
       }
     }
   })

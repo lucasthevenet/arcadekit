@@ -24,6 +24,16 @@ export interface Plan<V = unknown, W = unknown> {
     readonly begin: (previous?: unknown) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown
     readonly decode: (data: unknown) => V
+    readonly inspect?: (view: unknown, index?: number) => {
+      readonly size: number
+      readonly entity: { readonly index: number; readonly generation: number } | undefined
+      readonly previous: number | undefined
+      readonly next: number | undefined
+      readonly components: Readonly<Record<string, unknown>>
+      readonly relations: Readonly<Record<string, unknown>>
+      readonly resources: Readonly<Record<string, unknown>>
+      readonly systems: readonly { readonly name: string; readonly phase: string; readonly every: number }[]
+    }
   }
 }
 

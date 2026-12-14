@@ -9,7 +9,8 @@ import * as Tick from "../Tick.js"
 import { CanvasUnavailable } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
 import { composed, single, type Start } from "./drivers.js"
-import type { Source } from "../internal/trace.js"
+import { Host, type Controlled } from "./controls.js"
+import type { Sample, Source } from "../internal/trace.js"
 
 export { CanvasUnavailable }
 export type Options = Tick.Options & Game.Options
@@ -17,13 +18,13 @@ export type RestoreOptions = Tick.Options & Game.RestoreOptions
 export type RuntimeError = Game.TickFailed | Game.InputFull | Game.PolicyBusy | Game.Closed | Game.Inactive
 
 export type Handle<D extends Scene.Spec, E> =
-  Pick<Game.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & {
+  Pick<Game.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
 
 export type MatchHandle<S extends Scene.Any, E, P> =
-  Omit<Game.Match<S, E, P>, "step" | "awaitExit"> & {
+  Omit<Game.Match<S, E, P>, "step" | "awaitExit"> & Controlled & {
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
@@ -90,13 +91,45 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
       return { driver, device }
     }).pipe(Scope.provide(lifetime), Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
     const { session, clock, draw } = driver
+    let paused = false
+    let requested = 0
+    let preview: Sample | undefined
+    const control: Controlled[typeof Host] = {
+      canvas,
+      get paused() { return paused },
+      get closed() { return lifetime.state._tag === "Closed" },
+      hold(sample) {
+        if (!paused) driver.keys.suspend(true)
+        paused = true
+        requested = 0
+        preview = sample
+      },
+      step() {
+        if (paused && !preview) requested++
+      },
+      resume() {
+        if (!paused) return
+        driver.keys.suspend(false)
+        paused = false
+        requested = 0
+        preview = undefined
+      }
+    }
     const next = animationFrame(win)
     const frame = Effect.gen(function*() {
       const time = yield* next
       if (canvas.ownerDocument.hidden) return
-      const timing = clock.advance(time)
-      for (let i = 0; i < timing.steps; i++) yield* driver.tick
-      draw(device, timing, time, size)
+      if (paused) {
+        if (requested > 0) {
+          requested--
+          yield* driver.tick
+        }
+        draw(device, { steps: 0, alpha: 1, dropped: 0, backlog: 0 }, time, size, preview)
+      } else {
+        const timing = clock.advance(time)
+        for (let i = 0; i < timing.steps && !paused; i++) yield* driver.tick
+        draw(device, timing, time, size)
+      }
     })
     const loop = yield* Effect.forkScoped(
       Effect.raceFirst(Effect.forever(frame), session.awaitExit).pipe(
@@ -106,6 +139,7 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
     )
     return {
       ...driver.handle,
+      [Host]: control,
       resize: (next: Renderer.Size) => Effect.sync(() => {
         if (lifetime.state._tag === "Closed") return
         Renderer.checkSize(next)

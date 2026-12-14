@@ -17,8 +17,9 @@ export function keyboard<D extends Scene.Spec, T = never>(
   const held = new Set<string>()
   const pending: Array<{ action: Scene.Intent<D> } | { transition: T }> = []
   let overflow = false
+  let suspended = false
   const down = (e: KeyboardEvent) => {
-    if (e.ctrlKey || e.altKey || e.metaKey || !codes.has(e.code)) return
+    if (suspended || e.ctrlKey || e.altKey || e.metaKey || !codes.has(e.code)) return
     e.preventDefault()
     if (e.repeat || held.has(e.code)) return
     held.add(e.code)
@@ -66,6 +67,10 @@ export function keyboard<D extends Scene.Spec, T = never>(
 
   return {
     bind,
+    suspend(value: boolean) {
+      suspended = value
+      clear()
+    },
     sample() {
       const input = Object.fromEntries(bindings.map(([name, b]) => [name, b._tag === "Keys"
         ? Number(held.has(b.positive)) - Number(held.has(b.negative))

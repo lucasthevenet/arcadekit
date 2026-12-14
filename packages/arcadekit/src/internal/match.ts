@@ -42,7 +42,10 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     }
 
     let state = snapshot()
-    const commits = trace(() => tree.checkpoint(tick), () => tree.pending)
+    const commits = trace(() => tree.checkpoint(tick), () => ({
+      name: game.definition.name, tick, current: state.current, scenes: state.scenes,
+      pending: tree.pending, checkpoint: tree.capture(tick)
+    }), () => tree.pending)
     const observers = observations<Snapshot<S, P>, MatchEvent<S>>(() => state, eventLimit)
     const match = yield* runtime<E, R>(policyLimit, () => {
       observers.close()

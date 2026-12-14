@@ -141,7 +141,36 @@ export function define<const C extends Component.Any, const R extends Resource.A
     "~arcadekit/World": Object.freeze({
       validate: scheduler.validate, begin,
       encode: (state: unknown) => checkpoint.encode(lookup(state)),
-      decode: (raw: unknown) => publish(checkpoint.decode(raw))
+      decode: (raw: unknown) => publish(checkpoint.decode(raw)),
+      inspect(view, index) {
+        const store = lookup(view)
+        const { ids, size } = store.roster
+        function find(start: number, step: number) {
+          for (let i = start; i >= 0 && i < ids.length; i += step) if (ids[i]) return ids[i]
+        }
+        const entity = index === undefined ? find(0, 1) : ids[index]
+        const position = index ?? entity?.index ?? 0
+        const fields: Array<[string, unknown]> = []
+        const links: Array<[string, unknown]> = []
+        if (entity) {
+          for (const c of components) {
+            const data = table(store, c)
+            if (data.present[entity.index]) fields.push([c.name, read(data, c, entity.index)])
+          }
+          for (const relation of relations) {
+            const targets = related(store, entity, relation, "forward")
+            const sources = related(store, entity, relation, "reverse")
+            if (sources.length || targets.length) links.push([relation.name, { sources, targets }])
+          }
+        }
+        return {
+          size, entity, components: Object.fromEntries(fields), relations: Object.fromEntries(links),
+          previous: find(Math.min(position - 1, ids.length - 1), -1)?.index,
+          next: find(position + 1, 1)?.index,
+          resources: Object.fromEntries(resources.map(r => [r.name, store.resources.get(r)])),
+          systems: scheduler.plan.map(({ name, spec }) => ({ name, phase: spec.phase, every: spec.every ?? 1 }))
+        }
+      }
     })
   }
   return Object.freeze(world)
