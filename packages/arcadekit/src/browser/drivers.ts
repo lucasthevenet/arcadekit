@@ -4,6 +4,7 @@ import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import type * as Renderer from "./Renderer.js"
 import { keyboard } from "./keyboard.js"
+import { Trace } from "../internal/trace.js"
 
 type Options = Tick.Options & Game.Options
 export type Start<Props> = { readonly props: Props } | { readonly checkpoint: string }
@@ -56,7 +57,7 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
     })
     const { scene, read, changes, events, send, checkpoint } = session
     return {
-      clock, tick, session, keys, handle: { scene, read, changes, events, send, checkpoint },
+      clock, tick, session, keys, handle: { scene, read, changes, events, send, checkpoint, [Trace]: session[Trace] },
       draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size) {
         const frame = interpolate(current, previous, timing, size)
         device.present([batch(0, screen, screen.adapter.draw, frame, assets)], 0, now)
@@ -103,7 +104,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     })
     const { read, changes, events, send, transition, checkpoint } = session
     return {
-      clock, tick, session, keys, handle: { read, changes, events, send, transition, checkpoint },
+      clock, tick, session, keys, handle: { read, changes, events, send, transition, checkpoint, [Trace]: session[Trace] },
       draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size) {
         const batches: Renderer.Batch<N>[] = []
         for (const entry of current.scenes) {

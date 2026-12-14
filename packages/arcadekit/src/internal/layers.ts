@@ -1,59 +1,65 @@
 import type * as Scope from "effect/Scope"
+import type { Definition, Instance } from "../Composition.js"
 import type * as Scene from "../Scene.js"
-import { inbox } from "./runtime.js"
+import type { inbox } from "./runtime.js"
 
 // State is opaque while handling a heterogeneous stack. Only its declaring scene
 // reads it, and instance identity stays attached to every frame and input queue.
-interface State {
+export interface State {
   readonly tick: number
 }
 
 export interface Frame {
   readonly state: State
+  readonly input: Readonly<Record<string, number | boolean>>
   readonly events: readonly { readonly _tag: string }[]
   readonly receipts: readonly unknown[]
 }
 
-export interface Slot<S extends Scene.Any> {
+export interface Participant<S extends Scene.Any> {
   readonly id: number
   readonly scene: S
-  readonly scope: Scope.Closeable
-  readonly input: ReturnType<typeof inbox<unknown, unknown>>
   state: State
 }
 
-export function create<S extends Scene.Any>(
-  scene: S, props: unknown, scope: Scope.Closeable, id: number, limit: number,
+export interface Slot<S extends Scene.Any> extends Participant<S> {
+  readonly scope: Scope.Closeable
+  readonly input: ReturnType<typeof inbox<unknown, unknown>>
+}
+
+export function initialize<S extends Scene.Any>(
+  scene: S, props: unknown, id: number,
   options: { readonly seed?: number; readonly prepared?: unknown }
-): Slot<S> {
+): Participant<S> {
   const initial = scene.initial as unknown as (props: unknown, args: typeof options) => State
-  return { id, scene, scope, input: inbox(limit), state: initial(props, options) }
+  return { id, scene, state: initial(props, options) }
 }
 
-export function simulate<S extends Scene.Any>(slot: Slot<S>, input: unknown): Frame {
-  const step = slot.scene.step as unknown as (previous: State, batch: { actions: unknown[]; input: unknown }) => Frame
-  return step(slot.state, { actions: slot.input.actions, input })
+export function simulate(slot: Participant<Scene.Any>, actions: readonly unknown[], input: unknown): Frame {
+  const step = slot.scene.step as unknown as (previous: State, batch: { actions: readonly unknown[]; input: unknown }) => Frame
+  return step(slot.state, { actions, input })
 }
 
-interface Member<S extends Scene.Any> {
-  readonly slot: Slot<S>
+interface Member<T> {
+  readonly slot: T
   readonly status: Scene.Status
 }
 
-export interface Layer<S extends Scene.Any> {
-  readonly members: readonly Member<S>[]
+interface Layer<T> {
+  readonly members: readonly Member<T>[]
   readonly below: Scene.Below
 }
 
-export type Stack<S extends Scene.Any> = readonly Layer<S>[]
+export type Layers<T> = readonly Layer<T>[]
+export type Stack<S extends Scene.Any> = Layers<Slot<S>>
 
-export function layer<S extends Scene.Any>(slot: Slot<S>, below: Scene.Below = "pause"): Layer<S> {
+export function layer<T>(slot: T, below: Scene.Below = "pause"): Layer<T> {
   return { members: [{ slot, status: "active" }], below }
 }
 
 /** A covering layer changes effective visibility and activity without overwriting local state. */
-export function members<S extends Scene.Any>(stack: Stack<S>): Member<S>[] {
-  const result: Member<S>[][] = []
+export function members<T>(stack: Layers<T>): Member<T>[] {
+  const result: Member<T>[][] = []
   let cover: Scene.Below = "continue"
   for (let i = stack.length - 1; i >= 0; i--) {
     const group = stack[i]!
@@ -66,15 +72,26 @@ export function members<S extends Scene.Any>(stack: Stack<S>): Member<S>[] {
   return result.reverse().flat()
 }
 
-export function foreground<S extends Scene.Any>(stack: Stack<S>) {
-  return stack.at(-1)!.members[0]!.slot
+export function inspect<S extends Scene.Any>(stack: Layers<Participant<S>>) {
+  const current = stack.at(-1)!.members[0]!.slot
+  const scenes = members(stack).map(({ slot, status }) =>
+    Object.freeze({ id: slot.id, scene: slot.scene, name: slot.scene.spec.name, state: slot.state, status }) as Instance<S>
+  )
+  return { current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes) }
+}
+
+export function decide<S extends Scene.Any>(
+  routes: Definition<S, S>["routes"], scene: S, event: { readonly _tag: string }, frame: Frame
+) {
+  const route = routes?.find(r => r.source === scene && r.tag === event._tag)
+  return route?.decide(event as never, frame.state as never)
 }
 
 /** Pure stack edit. Retained slots keep advancing while the candidate is loading. */
-export function plan<S extends Scene.Any>(stack: Stack<S>, request: Scene.Transition<S>): Stack<S> | {
+export function plan<S extends Scene.Any, T extends Participant<S>>(stack: Layers<T>, request: Scene.Transition<S>): Layers<T> | {
   readonly scene: S
   readonly props: unknown
-  readonly install: (slot: Slot<S>) => Stack<S>
+  readonly install: (slot: T) => Layers<T>
 } {
   const lower = stack.slice(0, -1)
   const top = stack.at(-1)!

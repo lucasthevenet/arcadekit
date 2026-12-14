@@ -253,7 +253,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
           gameplay()
         }
         const state = commit(props, prepared, model, tick, rng.state(), tx?.finish())
-        return Object.freeze({ state, events: Object.freeze(facts), receipts: Object.freeze(receipts) })
+        return Object.freeze({ state, input: sampled, events: Object.freeze(facts), receipts: Object.freeze(receipts) })
       } finally {
         tx?.revoke()
       }

@@ -31,4 +31,6 @@ Capture a single scene or a full match with `yield* handle.checkpoint`. Resume t
 
 Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings and checkpoints. Provide `IndexedDB.layer("my-game")` in the browser or `Save.memory` for headless tests. Writes check the slot revision and keep the previous value for recovery.
 
+Import `Replay` and `Snapshot` from `arcadekit/replay`. Attach `yield* Replay.record(handle)` inside a scope and capture a recording with `yield* recorder.stop`. Use `Replay.verify` to check every retained tick, `Replay.seek` to inspect one, and `Replay.branch` to try different inputs without running the original policies.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.

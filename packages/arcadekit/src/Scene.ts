@@ -99,6 +99,8 @@ export type Receipt<A extends Action.Any> = A extends Action.Any ? {
 
 export interface Frame<D extends Spec> {
   readonly state: State<D>
+  /** The complete input sample consumed by this tick. */
+  readonly input: Controls<D>
   readonly events: ReadonlyArray<Fact<D>>
   readonly receipts: ReadonlyArray<Receipt<Actions<D>>>
 }
@@ -135,6 +137,7 @@ export interface Any {
   readonly spec: Spec
   readonly initial: (...args: never[]) => unknown
   readonly step: (state: never) => unknown
+  readonly decodeAction: (input: unknown) => Effect.Effect<unknown, InvalidAction>
   readonly checkpoint: (state: never) => string
   readonly restore: (checkpoint: string) => Effect.Effect<{ readonly tick: number }, InvalidCheckpoint>
 }
