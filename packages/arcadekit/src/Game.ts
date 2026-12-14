@@ -7,10 +7,11 @@ import type * as Scene from "./Scene.js"
 import { restore as restoreStack } from "./internal/checkpoint.js"
 import { openMatch } from "./internal/match.js"
 import { Composition, type Match } from "./Composition.js"
-import { capacity, inbox, runtime } from "./internal/runtime.js"
+import { capacity, inbox } from "./internal/runtime.js"
+import { confirmation } from "./internal/confirmation.js"
 import { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
-import { observations, type Confirmed } from "./internal/observations.js"
-import { trace, Trace, type Source } from "./internal/trace.js"
+import type { Confirmed } from "./internal/observations.js"
+import { Trace, type Source } from "./internal/trace.js"
 
 export { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed, type Confirmed }
 export * from "./Composition.js"
@@ -121,22 +122,10 @@ function openScene<D extends Scene.Spec, E, R>(
     const { scene, policies } = game
     const initial = [...game.initialization] as Scene.InitialArgs<D>
     initial[0] = { ...initial[0], ...options }
-    let state = "state" in start ? start.state : scene.initial(start.props, ...initial)
+    const state = "state" in start ? start.state : scene.initial(start.props, ...initial)
     const input = inbox<Scene.Intent<D>, Outcome<D>>(capacity(options.inputCapacity ?? 256))
-    const observers = observations<Scene.State<D>, Confirmed<D>>(() => state, capacity(options.eventCapacity ?? 256))
-    const match = yield* runtime<E, R>(options.policyCapacity ?? 64, () => {
-      observers.close()
-      input.close()
-    })
-    const tags = new Set(policies.map(p => p.tag))
-    const commits = trace(() => scene.checkpoint(state), () => {
-      const saved = state
-      const current = { id: 0, scene, name: scene.spec.name, status: "active" as const, state: saved }
-      return {
-        name: scene.spec.name, tick: saved.tick, current, scenes: [current], pending: undefined,
-        checkpoint: () => scene.checkpoint(saved)
-      }
-    })
+    const confirmed = yield* confirmation(scene, policies, state, options, input.close)
+    const { match, observers, commits } = confirmed
 
     function send<A extends Scene.Intent<D>>(action: A) {
       return Effect.suspend<Ticket<For<D, A>>, Closed | InputFull, never>(() => {
@@ -152,23 +141,11 @@ function openScene<D extends Scene.Spec, E, R>(
         if (match.busy) return Effect.fail(new PolicyBusy())
         let frame: Scene.Frame<D>
         try {
-          frame = scene.step(state, { actions: input.actions, input: controls })
+          frame = scene.step(confirmed.state, { actions: input.actions, input: controls })
         } catch (cause) {
-          return match.fail(state.tick + 1, cause)
+          return match.fail(confirmed.state.tick + 1, cause)
         }
-        state = frame.state
-        if (commits.active) commits.publish({ tick: state.tick, frames: [{ slot: { scene, id: 0, state }, frame }] })
-        observers.publish(state, () => frame.events.map((event, index) => Object.freeze({ tick: state.tick, index, event })))
-        if (frame.events.some(event => tags.has(event._tag))) {
-          match.offer(Effect.gen(function*() {
-            for (const [index, event] of frame.events.entries()) {
-              const confirmation = Object.freeze({ instance: 0, tick: frame.state.tick, index })
-              for (const policy of policies) {
-                if (policy.tag === event._tag) yield* policy.run(frame.state, event, confirmation)
-              }
-            }
-          }))
-        }
+        confirmed.publish(frame)
         input.commit(frame.receipts)
         return Effect.succeed(frame)
       })
@@ -180,7 +157,7 @@ function openScene<D extends Scene.Spec, E, R>(
       changes: observers.changes,
       events: observers.events,
       read: <A>(select: (state: Scene.State<D>) => A) =>
-        Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),
+        Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(confirmed.state))),
       [Trace]: commits,
       checkpoint: Effect.sync(commits.checkpoint),
       awaitExit: match.awaitExit,

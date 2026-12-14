@@ -10,7 +10,7 @@ import type { Named } from "./protocol.js"
 const strict = { onExcessProperty: "error" } as const
 const uint32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff
 
-function sync(value: unknown) {
+export function sync(value: unknown) {
   if (Effect.isEffect(value) || (value && typeof value === "object" && "then" in value)) {
     throw new TypeError("Simulation handlers must be synchronous")
   }
