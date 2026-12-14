@@ -19,6 +19,10 @@
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js"
     },
+    "./ecs": {
+      "types": "./dist/ecs/index.d.ts",
+      "import": "./dist/ecs/index.js"
+    },
     "./browser": {
       "types": "./dist/browser/index.d.ts",
       "import": "./dist/browser/index.js"
@@ -28,6 +32,8 @@
     "build": "tsc -p tsconfig.json",
     "example": "npm run build && node examples/play.ts",
     "example:relay": "npm run build && node examples/play-relay.ts",
+    "example:ecs": "npm run build && node examples/play-couriers.ts",
+    "bench:ecs": "npm run build && node bench/ecs.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test test/*.test.ts",
     "prepack": "npm run build"
   },

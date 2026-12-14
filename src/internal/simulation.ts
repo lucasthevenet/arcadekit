@@ -4,6 +4,7 @@ import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import { freeze } from "./data.js"
 import { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./errors.js"
+import type * as World from "./world.js"
 import type { Named } from "./protocol.js"
 
 const strict = { onExcessProperty: "error" } as const
@@ -55,7 +56,7 @@ function randomSource(seed: number) {
 // Erase handler keys only inside dispatch. The declaration and the tag are both checked
 // before invoking a handler because JavaScript callers can bypass the TypeScript API.
 type Message = { readonly _tag: string }
-type Folds<D extends Scene.Spec> = Record<string, (m: Scene.Model<D>, e: Message) => Scene.Model<D>>
+type Folds<D extends Scene.Spec> = Record<string, (m: Scene.Model<D>, e: Message, ctx: Scene.Read<D, World.Write<D>>) => Scene.Model<D>>
 type Decisions<D extends Scene.Spec> = Record<string, (ctx: Scene.Read<D>, a: Message) => unknown>
 
 export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): Scene.Scene<D> {
@@ -63,7 +64,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
   if (!name.trim() || !Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid scene name or version")
   const actionTypes = registry("Action", actions)
   if (actions.length !== actionTypes.size) throw new TypeError("Duplicate action")
-  const eventTypes = registry("Event", [...events, ...actions.flatMap(a => a.events)])
+  const allEvents = [...events, ...actions.flatMap(a => a.events)]
+  const eventTypes = registry("Event", allEvents)
+  const world = spec.world?.["~arcadekit/World"]
+  world?.validate(input, allEvents)
   const { init, step } = rules
   const folds = { ...rules.evolve } as Folds<D>
   const decisions = (rules.decide ?? {}) as Decisions<D>
@@ -82,22 +86,26 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
   const checkModel = Schema.decodeUnknownSync(Schema.toType(spec.model), strict)
   const envelope = Schema.Struct({
     scene: Schema.Literal(name), version: Schema.Literal(version), hz: Schema.Literal(clock.hz),
-    props: propsSchema, model: spec.model, tick: Schema.Int, randomState: Schema.Int
+    props: propsSchema, model: spec.model, tick: Schema.Int, randomState: Schema.Int,
+    world: world ? Schema.Unknown : Schema.optionalKey(Schema.Never)
   })
   const encode = Schema.encodeUnknownSync(envelope, strict)
   const decode = Schema.decodeUnknownSync(envelope, strict)
   const owned = new WeakSet<object>()
 
-  function commit(props: Scene.Props<D>, candidate: unknown, tick: number, randomState: number): Scene.State<D> {
+  function commit(
+    props: Scene.Props<D>, candidate: unknown, tick: number, randomState: number, snapshot: unknown
+  ): Scene.State<D> {
     if (tick < 0 || !Number.isSafeInteger(tick) || !uint32(randomState)) throw new RangeError("Invalid tick or seed")
     sync(candidate)
     // Validate the type side, preserving reference identity for unchanged subtrees.
     checkModel(candidate)
     const model = freeze(candidate) as Scene.Model<D>
+    const view = snapshot as World.Read<D>
     for (const [rule, check] of checks) {
-      if (check(model) !== true) throw new InvariantViolation({ scene: name, tick, rule })
+      if (check(model, view) !== true) throw new InvariantViolation({ scene: name, tick, rule })
     }
-    const state = Object.freeze({ props, model, tick, randomState })
+    const state = Object.freeze({ props, model, tick, randomState, world: view })
     owned.add(state)
     return state
   }
@@ -112,7 +120,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
       if (!uint32(seed)) throw new RangeError("Seed must be an unsigned 32-bit integer")
       const props = freeze(checkProps(rawProps)) as Scene.Props<D>
       const rng = randomSource(seed)
-      return commit(props, init({ props, random: rng.random }), 0, rng.state())
+      const tx = world?.begin()
+      try {
+        const model = init({ props, random: rng.random, world: tx?.writer as World.Write<D> })
+        return commit(props, model, 0, rng.state(), tx?.finish())
+      } finally {
+        tx?.revoke()
+      }
     },
     decodeAction(value) {
       return Effect.try({
@@ -127,7 +141,11 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
     },
     checkpoint(state) {
       verify(state)
-      const data = encode({ ...state, scene: name, version, hz: clock.hz })
+      const { world: snapshot, ...rest } = state
+      const data = encode({
+        ...rest, scene: name, version, hz: clock.hz,
+        ...(world && { world: world.encode(snapshot) })
+      })
       return JSON.stringify(data, (_, value: unknown) => {
         if (typeof value === "number" ? !Number.isFinite(value) :
             value === undefined || typeof value === "function" || typeof value === "symbol") {
@@ -140,7 +158,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
       return Effect.try({
         try: () => {
           const data = decode(JSON.parse(json))
-          return commit(freeze(data.props) as Scene.Props<D>, data.model, data.tick, data.randomState)
+          return commit(freeze(data.props) as Scene.Props<D>, data.model, data.tick, data.randomState, world?.decode(data.world))
         },
         catch: cause => new InvalidCheckpoint({ cause })
       })
@@ -153,55 +171,80 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
       const rng = randomSource(previous.randomState)
       const facts: Scene.Fact<D>[] = []
       const receipts: Scene.Receipt<Scene.Actions<D>>[] = []
+      const tx = world?.begin(previous.world)
+      const reader = tx?.reader as World.Read<D>
+      const writer = tx?.writer as World.Write<D>
       let model = previous.model
 
       const record = (event: Message) => {
         const tag = tagOf(event)
         if (!eventTypes.get(tag)?.check(event)) throw new TypeError(`Invalid event ${tag}`)
         const fact = freeze(event) as Scene.Fact<D>
-        const next = handler(folds, tag)(model, fact)
+        const next = handler(folds, tag)(model, fact, {
+          props, model, tick, input: sampled, dt: clock.dt, world: writer
+        })
         sync(next)
         model = freeze(next)
         facts.push(fact)
         return model as Scene.Next<D>
       }
 
-      for (const action of batch.actions ?? []) {
-        const tag = tagOf(action)
-        const route = routes.get(tag)
-        if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
-        const result = route.decide({ props, model, tick, input: sampled, dt: clock.dt }, freeze(action))
-        sync(result)
-        if (Array.isArray(result)) {
-          for (const event of result) {
-            if (!route.events.has(tagOf(event))) throw new TypeError(`Undeclared outcome for ${tag}`)
-            record(event)
+      function decide() {
+        for (const action of batch.actions ?? []) {
+          const tag = tagOf(action)
+          const route = routes.get(tag)
+          if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
+          const result = route.decide({ props, model, tick, input: sampled, dt: clock.dt, world: reader }, freeze(action))
+          sync(result)
+          if (Array.isArray(result)) {
+            for (const event of result) {
+              if (!route.events.has(tagOf(event))) throw new TypeError(`Undeclared outcome for ${tag}`)
+              record(event)
+            }
+            const accepted = { _tag: "Accepted", tick, action, events: result.slice() }
+            receipts.push(freeze(accepted) as unknown as Scene.Receipt<Scene.Actions<D>>)
+          } else {
+            if (!route.rejects.get(tagOf(result))?.check(result)) throw new TypeError(`Undeclared refusal for ${tag}`)
+            receipts.push(freeze({ _tag: "Rejected", tick, action, reason: result }) as Scene.Receipt<Scene.Actions<D>>)
           }
-          const accepted = { _tag: "Accepted", tick, action, events: result.slice() }
-          receipts.push(freeze(accepted) as unknown as Scene.Receipt<Scene.Actions<D>>)
-        } else {
-          if (!route.rejects.get(tagOf(result))?.check(result)) throw new TypeError(`Undeclared refusal for ${tag}`)
-          receipts.push(freeze({ _tag: "Rejected", tick, action, reason: result }) as Scene.Receipt<Scene.Actions<D>>)
         }
       }
 
-      if (step) {
-        model = step({
-          get model() { return model },
-          props, tick, dt: clock.dt, input: sampled, random: rng.random,
-          set: next => next as Scene.Next<D>,
-          record,
-          evolve(patch) {
-            const updates = Object.entries(patch).map(([field, change]) => {
-              const old = (model as Record<string, unknown>)[field]
-              return [field, typeof change === "function" ? change(old) : change]
-            })
-            return { ...model as object, ...Object.fromEntries(updates) } as Scene.Next<D>
+      function gameplay() {
+        if (step) {
+          model = step({
+            get model() { return model },
+            props, tick, dt: clock.dt, input: sampled, random: rng.random, world: writer,
+            set: next => next as Scene.Next<D>,
+            record,
+            evolve(patch) {
+              const updates = Object.entries(patch).map(([field, change]) => {
+                const old = (model as Record<string, unknown>)[field]
+                return [field, typeof change === "function" ? change(old) : change]
+              })
+              return { ...model as object, ...Object.fromEntries(updates) } as Scene.Next<D>
+            }
+          })
+          // Cleanup and commit systems may still emit facts that observe this model.
+          if (tx) {
+            sync(model)
+            model = freeze(model)
           }
-        })
+        }
       }
-      const state = commit(props, model, tick, rng.state())
-      return Object.freeze({ state, events: Object.freeze(facts), receipts: Object.freeze(receipts) })
+
+      try {
+        if (tx) {
+          tx.execute({ tick, dt: clock.dt, random: rng.random, input: sampled, record }, decide, gameplay)
+        } else {
+          decide()
+          gameplay()
+        }
+        const state = commit(props, model, tick, rng.state(), tx?.finish())
+        return Object.freeze({ state, events: Object.freeze(facts), receipts: Object.freeze(receipts) })
+      } finally {
+        tx?.revoke()
+      }
     }
   }
 }

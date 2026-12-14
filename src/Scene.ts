@@ -5,6 +5,7 @@ import type * as Event from "./Event.js"
 import type * as Input from "./Input.js"
 import type * as Tick from "./Tick.js"
 import type { InvalidAction, InvalidCheckpoint } from "./internal/errors.js"
+import type * as World from "./internal/world.js"
 import { compile } from "./internal/simulation.js"
 
 export interface Spec {
@@ -16,6 +17,7 @@ export interface Spec {
   readonly actions?: readonly Action.Any[]
   readonly events?: readonly Event.Any[]
   readonly input?: Input.Layout
+  readonly world?: World.Plan
 }
 
 export type Props<D extends Spec> = D extends { props: Schema.Constraint } ? D["props"]["Type"] : Record<string, never>
@@ -33,7 +35,8 @@ export type Refusal<D extends Spec> = Actions<D>["rejects"][number]["Type"]
 export type Next<D extends Spec> = Model<D> & { readonly then?: never; readonly [Effect.TypeId]?: never }
 type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
 
-export interface Read<D extends Spec> {
+export interface Read<D extends Spec, W = World.Read<D>> {
+  readonly world: W
   readonly model: Model<D>
   readonly props: Props<D>
   readonly tick: number
@@ -41,7 +44,7 @@ export interface Read<D extends Spec> {
   readonly dt: number
 }
 
-export interface Step<D extends Spec> extends Read<D> {
+export interface Step<D extends Spec> extends Read<D, World.Write<D>> {
   readonly random: () => number
   readonly set: (model: Model<D>) => Next<D>
   readonly evolve: (patch: Patch<Model<D>>) => Next<D>
@@ -51,16 +54,17 @@ export interface Step<D extends Spec> extends Read<D> {
 type Decision<A extends Action.Any> = ReadonlyArray<A["events"][number]["Type"]> | A["rejects"][number]["Type"]
 
 export type Rules<D extends Spec> = {
-  readonly init: (ctx: { readonly props: Props<D>; readonly random: () => number }) => Next<D>
+  readonly init: (ctx: { readonly props: Props<D>; readonly random: () => number; readonly world: World.Write<D> }) => Next<D>
   readonly step?: (ctx: Step<D>) => Next<D>
-  readonly invariants?: Readonly<Record<string, (model: Model<D>) => boolean>>
+  readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
 } & ([Actions<D>] extends [never] ? { readonly decide?: never } : {
   readonly decide: { readonly [A in Actions<D> as A["tag"]]: (ctx: Read<D>, action: A["Type"]) => Decision<A> }
 }) & ([Events<D>] extends [never] ? { readonly evolve?: never } : {
-  readonly evolve: { readonly [E in Events<D> as E["tag"]]: (model: Model<D>, event: E["Type"]) => Next<D> }
+  readonly evolve: { readonly [E in Events<D> as E["tag"]]: (model: Model<D>, event: E["Type"], ctx: Read<D, World.Write<D>>) => Next<D> }
 })
 
 export interface State<D extends Spec> {
+  readonly world: World.Read<D>
   readonly tick: number
   readonly props: Props<D>
   readonly model: Model<D>
