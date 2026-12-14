@@ -1,8 +1,6 @@
 import * as T from "three"
 import { clone } from "three/addons/utils/SkeletonUtils.js"
-import * as Renderer from "../browser/Renderer.js"
-import { layers, tree, type Item } from "../browser/retained.js"
-import * as WebGL from "../browser/webgl.js"
+import { Renderer, Retained, WebGL } from "arcadekit/browser"
 import type { Model } from "./gltf.js"
 
 export { gltf, type Model } from "./gltf.js"
@@ -136,7 +134,7 @@ interface Viewport {
   camera: T.Camera | undefined
 }
 
-function item(node: Node, view: Viewport): Item<Node, T.Object3D> {
+function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
   let object: T.Object3D
   let release: (() => void) | undefined
   let compatible: ((next: Node) => boolean) | undefined
@@ -252,7 +250,7 @@ function layer(id: number) {
   scene.name = String(id)
   const fallback = new T.PerspectiveCamera()
   const view: Viewport = { camera: undefined, aspect: 1 }
-  const graph = tree<Node, T.Object3D>(scene, node => item(node, view), place)
+  const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place)
   return {
     scene,
     update(nodes: readonly Node[], aspect: number): T.Camera {
@@ -270,7 +268,7 @@ export function configure(settings: Settings = {}): Renderer.Builder<Draw, Node,
   return Renderer.define({
     draw,
     open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
-      const panels = layers<Node, ReturnType<typeof layer>>(layer)
+      const panels = Retained.layers<Node, ReturnType<typeof layer>>(layer)
       let current = size
       function create() {
         const device = new T.WebGLRenderer({

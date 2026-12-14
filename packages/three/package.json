@@ -1,0 +1,37 @@
+{
+  "name": "@arcadekit/three",
+  "version": "1.0.0-alpha.0",
+  "description": "Three.js renderer and glTF loader for Arcadekit",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/three"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm --prefix ../.. run build:core && npm run build"
+  },
+  "peerDependencies": {
+    "arcadekit": "1.0.0-alpha.0",
+    "effect": "^4.2.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "arcadekit": "file:../..",
+    "@types/three": "0.187.0",
+    "three": "0.187.0"
+  }
+}

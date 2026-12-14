@@ -9,6 +9,7 @@
     "url": "https://github.com/lucasthevenet/arcadekit.git"
   },
   "sideEffects": false,
+  "workspaces": ["packages/*"],
   "files": ["dist"],
   "exports": {
     ".": {
@@ -42,18 +43,11 @@
     "./browser": {
       "types": "./dist/browser/index.d.ts",
       "import": "./dist/browser/index.js"
-    },
-    "./pixi": {
-      "types": "./dist/pixi/index.d.ts",
-      "import": "./dist/pixi/index.js"
-    },
-    "./three": {
-      "types": "./dist/three/index.d.ts",
-      "import": "./dist/three/index.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.pixi.json",
+    "build:core": "tsc -p tsconfig.json",
+    "build": "npm run build:core && npm run build --workspaces",
     "example": "npm run build && node examples/play.ts",
     "example:relay": "npm run build && node examples/play-relay.ts",
     "example:ecs": "npm run build && node examples/play-couriers.ts",
@@ -64,28 +58,21 @@
     "bench:physics": "npm run build && node bench/run-physics2d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.pixi.test.json && node --test test/*.test.ts",
     "test:renderers": "npm run build && node test/webgl.mjs",
-    "prepack": "npm run build"
+    "prepack": "npm run build:core"
   },
   "peerDependencies": {
     "@dimforge/rapier2d-compat": "0.21.0",
-    "effect": "^4.2.1",
-    "pixi.js": "^8.23.0",
-    "three": "^0.187.0"
+    "effect": "^4.2.1"
   },
   "peerDependenciesMeta": {
-    "@dimforge/rapier2d-compat": { "optional": true },
-    "pixi.js": { "optional": true },
-    "three": { "optional": true }
+    "@dimforge/rapier2d-compat": { "optional": true }
   },
   "devDependencies": {
     "@dimforge/rapier2d-compat": "0.21.0",
     "@types/node": "^24.19.5",
-    "@types/three": "0.187.0",
     "effect": "4.2.1",
     "esbuild": "0.25.12",
-    "pixi.js": "8.23.0",
     "playwright-core": "1.62.1",
-    "three": "0.187.0",
     "typescript": "7.0.2"
   }
 }

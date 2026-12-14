@@ -1,4 +1,4 @@
-import { Three } from "arcadekit/three"
+import { Three } from "@arcadekit/three"
 
 export const triangle = {
   asset: { version: "2.0" },

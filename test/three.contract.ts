@@ -1,7 +1,7 @@
 import { type Effect, type Scope } from "effect"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
-import { Three } from "arcadekit/three"
+import { Three } from "@arcadekit/three"
 import { Art, Circuit, Sprint } from "../examples/assets.ts"
 import { Race } from "../examples/race.ts"
 

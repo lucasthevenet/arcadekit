@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost } from "arcadekit/browser"
-import { Three } from "arcadekit/three"
+import { Three } from "@arcadekit/three"
 import { Circuit, Sprint } from "./assets.ts"
 
 export const screen = Three.configure({ background: 0x246b7a, antialias: true, pixelRatio: 2 })

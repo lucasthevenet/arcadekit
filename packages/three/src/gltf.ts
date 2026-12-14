@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as T from "three"
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js"
-import { Asset } from "../assets/index.js"
+import { Asset } from "arcadekit/assets"
 
 export type Model = Pick<GLTF, "scene" | "scenes" | "animations">
 

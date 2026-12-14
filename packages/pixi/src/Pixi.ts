@@ -1,8 +1,6 @@
 import * as P from "pixi.js"
-import type { Asset } from "../assets/index.js"
-import * as Renderer from "../browser/Renderer.js"
-import { layers, tree, type Item } from "../browser/retained.js"
-import * as WebGL from "../browser/webgl.js"
+import type { Asset } from "arcadekit/assets"
+import { Renderer, Retained, WebGL } from "arcadekit/browser"
 
 export interface Settings extends WebGL.Options {
   /** Sampling for asset bitmaps. Native textures keep their own settings. */
@@ -127,11 +125,11 @@ function textures(scaleMode: "nearest" | "linear") {
   }
 }
 
-function item(node: Node, acquire: ReturnType<typeof textures>): Item<Node, P.Container> {
+function item(node: Node, acquire: ReturnType<typeof textures>): Retained.Item<Node, P.Container> {
   let object: P.Container
   let release: (() => void) | undefined
   let compatible: ((next: Node) => boolean) | undefined
-  let update: Item<Node, P.Container>["update"] | undefined
+  let update: Retained.Item<Node, P.Container>["update"] | undefined
   switch (node._tag) {
     case "Container":
       object = new P.Container()
@@ -250,10 +248,10 @@ export function configure(settings: Settings = {}): Renderer.Builder<Draw, Node,
       const acquire = textures(settings.scaleMode ?? "linear")
       function layer(id: number) {
         const root = new P.Container({ label: String(id) })
-        const graph = tree<Node, P.Container>(root, node => item(node, acquire), place)
+        const graph = Retained.tree<Node, P.Container>(root, node => item(node, acquire), place)
         return { root, update: graph.update, destroy() { graph.destroy(); root.destroy() } }
       }
-      const panels = layers<Node, ReturnType<typeof layer>>(layer)
+      const panels = Retained.layers<Node, ReturnType<typeof layer>>(layer)
       return {
         resize: ([width, height]) => renderer.resize(width, height),
         present(batches) {
