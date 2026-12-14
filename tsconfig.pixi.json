@@ -1,7 +1,0 @@
-{
-  "extends": "./tsconfig.json",
-  // PixiJS 8.23's AbstractBitmapFont declarations conflict with exactOptionalPropertyTypes.
-  "compilerOptions": { "skipLibCheck": true },
-  "include": ["src/pixi"],
-  "exclude": []
-}

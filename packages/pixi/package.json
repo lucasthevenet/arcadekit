@@ -1,0 +1,35 @@
+{
+  "name": "@arcadekit/pixi",
+  "version": "1.0.0-alpha.0",
+  "description": "PixiJS renderer for Arcadekit",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/pixi"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm --prefix ../.. run build:core && npm run build"
+  },
+  "peerDependencies": {
+    "arcadekit": "1.0.0-alpha.0",
+    "pixi.js": "^8.23.0"
+  },
+  "devDependencies": {
+    "arcadekit": "file:../..",
+    "pixi.js": "8.23.0"
+  }
+}

@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import * as T from "three"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
-import { Three } from "arcadekit/three"
+import { Three } from "@arcadekit/three"
 import { Rink } from "../examples/rink.ts"
 import { model, triangle } from "./triangle.ts"
 

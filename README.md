@@ -2,7 +2,7 @@
 
 Write a game as a synchronous TypeScript scene. Step it in a test, drive it with a browser clock, or open a headless match with Effect services. The same rules run in each case.
 
-This branch is the **1.0.0-alpha.0** remake. It targets Effect 4 and ships one ESM package. Earlier versions of `arcadekit` have a different API.
+This branch is the **1.0.0-alpha.0** remake. It targets Effect 4. The core and each optional renderer are separate ESM packages. Earlier versions of `arcadekit` have a different API.
 
 ## Run the examples
 
@@ -31,7 +31,7 @@ The [asset example](examples/play-assets.ts) verifies and loads a course, clears
 
 The [audio example](examples/play-audio.ts) runs the same race cues on a silent mixer and reports what played. The [browser example](examples/feedback-canvas.ts) adds Web Audio and an Effect UI control.
 
-To try this branch in another app, run `npm pack` here, then install the resulting tarball alongside `effect@^4.2.1`. The package exposes ten entry points.
+To try this branch in another app, run `npm pack` here for the core, then install the resulting tarball alongside `effect@^4.2.1`. Use `npm pack --workspace @arcadekit/pixi` or `npm pack --workspace @arcadekit/three` to pack one renderer. Install its tarball alongside the matching core and renderer peer. `npm pack --workspaces --include-workspace-root` builds all packages.
 
 | Import | Use |
 | --- | --- |
@@ -43,8 +43,8 @@ To try this branch in another app, run `npm pack` here, then install the resulti
 | `arcadekit/ui` | Selectors and HUDs for Effect UI or custom views |
 | `arcadekit/testing` | A story cursor with an explicit clock and assertions |
 | `arcadekit/browser` | Canvas 2D views, keyboard input, Web Audio and a scoped animation loop |
-| `arcadekit/pixi` | Optional PixiJS views, sprite frames, text, graphics and particle batches |
-| `arcadekit/three` | Optional Three.js views, cameras, lights, meshes, instancing and glTF |
+| `@arcadekit/pixi` | Optional PixiJS views, sprite frames, text, graphics and particle batches |
+| `@arcadekit/three` | Optional Three.js views, cameras, lights, meshes, instancing and glTF |
 
 ## A first scene
 
@@ -97,18 +97,18 @@ The clock rounds absolute timestamps to microseconds. The local default runs up 
 
 ### Draw with PixiJS or Three.js
 
-Install the peer for the renderer you use. Canvas and headless apps can omit both.
+Import the renderer from its scoped package. The former `arcadekit/pixi` and `arcadekit/three` subpaths have been removed. Canvas and headless apps only need the core and Effect.
 
-| Renderer | Packages tested |
+| Renderer package | Packages tested |
 | --- | --- |
-| PixiJS | `pixi.js@8.23.0` |
-| Three.js | `three@0.187.0` and `@types/three@0.187.0` for TypeScript |
+| [`@arcadekit/pixi`](packages/pixi) | `pixi.js@8.23.0` |
+| [`@arcadekit/three`](packages/three) | `three@0.187.0` and `@types/three@0.187.0` for TypeScript |
 
 The same `Rink` can draw a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass either screen to `BrowserHost.mountEffect(screen, {}, canvas)`, `BrowserHost.mount` or `BrowserHost.run`.
 
 ```ts
-import { Pixi } from "arcadekit/pixi"
-import { Three } from "arcadekit/three"
+import { Pixi } from "@arcadekit/pixi"
+import { Three } from "@arcadekit/three"
 
 const bindings = { steer: Input.keys("ArrowLeft", "ArrowRight") }
 const side = Pixi.scene(Rink).make({
