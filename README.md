@@ -13,6 +13,7 @@ npm ci
 npm test
 npm run example
 npm run example:relay
+npm run example:save
 npm run example:ecs
 npm run example:physics
 npm run example:assets
@@ -22,6 +23,8 @@ npm run example:audio
 [The console example](examples/play.ts) queues boosts at ticks 1, 2 and 31. The middle boost is refused. The runner finishes at tick 76, and a score service prints the result. No graphics or external services are required.
 
 The [relay example](examples/play-relay.ts) starts in a lobby, pauses the race for 20 match ticks, reaches results at match tick 97 and returns to the lobby. The race itself still takes 76 ticks.
+
+The [save example](examples/play-save.ts) closes a paused match, restores both scenes in a new scope and saves the result as a second revision.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
 
@@ -41,6 +44,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/ecs` | Optional entity worlds, components, queries, systems and relationships |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
+| `arcadekit/save` | Versioned progress, migrations, revision checks and memory or IndexedDB storage |
 | `arcadekit/audio` | Scoped mixer, confirmed cues, streaming and a silent test device |
 | `arcadekit/ui` | Selectors and HUDs for Effect UI or custom views |
 | `arcadekit/testing` | A story cursor with an explicit clock and assertions |
@@ -298,6 +302,41 @@ In a browser, use `yield* handle.checkpoint` and `yield* BrowserHost.restore(scr
 - Capture reads the last committed stack. A pending transition, queued action, ticket, transition notification or outstanding policy stays with its original runtime. Wait for any required confirmations before saving. Restore starts with clean queues and emits no past events.
 - Restore validates the whole stack before running resource hooks. It skips `init` and prepared data loaders. It reacquires `Scene.resources`, resource-only `Scene.prepare` hooks and view assets in scene order. Failure or interruption releases everything acquired for that attempt.
 - Treat checkpoints as trusted data for a compatible game build. `Game.InvalidCheckpoint` covers incompatible or malformed data. The game name, initial scene, registered names and versions must match. Set `version` in `Game.make` (default 1) and bump it when changing the meaning of routes or other game rules. Scene versions cover individual models and worlds.
+
+### Store progress across releases
+
+Use `Save.define` for domain data such as settings, unlocks and personal bests. The [save example](examples/play-save.ts) also shows how to keep a checkpoint in a slot with `Schema.String`. The game still checks checkpoint compatibility when restoring it.
+
+```ts
+import { Effect, Option, Schema } from "effect"
+import { IndexedDB, Save } from "arcadekit/save"
+
+const ProfileV1 = Schema.Struct({ best: Schema.Int })
+const Profile = Save.define("profile", {
+  version: 2,
+  schema: Schema.Struct({ best: Schema.Int, sound: Schema.Boolean }),
+  migrations: [Save.migrate(1, 2, ProfileV1, old => ({ ...old, sound: true }))]
+})
+
+const record = (ticks: number) => Effect.gen(function*() {
+  const slot = "local"
+  const saved = Option.getOrUndefined(yield* Profile.read(slot))
+  return yield* Profile.write({
+    slot, expectedRevision: saved?.revision ?? 0,
+    value: { best: Math.min(saved?.value.best ?? ticks, ticks), sound: saved?.value.sound ?? true }
+  })
+})
+
+await Effect.runPromise(record(76).pipe(Effect.provide(IndexedDB.layer("wind-relay"))))
+```
+
+`IndexedDB.layer(database)` owns a connection to a dedicated browser database. Use `Save.memory` for an isolated headless store. Provide it around the whole program to share records across scopes. To implement another backend, provide `Save.Store` with `read` and an atomic `compareAndSet`.
+
+- **Version** describes the schema. Reads return an Effect `Option` containing `value`, `storedVersion` and `revision`. Synchronous migrations receive decoded values. Each output is checked against the next schema. Reading leaves storage unchanged. Writing the migrated value upgrades the stored version.
+- **Revision** counts successful writes for a name and slot. Use `expectedRevision: 0` to create one. For updates, supply the revision you read. A successful write returns the new revision. A stale writer gets `Save.Conflict` and can reread the slot before applying a game-specific merge rule. A newer stored schema returns `Save.NewerVersion` and blocks downgrades.
+- **Recovery** uses `Profile.readPrevious(slot)`. Each successful write retains one prior revision. `Save.CorruptSave` reports unreadable data or failed migrations. `Save.InvalidValue` reports invalid writes. A full database reports `Save.QuotaExceeded`. Other backend failures use `Save.StorageError`. A failed transaction preserves both revisions.
+
+Run `npm run test:save` with Chromium to check page reload, a restored Canvas session, concurrent writers, quota exhaustion and connection cleanup. Set `CHROMIUM_PATH` to override `/usr/bin/chromium`.
 
 ## Load assets
 

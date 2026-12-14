@@ -31,6 +31,10 @@
       "types": "./dist/assets/index.d.ts",
       "import": "./dist/assets/index.js"
     },
+    "./save": {
+      "types": "./dist/save/index.d.ts",
+      "import": "./dist/save/index.js"
+    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui/index.js"
