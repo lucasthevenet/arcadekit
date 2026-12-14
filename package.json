@@ -1,0 +1,41 @@
+{
+  "name": "arcadekit",
+  "version": "1.0.0-alpha.0",
+  "description": "Typed, deterministic game scenes and scoped runtimes for Effect",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git"
+  },
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser/index.d.ts",
+      "import": "./dist/browser/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "example": "npm run build && node examples/play.ts",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test test/*.test.ts",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "effect": "^4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "effect": "4.2.1",
+    "typescript": "7.0.2"
+  }
+}
