@@ -29,4 +29,6 @@ Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/
 
 Capture a single scene or a full match with `yield* handle.checkpoint`. Resume that JSON checkpoint with `yield* Game.restore(game, json)` headlessly or `yield* BrowserHost.restore(screen, json, canvas)` in the browser.
 
+Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings and checkpoints. Provide `IndexedDB.layer("my-game")` in the browser or `Save.memory` for headless tests. Writes check the slot revision and keep the previous value for recovery.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.
