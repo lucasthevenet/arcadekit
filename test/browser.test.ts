@@ -154,6 +154,41 @@ test("one animation loop follows the stack and clears stale controls across a ca
   })))
 })
 
+test("a restored host draws the saved stack immediately, binds its foreground and resets frame timing", async () => {
+  const s = surface()
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const advance = (time: number) => Effect.promise(() => s.advance(time))
+    const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
+    yield* advance(0)
+    s.key("Enter")
+    yield* advance(50)
+    s.key("KeyP")
+    yield* advance(67)
+    const last = s.positions.at(-1)
+    const saved = yield* handle.checkpoint
+    yield* handle.stop
+    s.assertReleased()
+    const copy = yield* BrowserHost.restore(RelayScreen, saved, s.canvas)
+    assert.equal(yield* copy.checkpoint, saved)
+    assert.equal(s.positions.at(-1), last)
+    assert.equal(s.key("Space"), false)
+    yield* advance(30000)
+    assert.equal(yield* copy.read(s => s.tick), 4)
+    assert.ok(s.key("Enter"))
+    yield* advance(30017)
+    assert.equal(yield* copy.read(s => s.current.name), "Race")
+    assert.ok(s.key("Space"))
+    yield* copy.stop
+    assert.ok((yield* Effect.flip(BrowserHost.restore(Screen, saved, s.canvas))) instanceof Game.InvalidCheckpoint)
+    s.assertReleased()
+    const single = Rink.step(Rink.initial({}), { input: { steer: 1 } }).state
+    const rink = yield* BrowserHost.restore(Screen, Rink.checkpoint(single), s.canvas)
+    assert.equal(s.positions.at(-1), 162)
+    assert.deepEqual(yield* rink.read(s => s), single)
+  })))
+  s.assertReleased()
+})
+
 test("a sleeping scene is omitted and a replacement never interpolates from its predecessor", async () => {
   const s = surface()
   const game = Game.make({ name: "Restart", initial: Rink, scenes: [Rink] })
@@ -260,6 +295,12 @@ test("view assets are isolated per mount and remain leased until a replacement c
     assert.equal((yield* store.stats).leases, 1)
     yield* right.stop
     assert.equal((yield* store.stats).resident, 0)
+    const restored = yield* BrowserHost.restore(screen, yield* left.checkpoint, a.canvas)
+      .pipe(Effect.provideService(Asset.Store, store))
+    assert.equal(frames.at(-1), "v3")
+    assert.equal((yield* store.stats).leases, 1)
+    yield* restored.stop
+    assert.equal((yield* store.stats).leases, 0)
   })).pipe(Effect.timeout("3 seconds")))
   a.assertReleased()
   b.assertReleased()

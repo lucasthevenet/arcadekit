@@ -7,9 +7,10 @@ import {
   type Composition, type Snapshot, Superseded, TransitionFailed, type TransitionTicket
 } from "../Composition.js"
 import type * as Scene from "../Scene.js"
-import type { Options } from "../Game.js"
+import { checkpoint, type Start } from "./checkpoint.js"
 import { Closed } from "./errors.js"
-import { create, layer, members, plan, type Stack } from "./layers.js"
+import { create, layer, members, plan, type Slot, type Stack } from "./layers.js"
+import { inbox } from "./runtime.js"
 import { freeze } from "./data.js"
 import { propCodec } from "./simulation.js"
 
@@ -30,39 +31,54 @@ function reject<S extends Scene.Any, P>(candidate: Loading<S, P>, reason: Failur
 
 /** Loading happens off the simulation path. Only commit() can install a new scene tree. */
 export function transitions<S extends Scene.Any, I extends S, E, R, P>(
-  game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>,
-  options: Options, inputLimit: number, owner: Scope.Closeable
+  game: Composition<S, I, E, R, P>, start: Start<S, I>, inputLimit: number, owner: Scope.Closeable
 ) {
   return Effect.gen(function*() {
     const context = yield* Effect.context<R>()
     const { initial, scenes } = game.definition
-    let nextId = 0
-    let nextKey = 0
+    const { seed } = start
+    let lastId = "layers" in start ? start.lastId : 0
+    let lastKey = "layers" in start ? start.lastKey : 0
     let pending: Loading<S, P> | undefined
     let last: Snapshot<S, P>["lastTransition"]
 
+    function acquire(slot: Slot<S>) {
+      return Effect.gen(function*() {
+        for (const hook of game.preparations) {
+          if (hook.scene === slot.scene && hook.phase === "resources") yield* hook.run(slot.state as never, slot.id)
+        }
+        return slot
+      })
+    }
+
     function enter(scene: S, rawProps: unknown, scope: Scope.Closeable) {
       return Effect.gen(function*() {
-        const hooks = game.preparations.filter(hook => hook.scene === scene)
-        const id = ++nextId
+        const id = ++lastId
         let props = rawProps
         let prepared: unknown
         if (scene.spec.prepared) {
-          const data = hooks.filter(hook => hook.phase === "data")
+          const data = game.preparations.filter(hook => hook.scene === scene && hook.phase === "data")
           if (data.length !== 1) throw new TypeError(`Expected one preparation for ${scene.spec.name}`)
           props = freeze(propCodec(scene.spec).check(rawProps))
           prepared = yield* data[0]!.run({ props } as never, id)
         }
-        const slot = create(scene, props, scope, id, inputLimit, { ...options, prepared })
-        for (const hook of hooks) {
-          if (hook.phase === "resources") yield* hook.run(slot.state as never, id)
-        }
-        return slot
+        return yield* acquire(create(scene, props, scope, id, inputLimit, { seed, prepared }))
       }).pipe(Scope.provide(scope), Effect.provideContext(context))
     }
 
-    const first = yield* enter(initial, props, yield* Scope.fork(owner))
-    let stack: Stack<S> = [layer(first)]
+    let stack: Stack<S>
+    if ("layers" in start) {
+      stack = yield* Effect.forEach(start.layers, group => Effect.gen(function*() {
+        const members = yield* Effect.forEach(group.members, ({ status, scene, state, id }) => Effect.gen(function*() {
+          const scope = yield* Scope.fork(owner)
+          const slot = yield* acquire({ scene, state, id, scope, input: inbox(inputLimit) }).pipe(Scope.provide(scope))
+          return { slot, status }
+        }))
+        return { below: group.below, members }
+      }))
+    } else {
+      stack = [layer(yield* enter(initial, start.props, yield* Scope.fork(owner)))]
+    }
 
     // Retiring a scene must not hold up a frame on a slow finalizer. The match still joins it on stop.
     function retire(scope: Scope.Closeable, exit: Exit.Exit<unknown, unknown>, wait?: Fiber.Fiber<unknown, unknown>) {
@@ -83,7 +99,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
           yield* retire(old.scope, Exit.fail(reason), old.fiber)
         }
 
-        const key = ++nextKey
+        const key = ++lastKey
         const scope = yield* Scope.fork(owner)
         const ready = Deferred.makeUnsafe<void, Failure<P>>()
         const committed = Deferred.makeUnsafe<void, Failure<P>>()
@@ -138,6 +154,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       get stack() { return stack },
       get pending() { return pending?.key },
       get last() { return last },
+      checkpoint: (tick: number) => checkpoint(game.definition, stack, { tick, seed, lastId, lastKey }),
       request,
       commit,
       close() {

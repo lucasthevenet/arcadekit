@@ -6,6 +6,7 @@ import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Rapier2D, Shape } from "arcadekit/physics2d"
 import { landing, settings } from "../examples/landing.ts"
 import { drop } from "../examples/landing-canvas.ts"
+import { Pause } from "../examples/relay.ts"
 
 const inspect = Query.make({ read: Body.parts })
 const zero = { gravity: { x: 0, y: 0 } }
@@ -64,6 +65,27 @@ test("a sensor admits the ball, a solid stops it and mid-contact restore preserv
     const restored = yield* scene.restore(scene.checkpoint(live))
     assert.deepEqual(restored.world.resource(physics.frame).manifolds(a, b), [contact])
   }).pipe(Effect.provide(Rapier2D.layer(settings)))))
+
+test("a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes", async () => {
+  const play = (saved?: string) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const { scene } = yield* landing
+    const game = Game.make({ name: "Drop", initial: scene, scenes: [scene, Pause] })
+    const match = saved ? yield* Game.restore(game, saved) : yield* Game.open(game, {})
+    if (!saved) {
+      for (let i = 0; i < 41; i++) yield* match.step()
+      yield* match.transition(Scene.push(Pause, {}, { below: "sleep" }))
+      yield* match.step()
+    }
+    const paused = yield* match.checkpoint
+    yield* match.transition(Scene.pop())
+    yield* match.step()
+    for (let i = 42; i < 65; i++) yield* match.step()
+    assert.deepEqual(yield* match.read(s => s.current.state.model), { crossed: true, landed: true })
+    return { paused, final: yield* match.checkpoint }
+  })).pipe(Effect.provide(Rapier2D.layer(settings))))
+  const live = await play()
+  assert.deepEqual(await play(live.paused), live)
+})
 
 test("queries normalize directions, apply filters, expose portable refs and keep older frames readable", () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {

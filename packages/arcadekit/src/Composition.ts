@@ -10,9 +10,10 @@ import type { Confirmation } from "./Policy.js"
 
 export interface Definition<S extends Scene.Any, I extends S> {
   readonly name: string
+  readonly version?: number
   readonly scenes: readonly S[]
   readonly initial: I
-  readonly routes?: readonly Route.Route<S, S>[]
+  readonly routes?: readonly Route.Route<NoInfer<S>, NoInfer<S>>[]
 }
 
 interface BoundPolicy<S extends Scene.Any, E, R> {
@@ -38,14 +39,10 @@ export class Composition<S extends Scene.Any, I extends S, E = never, R = never,
 }
 
 /** Build a closed set of scenes, all sharing one fixed tick boundary. */
-export function make<const S extends Scene.Any, I extends S>(definition: {
-  readonly name: string
-  readonly scenes: readonly S[]
-  readonly initial: I
-  readonly routes?: readonly Route.Route<NoInfer<S>, NoInfer<S>>[]
-}): Composition<S, I> {
-  const { name, scenes, initial, routes = [] } = definition
+export function make<const S extends Scene.Any, I extends S>(definition: Definition<S, I>): Composition<S, I> {
+  const { name, version = 1, scenes, initial, routes = [] } = definition
   if (!name.trim() || !scenes.includes(initial)) throw new TypeError("Expected a name and registered initial scene")
+  if (!Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid game version")
   const names = new Set<string>()
   for (const scene of scenes) {
     if (names.has(scene.spec.name)) throw new TypeError(`Duplicate scene ${scene.spec.name}`)
@@ -61,7 +58,7 @@ export function make<const S extends Scene.Any, I extends S>(definition: {
     seen.set(route.source, tags)
   }
   return new Composition(Object.freeze({
-    name, initial, scenes: Object.freeze([...scenes]), routes: Object.freeze([...routes])
+    name, version, initial, scenes: Object.freeze([...scenes]), routes: Object.freeze([...routes])
   }))
 }
 
@@ -134,6 +131,8 @@ export interface Match<S extends Scene.Any, E = never, P = never> {
   readonly read: <A>(select: (state: Snapshot<S, P>) => A) => Effect.Effect<A, Closed>
   readonly changes: <A>(select: (state: Snapshot<S, P>) => A) => Stream.Stream<A, Closed>
   readonly events: Stream.Stream<MatchEvent<S>, Closed | Lagged>
+  /** Last committed stack. Pending loads, input queues and live resources stay with this match. */
+  readonly checkpoint: Effect.Effect<string>
   readonly awaitExit: Effect.Effect<void, E | TickFailed>
   readonly stop: Effect.Effect<void>
 }

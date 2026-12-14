@@ -6,6 +6,7 @@ import type * as Renderer from "./Renderer.js"
 import { keyboard } from "./keyboard.js"
 
 type Options = Tick.Options & Game.Options
+export type Start<Props> = { readonly props: Props } | { readonly checkpoint: string }
 type Timing = ReturnType<ReturnType<typeof Tick.driver>["advance"]>
 
 function interpolate<D extends Scene.Spec>(
@@ -29,12 +30,14 @@ function batch<D extends Scene.Spec, H, N>(
 }
 
 export function single<D extends Scene.Spec, E, R, H, N, F>(
-  screen: Renderer.Screen<D, E, R, H, N, F>, props: Scene.Props<D>, canvas: HTMLCanvasElement, options: Options
+  screen: Renderer.Screen<D, E, R, H, N, F>, start: Start<Scene.Props<D>>, canvas: HTMLCanvasElement, options: Options
 ) {
   return Effect.gen(function*() {
     const clock = Tick.driver(screen.game.scene.spec.clock, options)
     const assets = screen.load ? yield* screen.load : undefined
-    const session = yield* Game.open(screen.game, props, options)
+    const session = "checkpoint" in start
+      ? yield* Game.restore(screen.game, start.checkpoint, options)
+      : yield* Game.open(screen.game, start.props, options)
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
     const keys = yield* Effect.acquireRelease(
@@ -63,12 +66,15 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
 }
 
 export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
-  screen: Renderer.Stage<S, I, E, R, P, H, N, F>, props: Scene.Props<I["spec"]>, canvas: HTMLCanvasElement, options: Options
+  screen: Renderer.Stage<S, I, E, R, P, H, N, F>, start: Start<Scene.Props<I["spec"]>>, canvas: HTMLCanvasElement, options: Options
 ) {
   return Effect.gen(function*() {
     const clock = Tick.driver(screen.game.definition.initial.spec.clock, options)
     const binding = screen.bind?.()
-    const session = yield* Game.open(binding?.game ?? screen.game, props, options)
+    const game = binding?.game ?? screen.game
+    const session = "checkpoint" in start
+      ? yield* Game.restore(game, start.checkpoint, options)
+      : yield* Game.open(game, start.props, options)
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
 
@@ -95,9 +101,9 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       current = result.state
       if (focus.id !== current.current.id || focus.status !== current.current.status) keys.bind(controls())
     })
-    const { read, changes, events, send, transition } = session
+    const { read, changes, events, send, transition, checkpoint } = session
     return {
-      clock, tick, session, keys, handle: { read, changes, events, send, transition },
+      clock, tick, session, keys, handle: { read, changes, events, send, transition, checkpoint },
       draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size) {
         const batches: Renderer.Batch<N>[] = []
         for (const entry of current.scenes) {

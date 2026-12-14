@@ -135,6 +135,8 @@ export interface Any {
   readonly spec: Spec
   readonly initial: (...args: never[]) => unknown
   readonly step: (state: never) => unknown
+  readonly checkpoint: (state: never) => string
+  readonly restore: (checkpoint: string) => Effect.Effect<{ readonly tick: number }, InvalidCheckpoint>
 }
 
 export type Below = "pause" | "sleep" | "continue"

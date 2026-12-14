@@ -268,6 +268,37 @@ A browser driver advances automatically. Watch `snapshot.pending` and `snapshot.
 
 Only the active foreground scene receives keyboard input. Use `onPress` for actions and `onTransition` for local shortcuts. Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL and WebGPU adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.
 
+## Save and resume a match
+
+Both single-scene sessions and composed matches expose `checkpoint`. The result is a JSON string. `Game.restore` takes the original game definition and that string. It returns a fresh scoped session or match, ready for the next tick.
+
+```ts
+import { Effect } from "effect"
+import { Game, Scene } from "arcadekit"
+import { Continue, Pause, Relay } from "./examples/relay.ts"
+
+const saved = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const match = yield* Game.open(Relay, {}, { seed: 123 })
+  const menu = yield* match.transition(Scene.push(Pause, {}))
+  yield* menu.awaitReady
+  yield* match.step()
+  return yield* match.checkpoint
+})))
+
+const resume = Effect.gen(function*() {
+  const match = yield* Game.restore(Relay, saved)
+  yield* match.send(Pause, new Continue())
+  return (yield* match.step()).state.current.name // Lobby
+})
+```
+
+In a browser, use `yield* handle.checkpoint` and `yield* BrowserHost.restore(screen, saved, canvas)`. The host draws the restored state immediately. Keyboard input, interpolation and wall-clock timing start fresh.
+
+- A composed checkpoint keeps layer order, parallel ownership, local activity, cover rules, the match tick, the seed for future scenes and the instance and transition counters. Each scene keeps its own tick, random state, props, prepared data, model and optional world, including Rapier snapshots.
+- Capture reads the last committed stack. A pending transition, queued action, ticket, transition notification or outstanding policy stays with its original runtime. Wait for any required confirmations before saving. Restore starts with clean queues and emits no past events.
+- Restore validates the whole stack before running resource hooks. It skips `init` and prepared data loaders. It reacquires `Scene.resources`, resource-only `Scene.prepare` hooks and view assets in scene order. Failure or interruption releases everything acquired for that attempt.
+- Treat checkpoints as trusted data for a compatible game build. `Game.InvalidCheckpoint` covers incompatible or malformed data. The game name, initial scene, registered names and versions must match. Set `version` in `Game.make` (default 1) and bump it when changing the meaning of routes or other game rules. Scene versions cover individual models and worlds.
+
 ## Load assets
 
 Declare references once and reuse them across scenes. Declaring a reference, bundle or manifest does no I/O.
@@ -598,4 +629,4 @@ Story.start(Rink, {})
 
 `yield* Story.make(scene, props)` checks outstanding actions, events and refusals automatically on successful scope exit. [The race tests](test/race.test.ts) cover two actions on the same tick, the exact cooldown boundary and 5,565 schedules with checkpoint restores. [The type tests](test/contract.ts) exercise the public declarations, including invalid programs that must keep failing compilation.
 
-This alpha supports locally authoritative matches. Checkpoints capture individual scene state. Whole-stack persistence, multiplayer rollback and 3D physics remain future work.
+This alpha supports locally authoritative matches. Multiplayer rollback and 3D physics remain future work.

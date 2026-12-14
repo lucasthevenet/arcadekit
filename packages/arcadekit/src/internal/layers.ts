@@ -6,9 +6,6 @@ import { inbox } from "./runtime.js"
 // reads it, and instance identity stays attached to every frame and input queue.
 interface State {
   readonly tick: number
-  readonly props: unknown
-  readonly model: unknown
-  readonly randomState: number
 }
 
 export interface Frame {
