@@ -59,7 +59,8 @@ export function composed<S extends Scene.Any, I extends S, E, R, P>(
 ) {
   return Effect.gen(function*() {
     const clock = Tick.driver(screen.game.definition.initial.spec.clock, options)
-    const session = yield* Game.open(screen.game, props, options)
+    const binding = screen.bind?.()
+    const session = yield* Game.open(binding?.game ?? screen.game, props, options)
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
 
@@ -100,7 +101,9 @@ export function composed<S extends Scene.Any, I extends S, E, R, P>(
           if (entry.status === "sleeping") continue
           const prior = previous.scenes.find(s => s.id === entry.id)
           const from = entry.status === "active" && prior?.status === "active" ? prior.state : entry.state
-          Canvas.paint(ctx, panel(entry), interpolate<S["spec"]>(entry.state, from, timing))
+          const frame = interpolate<S["spec"]>(entry.state, from, timing)
+          const values = binding?.assets.get(entry.id)
+          Canvas.paint(ctx, panel(entry), values ? Object.assign(frame, { assets: values }) : frame)
         }
         fade.blend(ctx, now)
       }

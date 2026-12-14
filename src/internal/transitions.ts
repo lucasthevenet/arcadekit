@@ -9,7 +9,9 @@ import {
 import type * as Scene from "../Scene.js"
 import type { Options } from "../Game.js"
 import { Closed } from "./errors.js"
-import { create, layer, members, plan, type Slot, type Stack } from "./layers.js"
+import { create, layer, members, plan, type Stack } from "./layers.js"
+import { freeze } from "./data.js"
+import { propCodec } from "./simulation.js"
 
 type Failure<P> = Closed | Superseded | TransitionFailed<P>
 
@@ -39,16 +41,27 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     let pending: Loading<S, P> | undefined
     let last: Snapshot<S, P>["lastTransition"]
 
-    function prepare(slot: Slot<S>) {
+    function enter(scene: S, rawProps: unknown, scope: Scope.Closeable) {
       return Effect.gen(function*() {
-        for (const hook of game.preparations) {
-          if (hook.scene === slot.scene) yield* hook.run(slot.state as never)
+        const hooks = game.preparations.filter(hook => hook.scene === scene)
+        const id = ++nextId
+        let props = rawProps
+        let prepared: unknown
+        if (scene.spec.prepared) {
+          const data = hooks.filter(hook => hook.phase === "data")
+          if (data.length !== 1) throw new TypeError(`Expected one preparation for ${scene.spec.name}`)
+          props = freeze(propCodec(scene.spec).check(rawProps))
+          prepared = yield* data[0]!.run({ props } as never, id)
         }
-      }).pipe(Scope.provide(slot.scope), Effect.provideContext(context))
+        const slot = create(scene, props, scope, id, inputLimit, { ...options, prepared })
+        for (const hook of hooks) {
+          if (hook.phase === "resources") yield* hook.run(slot.state as never, id)
+        }
+        return slot
+      }).pipe(Scope.provide(scope), Effect.provideContext(context))
     }
 
-    const first = create<S>(initial, props, yield* Scope.fork(owner), ++nextId, inputLimit, options)
-    yield* prepare(first)
+    const first = yield* enter(initial, props, yield* Scope.fork(owner))
     let stack: Stack<S> = [layer(first)]
 
     // Retiring a scene must not hold up a frame on a slow finalizer. The match still joins it on stop.
@@ -78,13 +91,9 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
           if (move._tag !== "Pop" && !scenes.includes(move.scene as S)) {
             throw new TypeError("Transition target is not registered in this game")
           }
-          let candidate: Slot<S> | undefined
-          const next = plan(stack, move, (scene, props) => {
-            candidate = create(scene, props, scope, ++nextId, inputLimit, options)
-            return candidate
-          })
-          if (candidate) yield* prepare(candidate)
-          return next
+          const next = plan(stack, move)
+          if (!("install" in next)) return next
+          return next.install(yield* enter(next.scene, next.props, scope))
         }).pipe(Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
 
         const fiber = yield* Effect.forkIn(load, owner, { startImmediately: true })

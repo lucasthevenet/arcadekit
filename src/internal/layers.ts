@@ -26,9 +26,10 @@ export interface Slot<S extends Scene.Any> {
 }
 
 export function create<S extends Scene.Any>(
-  scene: S, props: unknown, scope: Scope.Closeable, id: number, limit: number, options: { readonly seed?: number }
+  scene: S, props: unknown, scope: Scope.Closeable, id: number, limit: number,
+  options: { readonly seed?: number; readonly prepared?: unknown }
 ): Slot<S> {
-  const initial = scene.initial as unknown as (props: unknown, options: { readonly seed?: number }) => State
+  const initial = scene.initial as unknown as (props: unknown, args: typeof options) => State
   return { id, scene, scope, input: inbox(limit), state: initial(props, options) }
 }
 
@@ -73,9 +74,11 @@ export function foreground<S extends Scene.Any>(stack: Stack<S>) {
 }
 
 /** Pure stack edit. Retained slots keep advancing while the candidate is loading. */
-export function plan<S extends Scene.Any>(
-  stack: Stack<S>, request: Scene.Transition<S>, enter: (scene: S, props: unknown) => Slot<S>
-): Stack<S> {
+export function plan<S extends Scene.Any>(stack: Stack<S>, request: Scene.Transition<S>): Stack<S> | {
+  readonly scene: S
+  readonly props: unknown
+  readonly install: (slot: Slot<S>) => Stack<S>
+} {
   const lower = stack.slice(0, -1)
   const top = stack.at(-1)!
   if (request._tag === "Pop") {
@@ -91,10 +94,14 @@ export function plan<S extends Scene.Any>(
       if (owner && !(request._tag === "Replace" && owner === top)) {
         throw new Error(`Scene ${scene.spec.name} is already running`)
       }
-      const slot = enter(scene, request.props)
-      if (request._tag === "Push") return [...stack, layer(slot, request.below)]
-      if (request._tag === "Replace") return [...lower, layer(slot, top.below)]
-      return [...lower, { ...top, members: [...top.members, { slot, status: "active" }] }]
+      return {
+        scene, props: request.props,
+        install(slot) {
+          if (request._tag === "Push") return [...stack, layer(slot, request.below)]
+          if (request._tag === "Replace") return [...lower, layer(slot, top.below)]
+          return [...lower, { ...top, members: [...top.members, { slot, status: "active" }] }]
+        }
+      }
     }
     case "Stop": {
       if (!owner) throw new Error(`No instance of ${scene.spec.name}`)

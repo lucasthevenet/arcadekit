@@ -22,9 +22,9 @@ export interface Cursor<D extends Scene.Spec> {
 export function start<D extends Scene.Spec>(
   scene: Scene.Scene<D>,
   props: Scene.Props<D>,
-  options?: { readonly seed?: number }
+  ...options: Scene.InitialArgs<D>
 ): Cursor<D> {
-  let state = scene.initial(props, options)
+  let state = scene.initial(props, ...options)
   const pending: Scene.Intent<D>[] = []
   const events: Scene.Fact<D>[] = []
   const refusals: Scene.Refusal<D>[] = []
@@ -99,10 +99,10 @@ export function start<D extends Scene.Spec>(
 export function make<D extends Scene.Spec>(
   scene: Scene.Scene<D>,
   props: Scene.Props<D>,
-  options?: { readonly seed?: number }
+  ...options: Scene.InitialArgs<D>
 ): Effect.Effect<Cursor<D>, never, Scope.Scope> {
   return Effect.gen(function*() {
-    const story = start(scene, props, options)
+    const story = start(scene, props, ...options)
     yield* Effect.addFinalizer(exit => Exit.isSuccess(exit) ? Effect.sync(() => story.done()) : Effect.void)
     return story
   })
