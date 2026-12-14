@@ -35,4 +35,6 @@ Import `Replay` and `Snapshot` from `arcadekit/replay`. Attach `yield* Replay.re
 
 For local debugging, import `Inspector` from `arcadekit/inspector` and run `yield* Inspector.mount(handle, { open: true })` in a browser scope. Pause and step a browser host, inspect scenes, actions and ECS entities, or export the selected checkpoint and retained replay. With a manually stepped session, the overlay freezes its history while your game continues. Scope exit removes the overlay.
 
+Use `Multiplayer.define` from `arcadekit/multiplayer` to bind a fixed player roster and typed controls to a `Game.fromScene` game. `Multiplayer.host` and `Multiplayer.client` predict inputs and rewind unconfirmed ticks. Pass their JSON packets through your own authenticated transport. Render predicted state immediately and consume final receipts from `session.frames`. Only the host runs policies on confirmation.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.

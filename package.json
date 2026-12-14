@@ -11,6 +11,8 @@
     "example:save": "npm run build:core && node examples/play-save.ts",
     "example:replay": "npm run build:core && node examples/play-replay.ts",
     "example:inspector": "npm run build:core && node examples/play-inspector.mjs",
+    "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
+    "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
     "example:physics": "npm run build:core && node examples/play-physics.ts",
     "example:assets": "npm run build:core && node examples/play-assets.ts",
@@ -21,7 +23,8 @@
     "test:renderers": "npm run build && node test/renderers.mjs",
     "test:save": "npm run build:core && node test/save.mjs",
     "test:replay": "npm run build:core && node test/replay.mjs",
-    "test:inspector": "npm run build:core && node test/inspector.mjs"
+    "test:inspector": "npm run build:core && node test/inspector.mjs",
+    "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
