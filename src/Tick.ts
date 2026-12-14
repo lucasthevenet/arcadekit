@@ -1,0 +1,49 @@
+export interface Fixed {
+  readonly hz: number
+  readonly dt: number
+}
+
+export function fixed(hz: number): Fixed {
+  if (!Number.isSafeInteger(hz) || hz < 1 || hz > 1_000_000) {
+    throw new RangeError("Tick rate must be an integer between 1 and 1,000,000 Hz")
+  }
+  return Object.freeze({ hz, dt: 1 / hz })
+}
+
+export interface Options {
+  readonly maxSteps?: number
+  readonly backlog?: "retain" | "discard"
+}
+
+const unit = 1_000_000
+
+/** The first timestamp establishes the origin. All inputs are absolute milliseconds. */
+export function driver(clock: Fixed, options: Options = {}) {
+  const limit = options.maxSteps ?? 5
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Expected a positive step limit")
+  let previous: number | undefined
+  let remainder = 0
+
+  return {
+    reset() {
+      previous = undefined
+      remainder = 0
+    },
+    advance(milliseconds: number) {
+      // Rounding a delta on every frame introduces drift. Round the absolute endpoints once.
+      const now = Math.round(milliseconds * 1000)
+      if (!Number.isSafeInteger(now) || now < (previous ?? 0)) {
+        throw new RangeError("Expected a monotonic, nonnegative timestamp")
+      }
+      const total = remainder + (now - (previous ?? now)) * clock.hz
+      if (!Number.isSafeInteger(total)) throw new RangeError("Clock accumulator overflow")
+      previous = now
+      const due = Math.floor(total / unit)
+      const steps = Math.min(limit, due)
+      const pending = due - steps
+      const dropped = options.backlog === "retain" ? 0 : pending
+      remainder = total - (steps + dropped) * unit
+      return { steps, dropped, backlog: pending - dropped, alpha: Math.min(1, remainder / unit) }
+    }
+  }
+}

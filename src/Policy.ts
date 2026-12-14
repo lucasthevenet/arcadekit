@@ -1,0 +1,46 @@
+import * as Effect from "effect/Effect"
+import type * as Scene from "./Scene.js"
+
+/** A local game owns one match and confirms all of its ticks immediately. */
+export interface Options {
+  readonly owner: "match"
+  readonly delivery: "confirmed"
+  readonly role: "authority"
+}
+
+export interface Context<D extends Scene.Spec, F extends Scene.Events<D>> {
+  readonly event: F["Type"]
+  readonly tick: number
+  readonly props: Scene.Props<D>
+  readonly model: Scene.Model<D>
+}
+
+export interface Policy<D extends Scene.Spec, E = never, R = never> {
+  readonly scene: Scene.Scene<D>
+  readonly tag: string
+  readonly run: (state: Scene.State<D>, event: Scene.Fact<D>) => Effect.Effect<void, E, R>
+}
+
+/** Subscribe to one declared fact. Capture the handler's errors and services in the policy type. */
+export function on<D extends Scene.Spec, F extends Scene.Events<D>>(
+  scene: Scene.Scene<D>,
+  fact: F,
+  options: Options = { owner: "match", delivery: "confirmed", role: "authority" }
+) {
+  if (options.owner !== "match" || options.delivery !== "confirmed" || options.role !== "authority") {
+    throw new TypeError("Only confirmed, match-owned authority policies are supported")
+  }
+  const events = [...scene.spec.events ?? [], ...scene.spec.actions?.flatMap(a => a.events) ?? []]
+  if (!events.includes(fact)) throw new TypeError(`Unknown policy event ${fact.tag}`)
+  return {
+    make<E, R>(handle: (ctx: Context<D, F>) => Effect.Effect<void, E, R>): Policy<D, E, R> {
+      return {
+        scene,
+        tag: fact.tag,
+        run: ({ tick, props, model }, event) => event._tag === fact.tag
+          ? Effect.suspend(() => handle({ tick, props, model, event }))
+          : Effect.void
+      }
+    }
+  }
+}
