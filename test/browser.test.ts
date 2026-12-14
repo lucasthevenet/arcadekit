@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import { Effect, Exit, Fiber, Scope } from "effect"
-import { BrowserHost, Canvas } from "arcadekit/browser"
+import { BrowserHost, Canvas, Renderer } from "arcadekit/browser"
 import { Game, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { RelayScreen } from "../examples/relay-canvas.ts"
@@ -263,4 +263,57 @@ test("view assets are isolated per mount and remain leased until a replacement c
   })).pipe(Effect.timeout("3 seconds")))
   a.assertReleased()
   b.assertReleased()
+})
+
+test("a custom renderer shares the host clock, with a single scene's assets and resize", async () => {
+  const s = surface()
+  Object.assign(s.canvas, { getContext() { assert.fail("The host opened a drawing context") } })
+  const log: string[] = []
+  const adapter = Renderer.define({
+    draw: { label: (text: string) => text },
+    open: (canvas, size) => Effect.acquireRelease(Effect.sync(() => {
+      assert.equal(canvas, s.canvas)
+      log.push("open " + size)
+      return {
+        resize: (next: Renderer.Size) => { log.push("resize " + next) },
+        present: (panels: readonly Renderer.Batch<string>[]) => { log.push(panels[0]!.nodes.join("")) }
+      }
+    }), () => Effect.sync(() => { log.push("close") }))
+  })
+  const screen = adapter.scene(Rink).withAssets({ name: Asset.text("data:,rink") }).make({
+    size: [32, 16],
+    view: (h, f) => h.label(`${f.assets.name} ${f.tick} ${f.size}`)
+  })
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const handle = yield* BrowserHost.mountEffect(screen, {}, s.canvas)
+    assert.equal((yield* Asset.stats).leases, 1)
+    yield* Effect.promise(() => s.advance(0))
+    yield* handle.resize([64, 32])
+    yield* Effect.promise(() => s.advance(25))
+    yield* handle.stop
+    assert.equal((yield* Asset.stats).leases, 0)
+    yield* handle.resize([12, 10])
+  })).pipe(Effect.provide(Asset.layer())))
+  assert.deepEqual(log, ["open 32,16", "rink 0 32,16", "rink 0 32,16", "resize 64,32", "rink 1 64,32", "close"])
+  s.assertReleased()
+})
+
+test("a failed first view releases the device and input before the outer scope closes", async () => {
+  const s = surface()
+  let closed = 0
+  const adapter = Renderer.define({
+    draw: {},
+    open: () => Effect.acquireRelease(
+      Effect.succeed({ resize() {}, present() { throw new Error("draw failed") } }),
+      () => Effect.sync(() => { closed++ })
+    )
+  })
+  const screen = adapter.scene(Rink).make({ size: [4, 4], view: () => [] })
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const result = yield* Effect.exit(BrowserHost.mountEffect(screen, {}, s.canvas))
+    assert.ok(Exit.isFailure(result))
+    assert.equal(closed, 1)
+    s.assertReleased()
+  })))
+  assert.equal(closed, 1)
 })

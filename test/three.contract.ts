@@ -1,0 +1,34 @@
+import { type Effect, type Scope } from "effect"
+import { Asset } from "arcadekit/assets"
+import { BrowserHost, Renderer } from "arcadekit/browser"
+import { Three } from "arcadekit/three"
+import { Art, Circuit, Sprint } from "../examples/assets.ts"
+import { Race } from "../examples/race.ts"
+
+const view = Three.scene(Race).withAssets({ car: Three.gltf("car.glb"), png: Art.car }).make({
+  size: [320, 180],
+  view(h, f) {
+    // @ts-expect-error a texture is not a parsed model
+    h.model("wrong", f.assets.png)
+    // @ts-expect-error world positions have three coordinates
+    h.camera("wrong", { position: [0, 1] })
+    // @ts-expect-error renderer-specific vocabulary
+    h.sprite("wrong", f.assets.png)
+    return h.group("race", h.camera("eye"), h.model("car", f.assets.car, { position: [0, 0, -f.model.distance] }))
+  }
+})
+declare const canvas: HTMLCanvasElement
+// @ts-expect-error race requires a runId
+BrowserHost.mountEffect(view, {}, canvas)
+// @ts-expect-error a prepared scene needs an initial fixture
+Three.scene(Sprint)
+// @ts-expect-error assets only belong to registered scenes
+Three.game(Circuit).withAssets({ Race: { car: Art.car } })
+
+const mount = BrowserHost.mountEffect(view, { runId: "local" }, canvas)
+type Check<T extends true> = T
+type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
+export type Checks = [
+  Check<Equal<Effect.Services<typeof mount>, Scope.Scope | Asset.Store>>,
+  Check<Equal<Effect.Error<typeof mount>, Renderer.Unavailable | BrowserHost.CanvasUnavailable | Asset.LoadError>>
+]

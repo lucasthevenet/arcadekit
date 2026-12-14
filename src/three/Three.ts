@@ -1,0 +1,321 @@
+import * as T from "three"
+import { clone } from "three/addons/utils/SkeletonUtils.js"
+import * as Renderer from "../browser/Renderer.js"
+import { layers, tree, type Item } from "../browser/retained.js"
+import * as WebGL from "../browser/webgl.js"
+import type { Model } from "./gltf.js"
+
+export { gltf, type Model } from "./gltf.js"
+
+export interface Settings extends WebGL.Options {
+  /** Runs once per visible panel, after reconciliation and before presentation. */
+  readonly beforeRender?: (scene: T.Scene, camera: T.Camera, renderer: T.WebGLRenderer) => void
+}
+
+export type Vec3 = readonly [x: number, y: number, z: number]
+export interface Transform {
+  readonly position?: Vec3
+  readonly rotation?: Vec3
+  readonly scale?: number | Vec3
+  readonly visible?: boolean
+  readonly renderOrder?: number
+}
+
+export interface Camera extends Transform {
+  readonly projection?: "perspective" | "orthographic"
+  readonly fov?: number
+  /** Vertical span of an orthographic camera in world units. */
+  readonly height?: number
+  readonly near?: number
+  readonly far?: number
+  readonly lookAt?: Vec3
+}
+
+export interface Light extends Transform {
+  readonly color?: number
+  readonly intensity?: number
+}
+
+export interface Shape extends Transform {
+  readonly color?: number
+  readonly lit?: boolean
+  readonly opacity?: number
+  readonly wireframe?: boolean
+}
+
+type Material = T.Material | T.Material[]
+type Write = (matrix: T.Matrix4, index: number) => void
+export type Node = { readonly key: string } & (
+  | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
+  | { readonly _tag: "Camera"; readonly props: Camera }
+  | { readonly _tag: "Ambient" | "Directional" | "Point"; readonly props: Light }
+  | { readonly _tag: "Box" | "Sphere" | "Plane"; readonly props: Shape }
+  | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
+  | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
+      readonly count: number; readonly write: Write }
+  | { readonly _tag: "Model"; readonly props: Transform; readonly model: Model }
+)
+
+export interface Draw {
+  readonly group: {
+    (key: string, ...children: Node[]): Node
+    (key: string, props: Transform, ...children: Node[]): Node
+  }
+  readonly camera: (key: string, props?: Camera) => Node
+  readonly ambientLight: (key: string, props?: Light) => Node
+  readonly directionalLight: (key: string, props?: Light) => Node
+  readonly pointLight: (key: string, props?: Light) => Node
+  readonly box: (key: string, props?: Shape) => Node
+  readonly sphere: (key: string, props?: Shape) => Node
+  readonly plane: (key: string, props?: Shape) => Node
+  readonly mesh: (key: string, geometry: T.BufferGeometry, material: Material, props?: Transform) => Node
+  readonly model: (key: string, model: Model, props?: Transform) => Node
+  /** Write one transformation per instance. The scratch matrix is reused and reset to identity. */
+  readonly instances: (key: string, geometry: T.BufferGeometry, material: Material,
+    count: number, write: Write, props?: Transform) => Node
+}
+
+const draw: Draw = {
+  group(key, first: Transform | Node = {}, ...rest: Node[]) {
+    const [props, children] = "_tag" in first ? [{}, [first, ...rest]] : [first, rest]
+    return { _tag: "Group", key, props, children }
+  },
+  camera: (key, props = {}) => ({ _tag: "Camera", key, props }),
+  ambientLight: (key, props = {}) => ({ _tag: "Ambient", key, props }),
+  directionalLight: (key, props = {}) => ({ _tag: "Directional", key, props }),
+  pointLight: (key, props = {}) => ({ _tag: "Point", key, props }),
+  box: (key, props = {}) => ({ _tag: "Box", key, props }),
+  sphere: (key, props = {}) => ({ _tag: "Sphere", key, props }),
+  plane: (key, props = {}) => ({ _tag: "Plane", key, props }),
+  mesh: (key, geometry, material, props = {}) => ({ _tag: "Mesh", key, props, geometry, material }),
+  model: (key, model, props = {}) => ({ _tag: "Model", key, props, model }),
+  instances(key, geometry, material, count, write, props = {}) {
+    if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("Invalid instance count")
+    return { _tag: "Instances", key, geometry, material, count, write, props }
+  }
+}
+
+function transform(object: T.Object3D, props: Transform) {
+  object.position.set(...props.position ?? [0, 0, 0] as const)
+  object.rotation.set(...props.rotation ?? [0, 0, 0] as const)
+  const scale = props.scale ?? 1
+  if (typeof scale === "number") object.scale.setScalar(scale)
+  else object.scale.set(...scale)
+  object.visible = props.visible ?? true
+  object.renderOrder = props.renderOrder ?? 0
+}
+
+function place(parent: T.Object3D, child: T.Object3D, index: number) {
+  if (child.parent !== parent) parent.add(child)
+  const children = parent.children
+  if (children[index] === child) return
+  children.splice(children.indexOf(child), 1)
+  children.splice(index, 0, child)
+}
+
+function project(camera: T.PerspectiveCamera | T.OrthographicCamera, props: Camera, aspect: number) {
+  camera.near = props.near ?? 0.1
+  camera.far = props.far ?? 2000
+  if (camera instanceof T.OrthographicCamera) {
+    const top = (props.height ?? 2) / 2
+    camera.left = -top * aspect
+    camera.right = top * aspect
+    camera.top = top
+    camera.bottom = -top
+  } else {
+    camera.fov = props.fov ?? 50
+    camera.aspect = aspect
+  }
+  camera.updateProjectionMatrix()
+  if (!props.position) camera.position.z = 5
+  if (props.lookAt) camera.lookAt(...props.lookAt)
+}
+
+interface Viewport {
+  aspect: number
+  camera: T.Camera | undefined
+}
+
+function item(node: Node, view: Viewport): Item<Node, T.Object3D> {
+  let object: T.Object3D
+  let release: (() => void) | undefined
+  let compatible: ((next: Node) => boolean) | undefined
+  let update: ((next: Node) => void) | undefined
+  switch (node._tag) {
+    case "Group":
+      object = new T.Group()
+      break
+    case "Camera": {
+      const ortho = node.props.projection === "orthographic"
+      const camera = ortho ? new T.OrthographicCamera() : new T.PerspectiveCamera()
+      object = camera
+      compatible = next => next._tag === "Camera" && (next.props.projection === "orthographic") === ortho
+      update = next => {
+        if (next._tag !== "Camera") return
+        if (view.camera) throw new TypeError("Expected one camera per panel")
+        project(camera, next.props, view.aspect)
+        view.camera = camera
+      }
+      break
+    }
+    case "Ambient":
+    case "Directional":
+    case "Point": {
+      const light = node._tag === "Ambient" ? new T.AmbientLight()
+        : node._tag === "Point" ? new T.PointLight() : new T.DirectionalLight()
+      object = light
+      update = next => {
+        if (next._tag !== "Ambient" && next._tag !== "Directional" && next._tag !== "Point") return
+        light.color.setHex(next.props.color ?? 0xffffff)
+        light.intensity = next.props.intensity ?? 1
+        if (next._tag === "Directional" && !next.props.position) light.position.y = 1
+      }
+      release = () => light.dispose()
+      break
+    }
+    case "Box":
+    case "Sphere":
+    case "Plane": {
+      const geometry = node._tag === "Box" ? new T.BoxGeometry()
+        : node._tag === "Sphere" ? new T.SphereGeometry(0.5) : new T.PlaneGeometry()
+      const lit = node.props.lit ?? false
+      const material = lit ? new T.MeshStandardMaterial() : new T.MeshBasicMaterial()
+      object = new T.Mesh(geometry, material)
+      compatible = next => (next._tag === "Box" || next._tag === "Sphere" || next._tag === "Plane")
+        && (next.props.lit ?? false) === lit
+      update = next => {
+        if (next._tag !== "Box" && next._tag !== "Sphere" && next._tag !== "Plane") return
+        material.color.setHex(next.props.color ?? 0xffffff)
+        material.opacity = next.props.opacity ?? 1
+        if (material.transparent !== (material.opacity < 1)) {
+          material.transparent = material.opacity < 1
+          material.needsUpdate = true
+        }
+        material.wireframe = next.props.wireframe ?? false
+      }
+      release = () => { geometry.dispose(); material.dispose() }
+      break
+    }
+    case "Mesh":
+      object = new T.Mesh(node.geometry, node.material)
+      compatible = next => next._tag === "Mesh" && next.geometry === node.geometry && next.material === node.material
+      break
+    case "Instances": {
+      const capacity = Math.max(1, node.count)
+      const mesh = new T.InstancedMesh(node.geometry, node.material, capacity)
+      const matrix = new T.Matrix4()
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+      mesh.frustumCulled = false
+      object = mesh
+      compatible = next => next._tag === "Instances" && next.geometry === node.geometry &&
+        next.material === node.material && next.count <= capacity
+      update = next => {
+        if (next._tag !== "Instances") return
+        mesh.count = next.count
+        for (let i = 0; i < next.count; i++) {
+          next.write(matrix.identity(), i)
+          mesh.setMatrixAt(i, matrix)
+        }
+        mesh.instanceMatrix.needsUpdate = true
+      }
+      release = () => mesh.dispose()
+      break
+    }
+    case "Model": {
+      // Keep the imported root transform. Clones own poses, the asset owns shared geometry and materials.
+      const copy = clone(node.model.scene)
+      object = new T.Group().add(copy)
+      compatible = next => next._tag === "Model" && next.model === node.model
+      release = () => copy.traverse(child => {
+        if (child instanceof T.SkinnedMesh) child.skeleton.dispose()
+        if (child instanceof T.InstancedMesh) child.dispose()
+      })
+      break
+    }
+  }
+  object.name = node.key
+  return {
+    object, ...(compatible && { compatible }),
+    update(next) {
+      transform(object, next.props)
+      update?.(next)
+    },
+    destroy() {
+      object.removeFromParent()
+      release?.()
+    }
+  }
+}
+
+function layer(id: number) {
+  const scene = new T.Scene()
+  scene.name = String(id)
+  const fallback = new T.PerspectiveCamera()
+  const view: Viewport = { camera: undefined, aspect: 1 }
+  const graph = tree<Node, T.Object3D>(scene, node => item(node, view), place)
+  return {
+    scene,
+    update(nodes: readonly Node[], aspect: number): T.Camera {
+      view.camera = undefined
+      view.aspect = aspect
+      graph.update(nodes)
+      if (!view.camera) project(fallback, {}, aspect)
+      return view.camera ?? fallback
+    },
+    destroy: graph.destroy
+  }
+}
+
+export function configure(settings: Settings = {}): Renderer.Builder<Draw, Node, Renderer.Unavailable> {
+  return Renderer.define({
+    draw,
+    open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
+      const panels = layers<Node, ReturnType<typeof layer>>(layer)
+      let current = size
+      function create() {
+        const device = new T.WebGLRenderer({
+          canvas, antialias: settings.antialias ?? false,
+          preserveDrawingBuffer: settings.preserveDrawingBuffer ?? false
+        })
+        try {
+          device.autoClear = false
+          device.setClearColor(settings.background ?? 0)
+          device.setPixelRatio(ratio)
+          device.setSize(...current, false)
+          return device
+        } catch (cause) {
+          device.dispose()
+          throw cause
+        }
+      }
+      let device: T.WebGLRenderer | undefined = create()
+      // Retire the old context's buffer listeners even on shared, caller-owned geometries.
+      // Disposing those listeners after restoration would delete obsolete GL handles.
+      function clear() {
+        panels.clear()
+        device?.dispose()
+        device = undefined
+      }
+      return {
+        resize(size) {
+          current = size
+          device?.setSize(...size, false)
+        },
+        present(batches) {
+          const renderer = device ??= create()
+          renderer.clear()
+          panels.sync(batches, (panel, batch, index) => {
+            const camera = panel.update(batch.nodes, current[0] / current[1])
+            if (index > 0) renderer.clearDepth()
+            settings.beforeRender?.(panel.scene, camera, renderer)
+            renderer.render(panel.scene, camera)
+          })
+        },
+        reset: clear,
+        destroy: clear
+      }
+    })
+  })
+}
+
+export const { scene, game } = configure()
