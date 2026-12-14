@@ -1,0 +1,138 @@
+import * as Pipeable from "effect/Pipeable"
+import type * as Input from "../Input.js"
+import type * as Event from "../Event.js"
+import type { Commands } from "./Commands.js"
+import type * as Component from "./Component.js"
+import * as Phase from "./Phase.js"
+import type * as Query from "./Query.js"
+import type * as Relation from "./Relation.js"
+import type * as Resource from "./Resource.js"
+
+export interface Time {
+  readonly tick: number
+  readonly dt: number
+}
+
+export interface Spec<C extends Component.Any = Component.Any, R extends Resource.Any = Resource.Any, L extends Relation.Any = Relation.Any> {
+  readonly phase: Phase.Phase
+  readonly query?: Query.Any<C>
+  readonly read?: Readonly<Record<string, R>>
+  readonly write?: Readonly<Record<string, R>>
+  readonly commands?: boolean
+  readonly relations?: readonly L[]
+  readonly events?: readonly Event.Any[]
+  readonly input?: Input.Layout
+  readonly after?: readonly string[]
+  readonly before?: readonly string[]
+  readonly every?: number
+  readonly when?: (time: Time) => boolean
+}
+
+type Resources<S extends Spec> = {
+  readonly [K in keyof S["read"]]: Resource.Data<NonNullable<S["read"]>[K]>
+} & {
+  -readonly [K in keyof S["write"]]: Resource.Data<NonNullable<S["write"]>[K]>
+}
+
+type Relations<S extends Spec> = S extends { relations: readonly Relation.Any[] } ? S["relations"][number] : never
+
+export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
+  readonly random: () => number
+  readonly resources: Resources<S>
+  readonly input: S extends { input: Input.Layout } ? Input.State<S["input"]> : {}
+} & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
+  (S extends { events: readonly Event.Any[] } ? { readonly emit: (event: S["events"][number]["Type"]) => undefined } : {}) &
+  (S extends { commands: true } ? Commands<Component.Any, Relations<S>> : {})
+
+export interface System<S extends Spec = Spec> extends Pipeable.Pipeable {
+  readonly name: string
+  readonly spec: S
+  readonly run: (context: never) => undefined
+}
+
+function build<S extends Spec>(name: string, spec: S, run: System<S>["run"]): System<S> {
+  return Object.freeze({ ...Pipeable.Prototype, name, spec: Object.freeze(spec), run })
+}
+
+export function define<const S extends Spec>(name: string, spec: S) {
+  if (!name.trim()) throw new TypeError("Expected a system name")
+  const config = {
+    ...spec,
+    ...(spec.read && { read: Object.freeze({ ...spec.read }) }),
+    ...(spec.write && { write: Object.freeze({ ...spec.write }) }),
+    ...(spec.input && { input: Object.freeze({ ...spec.input }) }),
+    ...(spec.relations && { relations: Object.freeze([...spec.relations]) }),
+    ...(spec.events && { events: Object.freeze([...spec.events]) }),
+    ...(spec.before && { before: Object.freeze([...spec.before]) }),
+    ...(spec.after && { after: Object.freeze([...spec.after]) })
+  }
+  return {
+    make(run: (context: Context<S>) => undefined): System<S> {
+      return build(name, config, run)
+    }
+  }
+}
+
+const order = (key: "before" | "after", systems: readonly (string | System)[]) =>
+  <S extends Spec>(self: System<S>) => build(self.name, {
+    ...self.spec, [key]: Object.freeze([...(self.spec[key] ?? []), ...systems.map(s => typeof s === "string" ? s : s.name)])
+  }, self.run)
+export const before = (...systems: readonly (string | System)[]) => order("before", systems)
+export const after = (...systems: readonly (string | System)[]) => order("after", systems)
+export const every = (ticks: number) => <S extends Spec>(self: System<S>): System<S> =>
+  build(self.name, { ...self.spec, every: ticks }, self.run)
+export const when = (predicate: (time: Time) => boolean) => <S extends Spec>(self: System<S>): System<S> =>
+  build(self.name, { ...self.spec, when: predicate }, self.run)
+
+/** Declare a chain of dependencies. Spread the result into the world's systems list. */
+export function group<const T extends readonly System[]>(...systems: T): readonly System<T[number]["spec"]>[] {
+  return Object.freeze(systems.map((system, index) =>
+    index === 0 ? system : after(systems[index - 1]!)(system)
+  ))
+}
+
+/** Stable topological order. Same-phase writers must be explicitly ordered, even transitively. */
+export function plan<T extends System>(systems: readonly T[]): readonly T[] {
+  const byName = new Map(systems.map(s => [s.name, s]))
+  if (systems.length !== byName.size) throw new TypeError("Duplicate system name")
+  const needs = new Map(systems.map(s => [s, new Set<T>()]))
+  function link(a: string, b: string) {
+    const first = byName.get(a)
+    const last = byName.get(b)
+    if (!first || !last) throw new TypeError(`Missing system in dependency ${a} → ${b}`)
+    if (Phase.order.indexOf(first.spec.phase) > Phase.order.indexOf(last.spec.phase)) {
+      throw new TypeError(`Dependency reverses phase order ${a} → ${b}`)
+    }
+    needs.get(last)!.add(first)
+  }
+  for (const { name, spec } of systems) {
+    if (!Phase.order.includes(spec.phase)) throw new TypeError(`Unknown phase in ${name}`)
+    if (!Number.isSafeInteger(spec.every ?? 1) || (spec.every ?? 1) < 1) throw new RangeError(`Invalid interval in ${name}`)
+    for (const id of spec.after ?? []) link(id, name)
+    for (const id of spec.before ?? []) link(name, id)
+  }
+
+  const done = new Set<T>()
+  for (const phase of Phase.order) {
+    const pending = systems.filter(s => s.spec.phase === phase)
+    const writers = new Map<Component.Any | Resource.Any, T>()
+    while (pending.length) {
+      const index = pending.findIndex(s => [...needs.get(s)!].every(dependency => done.has(dependency)))
+      if (index < 0) throw new TypeError(`Dependency cycle involving ${pending.map(s => s.name).join(", ")}`)
+      const system = pending.splice(index, 1)[0]!
+      const predecessors = needs.get(system)!
+      for (const earlier of predecessors) {
+        for (const ancestor of needs.get(earlier)!) predecessors.add(ancestor)
+      }
+      for (const value of [...Object.values(system.spec.query?.write ?? {}), ...Object.values(system.spec.write ?? {})]) {
+        const previous = writers.get(value)
+        if (previous && !predecessors.has(previous)) {
+          throw new TypeError(`Unordered writes to ${value.name} by ${previous.name} and ${system.name}`)
+        }
+        writers.set(value, system)
+      }
+      done.add(system)
+    }
+  }
+  return Object.freeze([...done])
+}

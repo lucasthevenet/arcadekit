@@ -1,0 +1,126 @@
+import type { Entity } from "../Entity.js"
+import type * as Relation from "../Relation.js"
+import type * as Event from "../../Event.js"
+import type * as Input from "../../Input.js"
+import type { Frame } from "../../internal/world.js"
+import type * as Component from "../Component.js"
+import * as Phase from "../Phase.js"
+import type * as Resource from "../Resource.js"
+import * as System from "../System.js"
+import { rows, synchronous } from "./rows.js"
+import { type Draft, related } from "./storage.js"
+
+function unique(list: readonly { readonly name: string }[], kind: string) {
+  if (new Set(list.map(item => item.name)).size !== list.length) throw new TypeError(`Duplicate ${kind} name`)
+}
+
+export function schedule(
+  components: readonly Component.Any[], resources: readonly Resource.Any[],
+  relations: readonly Relation.Any[], systems: readonly System.System[]
+) {
+  unique(components, "component")
+  unique(resources, "resource")
+  unique(relations, "relation")
+  const plan = System.plan(systems)
+  const phases = Phase.order.map(phase => ({
+    phase, systems: plan.filter(system => system.spec.phase === phase)
+  }))
+  for (const { name, spec } of plan) {
+    for (const relation of spec.relations ?? []) {
+      if (!relations.includes(relation)) throw new TypeError(`Unregistered relation ${relation.name} in ${name}`)
+    }
+    const q = spec.query
+    if (q) {
+      for (const c of [...Object.values(q.read), ...Object.values(q.write), ...q.with, ...q.without]) {
+        if (!components.includes(c)) throw new TypeError(`Unregistered component ${c.name} in ${name}`)
+      }
+    }
+    const aliases = new Set<string>()
+    const seen = new Set<Resource.Any>()
+    for (const [key, resource] of [...Object.entries(spec.read ?? {}), ...Object.entries(spec.write ?? {})]) {
+      if (aliases.has(key) || seen.has(resource)) throw new TypeError(`Duplicate resource access in ${name}`)
+      if (!resources.includes(resource)) throw new TypeError(`Unregistered resource ${resource.name} in ${name}`)
+      aliases.add(key)
+      seen.add(resource)
+    }
+  }
+
+  return {
+    plan,
+    validate(input: Input.Layout, events: readonly Event.Any[]) {
+      for (const { name, spec } of plan) {
+        for (const [key, control] of Object.entries(spec.input ?? {})) {
+          if (input[key]?._tag !== control._tag) throw new TypeError(`Missing or incompatible input ${key} in ${name}`)
+        }
+        for (const event of spec.events ?? []) {
+          if (!events.includes(event)) throw new TypeError(`Undeclared event ${event.tag} in ${name}`)
+        }
+      }
+    },
+    execute(draft: Draft, frame: Frame, decide: () => void, gameplay: () => void) {
+      for (const group of phases) {
+        if (group.phase === Phase.decisions) decide()
+        for (const system of group.systems) {
+          if (frame.tick % (system.spec.every ?? 1)) continue
+          if (system.spec.when) {
+            const enabled = system.spec.when({ tick: frame.tick, dt: frame.dt })
+            if (typeof enabled !== "boolean") throw new TypeError("System condition must return a boolean")
+            if (!enabled) continue
+          }
+          run(system, draft, frame)
+        }
+        if (group.phase === Phase.gameplay) gameplay()
+        draft.flush()
+      }
+    }
+  }
+}
+
+function run(system: System.System, draft: Draft, frame: Frame) {
+  const { spec } = system
+  let open = true
+  const guard = () => {
+    if (!open) throw new Error(`System ${system.name} has expired`)
+  }
+  const resources = Object.create(null)
+  for (const access of ["read", "write"] as const) {
+    for (const [key, resource] of Object.entries(spec[access] ?? {})) {
+      Object.defineProperty(resources, key, {
+        enumerable: true,
+        get() { guard(); return draft.store.resources.get(resource) },
+        set(value: unknown) {
+          guard()
+          if (access !== "write") throw new TypeError(`Read-only resource ${key}`)
+          draft.setResource(resource, value)
+        }
+      })
+    }
+  }
+  const events: { readonly _tag: string }[] = []
+  function emit(event: { readonly _tag: string }) {
+    guard()
+    if (!spec.events?.some(type => type.tag === event._tag)) throw new TypeError(`Undeclared event in ${system.name}`)
+    events.push(event)
+  }
+  const input = Object.freeze(Object.fromEntries(Object.keys(spec.input ?? {}).map(k => [k, frame.input[k]])))
+  const links = (direction: "forward" | "reverse") => (id: Entity, relation: Relation.Any) => {
+    guard()
+    if (!spec.relations?.includes(relation)) throw new Error("Undeclared system relation")
+    return related(draft.store, id, relation, direction)
+  }
+  const context = Object.freeze({
+    targets: links("forward"), sources: links("reverse"),
+    tick: frame.tick, dt: frame.dt, input,
+    random: () => { guard(); return frame.random() },
+    resources: Object.freeze(resources),
+    ...(spec.query && { rows: rows(draft, spec.query, guard) }),
+    ...(spec.commands && draft.commands(guard, spec.relations ?? [])),
+    ...(spec.events && { emit })
+  })
+  try {
+    synchronous(system.run(context as never))
+  } finally {
+    open = false
+  }
+  for (const event of events) frame.record(event)
+}
