@@ -31,7 +31,9 @@ The [asset example](examples/play-assets.ts) verifies and loads a course, clears
 
 The [audio example](examples/play-audio.ts) runs the same race cues on a silent mixer and reports what played. The [browser example](examples/feedback-canvas.ts) adds Web Audio and an Effect UI control.
 
-To try this branch in another app, run `npm pack` here for the core, then install the resulting tarball alongside `effect@^4.2.1`. To pack a renderer, run `npm pack --workspace @arcadekit/vgpu` with the desired workspace name. Install its tarball alongside the matching core and renderer peer. `npm pack --workspaces --include-workspace-root` builds all packages.
+The repository root is a private npm workspace. [The core](packages/arcadekit) and the three optional renderers live under `packages/`. Run `npm run build` at the root to build all four packages or `npm run build:core` for the core alone.
+
+To try this branch in another app, run `npm pack --workspace arcadekit` at the root and install the resulting tarball alongside `effect@^4.2.1`. To pack a renderer, use its workspace name, for example `npm pack --workspace @arcadekit/vgpu`. Install its tarball alongside the matching core and renderer peer. `npm pack --workspaces` builds all four tarballs.
 
 | Import | Use |
 | --- | --- |
