@@ -14,7 +14,7 @@ export type Options = Tick.Options & Game.Options
 export type RuntimeError = Game.TickFailed | Game.InputFull | Game.PolicyBusy | Game.Closed | Game.Inactive
 
 export type Handle<D extends Scene.Spec, E> =
-  Pick<Game.Session<D, E>, "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & {
+  Pick<Game.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & {
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
 

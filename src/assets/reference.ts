@@ -155,4 +155,5 @@ function encoded<K extends "sound" | "gltf">(kind: K) {
   return (url: string, options?: Options) => from(url, parser, options)
 }
 export const sound = encoded("sound")
+export type Sound = Value<ReturnType<typeof sound>>
 export const gltf = encoded("gltf")

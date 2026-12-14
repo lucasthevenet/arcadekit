@@ -63,6 +63,7 @@ export interface Ticket<A> {
 }
 
 export interface Session<D extends Scene.Spec, E = never> {
+  readonly scene: Scene.Scene<D>
   readonly send: <A extends Scene.Intent<D>>(action: A) => Effect.Effect<Ticket<For<D, A>>, Closed | InputFull>
   readonly step: (input?: Partial<Scene.Controls<D>>) => Effect.Effect<Scene.Frame<D>, Closed | PolicyBusy | TickFailed>
   readonly read: <A>(select: (state: Scene.State<D>) => A) => Effect.Effect<A, Closed>
@@ -131,9 +132,10 @@ function openScene<D extends Scene.Spec, E, R>(
         observers.publish(state, () => frame.events.map((event, index) => Object.freeze({ tick: state.tick, index, event })))
         if (frame.events.some(event => tags.has(event._tag))) {
           match.offer(Effect.gen(function*() {
-            for (const event of frame.events) {
+            for (const [index, event] of frame.events.entries()) {
+              const confirmation = Object.freeze({ instance: 0, tick: frame.state.tick, index })
               for (const policy of policies) {
-                if (policy.tag === event._tag) yield* policy.run(frame.state, event)
+                if (policy.tag === event._tag) yield* policy.run(frame.state, event, confirmation)
               }
             }
           }))
@@ -143,6 +145,7 @@ function openScene<D extends Scene.Spec, E, R>(
       })
 
     return {
+      scene,
       send,
       step,
       changes: observers.changes,

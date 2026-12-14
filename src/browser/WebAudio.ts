@@ -1,0 +1,223 @@
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import { Audio } from "../audio/index.js"
+import type { Asset } from "../assets/index.js"
+
+export interface Settings extends Audio.Settings {
+  /** The host closes a supplied context. Otherwise this layer owns it. */
+  readonly context?: AudioContext
+  readonly latencyHint?: AudioContextLatencyCategory | number
+}
+
+function ramp(ctx: AudioContext, param: AudioParam, value: number, ms: number) {
+  const now = ctx.currentTime
+  if (typeof param.cancelAndHoldAtTime === "function") param.cancelAndHoldAtTime(now)
+  else {
+    const current = param.value
+    param.cancelScheduledValues(now)
+    param.setValueAtTime(current, now)
+  }
+  if (ms === 0) param.setValueAtTime(value, now)
+  else param.linearRampToValueAtTime(value, now + ms / 1000)
+}
+
+function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.Position) {
+  const { x, y, z = 0 } = point
+  if (!node.positionX) return node.setPosition(x, y, z)
+  node.positionX.setValueAtTime(x, ctx.currentTime)
+  node.positionY.setValueAtTime(y, ctx.currentTime)
+  node.positionZ.setValueAtTime(z, ctx.currentTime)
+}
+
+const deviceError = (cause: unknown) => new Audio.AudioError({ reason: "device", cause })
+const playbackError = (cause: unknown) => new Audio.AudioError({ reason: "play", cause })
+
+function device(ctx: AudioContext) {
+  const buses = new Map<string, GainNode>()
+  // Retain decoded samples only while the corresponding cache value is reachable.
+  const samples = new WeakMap<Asset.Sound, Promise<AudioBuffer>>()
+
+  function bus(name: string): GainNode {
+    let output = buses.get(name)
+    if (!output) {
+      output = ctx.createGain()
+      output.connect(name === "master" ? ctx.destination : bus("master"))
+      buses.set(name, output)
+    }
+    return output
+  }
+  function decode(data: Asset.Sound) {
+    return Effect.tryPromise({
+      try: () => {
+        let result = samples.get(data)
+        if (!result) {
+          // decodeAudioData detaches its input. The store's bytes may have other readers.
+          result = ctx.decodeAudioData(Uint8Array.from(data.bytes).buffer)
+          samples.set(data, result)
+          result.catch(() => { samples.delete(data) })
+        }
+        return result
+      },
+      catch: cause => new Audio.AudioError({ reason: "decode", cause })
+    })
+  }
+
+  const driver: Audio.Driver = {
+    state: () => ctx.state,
+    unlock: Effect.tryPromise({ try: () => ctx.resume(), catch: deviceError }),
+    suspend: Effect.tryPromise({ try: () => ctx.suspend(), catch: deviceError }),
+    listener: position => move(ctx, ctx.listener, position),
+    gain: (name, value, ms) => ramp(ctx, bus(name).gain, value, ms),
+    prepare: data => Effect.asVoid(decode(data)),
+    channel: (media, options) => Effect.gen(function*() {
+      const buffer = media.kind === "sound" ? yield* decode(media) : undefined
+      const owner = yield* Effect.scope
+      const nodes: AudioNode[] = []
+      let sample: AudioBufferSourceNode | undefined
+      let element: HTMLAudioElement | undefined
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        if (sample) {
+          sample.onended = null
+          try { sample.stop() } catch { /* The source may never have started. */ }
+        }
+        if (element) {
+          element.onended = null
+          element.onerror = null
+          element.pause()
+          element.removeAttribute("src")
+          element.load()
+        }
+        for (const node of nodes) node.disconnect()
+      }))
+
+      return yield* Effect.try({
+        try: (): Audio.Channel => {
+          if (owner.state._tag === "Closed") throw new Error("Voice closed during decode")
+          const gain = ctx.createGain()
+          const pan = ctx.createStereoPanner()
+          nodes.push(gain, pan)
+          gain.gain.value = options.gain
+          pan.pan.value = options.pan
+          gain.connect(pan)
+          const output = bus(options.bus)
+          pan.connect(output)
+          let panner: PannerNode | undefined
+          const spatial = (position: Audio.Position) => {
+            if (!panner) {
+              panner = ctx.createPanner()
+              nodes.push(panner)
+              pan.disconnect()
+              pan.connect(panner)
+              panner.connect(output)
+            }
+            move(ctx, panner, position)
+          }
+          if (options.position) spatial(options.position)
+          const controls: Audio.Controls = {
+            gain: (value, ms) => ramp(ctx, gain.gain, value, ms),
+            pan: value => { pan.pan.value = value },
+            spatial
+          }
+          if (buffer) {
+            const source = sample = ctx.createBufferSource()
+            nodes.push(source)
+            source.buffer = buffer
+            source.loop = options.loop
+            source.playbackRate.value = options.rate
+            source.connect(gain)
+            return {
+              ...controls,
+              start: ended => Effect.try({
+                try: () => {
+                  source.onended = ended
+                  source.start()
+                },
+                catch: playbackError
+              })
+            }
+          }
+
+          const audio = element = new globalThis.Audio()
+          audio.crossOrigin = "anonymous"
+          audio.preload = "none"
+          audio.loop = options.loop
+          audio.playbackRate = options.rate
+          audio.src = media.url
+          const source = ctx.createMediaElementSource(audio)
+          nodes.push(source)
+          source.connect(gain)
+          return {
+            ...controls,
+            start: ended => Effect.tryPromise({
+              try: async () => {
+                audio.onended = ended
+                await audio.play()
+                if (owner.state._tag !== "Closed") audio.onerror = ended
+              },
+              catch: playbackError
+            })
+          }
+        },
+        catch: playbackError
+      })
+    })
+  }
+  return {
+    driver,
+    disconnect: () => {
+      for (const node of buses.values()) node.disconnect()
+      buses.clear()
+    }
+  }
+}
+
+export function make(settings: Settings = {}) {
+  return Effect.gen(function*() {
+    const ctx = yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          const context = settings.context ?? new AudioContext({ latencyHint: settings.latencyHint ?? "interactive" })
+          if (context.state === "closed") throw new Error("AudioContext already closed")
+          return context
+        },
+        catch: cause => new Audio.AudioError({ reason: "unavailable", cause })
+      }),
+      context => settings.context || context.state === "closed"
+        ? Effect.void
+        : Effect.promise(() => context.close())
+    )
+    const { driver, disconnect } = device(ctx)
+    yield* Effect.addFinalizer(() => Effect.sync(disconnect))
+    return yield* Audio.make(driver, settings)
+  })
+}
+
+export const layer = (settings?: Settings) => Layer.effect(Audio.Mixer, make(settings))
+
+/** Resume inside the gesture callback, before yielding to the game or awaiting other work. */
+export function unlockOn(target: EventTarget, onError?: (error: Audio.AudioError) => void) {
+  return Effect.gen(function*() {
+    const mixer = yield* Audio.Mixer
+    const scope = yield* Effect.scope
+    const events = ["pointerdown", "keydown", "click"]
+    let pending = false
+    const remove = () => {
+      for (const name of events) target.removeEventListener(name, resume, true)
+    }
+    function resume() {
+      if (pending) return
+      pending = true
+      const task = Effect.match(mixer.unlock, {
+        onSuccess: remove,
+        onFailure: error => { pending = false; onError?.(error) }
+      })
+      Effect.runSync(Effect.forkIn(task, scope, { startImmediately: true }))
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        for (const name of events) target.addEventListener(name, resume, true)
+      }),
+      () => Effect.sync(remove)
+    )
+  })
+}

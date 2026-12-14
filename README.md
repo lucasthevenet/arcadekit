@@ -16,6 +16,7 @@ npm run example:relay
 npm run example:ecs
 npm run example:physics
 npm run example:assets
+npm run example:audio
 ```
 
 [The console example](examples/play.ts) queues boosts at ticks 1, 2 and 31. The middle boost is refused. The runner finishes at tick 76, and a score service prints the result. No graphics or external services are required.
@@ -28,7 +29,9 @@ The [physics example](examples/play-physics.ts) restores a falling ball halfway 
 
 The [asset example](examples/play-assets.ts) verifies and loads a course, clears the cache, then finishes the race on tick 204 from a saved checkpoint. All its sources are inline, so it works offline.
 
-To try this branch in another app, run `npm pack` here, then install the resulting tarball alongside `effect@^4.2.1`. The package exposes six entry points.
+The [audio example](examples/play-audio.ts) runs the same race cues on a silent mixer and reports what played. The [browser example](examples/feedback-canvas.ts) adds Web Audio and an Effect UI control.
+
+To try this branch in another app, run `npm pack` here, then install the resulting tarball alongside `effect@^4.2.1`. The package exposes eight entry points.
 
 | Import | Use |
 | --- | --- |
@@ -36,8 +39,10 @@ To try this branch in another app, run `npm pack` here, then install the resulti
 | `arcadekit/ecs` | Optional entity worlds, components, queries, systems and relationships |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
+| `arcadekit/audio` | Scoped mixer, confirmed cues, streaming and a silent test device |
+| `arcadekit/ui` | Selectors and HUDs for Effect UI or custom views |
 | `arcadekit/testing` | A story cursor with an explicit clock and assertions |
-| `arcadekit/browser` | Canvas 2D views, keyboard input and a scoped animation loop |
+| `arcadekit/browser` | Canvas 2D views, keyboard input, Web Audio and a scoped animation loop |
 
 ## A first scene
 
@@ -281,8 +286,72 @@ The in-memory cache defaults to 256 entries, 64 MiB of CPU data and 128 MiB of G
 - Set `sha256` to the hex digest of the downloaded bytes to pin simulation data. Web Crypto verifies it before decode. Verified references need a hash on each alternative source too. A mismatch stops loading with `Asset.LoadError` at stage `integrity`. The [course definition](examples/assets.ts) includes a working digest.
 - `Manifest.version` produces serializable source metadata. Set `variants: { mobile: "/small.png" }` on a reference and `variants: ["mobile"]` on the store to select a source. The first matching variant wins, or the default URL if none match. An explicit `fallback` handles a fetch, decode or upload failure.
 - The store runs up to six transfers and decodes concurrently. Higher `priority` values go first among queued requests. Dependencies acquire leases before a dependent takes a slot. Retries default to zero. Network errors, 408, 429 and server errors can retry with exponential backoff starting at `retryDelayMs` (100 ms by default). Override `fetch` for testing or authenticated requests.
-- `Asset.bytes` and `Asset.text` load binary data and UTF-8. `Asset.json` checks a synchronous Effect Schema and rejects excess fields. `Asset.texture` creates a browser `ImageBitmap` and closes it on release. `Asset.sound` and `Asset.gltf` currently expose encoded `{ kind, url, bytes }` for a mixer or renderer. Treat shared buffers as read-only.
+- `Asset.bytes` and `Asset.text` load binary data and UTF-8. `Asset.json` checks a synchronous Effect Schema and rejects excess fields. `Asset.texture` creates a browser `ImageBitmap` and closes it on release. `Asset.sound` supplies encoded bytes to the mixer. `Asset.gltf` exposes encoded `{ kind, url, bytes }` for a renderer. Treat shared buffers as read-only.
 - For another format use `Asset.from(url, Asset.loader(kind, { decode, upload, size, release }))`. Only `decode` is required. Decode and upload return scoped Effects. Use `Effect.acquireRelease` for intermediate resources. `size(value, byteLength)` reports `{ cpuBytes, gpuBytes }` and defaults to the download length on CPU. The optional `release(value)` Effect can await pending device work before freeing the resource.
+
+## Add a HUD
+
+[RaceHud](examples/hud.ts) is a standard `Html.component` from `effect/ui/html`. It displays two props and emits a tagged request when the player clicks a native button. The component's status text announces changes to the boost count and the finish without reading every tick aloud.
+
+```ts
+import { Select, Ui } from "arcadekit/ui"
+import { Boost, Race } from "./examples/race.ts"
+import { RaceHud } from "./examples/hud.ts"
+
+const Hud = Ui.overlay(Race, RaceHud, {
+  props: Select.struct({
+    charges: m => m.charges,
+    finished: m => m.finished
+  }),
+  actions: { RequestedBoost: () => new Boost() }
+})
+```
+
+Use `const hud = yield* Ui.mount(game, Hud, panel)` with a session, match or browser handle and a dedicated DOM element. The overlay observes the current state and subsequent changes on the game's clock. It reuses the same component while the instance is active, setting props only when the selection changes. Use `props: (model, state) => ...` for selectors that need the tick or scene props, or provide `equals` for a custom comparison.
+
+Each event handler returns a scene action or `undefined`. Actions enter the same bounded queue as other gameplay input. The bridge also buffers up to 64 pending emissions. Overflow fails `hud.awaitExit` with `Game.InputFull`. The caller can stop the overlay with `hud.stop` or close its scope. Pausing, sleeping or replacing the scene unmounts its HUD. An old button cannot submit to a new instance. Custom UI toolkits can implement `Ui.custom` with a scoped mount that returns a prop setter.
+
+The Effect UI API is experimental in Effect 4.2.1. This checkout uses TypeScript 7.0.2. TypeScript 5.9.3 reports declaration errors even for a standalone `effect/ui/html` import. Projects using 5.9 can use `skipLibCheck` for that dependency check.
+
+## Play sounds
+
+```ts
+import { Effect, Layer } from "effect"
+import { Game, Scene } from "arcadekit"
+import { Asset } from "arcadekit/assets"
+import { Audio } from "arcadekit/audio"
+import { WebAudio } from "arcadekit/browser"
+import { Finished, Race } from "./examples/race.ts"
+
+const finish = Asset.sound("/finish.ogg")
+const Chime = Audio.on(Race, Finished, {
+  clip: finish, bus: "effects", priority: 5, delivery: "confirmed"
+})
+const practice = Game.make({ name: "Practice", initial: Race, scenes: [Race] }).pipe(
+  Game.withPreparation(Scene.resources(Race, () => Audio.prepare(finish))),
+  Game.withPolicy(Chime)
+)
+const devices = Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))
+```
+
+Provide `devices` around the whole host. Call `yield* WebAudio.unlockOn(canvas.ownerDocument)` during setup to resume audio inside a pointer, click or keyboard gesture. Alternatively run `Audio.unlock` directly in the gesture handler. A suspended device rejects playback with `AudioError` and reason `"suspended"`. `Audio.prepare` can fetch and decode a clip while suspended. Use `WebAudio.layer({ context })` to share an existing `AudioContext`. The owner of a supplied context closes it.
+
+`Audio.on` runs as a confirmed, match-owned policy. Each cue uses the match tick and event index to ignore duplicate delivery within that match. Policies also receive the originating scene instance in `confirmation.instance`. Fetch and playback run independently of other policies. A cue can finish across scene replacement. It logs a load or playback failure by default, or calls its `onError` callback. Preparing a required sound during scene entry makes a failure block that transition.
+
+| API | Behavior |
+| --- | --- |
+| `yield* Audio.play(clip, { loop: true, gain: 0.5 })` | Return a voice holding an asset lease. For a scene loop, play it inside `Scene.resources`. |
+| `yield* Audio.stream(url, { bus: "music" })` | Stream a long track through a media element. Cross-origin servers must allow the request. |
+| `voice.fade(gain, ms)`, `voice.pan(value)`, `voice.spatial({ x, y, z })` | Schedule gain changes, pan from −1 to 1 or move a source. `Audio.listener` sets the listener position. |
+| `voice.stop`, `voice.awaitEnd` | Stop early or wait for cleanup. End reasons include natural completion, voice stealing and scope release. |
+| `Audio.bus("effects").mute(true)`, `Audio.snapshot({ music: 0.4, effects: 1 }, 250)` | Route named buses through `master` and change levels. Gains are linear. Fade durations are milliseconds. |
+| `yield* Audio.duck("music", 0.25, 100)` | Hold music at one quarter of its level until scope exit. The strongest active attenuation wins. |
+| `const music = yield* Audio.music` | Use `yield* music.transition(clipOrUrl, { fadeMs: 500 })` to crossfade looping tracks. `music.stop` stops both sides. |
+| `yield* Audio.stats` | Inspect device state, active and pending counts, and bus levels. |
+
+The mixer defaults to 32 voices. `maxPending` separately bounds downloads and decodes awaiting playback and defaults to the voice limit. Configure individual buses with `buses: { effects: { maxVoices: 12, gain: 0.8 } }`. When full, the mixer retires the oldest voice at the lowest eligible priority. A lower-priority request fails with reason `"limit"`. Encoded clips use the asset budget. Each Web Audio device caches decoded buffers by the corresponding asset value, with decoded memory outside that budget.
+
+To try both features, run `Effect.runFork(play(canvas, panel))` from [feedback-canvas.ts](examples/feedback-canvas.ts) with a canvas and a separate empty div. Click Boost or focus the canvas and press Space. Press R with the canvas focused to restart. Interrupt the fiber to remove the controls and release the device. For a headless run, substitute `Audio.silent({ trace })` for the Web Audio layer. It simulates short clips with the Effect clock and leaves loops running until stopped.
 
 ## Add an entity component system
 
@@ -466,4 +535,4 @@ Story.start(Rink, {})
 
 `yield* Story.make(scene, props)` checks outstanding actions, events and refusals automatically on successful scope exit. [The race tests](test/race.test.ts) cover two actions on the same tick, the exact cooldown boundary and 5,565 schedules with checkpoint restores. [The type tests](test/contract.ts) exercise the public declarations, including invalid programs that must keep failing compilation.
 
-This alpha supports locally authoritative matches. Checkpoints capture individual scene state. Whole-stack persistence, multiplayer rollback, 3D physics, audio and additional renderers remain future work.
+This alpha supports locally authoritative matches. Checkpoints capture individual scene state. Whole-stack persistence, multiplayer rollback, 3D physics and additional renderers remain future work.

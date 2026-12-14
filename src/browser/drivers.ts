@@ -44,9 +44,9 @@ export function single<D extends Scene.Spec, E, R>(
       previous = current
       current = result.state
     })
-    const { read, changes, events, send, checkpoint } = session
+    const { scene, read, changes, events, send, checkpoint } = session
     return {
-      clock, tick, session, keys, handle: { read, changes, events, send, checkpoint },
+      clock, tick, session, keys, handle: { scene, read, changes, events, send, checkpoint },
       draw(ctx: CanvasRenderingContext2D, timing: Timing) {
         Canvas.render(ctx, screen, interpolate(current, previous, timing))
       }

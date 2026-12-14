@@ -27,6 +27,14 @@
       "types": "./dist/assets/index.d.ts",
       "import": "./dist/assets/index.js"
     },
+    "./ui": {
+      "types": "./dist/ui/index.d.ts",
+      "import": "./dist/ui/index.js"
+    },
+    "./audio": {
+      "types": "./dist/audio/index.d.ts",
+      "import": "./dist/audio/index.js"
+    },
     "./physics2d": {
       "types": "./dist/physics2d/index.d.ts",
       "import": "./dist/physics2d/index.js"
@@ -43,6 +51,7 @@
     "example:ecs": "npm run build && node examples/play-couriers.ts",
     "example:physics": "npm run build && node examples/play-physics.ts",
     "example:assets": "npm run build && node examples/play-assets.ts",
+    "example:audio": "npm run build && node examples/play-audio.ts",
     "bench:ecs": "npm run build && node bench/ecs.ts",
     "bench:physics": "npm run build && node bench/run-physics2d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test test/*.test.ts",
