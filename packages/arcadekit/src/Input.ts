@@ -8,9 +8,8 @@ export interface Button {
 
 export type Layout = Readonly<Record<string, Axis | Button>>
 
-export type State<L extends Layout> = {
-  readonly [K in keyof L]: L[K] extends Axis ? number : boolean
-}
+type Value<C> = C extends Axis ? number : boolean
+export type State<L extends Layout> = { readonly [K in keyof L]: Value<L[K]> }
 
 export const axis = (): Axis => Object.freeze({ _tag: "Axis" })
 export const button = (): Button => Object.freeze({ _tag: "Button" })

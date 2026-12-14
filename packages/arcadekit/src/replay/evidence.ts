@@ -1,0 +1,79 @@
+import * as Schema from "effect/Schema"
+import type * as Action from "../Action.js"
+import type * as Scene from "../Scene.js"
+import type { EncodedStack } from "../internal/checkpoint.js"
+import type { Frame as LiveFrame, Participant } from "../internal/layers.js"
+import { propCodec } from "../internal/simulation.js"
+import type { Commit } from "../internal/trace.js"
+import type { Boundary, Frame, Move, Recording } from "./format.js"
+import * as Values from "./values.js"
+
+const strict = { onExcessProperty: "error" } as const
+const object = Schema.decodeUnknownSync(Schema.JsonObject)
+const json = Schema.decodeUnknownSync(Schema.Json)
+type Message = { readonly _tag: string }
+type Declaration = Schema.ConstraintCodec<unknown, unknown> & { readonly tag: string }
+
+function declaration<T extends Declaration>(types: readonly T[], message: Message): T {
+  const type = types.find(t => t.tag === message._tag)
+  if (!type) throw new TypeError(`Unknown message ${message._tag}`)
+  return type
+}
+
+function encode(type: Declaration, message: Message) {
+  return object(Schema.encodeUnknownSync(type, strict)(message))
+}
+
+// Apply protocol codecs before retaining anything. A decoded class can contain values JSON would lose.
+export function evidence(
+  slot: Participant<Scene.Any>, frame: LiveFrame, worlds: Recording["worlds"], checkpoint?: string
+): Frame {
+  const { id, scene } = slot
+  const { name, actions = [], events = [] } = scene.spec
+  const receipts = (frame.receipts as readonly Scene.Receipt<Action.Any>[]).map(r => {
+    const type = declaration(actions, r.action)
+    const action = encode(type, r.action)
+    return r._tag === "Accepted"
+      ? { _tag: r._tag, action, events: r.events.map(e => encode(declaration(type.events, e), e)) }
+      : { _tag: r._tag, action, reason: encode(declaration(type.rejects, r.reason), r.reason) }
+  })
+  const facts = frame.events.map(event => {
+    const type = events.find(e => e.tag === event._tag) ?? declaration(actions.flatMap(a => a.events), event)
+    return encode(type, event)
+  })
+  const { tick, model, randomState, world } = JSON.parse(checkpoint ?? scene.checkpoint(frame.state as never))
+  return {
+    name, id, input: frame.input, receipts, events: facts,
+    state: { tick, model, randomState, ...(world === undefined ? {} : { world: worlds === "full" ? world : Values.hash(world) }) }
+  }
+}
+
+export function route(move: Scene.Transition<Scene.Any>): Move {
+  if (move._tag === "Pop") return { _tag: "Pop" }
+  const { spec } = move.scene
+  const name = spec.name
+  if (!("props" in move)) return { _tag: move._tag, name }
+  const props = json(Schema.encodeUnknownSync(propCodec(spec).schema, strict)(move.props))
+  return move._tag === "Push" ? { _tag: move._tag, name, props, below: move.below } : { _tag: move._tag, name, props }
+}
+
+// For asynchronous entry, the original request and its successful installation may be many ticks apart.
+// Capture the props and prepared data actually committed, never the loader or its service environment.
+function installed(move: Scene.Transition<Scene.Any>, stack: EncodedStack): Move {
+  if (!("props" in move)) return route(move)
+  const state = JSON.parse(stack.layers.at(-1)!.members.at(-1)!.checkpoint)
+  const data = {
+    name: state.scene, props: state.props,
+    ...(state.prepared === undefined ? {} : { prepared: state.prepared })
+  }
+  return move._tag === "Push" ? { _tag: move._tag, ...data, below: move.below } : { _tag: move._tag, ...data }
+}
+
+export function boundary(commit: Commit, stack: EncodedStack): Boundary {
+  const { lastId, lastKey } = stack
+  return {
+    lastId, lastKey, pending: commit.pending !== undefined, failed: !!commit.failed,
+    ...(commit.route && { route: route(commit.route) }),
+    ...(commit.applied && { applied: installed(commit.applied, stack) })
+  }
+}

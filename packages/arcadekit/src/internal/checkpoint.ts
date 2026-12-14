@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema"
 import type { Definition } from "../Composition.js"
 import type * as Scene from "../Scene.js"
 import { InvalidCheckpoint } from "./errors.js"
-import type { Slot, Stack } from "./layers.js"
+import type { Layers, Participant } from "./layers.js"
 
 const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }))
 const positive = Schema.Int.check(Schema.isGreaterThan(0))
@@ -28,6 +28,7 @@ const envelope = Schema.Struct({
   }))
 })
 const decode = Schema.decodeUnknownSync(envelope, { onExcessProperty: "error" })
+export type EncodedStack = typeof envelope.Type
 
 interface Counters {
   readonly tick: number
@@ -39,7 +40,7 @@ interface Counters {
 export interface Restored<S extends Scene.Any> extends Counters {
   readonly layers: readonly {
     readonly below: Scene.Below
-    readonly members: readonly (Pick<Slot<S>, "scene" | "state" | "id"> & { readonly status: Scene.Status })[]
+    readonly members: readonly (Participant<S> & { readonly status: Scene.Status })[]
   }[]
 }
 
@@ -50,7 +51,7 @@ export type Start<S extends Scene.Any, I extends S> = Restored<S> | {
 
 // Keep the original layers. The flattened public snapshot loses local activity and owner relationships.
 export function checkpoint<S extends Scene.Any, I extends S>(
-  definition: Definition<S, I>, stack: Stack<S>, counters: Counters
+  definition: Definition<S, I>, stack: Layers<Participant<S>>, counters: Counters
 ) {
   return JSON.stringify({
     format: 1,

@@ -14,6 +14,7 @@ npm test
 npm run example
 npm run example:relay
 npm run example:save
+npm run example:replay
 npm run example:ecs
 npm run example:physics
 npm run example:assets
@@ -25,6 +26,8 @@ npm run example:audio
 The [relay example](examples/play-relay.ts) starts in a lobby, pauses the race for 20 match ticks, reaches results at match tick 97 and returns to the lobby. The race itself still takes 76 ticks.
 
 The [save example](examples/play-save.ts) closes a paused match, restores both scenes in a new scope and saves the result as a second revision.
+
+The [replay example](examples/play-replay.ts) moves the first boost from tick 1 to tick 3 on a separate timeline. Inspecting tick 31 explains why the runner finishes 12 ticks later.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
 
@@ -45,6 +48,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
 | `arcadekit/save` | Versioned progress, migrations, revision checks and memory or IndexedDB storage |
+| `arcadekit/replay` | Record and verify runs, inspect a tick, branch from a checkpoint and compare results |
 | `arcadekit/audio` | Scoped mixer, confirmed cues, streaming and a silent test device |
 | `arcadekit/ui` | Selectors and HUDs for Effect UI or custom views |
 | `arcadekit/testing` | A story cursor with an explicit clock and assertions |
@@ -337,6 +341,61 @@ await Effect.runPromise(record(76).pipe(Effect.provide(IndexedDB.layer("wind-rel
 - **Recovery** uses `Profile.readPrevious(slot)`. Each successful write retains one prior revision. `Save.CorruptSave` reports unreadable data or failed migrations. `Save.InvalidValue` reports invalid writes. A full database reports `Save.QuotaExceeded`. Other backend failures use `Save.StorageError`. A failed transaction preserves both revisions.
 
 Run `npm run test:save` with Chromium to check page reload, a restored Canvas session, concurrent writers, quota exhaustion and connection cleanup. Set `CHROMIUM_PATH` to override `/usr/bin/chromium`.
+
+## Replay and debug a run
+
+Attach a recorder to an open session, composed match or browser handle. The [replay example](examples/play-replay.ts) records a race, closes it, then runs a second timeline from the same starting checkpoint.
+
+```ts
+import { Effect } from "effect"
+import { Game } from "arcadekit"
+import { Replay } from "arcadekit/replay"
+import { Boost, Race } from "./examples/race.ts"
+
+const game = Game.fromScene(Race)
+const inspect = Effect.gen(function*() {
+  const live = yield* Game.open(game, { runId: "practice" })
+  const recorder = yield* Replay.record(live, { checkpointInterval: 15 })
+  for (let tick = 1; tick <= 76; tick++) {
+    if (tick === 1 || tick === 31) yield* live.send(new Boost())
+    yield* live.step()
+  }
+  const json = Replay.encode(yield* recorder.stop)
+  const recording = yield* Replay.decode(json)
+  const finish = yield* Replay.verify(game, recording)
+  const boost = yield* Replay.seek(game, recording, 31)
+  const fork = yield* Replay.branch(game, recording, 30)
+  const withoutBoost = yield* fork.step()
+  return [finish.tick, boost.state.model.distance, withoutBoost.state.model.distance] // [76, 55, 43]
+})
+
+await Effect.runPromise(Effect.scoped(inspect))
+```
+
+### What to inspect
+
+| Operation | Result |
+| --- | --- |
+| `yield* recorder.snapshot` | An immutable recording so far. `yield* recorder.stop` also detaches the recorder. Closing the scope detaches it automatically. |
+| `yield* Replay.verify(game, recording)` | Re-executes every retained tick from the initial checkpoint, checking inputs, receipts, facts, state, routes and checkpoint fingerprints. Returns the final position. |
+| `yield* Replay.seek(game, recording, tick)` | Replays from the closest **earlier** checkpoint. Uses absolute ticks. The requested tick still runs, so its receipts and events are available. Use `verify` to check the entire prefix. |
+| `yield* Replay.branch(game, recording, tick)` | A fresh scoped headless handle at that position. Send new actions and step it independently. You can attach another recorder to this handle. |
+| `Replay.diff(left, right)` | The first difference between two recordings with a common starting point, or `undefined`. |
+| `Snapshot.hash(json)` and `Snapshot.diff(left, right)` | Fingerprint a checkpoint or locate its first different field, including nested scene and world data. Keys are compared in canonical order. Array order matters. |
+
+A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. A single-scene position has `frame`. A composed position has `frames` for the source scenes that stepped, in simulation order. Its `state.current` and `state.scenes` show the stack after the transition. The initial position has no frame to report.
+
+`Replay.Diverged` gives the first mismatching `tick`, the scene when applicable, a field `path` and the `expected` and `actual` values. `Replay.SimulationFailed` includes the tick, scene and thrown cause. Malformed, incompatible or out-of-range requests fail with `Replay.InvalidReplay`. If encoding a live tick fails, the recorder detaches and reports `Replay.RecordingError` through its snapshot and stop effects. The game keeps running.
+
+### Recording boundaries and cost
+
+- The recorder observes committed ticks, including the sampled controls and ordered actions with their outcomes. A failed tick or unprocessed command stays out of the recording. Async transitions apply at the recorded tick using the props and prepared data that actually loaded. Failed and pending transitions have markers. The recording excludes loader errors, resources, policy results and browser timing.
+- Verification and seeking run the synchronous scene rules and routes. They never call live policies, data loaders or resource hooks. Keep the simulation engine alive for Rapier scenes. A branch starts with fresh queues and no pending load. For future entries requiring prepared data, pass pure fixtures such as `{ prepare: { Course: props => ({ speed: props.index + 1 }) } }` as the fourth argument to `Replay.branch`.
+- The default retains up to 3,600 ticks with a checkpoint every 60. Set `maxTicks` and `checkpointInterval` to change the budget. Old ticks expire in whole checkpoint intervals. Check `recording.initial.tick` and `recording.endTick` for the retained range.
+- Recording computes a fingerprint every tick and stores model values and outcomes. ECS worlds use per-tick hashes and periodic full checkpoints. Use `{ worlds: "full" }` for exact world field paths on every tick. This can be expensive for large worlds and physics snapshots. Sessions without recorders skip this work.
+- Supply the same optional `{ build: "rules-and-content-v2" }` to recording and playback when code or assets affect compatibility beyond the checkpoint versions. Fingerprints are diagnostic. Only load trusted recordings, and review props, actions and model data before sharing them.
+
+Run `npm run test:replay` to replay a Node Rapier recording in Chromium and verify browser keyboard input in Node. This checks the installed builds on the same machine.
 
 ## Load assets
 

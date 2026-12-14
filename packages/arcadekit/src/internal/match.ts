@@ -3,17 +3,18 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import {
-  type Composition, Inactive, type Instance, type Match, type MatchEvent,
+  type Composition, Inactive, type Match, type MatchEvent,
   type MatchFrame, type Snapshot
 } from "../Composition.js"
 import type { Options, Ticket } from "../Game.js"
 import type * as Scene from "../Scene.js"
 import type { Start } from "./checkpoint.js"
 import { Closed, InputFull, PolicyBusy } from "./errors.js"
-import { foreground, members, simulate, type Frame, type Slot } from "./layers.js"
+import { decide, inspect, members, simulate, type Frame, type Slot } from "./layers.js"
 import { observations } from "./observations.js"
 import { capacity, runtime } from "./runtime.js"
 import { transitions } from "./transitions.js"
+import { trace, Trace } from "./trace.js"
 
 interface Staged<S extends Scene.Any> {
   readonly slot: Slot<S>
@@ -34,17 +35,14 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     let tick = "tick" in start ? start.tick : 0
 
     function snapshot(): Snapshot<S, P> {
-      const current = foreground(tree.stack)
-      const scenes = members(tree.stack).map(({ slot, status }) =>
-        Object.freeze({ id: slot.id, scene: slot.scene, name: slot.scene.spec.name, state: slot.state, status }) as Instance<S>
-      )
       return Object.freeze({
-        tick, current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes),
+        tick, ...inspect(tree.stack),
         pending: tree.pending, lastTransition: tree.last
       })
     }
 
     let state = snapshot()
+    const commits = trace(() => tree.checkpoint(tick), () => tree.pending)
     const observers = observations<Snapshot<S, P>, MatchEvent<S>>(() => state, eventLimit)
     const match = yield* runtime<E, R>(policyLimit, () => {
       observers.close()
@@ -87,13 +85,10 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       for (const { slot, status } of members(tree.stack)) {
         if (status !== "active") continue
         const name = slot.scene.spec.name
-        const frame = simulate(slot, Object.hasOwn(inputs, name) ? inputs[name] : {})
+        const frame = simulate(slot, slot.input.actions, Object.hasOwn(inputs, name) ? inputs[name] : {})
         frames.push({ slot, frame })
         for (const event of frame.events) {
-          if (!move) {
-            const route = game.definition.routes?.find(r => r.source === slot.scene && r.tag === event._tag)
-            move = route?.decide(event as never, frame.state as never)
-          }
+          if (!move) move = decide(game.definition.routes, slot.scene, event, frame)
           const index = eventIndex++
           for (const policy of game.policies) {
             if (policy.scene === slot.scene && policy.tag === event._tag) {
@@ -124,8 +119,13 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       // No yields between committing the first scene and exposing the complete tick.
       tick++
       for (const { slot, frame } of frames) slot.state = frame.state
+      const previousTransition = tree.last
       const finish = tree.commit()
       state = snapshot()
+      if (commits.active) commits.publish({
+        tick, frames, route: move, applied: tree.applied, pending: tree.pending,
+        failed: tree.last?._tag === "TransitionFailed" && tree.last !== previousTransition
+      })
       observers.publish(state, () => {
         const events: MatchEvent<S>[] = []
         for (const { slot, frame } of frames) {
@@ -150,7 +150,8 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),
       changes: observers.changes,
       events: observers.events,
-      checkpoint: Effect.sync(() => tree.checkpoint(tick)),
+      [Trace]: commits,
+      checkpoint: Effect.sync(commits.checkpoint),
       stop: match.stop,
       awaitExit: match.awaitExit
     }

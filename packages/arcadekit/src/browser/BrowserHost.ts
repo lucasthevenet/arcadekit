@@ -9,6 +9,7 @@ import * as Tick from "../Tick.js"
 import { CanvasUnavailable } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
 import { composed, single, type Start } from "./drivers.js"
+import type { Source } from "../internal/trace.js"
 
 export { CanvasUnavailable }
 export type Options = Tick.Options & Game.Options
@@ -16,7 +17,7 @@ export type RestoreOptions = Tick.Options & Game.RestoreOptions
 export type RuntimeError = Game.TickFailed | Game.InputFull | Game.PolicyBusy | Game.Closed | Game.Inactive
 
 export type Handle<D extends Scene.Spec, E> =
-  Pick<Game.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & {
+  Pick<Game.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & {
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }

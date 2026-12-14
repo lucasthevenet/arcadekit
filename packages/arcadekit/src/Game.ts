@@ -10,6 +10,7 @@ import { Composition, type Match } from "./Composition.js"
 import { capacity, inbox, runtime } from "./internal/runtime.js"
 import { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
 import { observations, type Confirmed } from "./internal/observations.js"
+import { trace, Trace, type Source } from "./internal/trace.js"
 
 export { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed, type Confirmed }
 export * from "./Composition.js"
@@ -66,7 +67,7 @@ export interface Ticket<A> {
   readonly awaitConfirmed: Effect.Effect<A, Closed>
 }
 
-export interface Session<D extends Scene.Spec, E = never> {
+export interface Session<D extends Scene.Spec, E = never> extends Source {
   readonly scene: Scene.Scene<D>
   readonly send: <A extends Scene.Intent<D>>(action: A) => Effect.Effect<Ticket<For<D, A>>, Closed | InputFull>
   readonly step: (input?: Partial<Scene.Controls<D>>) => Effect.Effect<Scene.Frame<D>, Closed | PolicyBusy | TickFailed>
@@ -128,6 +129,7 @@ function openScene<D extends Scene.Spec, E, R>(
       input.close()
     })
     const tags = new Set(policies.map(p => p.tag))
+    const commits = trace(() => scene.checkpoint(state))
 
     function send<A extends Scene.Intent<D>>(action: A) {
       return Effect.suspend<Ticket<For<D, A>>, Closed | InputFull, never>(() => {
@@ -148,6 +150,7 @@ function openScene<D extends Scene.Spec, E, R>(
           return match.fail(state.tick + 1, cause)
         }
         state = frame.state
+        if (commits.active) commits.publish({ tick: state.tick, frames: [{ slot: { scene, id: 0, state }, frame }] })
         observers.publish(state, () => frame.events.map((event, index) => Object.freeze({ tick: state.tick, index, event })))
         if (frame.events.some(event => tags.has(event._tag))) {
           match.offer(Effect.gen(function*() {
@@ -171,7 +174,8 @@ function openScene<D extends Scene.Spec, E, R>(
       events: observers.events,
       read: <A>(select: (state: Scene.State<D>) => A) =>
         Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),
-      checkpoint: Effect.sync(() => scene.checkpoint(state)),
+      [Trace]: commits,
+      checkpoint: Effect.sync(commits.checkpoint),
       awaitExit: match.awaitExit,
       stop: match.stop
     }

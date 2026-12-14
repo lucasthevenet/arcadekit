@@ -7,6 +7,7 @@ import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed, Ticket } from "
 import type * as Route from "./Route.js"
 import type * as Scene from "./Scene.js"
 import type { Confirmation } from "./Policy.js"
+import type { Source } from "./internal/trace.js"
 
 export interface Definition<S extends Scene.Any, I extends S> {
   readonly name: string
@@ -122,7 +123,7 @@ export type MatchEvent<S extends Scene.Any> = S extends Scene.Any ? {
   readonly event: Scene.Fact<S["spec"]>
 } : never
 
-export interface Match<S extends Scene.Any, E = never, P = never> {
+export interface Match<S extends Scene.Any, E = never, P = never> extends Source {
   readonly send: <T extends S, A extends Scene.Intent<T["spec"]>>(
     scene: T, action: A, options?: { readonly instance: number }
   ) => Effect.Effect<Ticket<Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>>, Closed | Inactive | InputFull>

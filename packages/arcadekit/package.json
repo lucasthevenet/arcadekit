@@ -35,6 +35,10 @@
       "types": "./dist/save/index.d.ts",
       "import": "./dist/save/index.js"
     },
+    "./replay": {
+      "types": "./dist/replay/index.d.ts",
+      "import": "./dist/replay/index.js"
+    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui/index.js"

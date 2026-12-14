@@ -9,7 +9,7 @@ import {
 import type * as Scene from "../Scene.js"
 import { checkpoint, type Start } from "./checkpoint.js"
 import { Closed } from "./errors.js"
-import { create, layer, members, plan, type Slot, type Stack } from "./layers.js"
+import { initialize, layer, members, plan, type Slot, type Stack } from "./layers.js"
 import { inbox } from "./runtime.js"
 import { freeze } from "./data.js"
 import { propCodec } from "./simulation.js"
@@ -18,6 +18,7 @@ type Failure<P> = Closed | Superseded | TransitionFailed<P>
 
 interface Loading<S extends Scene.Any, P> {
   readonly key: number
+  readonly move: Scene.Transition<S>
   readonly scope: Scope.Closeable
   readonly fiber: Fiber.Fiber<Stack<S>, P>
   readonly ready: Deferred.Deferred<void, Failure<P>>
@@ -40,6 +41,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     let lastId = "layers" in start ? start.lastId : 0
     let lastKey = "layers" in start ? start.lastKey : 0
     let pending: Loading<S, P> | undefined
+    let applied: Scene.Transition<S> | undefined
     let last: Snapshot<S, P>["lastTransition"]
 
     function acquire(slot: Slot<S>) {
@@ -62,7 +64,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
           props = freeze(propCodec(scene.spec).check(rawProps))
           prepared = yield* data[0]!.run({ props } as never, id)
         }
-        return yield* acquire(create(scene, props, scope, id, inputLimit, { seed, prepared }))
+        return yield* acquire({ ...initialize(scene, props, id, { seed, prepared }), scope, input: inbox(inputLimit) })
       }).pipe(Scope.provide(scope), Effect.provideContext(context))
     }
 
@@ -107,13 +109,13 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
           if (move._tag !== "Pop" && !scenes.includes(move.scene as S)) {
             throw new TypeError("Transition target is not registered in this game")
           }
-          const next = plan(stack, move)
+          const next = plan<S, Slot<S>>(stack, move)
           if (!("install" in next)) return next
           return next.install(yield* enter(next.scene, next.props, scope))
         }).pipe(Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
 
         const fiber = yield* Effect.forkIn(load, owner, { startImmediately: true })
-        pending = { key, scope, fiber, ready, committed }
+        pending = { key, move, scope, fiber, ready, committed }
         fiber.addObserver(result => {
           if (Exit.isSuccess(result)) Deferred.doneUnsafe(ready, Effect.void)
           else Deferred.doneUnsafe(ready, Effect.fail(new TransitionFailed({ key, cause: result.cause })))
@@ -125,6 +127,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     // Update membership synchronously. The caller publishes the matching snapshot
     // before executing the returned effect, which resolves the ticket and retires owners.
     function commit(): Effect.Effect<void> {
+      applied = undefined
       const candidate = pending
       const result = candidate?.fiber.pollUnsafe()
       if (!candidate || !result) return Effect.void
@@ -135,6 +138,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         return Effect.sync(() => reject(candidate, failure))
       }
       const previous = stack
+      applied = candidate.move
       stack = result.value
       const retained = new Set(members(stack).map(m => m.slot.scope))
       last = Object.freeze({ _tag: "Applied", key: candidate.key })
@@ -154,6 +158,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       get stack() { return stack },
       get pending() { return pending?.key },
       get last() { return last },
+      get applied() { return applied },
       checkpoint: (tick: number) => checkpoint(game.definition, stack, { tick, seed, lastId, lastKey }),
       request,
       commit,
