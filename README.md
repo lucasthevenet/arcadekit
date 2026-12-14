@@ -14,6 +14,7 @@ npm test
 npm run example
 npm run example:relay
 npm run example:ecs
+npm run example:physics
 ```
 
 [The console example](examples/play.ts) queues boosts at ticks 1, 2 and 31. The middle boost is refused. The runner finishes at tick 76, and a score service prints the result. No graphics or external services are required.
@@ -22,12 +23,15 @@ The [relay example](examples/play-relay.ts) starts in a lobby, pauses the race f
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
 
-To try this branch in another app, run `npm pack` here, then install the resulting tarball alongside `effect@^4.2.1`. The package exposes four entry points.
+The [physics example](examples/play-physics.ts) restores a falling ball halfway through a sensor crossing and detects the landing on tick 60.
+
+To try this branch in another app, run `npm pack` here, then install the resulting tarball alongside `effect@^4.2.1`. The package exposes five entry points.
 
 | Import | Use |
 | --- | --- |
 | `arcadekit` | Scenes, tick clocks, typed messages, policies and scoped sessions |
 | `arcadekit/ecs` | Optional entity worlds, components, queries, systems and relationships |
+| `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/testing` | A story cursor with an explicit clock and assertions |
 | `arcadekit/browser` | Canvas 2D views, keyboard input and a scoped animation loop |
 
@@ -284,6 +288,80 @@ rows.chunks(({ p, v, length }) => {
 
 Keep rows and chunks inside their callbacks. Chunks use temporary typed arrays and copy back only writable columns. Integer assignments follow native typed-array overflow rules. Run `npm run bench:ecs` to compare both paths at 10,000 and 100,000 movers. It times whole simulation ticks and verifies the final coordinates. Rendering and checkpoint encoding are excluded.
 
+## 2D physics and collisions
+
+Install `@dimforge/rapier2d-compat@0.21.0` alongside `arcadekit` in an app that uses physics. The core and ECS entry points run independently of Rapier. Acquire the engine once with Effect and keep its scope open around the scene, game or browser host.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Scene, Tick } from "arcadekit"
+import { World } from "arcadekit/ecs"
+import { Body, Physics2D, Rapier2D, Shape } from "arcadekit/physics2d"
+
+const config = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
+
+const run = Effect.scoped(Effect.gen(function*() {
+  const physics = yield* Rapier2D.make(config)
+  const scene = Scene.define({
+    name: "Drop", clock: Tick.fixed(60), world: World.define(physics),
+    model: Schema.Struct({})
+  }).logic({
+    init({ world }) {
+      const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
+      const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })
+      world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
+      world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 5 }))
+      return {}
+    }
+  })
+  let state = scene.initial({})
+  for (let i = 0; i < 90; i++) state = scene.step(state).state
+  const frame = state.world.resource(physics.frame)
+  for (const { a, b, phase } of frame.contacts) {
+    console.log(phase, a.index, b.index, frame.manifolds(a, b))
+  }
+}))
+
+await Effect.runPromise(run)
+```
+
+The [landing example](examples/landing.ts) acquires `Physics2D.Engine` through `Rapier2D.layer(config)`. Its sensor detects the ball without stopping it. [The Canvas version](examples/landing-canvas.ts) routes the first solid contact to a results scene. Run `Effect.runFork(play(canvas))` in a browser, focus the canvas and press Space on the results screen for another drop. Interrupt the fiber to release both host and solver.
+
+### Connecting game systems
+
+```ts
+const level = World.define({
+  components: [...physics.components, Player],
+  resources: physics.resources,
+  systems: [Steer, ...physics.systems, DetectLanding]
+})
+```
+
+- Compose prefabs with `Prefab.make("Skater", { ...Body.parts, player: Player })` where `Player` is a tag. The solver tracks entities with all four parts. Each body has one collider. `Shape.box` takes full dimensions. `Shape.capsule` takes the straight section length and radius. Distances are metres, time is seconds and angles are radians.
+- Set `Body.Velocity` for a dynamic or velocity-controlled kinematic body. Add to `Body.Impulse` for a one-shot linear or angular impulse on a dynamic body. A direct edit to `Body.Pose` teleports the body. Keep player control in `Phase.intent` or `Phase.motion` and leave position integration to Rapier.
+- `Phase.physics` synchronizes membership and component changes, consumes impulses once, advances equal substeps, then writes pose and velocity back to the ECS. Replacing `Body.Config` rebuilds the native body. Changes after physics reach the solver on the next tick.
+- In `Phase.contacts`, declare `read: { physics: physics.frame }` and inspect `$.resources.physics.contacts`. Each record carries `a`, `b`, `phase`, `sensor` and a zero-based `substep`. Resolve a reference with `world.resolve(a)`. A removed body can be absent by the time its `end` arrives. Events are ordered by substep and entity pair. A persisting pair produces one `stay` per tick. A short overlap can produce both `begin` and `end` in one tick.
+- To send contacts through scene handlers, routes and policies, set `events: true` on the physics config, declare `events: [Physics2D.Contact]` on the scene and implement `evolve.Contact`. For busy worlds, the default frame-only mode lets a system emit just the gameplay facts it needs.
+
+### Filtering and queries
+
+Use `Groups.make(membership, filter)` to combine two 16-bit masks. Each collider's filter must accept at least one membership bit of its counterpart. A collider with `sensor: true` reports overlap without physical response.
+
+Read `state.world.resource(physics.frame)` for the last completed physics step. Its initial contents are empty. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (an entity reference) and `sensors` (`"include"`, `"exclude"` or `"only"`).
+
+| Frame method | Result |
+| --- | --- |
+| `raycast(origin, direction, distance, filter?)` | Nearest hit as an Effect `Option` with entity reference, distance, point, normal and sensor flag |
+| `castShape(shape, pose, direction, distance, filter?)` | Nearest hit along a swept shape |
+| `overlap(shape, pose, filter?)` and `point(position, filter?)` | Matching entity references sorted by index |
+| `manifolds(a, b)` | Solid contact normals from `a` towards `b`, solver points and summed normal impulses in the last substep |
+
+### Checkpoints and lifetime
+
+Each published physics frame holds an immutable binary snapshot. The scoped adapter reuses a working Rapier world and reloads it when stepping a branch or querying an earlier frame. Explicit checkpoints include the solver bytes, entity mappings and contacts. Restore with matching scene, engine version and settings. Use only trusted local saves. The checksum detects accidental damage.
+
+When the scope closes, the native world and event queue are freed. Saved states can still be serialized. Stepping and spatial queries require a live engine. Use `npm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
+
 ## Test a scene
 
 ```ts
@@ -298,4 +376,4 @@ Story.start(Rink, {})
 
 `yield* Story.make(scene, props)` checks outstanding actions, events and refusals automatically on successful scope exit. [The race tests](test/race.test.ts) cover two actions on the same tick, the exact cooldown boundary and 5,565 schedules with checkpoint restores. [The type tests](test/contract.ts) exercise the public declarations, including invalid programs that must keep failing compilation.
 
-This alpha supports locally authoritative matches. Checkpoints capture individual scene state. Whole-stack persistence, multiplayer rollback, physics engines, audio and additional renderers remain future work.
+This alpha supports locally authoritative matches. Checkpoints capture individual scene state. Whole-stack persistence, multiplayer rollback, 3D physics, audio and additional renderers remain future work.

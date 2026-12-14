@@ -23,6 +23,10 @@
       "types": "./dist/ecs/index.d.ts",
       "import": "./dist/ecs/index.js"
     },
+    "./physics2d": {
+      "types": "./dist/physics2d/index.d.ts",
+      "import": "./dist/physics2d/index.js"
+    },
     "./browser": {
       "types": "./dist/browser/index.d.ts",
       "import": "./dist/browser/index.js"
@@ -33,14 +37,21 @@
     "example": "npm run build && node examples/play.ts",
     "example:relay": "npm run build && node examples/play-relay.ts",
     "example:ecs": "npm run build && node examples/play-couriers.ts",
+    "example:physics": "npm run build && node examples/play-physics.ts",
     "bench:ecs": "npm run build && node bench/ecs.ts",
+    "bench:physics": "npm run build && node bench/run-physics2d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test test/*.test.ts",
     "prepack": "npm run build"
   },
   "peerDependencies": {
+    "@dimforge/rapier2d-compat": "0.21.0",
     "effect": "^4.2.1"
   },
+  "peerDependenciesMeta": {
+    "@dimforge/rapier2d-compat": { "optional": true }
+  },
   "devDependencies": {
+    "@dimforge/rapier2d-compat": "0.21.0",
     "@types/node": "^24.19.5",
     "effect": "4.2.1",
     "typescript": "7.0.2"
