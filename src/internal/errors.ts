@@ -16,3 +16,10 @@ export class InvariantViolation extends Data.TaggedError("InvariantViolation")<{
     return `${this.scene} failed ${this.rule} at tick ${this.tick}`
   }
 }
+
+export class InputFull extends Data.TaggedError("InputFull") {}
+export class PolicyBusy extends Data.TaggedError("PolicyBusy") {}
+export class TickFailed extends Data.TaggedError("TickFailed")<{
+  readonly tick: number
+  readonly cause: unknown
+}> {}

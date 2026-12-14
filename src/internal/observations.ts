@@ -12,9 +12,11 @@ export interface Confirmed<D extends Scene.Spec> {
 }
 
 /** One bounded mailbox per subscription. Observers never run their selectors in the tick. */
-export function observations<D extends Scene.Spec>(read: () => Scene.State<D>, capacity: number) {
-  const states = new Set<Queue.Queue<Scene.State<D>, Cause.Done>>()
-  const facts = new Set<Queue.Queue<Confirmed<D>, Cause.Done | Lagged>>()
+export function observations<State, Item extends { readonly tick: number; readonly index: number }>(
+  read: () => State, capacity: number
+) {
+  const states = new Set<Queue.Queue<State, Cause.Done>>()
+  const facts = new Set<Queue.Queue<Item, Cause.Done | Lagged>>()
   let closed = false
 
   function subscribe<A, E>(subscribers: Set<Queue.Queue<A, E>>, queue: Queue.Queue<A, E>) {
@@ -32,33 +34,32 @@ export function observations<D extends Scene.Spec>(read: () => Scene.State<D>, c
   }
 
   const snapshots = Stream.unwrap(Effect.gen(function*() {
-    const queue = yield* Queue.sliding<Scene.State<D>, Cause.Done>(1)
+    const queue = yield* Queue.sliding<State, Cause.Done>(1)
     const current = yield* subscribe(states, queue)
     return Stream.concat(Stream.succeed(current), Stream.fromQueue(queue))
   }))
 
   const events = Stream.unwrap(Effect.gen(function*() {
-    const queue = yield* Queue.dropping<Confirmed<D>, Cause.Done | Lagged>(capacity)
+    const queue = yield* Queue.dropping<Item, Cause.Done | Lagged>(capacity)
     yield* subscribe(facts, queue)
     return Stream.fromQueue(queue)
   }))
 
   return {
     events,
-    changes: <A>(select: (state: Scene.State<D>) => A) => snapshots.pipe(Stream.map(select), Stream.changes),
-    publish(frame: Scene.Frame<D>) {
-      for (const queue of states) Queue.offerUnsafe(queue, frame.state)
-      if (facts.size === 0) return
-      const { tick } = frame.state
-      frame.events.forEach((event, index) => {
-        const item = Object.freeze({ tick, index, event })
+    changes: <A>(select: (state: State) => A) => snapshots.pipe(Stream.map(select), Stream.changes),
+    publish(state: State, items: () => readonly Item[]) {
+      for (const queue of states) Queue.offerUnsafe(queue, state)
+      if (!facts.size) return
+      for (const item of items()) {
         for (const queue of facts) {
           if (!Queue.offerUnsafe(queue, item)) {
             facts.delete(queue)
+            const { tick, index } = item
             Queue.failCauseUnsafe(queue, Cause.fail(new Lagged({ tick, index })))
           }
         }
-      })
+      }
     },
     close() {
       closed = true

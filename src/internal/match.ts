@@ -1,0 +1,149 @@
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Scope from "effect/Scope"
+import * as Semaphore from "effect/Semaphore"
+import {
+  type Composition, Inactive, type Instance, type Match, type MatchEvent,
+  type MatchFrame, type Snapshot
+} from "../Composition.js"
+import type { Options, Ticket } from "../Game.js"
+import type * as Scene from "../Scene.js"
+import { Closed, InputFull, PolicyBusy } from "./errors.js"
+import { foreground, members, simulate, type Frame, type Slot } from "./layers.js"
+import { observations } from "./observations.js"
+import { capacity, runtime } from "./runtime.js"
+import { transitions } from "./transitions.js"
+
+interface Staged<S extends Scene.Any> {
+  readonly slot: Slot<S>
+  readonly frame: Frame
+}
+
+export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
+  game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options: Options
+): Effect.Effect<Match<S, E, P>, P, R | Scope.Scope> {
+  return Effect.gen(function*() {
+    const inputLimit = capacity(options.inputCapacity ?? 256)
+    const eventLimit = capacity(options.eventCapacity ?? 256)
+    const policyLimit = capacity(options.policyCapacity ?? 64)
+    const owner = yield* Scope.fork(yield* Effect.scope)
+    const tree = yield* transitions(game, props, options, inputLimit, owner).pipe(
+      Effect.onError(cause => Scope.close(owner, Exit.failCause(cause)))
+    )
+    let tick = 0
+
+    function snapshot(): Snapshot<S, P> {
+      const current = foreground(tree.stack)
+      const scenes = members(tree.stack).map(({ slot, status }) =>
+        Object.freeze({ id: slot.id, scene: slot.scene, name: slot.scene.spec.name, state: slot.state, status }) as Instance<S>
+      )
+      return Object.freeze({
+        tick, current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes),
+        pending: tree.pending, lastTransition: tree.last
+      })
+    }
+
+    let state = snapshot()
+    const observers = observations<Snapshot<S, P>, MatchEvent<S>>(() => state, eventLimit)
+    const match = yield* runtime<E, R>(policyLimit, () => {
+      observers.close()
+      tree.close()
+    }, Scope.close(owner, Exit.void))
+    const lock = Semaphore.makeUnsafe(1)
+
+    const transition: Match<S, E, P>["transition"] = move => lock.withPermit(Effect.uninterruptible(Effect.gen(function*() {
+      if (match.closed) return yield* Effect.fail(new Closed())
+      const ticket = yield* tree.request(move)
+      if (match.closed) {
+        tree.close()
+        return yield* Effect.fail(new Closed())
+      }
+      state = snapshot()
+      observers.publish(state, () => [])
+      return ticket
+    })))
+
+    function send<T extends S, A extends Scene.Intent<T["spec"]>>(scene: T, action: A) {
+      type Outcome = Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>
+      return lock.withPermit(Effect.suspend<Ticket<Outcome>, Closed | Inactive | InputFull, never>(() => {
+        if (match.closed) return Effect.fail(new Closed())
+        const target = members(tree.stack).find(m => m.slot.scene === scene)
+        if (target?.status !== "active") return Effect.fail(new Inactive({ scene: scene.spec.name }))
+        return target.slot.input.enqueue(action) as Effect.Effect<Ticket<Outcome>, InputFull>
+      }))
+    }
+
+    // Stage every scene first. A broken sibling or route cannot publish a partial tick.
+    function stage(inputs: Readonly<Record<string, unknown>>) {
+      const frames: Staged<S>[] = []
+      const jobs: Effect.Effect<void, E, R>[] = []
+      let move: Scene.Transition<S> | undefined
+      for (const { slot, status } of members(tree.stack)) {
+        if (status !== "active") continue
+        const name = slot.scene.spec.name
+        const frame = simulate(slot, Object.hasOwn(inputs, name) ? inputs[name] : {})
+        frames.push({ slot, frame })
+        for (const event of frame.events) {
+          if (!move) {
+            const route = game.definition.routes?.find(r => r.source === slot.scene && r.tag === event._tag)
+            move = route?.decide(event as never, frame.state as never)
+          }
+          for (const policy of game.policies) {
+            if (policy.scene === slot.scene && policy.tag === event._tag) {
+              jobs.push(Effect.suspend(() => policy.run(frame.state as never, event as never)))
+            }
+          }
+        }
+      }
+      return { frames, jobs, move }
+    }
+
+    const step: Match<S, E, P>["step"] = (inputs = {}) => lock.withPermit(Effect.uninterruptible(Effect.gen(function*() {
+      if (match.closed) return yield* Effect.fail(new Closed())
+      if (match.busy) return yield* Effect.fail(new PolicyBusy())
+      let staged: ReturnType<typeof stage>
+      try {
+        staged = stage(inputs)
+      } catch (cause) {
+        return yield* match.fail(tick + 1, cause)
+      }
+      const { frames, jobs, move } = staged
+      if (move) yield* tree.request(move)
+      if (match.closed) {
+        tree.close()
+        return yield* Effect.fail(new Closed())
+      }
+      // No yields between committing the first scene and exposing the complete tick.
+      tick++
+      for (const { slot, frame } of frames) slot.state = frame.state
+      const finish = tree.commit()
+      state = snapshot()
+      observers.publish(state, () => {
+        const events: MatchEvent<S>[] = []
+        for (const { slot, frame } of frames) {
+          for (const event of frame.events) {
+            events.push(Object.freeze({
+              tick, index: events.length, id: slot.id, name: slot.scene.spec.name, event
+            }) as MatchEvent<S>)
+          }
+        }
+        return events
+      })
+      if (jobs.length) match.offer(Effect.forEach(jobs, job => job, { discard: true }))
+      for (const { slot, frame } of frames) slot.input.commit(frame.receipts)
+      yield* finish
+      const committed = frames.map(({ slot, frame }) => Object.freeze({ id: slot.id, name: slot.scene.spec.name, frame }))
+      return Object.freeze({ state, frames: Object.freeze(committed) }) as MatchFrame<S, P>
+    })))
+
+    return {
+      transition, step, send,
+      read: <A>(select: (s: Snapshot<S, P>) => A) =>
+        Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),
+      changes: observers.changes,
+      events: observers.events,
+      stop: match.stop,
+      awaitExit: match.awaitExit
+    }
+  })
+}

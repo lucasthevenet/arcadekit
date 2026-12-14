@@ -3,22 +3,19 @@ import type * as Scene from "../Scene.js"
 import type * as Canvas from "./Canvas.js"
 
 /** Only the focused canvas consumes shortcuts. Keyboard repeat never creates new intents. */
-export function keyboard<D extends Scene.Spec>(
-  canvas: HTMLCanvasElement, screen: Canvas.View<D>, limit: number, reset: () => void
+export function keyboard<D extends Scene.Spec, T = never>(
+  canvas: HTMLCanvasElement,
+  screen: Pick<Canvas.Panel<D>, "bindings" | "onPress"> & { readonly onTransition?: Readonly<Record<string, T>> },
+  limit: number,
+  reset: () => void
 ) {
   const win = canvas.ownerDocument.defaultView!
-  const bindings: [string, Input.Keys | Input.Key][] = Object.entries(screen.bindings ?? {})
-  const presses = new Map(Object.entries(screen.onPress ?? {})) as Map<string, Scene.Intent<D>>
-  const codes = new Set(presses.keys())
-  for (const [, binding] of bindings) {
-    if (binding._tag === "Keys") {
-      codes.add(binding.negative)
-      codes.add(binding.positive)
-    } else codes.add(binding.code)
-  }
-
+  let bindings: [string, Input.Keys | Input.Key][]
+  let presses: Map<string, Scene.Intent<D>>
+  let moves: Map<string, T>
+  let codes: Set<string>
   const held = new Set<string>()
-  const pending: Scene.Intent<D>[] = []
+  const pending: Array<{ action: Scene.Intent<D> } | { transition: T }> = []
   let overflow = false
   const down = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.altKey || e.metaKey || !codes.has(e.code)) return
@@ -26,16 +23,34 @@ export function keyboard<D extends Scene.Spec>(
     if (e.repeat || held.has(e.code)) return
     held.add(e.code)
     const intent = presses.get(e.code)
-    if (intent) {
-      if (pending.length < limit) pending.push(intent)
-      else overflow = true
-    }
+    const move = moves.get(e.code)
+    if (!intent && !move) return
+    if (pending.length >= limit) overflow = true
+    else if (intent) pending.push({ action: intent })
+    else if (move) pending.push({ transition: move })
   }
   const up = (e: KeyboardEvent) => { held.delete(e.code) }
-  const clear = () => {
+  const clearInput = () => {
     pending.length = 0
     overflow = false
     held.clear()
+  }
+  const bind = (panel: typeof screen) => {
+    clearInput()
+    bindings = Object.entries(panel.bindings ?? {})
+    presses = new Map(Object.entries(panel.onPress ?? {})) as Map<string, Scene.Intent<D>>
+    moves = new Map(Object.entries(panel.onTransition ?? {})) as Map<string, T>
+    codes = new Set([...presses.keys(), ...moves.keys()])
+    for (const [, binding] of bindings) {
+      if (binding._tag === "Keys") {
+        codes.add(binding.negative)
+        codes.add(binding.positive)
+      } else codes.add(binding.code)
+    }
+  }
+  bind(screen)
+  const clear = () => {
+    clearInput()
     reset()
   }
   const focus = () => canvas.focus({ preventScroll: true })
@@ -50,6 +65,7 @@ export function keyboard<D extends Scene.Spec>(
   canvas.ownerDocument.addEventListener("visibilitychange", clear)
 
   return {
+    bind,
     sample() {
       const input = Object.fromEntries(bindings.map(([name, b]) => [name, b._tag === "Keys"
         ? Number(held.has(b.positive)) - Number(held.has(b.negative))

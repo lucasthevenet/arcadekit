@@ -2,8 +2,11 @@ import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import { Effect, Exit, Fiber, Scope } from "effect"
 import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Game, Input, Scene } from "arcadekit"
+import { RelayScreen } from "../examples/relay-canvas.ts"
+import { Lobby, Pause } from "../examples/relay.ts"
 import { Boost, Race } from "../examples/race.ts"
-import { mount, Screen } from "../examples/rink.ts"
+import { mount, Screen, Rink } from "../examples/rink.ts"
 
 // Drive the host with explicit repaint times. No timers, DOM globals or real display.
 function surface() {
@@ -24,7 +27,7 @@ function surface() {
   })
   const positions: number[] = []
   const ctx = {
-    clearRect() {}, beginPath() {}, fill() {}, fillRect() {},
+    clearRect() {}, beginPath() {}, fill() {}, fillRect() {}, fillText() {},
     arc(x: number) { positions.push(x) }
   }
   const doc = Object.assign(new EventTarget(), { defaultView: win, hidden: false })
@@ -116,5 +119,108 @@ test("a missing drawing context reports a typed startup error", async () => {
   Object.assign(s.canvas, { getContext: () => null })
   const error = await Effect.runPromise(Effect.flip(Effect.scoped(BrowserHost.mountEffect(Screen, {}, s.canvas))))
   assert.ok(error instanceof BrowserHost.CanvasUnavailable)
+  s.assertReleased()
+})
+
+test("one animation loop follows the stack and clears stale controls across a catch-up frame", async () => {
+  const s = surface()
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
+    const advance = (time: number) => Effect.promise(() => s.advance(time))
+    yield* advance(0)
+    assert.equal(s.key("Enter"), true)
+    yield* advance(50)
+    const race = yield* handle.read(state => state.current)
+    assert.equal(race.name, "Race")
+    assert.equal(race.state.tick, 2)
+    assert.equal(s.key("Enter"), false)
+    assert.equal(s.key("Space"), true)
+    assert.equal(s.key("KeyP"), true)
+    yield* advance(67)
+    assert.equal(s.key("KeyP"), false)
+    assert.equal(s.key("Space"), false)
+    assert.equal(s.key("Enter", true), true)
+    yield* advance(100)
+    assert.equal(yield* handle.read(state => state.current.name), "Pause")
+    const last = s.positions.at(-1)!
+    assert.ok(Math.abs(last - (24 + 15 * 4.32)) < 0.001)
+    assert.equal(s.key("Enter"), true)
+    yield* advance(117)
+    assert.equal(yield* handle.read(state => state.current.id), race.id)
+    assert.equal(s.positions.at(-1), last)
+    yield* handle.stop
+    s.assertReleased()
+  })))
+})
+
+test("a sleeping scene is omitted and a replacement never interpolates from its predecessor", async () => {
+  const s = surface()
+  const game = Game.make({ name: "Restart", initial: Rink, scenes: [Rink] })
+  const stage = Canvas.game(game).make({
+    size: [320, 180],
+    views: {
+      Rink: {
+        bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
+        view: (h, f) => h.circle("puck", { x: f.lerp(m => m.x), y: 20, radius: 2, fill: "red" })
+      }
+    }
+  })
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const handle = yield* BrowserHost.mountEffect(stage, {}, s.canvas)
+    const advance = (time: number) => Effect.promise(() => s.advance(time))
+    yield* advance(0)
+    s.key("ArrowRight")
+    yield* advance(50)
+    assert.equal(s.positions.at(-1), 164)
+    yield* handle.transition(Scene.sleep(Rink))
+    const count = s.positions.length
+    yield* advance(75)
+    assert.equal(s.positions.length, count)
+    yield* handle.transition(Scene.resume(Rink))
+    yield* advance(100)
+    assert.equal(s.positions.at(-1), 168)
+    yield* handle.transition(Scene.replace(Rink, {}))
+    yield* advance(125)
+    assert.equal(s.positions.at(-1), 160)
+    yield* advance(150)
+    assert.equal(s.positions.at(-1), 160)
+  })))
+  s.assertReleased()
+})
+
+test("a crossfade holds pixels while the outgoing scene releases its owner", async () => {
+  const s = surface()
+  let captures = 0
+  const alphas: number[] = []
+  const ctx = s.canvas.getContext("2d")!
+  Object.assign(ctx, {
+    save() {}, restore() {},
+    drawImage() { alphas.push(ctx.globalAlpha) }
+  })
+  Object.assign(s.doc, {
+    createElement: () => ({ getContext: () => ({ drawImage() { captures++ } }) })
+  })
+  let released = false
+  const prep = Scene.prepare(Lobby, Effect.addFinalizer(() => Effect.sync(() => { released = true })))
+  const program = Game.make({ name: "Fade", initial: Lobby, scenes: [Lobby, Pause] }).pipe(Game.withPreparation(prep))
+  const screen = Canvas.game(program).make({
+    size: [320, 180], crossfadeMs: 100,
+    views: {
+      Lobby: { view: () => { assert.equal(released, false); return [] } },
+      Pause: { view: () => [] }
+    }
+  })
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const handle = yield* BrowserHost.mountEffect(screen, {}, s.canvas)
+    const advance = (time: number) => Effect.promise(() => s.advance(time))
+    yield* advance(0)
+    yield* handle.transition(Scene.replace(Pause, {}))
+    yield* advance(20)
+    assert.ok(released)
+    yield* advance(70)
+    yield* advance(120)
+    assert.equal(captures, 1)
+    assert.deepEqual(alphas, [1, 0.5])
+  })))
   s.assertReleased()
 })

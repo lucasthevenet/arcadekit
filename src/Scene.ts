@@ -112,3 +112,60 @@ export function define<const D extends Spec>(spec: D) {
     }
   }
 }
+
+/** Common identity of heterogeneous scenes. Each exported builder retains the concrete spec. */
+export interface Any {
+  readonly spec: Spec
+  readonly initial: (props: never) => unknown
+  readonly step: (state: never) => unknown
+}
+
+export type Below = "pause" | "sleep" | "continue"
+export type Status = "active" | "paused" | "sleeping"
+
+export type Transition<S extends Any> =
+  | { readonly _tag: "Pop" }
+  | { readonly _tag: "Pause" | "Sleep" | "Resume" | "Stop"; readonly scene: S }
+  | (S extends Any ? {
+    readonly _tag: "Replace" | "Parallel"
+    readonly scene: S
+    readonly props: Props<S["spec"]>
+  } | {
+    readonly _tag: "Push"
+    readonly scene: S
+    readonly props: Props<S["spec"]>
+    readonly below: Below
+  } : never)
+
+/** Replace the foreground layer, including any parallel scenes it owns. */
+export const replace = <S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>) =>
+  ({ _tag: "Replace", scene, props } as const)
+
+/** Keep the current layer underneath the new one. Its original activity is restored on pop. */
+export const push = <S extends Any>(
+  scene: S, props: Props<NoInfer<S>["spec"]>, options: { readonly below?: Below } = {}
+) => ({ _tag: "Push", scene, props, below: options.below ?? "pause" } as const)
+
+export const pop = () => ({ _tag: "Pop" } as const)
+
+/** Attach a sibling such as a HUD to the foreground layer. */
+export const parallel = <S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>) =>
+  ({ _tag: "Parallel", scene, props } as const)
+
+export const pause = <S extends Any>(scene: S) => ({ _tag: "Pause", scene } as const)
+export const sleep = <S extends Any>(scene: S) => ({ _tag: "Sleep", scene } as const)
+export const resume = <S extends Any>(scene: S) => ({ _tag: "Resume", scene } as const)
+export const stop = <S extends Any>(scene: S) => ({ _tag: "Stop", scene } as const)
+
+export interface Preparation<S extends Any, E, R> {
+  readonly scene: S
+  readonly run: (state: never) => Effect.Effect<unknown, E, R>
+}
+
+/** Acquire resources in the candidate instance's scope. The scope follows it into play. */
+export function prepare<S extends Any, A, E, R>(
+  scene: S,
+  acquire: Effect.Effect<A, E, R> | ((state: State<S["spec"]>) => Effect.Effect<A, E, R>)
+): Preparation<S, E, R> {
+  return { scene, run: typeof acquire === "function" ? acquire : () => acquire }
+}
