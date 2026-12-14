@@ -264,7 +264,9 @@ function layer(id: number) {
   }
 }
 
-export function configure(settings: Settings = {}): Renderer.Builder<Draw, Node, Renderer.Unavailable> {
+type Builder = Renderer.Builder<Draw, Node, Renderer.Unavailable>
+
+export function configure(settings: Settings = {}): Builder {
   return Renderer.define({
     draw,
     open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
@@ -316,4 +318,6 @@ export function configure(settings: Settings = {}): Renderer.Builder<Draw, Node,
   })
 }
 
-export const { scene, game } = configure()
+const defaults = configure()
+export const scene: Builder["scene"] = defaults.scene
+export const game: Builder["game"] = defaults.game
