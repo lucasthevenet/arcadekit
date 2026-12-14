@@ -22,6 +22,21 @@ export interface Recorder {
   readonly stop: Effect.Effect<Recording, RecordingError>
 }
 
+/** Shared by eager recording and on-demand exports from an inspector's history. */
+export function encodeTick(
+  commit: Commit, checkpoint: string, match: boolean, worlds: Recording["worlds"], includeCheckpoint: boolean
+): Tick {
+  // Reuse the encoded world for retained instances. Only a retired source needs a separate checkpoint.
+  const stack: EncodedStack | undefined = match ? JSON.parse(checkpoint) : undefined
+  const states = stack && new Map(stack.layers.flatMap(l => l.members.map(m => [m.id, m.checkpoint] as const)))
+  const frames = commit.frames.map(({ slot, frame }) => evidence(slot, frame, worlds, states ? states.get(slot.id) : checkpoint))
+  return freeze({
+    tick: commit.tick, frames, hash: Snapshot.hash(checkpoint),
+    ...(stack && { boundary: boundary(commit, stack) }),
+    ...(includeCheckpoint && { checkpoint })
+  })
+}
+
 function start(source: Source, options: Options) {
   const { build, worlds = "hash", maxTicks = 3600, checkpointInterval = Math.min(60, maxTicks) } = options
   if (!Number.isSafeInteger(checkpointInterval) || !Number.isSafeInteger(maxTicks) ||
@@ -41,17 +56,7 @@ function start(source: Source, options: Options) {
 
   function capture(commit: Commit) {
     try {
-      const checkpoint = live.checkpoint()
-      const { tick } = commit
-      // Reuse the encoded world for retained instances. Only a retired source needs a separate checkpoint.
-      const stack: EncodedStack | undefined = match ? JSON.parse(checkpoint) : undefined
-      const states = stack && new Map(stack.layers.flatMap(l => l.members.map(m => [m.id, m.checkpoint] as const)))
-      const frames = commit.frames.map(({ slot, frame }) => evidence(slot, frame, worlds, states ? states.get(slot.id) : checkpoint))
-      ticks.push(freeze({
-        tick, frames, hash: Snapshot.hash(checkpoint),
-        ...(stack && { boundary: boundary(commit, stack) }),
-        ...((tick - initial.tick) % checkpointInterval === 0 && { checkpoint })
-      }))
+      ticks.push(encodeTick(commit, live.checkpoint(), match, worlds, (commit.tick - initial.tick) % checkpointInterval === 0))
       if (ticks.length > maxTicks) {
         const anchor = ticks[checkpointInterval - 1]!
         initial = {

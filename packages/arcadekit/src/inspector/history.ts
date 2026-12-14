@@ -1,0 +1,125 @@
+import type * as Action from "../Action.js"
+import type * as Scene from "../Scene.js"
+import { freeze } from "../internal/data.js"
+import { Trace, type Commit, type Sample, type Source } from "../internal/trace.js"
+import { RecordingError, type Recording } from "../replay/format.js"
+import { encodeTick } from "../replay/record.js"
+import { hash } from "../replay/Snapshot.js"
+
+export interface Entry {
+  readonly sample: Sample
+  readonly commit?: Commit
+}
+
+export type Instance = Sample["scenes"][number]
+
+export interface Item {
+  readonly tick: number
+  readonly kind: "Action" | "Rejected" | "Event" | "Transition" | "Failed"
+  readonly name: string
+  readonly scene: string
+  readonly id?: number
+  readonly value: unknown
+}
+
+const activity = new WeakMap<Entry, { readonly rows: readonly Item[]; readonly marker: Item["kind"] | undefined }>()
+
+/** Only expand activity once per visible tick, outside the simulation loop. */
+export function items(entry: Entry) {
+  const cached = activity.get(entry)
+  if (cached) return cached
+  const rows = collect(entry)
+  const marker = rows.find(a => a.kind === "Failed" || a.kind === "Rejected") ?? rows.at(-1)
+  const result = { rows, marker: marker?.kind }
+  activity.set(entry, result)
+  return result
+}
+
+function collect(entry: Entry): Item[] {
+  const { commit } = entry
+  if (!commit) return []
+  const { tick } = commit
+  const result: Item[] = []
+  for (const { slot, frame } of commit.frames) {
+    const source = { tick, id: slot.id, scene: slot.scene.spec.name }
+    for (const receipt of frame.receipts as readonly Scene.Receipt<Action.Any>[]) {
+      result.push({
+        ...source, kind: receipt._tag === "Accepted" ? "Action" : "Rejected",
+        name: receipt.action._tag, value: receipt
+      })
+    }
+    for (const event of frame.events) result.push({ ...source, kind: "Event", name: event._tag, value: event })
+  }
+  const move = commit.applied ?? commit.route
+  if (move || commit.failed) {
+    const scene = move && "scene" in move ? move.scene.spec.name : entry.sample.name
+    result.push({
+      tick, scene, kind: commit.failed ? "Failed" : "Transition",
+      name: move?._tag ?? "Load failed",
+      value: {
+        status: commit.failed ? "Failed" : commit.applied ? "Applied" : "Pending",
+        ...(move && "props" in move && { props: move.props }),
+        ...(move && "below" in move && { below: move.below })
+      }
+    })
+  }
+  return result
+}
+
+/** Retain the starting checkpoint plus at most size completed ticks. Never retain a live slot. */
+export function history(source: Source, size: number) {
+  if (!Number.isSafeInteger(size) || size < 1) throw new RangeError("Expected a positive history size")
+  const live = source[Trace]
+  const entries = new Map<number, Entry>()
+  let latest: number
+  function clear() {
+    const sample = live.sample()
+    entries.clear()
+    latest = sample.tick
+    entries.set(sample.tick, { sample })
+  }
+  clear()
+  const detach = live.subscribe(commit => {
+    const frames = commit.frames.map(({ slot: { id, scene }, frame }) => ({ slot: { id, scene, state: frame.state }, frame }))
+    const sample = live.sample()
+    entries.set(commit.tick, { sample, commit: { ...commit, frames } })
+    latest = sample.tick
+    if (entries.size > size + 1) {
+      const anchor = latest - size
+      entries.delete(anchor - 1)
+      entries.set(anchor, { sample: entries.get(anchor)!.sample })
+    }
+  })
+  return {
+    clear,
+    get latest() { return latest },
+    entries: () => Array.from(entries.values()),
+    close() {
+      detach()
+      entries.clear()
+    }
+  }
+}
+
+export function recording(entries: readonly Entry[], build?: string): Recording {
+  let tick = entries[0]!.sample.tick
+  try {
+    const start = entries[0]!.sample
+    const checkpoint = start.checkpoint()
+    const match = start.current.id !== 0
+    const ticks = entries.slice(1).map(({ sample, commit }, index) => {
+      tick = sample.tick
+      return encodeTick(commit!, sample.checkpoint(), match, "hash", (index + 1) % 60 === 0)
+    })
+    return freeze({
+      format: 1, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
+      initial: {
+        tick: start.tick, checkpoint, hash: hash(checkpoint),
+        ...(start.pending === undefined ? {} : { pending: start.pending })
+      },
+      ticks, endTick: tick
+    })
+  } catch (cause) {
+    throw new RecordingError({ tick, cause })
+  }
+}

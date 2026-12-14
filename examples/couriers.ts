@@ -43,12 +43,15 @@ export const Course = World.define({
   systems: [Drift, Delivery]
 })
 
-export const Couriers = Scene.define({
+export const deliveryRoute = (distance: number) => Scene.define({
   name: "Couriers", clock: Tick.fixed(60), world: Course,
   model: Schema.Struct({ delivered: Schema.Int }),
   actions: [Dispatch], events: [Delivered]
 }).logic({
-  init: () => ({ delivered: 0 }),
+  init({ world }) {
+    world.setResource(FinishLine, distance)
+    return { delivered: 0 }
+  },
   decide: {
     Dispatch: (_, { parcel, speed }) => speed > 0 && speed <= 12
       ? [new Dispatched({ parcel, speed })]
@@ -67,3 +70,5 @@ export const Couriers = Scene.define({
     NoMissedDeliveries: (_, world) => world.rows(Packages).every(row => row.at.x < world.resource(FinishLine))
   }
 })
+
+export const Couriers = deliveryRoute(12)

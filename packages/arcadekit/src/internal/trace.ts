@@ -13,18 +13,29 @@ export interface Commit {
   readonly failed?: boolean
 }
 
+/** Committed simulation references. Encoding is deferred until an inspector asks for an export. */
+export interface Sample {
+  readonly name: string
+  readonly tick: number
+  readonly current: { readonly id: number }
+  readonly scenes: readonly (Participant<Scene.Any> & { readonly name: string; readonly status: Scene.Status })[]
+  readonly pending: number | undefined
+  readonly checkpoint: () => string
+}
+
 export interface Source {
   readonly [Trace]: {
     readonly checkpoint: () => string
+    readonly sample: () => Sample
     readonly pending: () => number | undefined
     readonly subscribe: (listener: (commit: Commit) => void) => () => void
   }
 }
 
-export function trace(checkpoint: () => string, pending: () => number | undefined = () => undefined) {
+export function trace(checkpoint: () => string, sample: () => Sample, pending: () => number | undefined = () => undefined) {
   const listeners = new Set<(commit: Commit) => void>()
   return {
-    checkpoint, pending,
+    checkpoint, sample, pending,
     subscribe(listener: (commit: Commit) => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

@@ -33,4 +33,6 @@ Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings an
 
 Import `Replay` and `Snapshot` from `arcadekit/replay`. Attach `yield* Replay.record(handle)` inside a scope and capture a recording with `yield* recorder.stop`. Use `Replay.verify` to check every retained tick, `Replay.seek` to inspect one, and `Replay.branch` to try different inputs without running the original policies.
 
+For local debugging, import `Inspector` from `arcadekit/inspector` and run `yield* Inspector.mount(handle, { open: true })` in a browser scope. Pause and step a browser host, inspect scenes, actions and ECS entities, or export the selected checkpoint and retained replay. With a manually stepped session, the overlay freezes its history while your game continues. Scope exit removes the overlay.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.

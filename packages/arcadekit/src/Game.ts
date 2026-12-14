@@ -129,7 +129,14 @@ function openScene<D extends Scene.Spec, E, R>(
       input.close()
     })
     const tags = new Set(policies.map(p => p.tag))
-    const commits = trace(() => scene.checkpoint(state))
+    const commits = trace(() => scene.checkpoint(state), () => {
+      const saved = state
+      const current = { id: 0, scene, name: scene.spec.name, status: "active" as const, state: saved }
+      return {
+        name: scene.spec.name, tick: saved.tick, current, scenes: [current], pending: undefined,
+        checkpoint: () => scene.checkpoint(saved)
+      }
+    })
 
     function send<A extends Scene.Intent<D>>(action: A) {
       return Effect.suspend<Ticket<For<D, A>>, Closed | InputFull, never>(() => {
