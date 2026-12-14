@@ -56,8 +56,8 @@
     "example:audio": "npm run build && node examples/play-audio.ts",
     "bench:ecs": "npm run build && node bench/ecs.ts",
     "bench:physics": "npm run build && node bench/run-physics2d.ts",
-    "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.pixi.test.json && node --test test/*.test.ts",
-    "test:renderers": "npm run build && node test/webgl.mjs",
+    "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
+    "test:renderers": "npm run build && node test/renderers.mjs",
     "prepack": "npm run build:core"
   },
   "peerDependencies": {
