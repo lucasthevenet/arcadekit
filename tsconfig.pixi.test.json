@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.test.json",
+  "compilerOptions": { "skipLibCheck": true },
+  "include": ["test/pixi*", "examples/pixi*"],
+  "exclude": []
+}

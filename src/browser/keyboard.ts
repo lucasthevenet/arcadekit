@@ -1,11 +1,11 @@
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
-import type * as Canvas from "./Canvas.js"
+import type * as Renderer from "./Renderer.js"
 
 /** Only the focused canvas consumes shortcuts. Keyboard repeat never creates new intents. */
 export function keyboard<D extends Scene.Spec, T = never>(
   canvas: HTMLCanvasElement,
-  screen: Pick<Canvas.Panel<D>, "bindings" | "onPress"> & { readonly onTransition?: Readonly<Record<string, T>> },
+  screen: Renderer.Controls<D> & { readonly onTransition?: Readonly<Record<string, T>> },
   limit: number,
   reset: () => void
 ) {
