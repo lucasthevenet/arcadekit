@@ -1,0 +1,55 @@
+import * as Effect from "effect/Effect"
+import { AudioError, type Driver, type Playback, type Position, type Settings, type State } from "./driver.js"
+import { make } from "./mixer.js"
+
+export type Trace =
+  | { readonly _tag: "Play"; readonly url: string; readonly options: Playback }
+  | { readonly _tag: "Release"; readonly id: number }
+  | { readonly _tag: "Bus"; readonly bus: string; readonly gain: number; readonly ms: number }
+  | { readonly _tag: "Fade"; readonly id: number; readonly gain: number; readonly ms: number }
+  | { readonly _tag: "Pan"; readonly id: number; readonly pan: number }
+  | { readonly _tag: "Position"; readonly id: number; readonly position: Position }
+  | { readonly _tag: "Listener"; readonly position: Position }
+
+export interface SilentSettings extends Settings {
+  readonly suspended?: boolean
+  /** Simulated duration of one-shots, driven by the Effect clock. */
+  readonly durationMs?: number
+  readonly trace?: (event: Trace) => void
+}
+
+export function makeSilent(settings: SilentSettings = {}) {
+  const { trace, durationMs = 0 } = settings
+  if (!Number.isFinite(durationMs) || durationMs < 0) throw new RangeError("Invalid silent duration")
+  return Effect.gen(function*() {
+    let state: State = settings.suspended ? "suspended" : "running"
+    const change = (next: State) => Effect.suspend(() => {
+      if (state === "closed") return Effect.fail(new AudioError({ reason: "closed" }))
+      state = next
+      return Effect.void
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(() => { state = "closed" }))
+    const driver: Driver = {
+      state: () => state, unlock: change("running"), suspend: change("suspended"),
+      listener: position => trace?.({ _tag: "Listener", position }),
+      gain: (bus, gain, ms) => trace?.({ _tag: "Bus", bus, gain, ms }),
+      prepare: () => Effect.void,
+      channel: (media, options) => {
+        const { id } = options
+        return Effect.succeed({
+          gain: (gain, ms) => trace?.({ _tag: "Fade", id, gain, ms }),
+          pan: pan => trace?.({ _tag: "Pan", id, pan }),
+          spatial: position => trace?.({ _tag: "Position", id, position }),
+          start: ended => Effect.gen(function*() {
+            trace?.({ _tag: "Play", url: media.url, options })
+            yield* Effect.addFinalizer(() => Effect.sync(() => trace?.({ _tag: "Release", id })))
+            if (!options.loop) {
+              yield* Effect.forkScoped(Effect.andThen(Effect.sleep(durationMs / options.rate), Effect.sync(ended)))
+            }
+          })
+        })
+      }
+    }
+    return yield* make(driver, settings)
+  })
+}

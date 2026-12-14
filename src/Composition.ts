@@ -6,6 +6,7 @@ import type * as Stream from "effect/Stream"
 import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed, Ticket } from "./Game.js"
 import type * as Route from "./Route.js"
 import type * as Scene from "./Scene.js"
+import type { Confirmation } from "./Policy.js"
 
 export interface Definition<S extends Scene.Any, I extends S> {
   readonly name: string
@@ -17,7 +18,7 @@ export interface Definition<S extends Scene.Any, I extends S> {
 interface BoundPolicy<S extends Scene.Any, E, R> {
   readonly scene: S
   readonly tag: string
-  readonly run: (state: never, event: never) => Effect.Effect<void, E, R>
+  readonly run: (state: never, event: never, confirmation: Confirmation) => Effect.Effect<void, E, R>
 }
 
 export class Composition<S extends Scene.Any, I extends S, E = never, R = never, P = never> extends Pipeable.Class {
@@ -126,7 +127,7 @@ export type MatchEvent<S extends Scene.Any> = S extends Scene.Any ? {
 
 export interface Match<S extends Scene.Any, E = never, P = never> {
   readonly send: <T extends S, A extends Scene.Intent<T["spec"]>>(
-    scene: T, action: A
+    scene: T, action: A, options?: { readonly instance: number }
   ) => Effect.Effect<Ticket<Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>>, Closed | Inactive | InputFull>
   readonly transition: (request: Scene.Transition<S>) => Effect.Effect<TransitionTicket<P>, Closed>
   readonly step: (inputs?: Inputs<S>) => Effect.Effect<MatchFrame<S, P>, Closed | PolicyBusy | TickFailed>

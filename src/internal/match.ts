@@ -63,12 +63,16 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       return ticket
     })))
 
-    function send<T extends S, A extends Scene.Intent<T["spec"]>>(scene: T, action: A) {
+    function send<T extends S, A extends Scene.Intent<T["spec"]>>(
+      scene: T, action: A, options?: { readonly instance: number }
+    ) {
       type Outcome = Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>
       return lock.withPermit(Effect.suspend<Ticket<Outcome>, Closed | Inactive | InputFull, never>(() => {
         if (match.closed) return Effect.fail(new Closed())
         const target = members(tree.stack).find(m => m.slot.scene === scene)
-        if (target?.status !== "active") return Effect.fail(new Inactive({ scene: scene.spec.name }))
+        if (target?.status !== "active" || (options && options.instance !== target.slot.id)) {
+          return Effect.fail(new Inactive({ scene: scene.spec.name }))
+        }
         return target.slot.input.enqueue(action) as Effect.Effect<Ticket<Outcome>, InputFull>
       }))
     }
@@ -77,6 +81,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     function stage(inputs: Readonly<Record<string, unknown>>) {
       const frames: Staged<S>[] = []
       const jobs: Effect.Effect<void, E, R>[] = []
+      let eventIndex = 0
       let move: Scene.Transition<S> | undefined
       for (const { slot, status } of members(tree.stack)) {
         if (status !== "active") continue
@@ -88,9 +93,11 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
             const route = game.definition.routes?.find(r => r.source === slot.scene && r.tag === event._tag)
             move = route?.decide(event as never, frame.state as never)
           }
+          const index = eventIndex++
           for (const policy of game.policies) {
             if (policy.scene === slot.scene && policy.tag === event._tag) {
-              jobs.push(Effect.suspend(() => policy.run(frame.state as never, event as never)))
+              const confirmation = Object.freeze({ instance: slot.id, tick: tick + 1, index })
+              jobs.push(Effect.suspend(() => policy.run(frame.state as never, event as never, confirmation)))
             }
           }
         }

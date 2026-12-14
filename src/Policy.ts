@@ -8,7 +8,15 @@ export interface Options {
   readonly role: "authority"
 }
 
+/** Stable position in the match's confirmed event stream. Single scenes have instance zero. */
+export interface Confirmation {
+  readonly instance: number
+  readonly tick: number
+  readonly index: number
+}
+
 export interface Context<D extends Scene.Spec, F extends Scene.Events<D>> {
+  readonly confirmation: Confirmation
   readonly event: F["Type"]
   readonly tick: number
   readonly props: Scene.Props<D>
@@ -18,7 +26,7 @@ export interface Context<D extends Scene.Spec, F extends Scene.Events<D>> {
 export interface Policy<D extends Scene.Spec, E = never, R = never> {
   readonly scene: Scene.Scene<D>
   readonly tag: string
-  readonly run: (state: Scene.State<D>, event: Scene.Fact<D>) => Effect.Effect<void, E, R>
+  readonly run: (state: Scene.State<D>, event: Scene.Fact<D>, confirmation: Confirmation) => Effect.Effect<void, E, R>
 }
 
 /** Subscribe to one declared fact. Capture the handler's errors and services in the policy type. */
@@ -37,8 +45,8 @@ export function on<D extends Scene.Spec, F extends Scene.Events<D>>(
       return {
         scene,
         tag: fact.tag,
-        run: ({ tick, props, model }, event) => event._tag === fact.tag
-          ? Effect.suspend(() => handle({ tick, props, model, event }))
+        run: ({ tick, props, model }, event, confirmation) => event._tag === fact.tag
+          ? Effect.suspend(() => handle({ tick, props, model, event, confirmation }))
           : Effect.void
       }
     }
