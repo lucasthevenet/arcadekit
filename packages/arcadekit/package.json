@@ -59,6 +59,10 @@
       "types": "./dist/quests/index.d.ts",
       "import": "./dist/quests/index.js"
     },
+    "./progression": {
+      "types": "./dist/progression/index.d.ts",
+      "import": "./dist/progression/index.js"
+    },
     "./navigation": {
       "types": "./dist/navigation/index.d.ts",
       "import": "./dist/navigation/index.js"
