@@ -1,6 +1,6 @@
 # Arcadekit documentation
 
-The [Astro Starlight](https://starlight.astro.build/) site includes a [first game](src/content/docs/start.mdx), guides, a searchable API reference and a [gallery](src/games.ts) of playable examples. The site and its search index are static. The gallery uses standalone browser builds, including local versions of the multiplayer examples.
+The [Astro Starlight](https://starlight.astro.build/) docs have three sections. [Onboarding](src/content/docs/onboarding.mdx) teaches a first game, [Guides](src/content/docs/guides.mdx) lists topics and [Reference](src/content/docs/api.mdx) indexes the public API. The [gallery](src/games.ts) uses standalone browser builds, including local versions of the multiplayer examples. The site and its search index are static.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm run docs:dev
 ```
 
-Open the address printed by Astro. Use `/start/` for the interactive tutorial, `/api/` to filter by a symbol like `Scene.define`, and `/examples/` to launch a game. To check full-text search with Pagefind, preview the production build.
+Open the address printed by Astro. Check `/onboarding/`, `/guides/` and `/api/` to see each sidebar. The interactive Gem Run tutorial lives at `/start/` and the gallery at `/examples/`. To check full-text search with Pagefind, preview the production build.
 
 ```sh
 pnpm run docs:build
@@ -22,7 +22,8 @@ Both development and production first build the four packages and generate the A
 
 ## Write a guide or example
 
-- Edit the tutorial in [start.mdx](src/content/docs/start.mdx). Both the running demo and the displayed source use [first-game.ts](src/first-game.ts).
+- Edit the tutorial in [start.mdx](src/content/docs/start.mdx). Both the running demo and the displayed source use [first-game.ts](src/first-game.ts). Keep the [onboarding lessons](src/content/docs/onboarding/) in sync with the scene.
+- Register onboarding pages in [the sidebar configuration](astro.config.ts). The [route middleware](src/sidebar.ts) limits the sidebar and previous and next links to the current section.
 - Write each guide in [src/content/docs/guides](src/content/docs/guides/). Use Markdown for text and code, or MDX to import an [interactive example](src/components/examples/) where the reader can try the concept. See [Navigation](src/content/docs/guides/navigation.mdx) for an example.
 - For an interactive guide, copy the `sidebar` attributes from [Clips and animation state](src/content/docs/guides/animation.mdx) to mark the guide with a play icon. That guide also imports the example’s TypeScript file with `?raw` so the displayed code stays in sync with the running example.
 - The filename sets the URL. Add a new guide’s slug to the reading order in [the catalog](src/catalog.ts). Set `title` and optionally `topics` in the guide’s frontmatter. For example, `topics: [core, browser]` links the guide to those API entry points in both directions. Use relative paths to link to repository files. The site resolves them to GitHub at build time.

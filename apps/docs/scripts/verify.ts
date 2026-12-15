@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { parse, type DefaultTreeAdapterTypes } from "parse5"
-import { guides } from "../src/catalog.ts"
+import { areaFor, areas, guides } from "../src/catalog.ts"
 import { games } from "../src/games.ts"
 import modules from "../src/generated/modules.json" with { type: "json" }
 
@@ -13,16 +13,33 @@ const links: [string, URL][] = []
 const problems = new Set<string>()
 const marked = new Set<string>()
 const interactive = new Set<string>()
+const currentPages = new Set<string>()
+const sectionLinks = new Map<string, string[]>()
 
 // Validate the rendered output, including Starlight's generated slugs and navigation.
-function inspect(path: string, node: DefaultTreeAdapterTypes.Node) {
+function inspect(path: string, node: DefaultTreeAdapterTypes.Node, nav?: "sections" | "sidebar") {
   if ("tagName" in node) {
-    if (node.attrs.some(a => a.name === "data-interactive")) {
-      if (node.tagName === "figure") interactive.add(path)
-      if (node.tagName === "a") marked.add(node.attrs.find(a => a.name === "href")!.value)
+    const attr = (name: string) => node.attrs.find(a => a.name === name)?.value
+    if (node.tagName === "ul" && attr("aria-label") === "Documentation sections") nav = "sections"
+    if (node.tagName === "sl-sidebar-state-persist") nav = "sidebar"
+    if (node.tagName === "a") {
+      const href = attr("href")!
+      const area = areaFor(path)
+      if (nav === "sections") {
+        const entries = sectionLinks.get(path) ?? []
+        entries.push(href)
+        sectionLinks.set(path, entries)
+        if ((attr("aria-current") === "location") !== (href === area?.href)) problems.add("Wrong active section on " + path)
+      }
+      if (nav === "sidebar" || attr("rel") === "next" || attr("rel") === "prev") {
+        if (areaFor(href) !== area) problems.add(`Navigation crosses sections from ${path} to ${href}`)
+        if (href === path && attr("aria-current") === "page") currentPages.add(path)
+        if (attr("data-interactive") !== undefined) marked.add(href)
+      }
     }
+    if (node.tagName === "figure" && attr("data-interactive") !== undefined) interactive.add(path)
     if (node.tagName === "h3") {
-      const id = node.attrs.find(a => a.name === "id")?.value
+      const id = attr("id")
       for (const child of node.childNodes) {
         if (id && "value" in child) headings.get(path)!.set(id, child.value)
       }
@@ -35,7 +52,7 @@ function inspect(path: string, node: DefaultTreeAdapterTypes.Node) {
       }
     }
   }
-  if ("childNodes" in node) for (const child of node.childNodes) inspect(path, child)
+  if ("childNodes" in node) for (const child of node.childNodes) inspect(path, child, nav)
 }
 
 for (const entry of readdirSync("dist", { recursive: true, withFileTypes: true })) {
@@ -56,9 +73,15 @@ function requireFile(path: string) {
 
 requireFile("/pagefind/pagefind.js")
 requireFile("/404.html")
-for (const path of ["/start/", ...guides.map(id => `/guides/${id}/`)]) {
-  requireFile(path)
-  if (interactive.has(path) !== marked.has(path)) problems.add("Interactive guide and sidebar icon disagree on " + path)
+const roots = Object.values(areas).map(area => area.href)
+for (const root of roots) requireFile(root)
+for (const id of guides) requireFile(`/guides/${id}/`)
+requireFile("/start/")
+for (const path of headings.keys()) {
+  if (!areaFor(path)) continue
+  if (sectionLinks.get(path)?.join() !== roots.join()) problems.add("Incorrect documentation sections on " + path)
+  if (!currentPages.has(path)) problems.add("Missing current page in sidebar on " + path)
+  if (interactive.has(path) !== marked.has(path)) problems.add("Interactive example and sidebar icon disagree on " + path)
 }
 for (const [id] of games) requireFile(`/play/${id}/`)
 let total = 0
@@ -78,4 +101,4 @@ for (const [from, { pathname, hash }] of links) {
   }
 }
 if (problems.size) throw new Error([...problems].join("\n"))
-console.log(`Verified ${headings.size} pages, ${interactive.size} interactive guides, ${total} symbols, ${games.length} playable examples and ${links.length} local links.`)
+console.log(`Verified ${headings.size} pages, ${interactive.size} interactive pages, ${total} symbols, ${games.length} playable examples and ${links.length} local links.`)

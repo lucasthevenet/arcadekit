@@ -2,7 +2,7 @@ import starlight from "@astrojs/starlight"
 import { unified } from "@astrojs/markdown-remark"
 import { defineConfig } from "astro/config"
 import { guideLinks } from "./scripts/guide-links.ts"
-import { repository, sections } from "./src/catalog.ts"
+import { areas, repository, sections } from "./src/catalog.ts"
 import modules from "./src/generated/modules.json"
 
 const byEntry = Map.groupBy(modules, item => item.specifier)
@@ -26,18 +26,38 @@ export default defineConfig({
       components: {
         Head: "./src/components/Head.astro",
         Header: "./src/components/Header.astro",
+        Sidebar: "./src/components/Sidebar.astro",
+        MobileMenuFooter: "./src/components/MobileMenuFooter.astro",
         Hero: "./src/components/Home.astro",
         PageTitle: "./src/components/PageTitle.astro"
       },
       routeMiddleware: "./src/sidebar.ts",
       sidebar: [
-        { label: "Start here", items: ["start", "examples", "api"] },
-        ...Object.entries(sections).map(([label, list]) => ({
-          label, collapsed: label !== "Game loop", items: list.map(id => "guides/" + id)
-        })),
-        ...Array.from(byEntry, ([label, items]) => ({
-          label, collapsed: true, items: items.map(item => item.slug)
-        }))
+        {
+          label: areas.onboarding.label,
+          items: [
+            { label: "Start here", items: ["onboarding", "onboarding/game-loop"] },
+            { label: "Your first game", items: ["start", "onboarding/change-the-course"] }
+          ]
+        },
+        {
+          label: areas.guides.label,
+          items: [
+            "guides",
+            ...Object.entries(sections).map(([label, list]) => ({
+              label, collapsed: true, items: list.map(id => "guides/" + id)
+            }))
+          ]
+        },
+        {
+          label: areas.reference.label,
+          items: [
+            "api",
+            ...Array.from(byEntry, ([label, items]) => ({
+              label, collapsed: true, items: items.map(item => item.slug)
+            }))
+          ]
+        }
       ]
     })
   ]
