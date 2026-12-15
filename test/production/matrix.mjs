@@ -4,13 +4,9 @@ import { createServer } from "node:http"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { chromium, firefox, webkit, devices } from "playwright-core"
+import { targets } from "./targets.ts"
 
-const headless = process.env.HEADED !== "1"
-const targets = [
-  { id: "chromium", engine: chromium }, { id: "firefox", engine: firefox }, { id: "webkit", engine: webkit },
-  { id: "android-emulated", engine: chromium, device: "Pixel 5" },
-  { id: "ios-emulated", engine: webkit, device: "iPhone 13" }
-]
+const engines = { chromium, firefox, webkit }
 
 function executable(engine) {
   const path = process.env[engine.name().toUpperCase() + "_PATH"]
@@ -19,8 +15,9 @@ function executable(engine) {
 }
 
 async function exercise(target, origin, run, entry, timeout) {
-  const { engine, device } = target
-  const browser = await engine.launch({ executablePath: executable(engine), headless })
+  const { device } = target
+  const engine = engines[target.engine]
+  const browser = await engine.launch({ executablePath: executable(engine), headless: entry.headless })
   try {
     entry.version = browser.version()
     const page = await browser.newPage(device ? devices[device] : { viewport: { width: 1280, height: 860 } })
@@ -57,13 +54,17 @@ export async function matrix({ name, target, files, timeout = 90_000, run }) {
   await once(server, "listening")
   const origin = `http://127.0.0.1:${server.address().port}`
   const output = `dist/validation/${name}${target ? "-" + target : ""}.json`
-  const report = { started: new Date().toISOString(), node: process.version, platform: process.platform, rows: [] }
+  const report = {
+    started: new Date().toISOString(), node: process.version, platform: process.platform,
+    commit: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID, rows: []
+  }
   try {
     await mkdir("dist/validation", { recursive: true })
     for (const item of selected) {
+      const headless = !["1", item.engine].includes(process.env.HEADED)
       const row = {
-        target: item.id, engine: item.engine.name(), deviceProfile: item.device ?? null,
-        environment: item.device ? "emulation" : headless ? "headless" : "headed", passed: false
+        target: item.id, engine: item.engine, deviceProfile: item.device,
+        headless, environment: item.device ? "emulation" : headless ? "headless" : "headed", passed: false
       }
       report.rows.push(row)
       try {

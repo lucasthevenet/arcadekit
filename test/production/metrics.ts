@@ -1,6 +1,6 @@
 import type { Profiler } from "arcadekit/inspector"
 
-// Budgets apply to the fixed workload on this page. A 30 Hz display can still run the 60 Hz simulation.
+// The Peg Drop workload allows a 30 Hz display to drive the 60 Hz simulation.
 export const budgets = {
   tickHz: 60, minTicksPerSecond: 57, maxDroppedFraction: .01,
   p95StepMs: 1000 / 60, p95DrawMs: 1000 / 60, p95IntervalMs: 40, maxIntervalMs: 1000

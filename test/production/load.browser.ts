@@ -1,20 +1,47 @@
-import { Effect, Stream } from "effect"
+import { Cause, Effect, Exit, Stream } from "effect"
 import { Game } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { Drop, pegDrop } from "../profiling.ts"
-import { board } from "./board.ts"
-import { budgets, sampler, violations, type Measurement } from "./metrics.ts"
+import { Drop, pegDrop } from "../../examples/profiling.ts"
+import { backdrop, board } from "./board.ts"
+import { budgets, sampler } from "./metrics.ts"
 import { recoverAssets, recoverGraphics, recoverSave } from "./recovery.ts"
 
-export const phases = ["assets", "replay", "save", "graphics", "performance"] as const
-export type Phase = typeof phases[number]
-export interface Feedback {
-  readonly start: (phase: Phase) => void
-  readonly pass: (phase: Phase, detail: string, skipped?: boolean) => void
-  readonly sample: (period: Measurement, elapsed: number) => void
-  readonly score: (score: number, inputs: number) => void
+export const progress = { running: false, inputs: 0 }
+let active: AbortController | undefined
+
+export function cancel() {
+  active?.abort()
+}
+
+/** Playwright drives real canvas input concurrently with this scoped game. */
+export async function run(recording: string, seconds: number) {
+  if (active) throw new Error("A trial is already running")
+  const canvas = document.querySelector("canvas")!
+  const controller = active = new AbortController()
+  const { signal } = controller
+  const pointers = new Set<string>()
+  let rotations = 0, resizes = 0
+  progress.inputs = 0
+  canvas.addEventListener("pointerdown", event => {
+    if (event.isTrusted && progress.running) pointers.add(event.pointerType)
+  }, { signal })
+  window.addEventListener("resize", () => resizes++, { signal })
+  matchMedia("(orientation: landscape)").addEventListener("change", () => rotations++, { signal })
+  try {
+    const exit = await Effect.runPromiseExit(validate(canvas, recording, seconds), { signal })
+    if (Exit.isFailure(exit)) {
+      if (signal.aborted && Cause.hasInterruptsOnly(exit.cause)) return null
+      throw new Error(Cause.pretty(exit.cause))
+    }
+    return { ...exit.value, pointers: [...pointers], rotations, resizes }
+  } finally {
+    controller.abort()
+    progress.running = false
+    active = undefined
+    if (canvas.hasAttribute("tabindex") || canvas.style.touchAction) throw new Error("Input leaked after shutdown")
+  }
 }
 
 function foreground(doc: Document) {
@@ -37,23 +64,14 @@ function foreground(doc: Document) {
   }
 }
 
-export function validate(
-  canvas: HTMLCanvasElement, image: HTMLCanvasElement, recording: string, seconds: number, ui: Feedback
-) {
+function validate(canvas: HTMLCanvasElement, recording: string, seconds: number) {
   return Effect.scoped(Effect.gen(function*() {
-    ui.start("assets")
-    if (!window.isSecureContext) throw new Error("Open this page over HTTPS or on localhost for Web Crypto access.")
     const assets = yield* recoverAssets
-    ui.pass("assets", "Retry, integrity and cache cleanup")
-
-    ui.start("replay")
     const scene = yield* pegDrop
     const tape = yield* Replay.decode(recording)
     const replay = yield* Replay.verify(Game.fromScene(scene), tape)
-    const screen = board(scene, image)
-    ui.pass("replay", `${replay.tick} ticks matched Node`)
+    const screen = board(scene, backdrop())
 
-    ui.start("save")
     const { latest, prior } = yield* recoverSave(replay.checkpoint)
     const rejected = yield* Effect.flip(BrowserHost.restore(screen, latest.value, canvas))
     if (rejected._tag !== "InvalidCheckpoint") throw new Error("Expected the damaged checkpoint to fail")
@@ -63,22 +81,17 @@ export function validate(
       yield* handle.stop
       if (canvas.hasAttribute("tabindex") || canvas.style.touchAction) throw new Error("Host did not release input")
     }
-    ui.pass("save", "Previous revision restored 3 times")
-
-    ui.start("graphics")
     const graphics = yield* recoverGraphics
-    ui.pass("graphics", graphics === "Restored" ? "Context, resize and pixels restored" : graphics, graphics !== "Restored")
 
-    ui.start("performance")
     const game = yield* BrowserHost.restore(screen, prior.value, canvas)
     canvas.focus({ preventScroll: true })
     const profile = yield* Profiler.attach(game, { maxTicks: 1024 })
     const samples = sampler(replay.tick)
-    let inputs = 0, bursts = 0
+    let bursts = 0
     const events = yield* Effect.forkScoped(Stream.runForEach(game.events, ({ event }) => Effect.sync(() => {
       if (event._tag === "Released") {
         if (event.burst) bursts++
-        else inputs++
+        else progress.inputs++
       }
     })), { startImmediately: true })
 
@@ -86,18 +99,16 @@ export function validate(
       clock => Effect.sync(clock.close))
     const burst = new Drop({ x: 5.6, burst: true })
     let nextBurst = replay.tick, captured = 0, lastTick = replay.tick
-    const startScore = replay.state.model.score
+    progress.running = true
     while (true) {
-      const { tick, model } = yield* game.read(state => state)
+      const tick = yield* game.read(state => state.tick)
       if (tick >= nextBurst) {
         yield* game.send(burst)
         nextBurst = tick + 90
       }
       const elapsed = clock.elapsed()
-      ui.score(model.score - startScore, inputs)
       if (elapsed - captured >= 1000 || elapsed >= seconds * 1000) {
-        const period = samples.capture(yield* profile.snapshot, elapsed)
-        ui.sample(period, elapsed)
+        samples.capture(yield* profile.snapshot, elapsed)
         captured = elapsed
         if (elapsed >= seconds * 1000) {
           lastTick = tick
@@ -107,15 +118,12 @@ export function validate(
       yield* Effect.sleep(100)
     }
     const { total, windows } = samples.finish(lastTick)
-    const score = yield* game.read(s => s.model.score - startScore)
+    const score = yield* game.read(s => s.model.score - replay.state.model.score)
     if (events.pollUnsafe() !== undefined) throw new Error("The score observer exited early")
     yield* game.stop
-    if (canvas.hasAttribute("tabindex") || canvas.style.touchAction) throw new Error("Input leaked after shutdown")
-    const failures = violations(total, seconds)
-    if (score <= 0 || bursts < 2) failures.push("Physics workload did not progress")
     return {
       assets, replay: { tick: replay.tick, hash: replay.hash }, save: { rejected: rejected._tag, revision: prior.revision },
-      graphics, seconds, budgets, total, windows, score, inputs, bursts, resumes: clock.resumes, failures
+      graphics, seconds, budgets, total, windows, score, inputs: progress.inputs, bursts, resumes: clock.resumes
     }
   }))
 }
