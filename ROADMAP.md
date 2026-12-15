@@ -1,4 +1,4 @@
-# Arcadekit milestones 16–20
+# Arcadekit milestones 16–26
 
 | # | Milestone | Scope |
 | --- | --- | --- |
@@ -7,3 +7,9 @@
 | 18 | State replication | Delta snapshots, interpolation, interest management and private player state |
 | 19 | Social services | Presence, chat, voice and moderation |
 | 20 | Platform services | Profiles, achievements, leaderboards, cloud saves and entitlements |
+| 21 | Advanced testing | Property-based testing, simulated networks, virtual devices and resource leak detection |
+| 22 | Inspector and profiling | Performance timelines, system timings, collision overlays, memory and network diagnostics |
+| 23 | CLI and content pipeline | Project scaffolding, asset packing, schema validation, typed asset IDs and replay commands |
+| 24 | Development workflow | Hot reload, asset replacement and simulation compatibility checks |
+| 25 | Production validation | Real hardware, mobile browsers, Firefox, WebKit, sustained performance and failure recovery |
+| 26 | Documentation and release | API reference, tutorials, starter templates, complete example games, CI and npm releases |
