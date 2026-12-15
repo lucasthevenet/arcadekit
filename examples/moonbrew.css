@@ -1,0 +1,167 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{color-scheme:dark;--gold:#ffda91;--text:#fff3dc;--muted:#c3b6d4;--stroke:#564669;--ink:#171326}
+body{margin:0;background:radial-gradient(ellipse at 33% 20%,#302144 0,transparent 60%),#110f20;color:var(--text);
+  font:15px/1.35 system-ui,sans-serif;min-height:100vh}
+main{width:min(94%,1090px);margin:auto;padding:clamp(18px,4vh,46px) 0 30px}
+button{font:inherit;font-weight:600;cursor:pointer;display:inline-flex;justify-content:center;align-items:center;gap:8px;color:inherit;
+  background:#302641;border:1px solid var(--stroke);border-radius:11px;min-height:40px;padding:0 14px;transition:background .16s,border-color .16s}
+button:focus-visible{outline:3px solid #fff3b6;outline-offset:3px}
+button:disabled{cursor:default}
+button:enabled:hover{background:#3d3050;border-color:#ae8a88}
+button:enabled:active{transform:translateY(1px)}
+header,.brand,.tools,.balance,.heading,.price,.requirements,.bottom,.requirements span{display:flex;align-items:center}
+header,.heading,.bottom{justify-content:space-between}
+header{margin-bottom:22px;gap:12px}
+.brand{gap:12px}
+.brand svg{width:45px;height:45px}
+h1,h2,p{margin:0}
+h1,h2,.order strong{font-family:Georgia,"Bitstream Charter",serif;font-weight:600;line-height:1.1}
+h1{color:var(--gold);font-size:clamp(33px,4vw,48px);letter-spacing:-.04em}
+.sub{margin-left:12px;padding-left:23px;border-left:1px solid #655273;font-size:12px;letter-spacing:.16em;text-transform:uppercase;
+  font-weight:650;color:var(--muted)}
+.tools{gap:10px}
+header .tools{gap:18px}
+.balance{gap:7px;font-size:21px;font-weight:700;color:var(--gold);font-variant-numeric:tabular-nums}
+.balance svg{width:29px;height:29px}
+.line{width:19px;height:19px;stroke:currentColor;stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}
+#reset{background:transparent;color:#e6dbea;font-size:14px}
+#reset:hover{background:#332544}
+.play{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(343px,1fr);gap:18px}
+section{background:linear-gradient(125deg,#2d2340,#221c33);border:1px solid #534262;
+  box-shadow:inset 0 1px #ffe4f50c,0 10px 22px #06011726;border-radius:20px;overflow:hidden}
+h2{font-size:27px;letter-spacing:-.02em}
+.heading>span{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+#scene{position:relative;border-bottom:1px solid #a86b55;--liquid:#ff4e8d;--glow:#ffd3ac}
+#scene[data-recipe=Dew]{--liquid:#24c8db;--glow:#acfff1}
+#scene[data-recipe=Dusk]{--liquid:#af61fb;--glow:#f6c0ff}
+.workshop{display:block;width:100%}
+.bubble{animation:bubble 2.7s ease-out infinite}
+.glints{animation:glint 2.8s ease-in-out infinite}
+.aura{animation:steam 4s ease-in-out infinite}
+@keyframes bubble{0%{opacity:0;transform:translateY(4px)}15%{opacity:.95}100%{opacity:0;transform:translate(9px,-132px)}}
+@keyframes glint{50%{opacity:.38}}
+@keyframes steam{50%{opacity:.48;transform:translate(-6px,5px)}}
+#splash{position:absolute;inset:0;text-align:center;display:grid;place-items:center;background:#160f2aca;backdrop-filter:blur(4px)}
+#splash h2{font-size:36px;color:var(--gold)}
+#splash p{margin:8px 0 18px}
+#splash .item{width:56px;height:56px}
+#again{padding:0 25px}
+.bench{display:flex;flex-direction:column}
+.gather,.book,.inventory{padding:20px 22px}
+.gather{flex:1;display:flex;flex-direction:column;justify-content:center;gap:14px}
+.gather h2{font-size:23px}
+.herbs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.herbs button{justify-content:flex-start;min-height:58px;font-size:15px;gap:7px;padding:5px 12px 5px 8px;background:#3b304f}
+.herbs button:hover:enabled{background:#49395b}
+.herbs .line{margin-left:auto;color:var(--gold);flex-shrink:0}
+.herbs .item{width:45px;height:45px}
+.book{display:flex;flex-direction:column;gap:15px}
+.orders{flex:1;display:grid;grid-template-rows:repeat(3,1fr);gap:9px}
+.order{text-align:left;justify-content:flex-start;padding:7px 14px 7px 8px;background:#201a31;min-width:0;gap:10px}
+.order[aria-pressed=true]{background:linear-gradient(120deg,#503448,#3b2d47);border-color:#ecb76a;box-shadow:inset 0 0 0 1px #dfa365}
+.order:disabled{opacity:.78}
+.order>.item{width:60px;height:60px;flex-shrink:0}
+.info{display:grid;gap:5px}
+.order strong{font-size:21px}
+.requirements{gap:11px;color:var(--muted);font-size:13px}
+.requirements span{gap:4px;font-variant-numeric:tabular-nums}
+.requirements .short{color:#ffb9a8}
+.requirements svg{width:23px;height:23px}
+.price,.check{margin-left:auto}
+.price{color:var(--gold);font-size:16px;gap:4px}
+.price .item{width:20px;height:20px}
+.check,.ready{color:#8bedd4}
+#action,#again{background:linear-gradient(#ffdf99,#efab58);box-shadow:inset 0 1px #fff5c6,0 3px #a8643e;
+  border:0;color:#422238;font-size:16px;font-weight:750;min-height:49px;gap:14px}
+#action:hover:enabled,#again:hover:enabled{filter:brightness(1.08)}
+#action svg{width:15px;fill:currentColor;stroke-width:0}
+#action:disabled{background:#3b2e4b;box-shadow:none;color:#ddcde5}
+#action:disabled svg{display:none}
+#action.deliver{background:linear-gradient(#bcf8db,#65d6b2);box-shadow:inset 0 1px #dafff4,0 3px #428774;color:#193743}
+.inventory{grid-column:1/-1;padding-bottom:14px}
+.inventory .heading{justify-content:flex-start;gap:14px}
+.slots{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:12px;margin:16px 0 12px}
+.slot{background:#181529;box-shadow:inset 0 4px 7px #09061566;height:82px;position:relative;padding:2px}
+.slot .line{stroke-width:1;color:#594367}
+.slot .item{width:61px;height:61px}
+.slot span{position:absolute;right:6px;bottom:5px;min-width:23px;border-radius:6px;font-size:14px;background:#141020df;color:white}
+.slot[aria-pressed=true],#split[aria-pressed=true]{border-color:var(--gold);background:#513a47}
+.bottom{min-height:42px;gap:10px}
+#feedback{color:var(--muted);font-size:14px}
+.bottom button{min-height:38px;font-size:14px}
+.bottom button:disabled,.herbs button:disabled{opacity:.48}
+.bottom .line{width:17px;height:17px}
+@media(max-width:1000px){
+  .play{gap:14px}
+  .book,.inventory,.gather{padding:16px}
+  .herbs{gap:7px}
+  .herbs button{padding:3px 7px;gap:4px;font-size:14px}
+  .herbs .item{width:35px;height:35px}
+  .herbs .line{width:15px}
+  .book{gap:12px}
+  .order>.item{width:50px;height:50px}
+  .slots{gap:8px}
+  .slot{height:76px}
+}
+@media(max-width:850px){
+  .sub{display:none}
+  .play{grid-template-columns:1fr}
+  main{max-width:660px}
+  .orders{gap:7px}
+  .order{padding:4px 14px 4px 8px}
+  .herbs button{padding:6px 9px}
+  .herbs .item{width:44px;height:44px}
+  .slot{height:auto;aspect-ratio:1}
+  .slot .item{width:89%;height:89%}
+  .slot span{right:2px;bottom:2px}
+}
+@media(max-width:620px){
+  main{padding:10px 0}
+  header{margin-bottom:9px}
+  header .tools{gap:10px}
+  h1{font-size:32px}
+  .brand{gap:6px}
+  .brand svg{width:31px;height:31px}
+  #reset{padding:0;width:40px}
+  #reset span{display:none}
+  .balance{font-size:17px;gap:3px}
+  .balance svg{width:22px;height:22px}
+  .play{gap:9px}
+  section{border-radius:15px}
+  h2,.gather h2{font-size:21px}
+  .gather,.inventory,.book{padding:10px 12px;gap:8px}
+  .gather h2{display:none}
+  .herbs button{padding:4px;gap:3px;justify-content:center;font-size:12px;min-height:46px}
+  .herbs .item{width:28px;height:33px}
+  .herbs .line{position:absolute;top:1px;right:2px;width:11px;height:11px;stroke-width:3}
+  .herbs button{position:relative}
+  .order>.item{width:43px;height:43px}
+  .order strong{font-size:18px}
+  .order{min-height:55px;gap:7px}
+  .info{gap:2px}
+  .requirements{font-size:12px}
+  .price{font-size:14px}
+  .requirements svg{width:19px;height:19px}
+  #action,#again{min-height:43px;font-size:15px}
+  .bottom{flex-direction:column;gap:7px}
+  #feedback{font-size:13px}
+  .bottom .tools{width:100%;gap:8px}
+  .bottom button{flex:1;font-size:13px;min-height:42px;padding:0 4px}
+  .slots{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}
+  .slot{aspect-ratio:auto;height:49px}
+  .slot .item{width:45px;height:45px}
+  .slot span{font-size:12px;min-width:18px}
+  #splash .item{display:none}
+  #splash h2{font-size:26px}
+  #splash p{margin:6px 0 10px}
+}
+@media(max-width:370px){
+  h1{font-size:27px}
+  .herbs button{flex-direction:column;gap:0;font-size:11px}
+  .herbs .item{height:27px}
+}
+@media(prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+  .bubble{display:none}
+}
