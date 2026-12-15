@@ -2,6 +2,8 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as Scene from "../Scene.js"
 import type * as Camera2D from "../camera/Camera2D.js"
+import * as Sprites from "./sprites.js"
+import type { Mat3 } from "../math/Mat3.js"
 import * as Renderer from "./Renderer.js"
 import { crossfade } from "./crossfade.js"
 
@@ -17,7 +19,35 @@ interface Rect extends Shape { readonly width: number; readonly height: number }
 interface Image extends Omit<Rect, "fill"> { readonly image: CanvasImageSource }
 interface Text extends Shape { readonly value: string; readonly font: string }
 
+export type { Sprite, Slice, Tilemap, BitmapText, Backdrop } from "./sprites.js"
+
+export interface Batch {
+  readonly image: CanvasImageSource
+  readonly sprites: readonly Omit<Sprites.Sprite, "image">[]
+}
+export interface Path {
+  readonly path: Path2D
+  readonly fill: string
+}
+
+export interface Group {
+  readonly transform?: Mat3
+  readonly mask?: Path2D
+  readonly opacity?: number
+  readonly filter?: string
+  readonly blend?: GlobalCompositeOperation
+  readonly smoothing?: boolean
+}
+
 export type Node =
+  | (Batch & { readonly _tag: "Batch"; readonly key: string })
+  | (Path & { readonly _tag: "Path"; readonly key: string })
+  | (Group & { readonly _tag: "Group"; readonly key: string; readonly children: readonly Node[] })
+  | (Sprites.Sprite & { readonly _tag: "Sprite"; readonly key: string })
+  | (Sprites.Slice & { readonly _tag: "NineSlice"; readonly key: string })
+  | (Sprites.Tilemap & { readonly _tag: "Tilemap"; readonly key: string })
+  | (Sprites.BitmapText & { readonly _tag: "BitmapText"; readonly key: string })
+  | (Sprites.Backdrop & { readonly _tag: "Parallax"; readonly key: string })
   | { readonly _tag: "Camera"; readonly key: string; readonly camera: Camera2D.Camera; readonly children: readonly Node[] }
   | (Circle & { readonly _tag: "Circle"; readonly key: string })
   | (Rect & { readonly _tag: "Rect"; readonly key: string })
@@ -25,6 +55,14 @@ export type Node =
   | (Text & { readonly _tag: "Text"; readonly key: string })
 
 export interface Draw {
+  readonly path: (key: string, props: Path) => Node
+  readonly batch: (key: string, props: Batch) => Node
+  readonly group: (key: string, props: Group, ...children: readonly Node[]) => Node
+  readonly sprite: (key: string, props: Sprites.Sprite) => Node
+  readonly nineSlice: (key: string, props: Sprites.Slice) => Node
+  readonly tilemap: (key: string, props: Sprites.Tilemap) => Node
+  readonly bitmapText: (key: string, props: Sprites.BitmapText) => Node
+  readonly parallax: (key: string, props: Sprites.Backdrop) => Node
   readonly camera: (key: string, camera: Camera2D.Camera, ...children: readonly Node[]) => Node
   readonly circle: (key: string, props: Circle) => Node
   readonly rect: (key: string, props: Rect) => Node
@@ -32,7 +70,15 @@ export interface Draw {
   readonly text: (key: string, props: Text) => Node
 }
 
-const draw: Draw = {
+export const draw: Draw = {
+  path: (key, props) => ({ ...props, key, _tag: "Path" }),
+  batch: (key, props) => ({ ...props, key, _tag: "Batch" }),
+  group: (key, props, ...children) => ({ ...props, key, _tag: "Group", children }),
+  sprite: (key, props) => ({ ...props, key, _tag: "Sprite" }),
+  nineSlice: (key, props) => ({ ...props, key, _tag: "NineSlice" }),
+  tilemap: (key, props) => ({ ...props, key, _tag: "Tilemap" }),
+  bitmapText: (key, props) => ({ ...props, key, _tag: "BitmapText" }),
+  parallax: (key, props) => ({ ...props, key, _tag: "Parallax" }),
   camera: (key, camera, ...children) => ({ _tag: "Camera", key, camera, children }),
   circle: (key: string, props: Circle): Node => ({ ...props, key, _tag: "Circle" }),
   rect: (key: string, props: Rect): Node => ({ ...props, key, _tag: "Rect" }),
@@ -109,7 +155,8 @@ export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camer
   }
 }
 
-function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[]) {
+/** Paint a sibling list without clearing the surface. */
+export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[]) {
   const keys = new Set<string>()
   for (const node of nodes) {
     if (keys.has(node.key)) throw new TypeError(`Duplicate canvas key ${node.key}`)
@@ -117,6 +164,34 @@ function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[]) {
     if (node._tag === "Camera") {
       withCamera(ctx, node.camera, () => { drawNodes(ctx, node.children) })
       continue
+    }
+    switch (node._tag) {
+      case "Path": ctx.fillStyle = node.fill; ctx.fill(node.path); continue
+      case "Batch":
+        for (const s of node.sprites) ctx.drawImage(node.image, ...s.region, s.x, s.y, s.width, s.height)
+        continue
+      case "Group": {
+        const m = node.transform
+        ctx.save()
+        try {
+          if (m) ctx.transform(m[0], m[1], m[3], m[4], m[6], m[7])
+          if (node.mask) ctx.clip(node.mask)
+          if (node.filter !== undefined) ctx.filter = node.filter
+          if (node.blend) ctx.globalCompositeOperation = node.blend
+          if (node.smoothing !== undefined) ctx.imageSmoothingEnabled = node.smoothing
+          if (node.opacity !== undefined) {
+            if (!(node.opacity >= 0 && node.opacity <= 1)) throw new RangeError("Invalid group opacity")
+            ctx.globalAlpha *= node.opacity
+          }
+          drawNodes(ctx, node.children)
+        } finally { ctx.restore() }
+        continue
+      }
+      case "NineSlice": Sprites.slice(ctx, node); continue
+      case "Tilemap": Sprites.tiles(ctx, node); continue
+      case "BitmapText": Sprites.bitmap(ctx, node); continue
+      case "Parallax": Sprites.backdrop(ctx, node); continue
+      case "Sprite": ctx.drawImage(node.image, ...node.region, node.x, node.y, node.width, node.height); continue
     }
     if (node._tag === "Image") {
       ctx.drawImage(node.image, node.x, node.y, node.width, node.height)

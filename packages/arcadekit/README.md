@@ -53,6 +53,8 @@ Use `Timeline.define` and `Tween.to` from `arcadekit/timeline` to compose sequen
 
 Import `Camera2D`, `Camera3D` and `Viewport` from `arcadekit/camera` for bounded follow, split screens, minimaps and picking. [Twin Trails](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/camera.ts) uses two independent cameras.
 
+`Canvas.draw` supports atlas sprites, bitmap text, nine-slice panels, path masks, filters, parallax and tilemaps from `Level.Grid`. [Cloud Cart](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/sprites-view.ts) demonstrates the drawing API.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

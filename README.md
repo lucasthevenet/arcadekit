@@ -31,6 +31,7 @@ npm run example:constraints
 npm run example:animation
 npm run example:timeline
 npm run example:camera
+npm run example:sprites
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -79,6 +80,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 [Moonrise Crossing](examples/timeline.ts) builds `dist/timeline.html`. Pause the crossing, scrub the playhead or skip to the harbor. The moon, sail and lights run on independent tracks.
 
 [Twin Trails](examples/camera.ts) builds `dist/camera.html`. Guide two rovers from their own cameras or the shared minimap.
+
+[Cloud Cart](examples/sprites.ts) builds `dist/sprites.html`. Switch rails to collect stars along a scrolling mountain route.
 
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
@@ -1575,6 +1578,24 @@ Viewports use top-left pixel coordinates and exclude the far edges. Convert clie
 `Camera3D.make` takes a viewport, eye, target, optional up, positive near and far distances and either a perspective vertical field of view in radians or an orthographic height. It uses right-handed coordinates looking down local −Z. `worldToScreen` includes depth from zero to one inside the frustum. Pass that depth to `screenToWorld` or call `ray(point)` for a normalized picking ray starting at the near plane.
 
 Run `npm run test:camera` for touch picking on scaled surfaces and `npm run bench:camera` for follow and projection timings.
+
+## Sprites and tilemaps
+
+The `Canvas` panel builder from `arcadekit/browser` also works directly via `Canvas.draw` and `Canvas.drawNodes(ctx, nodes)`. Siblings draw in array order and require unique keys.
+
+```ts
+import { Canvas } from "arcadekit/browser"
+import { Animation } from "arcadekit/animation"
+
+const h = Canvas.draw
+const atlas = Animation.sheet({ width: 16, height: 16, columns: 4, rows: 1 })
+const cart = (image: CanvasImageSource) => h.group("train", { smoothing: false },
+  h.sprite("cart", { image, region: atlas.frame(1), x: 20, y: 32, width: 32, height: 32 }))
+```
+
+Use `h.batch` for an ordered list sharing one image. Each item issues a Canvas draw. Pass a `Level.Grid`, an atlas image and a region lookup to `h.tilemap`. Zero means empty. Enable `tiled` for orthogonal Tiled transform flags. Supply `visible: camera.visible` to skip off-screen cells. Draw `h.parallax` outside the camera using a repeated image, scroll displacement and per-axis scroll factors.
+
+`h.group` scopes an affine transform, a `Path2D` mask, sampling, opacity, blend and native Canvas filters to the enclosed draws. `h.path` fills a path. `h.nineSlice` takes top, right, bottom and left source insets. `h.bitmapText` maps Unicode code points to regions with tracking, line height and optional fallback. Run `npm run test:sprites` to check pixels and controls or `npm run bench:sprites` to measure dispatch over a million-cell map.
 
 ## 2D physics and collisions
 
