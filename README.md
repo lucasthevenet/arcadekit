@@ -25,6 +25,7 @@ npm run example:inventory
 npm run example:abilities
 npm run example:dialogue
 npm run example:progression
+npm run example:turns
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -62,6 +63,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Reef Runner](examples/progression.ts) builds a self-contained `dist/progression.html`. Collect pearls, spend skill points and reach the vault at level 5 before your air runs out. Tap glowing tiles and upgrades, or move with the arrow keys or WASD. Use 1–3 for Fins, Tank and Magnet, Q/E/Z/C for diagonal moves with Fins and R to restart. Reassign points mid-dive to try a different route. Changing tanks preserves the air already spent.
 
+[Orchard Draft](examples/turns.ts) builds `dist/turns.html`. Predict the fruit that will remain, then pick one fruit each. A correct prediction earns four extra points. The trailing player picks first in the next round. Tap the cards or use 1–3, Enter to continue and R to restart.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -92,6 +95,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/dialogue` | Branching conversations, guarded replies and one-time choices |
 | `arcadekit/quests` | Quest prerequisites, objective counts, abandonment and reward claims |
 | `arcadekit/progression` | XP thresholds, level unlocks, ranked skills, prerequisites and refunds |
+| `arcadekit/turns` | Rounds, sequential and simultaneous phases, initiative and tick deadlines |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1393,6 +1397,34 @@ Use `Diver.skill`, `Diver.level`, `Diver.unlock` and `Diver.failure` as action, 
 Store `Diver.schema` in your scene, ECS value component or save profile. It records the track name, XP and ranks. Restoring checks rank limits, level gates, prerequisites and the total budget. Level, unlocks and balances follow from the definition. Migrate old saves when changing skill IDs, prices or thresholds.
 
 Run `npm run test:progression` to play both routes in Chromium and compare replay checkpoints with Node. `npm run bench:progression` times 512 actors gaining XP and changing skills over 300 ticks, then repeats the run from a saved checkpoint and compares results.
+
+## Turn order and simultaneous decisions
+
+Use `Turns.define` to describe a repeating sequence of phases. In a sequential phase each player has a separate decision window. In a simultaneous phase all players submit to the same window. Each window has a unique `turn` number starting at 1.
+
+```ts
+import { Result, Schema } from "effect"
+import { Turns } from "arcadekit/turns"
+
+const Draft = Turns.define({
+  name: "Draft", players: ["Fox", "Hare"], rounds: 3,
+  phases: [{ id: "Predict", mode: "simultaneous", timeout: 90 }, { id: "Pick" }],
+  decision: Schema.Literals(["Apple", "Pear", "Plum"])
+})
+
+const start = Draft.initial({ Hare: 2 })
+const fox = Result.getOrThrow(Draft.submit(start, { turn: 1, player: "Fox", decision: "Pear" }))
+const hare = Result.getOrThrow(Draft.submit(fox.state, { turn: 1, player: "Hare", decision: "Plum" }))
+console.log(hare.resolved?.answers, Draft.view(hare.state).pending) // Hare answers first and picks first
+```
+
+- `view` gives the round, phase, active players, pending players and ticks remaining. Omit `timeout` for untimed play and `rounds` for unlimited rounds. Drive an untimed match with explicit moves.
+- `submit` returns an Effect `Result`. A successful change includes the new state. Its `resolved` field stays null until the window closes. Apply the answers in their returned order. The game handles decision legality and scoring. A duplicate, stale, out-of-turn or post-game submission gives a typed rejection.
+- Call `step` once per elapsed simulation tick for timed play. The final tick resolves the window with the answers already in and the `missed` players. Apply defaults in the scene. To give every window its full duration, skip the countdown on the tick that opened it.
+- Higher initiative goes first. Ties follow declaration order. `initiative(state, scores)` replaces scores for the next round and later rounds. Unspecified players receive zero.
+- Store `Draft.schema` in your model and use `Draft.submission` and `Draft.failure` for messages. A saved state contains partial answers. Keep secret decisions on the authority and authenticate the player before submission.
+
+Run `npm run test:turns` to compare Node and Chromium replays, and `npm run bench:turns` to measure 128 concurrent drafts and check restored results.
 
 ## 2D physics and collisions
 
