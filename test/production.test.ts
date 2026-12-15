@@ -2,9 +2,11 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { Effect } from "effect"
 import type { Profiler } from "arcadekit/inspector"
-import { budgets, sampler, violations, type Measurement } from "../examples/validation/metrics.ts"
-import { recoverAssets } from "../examples/validation/recovery.ts"
-import { buildId, checkDevice, checkReport } from "./production/evidence.ts"
+import { budgets, sampler, violations, type Measurement } from "./production/metrics.ts"
+import { recoverAssets } from "./production/recovery.ts"
+import { checkReport, type Result } from "./production/evidence.ts"
+import { summarize } from "./production/summary.ts"
+import { targets } from "./production/targets.ts"
 
 function tick(tick: number, ms = 2): Profiler.Tick {
   return {
@@ -85,43 +87,56 @@ test("asset recovery evicts failed entries and releases every lease", async () =
   assert.deepEqual(await Effect.runPromise(recoverAssets), { requests: 3, rejected: "integrity", leases: 0 })
 })
 
-function device() {
-  const build = buildId('<main data-build="fixture">')
-  return {
-    build, format: 1, webdriver: false, seconds: 60, failures: [], skipped: 0,
-    browser: "Android 15 Chrome/146.0", pointers: ["touch"], resizes: 2, rotations: 2,
-    result: {
-      seconds: 60, failures: [], budgets, score: 40, bursts: 40, inputs: 2, resumes: 1,
-      windows: Array.from({ length: 60 }, () => ({ ...period })),
-      total: { ...period, frames: 3600, ticks: 3600, elapsedMs: 60_000 },
-      assets: { requests: 3, rejected: "integrity", leases: 0 },
-      replay: { tick: 96, hash: "644e27fd307bcaa2" },
-      save: { rejected: "InvalidCheckpoint", revision: 1 }, graphics: "Restored"
-    }
-  }
+const hash = "644e27fd307bcaa2"
+const result: Result = {
+  seconds: 60, budgets, score: 40, bursts: 40, inputs: 2, resumes: 0,
+  pointers: ["touch"], resizes: 2, rotations: 2,
+  windows: Array.from({ length: 60 }, () => ({ ...period })),
+  total: { ...period, frames: 3600, ticks: 3600, elapsedMs: 60_000 },
+  assets: { requests: 3, rejected: "integrity", leases: 0 },
+  replay: { tick: 96, hash },
+  save: { rejected: "InvalidCheckpoint", revision: 1 }, graphics: "Restored"
 }
 
-test("device evidence requires the same build, a manual run and matching input and lifecycle events", () => {
-  const data = device()
-  checkDevice(data, data.build, "android")
-  checkDevice({ ...data, browser: "iPhone Version/18.0 Mobile/15E148 Safari/604.1" }, data.build, "ios")
-  checkDevice({ ...data, browser: "Firefox/145.0", pointers: ["mouse"] }, data.build, "desktop")
-  assert.throws(() => checkDevice(data, data.build, "desktop"))
-  assert.throws(() => checkDevice(data, data.build, "ios"))
-  assert.throws(() => checkDevice(data, "old", "android"), /build/)
-  for (const invalid of [
-    { webdriver: true }, { rotations: 0 }, { skipped: 1 }, { seconds: 8 }, { pointers: [] },
-    { result: { ...data.result, resumes: 0 } }, { result: { ...data.result, inputs: 0 } }
-  ]) assert.throws(() => checkDevice({ ...data, ...invalid }, data.build, "android"))
+test("browser evidence must match the Node recording, duration and expected input path", () => {
+  checkReport(result, 60, hash, true)
+  checkReport({ ...result, pointers: ["mouse"], rotations: 0, resizes: 0 }, 60, hash, false)
+  assert.throws(() => checkReport(result, 60, hash, false))
+  assert.throws(() => checkReport(result, 60, "wrong", true))
+  assert.throws(() => checkReport(result, 300, hash, true))
+  for (const invalid of [{ rotations: 1 }, { resizes: 0 }, { inputs: 1 }, { pointers: [] }]) {
+    assert.throws(() => checkReport({ ...result, ...invalid }, 60, hash, true))
+  }
 })
 
-test("a green status cannot hide incomplete data, a failed recovery or a budget violation", () => {
-  const data = device()
-  const { result } = data
+test("incomplete data, failed recovery and budget violations fail the runner", () => {
   for (const invalid of [
     { windows: result.windows.slice(1) }, { total: { ...result.total, ticks: 3599 } },
-    { graphics: "WebGL 2 unavailable" }, { graphics: "Failed" },
     { total: { ...result.total, p95StepMs: 30 } }, { save: { ...result.save, revision: 2 } },
     { assets: { ...result.assets, leases: 1 } }
-  ]) assert.throws(() => checkReport({ ...data, result: { ...result, ...invalid } }, data.build, 60))
+  ]) assert.throws(() => checkReport({ ...result, ...invalid }, 60, hash, true))
+})
+
+const rows = targets.map(({ id }) => ({ target: id, passed: true, version: "123", results: result }))
+
+test("Actions reports both emulation profiles and measured values for each engine", () => {
+  const { passed, markdown } = summarize(rows, rows, 60)
+  assert.ok(passed)
+  assert.match(markdown, /Pixel 5 emulation/)
+  assert.match(markdown, /iPhone 13 emulation/)
+  assert.equal(markdown.match(/3600 \| 0 \| 60\.0/g)?.length, targets.length)
+  assert.doesNotMatch(markdown, /Missing/)
+})
+
+test("Actions keeps failing measurements and distinguishes missing, rejected and partial runs", () => {
+  const load = rows.slice(0, -1)
+  const failed = { ...load[0]!, passed: false, error: "bad <frame> | stalled" }
+  const report = summarize(rows.slice(1), [failed, ...load.slice(1)], 60)
+  assert.equal(report.passed, false)
+  assert.match(report.markdown, /Missing \| Failed \| 3600/)
+  assert.match(report.markdown, /bad &lt;frame&gt; &#124; stalled/)
+  assert.match(report.markdown, /ios-emulated \/ load\nMissing result/)
+  assert.equal(summarize(rows, rows, 300).passed, false)
+  assert.equal(summarize(rows, rows.map(({ target }) => ({ target, passed: true })), 60).passed, false)
+  assert.equal(summarize([], [], 60).passed, false)
 })

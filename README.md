@@ -45,7 +45,6 @@ npm run example:rooms
 npm run example:replication
 npm run example:testing
 npm run example:profiling
-npm run example:validation
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -122,8 +121,6 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 [Echo Pass](examples/testing.ts) builds `dist/testing.html`. Hold Space or touch the course to climb through eight hoops. Release to dive. Change the connection to **Storm** to see the blue plane follow delayed, lossy updates. **Run checks** exercises 64 generated flights and a full autopilot run. Select **Lower speed limit** to try an intentionally false property and see the shortest failing sequence the runner found.
 
 [Peg Drop](examples/profiling-view.ts) builds `dist/profiling.html`. Tap the board to drop a marble or press Space for a burst of 20. In **Profile**, click a slow tick to inspect its systems, toggle **Collisions** and follow the score packets on **Network**. The scoreboard uses a local transport pair and works offline.
-
-[Field test](examples/validation/run.ts) builds `dist/validation.html`. Open it on localhost or over HTTPS, choose a duration and press **Run checks**. Tap the board or press Space while the marbles fall. **Export JSON** saves recovery results and timing samples locally. See [production validation](#production-validation) for the browser and hardware checks.
 
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
@@ -2331,8 +2328,8 @@ Run `npm run test:testing` to reproduce a Chromium failure in Node. `npm run ben
 
 ## Production validation
 
-Run `npm run test:production` for replay, save, physics, input and failure recovery checks in Chromium, Firefox and WebKit. The same suite exercises touch and rotation with emulated Pixel 5 and iPhone 13 profiles. `npm run test:soak` runs a minute of live simulation per target. Each runner writes JSON to `dist/validation/` and exits with a failure if any target fails.
+Open [Production validation in GitHub Actions](https://github.com/lucasthevenet/arcadekit/actions/workflows/production-validation.yml) and select a run. Its **Summary** compares compatibility, recovery and one minute of sustained load in Chromium, Firefox, WebKit and two emulated phone profiles. Download the **production-validation** artifact for per-second measurements and failure details.
 
-The [validation guide](VALIDATION.md) covers browser installation, timing limits, five-minute runs and collecting reports from physical devices. `npm run test:hardware` checks those reports separately. Desktop browser automation and emulation leave the physical checks open.
+For local reproduction, run `npm run test:production` for a short check or `npm run test:soak` for a minute per target. The [validation guide](VALIDATION.md) covers browser installation, thresholds and longer trials.
 
 This alpha supports local scene stacks and networked single-scene simulations.

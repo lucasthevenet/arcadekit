@@ -1,0 +1,98 @@
+name: Production validation
+
+on:
+  push:
+    branches: [main, remake/effect-core]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Foreground seconds per browser
+        type: choice
+        options: ["60", "300"]
+        default: "60"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-validation-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Workspace and recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build, type-check and run unit tests
+        run: npm test
+      - name: Install Chromium
+        run: |
+          node node_modules/playwright-core/cli.js install --with-deps --no-shell chromium
+          node -p '"CHROMIUM_PATH=" + require("playwright-core").chromium.executablePath()' >> "$GITHUB_ENV"
+      - name: Exercise renderer and service recovery
+        run: |
+          echo '### Chromium recovery checks' >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for suite in renderers save rooms worker profiling; do
+            echo "::group::$suite"
+            if npm run "test:$suite"; then
+              echo "- **Passed** $suite" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- **Failed** $suite" >> "$GITHUB_STEP_SUMMARY"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+  browsers:
+    name: Browser compatibility and sustained load
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DURATION: ${{ inputs.seconds || '60' }}
+      # Firefox needs a display to test context loss on Linux.
+      HEADED: firefox
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      REQUIRE_WEBGL: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:core
+      - name: Install Playwright browsers
+        id: install
+        run: |
+          node node_modules/playwright-core/cli.js install --with-deps --no-shell chromium firefox webkit
+          node -p '"CHROMIUM_PATH=" + require("playwright-core").chromium.executablePath()' >> "$GITHUB_ENV"
+      - name: Compare replay, saves and physics against Node
+        run: xvfb-run -a node test/cross-browser.mjs
+      - name: Measure performance and test browser recovery
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: xvfb-run -a node test/production.mjs --seconds "$DURATION"
+      - name: Summarize all five targets
+        if: always()
+        run: node test/production/summary.ts "$DURATION"
+      - name: Upload measurements and failure details
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: production-validation
+          path: dist/validation/*.json
+          if-no-files-found: warn
+          retention-days: 14
