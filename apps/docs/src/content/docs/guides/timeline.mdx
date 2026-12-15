@@ -1,0 +1,41 @@
+---
+title: "Tweens and cutscene timelines"
+topics: [timeline]
+---
+
+import Easing from "../../../components/examples/Easing.astro"
+
+A tween changes a value over time. The easing curve controls how quickly it moves. Drag the slider to compare three curves at the same point in time, or press **Play** to watch them finish together.
+
+<Easing />
+
+At halfway, `Tween.sample(0, 100, 0.5, "inCubic")` returns `12.5`. Switch to `"outCubic"` and the value is already `87.5`. You can pass a built-in curve name or four cubic Bézier coordinates.
+
+## Compose a timeline
+
+In this entrance, the first five ticks are a delay. Then the object slides into place over 24 ticks with `outCubic` easing. It fades in during the first 10 of those ticks. The `Ready` cue fires when the slide ends.
+
+```ts
+import { Timeline, Tween } from "arcadekit/timeline"
+
+const Entrance = Timeline.define({
+  name: "Entrance", initial: { x: -80, opacity: 0 },
+  timeline: Timeline.sequence(
+    Timeline.wait(5),
+    Timeline.parallel(Tween.to("x", 0, 24, "outCubic"), Tween.to("opacity", 1, 10)),
+    Timeline.cue("Ready", { onSkip: true })
+  )
+})
+const frame = Entrance.advance(Entrance.initial(), 12)
+const { x, opacity } = Entrance.sample(frame.state, 0.5)
+```
+
+A sequence runs each part in order. Parallel branches begin together and finish when the longest branch ends. Overlapping writes to the same channel fail at definition time.
+
+## Control playback
+
+Positions and durations use integer ticks. `sample` interpolates playback between ticks, and `at` previews a fractional time directly.
+
+`advance` returns the new state, all crossed cues in order and a one-time `completed` flag. A cue at zero fires on the first positive advance. `pause` and `resume` preserve position. `cancel` stops without cues. `skip` reaches the final pose and delivers remaining cues marked `onSkip`. `seek` moves silently and can reopen a finished or cancelled timeline. Seeking backward allows cues to play again. Store the cursor with `Entrance.schema` and use `Entrance.cue` for typed events.
+
+Run `pnpm run test:timeline` to check playback controls. `pnpm run bench:timeline` measures full crossings with fractional samples.

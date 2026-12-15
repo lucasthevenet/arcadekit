@@ -1,0 +1,64 @@
+---
+title: "Navigation and steering"
+topics: [navigation]
+---
+
+import Pathfinding from "../../../components/examples/Pathfinding.astro"
+
+`Nav.findPath` finds the cheapest route. Here, crossing the tile marked **9** costs more than taking the five-step detour. Select **9** to lower its cost to **1** and watch the courier’s route change.
+
+<Pathfinding />
+
+## Spread a search across ticks
+
+`Nav.findPath(map, start, goal)` returns the result immediately. For a large map, keep the search in the scene and call `Nav.advance` once per tick. This courier explores up to two cells per tick on the original map, then follows the route at three cells per second.
+
+```ts
+import { Schema } from "effect"
+import { Scene, Tick } from "arcadekit"
+import { Vec2 } from "arcadekit/math"
+import { Nav, Steering } from "arcadekit/navigation"
+
+const map = Nav.grid([
+  [1, 1, 1, 1],
+  [1, 9, 1, 1],
+  [1, 0, 0, 1]
+])
+const start = Vec2.make(0, 1)
+const goal = Vec2.make(3, 1)
+const Courier = Scene.define({
+  name: "Courier",
+  clock: Tick.fixed(60),
+  model: Schema.Struct({
+    position: Vec2.schema, route: Nav.searchSchema, next: Schema.Int
+  })
+}).logic({
+  init: () => ({ position: start, route: Nav.start(map, start, goal), next: 0 }),
+  step({ model, dt }) {
+    const route = Nav.advance(model.route, 2)
+    if (route._tag !== "Found" || model.next === route.path.length) return { ...model, route }
+    const { position, next } = Steering.follow(model.position, route.path, model.next, 3 * dt)
+    return { position, next, route }
+  }
+})
+```
+
+## Choose a map
+
+- `Nav.grid(rows)` uses integer cell coordinates `(x, y)` and reads `rows[y][x]`. A zero blocks movement. Positive integers give the cost of entering a cell. Pass `{ diagonal: true }` as the second argument for diagonal movement at 1.4 times the entry cost. Both adjacent side cells must be open. The solver minimizes total cost.
+- `Nav.update(map, [{ x: 2, y: 0, cost: 0 }])` returns a grid that shares untouched rows. An existing search keeps its original map. Start a new search from the agent's current cell after an edit.
+- `Nav.mesh(polygons)` takes strictly convex, non-overlapping 2D faces. Supply each face as an array of `Vec2` vertices in perimeter order, in either direction. A passage requires a complete shared edge with identical endpoints. A* selects a corridor by distances between face centers. The funnel algorithm tightens the path inside that corridor. Its cost is the resulting length in world units. Other corridors may have shorter paths. Allow for agent radius when authoring the mesh because routes treat agents as points.
+
+`Nav.walkable(map, point)` tests whether a point lies on the map and can be occupied. On a mesh boundary shared by multiple faces, the first matching face in input order wins.
+
+## Follow and save a search
+
+Every search exposes `expanded`. A `Searching` value can be advanced again, including from an earlier tick. Use `Nav.explored(search)` for a debug overlay. A `Found` result has a nonempty `path` including both endpoints and a `cost`. An `Unreachable` result gives the reason `Start`, `Goal` or `Disconnected`. Advancing a completed result or spending zero expansions returns the same value.
+
+The budget counts expanded cells or faces. Equal A* scores favor the higher cost already traveled, then grid row order or mesh input order. Changing the budget changes the completion tick and preserves the route. For several agents, assign budgets in a stable order each tick.
+
+`Steering.follow` carries remaining travel through turns and reports `arrived` when `next` reaches the path length. For velocity-based motion, use `Steering.seek(position, target, speed)` or `Steering.arrive(position, target, speed, slowingRadius)` and apply the desired velocity in your movement system.
+
+Use `Nav.gridSchema`, `Nav.meshSchema`, `Nav.searchSchema` and `Nav.resultSchema` in scene models and ECS resources. A checkpoint stores the map, endpoints and expansion count for each pending search. Restoring it rebuilds the search by repeating those expansions once. For many agents sharing a large map, saving completed results alone reduces checkpoint size and restore work.
+
+Run `pnpm run test:navigation` to check a 450-tick replay across Node and Chromium and exercise the Harbor Pilot controls. `pnpm run bench:navigation` compares immediate and budgeted searches on the same 96 × 64 grid, checks that each result matches and reports total and per-tick timings.

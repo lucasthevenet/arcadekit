@@ -1,0 +1,123 @@
+---
+import Example from "./Example.astro"
+import { initial, solve } from "./pathfinding.ts"
+
+const { cells, points, summary } = solve(initial)
+---
+<Example id="pathfinding" label="Find the cheapest route">
+  <Fragment slot="call"><b>Nav.findPath</b>(map, start, goal)</Fragment>
+  <div class="diagram">
+    <div class="board" role="group" aria-label="Tile costs" aria-describedby="tile-hint">
+      {cells.map(({ cost, endpoint, onPath, label }) => endpoint ? (
+        <div class="cell">
+          <img src={endpoint === "Start" ? "/mark.svg" : "/icons/flag.png"} width="30" height="30" alt={endpoint} />
+        </div>
+      ) : (
+        <button type="button" class="cell" data-cost={cost} data-route={onPath || undefined} aria-label={label}>
+          <span>{cost || "×"}</span>
+        </button>
+      ))}
+      <svg viewBox="0 0 4 3" aria-hidden="true">
+        <polyline points={points} stroke="currentColor" stroke-width="3" stroke-linejoin="round" fill="none" vector-effect="non-scaling-stroke" />
+      </svg>
+    </div>
+    <div class="result">
+      <samp aria-hidden="true">
+        Nav.grid([
+        {initial.rows.map((row, y) => (
+          <span class="row">[{row.map((cost, x) => (
+            <><span data-number={cost}>{cost}</span>{x < row.length - 1 && ", "}</>
+          ))}]{y < initial.rows.length - 1 && ","}</span>
+        ))}
+        ])
+      </samp>
+      <output>{summary}</output>
+    </div>
+  </div>
+  <div id="tile-hint">Select a tile to cycle through 1, 0 (blocked) and 9.</div>
+</Example>
+
+<script>
+  import { Nav } from "arcadekit/navigation"
+  import { initial, solve } from "./pathfinding.ts"
+
+  const root = document.querySelector("#pathfinding")!
+  const tiles = root.querySelectorAll<HTMLElement>(".cell")
+  const numbers = root.querySelectorAll<HTMLElement>("[data-number]")
+  const line = root.querySelector("polyline")!
+  const result = root.querySelector("output")!
+  let view = solve(initial)
+
+  function draw(grid: Nav.Grid) {
+    view = solve(grid)
+    line.setAttribute("points", view.points)
+    result.textContent = view.summary
+    view.cells.forEach(({ cost, onPath, label, endpoint }, i) => {
+      if (endpoint) return
+      const tile = tiles[i]!
+      tile.dataset.cost = String(cost)
+      tile.toggleAttribute("data-route", onPath)
+      tile.setAttribute("aria-label", label)
+      tile.querySelector("span")!.textContent = String(cost || "×")
+      const number = numbers[i]!
+      number.dataset.number = String(cost)
+      number.textContent = String(cost)
+    })
+  }
+
+  tiles.forEach((tile, i) => {
+    if (!(tile instanceof HTMLButtonElement)) return
+    tile.addEventListener("click", () => {
+      const { x, y, next } = view.cells[i]!
+      draw(Nav.update(view.map, [{ x, y, cost: next }]))
+    })
+    tile.addEventListener("pointerenter", () => numbers[i]!.classList.add("highlight"))
+    tile.addEventListener("pointerleave", () => numbers[i]!.classList.remove("highlight"))
+    tile.addEventListener("focus", () => numbers[i]!.classList.add("highlight"))
+    tile.addEventListener("blur", () => numbers[i]!.classList.remove("highlight"))
+  })
+  root.querySelector("[data-reset]")!.addEventListener("click", () => draw(initial))
+</script>
+
+<style>
+  .diagram {
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+    gap:1rem clamp(1.5rem, 10cqi, 5rem); padding:1.45rem 1rem;
+  }
+  .board {
+    position:relative; display:grid; width:13.5rem; aspect-ratio:4/3;
+    grid-template-columns:repeat(4,1fr); grid-template-rows:repeat(3,1fr);
+  }
+  .cell {
+    position:relative; display:grid; place-items:center; padding:0; margin:2px;
+    color:var(--ink); background:var(--panel); border:1px solid var(--edge);
+    border-radius:6px; font:600 .9rem var(--sl-font-mono);
+  }
+  button.cell { cursor:pointer; }
+  .cell span, img { position:relative; z-index:2; }
+  img { background:var(--panel); object-fit:contain; image-rendering:pixelated; }
+  .cell span { display:grid; place-items:center; width:1.55rem; height:1.55rem; border-radius:50%; }
+  .board svg { position:absolute; inset:0; width:100%; height:100%; color:var(--accent); pointer-events:none; z-index:1; }
+  [data-cost="0"] {
+    color:var(--text); font-size:1.25rem;
+    background:repeating-linear-gradient(-45deg,var(--panel) 0 4px,var(--edge) 4px 5px);
+  }
+  [data-cost="9"] { background:light-dark(#fff1d8,#392a2a); border-color:light-dark(#ffce81,#745238); }
+  [data-cost="9"], [data-number="9"] { color:light-dark(#a04b09,#ffb55c); }
+  [data-route] { background:var(--tint); }
+  [data-route] span { background:var(--accent); color:var(--surface); }
+  button.cell:hover, button.cell:focus-visible { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .result { display:grid; gap:1rem; min-width:11.5rem; }
+  samp { font:500 .9rem/1.6 var(--sl-font-mono); color:var(--ink); }
+  .row { display:block; padding-left:2ch; }
+  [data-number="0"] { color:var(--text); }
+  .row .highlight { background:var(--accent); color:var(--surface); box-shadow:0 0 0 2px var(--accent); border-radius:1px; }
+  output { color:var(--accent); font:600 .9rem var(--sl-font-mono); }
+  #tile-hint { padding:1rem 1.25rem; text-align:center; border-top:1px solid var(--edge); }
+  @container (max-width: 29rem) {
+    .diagram { padding:1rem; flex-direction:column; }
+    .result { min-width:0; }
+    samp { display:none; }
+    #tile-hint { padding:.75rem 1rem; font-size:.85rem; }
+  }
+</style>

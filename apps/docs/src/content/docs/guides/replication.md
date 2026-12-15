@@ -1,0 +1,75 @@
+---
+title: "State replication"
+topics: [replication]
+---
+
+Use `Replica.define` to specify exactly what a client can receive. `Replica.project` runs on the authority and selects the data for each connection. With a projection installed, the server sends views of **confirmed state**. Scene checkpoints, input batches, random state and rollback history stay on the server. The host still supports prediction, rollback, policies and `Replay.record`. Clients render the received views without running the simulation locally.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Interest, Replica } from "arcadekit/replication"
+import { ServerHost } from "arcadekit/server"
+import { Transport } from "arcadekit/transport"
+import { Race } from "./examples/multiplayer.ts"
+
+const standings = Replica.define({
+  name: "race", version: 1,
+  shared: Schema.String, entity: Schema.Struct({ x: Schema.Finite }),
+  owner: Schema.Struct({ dashReady: Schema.Int }),
+  interpolate: (a, b, t) => ({ x: a.x + (b.x - a.x) * t })
+})
+
+const replication = Replica.project(Race, standings, {
+  every: 3,
+  shared: () => "Final",
+  owner: ({ model }, player) => ({ dashReady: model.ready[player] }),
+  entities: ({ model }) => Race.players.map(id => ({ id, x: model[id], y: 0 })),
+  id: car => car.id,
+  interest({ model }, player) {
+    if (player === null) return () => true
+    return Interest.radius({ x: model[player], y: 0 }, { enter: 40, exit: 45 })
+  },
+  entity: car => ({ x: car.x })
+})
+
+const session = Effect.scoped(Effect.gen(function*() {
+  const server = yield* ServerHost.start(Race, {}, { match: crypto.randomUUID(), replication })
+  const [link, peer] = yield* Transport.pair()
+  yield* Effect.forkScoped(server.serve("coral", peer))
+  const pilot = yield* Replica.player(standings, Race, "coral", link)
+  yield* pilot.send(pilot.latest.tick + 2, { input: { move: 1 }, commands: ["dash"] })
+  const view = yield* pilot.next
+  return pilot.sample(view.tick - 1.5)
+}))
+```
+
+## Choose a view
+
+- `shared` carries match data. `owner` is optional and receives the player ID assigned by `server.serve`. Supply its schema and projection together. A spectator has player ID `null`. The server skips `owner` for spectators, including on joins and full refreshes. Decide explicitly which entities a spectator may see.
+- `entities(state, player)` can enumerate model rows, ECS results or nearby candidates from a spatial index. Give each row a stable string ID. Include a generation if an ID can be reused. The server constructs `interest` once per view and checks each candidate before calling `entity`. The second predicate argument tells you whether the previous published view included this ID.
+- `Interest.radius` supports circles and spheres. A larger exit radius reduces churn at the boundary. `Interest.box` supports rectangles and 3D boxes. `Interest.regions(ids)` tests a region ID against a subscription. Apply team or permission checks on every update, including to previously visible IDs.
+- Keep projections synchronous and explicit. The codecs check for unexpected fields, but a field deliberately included in `shared` or `entity` is visible to its recipients. Clients can retain anything previously sent. Never rely on hiding UI or removing an entity to revoke knowledge. Keep sensitive rules and content out of client bundles.
+
+## Connect and render
+
+Set `replication` on `ServerHost.open` or `ServerHost.start`, or pass `server: { replication }` to `Rooms.open`. Keep assigning seats on the server. Pair `server.serve` with `Replica.player` and `server.spectate` with `Replica.spectator(standings, link)`. The [example host](../../../../../../examples/replication-node.ts) assigns available seats for a shared demo. Use authenticated rooms when an identity must own a seat. A reconnect gets a new stream and full view. Create a new client for that connection.
+
+Both scoped clients wait for the first snapshot. The player can use just the definition's `players`, `input`, optional `command`, `hashInterval` and `signature`. Keep `yield* client.next` running to apply updates, acknowledge them and recover missing baselines. `client.latest` is immutable. `client.stats` counts full snapshots, deltas, resync requests and received UTF-8 bytes. Only a player can `send(tick, submission)`. Target a future tick within `maxPrediction` and account for network delay and the publication interval. Missing inputs follow the game's `predict` rule.
+
+Call `client.sample(fractionalTick)` on the render clock. The [browser example](../../../../../../examples/replication-view.ts) renders one publication interval behind and advances the sampling tick using elapsed time. Sampling clamps to available history. The optional `interpolate` function blends continuously visible rows. Shared values, private values and membership follow the latest view immediately. Newly visible rows snap into place. Without an interpolator the client always returns its latest view.
+
+## Delivery and limits
+
+Each connection starts with a full snapshot identifying the game, contract version, match, player and stream. Bump `version` when changing the wire contract. Each delta references a snapshot that connection acknowledged. It carries changed or new rows, removed IDs and any changed shared or owner value. The server replaces unsent views when the writer falls behind. A lost baseline triggers a request for a fresh snapshot. Malformed edits fail atomically. A projection error closes the affected peer with `ReplicationFailure`.
+
+| Option | Default | Applies to |
+| --- | --- | --- |
+| `every` | 1 confirmed tick | Publication interval after the immediate first view |
+| `keyframeEvery` | 120 ticks | Periodic full refresh at the next publication |
+| `history` | 32 views | Bounded history on each side of a connection |
+| `maxEntities` | 10,000 | Visible rows per snapshot |
+| `maxPacketBytes` | 1 MiB | Encoded view size on each side, in addition to transport limits |
+
+Acknowledgements and refresh requests share a separate per-step budget of `Math.max(4, inputBudget)`. For custom transports, call `replication.open(match, player)` and `Replica.receiver(standings, { player, match })` once per connection. Send each defined `publisher.snapshot(confirmed)` result to `receiver.receive(packet)` and return its `reply` to `publisher.control`. A `false` result indicates a game input packet that still needs authenticated multiplayer validation.
+
+Run `pnpm run test:replication` for touch controls, two players and a spectator over WebSockets. `pnpm run bench:replication` compares acknowledged deltas with full snapshots for 256 visible entities and checks every reconstructed view.

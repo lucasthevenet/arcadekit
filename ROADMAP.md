@@ -4,11 +4,11 @@
 
 | # | Milestone | Scope |
 | --- | --- | --- |
-| 16 | [Server and transport](README.md#dedicated-servers-and-transport) | Dedicated server host, WebSockets, transport abstraction and backpressure |
-| 17 | [Rooms and matchmaking](README.md#rooms-and-matchmaking) | Authentication, lobbies, invitations, teams, spectators and reconnection |
-| 18 | [State replication](README.md#state-replication) | Delta snapshots, interpolation, interest management and private player state |
-| 21 | [Advanced testing](README.md#advanced-testing) | Property-based testing, simulated networks, virtual devices and resource leak detection |
-| 22 | [Inspector and profiling](README.md#inspector-and-profiling) | Performance timelines, system timings, collision overlays, memory and network diagnostics |
+| 16 | [Server and transport](apps/docs/src/content/docs/guides/server.md) | Dedicated server host, WebSockets, transport abstraction and backpressure |
+| 17 | [Rooms and matchmaking](apps/docs/src/content/docs/guides/rooms.md) | Authentication, lobbies, invitations, teams, spectators and reconnection |
+| 18 | [State replication](apps/docs/src/content/docs/guides/replication.md) | Delta snapshots, interpolation, interest management and private player state |
+| 21 | [Advanced testing](apps/docs/src/content/docs/guides/advanced.md) | Property-based testing, simulated networks, virtual devices and resource leak detection |
+| 22 | [Inspector and profiling](apps/docs/src/content/docs/guides/profiling.md) | Performance timelines, system timings, collision overlays, memory and network diagnostics |
 | 25 | [Production validation](VALIDATION.md) | [GitHub Actions](https://github.com/lucasthevenet/arcadekit/actions/workflows/production-validation.yml) checks browser compatibility, mobile emulation, sustained performance and failure recovery. Physical device verification remains open. |
 | 26 | [Documentation and release](apps/docs/README.md) | Starlight guides, generated API reference, playable examples and Cloudflare deployment. Starter templates, complete example games and the npm release pipeline remain open. |
 
