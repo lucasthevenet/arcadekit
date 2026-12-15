@@ -3,6 +3,7 @@ import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Game from "../Game.js"
+import type * as Scene from "../Scene.js"
 import type * as Tick from "../Tick.js"
 import type * as Multiplayer from "../multiplayer/Multiplayer.js"
 import type * as ServerHost from "../server/ServerHost.js"
@@ -14,7 +15,7 @@ export class Failure extends Data.TaggedError("RoomFailure")<{
     "invitation" | "resume" | "stale" | "started" | "notReady" | "notPlaying" | "busy"
 }> {}
 
-export interface Options<P extends string, T extends string, Proof, A, R> {
+export interface Options<P extends string, T extends string, Proof, A, R, D extends Scene.Spec = Scene.Spec> {
   readonly authenticate: SessionAuth.Verify<Proof, A, R>
   /** One entry per simulation player. Multiple slots can share a team. */
   readonly teams: Readonly<Record<P, T>>
@@ -23,7 +24,7 @@ export interface Options<P extends string, T extends string, Proof, A, R> {
   readonly maxInvites?: number
   readonly inviteMs?: number
   readonly graceMs?: number
-  readonly server?: Omit<ServerHost.Options & Tick.Options, "match" | "maxSpectators">
+  readonly server?: Omit<ServerHost.Options<D, P> & Tick.Options, "match" | "maxSpectators">
 }
 
 export type Role<P extends string, T extends string> =

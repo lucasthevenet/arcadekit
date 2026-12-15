@@ -42,6 +42,7 @@ npm run example:worker
 npm run example:outbox
 npm run example:server
 npm run example:rooms
+npm run example:replication
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -113,6 +114,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Windward Cup](examples/rooms.ts) builds `dist/rooms.html` for solo racing. Run `npm run serve:rooms` for live rooms at `http://127.0.0.1:3000`. Use **Quick match** in two tabs or open a **Private room** and follow its player and spectator links. Both skippers must be ready. Press Space or tap **Trim sail** when the needle enters the green zone. Try **Drop link** and **Reconnect** during a race.
 
+[Lantern Reef](examples/replication.ts) builds `dist/replication.html` for offline play. Run `npm run serve:replication` and open `http://127.0.0.1:3000` in two tabs for live play. Tap to steer or use WASD and the arrow keys. Find five specimens matching your private targets to score. Toggle **Interpolate** to see the ten updates per second, or **Spectate** to see the public view. Extra tabs join as spectators.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -157,6 +160,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/server` | Fixed-rate and manually driven multiplayer servers, input budgets and per-player queues |
 | `arcadekit/transport` | Scoped, bounded WebSocket and in-memory packet connections |
 | `arcadekit/rooms` | Guest credentials, authenticated lobbies, matchmaking, teams, invitations, spectators and reconnects |
+| `arcadekit/replication` | Per-connection views, acknowledged deltas, interest filters and interpolation |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1848,7 +1852,7 @@ const play = Effect.scoped(Effect.gen(function*() {
 
 - Give each run a unique `match`. `ServerHost.start` uses the Effect clock and `Tick.driver` with the scene's `hz`. Set `maxSteps` and `backlog` to control catch-up. For a shared clock or deterministic tests, use `ServerHost.open` and `yield* server.advance` once per tick.
 - `confirmationDelay` defaults to zero. With a delay of two, the first two steps predict and the third commits tick one. Keep the delay below `maxPrediction`. If the policy queue fills, manual advancement fails with `Game.PolicyBusy`. Retry the same effect. The automatic driver retries on its next wake. Neither path steps past the blocked confirmation.
-- Bind the player ID on the server after authentication. `serve` rejects unknown or duplicate players with `PlayerUnavailable`. It sends one snapshot followed by every committed frame in order. The peer owns its connection until shutdown, failure or interruption. Handle peer errors in the connection fiber. Missing players follow the game's `predict` rule.
+- Bind the player ID on the server after authentication. `serve` rejects unknown or duplicate players with `PlayerUnavailable`. By default it sends one snapshot followed by every committed frame in order. Use [state replication](#state-replication) for filtered views. The peer owns its connection until shutdown, failure or interruption. Handle peer errors in the connection fiber. Missing players follow the game's `predict` rule.
 - Use `server.read`, `server.frames`, `server.events` and `Replay.record(server)` as for a multiplayer host. Check `server.stats` for queue depths, accepted inputs, sent packets, overflows, policy stalls and dropped clock steps. Monitor `server.awaitExit` for simulation and policy failures. `server.stop` and scope exit release connections and the host.
 
 ### Bound network work
@@ -1858,7 +1862,7 @@ const play = Effect.scoped(Effect.gen(function*() {
 | Limit | Default | When exceeded |
 | --- | --- | --- |
 | `inputBudget` | 32 packets per player per step | The sender disconnects. Duplicates and stale inputs count. |
-| `sendCapacity` | 64 queued packets per peer | The slow peer disconnects. Other writers and the clock continue. |
+| `sendCapacity` | 64 queued packets per peer in the default mode | The slow peer disconnects. Replication keeps just the newest unsent view. |
 | `maxPacketBytes` | 1 MiB | Reject an oversized UTF-8 packet. Size this for the initial snapshot too. |
 | `capacity` and `maxQueuedBytes` | 64 inbound packets and 2 MiB | The connection fails on either limit. |
 | `maxBufferedBytes` and `drainTimeoutMs` | 2 MiB and 2 seconds | The WebSocket writer waits for buffer space, then fails if still full. |
@@ -1916,11 +1920,84 @@ Map every simulation slot to a team. Repeat a team name for multiple players. Wi
 
 ### Match handoff and recovery
 
-1. When `view.phase` is `"playing"`, send the member's assigned role and slot to the client. Run `yield* member.serve(link)` for the lifetime of the connection. The first gameplay packet is a confirmed snapshot. Open `Multiplayer.client` for a player or `Multiplayer.spectator` for a viewer. Both consume the same public frames. Use this protocol only for games whose complete simulation state can be shared.
+1. When `view.phase` is `"playing"`, send the member's assigned role and slot to the client. Run `yield* member.serve(link)` for the lifetime of the connection. The first gameplay packet is a confirmed snapshot. By default `Multiplayer.client` and `Multiplayer.spectator` consume the same public frames. If any state must remain private, configure `server.replication` and use [replica clients](#state-replication).
 2. Connection failure, scope exit and `member.disconnect` reserve the seat for `graceMs`, defaulting to 30 seconds. Keep the directory scope alive. Reauthenticate with `rooms.reconnect(proof, resumeToken)`. If the prior connection is still active, `RoomFailure` with reason `"busy"` lets you retry the same token after disconnect. On success, save the new token. The prior handle is stale. Once previously accepted inputs settle, the new connection gets a fresh snapshot. Discard the previous client's speculative state.
 3. `member.leave` releases a lobby seat immediately. When the owner leaves, leadership passes to another player and outstanding invitations expire. A player leaving an active match or missing the reconnect deadline ends the fixed-roster match. Spectator departures have no effect on play. Use `rooms.close(id)` for server shutdown of a room and `member.awaitEnd` to observe the outcome, including policy failures.
 
 The directory lives in one process. Route every participant in a room to the same host. A process restart discards its sessions and reservations. Run `npm run test:rooms` for the multi-browser flow and `npm run bench:rooms` to time matchmaking and seat recovery with 64 unrelated lobbies.
+
+## State replication
+
+Use `Replica.define` to specify exactly what a client can receive. `Replica.project` runs on the authority and selects the data for each connection. With a projection installed, the server sends views of **confirmed state**. Scene checkpoints, input batches, random state and rollback history stay on the server. The host still supports prediction, rollback, policies and `Replay.record`. Clients render the received views without running the simulation locally.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Interest, Replica } from "arcadekit/replication"
+import { ServerHost } from "arcadekit/server"
+import { Transport } from "arcadekit/transport"
+import { Race } from "./examples/multiplayer.ts"
+
+const standings = Replica.define({
+  name: "race", version: 1,
+  shared: Schema.String, entity: Schema.Struct({ x: Schema.Finite }),
+  owner: Schema.Struct({ dashReady: Schema.Int }),
+  interpolate: (a, b, t) => ({ x: a.x + (b.x - a.x) * t })
+})
+
+const replication = Replica.project(Race, standings, {
+  every: 3,
+  shared: () => "Final",
+  owner: ({ model }, player) => ({ dashReady: model.ready[player] }),
+  entities: ({ model }) => Race.players.map(id => ({ id, x: model[id], y: 0 })),
+  id: car => car.id,
+  interest({ model }, player) {
+    if (player === null) return () => true
+    return Interest.radius({ x: model[player], y: 0 }, { enter: 40, exit: 45 })
+  },
+  entity: car => ({ x: car.x })
+})
+
+const session = Effect.scoped(Effect.gen(function*() {
+  const server = yield* ServerHost.start(Race, {}, { match: crypto.randomUUID(), replication })
+  const [link, peer] = yield* Transport.pair()
+  yield* Effect.forkScoped(server.serve("coral", peer))
+  const pilot = yield* Replica.player(standings, Race, "coral", link)
+  yield* pilot.send(pilot.latest.tick + 2, { input: { move: 1 }, commands: ["dash"] })
+  const view = yield* pilot.next
+  return pilot.sample(view.tick - 1.5)
+}))
+```
+
+### Choose a view
+
+- `shared` carries match data. `owner` is optional and receives the player ID assigned by `server.serve`. Supply its schema and projection together. A spectator has player ID `null`. The server skips `owner` for spectators, including on joins and full refreshes. Decide explicitly which entities a spectator may see.
+- `entities(state, player)` can enumerate model rows, ECS results or nearby candidates from a spatial index. Give each row a stable string ID. Include a generation if an ID can be reused. The server constructs `interest` once per view and checks each candidate before calling `entity`. The second predicate argument tells you whether the previous published view included this ID.
+- `Interest.radius` supports circles and spheres. A larger exit radius reduces churn at the boundary. `Interest.box` supports rectangles and 3D boxes. `Interest.regions(ids)` tests a region ID against a subscription. Apply team or permission checks on every update, including to previously visible IDs.
+- Keep projections synchronous and explicit. The codecs check for unexpected fields, but a field deliberately included in `shared` or `entity` is visible to its recipients. Clients can retain anything previously sent. Never rely on hiding UI or removing an entity to revoke knowledge. Keep sensitive rules and content out of client bundles.
+
+### Connect and render
+
+Set `replication` on `ServerHost.open` or `ServerHost.start`, or pass `server: { replication }` to `Rooms.open`. Keep assigning seats on the server. Pair `server.serve` with `Replica.player` and `server.spectate` with `Replica.spectator(standings, link)`. The [example host](examples/replication-node.ts) assigns available seats for a shared demo. Use authenticated rooms when an identity must own a seat. A reconnect gets a new stream and full view. Create a new client for that connection.
+
+Both scoped clients wait for the first snapshot. The player can use just the definition's `players`, `input`, optional `command`, `hashInterval` and `signature`. Keep `yield* client.next` running to apply updates, acknowledge them and recover missing baselines. `client.latest` is immutable. `client.stats` counts full snapshots, deltas, resync requests and received UTF-8 bytes. Only a player can `send(tick, submission)`. Target a future tick within `maxPrediction` and account for network delay and the publication interval. Missing inputs follow the game's `predict` rule.
+
+Call `client.sample(fractionalTick)` on the render clock. The [browser example](examples/replication-view.ts) renders one publication interval behind and advances the sampling tick using elapsed time. Sampling clamps to available history. The optional `interpolate` function blends continuously visible rows. Shared values, private values and membership follow the latest view immediately. Newly visible rows snap into place. Without an interpolator the client always returns its latest view.
+
+### Delivery and limits
+
+Each connection starts with a full snapshot identifying the game, contract version, match, player and stream. Bump `version` when changing the wire contract. Each delta references a snapshot that connection acknowledged. It carries changed or new rows, removed IDs and any changed shared or owner value. The server replaces unsent views when the writer falls behind. A lost baseline triggers a request for a fresh snapshot. Malformed edits fail atomically. A projection error closes the affected peer with `ReplicationFailure`.
+
+| Option | Default | Applies to |
+| --- | --- | --- |
+| `every` | 1 confirmed tick | Publication interval after the immediate first view |
+| `keyframeEvery` | 120 ticks | Periodic full refresh at the next publication |
+| `history` | 32 views | Bounded history on each side of a connection |
+| `maxEntities` | 10,000 | Visible rows per snapshot |
+| `maxPacketBytes` | 1 MiB | Encoded view size on each side, in addition to transport limits |
+
+Acknowledgements and refresh requests share a separate per-step budget of `Math.max(4, inputBudget)`. For custom transports, call `replication.open(match, player)` and `Replica.receiver(standings, { player, match })` once per connection. Send each defined `publisher.snapshot(confirmed)` result to `receiver.receive(packet)` and return its `reply` to `publisher.control`. A `false` result indicates a game input packet that still needs authenticated multiplayer validation.
+
+Run `npm run test:replication` for touch controls, two players and a spectator over WebSockets. `npm run bench:replication` compares acknowledged deltas with full snapshots for 256 visible entities and checks every reconstructed view.
 
 ## 2D physics and collisions
 

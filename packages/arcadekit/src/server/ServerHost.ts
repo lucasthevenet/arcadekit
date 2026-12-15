@@ -13,12 +13,15 @@ import * as Tick from "../Tick.js"
 import { capacity } from "../internal/runtime.js"
 import { Trace } from "../internal/trace.js"
 import * as Multiplayer from "../multiplayer/Multiplayer.js"
+import { Failure as ReplicationFailure, type Plan, type Publisher } from "../replication/model.js"
 import * as Transport from "../transport/Transport.js"
 
-export interface Options extends Multiplayer.HostOptions {
+export interface Options<D extends Scene.Spec = Scene.Spec, P extends string = string> extends Multiplayer.HostOptions {
+  /** Replace checkpoint and input broadcasts with per-connection views of confirmed state. */
+  readonly replication?: Plan<D, P>
   /** Hold this many ticks open for late input. Must be below maxPrediction. */
   readonly confirmationDelay?: number
-  /** Per connection, excluding the one packet being written. */
+  /** Queued frames per connection in the default mode. Replicated views always coalesce. */
   readonly sendCapacity?: number
   /** Per player per simulation step, including duplicates and stale packets. */
   readonly inputBudget?: number
@@ -35,7 +38,7 @@ export class SpectatorRejected extends Data.TaggedError("SpectatorRejected")<{
   readonly reason: "full" | "input"
 }> {}
 
-export type PeerError = PlayerUnavailable | SpectatorRejected | Transport.Failure | Multiplayer.InputError
+export type PeerError = PlayerUnavailable | SpectatorRejected | Transport.Failure | Multiplayer.InputError | ReplicationFailure
 export type AdvanceError = Multiplayer.StepError | Multiplayer.ConfirmError
 export interface Stats<P extends string> {
   readonly peers: readonly {
@@ -54,7 +57,7 @@ export interface Handle<D extends Scene.Spec, P extends string, E>
   extends Omit<Multiplayer.Session<D, P, E>, "awaitExit"> {
   /** Assign the player on the server. Runs until disconnect, interruption or shutdown. Owns the connection. */
   readonly serve: (player: P, connection: Transport.Connection) => Effect.Effect<void, PeerError>
-  /** Stream the same public snapshot and confirmed frames. Any inbound packet terminates the viewer. */
+  /** A spectator may acknowledge replicated views but never submit game input. */
   readonly spectate: (connection: Transport.Connection) => Effect.Effect<void, PeerError>
   readonly awaitInputs: (player: P) => Effect.Effect<void, Game.Closed>
   readonly stats: Effect.Effect<Stats<P>>
@@ -66,17 +69,19 @@ export interface Manual<D extends Scene.Spec, P extends string, E> extends Handl
   readonly advance: Effect.Effect<void, AdvanceError>
 }
 
-interface Peer {
+interface Peer<D extends Scene.Spec> {
+  readonly publisher: Publisher<D> | undefined
   readonly outgoing: Queue.Queue<string>
-  readonly stop: Deferred.Deferred<void, Transport.Failure>
+  readonly stop: Deferred.Deferred<void, Transport.Failure | ReplicationFailure>
   readonly done: Deferred.Deferred<void>
   inputs: number
+  controls: number
   received: number
   sent: number
 }
 
 function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<D>, options: Options,
+  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<D>, options: Options<D, P>,
   driver?: Tick.Options
 ) {
   return Effect.gen(function*() {
@@ -88,8 +93,14 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
     const budget = capacity(options.inputBudget ?? 32)
     const maxSpectators = options.maxSpectators ?? 8
     if (maxSpectators !== 0) capacity(maxSpectators)
+    const { replication } = options
+    if (replication && replication.signature !== definition.signature) {
+      return yield* Effect.fail(new Multiplayer.InvalidPacket({ cause: "Replication plan belongs to another game" }))
+    }
+    const failed = (cause: unknown) => cause instanceof ReplicationFailure ? cause :
+      new ReplicationFailure({ reason: "projection", cause })
     const host = yield* Multiplayer.host(definition, props, options)
-    const peers = new Map<P | symbol, Peer>()
+    const peers = new Map<P | symbol, Peer<D>>()
     let spectators = 0
     const gate = Semaphore.makeUnsafe(1)
     let stopped = false, droppedSteps = 0, policyStalls = 0, overflows = 0
@@ -109,11 +120,24 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       } else if (!definition.players.includes(player) || peers.has(player)) {
         return yield* Effect.fail(new PlayerUnavailable({ player, reason: peers.has(player) ? "connected" : "unknown" }))
       }
-      const outgoing = yield* Queue.dropping<string>(limit)
-      const snapshot = yield* host.snapshot
-      Queue.offerUnsafe(outgoing, snapshot)
-      const peer: Peer = {
-        outgoing, inputs: 0, received: 0, sent: 0,
+      // Deltas depend only on acknowledged snapshots. A waiting view can safely be replaced.
+      const outgoing = replication ? yield* Queue.sliding<string>(1) : yield* Queue.dropping<string>(limit)
+      let publisher: Publisher<D> | undefined
+      if (replication) {
+        const state = yield* host.read(s => s.confirmed)
+        publisher = yield* Effect.try({
+          try() {
+            const encoder = replication.open(host.match, typeof player === "symbol" ? null : player)
+            const snapshot = encoder.snapshot(state)
+            if (snapshot === undefined) throw new ReplicationFailure({ reason: "projection" })
+            Queue.offerUnsafe(outgoing, snapshot)
+            return encoder
+          },
+          catch: failed
+        })
+      } else Queue.offerUnsafe(outgoing, yield* host.snapshot)
+      const peer: Peer<D> = {
+        outgoing, publisher, inputs: 0, controls: 0, received: 0, sent: 0,
         stop: Deferred.makeUnsafe(), done: Deferred.makeUnsafe()
       }
       peers.set(player, peer)
@@ -128,6 +152,13 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
           const read = Effect.forever(Effect.gen(function*() {
             const packet = yield* connection.receive
             if (Deferred.isDoneUnsafe(peer.stop)) return yield* Deferred.await(peer.stop)
+            const publisher = peer.publisher
+            if (publisher && (yield* Effect.try({ try: () => publisher.control(packet), catch: failed }))) {
+              if (++peer.controls > Math.max(4, budget)) {
+                return yield* Effect.fail(new Transport.Failure({ reason: "backpressure", direction: "inbound" }))
+              }
+              return
+            }
             if (typeof player === "symbol") return yield* Effect.fail(new SpectatorRejected({ reason: "input" }))
             if (++peer.inputs > budget) {
               return yield* Effect.fail(new Transport.Failure({ reason: "backpressure", direction: "inbound" }))
@@ -159,15 +190,24 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       const pending = yield* host.read(s => s.predicted.tick - s.confirmed.tick)
       if (pending <= delay) {
         yield* host.step()
-        for (const peer of peers.values()) peer.inputs = 0
+        for (const peer of peers.values()) peer.inputs = peer.controls = 0
         if (pending < delay) return
       }
       // A busy policy queue leaves the oldest prediction intact. Retry before stepping again.
       const frame = yield* host.confirm().pipe(Effect.tapError(error => Effect.sync(() => {
         if (error._tag === "PolicyBusy") policyStalls++
       })))
+      const confirmed = replication ? yield* host.read(s => s.confirmed) : undefined
       for (const peer of peers.values()) {
-        if (!Deferred.isDoneUnsafe(peer.stop) && !Queue.offerUnsafe(peer.outgoing, frame)) {
+        if (Deferred.isDoneUnsafe(peer.stop)) continue
+        let packet: string | undefined
+        try {
+          packet = replication ? peer.publisher!.snapshot(confirmed!) : frame
+        } catch (cause) {
+          Deferred.doneUnsafe(peer.stop, Effect.fail(failed(cause)))
+          continue
+        }
+        if (packet !== undefined && !Queue.offerUnsafe(peer.outgoing, packet)) {
           Deferred.doneUnsafe(peer.stop, Effect.fail(new Transport.Failure({
             reason: "backpressure", direction: "outbound"
           })))
@@ -224,14 +264,14 @@ function drive(clock: Tick.Fixed, options: Tick.Options, advance: Effect.Effect<
 
 /** Open a manually driven authority for deterministic tests or a shared server clock. */
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options
+  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
 ): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options), ({ handle, advance }) => ({ ...handle, advance }))
 }
 
 /** Run the authority at the scene's fixed rate until stopped or its scope closes. */
 export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options & Tick.Options
+  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
 ): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options, options), ({ handle }) => handle)
 }

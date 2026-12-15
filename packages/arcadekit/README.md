@@ -107,4 +107,6 @@ Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick author
 
 Import `Rooms` and `SessionAuth` from `arcadekit/rooms` to match verified players, invite teams and spectators, and reserve disconnected seats. [Windward Cup](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/rooms-service.ts) shows how a lobby starts a dedicated server and recovers a player connection.
 
+Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `ServerHost` as `replication` or to `Rooms.open` as `server.replication`.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.
