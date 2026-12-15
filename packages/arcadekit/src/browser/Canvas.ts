@@ -1,6 +1,7 @@
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as Scene from "../Scene.js"
+import type * as Camera2D from "../camera/Camera2D.js"
 import * as Renderer from "./Renderer.js"
 import { crossfade } from "./crossfade.js"
 
@@ -17,12 +18,14 @@ interface Image extends Omit<Rect, "fill"> { readonly image: CanvasImageSource }
 interface Text extends Shape { readonly value: string; readonly font: string }
 
 export type Node =
+  | { readonly _tag: "Camera"; readonly key: string; readonly camera: Camera2D.Camera; readonly children: readonly Node[] }
   | (Circle & { readonly _tag: "Circle"; readonly key: string })
   | (Rect & { readonly _tag: "Rect"; readonly key: string })
   | (Image & { readonly _tag: "Image"; readonly key: string })
   | (Text & { readonly _tag: "Text"; readonly key: string })
 
 export interface Draw {
+  readonly camera: (key: string, camera: Camera2D.Camera, ...children: readonly Node[]) => Node
   readonly circle: (key: string, props: Circle) => Node
   readonly rect: (key: string, props: Rect) => Node
   readonly image: (key: string, props: Image) => Node
@@ -30,6 +33,7 @@ export interface Draw {
 }
 
 const draw: Draw = {
+  camera: (key, camera, ...children) => ({ _tag: "Camera", key, camera, children }),
   circle: (key: string, props: Circle): Node => ({ ...props, key, _tag: "Circle" }),
   rect: (key: string, props: Rect): Node => ({ ...props, key, _tag: "Rect" }),
   image: (key: string, props: Image): Node => ({ ...props, key, _tag: "Image" }),
@@ -90,11 +94,30 @@ export function paint<D extends Scene.Spec>(ctx: CanvasRenderingContext2D, panel
   drawNodes(ctx, nodes)
 }
 
+/** Clip and map one world view, preserving the enclosing transform. */
+export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camera, paint: () => undefined) {
+  const { matrix: m, viewport: v } = camera
+  ctx.save()
+  try {
+    ctx.beginPath()
+    ctx.rect(v.x, v.y, v.width, v.height)
+    ctx.clip()
+    ctx.transform(m[0], m[1], m[3], m[4], m[6], m[7])
+    paint()
+  } finally {
+    ctx.restore()
+  }
+}
+
 function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[]) {
   const keys = new Set<string>()
   for (const node of nodes) {
     if (keys.has(node.key)) throw new TypeError(`Duplicate canvas key ${node.key}`)
     keys.add(node.key)
+    if (node._tag === "Camera") {
+      withCamera(ctx, node.camera, () => { drawNodes(ctx, node.children) })
+      continue
+    }
     if (node._tag === "Image") {
       ctx.drawImage(node.image, node.x, node.y, node.width, node.height)
       continue

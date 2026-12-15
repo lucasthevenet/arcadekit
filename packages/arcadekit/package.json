@@ -75,6 +75,10 @@
       "types": "./dist/timeline/index.d.ts",
       "import": "./dist/timeline/index.js"
     },
+    "./camera": {
+      "types": "./dist/camera/index.d.ts",
+      "import": "./dist/camera/index.js"
+    },
     "./navigation": {
       "types": "./dist/navigation/index.d.ts",
       "import": "./dist/navigation/index.js"
