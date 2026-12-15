@@ -14,6 +14,7 @@ export interface Frame {
   readonly input: Readonly<Record<string, number | boolean>>
   readonly events: readonly { readonly _tag: string }[]
   readonly receipts: readonly unknown[]
+  readonly scheduled: readonly { readonly key: string; readonly receipt: unknown }[]
 }
 
 export interface Participant<S extends Scene.Any> {

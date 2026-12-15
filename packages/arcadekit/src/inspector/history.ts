@@ -42,6 +42,13 @@ function collect(entry: Entry): Item[] {
   const result: Item[] = []
   for (const { slot, frame } of commit.frames) {
     const source = { tick, id: slot.id, scene: slot.scene.spec.name }
+    for (const scheduled of frame.scheduled) {
+      const r = scheduled.receipt as Scene.Receipt<Action.Any>
+      result.push({
+        ...source, kind: r._tag === "Accepted" ? "Action" : "Rejected",
+        name: scheduled.key + " → " + r.action._tag, value: scheduled
+      })
+    }
     for (const receipt of frame.receipts as readonly Scene.Receipt<Action.Any>[]) {
       result.push({
         ...source, kind: receipt._tag === "Accepted" ? "Action" : "Rejected",

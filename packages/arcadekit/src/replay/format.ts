@@ -14,9 +14,11 @@ const frame = Schema.Struct({
   name: Schema.String, id: number,
   input: Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean])),
   receipts: Schema.Array(receipt),
+  scheduled: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, receipt }))),
   events: Schema.Array(Schema.JsonObject),
   state: Schema.Struct({
-    tick: number, model: Schema.Json, randomState: number, world: Schema.optionalKey(Schema.Json)
+    tick: number, model: Schema.Json, randomState: number, world: Schema.optionalKey(Schema.Json),
+    randomSeed: Schema.optionalKey(number), streams: Schema.optionalKey(Schema.Json), timers: Schema.optionalKey(Schema.Json)
   })
 })
 const entry = { name: Schema.String, props: Schema.Json, prepared: Schema.optionalKey(Schema.Json) }

@@ -26,6 +26,7 @@ npm run example:abilities
 npm run example:dialogue
 npm run example:progression
 npm run example:turns
+npm run example:timers
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -64,6 +65,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 [Reef Runner](examples/progression.ts) builds a self-contained `dist/progression.html`. Collect pearls, spend skill points and reach the vault at level 5 before your air runs out. Tap glowing tiles and upgrades, or move with the arrow keys or WASD. Use 1–3 for Fins, Tank and Magnet, Q/E/Z/C for diagonal moves with Fins and R to restart. Reassign points mid-dive to try a different route. Changing tanks preserves the air already spent.
 
 [Orchard Draft](examples/turns.ts) builds `dist/turns.html`. Predict the fruit that will remain, then pick one fruit each. A correct prediction earns four extra points. The trailing player picks first in the next round. Tap the cards or use 1–3, Enter to continue and R to restart.
+
+[Starfall](examples/timers.ts) builds `dist/timers.html`. Tap a star or press its letter before it fades. Changing the sky leaves the star sequence intact. Press Escape to pause.
 
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
@@ -1425,6 +1428,41 @@ console.log(hare.resolved?.answers, Draft.view(hare.state).pending) // Hare answ
 - Store `Draft.schema` in your model and use `Draft.submission` and `Draft.failure` for messages. A saved state contains partial answers. Keep secret decisions on the authority and authenticate the player before submission.
 
 Run `npm run test:turns` to compare Node and Chromium replays, and `npm run bench:turns` to measure 128 concurrent drafts and check restored results.
+
+## Schedule actions and split random streams
+
+The `init`, `evolve` and `step` handlers can schedule typed scene actions. Delays are positive integer simulation ticks. Pausing the scene pauses its timers.
+
+```ts
+import { Schema } from "effect"
+import { Action, Event, Scene, Tick } from "arcadekit"
+
+class Grew extends Event.make("Grew") {}
+class Grow extends Action.make("Grow", { events: [Grew] }) {}
+const Garden = Scene.define({
+  name: "Garden", clock: Tick.fixed(30), model: Schema.Int, actions: [Grow]
+}).logic({
+  init($) {
+    $.after("first", 1, new Grow())
+    $.every("season", 30, new Grow())
+    return 0
+  },
+  decide: { Grow: () => [new Grew()] },
+  evolve: {
+    Grew(count, _, $) {
+      if (count >= 5) $.cancel("season")
+      return count + 1 + Math.floor($.random.for("growth")() * 2)
+    }
+  }
+})
+```
+
+- A key identifies one pending timer. Scheduling with that key replaces it. `cancel(key)` returns whether it removed a timer. A recurring timer schedules its next occurrence before dispatch, so it can cancel itself.
+- At tick start the scene takes the complete due batch. It runs those actions in ascending key order before external actions. Handlers can only change future ticks. `frame.scheduled` pairs timer keys with receipts, and `frame.receipts` corresponds to external actions alone.
+- `$.random()` keeps the original seeded sequence. `$.random.for(key)` returns a draw function for a separate stream derived from the initial seed. Reusing the same name continues that stream. Use stable keys, since the scene retains each used cursor. ECS systems can also use named streams. Keep all draw functions inside their callback.
+- Checkpoints include future timers, action payloads and stream cursors. Replay compares scheduled receipts and regenerates them from simulation state. Old checkpoints without an original seed start new named streams from the saved default cursor.
+
+Run `npm run test:timers` for a browser replay and `npm run bench:timers` for 512 recurring timers across 16 streams.
 
 ## 2D physics and collisions
 
