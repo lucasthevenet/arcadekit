@@ -18,7 +18,7 @@ const screen = Canvas.scene(Run).make({
   size: [320, 80],
   bindings: { move: Input.keys("ArrowLeft", "ArrowRight") },
   view: (h, frame) => h.circle("runner", {
-    x: frame.lerp(model => model.x), y: 40, radius: 8, fill: "#7162ff"
+    x: frame.lerp(model => model.x), y: 40, radius: 8, fill: "#ffda62"
   })
 })
 

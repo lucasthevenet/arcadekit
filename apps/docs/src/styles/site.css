@@ -1,76 +1,150 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource/jersey-10/latin-400.css";
 
 :root, :root[data-theme="light"] {
   --sl-font: 'Geist Variable', sans-serif;
   --sl-font-mono: 'JetBrains Mono Variable', monospace;
-  --sl-nav-height: 4.5rem;
-  --sl-nav-pad-x: clamp(1rem, 4.5vw, 4.75rem);
-  --sl-text-h1: clamp(2.15rem, 4vw, 3rem);
-  --sl-text-h2: 1.6rem;
+  --display: 'Jersey 10', var(--sl-font-mono);
+  --sl-nav-height: 4.75rem;
+  --sl-nav-pad-x: clamp(1rem, 4.25vw, 5rem);
+  --sl-text-h1: clamp(2.7rem, 4.9vw, 4.4rem);
+  --sl-text-h2: 2.25rem;
   --sl-text-h3: 1.25rem;
   --sl-content-width: 47rem;
   --sl-sidebar-width: 18.2rem;
-  --ink: #171829;
-  --text: #52576b;
-  --edge: #e4e5ee;
-  --panel: #f7f8fc;
-  --purple: #5545e6;
-  --tint: #eeedff;
+  --gold: #ffda62;
+  --night: #10132d;
+  --nav: #101128;
+  --ink: #1a183a;
+  --text: #4b4c69;
+  --edge: #dcdbed;
+  --rim: #c8c6e4;
+  --shade: #dedcf2;
+  --accent: #5940c0;
+  --tint: #ebe7ff;
+  --panel: #f5f4fc;
   --surface: #fff;
   --sl-color-bg: var(--surface);
-  --sl-color-bg-nav: var(--surface);
-  --sl-color-bg-sidebar: var(--surface);
+  --sl-color-bg-nav: var(--panel);
+  --sl-color-bg-sidebar: var(--panel);
   --sl-color-text: var(--text);
   --sl-color-white: var(--ink);
   --sl-color-hairline: var(--edge);
+  --sl-color-hairline-light: var(--edge);
   --sl-color-hairline-shade: var(--edge);
   --sl-color-accent-low: var(--tint);
-  --sl-color-accent: var(--purple);
-  --sl-color-accent-high: var(--purple);
-  --sl-color-text-accent: var(--purple);
+  --sl-color-accent: var(--accent);
+  --sl-color-accent-high: var(--accent);
+  --sl-color-text-accent: var(--accent);
   --sl-color-bg-inline-code: var(--panel);
   --sl-color-black: var(--surface);
   --sl-color-text-invert: var(--surface);
+  --step-cut: polygon(0 8px,4px 8px,4px 4px,8px 4px,8px 0,calc(100% - 8px) 0,
+    calc(100% - 8px) 4px,calc(100% - 4px) 4px,calc(100% - 4px) 8px,100% 8px,
+    100% calc(100% - 8px),calc(100% - 4px) calc(100% - 8px),calc(100% - 4px) calc(100% - 4px),
+    calc(100% - 8px) calc(100% - 4px),calc(100% - 8px) 100%,8px 100%,8px calc(100% - 4px),
+    4px calc(100% - 4px),4px calc(100% - 8px),0 calc(100% - 8px));
 }
 :root[data-theme="dark"] {
-  --ink: #f7f7ff;
-  --text: #bec2d4;
-  --edge: #303046;
-  --panel: #1c1c2e;
-  --surface: #11111d;
-  --purple: #aba5ff;
-  --tint: #2a284a;
+  --ink: #fcf8ef;
+  --text: #c8cbe6;
+  --edge: #303456;
+  --rim: #434675;
+  --shade: #0a0d22;
+  --surface: var(--night);
+  --accent: #b9a7ff;
+  --tint: #2d285a;
+  --panel: #191c3a;
 }
-html { font-feature-settings: 'ss01'; }
-h1,h2,h3 { letter-spacing: -.04em; }
-.sl-markdown-content { font-size: 1.025rem; line-height: 1.75; }
-.sl-markdown-content :is(h2,h3) { color:var(--ink); font-weight: 680; }
-.sl-markdown-content h3 { letter-spacing: -.025em; }
-.sl-markdown-content a { text-underline-offset: .16em; }
-.sl-markdown-content :not(pre)>code { color:var(--ink); border:1px solid var(--edge); border-radius:.33em; padding:.08em .32em; font-size:.86em; }
-.sl-markdown-content .api-meta { font: .76rem var(--sl-font-mono); color:var(--text); }
-.sl-markdown-content .api-meta a { text-decoration: none; }
-.sl-markdown-content .api-meta a:hover { text-decoration: underline; }
-.sl-markdown-content .sl-heading-wrapper:has(h3) + p:has(.api-meta) { margin-top:.2rem; }
-.sl-markdown-content pre { font-size:.88rem; }
-.sl-markdown-content table { font-size:.96rem; }
-.sidebar-content a { border-radius:.45rem; padding-block:.32rem; font-weight:460; }
-.sidebar-content a[aria-current="page"] { background:var(--tint); color:var(--purple); font-weight:640; }
-.sidebar-content summary .large { font-size:.98rem; font-weight:640; }
-header.header { border-bottom:1px solid var(--edge); }
-site-search button[data-open-modal] { box-shadow:none; }
+
+html { font-feature-settings:'ss01'; }
+:focus-visible { outline:3px solid var(--accent); outline-offset:4px; }
+header.header { background:var(--nav); border-bottom:1px solid #35345a; }
+header.header :focus-visible:not(dialog *) { outline-color:var(--gold); }
+button.sl-menu-button, button.sl-menu-button:has(~ :popover-open) {
+  background-color:#282752; color:#fff8ec; border-radius:4px; box-shadow:none;
+}
+site-search button[data-open-modal] { box-shadow:none; color:#e5e5ff; }
 @media(min-width:50rem) {
-  site-search button[data-open-modal] { height:2.42rem; width:clamp(12rem,20vw,18rem); border:1px solid var(--edge); background:var(--panel); border-radius:.62rem; padding-inline:.8rem; color:var(--text); }
-  site-search button[data-open-modal] > kbd { background:var(--surface); border:1px solid var(--edge); color:var(--text); border-radius:5px; }
+  site-search button[data-open-modal] {
+    height:2.55rem; width:clamp(11rem,19vw,17.5rem); padding-inline:.86rem;
+    color:#c8cae8; background:#1d2040; border:1px solid #414465; border-radius:6px;
+  }
+  site-search button[data-open-modal]:hover { background:#242448; border-color:#a894ff; color:white; }
+  site-search button[data-open-modal] > kbd {
+    background:#2c3155; border:1px solid #494a77; color:#e7e6fe; border-radius:4px;
+    font: .75rem var(--sl-font-mono);
+  }
 }
-html[data-has-hero] .main-pane main { padding: 0; }
-html[data-has-hero] .content-panel { padding: 0; }
+html[data-has-hero] .main-pane main, html[data-has-hero] .content-panel { padding:0; }
 html[data-has-hero] .content-panel > .sl-container { max-width:none; margin:0; }
 html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:none; }
 @media(max-width:50rem) {
-  :root, :root[data-theme="light"] { --sl-nav-height: 3.8rem; }
+  :root, :root[data-theme="light"] { --sl-nav-height: 4rem; }
+  site-search button[data-open-modal] { width:2rem; justify-content:center; }
 }
 @media(prefers-reduced-motion:no-preference) {
-  a,button { transition:color .15s, border-color .15s, background-color .15s, transform .15s; }
+  a,button { transition:color .14s, border-color .14s, background-color .14s, transform .14s; }
+}
+
+/* Keep the display face for wayfinding. API identifiers stay in the code face. */
+.content-panel + .content-panel { border:0; padding-top:0; }
+.sl-markdown-content { font-size:1.025rem; line-height:1.75; }
+.sl-markdown-content h2 { font:var(--sl-text-h2)/1.08 var(--display); color:var(--ink); }
+.sl-markdown-content h3 { color:var(--ink); font-weight:670; letter-spacing:-.025em; }
+.sl-markdown-content a { text-underline-offset:.19em; }
+.sl-markdown-content :not(pre) > code {
+  color:var(--ink); border:1px solid var(--edge); border-radius:3px; padding:.06em .32em; font-size:.86em;
+}
+.sl-markdown-content pre { font-size:.88rem; }
+.sl-markdown-content table { font-size:.96rem; }
+.sl-markdown-content .expressive-code .frame { box-shadow:0 3px var(--shade); border-radius:.32rem; }
+.sl-markdown-content .api-meta { font:.77rem var(--sl-font-mono); color:var(--text); }
+.sl-markdown-content .api-meta a { text-decoration:none; }
+.sl-markdown-content .api-meta a:hover { text-decoration:underline; }
+.sl-markdown-content .sl-heading-wrapper:has(h3) + p:has(.api-meta) { margin-top:.2rem; }
+.sl-markdown-content .sl-heading-wrapper:has(+ p .api-meta) h3 {
+  font:670 1.18rem/1.4 var(--sl-font-mono); color:var(--accent); overflow-wrap:anywhere;
+}
+.pagination-links a {
+  background:var(--panel); border:1px solid var(--rim); border-radius:4px;
+  color:var(--text); box-shadow:0 3px var(--shade);
+}
+.pagination-links .link-title { font-size:1rem; font-weight:600; }
+.pagination-links a:hover { border-color:var(--accent); color:var(--accent); }
+
+/* Guide categories share the illustrations used for the home page topics. */
+.sidebar-content details:has(a[href="/start/"]) { --badge:url(/icons/flag.png); }
+.sidebar-content details:has(a[href="/guides/scene/"]) { --badge:url(/icons/pad.png); }
+.sidebar-content details:has(a[href="/guides/ecs/"]) { --badge:url(/icons/blocks.png); }
+.sidebar-content details:has(a[href="/guides/renderers/"]) { --badge:url(/icons/island.png); }
+.sidebar-content details:has(a[href="/guides/inventory/"]) { --badge:url(/icons/gem.png); }
+.sidebar-content details:has(a[href="/guides/save/"]) { --badge:url(/icons/save.png); }
+.sidebar-content details:has(a[href="/guides/multiplayer/"]) { --badge:url(/icons/heart.png); }
+.sidebar-content details:has(a[href="/guides/testing/"]) { --badge:url(/icons/bug.png); }
+.sidebar-content summary .large { display:flex; align-items:center; gap:.6rem; font-size:.95rem; font-weight:655; }
+.sidebar-content details:has(a:is([href="/start/"],[href^="/guides/"])) .large::before {
+  content:""; flex:none; width:1.35rem; height:1.35rem;
+  image-rendering:pixelated; background:center/contain no-repeat var(--badge);
+}
+.sidebar-content details:has(a[href^="/api/"]:not([href="/api/"])) .large {
+  font:570 .85rem/1.6 var(--sl-font-mono); letter-spacing:-.035em;
+}
+.sidebar-content summary:hover .large { color:var(--accent); }
+.sidebar-content a { border-radius:3px; padding-block:.39rem; font-weight:460; color:var(--text); }
+.sidebar-content a:hover { color:var(--accent); background:var(--surface); }
+.sidebar-content a[aria-current="page"] {
+  background:var(--tint); color:var(--accent); font-weight:640; box-shadow:inset 3px 0 var(--accent);
+}
+.sidebar-content details > ul { margin-top:.42rem; }
+.sidebar-content ul ul li { margin-inline-start:1.12rem; }
+#starlight__on-this-page { font:1.7rem/1.2 var(--display); }
+starlight-toc a { color:var(--text); overflow-wrap:anywhere; }
+starlight-toc a[aria-current="true"] { color:var(--accent); font-weight:650; }
+mobile-starlight-toc nav { background-color:var(--panel); border-color:var(--edge); }
+mobile-starlight-toc .toggle { border-radius:4px; }
+@media(max-width:38rem) {
+  .sl-markdown-content { font-size:1rem; }
+  .content-panel { padding-block:1.1rem; }
 }

@@ -24,8 +24,7 @@ for (const { name, slug, specifier, typeOnly, topic, description, content } of m
   const related = guides.filter(([, , subjects]) => subjects.split(" ").includes(topic))
   const links = related.map(([id, title]) => `[${title}](/guides/${id}/)`).join(" · ")
   const statement = `import ${typeOnly ? "type " : ""}{ ${name} } from "${specifier}"`
-  page(slug, name, [`[API reference](/api/) / ` + "`" + specifier + "`",
-    description, "```ts\n" + statement + "\n```", content, links && "## Related guides\n\n" + links]
+  page(slug, name, [description, "```ts\n" + statement + "\n```", content, links && "## Related guides\n\n" + links]
     .filter(Boolean).join("\n\n"), description || `${name} API from ${specifier}.`)
 }
 

@@ -1,10 +1,14 @@
 ---
+import { Icon } from "@astrojs/starlight/components"
 import modules from "../generated/modules.json"
 const byEntry = Map.groupBy(modules, m => m.specifier)
 ---
 <div class="not-content finder" data-pagefind-ignore>
-  <label for="filter" class="sr-only">Filter modules and symbols</label>
-  <input type="search" id="filter" placeholder="Filter by name, e.g. Scene.define or restore" autocomplete="off" />
+  <div class="field">
+    <label for="filter" class="sr-only">Filter modules and symbols</label>
+    <Icon name="magnifier" size="1.25rem" />
+    <input type="search" id="filter" placeholder="Filter by module or symbol" autocomplete="off" />
+  </div>
   <output for="filter" aria-live="polite">{modules.length} modules</output>
   {Array.from(byEntry, ([name, list]) => (
     <section>
@@ -48,12 +52,26 @@ const byEntry = Map.groupBy(modules, m => m.specifier)
   search()
 </script>
 <style>
-  .finder input { font:inherit; width:100%; padding:.73rem 1rem; color:var(--ink); border-radius:.62rem; background:var(--panel); border:1px solid var(--edge); }
-  .finder input:focus { outline:2px solid var(--purple); }
-  output { display:block; font-size:.86rem; margin-top:.55rem; }
-  h2 { font:600 1rem var(--sl-font-mono); letter-spacing:-.035em; color:var(--ink); margin:1.85rem 0 .75rem; }
-  .modules { display:flex; gap:.55rem; flex-wrap:wrap; }
-  a:not([hidden]) { display:inline-flex; align-items:center; color:var(--purple); border:1px solid var(--edge); text-decoration:none; gap:.75rem; padding:.45rem .8rem; border-radius:.48rem; font-weight:560; }
-  small { font: .78rem var(--sl-font-mono); color:var(--text); overflow-wrap:anywhere; }
-  a:hover { background:var(--tint); border-color:var(--purple); }
+  .field { position:relative; display:flex; align-items:center; }
+  .field :global(svg) { position:absolute; inset-inline-start:1rem; color:var(--accent); }
+  .finder input {
+    font:inherit; width:100%; padding:.75rem 1rem .75rem 3rem; color:var(--ink);
+    border-radius:4px; background:var(--panel); border:1px solid var(--rim); box-shadow:0 3px var(--shade);
+  }
+  .finder input::placeholder { color:var(--text); opacity:1; }
+  output { display:block; font:.83rem var(--sl-font-mono); margin-top:.95rem; }
+  h2 {
+    display:flex; align-items:center; gap:1rem; font:640 1.03rem var(--sl-font-mono);
+    letter-spacing:-.035em; color:var(--ink); margin:2rem 0 1rem; overflow-wrap:anywhere;
+  }
+  h2::after { content:""; flex:1; border-top:2px dotted var(--rim); }
+  .modules { display:flex; gap:.8rem .67rem; flex-wrap:wrap; }
+  a:not([hidden]) {
+    display:inline-flex; align-items:center; color:var(--ink); text-decoration:none; font-size:.95rem;
+    gap:.72rem; padding:.42rem .68rem; border:1px solid var(--rim); border-radius:4px;
+    background:var(--panel); box-shadow:0 3px var(--shade); font-weight:560; overflow-wrap:anywhere;
+  }
+  small { font:.76rem var(--sl-font-mono); color:var(--accent); background:var(--tint); border-radius:2px; padding:.18em .38em; }
+  a:hover { color:var(--accent); border-color:var(--accent); transform:translateY(-2px); }
+  a:active { transform:translateY(2px); box-shadow:none; }
 </style>

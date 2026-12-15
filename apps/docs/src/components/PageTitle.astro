@@ -1,0 +1,71 @@
+---
+import PageTitle from "@astrojs/starlight/components/PageTitle.astro"
+import Pixel from "./Pixel.astro"
+
+const { sidebar } = Astro.locals.starlightRoute
+const path = Astro.url.pathname
+const api = path.startsWith("/api/")
+const nested = path.startsWith("/guides/") || (api && path !== "/api/")
+const group = nested && sidebar.find(item =>
+  item.type === "group" && item.entries.some(child => child.type === "link" && child.isCurrent)
+)
+const icon = api ? "blocks" : path === "/examples/" ? "pad" : "flag"
+---
+<div class="title">
+  {group && (
+    <div class="trail" data-pagefind-ignore>
+      <a href={api ? "/api/" : "/start/"}>{api ? "API Reference" : "Guides"}</a>
+      <Pixel name="play" size={12} />
+      <span>{group.label}</span>
+    </div>
+  )}
+  <div class="label">
+    {!group && <img src={`/icons/${icon}.png`} width="44" height="44" alt="" />}
+    <PageTitle />
+  </div>
+</div>
+<style>
+  .title {
+    isolation:isolate;
+    position:relative;
+    padding:1.9rem clamp(1rem, 2.4vw, 2.2rem) 2.15rem;
+    background:linear-gradient(110deg,#1a1940 35%,#36347a 73%,#7d5ab6);
+    clip-path:var(--step-cut);
+  }
+  .title::before {
+    position:absolute;
+    content:"";
+    inset:0;
+    background:url(/valley.png) right -2rem bottom / auto min(85%,8.4rem) no-repeat,
+      url(/stars.png) right top / 45rem auto no-repeat;
+    image-rendering:pixelated;
+    mask-image:linear-gradient(90deg, transparent 36%, black 83%);
+    z-index:-1;
+  }
+  .label, .trail { display:flex; align-items:center; gap:1rem; }
+  .label img { image-rendering:pixelated; width:clamp(1.8rem,3.7vw,2.85rem); height:auto; }
+  .label :global(h1) {
+    color:#fff9ed;
+    font:var(--sl-text-h1)/.94 var(--display);
+    text-wrap:balance; overflow-wrap:anywhere;
+    margin:0;
+    text-shadow:0 3px #534087, 0 6px #15132f;
+  }
+  .trail { gap:.64rem; margin-bottom:.78rem; font:500 .83rem/1.5 var(--sl-font-mono); color:#dfdcff; }
+  .trail a { color:var(--gold); text-decoration:none; flex-shrink:0; }
+  .trail a:hover { text-decoration:underline; text-underline-offset:.2em; }
+  .trail a:focus-visible { outline-color:var(--gold); }
+  .trail span { overflow-wrap:anywhere; }
+  .trail :global(svg) { flex-shrink:0; }
+  @media(max-width:40rem) {
+    .title { padding-block:1.32rem 1.55rem; }
+    .label { gap:.68rem; }
+    .trail { font-size:.75rem; gap:.43rem; }
+    .title::before { background-size:auto 3.4rem, 30rem auto; }
+  }
+  @media print {
+    .title { padding:0; background:none; }
+    .title::before,.label img { display:none; }
+    .label :global(h1), .trail, .trail a { color:black; text-shadow:none; }
+  }
+</style>
