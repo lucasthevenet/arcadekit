@@ -8,11 +8,7 @@ import { Code } from "@astrojs/starlight/components"
 import game from "../../first-game.ts?raw"
 import Sample from "../../components/Sample.astro"
 
-Can you collect all three gems in one jump? Adjust **Jump at tick** to move the dotted path. Press **Play**, then drag the playback slider to rewind.
-
-<Sample />
-
-Every time you change the jump, Arcadekit simulates all 144 steps, or **ticks**, to predict the path and score. You'll write the rules once in a **scene** and use it for the preview, a test and a game with live controls.
+Build **Gem Run**, a game where one well-timed jump collects three gems. You'll write the rules in TypeScript, test a jump with Vitest and play with live controls.
 
 ## Get the alpha
 
@@ -36,9 +32,17 @@ pnpm add ../arcadekit-1.0.0-alpha.0.tgz effect@4.2.1
 
 ## Write the scene
 
-Create `src/game.ts` with the code below. This is the same file the demo imports.
+A **scene** defines how a game changes one step, or **tick**, at a time. Try the Gem Run scene you'll write in `src/game.ts`.
+
+Adjust **Jump at tick** to collect all three gems. Press **Play**, then drag the playback slider to rewind.
+
+<Sample />
+
+When you change the jump, `simulate` runs the scene for 144 ticks to draw the dotted path and predict the score.
 
 Each tick lasts 1/60 of a second and moves the runner two pixels to the right. A jump gives the runner an upward speed (`vy`), then gravity pulls it down. Each gem has a unique `x` position, so the scene uses that position to remember which gems it has collected.
+
+Create `src/game.ts` with the same code the preview uses.
 
 <Code code={game} lang="ts" title="src/game.ts" />
 
