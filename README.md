@@ -24,6 +24,7 @@ npm run example:level
 npm run example:inventory
 npm run example:abilities
 npm run example:dialogue
+npm run example:progression
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -59,6 +60,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [The Last Ferry](examples/dialogue.ts) builds a self-contained `dist/dialogue.html`. Talk to Moss, relight three buoys and guide the ferry to Moon Cove or Bellwick Village. Each route has its own signal sequence and ending. Tap the replies and buoys, or use 1–2 to reply, A–C to signal and R to restart.
 
+[Reef Runner](examples/progression.ts) builds a self-contained `dist/progression.html`. Collect pearls, spend skill points and reach the vault at level 5 before your air runs out. Tap glowing tiles and upgrades, or move with the arrow keys or WASD. Use 1–3 for Fins, Tank and Magnet, Q/E/Z/C for diagonal moves with Fins and R to restart. Reassign points mid-dive to try a different route. Changing tanks preserves the air already spent.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -88,6 +91,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/abilities` | Typed targets, costs, charges, cooldowns, windups, channels and interruptions |
 | `arcadekit/dialogue` | Branching conversations, guarded replies and one-time choices |
 | `arcadekit/quests` | Quest prerequisites, objective counts, abandonment and reward claims |
+| `arcadekit/progression` | XP thresholds, level unlocks, ranked skills, prerequisites and refunds |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1343,6 +1347,52 @@ Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest 
 Store `Captain.schema` and `Watch.schema` in a model, ECS value component or save profile. They preserve the conversation position, used choices and quest progress. Keep IDs stable and migrate saved data when changing the graph or objectives.
 
 Run `npm run test:dialogue` to check both ferry routes and compare a Node replay against Chromium. `npm run bench:dialogue` measures 64 headless ferry scenes over 330 turns, then repeats the trips from checkpoints and compares claims and final states.
+
+## Progression and leveling
+
+Define a track once and store one state per player. Levels start at 1. Each `xp` is a cumulative threshold, starting at zero. Each `points` award adds to the player's budget. Skills are optional.
+
+```ts
+import { Result } from "effect"
+import { Progression } from "arcadekit/progression"
+
+const Diver = Progression.define({
+  name: "Diver",
+  levels: [
+    { xp: 0 }, { xp: 10, points: 1 }, { xp: 30, points: 1 },
+    { xp: 50, points: 1 }, { xp: 80, points: 1, unlocks: ["Vault"] }
+  ],
+  skills: {
+    Fins: { costs: [1] },
+    Tank: { costs: [1, 2] },
+    Magnet: { costs: [1], level: 3, requires: { Fins: 1 } }
+  }
+})
+
+const gain = Diver.gain(Diver.initial(), 35)
+const fins = Result.getOrThrow(Diver.train(gain.state, "Fins"))
+const diver = Result.getOrThrow(Diver.train(fins, "Magnet"))
+console.log(gain.levels, Diver.view(diver).points) // [2, 3] 0
+```
+
+Use nonnegative safe integers for XP and points. `initial(xp)` starts with all awards through the starting level, including any grants at level 1. `gain` returns the new state, XP applied as `gained`, excess XP as `overflow`, the points awarded and all newly crossed levels and unlocks in order. XP stops at the last threshold. At the cap, another award leaves the state unchanged and reports the whole amount as overflow.
+
+| Operation | Result |
+| --- | --- |
+| `Diver.view(diver)` | Read the current level, its XP floor, the next threshold or `null`, XP remaining, points earned, points spent and available `points`. |
+| `Diver.unlocked(diver, "Vault")` | Check a named level reward. |
+| `Diver.status(diver, "Tank")` | Read the rank, maximum rank, next cost and the same eligibility check used by `train`. |
+| `Diver.train(diver, "Tank")` | Buy one rank. Tank costs one point for rank 1 and two more for rank 2. |
+| `Diver.refund(diver, "Fins")` | Return the last rank's cost. A learned Magnet blocks this refund with `RequiredBy`. |
+| `Diver.respec(diver)` | Return a state with all ranks reset, preserving XP, points earned and level unlocks. |
+
+`train` and `refund` return an Effect `Result`. Handle failures in the scene's decision and apply accepted changes in its event handlers. Each branch must be affordable at maximum level, counting shared prerequisites once. Branches can compete for the same points. Definitions reject cycles, missing ranks and duplicate unlocks.
+
+Use `Diver.skill`, `Diver.level`, `Diver.unlock` and `Diver.failure` as action, event and rejection fields. [Reef Runner](examples/progression.ts) awards XP from collected pearls and emits an event for every level crossed. Run external rewards from a confirmed policy so a rolled-back prediction cannot pay out.
+
+Store `Diver.schema` in your scene, ECS value component or save profile. It records the track name, XP and ranks. Restoring checks rank limits, level gates, prerequisites and the total budget. Level, unlocks and balances follow from the definition. Migrate old saves when changing skill IDs, prices or thresholds.
+
+Run `npm run test:progression` to play both routes in Chromium and compare replay checkpoints with Node. `npm run bench:progression` times 512 actors gaining XP and changing skills over 300 ticks, then repeats the run from a saved checkpoint and compares results.
 
 ## 2D physics and collisions
 
