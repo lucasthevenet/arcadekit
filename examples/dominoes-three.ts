@@ -6,7 +6,7 @@ import { Input } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Rapier3D } from "arcadekit/physics3d"
-import { count, dominoes, Push, Restart, settings, size, tiles } from "./dominoes.ts"
+import { board, count, dominoes, Push, Restart, settings, size, tiles } from "./dominoes.ts"
 
 // A single texture and beveled mesh serve the entire line of tiles.
 function pieces() {
@@ -25,7 +25,7 @@ function pieces() {
   }
   const map = new T.CanvasTexture(surface)
   map.colorSpace = T.SRGBColorSpace
-  const geometry = new RoundedBoxGeometry(size.x, size.y, size.z, 2, 0.052)
+  const geometry = new RoundedBoxGeometry(size.x, size.y, size.z, 2, 0.0017)
   // Only the two wide faces (±X) have pips. Sample plain white on the other faces.
   const uv = geometry.getAttribute("uv")
   for (let i = uv.count / 3; i < uv.count; i++) uv.setXY(i, 0, 0)
@@ -55,8 +55,8 @@ export const play = Effect.scoped(Effect.gen(function*() {
       if (sun.castShadow) return
       sun.castShadow = true
       sun.shadow.mapSize.set(1024, 1024)
-      sun.shadow.normalBias = 0.025
-      Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 9, bottom: -9, near: 1, far: 40 })
+      sun.shadow.normalBias = 0.0008
+      Object.assign(sun.shadow.camera, { left: -0.34, right: 0.34, top: 0.3, bottom: -0.3, near: 0.03, far: 1.4 })
       sun.shadow.camera.updateProjectionMatrix()
       stage.traverse(object => {
         if (object instanceof T.Mesh) {
@@ -74,14 +74,14 @@ export const play = Effect.scoped(Effect.gen(function*() {
     view(h, { world }) {
       return h.group("table",
         h.camera("eye", {
-          projection: "orthographic", height: 9.4,
-          position: overhead ? [0, 24, 0.01] : [4, 15, 20], lookAt: [0, 0.2, 0]
+          projection: "orthographic", height: 0.32, far: 2,
+          position: overhead ? [0, 0.8, 0.001] : [0.14, 0.5, 0.67], lookAt: [0, 0.007, 0]
         }),
         h.ambientLight("sky", { intensity: 1.8 }),
-        h.directionalLight("sun", { position: [-6, 12, 7], intensity: 2.15 }),
-        h.box("base", { position: [0, -0.25, 0], scale: [16, 0.5, 9], color: 0x235163, lit: true }),
+        h.directionalLight("sun", { position: [-0.2, 0.4, 0.23], intensity: 2.15 }),
+        h.box("base", { position: [0, -board.y / 2, 0], scale: Vec3.toTuple(board), color: 0x235163, lit: true }),
         ...[-1, 1].map(sign => h.box("trim" + sign, {
-          position: [0, -0.22, sign * 4.5], scale: [16, 0.05, 0.01], color: 0x77aca5
+          position: [0, -0.007, sign * board.z / 2], scale: [board.x, 0.002, 0.0004], color: 0x77aca5
         })),
         ...world.rows(tiles).map(({ order, pose }) => {
           const color = Math.floor(order.index * materials.length / count)

@@ -4,10 +4,15 @@ import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics3D, Shape } from "arcadekit/physics3d"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
 
-export const settings = Physics3D.define({ substeps: 2 })
-export const size = Vec3.make(0.23, 1.5, 0.78)
-const tile = Body.dynamic({ shape: Shape.box(size.x, size.y, size.z), friction: 0.75 })
-const floor = Body.fixed({ shape: Shape.box(16, 0.5, 9), friction: 0.85 })
+// Dimensions in metres. Each 5 cm domino weighs 10 g at this density.
+export const size = Vec3.make(0.008, 0.05, 0.025)
+export const board = Vec3.make(0.54, 0.016, 0.3)
+export const settings = Physics3D.define({ lengthUnit: size.y, substeps: 2 })
+const tile = Body.dynamic({ shape: Shape.box(size.x, size.y, size.z), density: 1000, friction: 0.75 })
+const floor = Body.fixed({ shape: Shape.box(board.x, board.y, board.z), friction: 0.85 })
+// A sideways tap 2 cm above the centre produces both linear and angular impulse.
+const tap = Vec3.make(0.0015, 0, 0)
+const push = Body.motion(tap, Vec3.cross(Vec3.make(0, 0.02, 0), tap))
 const Order = Component.struct("Order", { index: Field.u8() })
 const Domino = Prefab.make("Domino", { ...Body.parts, order: Order })
 export const tiles = Query.make({ read: { pose: Body.Pose, order: Order } })
@@ -18,7 +23,7 @@ function track() {
   function place(x: number, z: number, yaw: number) {
     path.push(Body.pose(Vec3.make(x, size.y / 2, z), Quat.fromAxisAngle(Vec3.unitY, yaw)))
   }
-  const gap = 0.7, radius = gap * 7 / Math.PI
+  const gap = 0.023, radius = gap * 7 / Math.PI
   for (let row = 0; row < 3; row++) {
     const sign = row === 1 ? -1 : 1
     const z = (row - 1) * 2 * radius
@@ -48,7 +53,7 @@ export const dominoes = Effect.gen(function*() {
     model: Schema.Struct({ running: Schema.Boolean, elapsed: Schema.Int, fallen: Schema.Int, impacts: Schema.Int })
   }).logic({
     init({ world }) {
-      world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -0.25, 0)))
+      world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -board.y / 2, 0)))
       start.forEach((pose, index) => {
         world.spawn(Domino, { body: tile, pose, velocity: Body.motion(), impulse: Body.motion(), order: { index } })
       })
@@ -61,7 +66,7 @@ export const dominoes = Effect.gen(function*() {
     evolve: {
       Started(model, _, { world }) {
         const first = world.rows(tiles)[0]!.entity
-        world.set(first, Body.Impulse, Body.motion(Vec3.make(0.22, 0, 0), Vec3.make(0, 0, -0.13)))
+        world.set(first, Body.Impulse, push)
         return { ...model, running: true }
       },
       Reset(_, __, { world }) {

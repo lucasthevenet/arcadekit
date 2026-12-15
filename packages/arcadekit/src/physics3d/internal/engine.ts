@@ -13,7 +13,11 @@ export async function open(config: Physics3D.Definition) {
   await ready()
   const { frame, advance, close } = runtime(config, {
     name: "Physics3D.Frame", version: `rapier3d/${R.version()}/1`, schema: Body.schema,
-    initial: () => new R.World(config.gravity),
+    initial() {
+      const world = new R.World(config.gravity)
+      world.lengthUnit = config.lengthUnit ?? 1
+      return world
+    },
     load: bytes => R.World.restoreSnapshot(bytes),
     queue: () => new R.EventQueue(true),
     step: (world, queue) => world.step(queue),

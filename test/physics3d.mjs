@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import { Game } from "arcadekit"
 import { Rapier3D } from "arcadekit/physics3d"
 import { Replay } from "arcadekit/replay"
-import { dominoes, Push, settings } from "../examples/dominoes.ts"
+import { count, dominoes, Push, settings } from "../examples/dominoes.ts"
 
 const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const { scene } = yield* dominoes
@@ -37,7 +37,7 @@ const bundle = await build({
   },
   bundle: true, globalName: "checks", write: false, metafile: true
 })
-assert.ok(run.fallen > 15, "the chain should have reached the first bend")
+assert.equal(run.fallen, count, "the tabletop chain should have finished")
 assert.ok(!Object.keys(bundle.metafile.inputs).some(path => /rapier2d|node_modules\/three\//.test(path)))
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium",
