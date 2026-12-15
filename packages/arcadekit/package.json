@@ -51,6 +51,14 @@
       "types": "./dist/abilities/index.d.ts",
       "import": "./dist/abilities/index.js"
     },
+    "./dialogue": {
+      "types": "./dist/dialogue/index.d.ts",
+      "import": "./dist/dialogue/index.js"
+    },
+    "./quests": {
+      "types": "./dist/quests/index.d.ts",
+      "import": "./dist/quests/index.js"
+    },
     "./navigation": {
       "types": "./dist/navigation/index.d.ts",
       "import": "./dist/navigation/index.js"

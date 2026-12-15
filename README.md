@@ -23,6 +23,7 @@ npm run example:ai
 npm run example:level
 npm run example:inventory
 npm run example:abilities
+npm run example:dialogue
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -56,6 +57,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Skybloom](examples/abilities.ts) builds a self-contained `dist/abilities.html`. Water each floating island with Rain, then channel Sunbeam to grow its tree. Spend nine sunlight on Bloom to restore the garden. Tap an island or aim with the arrow keys. Cast with the buttons or 1–3, cancel Sunbeam with Escape and restart with R.
 
+[The Last Ferry](examples/dialogue.ts) builds a self-contained `dist/dialogue.html`. Talk to Moss, relight three buoys and guide the ferry to Moon Cove or Bellwick Village. Each route has its own signal sequence and ending. Tap the replies and buoys, or use 1–2 to reply, A–C to signal and R to restart.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -83,6 +86,8 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/level` | Typed Tiled, LDtk and glTF imports, 2D and 3D regions and scheduled activation |
 | `arcadekit/inventory` | Fixed slots, stack limits, transfers, recipe batches and retained tools |
 | `arcadekit/abilities` | Typed targets, costs, charges, cooldowns, windups, channels and interruptions |
+| `arcadekit/dialogue` | Branching conversations, guarded replies and one-time choices |
+| `arcadekit/quests` | Quest prerequisites, objective counts, abandonment and reward claims |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1273,6 +1278,71 @@ Each actor state allows one active cast. Set `interruptible: false` to prevent c
 Handle refusals with `Result.isFailure` and use `Flight.failure` in a rejection. A scene can record `Flight.pulse` in an event and store `Flight.schema` in a model, component or save profile. The state includes the target, elapsed ticks, resource balances and timers. Keep external effects such as audio on confirmed ticks so rollback can safely repeat a pulse. [Skybloom](examples/abilities.ts) shows how to award sunlight only for new growth when a player cancels and retries a channel.
 
 Run `npm run test:abilities` to play through the garden in Chromium and verify a Node replay with two mid-cast seeks. `npm run bench:abilities` steps 512 actors for 300 ticks and checks the final state and pulse count after restoring a checkpoint. Timings exclude rendering and serialization.
+
+## Dialogue and quests
+
+Use either module independently. For a quest giver, keep the conversation and journal in the scene model. Pass the current quest status to the conversation each time you display or answer a line.
+
+```ts
+import { Result, Schema } from "effect"
+import { Dialogue } from "arcadekit/dialogue"
+import { Quest } from "arcadekit/quests"
+
+const Watch = Quest.define({
+  name: "Watch",
+  quests: {
+    Lights: { objectives: { lanterns: 3 } },
+    Crossing: { requires: ["Lights"], objectives: { dock: 1 } }
+  }
+})
+const Captain = Dialogue.define({
+  name: "Captain", initial: "pier",
+  context: Schema.Struct({ ready: Schema.Boolean }),
+  nodes: {
+    pier: {
+      speaker: "Moss", text: "Is the channel clear?",
+      choices: [
+        { id: "help", text: "What do I do?", to: "hint", once: true },
+        { id: "ring", text: "Ring the bell", to: "sail", when: ({ ready }) => ready }
+      ]
+    },
+    hint: { text: "Light all three lanterns.", next: "pier" },
+    sail: { text: "All aboard!" }
+  }
+})
+
+const started = Result.getOrThrow(Watch.accept(Watch.initial(), "Lights"))
+const lit = Result.getOrThrow(Watch.advance(started, { quest: "Lights", objective: "lanterns" }, 3))
+const context = { ready: Watch.status(lit, "Lights") === "Ready" }
+const cursor = Captain.initial()
+const line = Captain.view(cursor, context)
+const ring = line.choices.find(c => c.reply.choice === "ring")!
+const sailed = Result.getOrThrow(Captain.respond(cursor, ring.reply, context))
+const log = Result.getOrThrow(Watch.claim(lit, "Lights"))
+console.log(sailed.node, Watch.status(log, "Crossing")) // sail Available
+```
+
+### Present a line and answer it
+
+`view` returns the speaker, text and choices in authored order. A line can have choices, a linear `next` or no outgoing link. Use `line.next` as the reply for a Continue button. A terminal line has `ended` set to true. Loops are allowed. Duplicate choice IDs within one line, missing destinations and unreachable nodes fail at definition time.
+
+Use `Captain.reply` as an action field and send the reply returned by the view. It carries the node, turn and choice ID. A delayed reply returns `Stale` even after looping back to the same line. A choice with `once: true` disappears after use. A guarded choice stays visible with `enabled: false` until its condition passes. `respond` checks again using the current context. Keep guards pure and synchronous. Omit `context` and the last argument to `view` and `respond` for a self-contained conversation.
+
+### Track progress and award rewards
+
+| Operation | Result |
+| --- | --- |
+| `Watch.view(log, "Lights")` | Read the status, missing prerequisites and each objective’s current and target counts. |
+| `Watch.accept(log, "Lights")` | Start an available quest with zero progress. All prerequisites must have been claimed. |
+| `Watch.advance(log, target, amount)` | Add a positive integer to one objective, capped at the goal. The amount defaults to one. |
+| `Watch.abandon(log, "Lights")` | Clear an active or ready quest and its progress. It can be accepted again. |
+| `Watch.claim(log, "Lights")` | Mark a ready quest completed and unlock dependents. A second claim returns `AlreadyCompleted`. |
+
+Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest and objective pair, and `Watch.failure` or `Captain.failure` for rejections. In a scene, check both changes in `decide` before accepting a reply that claims a quest. Apply the reward in `evolve` on the claim event. Run external work from a confirmed policy so a predicted reward can be rolled back.
+
+Store `Captain.schema` and `Watch.schema` in a model, ECS value component or save profile. They preserve the conversation position, used choices and quest progress. Keep IDs stable and migrate saved data when changing the graph or objectives.
+
+Run `npm run test:dialogue` to check both ferry routes and compare a Node replay against Chromium. `npm run bench:dialogue` measures 64 headless ferry scenes over 330 turns, then repeats the trips from checkpoints and compares claims and final states.
 
 ## 2D physics and collisions
 
