@@ -1,55 +1,220 @@
 ---
+import { finish, gems, simulate } from "../first-game.ts"
 import Pixel from "./Pixel.astro"
+import Example from "./examples/Example.astro"
+
+const jump = 38
+const frames = simulate(jump)
+const last = frames.at(-1)!
+const ground = 64
 ---
-<div class="demo not-content">
-  <canvas id="run" width="320" height="80" aria-label="Use the left and right arrows to move the gold ball."></canvas>
-  <div>
-    <button type="button" data-key="ArrowLeft" aria-label="Move left"><Pixel name="arrow" /></button>
-    <span>Hold an arrow to move</span>
-    <button type="button" data-key="ArrowRight" aria-label="Move right"><Pixel name="arrow" /></button>
+<Example id="gem-run" label="Gem Run">
+  <Fragment slot="call">
+    <b>simulate</b>(<span data-argument>{jump}</span>) → <span data-result>{last.model.collected.length}/{gems.length} gems</span>
+  </Fragment>
+  <svg class="level" viewBox="0 0 320 84" aria-hidden="true" data-ground={ground}>
+    <defs>
+      <pattern id="grass" width="32" height="11" patternUnits="userSpaceOnUse" y="73">
+        <rect width="32" height="11" class="soil" />
+        <path class="turf" d="M0 0h32v4h-5v1h-4V3h-6v2h-6V3H6v1H0z" />
+        <path class="tips" d="M0 0h32v1H0zM4 1h3v1H4zM21 1h4v1h-4z" />
+        <path fill="#15142e" opacity=".36" d="M2 5h3v1H2zM9 8h2v1H9zM17 5h4v2h-4zM26 8h3v1h-3z" />
+      </pattern>
+      <filter id="runner-border" color-interpolation-filters="sRGB">
+        <feMorphology in="SourceAlpha" operator="dilate" radius="1" result="outline" />
+        <feFlood flood-color="#231c4c" />
+        <feComposite in2="outline" operator="in" />
+        <feMerge><feMergeNode /><feMergeNode in="SourceGraphic" /></feMerge>
+      </filter>
+      <polyline id="trajectory" points={frames.map(({ model }) => model.x + "," + (ground - model.height)).join(" ")} />
+    </defs>
+    <rect y="73" width="320" height="11" fill="url(#grass)" shape-rendering="crispEdges" />
+    <g fill="none" stroke-linecap="round" stroke-dasharray=".1 5">
+      <use href="#trajectory" stroke="#261d54" stroke-width="2.6" />
+      <use href="#trajectory" stroke="#fff6a0" stroke-width="1.55" />
+    </g>
+    <image href="/icons/flag.png" transform={`translate(${finish + 3} 51) scale(-1 1)`} width="22" height="22" />
+    {gems.map(gem => (
+      <g data-gem={gem.x} transform={`translate(${gem.x} ${ground - gem.height})`}>
+        <image href="/icons/gem.png" x="-9" y="-9" width="18" height="18" />
+        <path class="shine" fill="#fffac6" stroke="#c27d13" stroke-width=".45" d="M-9 -10v2h2v1h-2v2h-1v-2h-2v-1h2v-2zM9 3v2h2v1H9v2H8V6H6V5h2V3z" />
+        <path class="burst" fill="#fff6a0" d="M-1 -10h2v4h-2zM-1 6h2v4h-2zM6 -1h4v2H6zM-10 -1h4v2h-4zM-7 -7h2v2h-2zM5 5h2v2H5zM5 -7h2v2H5zM-7 5h2v2h-2z" />
+      </g>
+    ))}
+    <ellipse data-shadow cx={frames[0].model.x} cy="73" rx="9" ry="1.2" fill="#161037" opacity=".65" />
+    <image data-runner href="/mark.svg" x="-10" y="-8" width="20" height="18" filter="url(#runner-border)"
+      transform={`translate(${frames[0].model.x} ${ground})`} />
+  </svg>
+  <div class="panel">
+    <div class="row">
+      <label for="jump-tick">Jump at tick</label>
+      <input id="jump-tick" type="range" min="1" max="96" value={jump} />
+      <output for="jump-tick">{jump}</output>
+    </div>
+    <div class="row">
+      <button type="button" data-play>
+        <Pixel name="play" size={16} />
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 2h4v12H3zm6 0h4v12H9z" fill="currentColor" /></svg>
+        <span>Play</span>
+      </button>
+      <input id="playhead" type="range" min="0" max={last.tick} value="0" aria-label="Playback tick" />
+      <span class="time"><span data-tick>0</span>/{last.tick}</span>
+    </div>
   </div>
-</div>
+</Example>
+
 <script>
-  import { mount } from "../first-game.ts"
-  const canvas = document.querySelector<HTMLCanvasElement>("#run")!
-  const stop = mount(canvas)
-  for (const button of document.querySelectorAll<HTMLButtonElement>(".demo button")) {
-    const send = (type: string) => canvas.dispatchEvent(new KeyboardEvent(type, { code: button.dataset.key }))
-    button.addEventListener("pointerdown", e => {
-      e.preventDefault()
-      button.setPointerCapture(e.pointerId)
-      canvas.focus({ preventScroll: true })
-      send("keydown")
-    })
-    button.addEventListener("lostpointercapture", () => send("keyup"))
-    button.addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") send("keydown") })
-    button.addEventListener("keyup", () => send("keyup"))
-    button.addEventListener("blur", () => send("keyup"))
+  import { Tick } from "arcadekit"
+  import { Run, gems, simulate } from "../first-game.ts"
+
+  const root = document.querySelector("#gem-run")!
+  const jump = root.querySelector<HTMLInputElement>("#jump-tick")!
+  const playhead = root.querySelector<HTMLInputElement>("#playhead")!
+  const play = root.querySelector<HTMLButtonElement>("[data-play]")!
+  const result = root.querySelector("[data-result]")!
+  const tick = root.querySelector("[data-tick]")!
+  const runner = root.querySelector("[data-runner]")!
+  const shadow = root.querySelector("[data-shadow]")!
+  const ground = Number(root.querySelector<SVGSVGElement>(".level")!.dataset.ground)
+  const jewels = Array.from(root.querySelectorAll<SVGGElement>("[data-gem]"), node => ({
+    node,
+    x: Number(node.dataset.gem),
+    burst: node.querySelector<SVGPathElement>(".burst")!,
+    pickup: -1
+  }))
+
+  let frames: ReturnType<typeof simulate>
+  const end = Number(playhead.max)
+  const clock = Tick.driver(Run.spec.clock)
+  let animation: number | undefined
+
+  function fillTrack(slider: HTMLInputElement) {
+    const min = Number(slider.min)
+    const progress = (slider.valueAsNumber - min) / (Number(slider.max) - min)
+    slider.style.setProperty("--progress", progress * 100 + "%")
   }
-  window.addEventListener("pagehide", e => { if (!e.persisted) void stop() })
+
+  function seek(index: number) {
+    const { model } = frames[index]
+    playhead.valueAsNumber = index
+    fillTrack(playhead)
+    playhead.setAttribute("aria-valuetext", `Tick ${index} of ${end}, ${model.collected.length} of ${gems.length} gems collected`)
+    tick.textContent = String(index)
+    runner.setAttribute("transform", `translate(${model.x} ${ground - model.height})`)
+    shadow.setAttribute("cx", String(model.x))
+    shadow.setAttribute("rx", String(9 - model.height / 10))
+    for (const { node, pickup, burst } of jewels) {
+      const age = index - pickup
+      const hit = pickup >= 0 && age >= 0
+      node.classList.toggle("collected", hit)
+      if (hit && age < 12) {
+        burst.setAttribute("transform", `scale(${1 + age / 12})`)
+        burst.style.opacity = String(1 - age / 12)
+      } else burst.style.opacity = "0"
+    }
+  }
+
+  function pause() {
+    if (animation !== undefined) cancelAnimationFrame(animation)
+    animation = undefined
+    play.removeAttribute("data-playing")
+    play.querySelector("span")!.textContent = playhead.valueAsNumber === end ? "Replay" : "Play"
+  }
+
+  function advance(now: number) {
+    const next = Math.min(end, playhead.valueAsNumber + clock.advance(now).steps)
+    if (next !== playhead.valueAsNumber) seek(next)
+    if (next === end) pause()
+    else animation = requestAnimationFrame(advance)
+  }
+
+  function plan() {
+    frames = simulate(jump.valueAsNumber)
+    fillTrack(jump)
+    const score = frames[end].model.collected.length
+    root.querySelector("[data-argument]")!.textContent = jump.value
+    root.querySelector("output")!.textContent = jump.value
+    result.textContent = `${score}/${gems.length} gems`
+    result.classList.toggle("perfect", score === gems.length)
+    jump.setAttribute("aria-valuetext", `Tick ${jump.value}, ${score} of ${gems.length} gems`)
+    const path = frames.map(({ model }) => model.x + "," + (ground - model.height))
+    root.querySelector("#trajectory")!.setAttribute("points", path.join(" "))
+    for (const jewel of jewels) {
+      jewel.pickup = frames.findIndex(frame => frame.model.collected.includes(jewel.x))
+      jewel.node.classList.toggle("on-path", jewel.pickup >= 0)
+    }
+    seek(playhead.valueAsNumber === end ? 0 : playhead.valueAsNumber)
+    pause()
+  }
+
+  play.addEventListener("click", () => {
+    if (animation !== undefined) return pause()
+    if (playhead.valueAsNumber === end) seek(0)
+    clock.reset()
+    play.setAttribute("data-playing", "")
+    play.querySelector("span")!.textContent = "Pause"
+    animation = requestAnimationFrame(advance)
+  })
+  jump.addEventListener("input", plan)
+  playhead.addEventListener("input", () => {
+    seek(playhead.valueAsNumber)
+    pause()
+  })
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    jump.value = jump.defaultValue
+    playhead.value = playhead.defaultValue
+    plan()
+  })
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause() })
+  plan()
 </script>
+
 <style>
-  .demo {
-    background:var(--panel) url(/clearing-day.png) top / 100% auto no-repeat;
-    color:var(--text); clip-path:var(--step-cut); image-rendering:pixelated;
+  .level {
+    display:block; width:100%; background:url(/clearing-day.png) top / 100% auto no-repeat;
+    image-rendering:pixelated;
   }
-  :global([data-theme="dark"]) .demo { background-color:#191b3a; background-image:url(/clearing.png); color:#e0e0ff; }
-  canvas { display:block; width:100%; height:auto; }
-  :global([data-theme="light"]) canvas {
-    filter:drop-shadow(1px 1px #c16a1e) drop-shadow(-1px 1px #c16a1e) drop-shadow(0 -1px #ee942d);
+  :global([data-theme="dark"]) .level { background-image:url(/clearing.png); }
+  .soil { fill:light-dark(#5e4766,#241f48); }
+  .turf { fill:light-dark(#339971,#396485); }
+  .tips { fill:light-dark(#a4f183,#75dabc); }
+  .shine, .collected image, .collected .shine, .burst { opacity:0; }
+  .on-path:not(.collected) .shine { opacity:1; }
+  .perfect { color:var(--teal); font-weight:700; }
+  .panel { padding:.7rem 1.2rem 1rem; }
+  .row {
+    display:grid; grid-template-columns:6rem minmax(0, 1fr) 4.25rem; align-items:center;
+    column-gap:.75rem; font-size:.87rem; font-weight:550;
   }
-  canvas:focus-visible { outline:3px solid var(--highlight); outline-offset:-5px; }
-  .demo div {
-    display:flex; align-items:center; justify-content:space-between; text-align:center;
-    padding:.7rem 1rem; gap:.5rem; font-size:.88rem; line-height:1.3; border-top:1px solid var(--edge);
+  .row + .row { margin-top:.35rem; }
+  .time, output { text-align:right; font:var(--mono); }
+  output { color:var(--accent); }
+  input { width:100%; height:2.35rem; margin:0; color:var(--accent); }
+  #playhead, [data-tick] { color:var(--teal); }
+  @media (forced-colors:none) {
+    input {
+      appearance:none;
+      background:linear-gradient(90deg,currentColor var(--progress,0%),light-dark(#cfcee2,#5d6089) 0) center / 100% 5px no-repeat;
+    }
+    input::-webkit-slider-thumb {
+      appearance:none; width:1rem; height:1rem; background:currentColor;
+      border-radius:3px; box-shadow:0 0 0 2px var(--surface);
+    }
+    input::-moz-range-thumb {
+      width:1rem; height:1rem; border:0; background:currentColor;
+      border-radius:3px; box-shadow:0 0 0 2px var(--surface);
+    }
   }
   button {
-    display:grid; place-items:center; cursor:pointer; min-width:3.35rem; min-height:2.75rem;
-    border:2px solid #aba0f2; border-bottom:4px solid #8b7ed3; border-radius:4px;
-    color:light-dark(var(--accent),#fff9ed); background:light-dark(white,#383376); touch-action:none; user-select:none;
+    display:flex; align-items:center; justify-content:center; gap:.35rem;
+    padding:.5rem; min-height:2.45rem; cursor:pointer; border:none; border-radius:5px;
+    font:600 .85rem/1.3 var(--sl-font); background:var(--accent); color:var(--surface);
   }
-  button:first-child :global(svg) { transform:rotate(180deg); }
-  button:hover { background:light-dark(var(--tint),#534991); }
-  button:active { background:var(--gold); border-color:#ffb952; color:var(--night); transform:translateY(2px); }
-  button:focus-visible { outline-color:var(--highlight); }
+  button:hover { background:var(--ink); }
+  button[data-playing] :global(svg:first-child), button:not([data-playing]) svg:nth-child(2) { display:none; }
+  @container (max-width: 27rem) {
+    .panel { padding:.6rem .75rem .8rem; }
+    .row { grid-template-columns:5.25rem minmax(0,1fr) 4rem; column-gap:.45rem; font-size:.8rem; }
+    button, .time, output { font-size:.79rem; }
+  }
 </style>

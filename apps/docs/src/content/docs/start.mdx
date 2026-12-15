@@ -1,17 +1,18 @@
 ---
 title: Getting started
-description: Build a small TypeScript game with a fixed clock, keyboard controls and a Canvas renderer.
+description: Build a gem runner in TypeScript. Preview a jump, test the score and play the same scene with live input.
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
 
 import { Code } from "@astrojs/starlight/components"
 import game from "../../first-game.ts?raw"
 import Sample from "../../components/Sample.astro"
 
-A scene describes how your game changes on each tick. A host connects that scene to a clock, a display and input devices. You'll build both here.
-
-Focus the canvas and hold **←** or **→**. On a touch screen, hold either button.
+Can you collect all three gems in one jump? Adjust **Jump at tick** to move the dotted path. Press **Play**, then drag the playback slider to rewind.
 
 <Sample />
+
+Every time you change the jump, Arcadekit simulates all 144 steps, or **ticks**, to predict the path and score. You'll write the rules once in a **scene** and use it for the preview, a test and a game with live controls.
 
 ## Get the alpha
 
@@ -37,46 +38,70 @@ pnpm add ../arcadekit-1.0.0-alpha.0.tgz effect@4.2.1
 
 Create `src/game.ts` with the code below. This is the same file the demo imports.
 
+Each tick lasts 1/60 of a second and moves the runner two pixels to the right. A jump gives the runner an upward speed (`vy`), then gravity pulls it down. Each gem has a unique `x` position, so the scene uses that position to remember which gems it has collected.
+
 <Code code={game} lang="ts" title="src/game.ts" />
 
-The scene runs at 60 ticks per second. An input of `1` moves the ball right at 120 pixels per second, so one tick adds two pixels to `x`. The view interpolates between committed positions when the display refreshes between ticks.
+## Test a jump
 
-## Mount the game
+`simulate(38)` starts a fresh run and presses jump for exactly one tick. Each call to `Run.step` returns a new state, so you can inspect any tick by its index. That's how the playback slider can move backwards.
 
-Replace `src/main.ts` with this entry point. Interrupting the Effect fiber releases the animation loop and input listeners when Vite replaces the module.
-
-```ts
-import { mount } from "./game"
-
-const canvas = document.createElement("canvas")
-document.querySelector("#app")!.replaceChildren(canvas)
-const stop = mount(canvas)
-if (import.meta.hot) import.meta.hot.dispose(stop)
-```
-
-Run `pnpm dev`, open the URL Vite prints and click the canvas to give it keyboard focus.
-
-## Check a tick without a browser
-
-The rules also work without a display. In a test, give the scene exactly one input sample and inspect the committed model.
+Set [the jump](#gem-run) to tick **48** and drag playback to tick **72**. By then the runner has collected two gems. Save this test as `src/game.test.ts` to check that moment and the final score.
 
 ```ts
 import { expect, it } from "vitest"
-import { Run } from "./game"
+import { simulate } from "./game"
 
-it("moves two pixels to the right in one tick", () => {
-  const start = Run.initial({})
-  const frame = Run.step(start, { input: { move: 1 } })
-  expect(frame.state.model.x).toBe(162)
+it("collects all three gems by jumping ten ticks later", () => {
+  const early = simulate(38)
+  const onTime = simulate(48)
+
+  expect(early.at(-1)!.model.collected).toEqual([160])
+  expect(onTime[72].model.collected).toEqual([128, 160])
+  expect(onTime.at(-1)!.model.collected).toEqual([128, 160, 192])
 })
 ```
 
-To run the test, install `vitest` with `pnpm add -D vitest`, save the snippet as `src/game.test.ts` and run `pnpm exec vitest run`.
+Run the test with `pnpm add -D vitest` followed by `pnpm exec vitest run`. You can test the whole course before creating a canvas.
+
+## Play with live input
+
+Replace `src/main.ts` with this entry point. `BrowserHost` samples the keyboard, mouse or touch screen on each tick. This Canvas view draws simple shapes so you can run it without downloading any artwork.
+
+```ts
+import { Effect, Fiber } from "effect"
+import { Input } from "arcadekit"
+import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Run, gems } from "./game"
+
+const screen = Canvas.scene(Run).make({
+  size: [320, 84],
+  bindings: { jump: Input.any(Input.key("Space"), Input.mouse(), Input.touch()) },
+  view: (h, { model }) => [
+    h.rect("sky", { x: 0, y: 0, width: 320, height: 84, fill: "#201c45" }),
+    h.rect("grass", { x: 0, y: 72, width: 320, height: 12, fill: "#347772" }),
+    ...gems.filter(g => !model.collected.includes(g.x)).map(g =>
+      h.circle(String(g.x), { x: g.x, y: 64 - g.height, radius: 5, fill: "#50ddbf" })
+    ),
+    h.rect("runner", {
+      x: model.x - 8, y: 56 - model.height, width: 16, height: 16, fill: "#ffda62"
+    })
+  ]
+})
+
+const canvas = document.createElement("canvas")
+document.querySelector("#app")!.replaceChildren(canvas)
+const game = Effect.runFork(BrowserHost.run(screen, {}, canvas))
+if (import.meta.hot) import.meta.hot.dispose(() => Effect.runPromise(Fiber.interrupt(game)))
+```
+
+Run `pnpm dev` and open the URL Vite prints. Click or tap the canvas to jump, or focus it and press **Space**. The runner starts another lap after reaching the finish.
+
+The Effect fiber owns the game loop. Interrupting it when Vite replaces the module releases the input listeners and stops the clock.
 
 ## Where to go next
 
 - [Scenes and rendering](/guides/scene/) explains how to separate rules from presentation.
-- [Decisions and facts](/guides/actions/) adds actions with typed outcomes.
-- [Reroute a courier](/guides/navigation/) by changing the cost of a tile.
-- [Compare easing curves](/guides/timeline/) by dragging a single slider.
+- [Input and local multiplayer](/guides/input/) covers gamepads, rebinding and one-shot actions.
+- [Replay and debug a run](/guides/replay/) shows how to record live input and branch from a checkpoint.
 - [Scene API](/api/core/scene/) lists the full signatures and transition helpers.
