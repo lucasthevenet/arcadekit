@@ -109,4 +109,6 @@ Import `Rooms` and `SessionAuth` from `arcadekit/rooms` to match verified player
 
 Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `ServerHost` as `replication` or to `Rooms.open` as `server.replication`.
 
+Import `Story`, `Property`, `Devices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/testing.ts) runs the same checks in Node and a browser.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.
