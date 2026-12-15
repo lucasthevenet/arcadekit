@@ -28,6 +28,7 @@ npm run example:progression
 npm run example:turns
 npm run example:timers
 npm run example:constraints
+npm run example:animation
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -71,6 +72,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Bell Walk](examples/constraints.ts) builds `dist/constraints.html`. Hold an arrow key, A/D or an on-screen arrow to walk the hiker up two steps. Push the hanging bell and walk back through its swing. R resets the trail.
 
+[Puffin Post](examples/animation.ts) builds `dist/animation.html`. Tap the scene or press Space when the letter is in the striped zone. A marker at the top of the jump checks whether the puffin caught the letter.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -102,6 +105,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/quests` | Quest prerequisites, objective counts, abandonment and reward claims |
 | `arcadekit/progression` | XP thresholds, level unlocks, ranked skills, prerequisites and refunds |
 | `arcadekit/turns` | Rounds, sequential and simultaneous phases, initiative and tick deadlines |
+| `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1488,6 +1492,35 @@ The solver retains joints while both bodies stay unchanged. Replacing a body's c
 Call `frame.moveCharacter(entity, displacement, options)` on the last physics frame from a motion system. It returns an Effect `Option` with the safe movement, grounded flag and collisions. Missing or stale references return `None`. Use a kinematic body and divide the movement by `dt` to write its next velocity. The query ignores sensors and never applies impulses. Options include `offset`, `up`, `step`, `snap`, `slide`, slope limits, groups and a body to exclude.
 
 Run `npm run test:constraints` to resume a mid-swing Node checkpoint in Chromium. `npm run bench:constraints` runs the hiker for 600 ticks and verifies the restored solver.
+
+## Clips and animation state
+
+Use `Animation.sheet` for a grid of sprites. Its `frame(index)` returns a zero-based pixel region as `[x, y, width, height]` for PixiJS, vgpu or a custom view. The sheet accepts optional pixel spacing and margins.
+
+```ts
+import { Animation } from "arcadekit/animation"
+
+const sheet = Animation.sheet({ width: 32, height: 48, columns: 4, rows: 2 })
+const Bird = Animation.define({
+  name: "Bird", sheet, initial: "Idle",
+  clips: {
+    Idle: { frames: [0, 1], ticks: 8, on: { Jump: { to: "Fly", blend: 3 } } },
+    Fly: { frames: [2, 3, { frame: 4, ticks: 6 }], ticks: 3,
+      markers: [{ tick: 6, name: "Peak" }], next: "Idle" }
+  }
+})
+const flying = Bird.send(Bird.initial(), "Jump")
+const { state, markers } = Bird.step(flying)
+const poses = Bird.sample(state).map(p => ({ region: sheet.frame(p.frame), weight: p.weight }))
+```
+
+Store `Bird.schema` in a model or ECS value component. Clips loop by default. Set `loop: false` to hold the final frame or specify `next` to transition automatically. `send` follows a named transition on the current clip. `play` selects a clip directly and accepts `blend` in ticks and `restart` to replay the same clip.
+
+Call `step` once per tick. Markers run from tick 1 through the duration, including the final tick before a loop or transition. `completed` names the clip on its last tick. `finished` reports a held final pose. Use `Bird.signal` and `Bird.marker` in typed actions and events.
+
+`sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values in a view.
+
+Run `npm run test:animation` for cross-runtime replay and `npm run bench:animation` to step and sample 512 birds.
 
 ## 2D physics and collisions
 
