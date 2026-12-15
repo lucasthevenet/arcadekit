@@ -36,6 +36,7 @@ npm run example:lighting
 npm run example:particles
 npm run example:quality
 npm run example:accessibility
+npm run example:commands
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -95,6 +96,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Bell Garden](examples/accessibility.ts) builds `dist/accessibility.html`. Play a melody in English or Arabic with sound on or off.
 
+[Trail Radio](examples/commands.ts) builds `dist/commands.html`. Change routes to cancel a forecast or disconnect a simulated radio feed.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -129,6 +132,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/particles` | Fixed-capacity emitters, GPU batch writers and fading trails |
 | `arcadekit/quality` | Renderer capability selection, adaptive resolution and frustum culling |
 | `arcadekit/accessibility` | Scoped DOM preferences, focus, captions, translations and haptics |
+| `arcadekit/commands` | Typed Effect services, request concurrency and keyed streams |
 | `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
 | `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
 | `arcadekit/camera` | 2D follow, minimaps, split screens and 3D picking |
@@ -1688,6 +1692,32 @@ const menu = (root: HTMLElement) => Effect.gen(function*() {
 Run the menu in a scope. Mount on a dedicated root to own its language, direction, `--text-scale`, safe-area variables, data attributes and a polite live region. Apply text scaling and motion or contrast rules in CSS. `ui.read()` reflects media queries until overridden by `ui.update`. Announce meaningful changes. Native buttons retain Tab and Enter behavior. Feed the active menu one gamepad sample per frame with `buttons.gamepad(pad)`. Use `BrowserInput` profiles for gameplay remapping.
 
 `Locale.define` checks placeholder names. Text, number and plural helpers use the chosen catalog locale. `Captions.track(cues).at(time)` returns overlapping cues with inclusive starts and exclusive ends. Use the same units for both. Call `Haptics.pulse` from an input gesture with explicit opt-in. Unavailable hardware returns false. Run `npm run test:accessibility` for keyboard, simulated controller and RTL checks and `npm run bench:accessibility` for formatting.
+
+## Commands and subscriptions
+
+```ts
+import { Command } from "arcadekit/commands"
+import { Effect, Schema } from "effect"
+
+class Load extends Command.Service<Load>()("menu/Load", {
+  args: { id: Schema.String }, success: Schema.String, error: Schema.Literal("Offline")
+}) {}
+const live = Load.toLayer(({ id }) => Effect.succeed("Loaded " + id))
+const menu = Effect.gen(function*() {
+  const owner = yield* Command.open<string>(message => console.log(message))
+  yield* owner.run(Load.make({ id: "orchard" }).pipe(
+    Command.latest("selection"),
+    Command.match({ onSuccess: title => title, onFailure: reason => reason })
+  ))
+  yield* Effect.never
+}).pipe(Effect.scoped, Effect.provide(live))
+```
+
+Keep the providing Layer alive for the lifetime of the owner. Acquire one owner inside `Scene.resources` for each scene instance or in an overlay scope. Its synchronous receiver handles local messages. Send gameplay changes through the session's recorded actions at the point of acceptance. Replay does not rerun requests. `Command.make(name, effect)` handles inline work. `Command.Service` checks declared argument and response schemas. Map typed failures with `Command.match` before dispatch. Use `onDefect` to report unexpected defects.
+
+Within a key, `latest` invalidates older replies, `serial` waits for prior cleanup, `dropWhileBusy` returns `"dropped"` during an active request and `parallel(key, { limit })` bounds active work. The owner rejects overflow with `Command.Full`. `cancel(key)` invalidates queued and active requests. `owner.subscriptions([Subscription.make(key, stream)])` reconciles a complete list. A retained key preserves its original subscription, so include changing dependencies in the key. Scope closure interrupts the work and prevents late delivery.
+
+Run `npm run test:commands` for interactive races and `npm run bench:commands` for dispatch throughput.
 
 ## 2D physics and collisions
 
