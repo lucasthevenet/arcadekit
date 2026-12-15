@@ -19,3 +19,9 @@ const run = BrowserHost.run(screen, {}, canvas)
 Use `Three.game(game)` for scene stacks. The browser host owns the clock, input and renderer lifetime. `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
 Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quaternion`. For a pose from `arcadekit/physics3d`, pass `{ position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)) }` using `Vec3` and `Quat` from `arcadekit/math`.
+
+## Lighting and post-processing
+
+Enable `Three.configure({ shadows: true, graph })`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. Model instances accept named `morphs` weights. `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances.
+
+`RenderGraph.define(passes, output)` orders named scene and shader passes. Each shader maps sampler uniforms to preceding passes and defines `vec4 shade(vec2 uv)` in GLSL. The renderer manages scaled targets, shader materials and context restoration. Standalone users of `RenderGraph.open` must dispose the instance. See [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/lighting.ts) for a shared scene texture and a quarter-resolution halo.

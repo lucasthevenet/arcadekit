@@ -1,11 +1,16 @@
 import * as T from "three"
 import { clone } from "three/addons/utils/SkeletonUtils.js"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
+import * as RenderGraph from "./RenderGraph.js"
 import type { Model } from "./gltf.js"
 
 export { gltf, type Model } from "./gltf.js"
 
 export interface Settings extends WebGL.Options {
+  readonly graph?: RenderGraph.Plan
+  readonly shadows?: boolean
+  /** Caller-owned environment map for physical materials. */
+  readonly environment?: T.Texture
   /** Runs once per visible panel, after reconciliation and before presentation. */
   readonly beforeRender?: (scene: T.Scene, camera: T.Camera, renderer: T.WebGLRenderer) => void
 }
@@ -19,6 +24,8 @@ export interface Transform {
   readonly scale?: number | Vec3
   readonly visible?: boolean
   readonly renderOrder?: number
+  readonly castShadow?: boolean
+  readonly receiveShadow?: boolean
 }
 
 export interface Camera extends Transform {
@@ -32,6 +39,8 @@ export interface Camera extends Transform {
 }
 
 export interface Light extends Transform {
+  readonly shadowBias?: number
+  readonly shadowSize?: number
   readonly color?: number
   readonly intensity?: number
 }
@@ -39,8 +48,28 @@ export interface Light extends Transform {
 export interface Shape extends Transform {
   readonly color?: number
   readonly lit?: boolean
+  readonly roughness?: number
+  readonly metalness?: number
+  readonly emissive?: number
   readonly opacity?: number
   readonly wireframe?: boolean
+}
+
+export interface ModelProps extends Transform {
+  readonly morphs?: Readonly<Record<string, number>>
+}
+
+/** Select one distance band. Thresholds are inclusive and must start at zero. */
+export function lod<A>(distance: number, bands: readonly (readonly [number, A])[]): A {
+  if (!Number.isFinite(distance) || distance < 0 || bands[0]?.[0] !== 0) throw new RangeError("Invalid LOD distance")
+  let value = bands[0][1]
+  let last = -1
+  for (const [threshold, next] of bands) {
+    if (!Number.isFinite(threshold) || threshold <= last) throw new RangeError("Unordered LOD bands")
+    if (distance >= threshold) value = next
+    last = threshold
+  }
+  return value
 }
 
 type Material = T.Material | T.Material[]
@@ -53,7 +82,7 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
   | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
       readonly count: number; readonly write: Write }
-  | { readonly _tag: "Model"; readonly props: Transform; readonly model: Model }
+  | { readonly _tag: "Model"; readonly props: ModelProps; readonly model: Model }
 )
 
 export interface Draw {
@@ -69,7 +98,7 @@ export interface Draw {
   readonly sphere: (key: string, props?: Shape) => Node
   readonly plane: (key: string, props?: Shape) => Node
   readonly mesh: (key: string, geometry: T.BufferGeometry, material: Material, props?: Transform) => Node
-  readonly model: (key: string, model: Model, props?: Transform) => Node
+  readonly model: (key: string, model: Model, props?: ModelProps) => Node
   /** Write one transformation per instance. The scratch matrix is reused and reset to identity. */
   readonly instances: (key: string, geometry: T.BufferGeometry, material: Material,
     count: number, write: Write, props?: Transform) => Node
@@ -106,6 +135,8 @@ function transform(object: T.Object3D, props: Transform) {
   const scale = props.scale ?? 1
   if (typeof scale === "number") object.scale.setScalar(scale)
   else object.scale.set(...scale)
+  object.castShadow = props.castShadow ?? false
+  object.receiveShadow = props.receiveShadow ?? false
   object.visible = props.visible ?? true
   object.renderOrder = props.renderOrder ?? 0
 }
@@ -173,6 +204,16 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
         if (next._tag !== "Ambient" && next._tag !== "Directional" && next._tag !== "Point") return
         light.color.setHex(next.props.color ?? 0xffffff)
         light.intensity = next.props.intensity ?? 1
+        if (!(light instanceof T.AmbientLight)) {
+          const size = next.props.shadowSize ?? 512
+          if (!Number.isSafeInteger(size) || size < 1) throw new RangeError("Invalid shadow resolution")
+          light.shadow.bias = next.props.shadowBias ?? 0
+          if (light.shadow.mapSize.x !== size) {
+            light.shadow.map?.dispose()
+            light.shadow.map = null
+            light.shadow.mapSize.set(size, size)
+          }
+        }
         if (next._tag === "Directional" && !next.props.position) light.position.y = 1
       }
       release = () => light.dispose()
@@ -195,6 +236,11 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
         if (material.transparent !== (material.opacity < 1)) {
           material.transparent = material.opacity < 1
           material.needsUpdate = true
+        }
+        if (material instanceof T.MeshStandardMaterial) {
+          material.roughness = next.props.roughness ?? 1
+          material.metalness = next.props.metalness ?? 0
+          material.emissive.setHex(next.props.emissive ?? 0)
         }
         material.wireframe = next.props.wireframe ?? false
       }
@@ -231,6 +277,24 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       const copy = clone(node.model.scene)
       object = new T.Group().add(copy)
       compatible = next => next._tag === "Model" && next.model === node.model
+      const meshes: { mesh: T.Mesh; cast: boolean; receive: boolean; weights: number[] }[] = []
+      copy.traverse(child => {
+        if (child instanceof T.Mesh) meshes.push({
+          mesh: child, cast: child.castShadow, receive: child.receiveShadow,
+          weights: child.morphTargetInfluences?.slice() ?? []
+        })
+      })
+      update = next => {
+        if (next._tag !== "Model") return
+        for (const { mesh, cast, receive, weights } of meshes) {
+          mesh.castShadow = next.props.castShadow ?? cast
+          mesh.receiveShadow = next.props.receiveShadow ?? receive
+          if (!mesh.morphTargetInfluences || !mesh.morphTargetDictionary) continue
+          for (const [name, index] of Object.entries(mesh.morphTargetDictionary)) {
+            mesh.morphTargetInfluences[index] = next.props.morphs?.[name] ?? weights[index] ?? 0
+          }
+        }
+      }
       release = () => copy.traverse(child => {
         if (child instanceof T.SkinnedMesh) child.skeleton.dispose()
         if (child instanceof T.InstancedMesh) child.dispose()
@@ -279,6 +343,7 @@ export function configure(settings: Settings = {}): Builder {
     open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
       const panels = Retained.layers<Node, ReturnType<typeof layer>>(layer)
       let current = size
+      let graph: ReturnType<typeof RenderGraph.open> | undefined
       function create() {
         const device = new T.WebGLRenderer({
           canvas, antialias: settings.antialias ?? false,
@@ -289,6 +354,8 @@ export function configure(settings: Settings = {}): Builder {
           device.setClearColor(settings.background ?? 0)
           device.setPixelRatio(ratio)
           device.setSize(...current, false)
+          device.shadowMap.enabled = settings.shadows ?? false
+          if (settings.graph) graph = RenderGraph.open(settings.graph)
           return device
         } catch (cause) {
           device.dispose()
@@ -300,6 +367,8 @@ export function configure(settings: Settings = {}): Builder {
       // Disposing those listeners after restoration would delete obsolete GL handles.
       function clear() {
         panels.clear()
+        graph?.dispose()
+        graph = undefined
         device?.dispose()
         device = undefined
       }
@@ -308,15 +377,21 @@ export function configure(settings: Settings = {}): Builder {
           current = size
           device?.setSize(...size, false)
         },
-        present(batches) {
+        present(batches, _focus, time) {
           const renderer = device ??= create()
-          renderer.clear()
-          panels.sync(batches, (panel, batch, index) => {
+          const views: { scene: T.Scene; camera: T.Camera }[] = []
+          panels.sync(batches, (panel, batch) => {
             const camera = panel.update(batch.nodes, current[0] / current[1])
-            if (index > 0) renderer.clearDepth()
+            if (settings.environment) panel.scene.environment = settings.environment
             settings.beforeRender?.(panel.scene, camera, renderer)
-            renderer.render(panel.scene, camera)
+            views.push({ scene: panel.scene, camera })
           })
+          const render = () => views.forEach(({ scene, camera }, index) => {
+            if (index > 0) renderer.clearDepth()
+            renderer.render(scene, camera)
+          })
+          if (graph) graph.render(renderer, render, time / 1000)
+          else { renderer.clear(); render() }
         },
         reset: clear,
         destroy: clear
