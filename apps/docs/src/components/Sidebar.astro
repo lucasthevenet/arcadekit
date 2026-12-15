@@ -1,0 +1,30 @@
+---
+import StarlightSidebar from "@astrojs/starlight/components/Sidebar.astro"
+import { areaFor, areas } from "../catalog.ts"
+
+const active = areaFor(Astro.url.pathname)
+---
+<ul aria-label="Documentation sections" class="areas">
+  {Object.values(areas).map(area => (
+    <li>
+      <a href={area.href} aria-current={area === active ? "location" : undefined}>
+        <img src={`/icons/${area.icon}.png`} width="22" height="22" alt="" />
+        {area.label}
+      </a>
+    </li>
+  ))}
+</ul>
+<StarlightSidebar />
+
+<style>
+  .areas {
+    margin:0; padding:0 0 1rem; list-style:none; border-bottom:1px solid var(--edge);
+    display:grid; gap:.2rem;
+  }
+  .areas a {
+    display:flex; gap:.7rem; align-items:center; text-decoration:none;
+    min-height:2.6rem; padding:.45rem .65rem; font-size:.96rem; font-weight:560; line-height:1.35;
+  }
+  .areas a[aria-current] { background:var(--tint); color:var(--accent); font-weight:680; }
+  img { image-rendering:pixelated; }
+</style>

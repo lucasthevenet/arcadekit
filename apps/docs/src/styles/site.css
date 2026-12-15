@@ -157,17 +157,18 @@ html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:n
 .pagination-links .link-title { font-size:1rem; font-weight:600; }
 .pagination-links a:hover { border-color:var(--accent); color:var(--accent); }
 
-/* Guide categories share the illustrations used for the home page topics. */
-.sidebar-content details:has(a[href="/start/"]) { --badge:url(/icons/flag.png); }
-.sidebar-content details:has(a[href="/guides/scene/"]) { --badge:url(/icons/pad.png); }
-.sidebar-content details:has(a[href="/guides/ecs/"]) { --badge:url(/icons/blocks.png); }
-.sidebar-content details:has(a[href="/guides/renderers/"]) { --badge:url(/icons/island.png); }
-.sidebar-content details:has(a[href="/guides/inventory/"]) { --badge:url(/icons/gem.png); }
-.sidebar-content details:has(a[href="/guides/save/"]) { --badge:url(/icons/save.png); }
-.sidebar-content details:has(a[href="/guides/multiplayer/"]) { --badge:url(/icons/heart.png); }
-.sidebar-content details:has(a[href="/guides/testing/"]) { --badge:url(/icons/bug.png); }
+/* The guide index and sidebar share the same pixel art. */
+.sidebar-content details:has(a[href="/onboarding/"]) { --badge:url(/icons/heart.png); }
+.sidebar-content details:has(a[href="/start/"]) { --badge:url(/icons/gem.png); }
+:is(.sidebar-content details, .guide-index section):has(a[href="/guides/scene/"]) { --badge:url(/icons/pad.png); }
+:is(.sidebar-content details, .guide-index section):has(a[href="/guides/ecs/"]) { --badge:url(/icons/blocks.png); }
+:is(.sidebar-content details, .guide-index section):has(a[href="/guides/renderers/"]) { --badge:url(/icons/island.png); }
+:is(.sidebar-content details, .guide-index section):has(a[href="/guides/inventory/"]) { --badge:url(/icons/gem.png); }
+:is(.sidebar-content details, .guide-index section):has(a[href="/guides/save/"]) { --badge:url(/icons/save.png); }
+:is(.sidebar-content details, .guide-index section):has(a[href="/guides/multiplayer/"]) { --badge:url(/icons/heart.png); }
+:is(.sidebar-content details, .guide-index section):has(a[href="/guides/testing/"]) { --badge:url(/icons/bug.png); }
 .sidebar-content summary .large { display:flex; align-items:center; gap:.6rem; font-size:.95rem; font-weight:655; }
-.sidebar-content details:has(a:is([href="/start/"],[href^="/guides/"])) .large::before {
+.sidebar-content details:has(a:is([href="/start/"],[href="/onboarding/"],[href^="/guides/"])) .large::before {
   content:""; flex:none; width:1.35rem; height:1.35rem;
   image-rendering:pixelated; background:center/contain no-repeat var(--badge);
 }
@@ -176,6 +177,7 @@ html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:n
 }
 .sidebar-content summary:hover .large { color:var(--accent); }
 .sidebar-content a { border-radius:3px; padding-block:.39rem; font-weight:460; color:var(--text); }
+.sidebar-content a.large { font-size:.95rem; font-weight:655; }
 .sidebar-content a:hover { color:var(--accent); background:var(--surface); }
 .sidebar-content a[data-interactive] { display:flex; align-items:center; gap:.45rem; }
 .sidebar-content a[data-interactive]::after {
@@ -187,6 +189,10 @@ html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:n
 }
 .sidebar-content details > ul { margin-top:.42rem; }
 .sidebar-content ul ul li { margin-inline-start:1.12rem; }
+.sl-steps > li::before {
+  border-radius:4px; color:var(--accent); background:var(--tint); box-shadow:0 2px var(--rim);
+  font:1.65rem/var(--bullet-size) var(--display);
+}
 #starlight__on-this-page { font:1.7rem/1.2 var(--display); font-size-adjust:var(--display-adjust); }
 starlight-toc a { color:var(--text); overflow-wrap:anywhere; }
 starlight-toc a[aria-current="true"] { color:var(--accent); font-weight:650; }

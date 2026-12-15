@@ -1,10 +1,15 @@
 import { defineRouteMiddleware } from "@astrojs/starlight/route-data"
+import { areaFor } from "./catalog.ts"
 
-// Keep the navigation focused. The header and Start here group connect both trees.
 export const onRequest = defineRouteMiddleware(({ locals, url }) => {
   const route = locals.starlightRoute
-  const api = url.pathname.startsWith("/api/")
-  route.sidebar = route.sidebar.filter(item =>
-    item.label === "Start here" || /^(?:@arcadekit\/|arcadekit)/.test(item.label) === api
-  )
+  const area = areaFor(url.pathname)
+  const group = route.sidebar.find(item => item.label === area?.label)
+  route.sidebar = group?.type === "group" ? group.entries : []
+
+  // Starlight calculates pagination from the entire tree before middleware runs.
+  for (const direction of ["prev", "next"] as const) {
+    const link = route.pagination[direction]
+    if (link && areaFor(link.href) !== area) route.pagination[direction] = undefined
+  }
 })

@@ -2,17 +2,14 @@
 import Search from "@astrojs/starlight/components/Search.astro"
 import SocialIcons from "@astrojs/starlight/components/SocialIcons.astro"
 import ThemeSelect from "@astrojs/starlight/components/ThemeSelect.astro"
+import { areaFor, areas } from "../catalog.ts"
 const path = Astro.url.pathname
-const links = [
-  ["/start/", "Guides", path.startsWith("/guides/") || path === "/start/"],
-  ["/api/", "API Reference", path.startsWith("/api/")],
-  ["/examples/", "Examples", path === "/examples/"]
-] as const
 ---
 <div class="ak-bar">
   <a href="/" class="ak-logo"><img src="/mark.svg" alt="" width="38" height="34" />Arcadekit</a>
-  <nav aria-label="Sections">
-    {links.map(([href, name, current]) => <a href={href} aria-current={current ? "page" : undefined}>{name}</a>)}
+  <nav aria-label="Main">
+    <a href={areas.onboarding.href} aria-current={areaFor(path) ? "location" : undefined}>Docs</a>
+    <a href="/examples/" aria-current={path === "/examples/" ? "page" : undefined}>Examples</a>
   </nav>
   <div class="utilities">
     <Search />
@@ -47,14 +44,19 @@ const links = [
     .git { padding-inline-start:.8rem; }
     nav a { font-size:.9rem; }
   }
-  @media(max-width:55rem) {
-    nav { display:none; }
+  @media(max-width:49.99rem) {
+    :global([data-has-sidebar]) nav { display:none; }
+    .ak-bar { gap:1.25rem; }
   }
-  @media(max-width:31rem) {
+  @media(max-width:34rem) {
     .utilities { gap:.5rem; } .ak-bar { gap:.38rem; }
     .git { padding:0; border:0; }
     .ak-logo { font-size:2.08rem; gap:.42rem; }
     .ak-logo img { width:1.9rem; }
-    :global([data-has-sidebar]) .git { display:none; }
+    :global([data-has-sidebar]) .git, nav a:last-child { display:none; }
+    nav { margin-inline-start:auto; }
+    .utilities { margin-inline-start:.1rem; }
+    :global([data-has-sidebar]) .utilities { margin-inline-start:auto; }
   }
+  @media(max-width:23rem) { .git { display:none; } }
 </style>

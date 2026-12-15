@@ -1,4 +1,16 @@
-// Sidebar groups in reading order. Guide filenames supply the URL slugs.
+export const areas = {
+  onboarding: { label: "Onboarding", href: "/onboarding/", icon: "flag" },
+  guides: { label: "Guides", href: "/guides/", icon: "island" },
+  reference: { label: "Reference", href: "/api/", icon: "blocks" }
+} as const
+
+export function areaFor(path: string) {
+  // Keep existing links to the first game working.
+  if (path === "/start/") return areas.onboarding
+  return Object.values(areas).find(area => path.startsWith(area.href))
+}
+
+// Guide groups in reading order. Guide filenames supply the URL slugs.
 export const sections = {
   "Game loop": [
     "scene", "actions", "input", "game", "composition", "time", "commands"

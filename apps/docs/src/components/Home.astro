@@ -26,7 +26,7 @@ const paths = [
         <h1 id="_top">Build games<br/>with <span>Effect.</span></h1>
         <p>Arcadekit is a TypeScript toolkit for web games. Compose scenes, run deterministic simulations, and share game logic between browser and server.</p>
         <div class="actions">
-          <a class="primary" href="/start/">Get started <Pixel name="arrow" /></a>
+          <a class="primary" href="/onboarding/">Get started <Pixel name="arrow" /></a>
           <a href="/api/"><Pixel name="code" />API Reference</a>
         </div>
       </div>
@@ -35,7 +35,7 @@ const paths = [
   </section>
   <section class="explore">
     <div class="heading">
-      <h2>Explore the toolkit</h2>
+      <h2><a href="/guides/">Explore the guides <Pixel name="arrow" /></a></h2>
       <a href="/examples/"><Pixel name="play" size={18} />Play examples</a>
     </div>
     <div class="tiles">
@@ -162,7 +162,8 @@ const paths = [
   .vista { width:108%; max-width:none; height:auto; margin-inline-start:-2%; pointer-events:none; }
   .explore { padding-block:2.2rem 5rem; }
   .heading, .art, .heading a { display:flex; align-items:center; justify-content:space-between; }
-  .heading a { font-weight:560; color:var(--highlight); font-size:1rem; gap:.46rem; }
+  .heading > a { font-weight:560; color:var(--highlight); font-size:1rem; gap:.46rem; }
+  .heading h2 a { gap:.45rem; }
   .heading a:hover { text-decoration:underline; text-underline-offset:.23em; }
   h2 { font:clamp(2.4rem,3.75vw,3.55rem)/1 var(--display); font-size-adjust:var(--display-adjust); color:inherit; }
   .tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:1.25rem; margin-top:1.6rem; }
@@ -228,7 +229,8 @@ const paths = [
     .tiles { grid-template-columns:1fr; gap:1rem; margin-top:1.32rem; }
     .tile { padding:1.3rem 1.4rem 1.55rem; }
     .tile img { width:2.63rem; height:2.63rem; }
-    .heading a { font-size:.86rem; gap:.25rem; }
+    .heading > a { font-size:.86rem; gap:.25rem; }
+    .heading h2 :global(svg) { display:none; }
     h2 { font-size:clamp(1.9rem,7.9vw,2.5rem); }
     h3 { margin-top:.82rem; }
     footer { gap:1.1rem; font-size:.83rem; }
@@ -236,7 +238,7 @@ const paths = [
   @media(max-width:23.5rem) {
     .actions a { padding:0 .76rem; font-size:.9rem; }
     .actions :global(svg),.heading a :global(svg),footer :global(svg) { display:none; }
-    .heading a { font-size:.78rem; }
+    .heading > a { font-size:.78rem; }
     h2 { font-size:1.72rem; }
   }
 </style>

@@ -1,20 +1,20 @@
 ---
 import PageTitle from "@astrojs/starlight/components/PageTitle.astro"
 import Pixel from "./Pixel.astro"
+import { areaFor } from "../catalog.ts"
 
 const { sidebar } = Astro.locals.starlightRoute
 const path = Astro.url.pathname
-const api = path.startsWith("/api/")
-const nested = path.startsWith("/guides/") || (api && path !== "/api/")
-const group = nested && sidebar.find(item =>
+const area = areaFor(path)
+const group = area && path !== area.href && sidebar.find(item =>
   item.type === "group" && item.entries.some(child => child.type === "link" && child.isCurrent)
 )
-const icon = api ? "blocks" : path === "/examples/" ? "pad" : "flag"
+const icon = area?.icon ?? (path === "/examples/" ? "pad" : "flag")
 ---
 <div class="title">
   {group && (
     <div class="trail" data-pagefind-ignore>
-      <a href={api ? "/api/" : "/start/"}>{api ? "API Reference" : "Guides"}</a>
+      <a href={area.href}>{area.label}</a>
       <Pixel name="play" size={12} />
       <span>{group.label}</span>
     </div>
