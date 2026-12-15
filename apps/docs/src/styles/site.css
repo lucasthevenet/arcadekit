@@ -172,8 +172,8 @@ html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:n
   content:""; flex:none; width:1.35rem; height:1.35rem;
   image-rendering:pixelated; background:center/contain no-repeat var(--badge);
 }
-.sidebar-content details:has(a[href^="/api/"]:not([href="/api/"])) .large {
-  font:570 .85rem/1.6 var(--sl-font-mono); letter-spacing:-.035em;
+.sidebar-content .top-level a[href^="/api/"]:not([href="/api/"]) {
+  font:520 .85rem/1.55 var(--sl-font-mono); letter-spacing:-.025em;
 }
 .sidebar-content summary:hover .large { color:var(--accent); }
 .sidebar-content a { border-radius:3px; padding-block:.39rem; font-weight:460; color:var(--text); }

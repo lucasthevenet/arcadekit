@@ -1,39 +1,79 @@
 ---
 import { Icon } from "@astrojs/starlight/components"
+import Pixel from "./Pixel.astro"
+import { moduleGroups, packageGroups, packageModules, packages, packageSlug, type Manifest } from "../packages.ts"
 import modules from "../generated/modules.json"
-const byEntry = Map.groupBy(modules, m => m.specifier)
+
+interface Props { name?: string }
+const current = packages.find(pkg => pkg.name === Astro.props.name)
+const groups: { label: string; lists: { pkg?: Manifest; items: typeof modules }[] }[] = current
+  ? moduleGroups(current.name, modules).map(({ label, items }) => ({ label, lists: [{ pkg: undefined, items }] }))
+  : packageGroups.map(({ label, packages }) => ({
+      label,
+      lists: packages.map(pkg => ({ pkg, items: packageModules(pkg.name, modules) }))
+    }))
+const count = groups.flatMap(group => group.lists).reduce((sum, list) => sum + list.items.length, 0)
+const prompt = current ? "Filter modules and symbols" : "Search all packages"
 ---
+{current && <p>{current.description}.</p>}
 <div class="not-content finder" data-pagefind-ignore>
   <div class="field">
-    <label for="filter" class="sr-only">Filter modules and symbols</label>
+    <label for="filter" class="sr-only">{prompt}</label>
     <Icon name="magnifier" size="1.25rem" />
-    <input type="search" id="filter" placeholder="Filter by module or symbol" autocomplete="off" />
+    <input type="search" id="filter" placeholder={prompt} autocomplete="off" />
   </div>
-  <output for="filter" aria-live="polite">{modules.length} modules</output>
-  {Array.from(byEntry, ([name, list]) => (
+  <output for="filter" aria-live="polite">{current ? "v" + current.version : packages.length + " packages"} · {count} {count === 1 ? "module" : "modules"}</output>
+  {groups.map(({ label, lists }) => (
     <section>
-      <h2>{name}</h2>
-      <div class="modules">
-        {list.map(m => <a href={`/${m.slug}/`} data-symbols={JSON.stringify(m.symbols)}><span>{m.name}</span><small>{m.symbols.length}</small></a>)}
-      </div>
+      <h2>{label}</h2>
+      {lists.map(({ pkg, items }) => (
+        <div class="list">
+          {pkg && (
+            <a class="package" href={`/${packageSlug(pkg.name)}/`}>
+              <strong>{pkg.name}</strong>
+              <small>{items.length} {items.length === 1 ? "module" : "modules"}</small>
+              <span>{pkg.description}</span>
+              <Pixel name="arrow" size={19} />
+            </a>
+          )}
+          {Array.from(Map.groupBy(items, m => m.specifier), ([specifier, list]) => (
+            <div class="entry" hidden={!!pkg}>
+              <h3>{specifier}</h3>
+              <div class="modules">
+                {list.map(m => <a href={`/${m.slug}/`} data-symbols={JSON.stringify(m.symbols)}><span>{m.name}</span><small>{m.symbols.length}</small></a>)}
+              </div>
+            </div>
+          ))}
+        </div>
+      ))}
     </section>
   ))}
 </div>
+
 <script>
-  const field = document.querySelector<HTMLInputElement>("#filter")!
-  const catalog = Array.from(document.querySelectorAll<HTMLElement>(".finder section"), section => ({
-    section,
-    entries: Array.from(section.querySelectorAll("a"), link => ({
-      link, name: link.querySelector("span")!.textContent!, path: section.querySelector("h2")!.textContent!,
+  const finder = document.querySelector(".finder")!
+  const field = finder.querySelector("input")!
+  const output = finder.querySelector("output")!
+  const summary = output.textContent
+  const catalog = Array.from(finder.querySelectorAll<HTMLElement>(".entry"), entry => ({
+    entry, path: entry.querySelector("h3")!.textContent!,
+    links: Array.from(entry.querySelectorAll("a"), link => ({
+      link, name: link.querySelector("span")!.textContent!,
       symbols: JSON.parse(link.dataset.symbols!) as { name: string, id: string }[]
     }))
   }))
+  const index = !!finder.querySelector(".package")
+
   function search() {
     const term = field.value.trim().toLowerCase()
     let count = 0
-    for (const { section, entries } of catalog) {
+    for (const { entry, path, links } of catalog) {
+      if (index && !term) {
+        entry.hidden = true
+        continue
+      }
       let shown = 0
-      for (const { link, name, path, symbols } of entries) {
+      for (const { link, name, symbols } of links) {
         const all = (path + "/" + name).toLowerCase().includes(term)
         const hits = all ? symbols : symbols.filter(symbol => (name + "." + symbol.name).toLowerCase().includes(term))
         link.hidden = !hits.length
@@ -43,14 +83,21 @@ const byEntry = Map.groupBy(modules, m => m.specifier)
           link.querySelector("small")!.textContent = all ? String(hits.length) : hits.slice(0, 3).map(s => s.name).join(", ")
         }
       }
-      section.hidden = shown === 0
+      entry.hidden = shown === 0
       count += shown
     }
-    document.querySelector("output")!.textContent = count ? count + (count === 1 ? " module" : " modules") : "No matching modules. Try a shorter name."
+    for (const list of finder.querySelectorAll<HTMLElement>(".list")) {
+      list.hidden = !(index && !term) && !list.querySelector(".entry:not([hidden])")
+    }
+    for (const section of finder.querySelectorAll("section")) {
+      section.hidden = !section.querySelector(".list:not([hidden])")
+    }
+    output.textContent = !term ? summary : count ? count + (count === 1 ? " module" : " modules") : "No matching modules. Try a shorter name."
   }
   field.addEventListener("input", search)
   search()
 </script>
+
 <style>
   .field { position:relative; display:flex; align-items:center; }
   .field :global(svg) { position:absolute; inset-inline-start:1rem; color:var(--accent); }
@@ -61,17 +108,34 @@ const byEntry = Map.groupBy(modules, m => m.specifier)
   .finder input::placeholder { color:var(--text); opacity:1; }
   output { display:block; font:.83rem var(--sl-font-mono); margin-top:.95rem; }
   h2 {
-    display:flex; align-items:center; gap:1rem; font:640 1.03rem var(--sl-font-mono);
-    letter-spacing:-.035em; color:var(--ink); margin:2rem 0 1rem; overflow-wrap:anywhere;
+    display:flex; align-items:center; gap:1rem; font:2rem/1.1 var(--display);
+    color:var(--ink); margin:1.6rem 0 .8rem;
   }
   h2::after { content:""; flex:1; border-top:2px dotted var(--rim); }
+  .package {
+    display:grid; align-items:center; grid-template-columns:auto 1fr auto; gap:.25rem .9rem;
+    color:var(--ink); text-decoration:none; background:var(--panel); border:1px solid var(--rim);
+    box-shadow:0 3px var(--shade); border-radius:5px; padding:.75rem 1.1rem;
+  }
+  .list + .list { margin-top:.85rem; }
+  .package strong, h3 { font:640 1rem/1.6 var(--sl-font-mono); letter-spacing:-.03em; overflow-wrap:anywhere; }
+  .package small { justify-self:start; }
+  .package span { grid-column:1/3; color:var(--text); font-size:.91rem; line-height:1.5; }
+  .package :global(svg) { grid-area:1/3/3; color:var(--accent); }
+  h3 { color:var(--text); font-size:.9rem; margin:1rem 0 .6rem; }
   .modules { display:flex; gap:.8rem .67rem; flex-wrap:wrap; }
-  a:not([hidden]) {
+  .modules a:not([hidden]) {
     display:inline-flex; align-items:center; color:var(--ink); text-decoration:none; font-size:.95rem;
     gap:.72rem; padding:.42rem .68rem; border:1px solid var(--rim); border-radius:4px;
     background:var(--panel); box-shadow:0 3px var(--shade); font-weight:560; overflow-wrap:anywhere;
   }
   small { font:.76rem var(--sl-font-mono); color:var(--accent); background:var(--tint); border-radius:2px; padding:.18em .38em; }
-  a:hover { color:var(--accent); border-color:var(--accent); transform:translateY(-2px); }
+  a:hover, .modules a:not([hidden]):hover { color:var(--accent); border-color:var(--accent); transform:translateY(-2px); }
   a:active { transform:translateY(2px); box-shadow:none; }
+  @media(max-width:30rem) {
+    .package { grid-template-columns:1fr auto; padding:.8rem; }
+    .package span { grid-column:1/-1; }
+    .package small { grid-row:3; }
+    .package :global(svg) { grid-area:1/2; }
+  }
 </style>

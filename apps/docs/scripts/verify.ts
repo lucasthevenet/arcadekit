@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { parse, type DefaultTreeAdapterTypes } from "parse5"
 import { areaFor, areas, guides } from "../src/catalog.ts"
 import { games } from "../src/games.ts"
+import { packageModules, packages, packageSlug } from "../src/packages.ts"
 import modules from "../src/generated/modules.json" with { type: "json" }
 
 const origin = "https://docs.invalid"
@@ -15,6 +16,8 @@ const marked = new Set<string>()
 const interactive = new Set<string>()
 const currentPages = new Set<string>()
 const sectionLinks = new Map<string, string[]>()
+const referenceIndexes = new Map<string, Set<string>>([[areas.reference.href, new Set()]])
+for (const pkg of packages) referenceIndexes.set(`/${packageSlug(pkg.name)}/`, new Set())
 
 // Validate the rendered output, including Starlight's generated slugs and navigation.
 function inspect(path: string, node: DefaultTreeAdapterTypes.Node, nav?: "sections" | "sidebar") {
@@ -25,6 +28,7 @@ function inspect(path: string, node: DefaultTreeAdapterTypes.Node, nav?: "sectio
     if (node.tagName === "a") {
       const href = attr("href")!
       const area = areaFor(path)
+      if (nav === "sidebar" && href !== areas.reference.href && href !== path) referenceIndexes.get(path)?.add(href)
       if (nav === "sections") {
         const entries = sectionLinks.get(path) ?? []
         entries.push(href)
@@ -84,6 +88,16 @@ for (const path of headings.keys()) {
   if (interactive.has(path) !== marked.has(path)) problems.add("Interactive example and sidebar icon disagree on " + path)
 }
 for (const [id] of games) requireFile(`/play/${id}/`)
+for (const pkg of packages) {
+  const index = `/${packageSlug(pkg.name)}/`
+  requireFile(index)
+  if (!referenceIndexes.get(areas.reference.href)?.has(index)) problems.add("Missing package link " + index)
+  const expected = new Set(packageModules(pkg.name, modules).map(m => `/${m.slug}/`))
+  const actual = referenceIndexes.get(index)!
+  if (actual.size !== expected.size || [...expected].some(href => !actual.has(href))) {
+    problems.add("Incorrect module links in sidebar on " + index)
+  }
+}
 let total = 0
 for (const { slug, symbols } of modules) {
   const page = "/" + slug + "/"

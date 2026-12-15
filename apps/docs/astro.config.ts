@@ -3,9 +3,25 @@ import { unified } from "@astrojs/markdown-remark"
 import { defineConfig } from "astro/config"
 import { guideLinks } from "./scripts/guide-links.ts"
 import { areas, repository, sections } from "./src/catalog.ts"
+import { moduleGroups, packageGroups, packageSlug } from "./src/packages.ts"
 import modules from "./src/generated/modules.json"
 
-const byEntry = Map.groupBy(modules, item => item.specifier)
+const referenceCategories = packageGroups.map(({ label, packages }) => ({
+  label,
+  items: packages.map(({ name }) => ({
+    label: name,
+    items: [
+      packageSlug(name),
+      ...moduleGroups(name, modules).map(({ label, items }) => ({
+        label, collapsed: label !== "Modules",
+        items: items.map(m => ({
+          slug: m.slug,
+          badge: items.some(other => other !== m && other.name === m.name) ? m.topic : undefined
+        }))
+      }))
+    ]
+  }))
+}))
 
 export default defineConfig({
   site: process.env.DOCS_SITE || undefined,
@@ -51,12 +67,7 @@ export default defineConfig({
         },
         {
           label: areas.reference.label,
-          items: [
-            "api",
-            ...Array.from(byEntry, ([label, items]) => ({
-              label, collapsed: true, items: items.map(item => item.slug)
-            }))
-          ]
+          items: ["api", ...referenceCategories]
         }
       ]
     })
