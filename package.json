@@ -11,6 +11,7 @@
     "example:save": "npm run build:core && node examples/play-save.ts",
     "example:replay": "npm run build:core && node examples/play-replay.ts",
     "example:inspector": "npm run build:core && node examples/play-inspector.mjs",
+    "example:input": "npm run build:core && node examples/play-input.mjs",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -24,6 +25,7 @@
     "test:save": "npm run build:core && node test/save.mjs",
     "test:replay": "npm run build:core && node test/replay.mjs",
     "test:inspector": "npm run build:core && node test/inspector.mjs",
+    "test:input": "npm run example:input && node test/input.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },
   "devDependencies": {

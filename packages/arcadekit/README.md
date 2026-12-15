@@ -27,6 +27,26 @@ The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arc
 
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
+Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.
+
+```ts
+import { BrowserHost, Canvas } from "arcadekit/browser"
+
+const screen = Canvas.scene(Rink).make({
+  size: [320, 180],
+  bindings: {
+    steer: Input.strongest(
+      Input.keys("ArrowLeft", "ArrowRight"),
+      Input.analog(Input.gamepadAxis("LeftX"), { deadZone: 0.15 }),
+      Input.touchAxis("x")
+    )
+  },
+  view: (h, f) => h.circle("skater", { x: f.model.x, y: 90, radius: 8, fill: "teal" })
+})
+```
+
+Mount with `yield* BrowserHost.mountEffect(screen, {}, canvas)`. Use `handle.input.rebind` to change a binding or `yield* handle.input.context({})` to block controls until the enclosing scope closes. Use `Input.seats` to share a layout across local players. For custom loops, `BrowserInput.open` from `arcadekit/browser` gives you one scoped reader. Its `sample` effect returns the controls and ordered commands for one tick. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/input.ts) for a complete two-player example.
+
 Capture a single scene or a full match with `yield* handle.checkpoint`. Resume that JSON checkpoint with `yield* Game.restore(game, json)` headlessly or `yield* BrowserHost.restore(screen, json, canvas)` in the browser.
 
 Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings and checkpoints. Provide `IndexedDB.layer("my-game")` in the browser or `Save.memory` for headless tests. Writes check the slot revision and keep the previous value for recovery.

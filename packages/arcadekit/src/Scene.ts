@@ -28,6 +28,7 @@ export type InitialArgs<D extends Spec> = D extends { prepared: Schema.Constrain
   ? [options: { readonly prepared: Prepared<D>; readonly seed?: number }]
   : [options?: { readonly seed?: number; readonly prepared?: never }]
 export type Model<D extends Spec> = D["model"]["Type"]
+export type InputLayout<D extends Spec> = D extends { input: Input.Layout } ? D["input"] : Record<string, never>
 export type Controls<D extends Spec> = D extends { input: Input.Layout } ? Input.State<D["input"]> : Record<string, never>
 export type Actions<D extends Spec> = D extends { actions: readonly Action.Any[] } ? D["actions"][number] : never
 export type Events<D extends Spec> =

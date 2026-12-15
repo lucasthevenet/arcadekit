@@ -40,14 +40,8 @@ export interface Frame<D extends Scene.Spec> extends Scene.State<D> {
   readonly lerp: (read: (model: Scene.Model<D>) => number) => number
 }
 
-export type Bindings<D extends Scene.Spec> = {
-  readonly [K in keyof Scene.Controls<D>]?: Scene.Controls<D>[K] extends number ? Input.Keys : Input.Key
-}
-
-export interface Controls<D extends Scene.Spec> {
-  readonly bindings?: Bindings<D>
-  readonly onPress?: Readonly<Record<string, Scene.Intent<D>>>
-}
+export type Bindings<D extends Scene.Spec> = Input.Bindings<Scene.InputLayout<D>>
+export type Controls<D extends Scene.Spec> = Input.Profile<Scene.InputLayout<D>, Scene.Intent<D>>
 
 export interface Panel<D extends Scene.Spec, H, N, Extra = unknown> extends Controls<D> {
   readonly view: (h: H, frame: Frame<D> & Extra) => N | readonly N[]
@@ -65,7 +59,7 @@ export interface Screen<D extends Scene.Spec, E, R, H, N, F> extends View<D, H, 
 
 export type ScenePanel<D extends Scene.Spec, S extends Scene.Any, H, N, Extra = unknown> =
   Panel<D, H, N, Extra> & {
-    readonly onTransition?: Readonly<Record<string, Scene.Transition<S>>>
+    readonly onTransition?: Readonly<Record<string, Scene.Transition<S>>> | readonly Input.Trigger<Scene.Transition<S>>[]
   }
 
 export type Sources<S extends Scene.Any> = Partial<Record<S["spec"]["name"], Manifest.Entries>>
@@ -100,7 +94,7 @@ function validate<S extends Scene.Any, H, N>(scenes: readonly S[], layout: Layou
   for (const scene of scenes) {
     if (!Object.hasOwn(layout.views, scene.spec.name)) throw new TypeError(`Missing view for ${scene.spec.name}`)
     const panel = layout.views[scene.spec.name as keyof typeof layout.views] as ScenePanel<S["spec"], S, H, N>
-    for (const code of Object.keys(panel.onTransition ?? {})) {
+    for (const code of Array.isArray(panel.onTransition) ? [] : Object.keys(panel.onTransition ?? {})) {
       if (Object.hasOwn(panel.onPress ?? {}, code)) throw new TypeError(`Conflicting key binding ${code}`)
     }
   }
