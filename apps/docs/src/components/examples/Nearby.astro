@@ -1,0 +1,74 @@
+---
+import Example from "./Example.astro"
+import Controls from "./Controls.astro"
+import { center, nearby, points, radius } from "./nearby.ts"
+
+const found = nearby(center, radius)
+---
+<Example id="nearby" label="Find points inside a radius">
+  <Fragment slot="call"><b>index.within</b>(center, <span data-radius>{radius}</span>)</Fragment>
+  <div class="map">
+    <svg viewBox="0 0 320 108" tabindex="0" role="group" aria-label="Search center. Drag or use the arrow keys.">
+      <defs>
+        <pattern id="grid-dots" width="10" height="10" patternUnits="userSpaceOnUse">
+          <circle cx="5" cy="5" r=".6" fill="var(--rim)" />
+        </pattern>
+      </defs>
+      <rect width="320" height="108" fill="url(#grid-dots)" />
+      <circle data-range cx={center.x} cy={center.y} r={radius} fill="var(--tint)" fill-opacity=".72" stroke="var(--accent)" />
+      {points.map(({ x, y }, i) => (
+        <circle class="point" data-hit={String(found.has(i))} cx={x} cy={y} r="3.5" />
+      ))}
+      <path d="M-5 0H5M0 -5V5" stroke="var(--accent)" stroke-width="1.6" transform={`translate(${center.x} ${center.y})`} />
+    </svg>
+  </div>
+  <Controls>
+    <label for="radius">Radius</label>
+    <input id="radius" type="range" min="5" max="140" value={radius} />
+    <output><span class="sr-only">Center {center.x}, {center.y}. </span><b>{found.size}</b> of {points.length} inside</output>
+  </Controls>
+</Example>
+
+<script>
+  import { Vec2 } from "arcadekit/math"
+  import { center, nearby } from "./nearby.ts"
+  import { mapInput } from "./map-input.ts"
+
+  const root = document.querySelector("#nearby")!
+  const svg = root.querySelector<SVGSVGElement>("svg[tabindex]")!
+  const range = svg.querySelector("[data-range]")!
+  const points = svg.querySelectorAll(".point")
+  const slider = root.querySelector("input")!
+  let point = center
+
+  function draw(p: Vec2.Vec2) {
+    const { width, height } = svg.viewBox.baseVal
+    const x = Math.max(0, Math.min(width, p.x))
+    const y = Math.max(0, Math.min(height, p.y))
+    point = Vec2.make(x, y)
+    const found = nearby(point, slider.valueAsNumber)
+    range.setAttribute("cx", String(x))
+    range.setAttribute("cy", String(y))
+    range.setAttribute("r", slider.value)
+    svg.querySelector("path")!.setAttribute("transform", `translate(${x} ${y})`)
+    points.forEach((dot, i) => dot.setAttribute("data-hit", String(found.has(i))))
+    root.querySelector("[data-radius]")!.textContent = slider.value
+    root.querySelector("output span")!.textContent = `Center ${x}, ${y}. `
+    root.querySelector("output b")!.textContent = String(found.size)
+  }
+  mapInput(svg, () => point, draw)
+  slider.addEventListener("input", () => draw(point))
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    slider.value = slider.defaultValue
+    draw(center)
+  })
+</script>
+
+<style>
+  .map { padding:.75rem; }
+  svg { display:block; width:100%; cursor:crosshair; touch-action:none; border-radius:5px; overflow:hidden; }
+  .point { stroke:var(--text); fill:var(--surface); }
+  .point[data-hit="true"] { stroke:var(--teal); fill:var(--teal); }
+  output { text-align:right; min-width:13ch; }
+  [data-radius] { color:var(--accent); }
+</style>

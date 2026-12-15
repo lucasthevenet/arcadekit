@@ -1,0 +1,79 @@
+---
+import { response } from "./analog.ts"
+import Example from "./Example.astro"
+
+const zone = 0.15
+const stick = 0.5
+const { points, sample } = response(zone)
+const value = sample(stick)
+---
+<Example id="analog" label="Gamepad response curve">
+  <Fragment slot="call"><b>Input.analog</b>(stick, options)</Fragment>
+  <div class="graph">
+    <svg viewBox="-4 -4 208 108" aria-hidden="true">
+      <rect x={100 - zone * 100} width={zone * 200} height="100" fill="var(--tint)" />
+      <path d="M0 50h200M100 0v100" stroke="var(--rim)" />
+      <path d="M0 100L200 0" stroke="var(--rim)" stroke-dasharray="3 3" />
+      <polyline points={points} stroke="var(--accent)" stroke-width="2" fill="none" />
+      <circle cx={100 + stick * 100} cy={50 - value * 50} r="3.75" fill="var(--teal)" stroke="var(--surface)" />
+    </svg>
+    <output>steer <b>{value.toFixed(3)}</b></output>
+  </div>
+  <div class="settings">
+    <label>Stick <input type="range" value={stick} min="-1" max="1" step="0.01" /><span aria-hidden="true">{stick.toFixed(2)}</span></label>
+    <label>Dead zone <input type="range" value={zone} min="0" max="0.75" step="0.01" /><span aria-hidden="true">{zone.toFixed(2)}</span></label>
+  </div>
+</Example>
+
+<script>
+  import { response } from "./analog.ts"
+
+  const root = document.querySelector("#analog")!
+  const [stick, zone] = root.querySelectorAll("input")
+  const band = root.querySelector("rect")!
+  const point = root.querySelector("circle")!
+  let curve = response(zone.valueAsNumber)
+
+  function draw() {
+    const x = stick.valueAsNumber
+    const steer = curve.sample(x)
+    point.setAttribute("cx", String(100 + x * 100))
+    point.setAttribute("cy", String(50 - steer * 50))
+    root.querySelector("output b")!.textContent = steer.toFixed(3)
+    stick.nextElementSibling!.textContent = x.toFixed(2)
+  }
+
+  function updateCurve() {
+    const width = zone.valueAsNumber
+    curve = response(width)
+    zone.nextElementSibling!.textContent = width.toFixed(2)
+    band.setAttribute("x", String(100 - width * 100))
+    band.setAttribute("width", String(width * 200))
+    root.querySelector("polyline")!.setAttribute("points", curve.points)
+    draw()
+  }
+
+  stick.addEventListener("input", draw)
+  zone.addEventListener("input", updateCurve)
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    stick.value = stick.defaultValue
+    zone.value = zone.defaultValue
+    updateCurve()
+  })
+</script>
+
+<style>
+  .graph { display:flex; align-items:center; justify-content:center; gap:8cqi; padding:1rem; }
+  svg { width:60%; max-width:18rem; overflow:visible; }
+  output { display:grid; font:var(--mono); }
+  output b { color:var(--teal); font-size:clamp(1.1rem,4.5cqi,1.55rem); min-width:6ch; }
+  .settings { display:grid; gap:.25rem; padding:.7rem 1.25rem; border-top:1px solid var(--edge); }
+  label { display:grid; align-items:center; grid-template-columns:5.5rem 1fr 5ch; font-size:.87rem; gap:.7rem; }
+  input { margin:0; height:2rem; }
+  label span { font:var(--mono); color:var(--ink); text-align:right; }
+  @container (max-width: 26rem) {
+    .settings { padding:.6rem .85rem; }
+    label { grid-template-columns:4.4rem 1fr 5ch; font-size:.8rem; }
+    label span { font-size:.8rem; }
+  }
+</style>

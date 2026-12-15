@@ -1,0 +1,130 @@
+---
+import Example from "./Example.astro"
+import Controls from "./Controls.astro"
+import { Bird } from "./bird.ts"
+
+const wings = [
+  "M5 12h7v3H9v1H5z", "M5 13h7v2H9v2H5z", "M4 15h8v2H8v2H4z",
+  "M1 9h6v1h3v1h2v4H6v-1H3v-2H1z", "M5 2h3v2h2v3h2v7H8v-2H6V9H5z"
+]
+---
+<Example id="bird-clip" label="Step through a bird's jump animation">
+  <Fragment slot="call"><b>Bird.sample</b>(state)</Fragment>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      {wings.map((wing, i) => (
+        <g id={`bird-${i}`} transform={`translate(0 ${[0, 1, 2, -1, -2][i]})`}>
+          <path fill="#da7925" d="M8 18h2v3H8zm5 0h2v3h-2zM18 10h4v3h-4z" />
+          <path fill="#6146bb" d="M2 13h4v-2h4V8h2V6h5v2h2v7h-2v2h-2v2H7v-2H5v-1H2z" />
+          <path fill="#a28aff" d="M6 12h5V9h2V7h4v2h1v6h-3v2H7z" />
+          <path fill="#f7efd6" d="M11 14h6v2h-2v2H9v-2h2z" />
+          <path fill="#211844" d="M15 9h2v2h-2z" />
+          <path fill="#ffcb48" d="M19 10h3v1h-3z" />
+          <path fill="#5b46b8" d={wing} transform="translate(0 1)" />
+          <path fill="#78cced" d={wing} />
+        </g>
+      ))}
+    </defs>
+  </svg>
+  <div class="display">
+    <svg class="preview" viewBox="0 0 24 24" aria-hidden="true">
+      {wings.map((_, i) => <use href={`#bird-${i}`} opacity={i === 0 ? 1 : 0} />)}
+    </svg>
+    <div class="strip" aria-hidden="true">
+      {wings.map((_, i) => (
+        <div data-frame={i} data-active={i === 0 || undefined}>
+          <svg viewBox="0 0 24 24"><use href={`#bird-${i}`} /></svg>
+          {i}
+        </div>
+      ))}
+    </div>
+    <output>Idle · frame 0</output>
+  </div>
+  <Controls>
+    <button type="button" class="primary" data-play>Jump</button>
+    <input type="range" aria-label="Jump tick" min="0" max={Bird.duration("Fly")} value="0" />
+    <span class="tick">Tick <b>0</b></span>
+  </Controls>
+</Example>
+
+<script>
+  import { Bird } from "./bird.ts"
+
+  const root = document.querySelector("#bird-clip")!
+  const slider = root.querySelector("input")!
+  const play = root.querySelector<HTMLButtonElement>("[data-play]")!
+  const cells = root.querySelectorAll("[data-frame]")
+  const layers = root.querySelectorAll(".preview use")
+  const output = root.querySelector("output")!
+  let timer: number | undefined
+
+  // Retain every tick so that scrubbing backwards also restores the exact marker list.
+  const jump = [Bird.step(Bird.send(Bird.initial(), "Jump"))]
+  while (jump.length < Bird.duration("Fly")) jump.push(Bird.step(jump[jump.length - 1].state))
+
+  function draw(tick: number) {
+    const frame = jump[tick - 1]
+    const state = frame?.state ?? Bird.initial()
+    const poses = Bird.sample(state)
+    cells.forEach((cell, i) => {
+      const weight = poses.find(p => p.frame === i)?.weight ?? 0
+      cell.toggleAttribute("data-active", weight > 0)
+      layers[i].setAttribute("opacity", String(weight))
+    })
+    const numbers = poses.map(p => p.frame).join(" + ")
+    const marker = frame?.markers.length ? " · " + frame.markers.join(", ") : ""
+    output.textContent = `${state.clip} · frame ${numbers}${marker}`
+    slider.valueAsNumber = tick
+    root.querySelector(".tick b")!.textContent = String(tick)
+  }
+
+  function pause() {
+    window.clearInterval(timer)
+    timer = undefined
+    play.textContent = "Jump"
+  }
+  play.addEventListener("click", () => {
+    if (timer !== undefined) return pause()
+    if (slider.valueAsNumber === jump.length) draw(0)
+    play.textContent = "Pause"
+    timer = window.setInterval(() => {
+      draw(slider.valueAsNumber + 1)
+      if (slider.valueAsNumber === jump.length) pause()
+    }, 180)
+  })
+  slider.addEventListener("input", () => {
+    pause()
+    draw(slider.valueAsNumber)
+  })
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    pause()
+    draw(0)
+  })
+  window.addEventListener("pagehide", pause)
+</script>
+
+<style>
+  .display {
+    display:grid; grid-template-columns:min(19cqi,7rem) auto; justify-content:center;
+    align-items:center; column-gap:5cqi; row-gap:.75rem; padding:1.3rem 1rem;
+    font:var(--mono); text-align:center;
+  }
+  .preview { grid-row:span 2; }
+  svg { width:100%; shape-rendering:crispEdges; }
+  .strip { display:flex; gap:.45rem; }
+  [data-frame] {
+    width:min(11.5cqi,4rem); border:1px solid var(--edge); border-radius:5px;
+    padding:.2rem; background:var(--panel); font-size:.8rem;
+  }
+  [data-frame] svg { display:block; }
+  [data-active] { border-color:var(--accent); background:var(--tint); color:var(--accent); }
+  output { color:var(--ink); }
+  .tick { font:var(--mono); min-width:7ch; text-align:right; }
+  button { min-width:5rem; }
+  @container (max-width: 26rem) {
+    .display { padding:1.15rem .75rem; row-gap:.55rem; font-size:.75rem; }
+    .preview { grid-row:auto; }
+    .strip { gap:.25rem; }
+    output { grid-column:span 2; }
+  }
+</style>

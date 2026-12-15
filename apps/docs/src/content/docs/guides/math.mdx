@@ -1,7 +1,10 @@
 ---
 title: "Math and spatial queries"
 topics: [math, spatial]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
+
+import Nearby from "../../../components/examples/Nearby.astro"
 
 ```ts
 import { Option, pipe } from "effect"
@@ -48,6 +51,10 @@ Use `Transform2D.world(view, entity)` for a single chain. `hierarchy(view)` reso
 Packed locals store translation and the columns of the linear transform. Assign `local.x` directly in a writing query. `fromMatrix` accepts affine matrices, including shear and reflections. Removing a parent detaches its children. Reparenting an existing entity preserves the local value by default. With `keepWorld: true`, the new local is computed from the current world matrices and requires an invertible destination. The parent link and local change together at the phase boundary. For other component writes that must take effect alongside structural edits, use `world.set(entity, component, value, { defer: true })`.
 
 ## Build an index
+
+Drag the crosshair or use the arrow keys to move the search center. Each dot is a point in a spatial grid. Adjust the radius to see which points `index.within` returns, including those exactly on the circle.
+
+<Nearby />
 
 ```ts
 const entries = tree.bounds(Bounds2.fromCenter(Vec2.zero, Vec2.make(2, 2)))

@@ -1,0 +1,89 @@
+---
+import { project, start, zoom } from "./camera.ts"
+import Example from "./Example.astro"
+import Controls from "./Controls.astro"
+
+const { frame, transform } = project(start, zoom)
+const landmarks = [
+  ["heart", 34, 29], ["gem", 81, 75], ["flag", 121, 55],
+  ["save", 161, 43], ["island", 205, 79]
+] as const
+---
+<Example id="camera-view" label="Explore a camera's visible bounds">
+  <Fragment slot="call"><b>camera.worldToScreen</b>(point)</Fragment>
+  <div class="pair">
+    <div>
+      <span>World</span>
+      <svg viewBox="0 0 240 120" tabindex="0" role="group" aria-label="Camera center. Drag or use the arrow keys.">
+        <defs>
+          <pattern id="world-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M20 0H0V20" fill="none" stroke="var(--edge)" />
+          </pattern>
+          <g id="landmarks">
+            <rect width="240" height="120" fill="url(#world-grid)" />
+            <polyline points={landmarks.map(([, x, y]) => `${x},${y}`).join(" ")} fill="none" stroke="var(--rim)" stroke-width="1.5" stroke-dasharray="3 3" />
+            {landmarks.map(([icon, x, y]) => (
+              <image href={`/icons/${icon}.png`} x={x - 9} y={y - 9} width="18" height="18" />
+            ))}
+          </g>
+        </defs>
+        <use href="#landmarks" />
+        <rect data-frame {...frame} stroke="var(--accent)" fill="var(--accent)" fill-opacity=".1" stroke-width="1.5" />
+      </svg>
+    </div>
+    <div>
+      <span>Screen</span>
+      <svg viewBox="0 0 240 120" aria-hidden="true">
+        <use data-screen href="#landmarks" transform={transform} />
+      </svg>
+    </div>
+  </div>
+  <Controls>
+    <label for="camera-zoom">Zoom</label>
+    <input id="camera-zoom" type="range" min="1" max="4" step=".25" value={zoom} />
+    <output><b>{zoom.toFixed(2)}×</b><span class="sr-only"> Center {start.x}, {start.y}</span></output>
+  </Controls>
+</Example>
+
+<script>
+  import type { Vec2 } from "arcadekit/math"
+  import { project, start } from "./camera.ts"
+  import { mapInput } from "./map-input.ts"
+
+  const root = document.querySelector("#camera-view")!
+  const world = root.querySelector<SVGSVGElement>("svg[tabindex]")!
+  const frame = root.querySelector("[data-frame]")!
+  const screen = root.querySelector("[data-screen]")!
+  const slider = root.querySelector("input")!
+  let center = start
+
+  function draw(p: Vec2.Vec2) {
+    const view = project(p, slider.valueAsNumber)
+    center = view.center
+    for (const [key, value] of Object.entries(view.frame)) frame.setAttribute(key, String(value))
+    screen.setAttribute("transform", view.transform)
+    root.querySelector("output b")!.textContent = slider.valueAsNumber.toFixed(2) + "×"
+    root.querySelector("output span")!.textContent = ` Center ${Math.round(center.x)}, ${Math.round(center.y)}`
+  }
+  mapInput(world, () => center, draw)
+  slider.addEventListener("input", () => draw(center))
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    slider.value = slider.defaultValue
+    draw(start)
+  })
+</script>
+
+<style>
+  .pair { display:grid; grid-template-columns:1fr 1fr; padding:1rem 1.25rem 1.25rem; gap:1rem; }
+  .pair div { display:grid; gap:.55rem; font:var(--mono); }
+  svg {
+    display:block; width:100%; overflow:hidden; border-radius:5px;
+    background:var(--panel); box-shadow:0 0 0 1px var(--edge);
+  }
+  svg[tabindex] { cursor:crosshair; touch-action:none; }
+  image { image-rendering:pixelated; }
+  @container (max-width: 27rem) {
+    .pair { padding:.8rem; gap:.6rem; }
+    .pair div { font-size:.78rem; }
+  }
+</style>

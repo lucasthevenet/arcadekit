@@ -1,0 +1,113 @@
+---
+import Example from "./Example.astro"
+import Controls from "./Controls.astro"
+import { Pack } from "./pottery.ts"
+const pack = Pack.initial({ Clay: 4, Mold: 1 })
+---
+<Example id="crafting" label="Craft cups from clay">
+  <Fragment slot="call"><b>Pottery.craft</b>(pack, "Fire", <span data-batch>1</span>)</Fragment>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      <g id="item-Clay">
+        <path fill="#863f3b" d="M2 10h3V7h3V5h8v2h3v3h3v9H2z" />
+        <path fill="#d76748" d="M3 11h3v-1h12v1h3v6H3z" />
+        <path fill="#ffac6a" d="M5 11V9h3V7h8v2h3v2zM4 13h5v2H4z" />
+        <path fill="#b44c3d" d="M13 15h5v2h-5z" />
+      </g>
+      <g id="item-Mold">
+        <path fill="#544788" d="M2 7h3V4h14v3h3v11h-3v2H5v-2H2z" />
+        <path fill="#9987db" d="M4 10h16v7H4z" />
+        <path fill="#cfc5ff" d="M3 7h3V5h12v2h3v5H3z" />
+        <path fill="#544788" d="M7 8h2V7h6v1h2v2H7zM5 14h3v3H5z" />
+      </g>
+      <g id="item-Cup">
+        <path fill="#27677c" d="M2 5h15v2h5v8h-6v2h-2v3H6v-3H4v-2H2zm15 4v4h3V9z" fill-rule="evenodd" />
+        <path fill="#72cecd" d="M3 7h13v7h-2v2h-2v2H7v-2H5v-2H3z" />
+        <path fill="#d8ffeb" d="M3 6h13v2H3zM5 9h2v4H5z" />
+        <path fill="#349aab" d="M13 9h3v5h-3zM8 15h6v2H8z" />
+      </g>
+    </defs>
+  </svg>
+  <div class="slots">
+    {pack.slots.map((slot, i) => (
+      <div class="slot" aria-label={`Slot ${i + 1}`}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <use href={slot ? "#item-" + slot.item : undefined} />
+        </svg>
+        <span>{slot ? `${slot.item} × ${slot.quantity}` : "Empty"}</span>
+      </div>
+    ))}
+  </div>
+  <output>2 clay + 1 reusable mold → 1 cup</output>
+  <Controls>
+    <button type="button" data-add>+2 clay</button>
+    <button type="button" data-fire="1" class="primary">Fire 1 cup</button>
+    <button type="button" data-fire="2">Fire 2 cups</button>
+  </Controls>
+</Example>
+
+<script>
+  import { Result } from "effect"
+  import { Pack, Pottery } from "./pottery.ts"
+
+  const root = document.querySelector("#crafting")!
+  const output = root.querySelector("output")!
+  const recipe = output.textContent
+  const initial = Pack.initial({ Clay: 4, Mold: 1 })
+  let pack = initial
+
+  function draw(message: string, error = false) {
+    root.querySelectorAll(".slot").forEach((node, i) => {
+      const slot = pack.slots[i]
+      const icon = node.querySelector("use")!
+      if (slot) icon.setAttribute("href", "#item-" + slot.item)
+      else icon.removeAttribute("href")
+      node.querySelector("span")!.textContent = slot ? `${slot.item} × ${slot.quantity}` : "Empty"
+    })
+    output.toggleAttribute("data-error", error)
+    output.textContent = message
+  }
+
+  function apply(change: ReturnType<typeof Pack.add>, message: string) {
+    if (Result.isSuccess(change)) {
+      pack = change.success
+      draw(message)
+      return
+    }
+    const reason = change.failure
+    if (reason._tag === "MissingItem") {
+      draw(`Need ${reason.needed} ${reason.item.toLowerCase()}, only ${reason.available} left.`, true)
+    } else {
+      draw("No space for the full batch.", true)
+    }
+  }
+
+  root.querySelectorAll<HTMLButtonElement>("[data-fire]").forEach(button => button.addEventListener("click", () => {
+    const count = Number(button.dataset.fire)
+    root.querySelector("[data-batch]")!.textContent = String(count)
+    apply(Pottery.craft(pack, "Fire", count), `Fired ${count === 1 ? "1 cup" : "2 cups"}. The mold stays.`)
+  }))
+  root.querySelector("[data-add]")!.addEventListener("click", () => {
+    apply(Pack.add(pack, { Clay: 2 }), "Added 2 clay.")
+  })
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    pack = initial
+    root.querySelector("[data-batch]")!.textContent = "1"
+    draw(recipe)
+  })
+</script>
+
+<style>
+  .slots { display:flex; gap:clamp(.5rem,2.5cqi,1.2rem); justify-content:center; padding:1.4rem .6rem 1rem; }
+  .slot {
+    display:grid; justify-items:center; gap:.3rem; width:min(28cqi,7.5rem);
+    padding:.8rem .2rem; background:var(--panel); border:1px solid var(--edge);
+    border-radius:6px; font:var(--mono); font-size:clamp(.7rem,3.4cqi,.86rem);
+  }
+  .slot svg { width:min(14cqi,3.25rem); shape-rendering:crispEdges; }
+  .slot:has(use[href]) { color:var(--ink); }
+  .slot:has(use:not([href])) { background:none; border-style:dashed; border-color:var(--rim); }
+  output { display:block; text-align:center; padding:0 .65rem 1.15rem; font-size:.9rem; }
+  [data-error] { color:var(--orange); }
+  [data-batch] { color:var(--accent); }
+</style>

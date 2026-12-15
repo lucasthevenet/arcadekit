@@ -1,7 +1,14 @@
 ---
 title: "A first scene"
 topics: [core, browser]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
+
+import SceneStep from "../../../components/examples/SceneStep.astro"
+
+A scene advances one tick at a time. Choose **Right** and step once. At 60 ticks per second, a speed of 120 pixels per second moves the skater two pixels. Choose **Still** to advance the clock without moving.
+
+<SceneStep />
 
 ```ts
 import { Schema } from "effect"

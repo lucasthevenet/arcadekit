@@ -1,0 +1,95 @@
+---
+import Example from "./Example.astro"
+import Controls from "./Controls.astro"
+import { Sky } from "./sky.ts"
+---
+<Example id="weather" label="Weather statechart">
+  <Fragment slot="call"><b>Sky.matches</b>(state, "Wet") → <span data-wet>{String(Sky.matches(Sky.initial(), "Wet"))}</span></Fragment>
+  <div class="chart">
+    <div class="node" data-mode="Sunny" data-active>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#ec9a31" d="M11 1h2v4h-2zm0 18h2v4h-2zM1 11h4v2H1zm18 0h4v2h-4zM4 4h3v3H4zm13 0h3v3h-3zM4 17h3v3H4zm13 0h3v3h-3zM9 6h6v2h2v2h1v5h-2v2H8v-2H6v-5h1V8h2z" />
+        <path fill="#ffda62" d="M9 7h6v2h2v4h-2v2H9v-2H7V9h2z" />
+      </svg>
+      Sunny
+    </div>
+    <span aria-hidden="true">⇄</span>
+    <div class="wet" data-mode="Wet">
+      <span>Wet</span>
+      {["Rain", "Drizzle"].map(mode => (
+        <div class="node" data-mode={mode}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill={mode === "Rain" ? "#7764ce" : "#8599d9"} d="M2 9h2V7h4V4h2V3h6v2h2v3h3v2h1v4H2z" />
+            <path fill={mode === "Rain" ? "#b4a1ff" : "#bddafb"} d="M3 9h2V7h4V5h2V4h4v2h2v3h3v3H3z" />
+            <path fill="#36abc8" d={mode === "Rain" ? "M5 16h2v5H5zm6 0h2v7h-2zm6 0h2v5h-2z" : "M6 16h2v2H6zm5 3h2v2h-2zm5-3h2v2h-2z"} />
+          </svg>
+          {mode}
+        </div>
+      ))}
+    </div>
+  </div>
+  <output>Sunny · waiting for a shower</output>
+  <Controls>
+    <button type="button" data-strength="1">Light rain</button>
+    <button type="button" data-strength="3">Heavy rain</button>
+    <button type="button" data-clear disabled>Clear</button>
+    <button type="button" data-step disabled class="primary">+120 ticks</button>
+  </Controls>
+</Example>
+
+<script>
+  import { Sky, Clear, Shower, duration } from "./sky.ts"
+
+  const root = document.querySelector("#weather")!
+  const rain = root.querySelectorAll<HTMLButtonElement>("[data-strength]")
+  const clear = root.querySelector<HTMLButtonElement>("[data-clear]")!
+  const advance = root.querySelector<HTMLButtonElement>("[data-step]")!
+  let state = Sky.initial()
+
+  function show(next: typeof state) {
+    state = next
+    const wet = Sky.matches(state, "Wet")
+    for (const mode of ["Sunny", "Wet", "Rain", "Drizzle"] as const) {
+      root.querySelector(`[data-mode="${mode}"]`)!.toggleAttribute("data-active", Sky.matches(state, mode))
+    }
+    root.querySelector("[data-wet]")!.textContent = String(wet)
+    root.querySelector("output")!.textContent = state.value === "Rain" || state.value === "Drizzle"
+      ? `${state.value} · ${state.elapsed} / ${duration[state.value]} ticks`
+      : "Sunny · waiting for a shower"
+    rain.forEach(button => button.disabled = wet)
+    clear.disabled = advance.disabled = !wet
+  }
+
+  rain.forEach(button => button.addEventListener("click", () => {
+    show(Sky.send(state, new Shower({ strength: Number(button.dataset.strength) })).state)
+  }))
+  clear.addEventListener("click", () => show(Sky.send(state, new Clear()).state))
+  advance.addEventListener("click", () => {
+    for (let i = 0; i < 120; i++) state = Sky.step(state).state
+    show(state)
+  })
+  root.querySelector("[data-reset]")!.addEventListener("click", () => show(Sky.initial()))
+</script>
+
+<style>
+  .chart, .wet, .node { display:flex; align-items:center; justify-content:center; gap:1rem; }
+  .chart { padding:2rem .65rem 1rem; font:var(--mono); }
+  .chart > span { font:1.35rem var(--sl-font); }
+  .node, .wet { border:1px solid var(--edge); border-radius:6px; }
+  .node { width:6rem; flex-direction:column; gap:.4rem; background:var(--panel); padding:.7rem .3rem; }
+  .wet { position:relative; border-style:dashed; border-color:var(--rim); padding:1rem .75rem .75rem; }
+  .wet span { position:absolute; top:0; left:50%; transform:translate(-50%, -50%); background:var(--surface); padding-inline:.5rem; }
+  svg { width:2.35rem; shape-rendering:crispEdges; }
+  [data-active] { border-color:var(--accent); color:var(--accent); font-weight:650; }
+  .node[data-active] { background:var(--tint); box-shadow:0 0 0 1px var(--accent); }
+  [data-wet] { color:var(--accent); }
+  output { display:block; text-align:center; font:var(--mono); color:var(--ink); padding-bottom:1.15rem; }
+  @container (max-width: 27rem) {
+    .chart, .wet { gap:.5rem; font-size:.77rem; }
+    .wet { padding-inline:.45rem; }
+    .node { width:23cqi; }
+    svg { width:1.8rem; }
+    output { font-size:.79rem; }
+    button { flex:1 0 40%; }
+  }
+</style>

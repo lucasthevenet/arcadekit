@@ -1,31 +1,27 @@
 ---
 title: "Statecharts and behavior trees"
 topics: [ai]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
+
+import { Code } from "@astrojs/starlight/components"
+import Weather from "../../../components/examples/Weather.astro"
+import sky from "../../../components/examples/sky.ts?raw"
 
 Use a statechart to decide which mode is active and a behavior tree to decide what an agent does next. Either works alone. Build each definition once and give each agent its own immutable state. Both APIs run synchronously and measure time in simulation ticks.
 
 ## React to events and timers
 
-This weather chart accepts events declared with the same `Event.make` as scene facts. A light shower enters drizzle directly. A heavier one enters the default child of `Wet`. Both children inherit the parent's response to `Clear`.
+Choose **Heavy rain** and advance 120 ticks at a time. Rain changes to drizzle after 240 ticks. Both states belong to `Wet`, so `Clear` works in either one. Try **Light rain** to enter drizzle directly.
+
+<Weather />
+
+The chart uses the same `Event.make` as scene facts. A shower with strength below 2 targets `Drizzle`. A stronger shower targets `Wet`, which starts in its default child, `Rain`.
+
+<Code code={sky} lang="ts" title="sky.ts" />
 
 ```ts
-import { Schema } from "effect"
-import { Event } from "arcadekit"
-import { Statechart } from "arcadekit/ai"
-
-class Shower extends Event.make("Shower", { strength: Schema.Int }) {}
-class Clear extends Event.make("Clear") {}
-
-const Sky = Statechart.make({
-  name: "Sky", initial: "Sunny", events: [Shower, Clear],
-  states: {
-    Sunny: { on: { Shower: [{ target: "Drizzle", when: e => e.strength < 2 }, "Wet"] } },
-    Wet: { initial: "Rain", on: { Clear: "Sunny" } },
-    Rain: { parent: "Wet", after: { ticks: 240, target: "Drizzle" } },
-    Drizzle: { parent: "Wet", after: { ticks: 120, target: "Sunny" } }
-  }
-})
+import { Sky, Shower } from "./sky"
 
 const start = Sky.send(Sky.initial(), new Shower({ strength: 3 }))
 const sky = Sky.step(start.state).state

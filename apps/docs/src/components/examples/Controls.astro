@@ -1,0 +1,34 @@
+<div class="controls"><slot /></div>
+
+<style>
+  .controls {
+    display:flex; align-items:center; justify-content:center;
+    flex-wrap:wrap; gap:.6rem; border-top:1px solid var(--edge);
+    padding:.8rem 1.25rem; font-size:.87rem;
+  }
+  .controls :global(button) {
+    padding:.5rem .9rem; min-height:2.4rem; font:600 .85rem/1.3 var(--sl-font);
+    cursor:pointer; background:var(--panel); border:1px solid var(--rim);
+    color:var(--ink); border-radius:5px;
+  }
+  .controls :global(button[aria-pressed="true"]) {
+    background:var(--tint); border-color:var(--accent); color:var(--accent);
+  }
+  .controls :global(button.primary) {
+    background:var(--accent); color:var(--surface); border-color:var(--accent);
+  }
+  .controls :global(button:disabled) { opacity:.52; cursor:default; }
+  @media (hover:hover) {
+    .controls :global(button:enabled:hover) { border-color:var(--accent); color:var(--accent); }
+    .controls :global(button.primary:enabled:hover) {
+      background:var(--ink); border-color:var(--ink); color:var(--surface);
+    }
+  }
+  .controls :global(input[type="range"]) { flex:1; height:2rem; margin:0 .3rem; }
+  .controls :global(output) { font:var(--mono); color:var(--accent); }
+  @container (max-width: 30rem) {
+    .controls { padding:.7rem .75rem; gap:.4rem; font-size:.81rem; }
+    .controls :global(button) { padding:.5rem .65rem; font-size:.8rem; }
+    .controls :global(output) { font-size:.8rem; }
+  }
+</style>

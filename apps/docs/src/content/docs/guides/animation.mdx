@@ -1,22 +1,24 @@
 ---
 title: "Clips and animation state"
 topics: [animation]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
+
+import { Code } from "@astrojs/starlight/components"
+import BirdClip from "../../../components/examples/BirdClip.astro"
+import bird from "../../../components/examples/bird.ts?raw"
+
+Press **Jump** or drag through the 12 ticks of the `Fly` clip. Watch the idle pose blend into flight. At tick 6 the `Peak` marker fires and frame 4 starts. The bird holds that frame for six ticks before returning to `Idle`.
+
+<BirdClip />
 
 Use `Animation.sheet` for a grid of sprites. Its `frame(index)` returns a zero-based pixel region as `[x, y, width, height]` for PixiJS, vgpu or a custom view. The sheet accepts optional pixel spacing and margins.
 
-```ts
-import { Animation } from "arcadekit/animation"
+<Code code={bird} lang="ts" title="bird.ts" />
 
-const sheet = Animation.sheet({ width: 32, height: 48, columns: 4, rows: 2 })
-const Bird = Animation.define({
-  name: "Bird", sheet, initial: "Idle",
-  clips: {
-    Idle: { frames: [0, 1], ticks: 8, on: { Jump: { to: "Fly", blend: 3 } } },
-    Fly: { frames: [2, 3, { frame: 4, ticks: 6 }], ticks: 3,
-      markers: [{ tick: 6, name: "Peak" }], next: "Idle" }
-  }
-})
+```ts
+import { Bird, sheet } from "./bird"
+
 const flying = Bird.send(Bird.initial(), "Jump")
 const { state, markers } = Bird.step(flying)
 const poses = Bird.sample(state).map(p => ({ region: sheet.frame(p.frame), weight: p.weight }))

@@ -24,6 +24,7 @@ Both development and production first build the four packages and generate the A
 
 - Edit the tutorial in [start.mdx](src/content/docs/start.mdx). Both the running demo and the displayed source use [first-game.ts](src/first-game.ts).
 - Write each guide in [src/content/docs/guides](src/content/docs/guides/). Use Markdown for text and code, or MDX to import an [interactive example](src/components/examples/) where the reader can try the concept. See [Navigation](src/content/docs/guides/navigation.mdx) for an example.
+- For an interactive guide, copy the `sidebar` attributes from [Clips and animation state](src/content/docs/guides/animation.mdx) to mark the guide with a play icon. That guide also imports the example’s TypeScript file with `?raw` so the displayed code stays in sync with the running example.
 - The filename sets the URL. Add a new guide’s slug to the reading order in [the catalog](src/catalog.ts). Set `title` and optionally `topics` in the guide’s frontmatter. For example, `topics: [core, browser]` links the guide to those API entry points in both directions. Use relative paths to link to repository files. The site resolves them to GitHub at build time.
 - Add a standalone game to [games.ts](src/games.ts). The ID matches `examples/play-<id>.mjs` and its `dist/<id>.html` output. The first six slots have screenshots in `public/covers/`.
 - Keep generated files out of commits. The generators own `src/content/docs/api/`, `src/generated/` and `public/play/`.

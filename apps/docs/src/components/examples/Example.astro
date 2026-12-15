@@ -5,7 +5,7 @@ interface Props {
 }
 const { id, label } = Astro.props
 ---
-<figure {id} class="not-content example" aria-label={label} data-pagefind-ignore>
+<figure {id} class="not-content example" aria-label={label} data-interactive data-pagefind-ignore>
   <figcaption>
     <samp><slot name="call" /></samp>
     <button type="button" data-reset title="Reset example" aria-label="Reset example">
@@ -20,6 +20,9 @@ const { id, label } = Astro.props
 
 <style>
   .example {
+    --teal:light-dark(#00776a,#50ddbf);
+    --orange:light-dark(#aa4f08,#ffb55c);
+    --mono:500 .86rem/1.5 var(--sl-font-mono);
     container-type:inline-size;
     color:var(--text);
     border:1px solid var(--edge);
@@ -39,6 +42,10 @@ const { id, label } = Astro.props
   }
   samp { color:var(--ink); font:500 .9rem/1.5 var(--sl-font-mono); }
   samp :global(b) { color:var(--accent); font-weight:650; }
+  .example :global(input[type="range"]) {
+    cursor:pointer; accent-color:var(--accent); min-width:0;
+  }
+  .example :global(:focus-visible) { outline-offset:2px; outline-width:2px; }
   button {
     border:0; background:none; color:var(--text); cursor:pointer; border-radius:4px;
     font:550 .82rem var(--sl-font); padding:.45rem; min-height:2.25rem;

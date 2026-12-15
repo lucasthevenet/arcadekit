@@ -177,6 +177,11 @@ html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:n
 .sidebar-content summary:hover .large { color:var(--accent); }
 .sidebar-content a { border-radius:3px; padding-block:.39rem; font-weight:460; color:var(--text); }
 .sidebar-content a:hover { color:var(--accent); background:var(--surface); }
+.sidebar-content a[data-interactive] { display:flex; align-items:center; gap:.45rem; }
+.sidebar-content a[data-interactive]::after {
+  content:""; flex:none; width:8px; height:10px; margin-inline-start:auto; background:var(--accent);
+  clip-path:polygon(0 0,25% 0,25% 10%,50% 10%,50% 25%,75% 25%,75% 40%,100% 40%,100% 60%,75% 60%,75% 75%,50% 75%,50% 90%,25% 90%,25% 100%,0 100%);
+}
 .sidebar-content a[aria-current="page"] {
   background:var(--tint); color:var(--accent); font-weight:640; box-shadow:inset 3px 0 var(--accent);
 }

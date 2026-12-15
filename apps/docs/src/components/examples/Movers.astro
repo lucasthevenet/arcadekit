@@ -1,0 +1,82 @@
+---
+import { initial, inspect } from "./movers.ts"
+import Example from "./Example.astro"
+
+const couriers = inspect(initial)
+---
+<Example id="movers" label="Change which couriers match the query">
+  <Fragment slot="call"><b>world.rows</b>(Movers)</Fragment>
+  <table>
+    <thead><tr><th>Courier</th><th>Velocity</th><th>Frozen</th><th>Matches</th></tr></thead>
+    <tbody>
+      {couriers.map(row => (
+        <tr data-match={String(row.matches)}>
+          <th scope="row">{row.name}</th>
+          {(["velocity", "frozen"] as const).map(key => (
+            <td>
+              <label>
+                <input type="checkbox" name={key} checked={row[key]} aria-label={`Courier ${row.name} ${key}`} />
+              </label>
+            </td>
+          ))}
+          <td>{row.matches ? "Yes" : "No"}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <output>Movers → <b>{couriers.filter(row => row.matches).map(row => row.name).join(", ")}</b></output>
+</Example>
+
+<script>
+  import { initial, inspect, toggle } from "./movers.ts"
+
+  const root = document.querySelector("#movers")!
+  const rows = root.querySelectorAll("tbody tr")
+  let view = initial
+
+  function draw() {
+    const couriers = inspect(view)
+    couriers.forEach(({ velocity, frozen, matches }, index) => {
+      const row = rows[index]
+      row.setAttribute("data-match", String(matches))
+      row.querySelector<HTMLInputElement>("[name=velocity]")!.checked = velocity
+      row.querySelector<HTMLInputElement>("[name=frozen]")!.checked = frozen
+      row.lastElementChild!.textContent = matches ? "Yes" : "No"
+    })
+    const names = couriers.filter(row => row.matches).map(row => row.name)
+    root.querySelector("output b")!.textContent = names.join(", ") || "No matches"
+  }
+
+  rows.forEach((row, i) => {
+    for (const key of ["velocity", "frozen"] as const) {
+      row.querySelector(`[name=${key}]`)!.addEventListener("change", () => {
+        view = toggle(view, i, key)
+        draw()
+      })
+    }
+  })
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    view = initial
+    draw()
+  })
+</script>
+
+<style>
+  table {
+    table-layout:fixed; width:calc(100% - 2.5rem); margin:.8rem auto 1rem;
+    font:var(--mono); border-collapse:collapse; text-align:center;
+  }
+  th, td { padding:0; text-align:center; }
+  thead th { padding:.35rem 0 .6rem; font-weight:500; }
+  tbody tr { border-top:1px solid var(--edge); }
+  tbody th { color:var(--ink); }
+  tr[data-match="true"] { background:var(--tint); color:var(--accent); }
+  td:last-child { font-weight:600; }
+  label { display:grid; place-items:center; height:2.85rem; cursor:pointer; }
+  input { width:1.05rem; height:1.05rem; margin:0; cursor:pointer; accent-color:var(--accent); }
+  output { display:block; text-align:center; font:var(--mono); padding:1rem; border-top:1px solid var(--edge); }
+  output b { color:var(--accent); }
+  @container (max-width: 26rem) {
+    table { width:calc(100% - 1rem); font-size:clamp(.68rem,3.4cqi,.8rem); }
+  }
+</style>
