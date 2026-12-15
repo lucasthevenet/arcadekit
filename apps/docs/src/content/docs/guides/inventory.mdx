@@ -1,22 +1,27 @@
 ---
 title: "Inventory and crafting"
 topics: [inventory]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
 
+import { Code } from "@astrojs/starlight/components"
+import Crafting from "../../../components/examples/Crafting.astro"
+import pottery from "../../../components/examples/pottery.ts?raw"
+
+Each cup costs two clay and requires a reusable mold. Fire one cup, then try to fire two more. There’s only enough clay left for one, so the entire second batch fails and the slots stay the same.
+
+<Crafting />
+
+Press **Reset**, then **+2 clay** twice. Now try **Fire 1 cup**. Both stacks would still contain clay, leaving no slot for the cup. **Fire 2 cups** succeeds because it empties the last stack and puts the cups in its place.
+
 Define the layout once and give each player, chest or merchant a separate state. Inventory edits return an Effect `Result` synchronously, so a scene can check the outcome in `decide` and commit it in `evolve`. The original slots stay intact on success and failure.
+
+<Code code={pottery} lang="ts" title="pottery.ts" />
 
 ```ts
 import { Result, Schema } from "effect"
 import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
-import { Crafting, Inventory } from "arcadekit/inventory"
-
-const Pack = Inventory.define({
-  name: "Pack", slots: 3,
-  items: { Clay: { stack: 4 }, Cup: { stack: 2 }, Mold: { stack: 1 } }
-})
-const Pottery = Crafting.define(Pack, {
-  Fire: { take: { Clay: 2 }, keep: { Mold: 1 }, give: { Cup: 1 } }
-})
+import { Pack, Pottery } from "./pottery"
 
 class Crafted extends Event.make("Crafted", { pack: Pack.schema }) {}
 class Blocked extends Rejection.make("Blocked", { reason: Pack.failure }) {}

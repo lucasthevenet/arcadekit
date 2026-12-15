@@ -11,10 +11,16 @@ const anchors = new Map<string, Set<string>>()
 const headings = new Map<string, Map<string, string>>()
 const links: [string, URL][] = []
 const problems = new Set<string>()
+const marked = new Set<string>()
+const interactive = new Set<string>()
 
 // Validate the rendered output, including Starlight's generated slugs and navigation.
 function inspect(path: string, node: DefaultTreeAdapterTypes.Node) {
   if ("tagName" in node) {
+    if (node.attrs.some(a => a.name === "data-interactive")) {
+      if (node.tagName === "figure") interactive.add(path)
+      if (node.tagName === "a") marked.add(node.attrs.find(a => a.name === "href")!.value)
+    }
     if (node.tagName === "h3") {
       const id = node.attrs.find(a => a.name === "id")?.value
       for (const child of node.childNodes) {
@@ -50,7 +56,11 @@ function requireFile(path: string) {
 
 requireFile("/pagefind/pagefind.js")
 requireFile("/404.html")
-for (const id of guides) requireFile(`/guides/${id}/`)
+for (const id of guides) {
+  const path = `/guides/${id}/`
+  requireFile(path)
+  if (interactive.has(path) !== marked.has(path)) problems.add("Interactive guide and sidebar icon disagree on " + path)
+}
 for (const [id] of games) requireFile(`/play/${id}/`)
 let total = 0
 for (const { slug, symbols } of modules) {
@@ -69,4 +79,4 @@ for (const [from, { pathname, hash }] of links) {
   }
 }
 if (problems.size) throw new Error([...problems].join("\n"))
-console.log(`Verified ${headings.size} pages, ${total} symbols, ${games.length} playable examples and ${links.length} local links.`)
+console.log(`Verified ${headings.size} pages, ${interactive.size} interactive guides, ${total} symbols, ${games.length} playable examples and ${links.length} local links.`)

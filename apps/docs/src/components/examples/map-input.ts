@@ -1,0 +1,33 @@
+import { Viewport } from "arcadekit/camera"
+import { Vec2 } from "arcadekit/math"
+
+// The SVG fills its viewBox at every breakpoint. Keep pointer and keyboard edits in world units.
+export function mapInput(
+  svg: SVGSVGElement, current: () => Vec2.Vec2, move: (p: Vec2.Vec2) => void
+) {
+  const bounds = svg.viewBox.baseVal
+  function point(event: PointerEvent) {
+    const p = Viewport.pointer(bounds, svg.getBoundingClientRect(), Vec2.make(event.clientX, event.clientY))
+    move(Vec2.make(Math.round(p.x), Math.round(p.y)))
+  }
+  svg.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return
+    svg.setPointerCapture(event.pointerId)
+    point(event)
+  })
+  svg.addEventListener("pointermove", event => {
+    if (event.isPrimary && svg.hasPointerCapture(event.pointerId)) point(event)
+  })
+  svg.addEventListener("keydown", event => {
+    const { x, y } = current()
+    const step = event.shiftKey ? 1 : 5
+    switch (event.key) {
+      case "ArrowLeft": move(Vec2.make(x - step, y)); break
+      case "ArrowRight": move(Vec2.make(x + step, y)); break
+      case "ArrowUp": move(Vec2.make(x, y - step)); break
+      case "ArrowDown": move(Vec2.make(x, y + step)); break
+      default: return
+    }
+    event.preventDefault()
+  })
+}

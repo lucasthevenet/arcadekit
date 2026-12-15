@@ -1,7 +1,16 @@
 ---
 title: "Cameras and viewports"
 topics: [camera]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
+
+import CameraView from "../../../components/examples/CameraView.astro"
+
+A camera maps world coordinates to screen pixels. Drag in **World** or use the arrow keys to move the camera. Increase the zoom to see a smaller region fill the same screen. The world bounds keep the camera from panning past the edges.
+
+<CameraView />
+
+The purple rectangle shows `camera.visible`. Use `camera.worldToScreen(point)` to draw a landmark and `camera.screenToWorld(point)` to find what sits under the pointer.
 
 ```ts
 import { Camera2D, Viewport } from "arcadekit/camera"

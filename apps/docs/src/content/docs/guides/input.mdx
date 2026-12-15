@@ -1,9 +1,18 @@
 ---
 title: "Input and local multiplayer"
 topics: [core, browser]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
 
-Describe the data a scene reads with `Input.axis()` and `Input.button()`. Choose the devices in the view. Canvas, PixiJS, Three.js and vgpu all use the same controls. Each tick receives one complete sample with axes in `[-1, 1]` and boolean buttons. Replays store those values and the actions that ran. Changing a binding leaves old recordings playable.
+import Analog from "../../../components/examples/Analog.astro"
+
+Describe a scene’s controls with `Input.axis()` and `Input.button()`. Choose the devices in the view. Each tick receives axes in `[-1, 1]` and boolean buttons.
+
+Move the stick toward the center. Inside the shaded dead zone, `steer` stays at zero. Outside it, the curve softens small movements. The dashed line shows the raw input.
+
+<Analog />
+
+Canvas, PixiJS, Three.js and vgpu all use the same controls. Replays store the sampled values and the actions that ran, so changing a binding leaves old recordings playable.
 
 ```ts
 import { Input } from "arcadekit"
