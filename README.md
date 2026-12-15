@@ -18,6 +18,7 @@ npm run example:replay
 npm run example:inspector
 npm run example:input
 npm run example:spatial
+npm run example:navigation
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -41,6 +42,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Orbit Survey](examples/spatial.ts) builds `dist/spatial.html`. Click or drag to find nearby satellites and moons. Pause the orbits, adjust the radius and switch between a grid and a bounding volume hierarchy (BVH).
 
+[Harbor Pilot](examples/navigation.ts) builds a self-contained `dist/navigation.html`. Place a buoy in the narrow channel on the dotted route, then set sail. Move the flag or block a passage while underway to see the boat replan. With the map focused, use the arrows and Enter to edit, Space to sail or pause and R to reset.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -63,6 +66,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/ecs` | Optional entity worlds, components, queries, systems and relationships |
 | `arcadekit/math` | Vectors, angles, unit quaternions, matrices and axis-aligned bounds |
 | `arcadekit/spatial` | 2D and 3D transform hierarchies, grids and bounding volume hierarchies |
+| `arcadekit/navigation` | Weighted grids, convex 2D navigation meshes, deterministic A* searches and steering |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -925,6 +929,60 @@ Both `Spatial2D` and `Spatial3D` offer `grid(entries, { cellSize })` and `bvh(en
 These queries test world-space axis-aligned boxes. Use Rapier for shape-accurate physics contacts. Run `npm run test:spatial` for a cross-runtime replay and interactive Chromium checks.
 
 `npm run bench:spatial` compares a scan, a grid and a BVH over the same 10,000 2D boxes. It reports median build time separately from 500 overlap queries and checks every result against a direct scan. Include the rebuild cost when choosing an index for moving objects.
+
+## Navigation and steering
+
+Use `Nav.findPath(map, from, to)` for an immediate answer. For a large map, keep the search in the scene and call `Nav.advance` once per tick. This courier explores up to two cells per tick, avoids the expensive middle cell and follows the route at three cells per second.
+
+```ts
+import { Schema } from "effect"
+import { Scene, Tick } from "arcadekit"
+import { Vec2 } from "arcadekit/math"
+import { Nav, Steering } from "arcadekit/navigation"
+
+const map = Nav.grid([
+  [1, 1, 1, 1],
+  [1, 9, 1, 1],
+  [1, 0, 0, 1]
+])
+const start = Vec2.make(0, 1)
+const goal = Vec2.make(3, 1)
+const Courier = Scene.define({
+  name: "Courier",
+  clock: Tick.fixed(60),
+  model: Schema.Struct({
+    position: Vec2.schema, route: Nav.searchSchema, next: Schema.Int
+  })
+}).logic({
+  init: () => ({ position: start, route: Nav.start(map, start, goal), next: 0 }),
+  step({ model, dt }) {
+    const route = Nav.advance(model.route, 2)
+    if (route._tag !== "Found" || model.next === route.path.length) return { ...model, route }
+    const { position, next } = Steering.follow(model.position, route.path, model.next, 3 * dt)
+    return { position, next, route }
+  }
+})
+```
+
+### Choose a map
+
+- `Nav.grid(rows)` uses integer cell coordinates `(x, y)` and reads `rows[y][x]`. A zero blocks movement. Positive integers give the cost of entering a cell. Pass `{ diagonal: true }` as the second argument for diagonal movement at 1.4 times the entry cost. Both adjacent side cells must be open. The solver minimizes total cost.
+- `Nav.update(map, [{ x: 2, y: 0, cost: 0 }])` returns a grid that shares untouched rows. An existing search keeps its original map. Start a new search from the agent's current cell after an edit.
+- `Nav.mesh(polygons)` takes strictly convex, non-overlapping 2D faces. Supply each face as an array of `Vec2` vertices in perimeter order, in either direction. A passage requires a complete shared edge with identical endpoints. A* selects a corridor by distances between face centers. The funnel algorithm tightens the path inside that corridor. Its cost is the resulting length in world units. Other corridors may have shorter paths. Allow for agent radius when authoring the mesh because routes treat agents as points.
+
+`Nav.walkable(map, point)` tests whether a point lies on the map and can be occupied. On a mesh boundary shared by multiple faces, the first matching face in input order wins.
+
+### Follow and save a search
+
+Every search exposes `expanded`. A `Searching` value can be advanced again, including from an earlier tick. Use `Nav.explored(search)` for a debug overlay. A `Found` result has a nonempty `path` including both endpoints and a `cost`. An `Unreachable` result gives the reason `Start`, `Goal` or `Disconnected`. Advancing a completed result or spending zero expansions returns the same value.
+
+The budget counts expanded cells or faces. Equal A* scores favor the higher cost already traveled, then grid row order or mesh input order. Changing the budget changes the completion tick and preserves the route. For several agents, assign budgets in a stable order each tick.
+
+`Steering.follow` carries remaining travel through turns and reports `arrived` when `next` reaches the path length. For velocity-based motion, use `Steering.seek(position, target, speed)` or `Steering.arrive(position, target, speed, slowingRadius)` and apply the desired velocity in your movement system.
+
+Use `Nav.gridSchema`, `Nav.meshSchema`, `Nav.searchSchema` and `Nav.resultSchema` in scene models and ECS resources. A checkpoint stores the map, endpoints and expansion count for each pending search. Restoring it rebuilds the search by repeating those expansions once. For many agents sharing a large map, saving completed results alone reduces checkpoint size and restore work.
+
+Run `npm run test:navigation` to check a 450-tick replay across Node and Chromium and exercise the Harbor Pilot controls. `npm run bench:navigation` compares immediate and budgeted searches on the same 96 × 64 grid, checks that each result matches and reports total and per-tick timings.
 
 ## 2D physics and collisions
 

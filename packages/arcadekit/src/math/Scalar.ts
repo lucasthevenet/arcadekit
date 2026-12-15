@@ -20,7 +20,14 @@ export function wrap(value: number, min: number, max: number) {
   return finite(result >= max ? min : result)
 }
 
-export const lerp = (start: number, end: number, t: number) => finite(start * (1 - t) + end * t)
+export function lerp(start: number, end: number, t: number) {
+  // Preserve a fixed coordinate exactly when following an axis-aligned edge.
+  if (start === end) {
+    finite(t)
+    return finite(start)
+  }
+  return finite(start * (1 - t) + end * t)
+}
 export const angleDelta = (start: number, end: number) => wrap(end - start, -Math.PI, Math.PI)
 export const lerpAngle = (start: number, end: number, t: number) => finite(start + angleDelta(start, end) * t)
 
