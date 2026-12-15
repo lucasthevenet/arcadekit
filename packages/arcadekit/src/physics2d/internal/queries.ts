@@ -1,26 +1,18 @@
 import R from "@dimforge/rapier2d-compat"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import type { Ref } from "../../ecs/Entity.js"
-import { freeze } from "../../internal/data.js"
-import type { Filter, Frame, Hit, Manifold, Vector } from "../Physics2D.js"
+import type { Solver } from "../../internal/physics/bodies.js"
+import { finite, gather, queryTools } from "../../internal/physics/queries.js"
+import type { Frame, Vector } from "../Physics2D.js"
 import * as Shape from "../Shape.js"
 import { geometry, type Binding } from "./bodies.js"
-import { compare } from "./contacts.js"
-
-export interface Solver {
-  readonly world: R.World
-  readonly colliders: ReadonlyMap<number, Binding>
-}
 
 const validShape = Schema.decodeUnknownSync(Shape.schema, { onExcessProperty: "error" })
+const { filters, hit, manifolds } = queryTools(vector, R.QueryFilterFlags)
 
-function finite(n: number): number {
-  if (!Number.isFinite(n) || !Number.isFinite(Math.fround(n))) throw new RangeError("Expected a finite coordinate")
-  return n
+function vector(v: Vector, flipped = false): Vector {
+  return flipped ? { x: -v.x, y: -v.y } : { x: finite(v.x), y: finite(v.y) }
 }
-
-const vector = (v: Vector): Vector => ({ x: finite(v.x), y: finite(v.y) })
 
 function unit(v: Vector, distance: number) {
   const norm = Math.hypot(finite(v.x), finite(v.y))
@@ -28,59 +20,10 @@ function unit(v: Vector, distance: number) {
   return { x: v.x / norm, y: v.y / norm }
 }
 
-function filters({ colliders }: Solver, { exclude, sensors, groups }: Filter = {}) {
-  if (groups !== undefined && (!Number.isInteger(groups) || groups < 0 || groups > 0xffff_ffff)) {
-    throw new RangeError("Invalid collision groups")
-  }
-  const flags = sensors === "only" ? R.QueryFilterFlags.EXCLUDE_SOLIDS
-    : sensors === "exclude" ? R.QueryFilterFlags.EXCLUDE_SENSORS : undefined
-  const include = exclude && ((c: R.Collider) => compare(colliders.get(c.handle)!.entity, exclude) !== 0)
-  return [flags, groups, undefined, undefined, include] as const
-}
-
-function hit(solver: Solver, collider: R.Collider, distance: number, point: Vector, normal: Vector): Option.Option<Hit> {
-  const link = solver.colliders.get(collider.handle)!
-  return Option.some(freeze({
-    entity: link.entity, sensor: !!link.config.sensor, point: vector(point), normal: vector(normal), distance
-  }))
-}
-
-function gather(solver: Solver, visit: (add: (c: R.Collider) => boolean) => void) {
-  const found: Ref[] = []
-  visit(c => {
-    found.push(solver.colliders.get(c.handle)!.entity)
-    return true
-  })
-  return Object.freeze(found.sort(compare))
-}
-
 /** Capture a snapshot key, never an escaping live Rapier object. */
-export function queries(read: () => Solver): Omit<Frame, "contacts"> {
-  let byIndex: Map<number, Binding> | undefined
+export function queries(read: () => Solver<R.World, Binding["config"]>): Omit<Frame, "contacts"> {
   return {
-    manifolds(a, b) {
-      const { world, colliders } = read()
-      byIndex ??= new Map(Array.from(colliders.values(), link => [link.entity.index, link]))
-      const left = byIndex.get(a.index)
-      const right = byIndex.get(b.index)
-      if (!left || !right || left === right || compare(a, left.entity) || compare(b, right.entity) ||
-          left.config.sensor || right.config.sensor) return Object.freeze([])
-      const result: Manifold[] = []
-      world.contactPair(world.getCollider(left.collider), world.getCollider(right.collider), (m, flipped) => {
-        if (!m.numContacts()) return
-        const n = m.normal()
-        const normal = flipped ? { x: -n.x, y: -n.y } : vector(n)
-        let impulse = 0
-        const points: Vector[] = []
-        for (let i = 0; i < m.numContacts(); i++) impulse += m.contactImpulse(i)
-        for (let i = 0; i < m.numSolverContacts(); i++) {
-          const point = m.solverContactPoint(i)
-          if (point) points.push(vector(point))
-        }
-        result.push({ normal, impulse, points })
-      })
-      return freeze(result)
-    },
+    manifolds: manifolds(read, (world, a, b, visit) => world.contactPair(world.getCollider(a), world.getCollider(b), visit)),
     raycast(origin, direction, distance, filter) {
       const solver = read()
       const ray = new R.Ray(vector(origin), unit(direction, distance))

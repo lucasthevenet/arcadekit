@@ -1,7 +1,11 @@
-import type R from "@dimforge/rapier2d-compat"
 import type * as Entity from "../../ecs/Entity.js"
-import { Contact } from "../Physics2D.js"
+import { Contact } from "./definition.js"
 import type { Binding } from "./bodies.js"
+
+export interface Queue {
+  readonly drainCollisionEvents: (callback: (a: number, b: number, begin: boolean) => void) => void
+  readonly free: () => void
+}
 
 export const compare = (a: Entity.Ref, b: Entity.Ref) => a.index - b.index || a.generation - b.generation
 const key = ({ a, b }: Contact) => `${a.index}:${a.generation}/${b.index}:${b.generation}`
@@ -24,7 +28,7 @@ export function collect(previous: readonly Contact[], colliders: ReadonlyMap<num
     events.push(new Contact({ phase: "end", a, b, sensor, substep: 0 }))
   }
   return {
-    drain(queue: R.EventQueue, substep: number) {
+    drain(queue: Queue, substep: number) {
       queue.drainCollisionEvents((left, right, begin) => {
         const first = colliders.get(left)
         const second = colliders.get(right)

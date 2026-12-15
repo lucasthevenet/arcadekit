@@ -67,6 +67,10 @@
       "types": "./dist/physics2d/index.d.ts",
       "import": "./dist/physics2d/index.js"
     },
+    "./physics3d": {
+      "types": "./dist/physics3d/index.d.ts",
+      "import": "./dist/physics3d/index.js"
+    },
     "./browser": {
       "types": "./dist/browser/index.d.ts",
       "import": "./dist/browser/index.js"
@@ -78,15 +82,20 @@
   },
   "peerDependencies": {
     "@dimforge/rapier2d-compat": "0.21.0",
+    "@dimforge/rapier3d-compat": "0.21.0",
     "effect": "^4.2.1"
   },
   "peerDependenciesMeta": {
     "@dimforge/rapier2d-compat": {
       "optional": true
+    },
+    "@dimforge/rapier3d-compat": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@dimforge/rapier2d-compat": "0.21.0",
+    "@dimforge/rapier3d-compat": "0.21.0",
     "effect": "4.2.1"
   }
 }

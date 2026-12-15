@@ -91,6 +91,8 @@ export async function run(name: "Pixi" | "Three") {
       presentations++
       device = renderer
       check(camera instanceof T.OrthographicCamera, "active camera")
+      const orientation = scene.getObjectByName("orientation")
+      check(orientation?.quaternion.y === Math.SQRT1_2 && orientation.quaternion.w === Math.SQRT1_2, "XYZW quaternion")
       const next = scene.getObjectByName("marker")
       check(next instanceof T.Mesh, "missing mesh")
       if (marker !== next) next.geometry.addEventListener("dispose", () => disposed++)
@@ -102,6 +104,7 @@ export async function run(name: "Pixi" | "Three") {
   }).scene(Rink).withAssets({ triangle: model(triangle) }).make({
     size, bindings,
     view: (h, f) => h.group("track",
+      h.group("orientation", { quaternion: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }),
       h.camera("camera", { projection: "orthographic", height: f.size[1] }),
       h.plane("marker", { position: [f.model.x - f.size[0] / 2, f.size[1] / 2 - 90, 0], scale: 4, color: 0xff0000 }),
       h.model("triangle", f.assets.triangle, { position: [-60, 60, 0], scale: 12 }),
