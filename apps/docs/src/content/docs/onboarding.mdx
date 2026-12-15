@@ -3,16 +3,20 @@ title: Welcome to Arcadekit
 description: Learn how Arcadekit uses TypeScript and Effect to run the same game in a browser and a test.
 sidebar:
   label: Welcome
+  attrs: { data-interactive: "true", title: Includes an interactive example }
 tableOfContents: false
 ---
 
 import { Steps } from "@astrojs/starlight/components"
+import Sample from "../../components/Sample.astro"
 
-Arcadekit is a TypeScript library for building web games with [Effect](https://effect.website/). Write the rules once and use them to run the game in a browser, try different moves in a test or check a player’s score on a server.
+Arcadekit is a TypeScript library for building web games with [Effect](https://effect.website/). The same game rules can run in a browser, in a test or on a server.
+
+Try **Gem Run**, the game you'll build here. Adjust **Jump at tick** to shift the dotted path, then press **Play**. Can you collect all three gems in one jump?
+
+<Sample />
 
 ## Your first game
-
-In **Gem Run**, a runner crosses the screen automatically. You decide when to jump. Can you collect three gems in one leap?
 
 <Steps>
 1. **[See how a game runs](/onboarding/game-loop/)**
@@ -21,7 +25,7 @@ In **Gem Run**, a runner crosses the screen automatically. You decide when to ju
 
 2. **[Build Gem Run](/start/)**
 
-   Install the alpha, try the interactive course, then run it in a Vite project.
+   Install the alpha, write the scene behind the preview and play it in a Vite project.
 
 3. **[Change the course](/onboarding/change-the-course/)**
 
