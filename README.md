@@ -22,6 +22,7 @@ npm run example:navigation
 npm run example:ai
 npm run example:level
 npm run example:inventory
+npm run example:abilities
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -53,6 +54,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Moonbrew](examples/inventory.ts) builds a self-contained `dist/inventory.html`. Gather ingredients and brew three orders. Select a stack in the satchel, then choose another slot to move, merge or swap it. **Split one** moves a single unit. **Return one** gives an ingredient back to the garden. Deliver each order to earn its coins.
 
+[Skybloom](examples/abilities.ts) builds a self-contained `dist/abilities.html`. Water each floating island with Rain, then channel Sunbeam to grow its tree. Spend nine sunlight on Bloom to restore the garden. Tap an island or aim with the arrow keys. Cast with the buttons or 1–3, cancel Sunbeam with Escape and restart with R.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -79,6 +82,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/ai` | Hierarchical statecharts, behavior trees and per-agent memory |
 | `arcadekit/level` | Typed Tiled, LDtk and glTF imports, 2D and 3D regions and scheduled activation |
 | `arcadekit/inventory` | Fixed slots, stack limits, transfers, recipe batches and retained tools |
+| `arcadekit/abilities` | Typed targets, costs, charges, cooldowns, windups, channels and interruptions |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1213,6 +1217,62 @@ Use `Pack.item`, `Pack.slot` and `Pottery.recipe` in input schemas. Slots are ze
 Put `Pack.schema` in a scene model, an ECS value component or a save profile. It validates the inventory name, slot count, item IDs and stack sizes. Migrate saved layouts when changing the catalogue. The game chooses who can transfer items and when a recipe finishes. [Moonbrew](examples/inventory.ts) uses a second inventory for deliveries and derives earnings from its contents so duplicate requests cannot pay twice.
 
 Run `npm run test:inventory` for the browser controls and a Node-to-Chromium replay with rejected actions. `npm run bench:inventory` measures 128 crafts and 128 transfers per turn across 256 inventories and repeats 300 turns from a checkpoint. Timings exclude serialization and rendering.
+
+## Abilities
+
+Define a set of abilities once. Give each actor its own state in the scene model or an ECS value component. Process cast and cancel requests first, then call `step` once per actor per simulation tick. A pulse tells the scene when to apply a gameplay effect.
+
+```ts
+import { Result, Schema } from "effect"
+import { Ability } from "arcadekit/abilities"
+
+const Flight = Ability.define({
+  name: "Flight",
+  resources: { energy: 8 },
+  groups: { wings: 4 },
+  abilities: {
+    Boost: { group: "wings", cooldown: 30, charges: { max: 2, recharge: 90 } },
+    Land: {
+      target: Schema.Struct({ pad: Schema.FiniteFromString }),
+      cost: { energy: 3 }, group: "wings", windup: 2,
+      channel: { pulses: 3, every: 2 }, recovery: 2
+    }
+  }
+})
+
+const pilot = Flight.initial()
+const cast = Flight.cast(pilot, { _tag: "Land", target: { pad: 7 } })
+let state = Result.getOrThrow(cast)
+for (let tick = 1; tick <= 7; tick++) {
+  const frame = Flight.step(state)
+  state = frame.state
+  const pulse = frame.pulse
+  if (pulse?.request._tag === "Land") {
+    console.log(tick, pulse.request.target.pad, pulse.index) // ticks 3, 5, 7 on pad 7
+  }
+}
+```
+
+The cast starts on tick 1. Its two-tick windup puts the first pulse on tick 3. The channel emits twice more, then recovery blocks casts on ticks 8 and 9. With zero windup, the first pulse fires in the starting tick. Cooldowns and recharge run throughout casting and recovery. A 30-tick cooldown started on tick 1 expires before decisions on tick 31.
+
+### Decide and apply a cast
+
+Use `Flight.request` as an action field. The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other world rules in the scene. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
+
+| Operation | Behavior |
+| --- | --- |
+| `Flight.initial({ energy: 4 })` | Start with four energy. Omitted resources and all charges start full. |
+| `Flight.status(state, "Boost")` | Read readiness, the first blocking reason, personal and shared cooldowns, charges and time to the next charge. |
+| `Flight.cast(state, request)` | Return an Effect `Result`. Success spends all costs and one charge if applicable, starts cooldowns and captures the target. A refusal leaves the actor unchanged. |
+| `Flight.cancel(state)` | Stop pending pulses immediately. Cooldowns keep running and the actor gets no refund. Only a completed cast starts recovery. Cancellation can fail with `Idle` or `Uninterruptible`. |
+| `Flight.gain(state, "energy", 2)` | Add energy up to its cap. The game decides when to regenerate resources. |
+| `Flight.grant(state, "Boost")` | Restore one charge up to the maximum. An optional third argument sets the amount. |
+
+Each actor state allows one active cast. Set `interruptible: false` to prevent cancellation. Omit `charges` for unlimited uses, or supply only `max` for charges restored by grants. Timed charges recover one at a time. Using another charge preserves progress toward the next one. Durations and amounts use safe integers.
+
+Handle refusals with `Result.isFailure` and use `Flight.failure` in a rejection. A scene can record `Flight.pulse` in an event and store `Flight.schema` in a model, component or save profile. The state includes the target, elapsed ticks, resource balances and timers. Keep external effects such as audio on confirmed ticks so rollback can safely repeat a pulse. [Skybloom](examples/abilities.ts) shows how to award sunlight only for new growth when a player cancels and retries a channel.
+
+Run `npm run test:abilities` to play through the garden in Chromium and verify a Node replay with two mid-cast seeks. `npm run bench:abilities` steps 512 actors for 300 ticks and checks the final state and pulse count after restoring a checkpoint. Timings exclude rendering and serialization.
 
 ## 2D physics and collisions
 

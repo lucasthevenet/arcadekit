@@ -47,6 +47,10 @@
       "types": "./dist/inventory/index.d.ts",
       "import": "./dist/inventory/index.js"
     },
+    "./abilities": {
+      "types": "./dist/abilities/index.d.ts",
+      "import": "./dist/abilities/index.js"
+    },
     "./navigation": {
       "types": "./dist/navigation/index.d.ts",
       "import": "./dist/navigation/index.js"
