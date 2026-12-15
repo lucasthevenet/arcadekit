@@ -5,10 +5,9 @@ import { draw, type Draw, type Node } from "./nodes.js"
 
 export type { Draw, Node, Rect, Circle, Sprite, Instance, Bindings } from "./nodes.js"
 
-export interface Settings {
+export interface Settings extends Renderer.Resolution {
   readonly init?: V.InitOptions
   readonly background?: number
-  readonly pixelRatio?: number
   readonly antialias?: boolean
   readonly scaleMode?: "nearest" | "linear"
   readonly onError?: V.GpuErrorListener

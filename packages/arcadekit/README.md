@@ -59,6 +59,8 @@ The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/remake/effect
 
 `Particles` and `Trail` from `arcadekit/particles` run bounded visual effects independently of game randomness. See [Night Bloom](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/particles.ts) for burst, continuous and trail settings.
 
+`Quality` and `Visibility` from `arcadekit/quality` provide browser capability checks, adaptive resolution and culling. [Star Census](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/quality-view.ts) demonstrates logical sizing as the drawing buffer changes.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

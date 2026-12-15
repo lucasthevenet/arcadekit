@@ -190,3 +190,15 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
       single(Game.fromScene(definition, ...args))
   }
 }
+
+export interface Resolution {
+  readonly pixelRatio?: number
+  /** Multiplies the physical pixel ratio without changing logical coordinates. */
+  readonly resolution?: () => number
+}
+export function pixelRatio(settings: Resolution) {
+  const base = settings.pixelRatio ?? 1
+  const ratio = base * (settings.resolution?.() ?? 1)
+  if (!(base > 0 && ratio > 0 && Number.isFinite(ratio))) throw new RangeError("Invalid pixel ratio")
+  return ratio
+}

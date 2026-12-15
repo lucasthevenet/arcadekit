@@ -255,6 +255,7 @@ export function configure(settings: Settings = {}): Builder {
       }
       const panels = Retained.layers<Node, ReturnType<typeof layer>>(layer)
       return {
+        setRatio: (next, [width, height]) => renderer.resize(width, height, next),
         resize: ([width, height]) => renderer.resize(width, height),
         present(batches) {
           panels.sync(batches, (panel, batch, index) => {

@@ -64,7 +64,7 @@ function panel(gpu: V.Gpu, pool: ReturnType<typeof quads>) {
 
 function surface(gpu: V.Gpu, canvas: HTMLCanvasElement, initial: Renderer.Size, settings: Settings) {
   const color = settings.background ?? 0
-  const ratio = settings.pixelRatio ?? 1
+  let ratio = Renderer.pixelRatio(settings)
   function physical([width, height]: Renderer.Size): Renderer.Size {
     const size = [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))] as const
     if (size.some(n => n > gpu.device.limits.maxTextureDimension2D)) throw new RangeError("WebGPU surface too large")
@@ -80,6 +80,13 @@ function surface(gpu: V.Gpu, canvas: HTMLCanvasElement, initial: Renderer.Size, 
     lost: gpu.lost,
     resize: (size: Renderer.Size) => target.resize(physical(size)),
     present(batches: readonly Renderer.Batch<Node>[], size: Renderer.Size) {
+      if (settings.resolution) {
+        const next = Renderer.pixelRatio(settings)
+        if (ratio !== next) {
+          ratio = next
+          target.resize(physical(size))
+        }
+      }
       settings.beforeRender?.(gpu, target)
       pool.begin(size, batches)
       V.frame(gpu, frame => {
@@ -106,8 +113,7 @@ export function open(
   canvas: HTMLCanvasElement, initial: Renderer.Size, fade: number, settings: Settings
 ): Effect.Effect<Renderer.Device<Node>, Renderer.Unavailable, Scope.Scope> {
   const fail = (cause: unknown) => new Renderer.Unavailable({ backend: "vgpu", cause })
-  const ratio = settings.pixelRatio ?? 1
-  if (!Number.isFinite(ratio) || ratio <= 0) return Effect.fail(fail("Invalid pixel ratio"))
+  try { Renderer.pixelRatio(settings) } catch (cause) { return Effect.fail(fail(cause)) }
   if (fade > 0) return Effect.fail(fail("Crossfades require the Canvas 2D adapter"))
   return Effect.gen(function*() {
     let size = initial
