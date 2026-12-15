@@ -56,8 +56,7 @@ function requireFile(path: string) {
 
 requireFile("/pagefind/pagefind.js")
 requireFile("/404.html")
-for (const id of guides) {
-  const path = `/guides/${id}/`
+for (const path of ["/start/", ...guides.map(id => `/guides/${id}/`)]) {
   requireFile(path)
   if (interactive.has(path) !== marked.has(path)) problems.add("Interactive guide and sidebar icon disagree on " + path)
 }
