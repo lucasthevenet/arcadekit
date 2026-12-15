@@ -25,7 +25,10 @@ export interface View<C extends Component.Any, R extends Resource.Any, L extends
 }
 
 export interface Writer<C extends Component.Any, R extends Resource.Any, L extends Relation.Any = never> extends View<C, R, L>, Commands<C, L> {
-  readonly set: <T extends Exclude<C, Component.Tag>>(id: Entity.Entity, component: T, value: Component.Data<NoInfer<T>>) => undefined
+  /** By default a write is immediately visible. Defer to commit it alongside queued structural changes. */
+  readonly set: <T extends Exclude<C, Component.Tag>>(
+    id: Entity.Entity, component: T, value: Component.Data<NoInfer<T>>, options?: { readonly defer?: boolean }
+  ) => undefined
   readonly setResource: <T extends R>(resource: T, value: Resource.Data<NoInfer<T>>) => undefined
 }
 
@@ -104,7 +107,9 @@ export function define<const C extends Component.Any, const R extends Resource.A
       ...reader,
       get size() { return reader.size },
       ...draft.commands(guard),
-      set(id: Entity.Entity, c: C, value: unknown): undefined { draft.set(id, c, value) },
+      set(id: Entity.Entity, c: C, value: unknown, options?: { readonly defer?: boolean }): undefined {
+        draft.set(id, c, value, options?.defer)
+      },
       setResource(r: R, value: unknown): undefined { draft.setResource(r, value) }
     })
 

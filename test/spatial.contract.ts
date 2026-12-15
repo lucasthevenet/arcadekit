@@ -1,0 +1,44 @@
+import { Option, pipe } from "effect"
+import { Component, Entity, Phase, System, World } from "arcadekit/ecs"
+import { Bounds2, Mat3, Mat4, Quat, Vec2, Vec3 } from "arcadekit/math"
+import { Spatial2D, Spatial3D, Transform2D, Transform3D } from "arcadekit/spatial"
+
+declare const id: Entity.Entity
+const point = pipe(Vec2.unitX, Vec2.rotate(1), Vec2.add(Vec2.one))
+const turned: Vec3.Vec3 = pipe(Quat.identity, Quat.rotate(Vec3.unitZ))
+void turned
+// @ts-expect-error two dimensions cannot supply a 3D rotation axis
+Quat.fromAxisAngle(point, 1)
+// @ts-expect-error the inverse is optional
+Mat3.transformPoint(Mat3.inverse(Mat3.identity), point)
+// @ts-expect-error matrix dimensions do not match
+Mat4.multiply(Mat3.identity, Mat4.identity)
+// @ts-expect-error immutable vectors
+point.x = 5
+// @ts-expect-error immutable matrices
+Mat4.identity[0] = 3
+const Tag = Component.tag("Ship")
+const plan = World.define({ components: [Tag, Transform2D.Local], relations: [Transform2D.Parent] })
+const view = plan.initial()
+const transforms: Transform2D.Hierarchy = Transform2D.hierarchy(view)
+const items = transforms.bounds(Bounds2.point(point))
+const index = Spatial2D.grid(items, { cellSize: 16 })
+// @ts-expect-error 2D entries have no Z coordinate
+Spatial3D.bvh(items)
+// @ts-expect-error a snapshot has no write access
+Transform2D.reparent(view, id, undefined)
+// @ts-expect-error no 3D transforms in this world
+Transform3D.world(view, id)
+const hit = Option.getOrThrow(index.nearest(point))
+// @ts-expect-error a portable reference must be resolved before use
+transforms.world(hit.entity)
+transforms.world(Option.getOrThrow(view.resolve(hit.entity)))
+plan.commands(view, writer => {
+  Transform2D.reparent(writer, id, undefined)
+  // @ts-expect-error the queued value must match its component
+  writer.set(id, Transform2D.Local, { x: 2 }, { defer: true })
+})
+System.define("Scan", { phase: Phase.contacts, query: Transform2D.query }).make($ => {
+  // @ts-expect-error hierarchy queries require the parent relation
+  Transform2D.hierarchy($)
+})
