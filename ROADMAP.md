@@ -8,7 +8,7 @@
 | 17 | [Rooms and matchmaking](README.md#rooms-and-matchmaking) | Authentication, lobbies, invitations, teams, spectators and reconnection |
 | 18 | [State replication](README.md#state-replication) | Delta snapshots, interpolation, interest management and private player state |
 | 21 | [Advanced testing](README.md#advanced-testing) | Property-based testing, simulated networks, virtual devices and resource leak detection |
-| 22 | Inspector and profiling | Performance timelines, system timings, collision overlays, memory and network diagnostics |
+| 22 | [Inspector and profiling](README.md#inspector-and-profiling) | Performance timelines, system timings, collision overlays, memory and network diagnostics |
 | 23 | CLI and content pipeline | Project scaffolding, asset packing, schema validation, typed asset IDs and replay commands |
 | 24 | Development workflow | Hot reload, asset replacement and simulation compatibility checks |
 | 25 | Production validation | Real hardware, mobile browsers, Firefox, WebKit, sustained performance and failure recovery |

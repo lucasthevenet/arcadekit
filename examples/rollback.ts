@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Tick } from "arcadekit"
-import { Inspector } from "arcadekit/inspector"
+import { Inspector, Profiler } from "arcadekit/inspector"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Race, Track } from "./multiplayer.ts"
 import { draw } from "./rollback-track.ts"
@@ -17,10 +17,14 @@ export const play = Effect.scoped(Effect.gen(function*() {
   const start = yield* host.snapshot
   const coral = yield* Multiplayer.client(Race, "coral", start, options)
   const mint = yield* Multiplayer.client(Race, "mint", start, options)
-  yield* Inspector.mount(coral, { maxTicks: 300 })
-
   const clock = Tick.driver(Track.spec.clock)
-  const queue: Array<{ coral: string; mint: string }> = []
+  const queue: Array<{ coral: string; mint: string; sentAt: number }> = []
+  const traffic = Profiler.traffic()
+  let rttMs: number | undefined
+  yield* Inspector.mount(coral, {
+    maxTicks: 300,
+    profile: { network: () => ({ ...traffic.read(), queued: queue.length, ...(rttMs !== undefined && { rttMs }) }) }
+  })
   const el = (id: string) => document.getElementById(id)!
   const delay = document.querySelector<HTMLInputElement>("#delay")!
   const step = document.querySelector<HTMLButtonElement>("#step")!
@@ -85,13 +89,16 @@ export const play = Effect.scoped(Effect.gen(function*() {
       input: { move: tick % 120 < 60 ? 0.5 : 1 },
       commands: tick % 145 === 45 ? ["dash"] : []
     })
-    queue.push({ coral: a.packet, mint: b.packet })
+    traffic.packet("sent", a.packet)
+    queue.push({ coral: a.packet, mint: b.packet, sentAt: performance.now() })
     yield* host.step()
     while (queue.length > delay.valueAsNumber) {
       const input = queue.shift()!
       yield* host.receive("coral", input.coral)
       yield* host.receive("mint", input.mint)
       const frame = yield* host.confirm()
+      traffic.packet("received", frame)
+      rttMs = performance.now() - input.sentAt
       yield* coral.receive(frame)
       yield* mint.receive(frame)
     }

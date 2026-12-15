@@ -7,10 +7,19 @@ import { Trace, type Source } from "../internal/trace.js"
 import { RecordingError, type Recording } from "../replay/format.js"
 import { history } from "./history.js"
 import { overlay } from "./overlay.js"
+import type * as Profiler from "./Profiler.js"
+import type * as Collisions from "./Collisions.js"
+import { recorder } from "./recorder.js"
+import type { Tab } from "./views.js"
 
 export interface Options {
   /** Start expanded. Defaults to the corner launcher. */
   readonly open?: boolean
+  readonly tab?: Tab | "profile"
+  /** Disable timing when a separate profiler owns this session. */
+  readonly profile?: false | Omit<Profiler.Options, "maxTicks">
+  /** Enable the collider toggle on a BrowserHost. */
+  readonly collisions?: Collisions.Options
   readonly position?: "TopLeft" | "TopRight" | "BottomLeft" | "BottomRight"
   /** Number of completed ticks to keep alongside the starting state. Defaults to 300. */
   readonly maxTicks?: number
@@ -30,6 +39,8 @@ export interface Handle {
   readonly checkpoint: Effect.Effect<string, RecordingError>
   /** Export the whole retained window, including ticks after the selection. */
   readonly recording: Effect.Effect<Recording, RecordingError>
+  /** The displayed window. Absent if profiling was disabled. */
+  readonly profile: Effect.Effect<Profiler.Report | undefined, RecordingError>
   /** Detach and discard history. Also runs automatically at scope exit. */
   readonly stop: Effect.Effect<void>
 }
@@ -49,11 +60,14 @@ function attach(source: Source, options: Options): Handle {
     "box-shadow:0 12px 48px #03081350,0 2px 8px #03081338;"
   const log = history(source, options.maxTicks ?? 300)
   let panel: ReturnType<typeof overlay> | undefined
+  let profile: ReturnType<typeof recorder> | undefined
   try {
+    if (options.profile !== false) profile = recorder(source, { ...options.profile, maxTicks: options.maxTicks ?? 300 })
     doc.body.append(frame)
-    panel = overlay(frame, log, host, options)
+    panel = overlay(frame, log, host, options, profile)
     attached.add(trace)
   } catch (cause) {
+    profile?.close()
     log.close()
     frame.remove()
     throw cause
@@ -70,10 +84,12 @@ function attach(source: Source, options: Options): Handle {
     open: Effect.sync(() => panel?.show(true)),
     close: Effect.sync(() => panel?.show(false)),
     recording: capture(view => view.recording()),
+    profile: capture(view => view.profile()),
     checkpoint: capture(view => view.checkpoint()),
     stop: Effect.sync(() => {
       if (!panel) return
       attached.delete(trace)
+      profile?.close()
       panel.dispose()
       panel = undefined
     })

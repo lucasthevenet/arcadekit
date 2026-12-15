@@ -6,6 +6,8 @@ export const Host = Symbol("arcadekit/BrowserHost")
 export interface Controlled {
   readonly [Host]: {
     readonly canvas: HTMLCanvasElement
+    readonly size: readonly [number, number]
+    readonly afterDraw: (observer: () => void) => () => void
     readonly paused: boolean
     readonly closed: boolean
     readonly hold: (sample?: Sample) => void

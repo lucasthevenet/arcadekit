@@ -6,6 +6,7 @@ import * as Timing from "./timing.js"
 import { freeze } from "./data.js"
 import { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./errors.js"
 import type * as World from "./world.js"
+import type { Timer } from "./trace.js"
 import type { Named } from "./protocol.js"
 
 const strict = { onExcessProperty: "error" } as const
@@ -179,7 +180,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
         catch: cause => new InvalidCheckpoint({ cause })
       })
     },
-    step(previous, batch = {}) {
+    step(previous, batch = {}, timer?: Timer) {
       verify(previous)
       const { props, prepared } = previous
       const tick = previous.tick + 1
@@ -255,7 +256,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
 
       try {
         if (tx) {
-          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, record }, decide, gameplay)
+          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, record, timer }, decide, gameplay)
         } else {
           decide()
           gameplay()

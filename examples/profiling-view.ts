@@ -1,0 +1,131 @@
+import { Effect, Stream } from "effect"
+import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Inspector, Profiler } from "arcadekit/inspector"
+import { Transport } from "arcadekit/transport"
+import { Drop, marbles, pegDrop, pegs, scale, scores } from "./profiling.ts"
+
+const canvas = document.querySelector("canvas")!
+const burst = document.querySelector<HTMLButtonElement>("#burst")!
+const score = document.querySelector("#score")!
+const colors = ["#7baaff", "#bd9bff", "#59eccb", "#ffc15b", "#59eccb", "#bd9bff", "#7baaff"]
+const board = document.createElement("canvas")
+board.width = 1120
+board.height = 840
+const ctx = board.getContext("2d")!
+ctx.scale(2, 2)
+const background = ctx.createLinearGradient(0, 0, 0, 420)
+background.addColorStop(0, "#1e2e46")
+background.addColorStop(1, "#0e1829")
+ctx.fillStyle = background
+ctx.fillRect(0, 0, 560, 420)
+for (let x = 5; x < 560; x += 10) {
+  for (let y = 5; y < 420; y += 10) {
+    ctx.fillStyle = "#638bb535"
+    ctx.fillRect(x, y, 1, 1)
+  }
+}
+for (const { x, y } of pegs) {
+  ctx.save()
+  ctx.translate(x * scale, y * scale)
+  for (const [radius, offset, fill] of [
+    [8, 2, "#0b1324"], [6.5, 0, "#3c536f"], [5, 0, "#89a6c4"], [4.5, -1, "#d5e4f5"], [2, -2, "#fff"]
+  ] as const) {
+    ctx.fillStyle = fill
+    ctx.beginPath()
+    ctx.arc(0, offset, radius, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.restore()
+}
+ctx.textAlign = "center"
+ctx.font = "bold 20px monospace"
+scores.forEach((value, i) => {
+  const x = i * 80, color = colors[i]!
+  const fill = ctx.createLinearGradient(0, 360, 0, 420)
+  fill.addColorStop(0, color + "00")
+  fill.addColorStop(1, color + "46")
+  ctx.fillStyle = fill
+  ctx.fillRect(x + 2, 360, 76, 60)
+  ctx.fillStyle = color
+  ctx.fillRect(x + 5, 414, 70, 4)
+  ctx.fillText(String(value), x + 40, 402)
+  if (i) {
+    ctx.fillStyle = "#64799b"
+    ctx.fillRect(x - 2, 362, 4, 58)
+  }
+})
+
+const play = Effect.gen(function*() {
+  const scene = yield* pegDrop
+  let aim = 280
+  const rain = new Drop({ burst: true, x: 5.6 })
+  const screen = Canvas.configure({ pixelRatio: 2 }).scene(scene).make({
+    size: [560, 420], onPress: { Space: rain },
+    view(h, frame) {
+      const nodes = [h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 })]
+      const marker = new Path2D()
+      marker.moveTo(aim - 8, 9)
+      marker.lineTo(aim + 8, 9)
+      marker.lineTo(aim, 18)
+      marker.closePath()
+      nodes.push(h.path("aim", { path: marker, fill: "#ffc15b" }))
+      for (const { entity, pose } of frame.world.rows(marbles)) {
+        const x = pose.x * scale, y = pose.y * scale
+        const key = "ball" + entity.index
+        nodes.push(
+          h.circle(key + "-halo", { x, y, radius: 14, fill: "#ffbc4726" }),
+          h.circle(key, { x, y, radius: 8.5, fill: "#de7122" }),
+          h.circle(key + "-gold", { x, y: y - 1, radius: 7.5, fill: "#ffc15b" }),
+          h.circle(key + "-light", { x: x - 2, y: y - 3, radius: 3, fill: "#fff7c9" })
+        )
+      }
+      return nodes
+    }
+  })
+  const game = yield* BrowserHost.mountEffect(screen, {}, canvas)
+  // Loopback scoreboard. The inspector sees the real bytes in both directions.
+  const traffic = Profiler.traffic()
+  const [link, scoreboard] = yield* Transport.pair()
+  const client = traffic.wrap(link)
+  let total = 0
+  yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
+    total += Number(yield* scoreboard.receive)
+    yield* scoreboard.send(String(total))
+  })))
+  yield* Effect.forkScoped(Stream.runForEach(game.events, ({ event }) => Effect.gen(function*() {
+    if (event._tag !== "Scored") return
+    yield* client.send(String(event.points))
+    score.textContent = (yield* client.receive).padStart(6, "0")
+  })))
+  yield* Inspector.mount(game, {
+    open: innerWidth >= 940, tab: "profile", maxTicks: 240, profile: { network: traffic.read },
+    collisions: { project: ({ x, y }) => ({ x: x * scale, y: y * scale }) }
+  })
+  function move(event: PointerEvent) {
+    const rect = canvas.getBoundingClientRect()
+    aim = Math.max(20, Math.min(540, (event.clientX - rect.left) * 560 / rect.width))
+  }
+  canvas.onpointermove = move
+  canvas.onpointerdown = event => {
+    move(event)
+    canvas.focus({ preventScroll: true })
+    Effect.runFork(game.send(new Drop({ x: aim / scale, burst: false })))
+  }
+  burst.onclick = () => {
+    canvas.focus({ preventScroll: true })
+    Effect.runFork(game.send(rain))
+  }
+  burst.disabled = false
+  yield* Effect.addFinalizer(() => Effect.sync(() => {
+    canvas.onpointermove = canvas.onpointerdown = burst.onclick = null
+    burst.disabled = true
+  }))
+  yield* game.send(rain)
+  canvas.focus({ preventScroll: true })
+  yield* game.awaitExit
+})
+
+Effect.runFork(Effect.scoped(play).pipe(Effect.catchCause(cause => Effect.sync(() => {
+  console.error(cause)
+  document.querySelector("#hint")!.textContent = "Game unavailable"
+}))))

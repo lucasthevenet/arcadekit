@@ -1,9 +1,21 @@
 import type * as Event from "../Event.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
+import type { Timer } from "./trace.js"
+
+export const PhysicsDebug = Symbol("arcadekit/PhysicsDebug")
+
+export interface Geometry {
+  readonly dimension: 2 | 3
+  readonly bodies: number
+  readonly contacts: number
+  readonly bytes: number
+  readonly lines: () => Float32Array
+}
 
 /** The core calls this interface only when the scene opts into an ECS world. */
 export interface Frame {
+  readonly timer?: Timer | undefined
   readonly tick: number
   readonly dt: number
   readonly random: Scene.Random
@@ -25,6 +37,12 @@ export interface Plan<V = unknown, W = unknown> {
     readonly begin: (previous?: unknown) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown
     readonly decode: (data: unknown) => V
+    readonly metrics?: (view: unknown) => {
+      readonly entities: number
+      readonly slots: number
+      readonly columnBytes: number
+      readonly physics: readonly Geometry[]
+    }
     readonly inspect?: (view: unknown, index?: number) => {
       readonly size: number
       readonly entity: { readonly index: number; readonly generation: number } | undefined

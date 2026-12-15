@@ -2,6 +2,7 @@ import type * as Scope from "effect/Scope"
 import type { Definition, Instance } from "../Composition.js"
 import type * as Scene from "../Scene.js"
 import type { inbox } from "./runtime.js"
+import { measured, type Probe } from "./trace.js"
 
 // State is opaque while handling a heterogeneous stack. Only its declaring scene
 // reads it, and instance identity stays attached to every frame and input queue.
@@ -36,9 +37,9 @@ export function initialize<S extends Scene.Any>(
   return { id, scene, state: initial(props, options) }
 }
 
-export function simulate(slot: Participant<Scene.Any>, actions: readonly unknown[], input: unknown): Frame {
+export function simulate(slot: Participant<Scene.Any>, actions: readonly unknown[], input: unknown, probe?: Probe): Frame {
   const step = slot.scene.step as unknown as (previous: State, batch: { actions: readonly unknown[]; input: unknown }) => Frame
-  return step(slot.state, { actions, input })
+  return probe ? measured(probe, step, slot.state, { actions, input }) : step(slot.state, { actions, input })
 }
 
 interface Member<T> {

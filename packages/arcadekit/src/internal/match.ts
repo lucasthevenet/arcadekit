@@ -88,7 +88,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       for (const { slot, status } of members(tree.stack)) {
         if (status !== "active") continue
         const name = slot.scene.spec.name
-        const frame = simulate(slot, slot.input.actions, Object.hasOwn(inputs, name) ? inputs[name] : {})
+        const frame = simulate(slot, slot.input.actions, Object.hasOwn(inputs, name) ? inputs[name] : {}, commits.probe)
         frames.push({ slot, frame })
         for (const event of frame.events) {
           if (!move) move = decide(game.definition.routes, slot.scene, event, frame)

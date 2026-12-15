@@ -42,6 +42,9 @@ async function rink() {
   await page.keyboard.down("ArrowRight")
   await advance(70)
   await advance(120)
+  const report = await page.evaluate(() => game.profile())
+  assert.deepEqual(report.frames.map(f => [f.tick, f.intervalMs, f.steps]), [[0, null, 0], [4, 70, 4], [7, 50, 3]])
+  assert.deepEqual(report.ticks.map(t => t.tick), [2, 3, 4, 5, 6, 7])
   assert.deepEqual(await state(), [7, 174])
   await click("launcher")
   await tick(7)
@@ -79,6 +82,10 @@ async function rink() {
   await advance(5000)
   await tick(8)
   await advance(6000)
+  const stepped = await page.evaluate(() => game.profile())
+  assert.equal(stepped.frames.length, 4)
+  assert.equal(stepped.frames[3].intervalMs, null)
+  assert.equal(stepped.frames[3].steps, 1)
   assert.deepEqual(await state(), [8, 174])
   await click("pause")
   await advance(8000)
@@ -87,6 +94,7 @@ async function rink() {
   assert.deepEqual(await state(), [9, 174])
   await click("clear")
   assert.equal((await page.evaluate(() => game.recording())).ticks.length, 0)
+  assert.equal((await page.evaluate(() => game.profile())).frames.length, 0)
   await ui.locator("#position").selectOption("TopLeft")
   assert.equal((await page.locator("iframe").boundingBox()).x, 12)
   await click("pause")
@@ -103,6 +111,10 @@ async function rink() {
   await advance(11017)
   assert.deepEqual(await state(), [11, 174])
   await page.evaluate(() => game.remount())
+  await advance(12000)
+  const slow = await page.evaluate(() => game.replacement())
+  assert.equal(slow.summary.dropped, 54)
+  assert.equal(slow.frames[0].steps, 5)
   await dispose()
 }
 
@@ -162,8 +174,10 @@ async function couriers() {
   assert.ok(await ui.locator("main").evaluate(el => el.scrollWidth === el.clientWidth))
   for (let i = 0; i < 5; i++) await page.evaluate(() => game.step())
   assert.equal((await page.evaluate(() => game.recording())).endTick, 1)
+  assert.deepEqual((await page.evaluate(() => game.profile())).ticks.map(t => t.tick), [1])
   await click("pause")
   await tick(6)
+  assert.deepEqual((await page.evaluate(() => game.profile())).ticks.map(t => t.tick), [4, 5, 6])
   assert.equal((await page.evaluate(() => game.recording())).initial.tick, 3)
   assert.equal(await page.evaluate(() => game.verify()), true)
   assert.match(await content.innerText(), /1 live/)
@@ -179,6 +193,9 @@ async function lifecycle() {
   })
   assert.deepEqual(await page.evaluate(() => checks.broken()), {
     invalid: "InspectorUnavailable", failure: "RecordingError", tick: 1, recovered: 3
+  })
+  assert.deepEqual(await page.evaluate(() => checks.exclusive()), {
+    error: "InspectorUnavailable", hidden: true, ticks: 1, disabled: true
   })
   assert.equal(await page.locator("iframe").count(), 0)
   await page.close()

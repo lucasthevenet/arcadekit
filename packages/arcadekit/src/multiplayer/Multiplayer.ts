@@ -9,7 +9,7 @@ import { confirmation } from "../internal/confirmation.js"
 import { Closed, PolicyBusy, TickFailed } from "../internal/errors.js"
 import { observations } from "../internal/observations.js"
 import { capacity } from "../internal/runtime.js"
-import { Trace, type Source } from "../internal/trace.js"
+import { Trace, type Probe, type Source } from "../internal/trace.js"
 import type { Definition, Submission } from "./definition.js"
 import { Conflict, Desync, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 import { timeline, type Prediction, type State, type Update } from "./timeline.js"
@@ -87,7 +87,9 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C
   policies: readonly Policy.Policy<D, E0, R0>[], options: Options, clear: () => void
 ) {
   return Effect.gen(function*() {
-    const history = timeline(rules, wire, initial, previous, capacity(options.maxPrediction ?? 12))
+    const history = timeline(
+      rules, wire, initial, previous, capacity(options.maxPrediction ?? 12), (): Probe | undefined => commits.probe
+    )
     type Item = { tick: number; index: number; frame: Scene.Frame<D> }
     const views = observations<State<D, P>, Item>(history.state, capacity(options.eventCapacity ?? 256))
     const { match: runtime, observers, commits, publish } = yield* confirmation(
@@ -97,6 +99,7 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C
         clear()
       }
     )
+    commits.network.prediction = history.prediction
     const session: Session<D, P, E0> = {
       match,
       [Trace]: commits,

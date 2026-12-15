@@ -24,6 +24,7 @@ export interface World {
   }
   timestep: number
   takeSnapshot(): Uint8Array
+  debugRender(): { readonly vertices: Float32Array }
   free(): void
 }
 

@@ -11,7 +11,7 @@ import { capacity, inbox } from "./internal/runtime.js"
 import { confirmation } from "./internal/confirmation.js"
 import { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
 import type { Confirmed } from "./internal/observations.js"
-import { Trace, type Source } from "./internal/trace.js"
+import { measured, Trace, type Source } from "./internal/trace.js"
 
 export { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed, type Confirmed }
 export * from "./Composition.js"
@@ -141,7 +141,8 @@ function openScene<D extends Scene.Spec, E, R>(
         if (match.busy) return Effect.fail(new PolicyBusy())
         let frame: Scene.Frame<D>
         try {
-          frame = scene.step(confirmed.state, { actions: input.actions, input: controls })
+          const batch = { actions: input.actions, input: controls }
+          frame = commits.probe ? measured(commits.probe, scene.step, confirmed.state, batch) : scene.step(confirmed.state, batch)
         } catch (cause) {
           return match.fail(confirmed.state.tick + 1, cause)
         }

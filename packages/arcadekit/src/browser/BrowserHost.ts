@@ -11,7 +11,7 @@ import * as Renderer from "./Renderer.js"
 import { composed, single, type Start } from "./drivers.js"
 import { Host, type Controlled } from "./controls.js"
 import type { Settings } from "./profiles.js"
-import type { Sample, Source } from "../internal/trace.js"
+import { Trace, type Sample, type Source } from "../internal/trace.js"
 
 export { CanvasUnavailable }
 export type Options = Tick.Options & Game.Options
@@ -97,11 +97,18 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
     let paused = false
     let requested = 0
     let preview: Sample | undefined
+    let observer: (() => void) | undefined
     const control: Controlled[typeof Host] = {
       canvas,
+      get size() { return size },
+      afterDraw(callback) {
+        observer = callback
+        return () => { if (observer === callback) observer = undefined }
+      },
       get paused() { return paused },
       get closed() { return lifetime.state._tag === "Closed" },
       hold(sample) {
+        session[Trace].probe?.idle()
         if (!paused) driver.controls.suspend(true)
         paused = true
         requested = 0
@@ -119,20 +126,33 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
       }
     }
     const next = animationFrame(win)
+    function present(timing: ReturnType<typeof clock.advance>, time: number) {
+      const probe = session[Trace].probe
+      if (!probe) return draw(device, timing, time, size)
+      const start = probe.now()
+      draw(device, timing, time, size)
+      probe.draw(paused ? undefined : time, probe.now() - start, timing)
+    }
     const frame = Effect.gen(function*() {
       const time = yield* next
-      if (canvas.ownerDocument.hidden) return
+      if (canvas.ownerDocument.hidden) {
+        session[Trace].probe?.idle()
+        return
+      }
       if (paused) {
         if (requested > 0) {
           requested--
           yield* driver.tick
+          present({ steps: 1, alpha: 1, dropped: 0, backlog: 0 }, time)
+        } else {
+          draw(device, { steps: 0, alpha: 1, dropped: 0, backlog: 0 }, time, size, preview)
         }
-        draw(device, { steps: 0, alpha: 1, dropped: 0, backlog: 0 }, time, size, preview)
       } else {
         const timing = clock.advance(time)
         for (let i = 0; i < timing.steps && !paused; i++) yield* driver.tick
-        draw(device, timing, time, size)
+        present(timing, time)
       }
+      observer?.()
     })
     const loop = yield* Effect.forkScoped(
       Effect.raceFirst(Effect.forever(frame), session.awaitExit).pipe(

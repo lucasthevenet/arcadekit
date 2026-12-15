@@ -5,10 +5,14 @@ import type { Options } from "./Inspector.js"
 import { icon, shell } from "./shell.js"
 import { styles } from "./styles.js"
 import { type Tab, views } from "./views.js"
+import type { recorder } from "./recorder.js"
+import type { Report } from "./Profiler.js"
+import { overlay as collisionOverlay } from "./collisionOverlay.js"
+import { profileView } from "./profileView.js"
 
 export function overlay(
   frame: HTMLIFrameElement, log: ReturnType<typeof history>, host: Controlled[typeof Host] | undefined,
-  options: Options
+  options: Options, profile: ReturnType<typeof recorder> | undefined
 ) {
   const win = frame.ownerDocument.defaultView!
   const doc = frame.contentDocument!
@@ -23,15 +27,26 @@ export function overlay(
   const cursor = doc.querySelector<HTMLInputElement>("#cursor")!
   const corner = doc.querySelector<HTMLSelectElement>("#position")!
   corner.value = options.position ?? "BottomRight"
-  let tab: Tab = "scenes"
+  let tab: Tab | "profile" = options.tab === "profile" && !profile ? "scenes" : options.tab ?? "scenes"
   let entries = log.entries()
   let held = false
   let index = 0
   let error = ""
   let rendered = -1
   let stopped = false
-  const tabs = ["scenes", "activity", "world"] as const
+  let report: Report | undefined
+  const tabs = ["scenes", "activity", "world", "profile"] as const
+  el("profile").hidden = !profile
   const panel = views(doc, render, select)
+  const collisions = host && options.collisions && profile ? collisionOverlay(host, options.collisions, () => {
+    const sample = held ? entries[index]!.sample : log.current()
+    if (held && sample.scenes.some(s => !log.current().scenes.some(live => live.id === s.id))) return
+    return sample
+  }) : undefined
+  const charts = profileView(doc, collisions, render, tick => {
+    const target = tick - entries[0]!.sample.tick
+    if (target >= 0 && target < entries.length) select(target)
+  })
 
   function place() {
     const top = corner.value.startsWith("Top")
@@ -51,9 +66,13 @@ export function overlay(
     const tick = entries[target]!.sample.tick
     if (!held && log.latest !== rendered) {
       const live = log.entries()
-      if (tick >= live[0]!.sample.tick) entries = live
+      if (tick >= live[0]!.sample.tick) {
+        entries = live
+        report = profile?.report()
+      }
     }
     index = tick - entries[0]!.sample.tick
+    if (!held && !report) report = profile?.report()
     held = true
     host?.hold(tick === log.latest ? undefined : entries[index]!.sample)
     error = ""
@@ -133,6 +152,7 @@ export function overlay(
     if (!held) {
       entries = log.entries()
       index = entries.length - 1
+      report = tab === "profile" ? profile?.report() : undefined
     }
     if (rendered !== entries.at(-1)!.sample.tick) {
       rendered = entries.at(-1)!.sample.tick
@@ -141,36 +161,44 @@ export function overlay(
     transport()
     for (const name of tabs) el(name).setAttribute("aria-pressed", String(tab === name))
     filters.hidden = tab !== "activity"
-    panel.draw(tab, entries, index)
+    el("report").hidden = tab !== "profile"
+    if (tab === "profile") charts.draw(report!, entries[index]!.sample.tick, held)
+    else panel.draw(tab, entries, index)
+    if (stopped) collisions?.show(false)
   }
 
   function show(open: boolean) {
     main.hidden = !open
     el("launcher").hidden = open
     place()
+    collisions?.show(open)
     if (open) render()
     else {
       resume()
       entries = []
+      report = undefined
       el("content").replaceChildren()
     }
   }
 
   const retained = () => held ? entries : log.entries()
-  const selected = () => held ? entries[index]!.sample : log.entries().at(-1)!.sample
+  const selected = () => held ? entries[index]!.sample : log.current()
+  const exportProfile = () => held ? report : profile?.report()
   const exportReplay = () => recording(retained(), options.build)
-  function download(replay: boolean) {
+  function download(kind: "checkpoint" | "replay" | "profile") {
     try {
       const sample = selected()
-      const json = replay ? encode(exportReplay()) : sample.checkpoint()
+      const json = kind === "profile" ? JSON.stringify(exportProfile()) :
+        kind === "replay" ? encode(exportReplay()) : sample.checkpoint()
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }))
       const anchor = doc.createElement("a")
-      anchor.download = sample.name + "-" + (replay ? retained().at(-1)!.sample.tick + ".replay" : sample.tick + ".checkpoint") + ".json"
+      const tick = kind === "checkpoint" ? sample.tick : retained().at(-1)!.sample.tick
+      anchor.download = sample.name + "-" + tick + "." + kind + ".json"
       anchor.href = url
       try { anchor.click() } finally { URL.revokeObjectURL(url) }
       error = ""
     } catch {
-      error = replay ? "Could not export replay" : "Could not export checkpoint"
+      error = "Could not export " + kind
     }
     render()
   }
@@ -209,6 +237,7 @@ export function overlay(
   cursor.oninput = () => select(cursor.valueAsNumber)
   el("clear").onclick = () => {
     log.clear()
+    profile?.clear()
     held = false
     rendered = -1
     error = ""
@@ -216,19 +245,22 @@ export function overlay(
     panel.reset()
     render()
   }
-  el("checkpoint").onclick = () => download(false)
-  el("replay").onclick = () => download(true)
+  el("checkpoint").onclick = () => download("checkpoint")
+  el("replay").onclick = () => download("replay")
+  el("report").onclick = () => download("profile")
   show(options.open ?? false)
   const timer = win.setInterval(() => {
     if (main.hidden || panel.active) return
-    if ((!held && rendered !== log.latest) || stopped !== !!host?.closed) render()
+    if ((!held && (rendered !== log.latest || (tab === "profile" && !host?.paused))) || stopped !== !!host?.closed) render()
   }, 100)
   return {
     show,
     recording: exportReplay,
+    profile: exportProfile,
     checkpoint: () => selected().checkpoint(),
     dispose() {
       win.clearInterval(timer)
+      collisions?.show(false)
       host?.resume()
       frame.remove()
       log.close()
