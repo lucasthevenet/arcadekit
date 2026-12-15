@@ -1,4 +1,4 @@
-import test from "node:test"
+import { test } from "vitest"
 import assert from "node:assert/strict"
 import { Captions, Haptics, Locale } from "arcadekit/accessibility"
 import { words, play, melody } from "../examples/accessibility.ts"

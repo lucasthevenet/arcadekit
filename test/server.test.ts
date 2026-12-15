@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
-import test from "node:test"
-import { Deferred, Effect, Fiber, Latch, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Deferred, Effect, Fiber, Latch } from "effect"
 import { TestClock } from "effect/testing"
 import { Game, Policy } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
@@ -9,8 +9,6 @@ import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Dashed, Race, Track } from "../examples/multiplayer.ts"
 
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("5 seconds")))
 const options = { match: "cup", seed: 99 }
 const join = (server: ServerHost.Handle<typeof Track.spec, "mint" | "coral", unknown>, player: "mint" | "coral") =>
   Effect.gen(function*() {
@@ -30,8 +28,8 @@ function received(stats: Effect.Effect<ServerHost.Stats<string>>, count: number)
   })
 }
 
-test("the host snapshots joins, corrects late inputs and broadcasts contiguous final frames with replay parity", () =>
-  run(Effect.gen(function*() {
+it.live("the host snapshots joins, corrects late inputs and broadcasts contiguous final frames with replay parity", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, { ...options, confirmationDelay: 2 })
     const recorder = yield* Replay.record(server)
     const a = yield* join(server, "coral")
@@ -62,10 +60,10 @@ test("the host snapshots joins, corrects late inputs and broadcasts contiguous f
     assert.equal((yield* server.stats).peers.length, 0)
     assert.equal((yield* Effect.flip(server.advance))._tag, "Closed")
     assert.equal((yield* Effect.flip(a.link.receive)).reason, "closed")
-  })))
+  }), 5000)
 
-test("the automatic host follows the scene clock and stops without another tick", () =>
-  run(Effect.gen(function*() {
+it.effect("the automatic host follows the scene clock and stops without another tick", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.start(Race, {}, { ...options, confirmationDelay: 1 })
     yield* TestClock.adjust(500)
     assert.equal(yield* server.read(s => s.predicted.tick), 30)
@@ -75,10 +73,10 @@ test("the automatic host follows the scene clock and stops without another tick"
     const end = yield* server.checkpoint
     yield* TestClock.adjust(500)
     assert.equal(yield* server.checkpoint, end)
-  }).pipe(Effect.provide(TestClock.layer()))))
+  }), 5000)
 
-test("a blocked writer only exhausts its own queue and is interrupted at the limit", () =>
-  run(Effect.gen(function*() {
+it.live("a blocked writer only exhausts its own queue and is interrupted at the limit", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, { ...options, sendCapacity: 2 })
     const a = yield* join(server, "coral")
     const waiting = Latch.makeUnsafe()
@@ -106,10 +104,10 @@ test("a blocked writer only exhausts its own queue and is interrupted at the lim
     assert.equal((yield* server.stats).overflows, 1)
     yield* server.advance
     assert.equal((yield* a.read).confirmed, 4)
-  })))
+  }), 5000)
 
-test("duplicate assignments and spoofed input are rejected without touching the other player", () =>
-  run(Effect.gen(function*() {
+it.live("duplicate assignments and spoofed input are rejected without touching the other player", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, options)
     const a = yield* join(server, "coral")
     const [extra, other] = yield* Transport.pair()
@@ -125,10 +123,10 @@ test("duplicate assignments and spoofed input are rejected without touching the 
     yield* a.read
     assert.equal(yield* a.client.read(s => s.confirmed.model.coral), 0)
     assert.deepEqual((yield* server.stats).peers.map(p => p.player), ["coral"])
-  })))
+  }), 5000)
 
-test("input budgets count duplicates, reset per tick and bound work from one sender", () =>
-  run(Effect.gen(function*() {
+it.live("input budgets count duplicates, reset per tick and bound work from one sender", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, { ...options, inputBudget: 1 })
     const a = yield* join(server, "mint")
     yield* a.send({})
@@ -143,10 +141,10 @@ test("input budgets count duplicates, reset per tick and bound work from one sen
     assert.equal((yield* server.stats).overflows, 1)
     yield* server.advance
     assert.equal(yield* server.read(s => s.confirmed.model.mint), 1)
-  })))
+  }), 5000)
 
-test("policy backpressure retries exactly the pending confirmation", () =>
-  run(Effect.gen(function*() {
+it.live("policy backpressure retries exactly the pending confirmation", () =>
+  Effect.gen(function*() {
     const entered = Latch.makeUnsafe(), resume = Latch.makeUnsafe(), done = Latch.makeUnsafe()
     const policy = Policy.on(Track, Dashed).make(({ tick }) => tick === 1
       ? Effect.andThen(entered.open, resume.await)
@@ -172,10 +170,10 @@ test("policy backpressure retries exactly the pending confirmation", () =>
     assert.equal((yield* server.stats).policyStalls, 2)
     for (let i = 1; i <= 3; i++) assert.equal((yield* a.read).confirmed, i)
     assert.equal(yield* a.client.checkpoint, yield* server.checkpoint)
-  })))
+  }), 5000)
 
-test("a failed host policy terminates connections and preserves the typed exit", () =>
-  run(Effect.gen(function*() {
+it.live("a failed host policy terminates connections and preserves the typed exit", () =>
+  Effect.gen(function*() {
     const policy = Policy.on(Track, Dashed).make(() => Effect.fail("unavailable"))
     const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
     const server = yield* ServerHost.open(rules, {}, options)
@@ -186,10 +184,10 @@ test("a failed host policy terminates connections and preserves the typed exit",
     assert.equal(yield* Effect.flip(server.awaitExit), "unavailable")
     assert.equal((yield* server.stats).peers.length, 0)
     assert.equal((yield* Effect.flip(a.link.receive)).reason, "closed")
-  })))
+  }), 5000)
 
-test("closing the host scope retires connections running in independent scopes", () =>
-  run(Effect.gen(function*() {
+it.live("closing the host scope retires connections running in independent scopes", () =>
+  Effect.gen(function*() {
     const [link, remote] = yield* Transport.pair()
     const ready = yield* Deferred.make<ServerHost.Handle<typeof Track.spec, "mint" | "coral", never>>()
     const task = yield* Effect.forkScoped(Effect.flatMap(Deferred.await(ready), h => h.serve("mint", remote)))
@@ -200,4 +198,4 @@ test("closing the host scope retires connections running in independent scopes",
     }))
     yield* Fiber.join(task)
     assert.equal((yield* Effect.flip(link.receive)).reason, "closed")
-  })))
+  }), 5000)

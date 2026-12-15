@@ -6,7 +6,7 @@ The [workflow](.github/workflows/production-validation.yml) runs on pull request
 
 ## What runs
 
-- **Workspace and recovery** builds the packages, checks types and runs the Node tests. Its Chromium suites exercise five forced losses per Pixi, Three and vgpu renderer, storage quota exhaustion, room reconnection, worker rendering with and without OffscreenCanvas, and profiler overlays and export.
+- **Workspace and recovery** builds the packages, checks types and runs Vitest in Node. Vitest Browser Mode checks keyboard input, five forced losses per Pixi, Three and vgpu renderer, and storage quota exhaustion in Chromium. The end-to-end suites check room reconnection, worker rendering with and without OffscreenCanvas, profiler overlays and export.
 - **Browser compatibility and sustained load** runs on a separate Linux runner. It installs the Playwright browsers pinned by the lockfile. It runs the targets sequentially to limit timing interference. Firefox runs under Xvfb so it can exercise WebGL. CI requires context loss and successful redraw on every target.
 
 The browser targets are `chromium`, `firefox`, `webkit`, `android-emulated` (Chromium with Pixel 5 settings) and `ios-emulated` (WebKit with iPhone 13 settings). The phone profiles exercise touch input and viewport changes between portrait and landscape. Physical desktop, Android Chrome and iOS Safari testing remains open. Hosted runners use software graphics.
@@ -38,14 +38,16 @@ The [limits](test/production/metrics.ts) allow a 30 Hz display to drive the 60 H
 
 ## Reproduce locally
 
-Use Node 24 from the checkout root. The browser tests bundle JavaScript in memory and serve it over loopback. No example build or manual interaction is required.
+Use Node 24 and pnpm 11 from the checkout root. The Vitest `validation` project bundles JavaScript in memory and serves it over loopback. No example build or manual interaction is required.
 
 ```sh
-npm ci
-node node_modules/playwright-core/cli.js install --with-deps chromium firefox webkit
-npm test
-npm run test:production
-npm run test:soak
+pnpm install --frozen-lockfile
+pnpm exec playwright install --with-deps --no-shell chromium firefox webkit
+pnpm test
+pnpm run test:browser
+pnpm run test:e2e
+pnpm run test:production
+pnpm run test:soak
 ```
 
 `test:production` runs compatibility and eight seconds of load per target. `test:soak` runs the one-minute load test. To print the same table as CI, run `node test/production/summary.ts 60` after both suites. Reports are written to `dist/validation/`. Repeating a command replaces its report.
@@ -53,12 +55,11 @@ npm run test:soak
 To reproduce the browser job on Linux, use the same Chromium binary, display and WebGL requirements as CI.
 
 ```sh
-npm run build:core
-export CHROMIUM_PATH="$(node -p "require('playwright-core').chromium.executablePath()")"
+export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
 export HEADED=firefox LIBGL_ALWAYS_SOFTWARE=1 REQUIRE_WEBGL=1
-xvfb-run -a node test/cross-browser.mjs
-xvfb-run -a node test/production.mjs --seconds 60
+xvfb-run -a pnpm run test:cross-browser
+xvfb-run -a pnpm run test:soak
 node test/production/summary.ts 60
 ```
 
-Pass `--target webkit` to either browser runner to isolate a target. Single-target runs have a separate filename. Pass `--seconds 300` to `test/production.mjs` for five minutes. The runners accept `CHROMIUM_PATH`, `FIREFOX_PATH` and `WEBKIT_PATH` to select compatible executables. Locally, without `REQUIRE_WEBGL=1`, a browser without WebGL 2 or its loss extension reports that limitation and continues.
+Run `VALIDATION_TARGET=webkit pnpm run test:production` to isolate one target. Single-target runs have a separate filename. Use `VALIDATION_SECONDS=300 pnpm run test:soak` for five minutes per target. The runners accept `CHROMIUM_PATH`, `FIREFOX_PATH` and `WEBKIT_PATH` to select compatible executables. Locally, without `REQUIRE_WEBGL=1`, a browser without WebGL 2 or its loss extension reports that limitation and continues.

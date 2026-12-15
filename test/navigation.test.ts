@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Schema, pipe } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { Resource, World } from "arcadekit/ecs"
@@ -12,7 +12,7 @@ const encode = Schema.encodeSync(Nav.searchSchema)
 const decode = Schema.decodeUnknownSync(Nav.searchSchema)
 const roundTrip = (state: Nav.Search) => decode(JSON.parse(JSON.stringify(encode(state))))
 
-test("terrain costs apply on entry, equal routes break ties in map order and corners stay solid", () => {
+it("terrain costs apply on entry, equal routes break ties in map order and corners stay solid", () => {
   const rows = [[1, 1, 1], [1, 9, 1], [1, 1, 1]]
   const surface = Nav.grid(rows)
   rows[0]![1] = 0
@@ -33,7 +33,7 @@ test("terrain costs apply on entry, equal routes break ties in map order and cor
   assert.equal(around.cost, 3)
 })
 
-test("an edit invalidates no existing branch, including searches restored from a checkpoint", () => {
+it("an edit invalidates no existing branch, including searches restored from a checkpoint", () => {
   const surface = Nav.grid([[1, 1, 1], [1, 0, 0]])
   const from = { x: 0, y: 0 }, to = p(2, 0)
   const job = pipe(Nav.start(surface, from, to), Nav.advance(1))
@@ -59,7 +59,7 @@ test("an edit invalidates no existing branch, including searches restored from a
   assert.throws(() => Nav.advance({ ...job }, 1))
 })
 
-test("blocked or missing endpoints, no movement, and malformed requests", () => {
+it("blocked or missing endpoints, no movement, and malformed requests", () => {
   const map = Nav.grid([[1, -0]])
   assert.equal(map.rows[0]![1], 0)
   assert.deepEqual(Nav.findPath(map, Vec2.zero, Vec2.zero), { _tag: "Found", path: [Vec2.zero], expanded: 0, cost: 0 })
@@ -101,7 +101,7 @@ function reference(rows: number[][], diagonal: boolean) {
   return best.at(-1)!.at(-1)! / 10
 }
 
-test("A* and arbitrary slices agree with exhaustive relaxation across 200 seeded maps", () => {
+it("A* and arbitrary slices agree with exhaustive relaxation across 200 seeded maps", () => {
   let seed = 461
   const draw = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0)
   for (let i = 0; i < 200; i++) {
@@ -136,7 +136,7 @@ test("A* and arbitrary slices agree with exhaustive relaxation across 200 seeded
   }
 })
 
-test("mesh portals pull a straight path, wrap an inside corner and preserve exact endpoints", () => {
+it("mesh portals pull a straight path, wrap an inside corner and preserve exact endpoints", () => {
   const first = box(0, 0)
   const mesh = Nav.mesh([first, box(1, 0).reverse(), box(2, 0), box(2, 1), box(2, 2), box(3, 3)])
   first.length = 0
@@ -164,7 +164,7 @@ test("mesh portals pull a straight path, wrap an inside corner and preserve exac
   assert.throws(() => Nav.mesh([[p(0, 0), p(1, 1), p(0, 1), p(1, 0)]]))
 })
 
-test("triangles connect across complete edges and measure the pulled route in world units", () => {
+it("triangles connect across complete edges and measure the pulled route in world units", () => {
   const map = Nav.mesh([
     [p(0, 0), p(4, 0), p(0, 4)],
     [p(0, 4), p(4, 4), p(4, 0)],
@@ -176,7 +176,7 @@ test("triangles connect across complete edges and measure the pulled route in wo
   assert.throws(() => Nav.mesh([[p(0, 0), p(1, 1), p(0, 1), p(0, 0)]]))
 })
 
-test("following a corridor boundary keeps the fixed coordinate exactly on the mesh", () => {
+it("following a corridor boundary keeps the fixed coordinate exactly on the mesh", () => {
   const map = Nav.mesh([box(4, 6), box(5, 6), box(5, 5)])
   const start = p(4, 6)
   const result = Nav.findPath(map, start, p(5.5, 5.5))
@@ -189,7 +189,7 @@ test("following a corridor boundary keeps the fixed coordinate exactly on the me
   }
 })
 
-test("a scene can branch and resume an in-flight search stored as an ECS resource", async () => {
+it.effect("a scene can branch and resume an in-flight search stored as an ECS resource", () => Effect.gen(function*() {
   const map = Nav.grid([[1, 1, 1], [0, 0, 1], [1, 1, 1]])
   const route = Resource.make("Route", Nav.searchSchema, () => Nav.start(map, Vec2.zero, p(0, 2)))
   const scene = Scene.define({
@@ -203,7 +203,7 @@ test("a scene can branch and resume an in-flight search stored as an ECS resourc
   })
   const first = scene.step(scene.initial({})).state
   const saved = scene.checkpoint(first)
-  let replay = await Effect.runPromise(scene.restore(saved))
+  let replay = yield* scene.restore(saved)
   let live = first
   for (let i = 0; i < 4; i++) {
     live = scene.step(live).state
@@ -212,9 +212,9 @@ test("a scene can branch and resume an in-flight search stored as an ECS resourc
   }
   assert.equal(live.world.resource(route)._tag, "Found")
   assert.equal(scene.checkpoint(first), saved)
-})
+}))
 
-test("steering slows near a goal and consumes a distance budget across repeated points and turns", () => {
+it("steering slows near a goal and consumes a distance budget across repeated points and turns", () => {
   assert.deepEqual(Steering.seek(Vec2.zero, p(3, 4), 5), p(3, 4))
   assert.deepEqual(Steering.seek(Vec2.one, Vec2.one, 5), Vec2.zero)
   assert.deepEqual(Steering.arrive(Vec2.zero, Vec2.unitX, 6, 3), p(2, 0))

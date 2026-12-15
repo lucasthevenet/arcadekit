@@ -1,16 +1,13 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import { Deferred, Effect, Fiber, Schema, type Scope, Stream } from "effect"
+import { it } from "@effect/vitest"
+import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { Game, Policy, Route, Scene, Tick } from "arcadekit"
 import { Boost, Finished, Race } from "../examples/race.ts"
 import { Continue, Lobby, Pause, Relay, Results, ReturnHome, RunRequested, Start } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("3 seconds")))
-
-test("routes use the final state and confirm source tickets before replacing a scene", () =>
-  run(Effect.gen(function*() {
+it.effect("routes use the final state and confirm source tickets before replacing a scene", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Relay, {})
     const reader = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
     const ticket = yield* match.send(Lobby, new Start({ runId: "r7" }))
@@ -37,10 +34,10 @@ test("routes use the final state and confirm source tickets before replacing a s
       [1, "Lobby", "RunRequested"], [2, "Race", "Boosted"], [32, "Race", "Boosted"],
       [77, "Race", "Finished"], [78, "Results", "Returned"]
     ])
-  })))
+  }), 3000)
 
-test("push keeps the original instance, freezes gameplay and pop restores it without an extra tick", () =>
-  run(Effect.gen(function*() {
+it.effect("push keeps the original instance, freezes gameplay and pop restores it without an extra tick", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Relay, {})
     yield* match.transition(Scene.replace(Race, { runId: "r" }))
     const race = (yield* match.step()).state.current
@@ -61,12 +58,12 @@ test("push keeps the original instance, freezes gameplay and pop restores it wit
     const active = (yield* match.step()).state.current
     assert.equal(active.name, "Race")
     assert.equal(active.state.model.distance, 14)
-  })))
+  }), 3000)
 
 const Layers = Game.make({ name: "Layers", initial: Lobby, scenes: [Lobby, Rink, Pause, Race] })
 
-test("parallel scenes sample their own controls and preserve local visibility across overlays", () =>
-  run(Effect.gen(function*() {
+it.effect("parallel scenes sample their own controls and preserve local visibility across overlays", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Layers, {})
     yield* match.transition(Scene.parallel(Rink, {}))
     yield* match.step()
@@ -92,10 +89,10 @@ test("parallel scenes sample their own controls and preserve local visibility ac
     yield* match.transition(Scene.push(Pause, {}, { below: "continue" }))
     yield* match.step()
     assert.equal((yield* match.step()).frames.length, 2)
-  })))
+  }), 3000)
 
-test("match-owned policies continue after their source has exited", () =>
-  run(Effect.gen(function*() {
+it.effect("match-owned policies continue after their source has exited", () =>
+  Effect.gen(function*() {
     const gate = yield* Deferred.make<void>()
     const result = yield* Deferred.make<number>()
     const submit = Policy.on(Race, Finished).make(({ event }) => Effect.gen(function*() {
@@ -108,10 +105,10 @@ test("match-owned policies continue after their source has exited", () =>
     assert.equal(yield* match.read(s => s.current.name), "Results")
     yield* Deferred.succeed(gate, undefined)
     assert.equal(yield* Deferred.await(result), 100)
-  })))
+  }), 3000)
 
-test("a failure in one sibling commits no tickets, events or policies from another", () =>
-  run(Effect.gen(function*() {
+it.effect("a failure in one sibling commits no tickets, events or policies from another", () =>
+  Effect.gen(function*() {
     const broken = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Struct({}) })
       .logic({ init: () => ({}), step: () => { throw new Error("broken") } })
     let published = false
@@ -131,9 +128,9 @@ test("a failure in one sibling commits no tickets, events or policies from anoth
     assert.deepEqual(yield* Fiber.join(events), [])
     assert.equal(published, false)
     assert.equal(yield* match.checkpoint, prior)
-  })))
+  }), 3000)
 
-test("invalid topology and duplicate routes fail early", () => {
+it("invalid topology and duplicate routes fail early", () => {
   assert.throws(() => Game.make({ name: "a", initial: Lobby, scenes: [Lobby, Lobby] }), /Duplicate scene/)
   const slow = Scene.define({ name: "Slow", model: Schema.Struct({}), clock: Tick.fixed(30) }).logic({ init: () => ({}) })
   assert.throws(() => Game.make({ name: "a", initial: Lobby, scenes: [Lobby, slow] }), /tick rate/)

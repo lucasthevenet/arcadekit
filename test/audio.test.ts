@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import { Event, Game, Policy, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
@@ -8,19 +8,18 @@ import { WebAudio } from "arcadekit/browser"
 import { Boost, Boosted, Finished, Race } from "../examples/race.ts"
 import { Relay } from "../examples/relay.ts"
 
-const run = <E>(
+const withAudio = <E>(
   program: Effect.Effect<void, E, Scope.Scope | Asset.Store | Audio.Mixer>,
   audio: Audio.SilentSettings = {}, assets: Asset.Settings = {}
-) => Effect.runPromise(Effect.scoped(program).pipe(
-  Effect.provide(Layer.merge(Asset.layer({ maxEntries: 0, ...assets }), Audio.silent(audio))),
-  Effect.timeout("4 seconds")
-))
+) => program.pipe(
+  Effect.provide(Layer.merge(Asset.layer({ maxEntries: 0, ...assets }), Audio.silent(audio)))
+)
 
 const sound = Asset.sound("data:audio/wav,clip")
 const loop = { loop: true }
 
-test("one-shots share a leaseable clip, release on end and finish even without a device", () =>
-  run(Effect.gen(function*() {
+it.live("one-shots share a leaseable clip, release on end and finish even without a device", () =>
+  withAudio(Effect.gen(function*() {
     yield* Audio.prepare(sound)
     const held = yield* Audio.play(sound, loop)
     const shot = yield* Audio.play(sound)
@@ -33,11 +32,11 @@ test("one-shots share a leaseable clip, release on end and finish even without a
     assert.equal(yield* held.awaitEnd, "stopped")
     assert.equal((yield* Audio.stats).voices, 0)
     assert.equal((yield* Asset.stats).leases, 1)
-  })))
+  })), 4000)
 
-test("voice controls, spatial listener and scope cleanup reach the driver exactly once", () => {
+it.live("voice controls, spatial listener and scope cleanup reach the driver exactly once", () => {
   const log: Audio.Trace[] = []
-  return run(Effect.gen(function*() {
+  return withAudio(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const voice = yield* Audio.play(sound, { ...loop, pan: -1, rate: 2 }).pipe(Scope.provide(scope))
     yield* voice.pan(0.5)
@@ -51,10 +50,10 @@ test("voice controls, spatial listener and scope cleanup reach the driver exactl
       ["Play", "Pan", "Position", "Listener", "Fade", "Release"])
     assert.equal((yield* Asset.stats).leases, 0)
   }), { trace: event => log.push(event) })
-})
+}, 4000)
 
-test("voice admission respects bus and global limits, steals oldest ties and protects higher priority voices", () =>
-  run(Effect.gen(function*() {
+it.live("voice admission respects bus and global limits, steals oldest ties and protects higher priority voices", () =>
+  withAudio(Effect.gen(function*() {
     const first = yield* Audio.play(sound, { ...loop, priority: 4 })
     const music = yield* Audio.stream("/theme", { ...loop, bus: "music", priority: 1 })
     const denied = yield* Effect.flip(Audio.play(sound, { ...loop, priority: 2 }))
@@ -71,10 +70,10 @@ test("voice admission respects bus and global limits, steals oldest ties and pro
     assert.equal(stats.voices, 2)
     assert.equal(stats.buses.voice?.voices, 1)
     assert.equal((yield* Asset.stats).leases, 1)
-  }), { maxVoices: 2, buses: { effects: { maxVoices: 1 } } }))
+  }), { maxVoices: 2, buses: { effects: { maxVoices: 1 } } }), 4000)
 
-test("mix snapshots, mute and overlapping ducks preserve the newest gain when scopes close", () =>
-  run(Effect.gen(function*() {
+it.live("mix snapshots, mute and overlapping ducks preserve the newest gain when scopes close", () =>
+  withAudio(Effect.gen(function*() {
     const music = Audio.bus("music")
     const gain = Effect.map(Audio.stats, stats => stats.buses.music!.gain)
     yield* Audio.snapshot({ music: 0.8, ui: 0.6 }, 100)
@@ -93,11 +92,11 @@ test("mix snapshots, mute and overlapping ducks preserve the newest gain when sc
       assert.equal(yield* gain, 0.2)
     }))
     assert.equal(yield* gain, 0.4)
-  })))
+  })), 4000)
 
-test("music crossfades between clips and streams and a missing replacement keeps the current track", () => {
+it.live("music crossfades between clips and streams and a missing replacement keeps the current track", () => {
   const log: Audio.Trace[] = []
-  return run(Effect.gen(function*() {
+  return withAudio(Effect.gen(function*() {
     const music = yield* Audio.music
     const first = yield* music.transition(sound, { fadeMs: 0 })
     const missing = yield* Effect.flip(music.transition(Asset.sound("missing")))
@@ -114,10 +113,10 @@ test("music crossfades between clips and streams and a missing replacement keeps
     assert.equal(yield* next.awaitEnd, "stopped")
   }), { trace: event => log.push(event) },
   { fetch: async url => url === "missing" ? new Response(null, { status: 404 }) : new Response("ok") })
-})
+}, 4000)
 
-test("the gesture helper unlocks on first interaction and removes its listeners", () =>
-  run(Effect.gen(function*() {
+it.live("the gesture helper unlocks on first interaction and removes its listeners", () =>
+  withAudio(Effect.gen(function*() {
     const target = new EventTarget()
     yield* WebAudio.unlockOn(target)
     const failure = yield* Effect.flip(Audio.play(sound))
@@ -130,14 +129,14 @@ test("the gesture helper unlocks on first interaction and removes its listeners"
     assert.equal((yield* Audio.stats).state, "suspended")
     yield* Audio.unlock
     yield* Audio.play(sound)
-  }), { suspended: true }))
+  }), { suspended: true }), 4000)
 
-test("Web Audio reports a typed initialization failure on a headless host", async () => {
-  const error = await Effect.runPromise(Effect.flip(Effect.scoped(WebAudio.make())))
+it.live("Web Audio reports a typed initialization failure on a headless host", () => Effect.gen(function*() {
+  const error = yield* Effect.flip(Effect.scoped(WebAudio.make()))
   assert.equal(error.reason, "unavailable")
-})
+}))
 
-test("a confirmed cue is delivered once per fact even for reused event objects and repeated policy registration", () => {
+it.live("a confirmed cue is delivered once per fact even for reused event objects and repeated policy registration", () => {
   class Bell extends Event.make("Bell") {}
   const bell = new Bell()
   const Round = Scene.define({
@@ -150,7 +149,7 @@ test("a confirmed cue is delivered once per fact even for reused event objects a
   const cue = Audio.on(Round, Bell, { clip: sound, delivery: "confirmed" })
   const game = Game.fromScene(Round).pipe(Game.withPolicy(cue), Game.withPolicy(cue))
   let played = 0
-  return run(Effect.gen(function*() {
+  return withAudio(Effect.gen(function*() {
     for (let i = 1; i <= 2; i++) {
       const session = yield* Game.open(game, {})
       yield* session.step()
@@ -161,11 +160,11 @@ test("a confirmed cue is delivered once per fact even for reused event objects a
       assert.equal((yield* Asset.stats).leases, 0)
     }
   }), { trace: e => { if (e._tag === "Play") played++ } })
-})
+}, 4000)
 
-test("a scene loop ends on replacement while a match-owned finish cue lives through results", () => {
+it.live("a scene loop ends on replacement while a match-owned finish cue lives through results", () => {
   const events: Audio.Trace[] = []
-  return run(Effect.gen(function*() {
+  return withAudio(Effect.gen(function*() {
     const cue = Audio.on(Race, Finished, { clip: sound, bus: "effects" })
     const game = Relay.pipe(
       Game.withPolicy(cue),
@@ -186,13 +185,13 @@ test("a scene loop ends on replacement while a match-owned finish cue lives thro
     assert.equal((yield* Audio.stats).voices, 0)
     assert.equal((yield* Asset.stats).leases, 0)
   }), { durationMs: 60_000, trace: event => events.push(event) })
-})
+}, 4000)
 
-test("a stalled clip cannot block the next policy and stopping the match aborts the load", () => {
+it.live("a stalled clip cannot block the next policy and stopping the match aborts the load", () => {
   let aborted = false
   const fetched = Deferred.makeUnsafe<void>()
   const saved = Deferred.makeUnsafe<void>()
-  return run(Effect.gen(function*() {
+  return withAudio(Effect.gen(function*() {
     const cue = Audio.on(Race, Boosted, { clip: sound })
     const save = Policy.on(Race, Boosted).make(() => Deferred.succeed(saved, undefined))
     const session = yield* Game.open(Game.fromScene(Race).pipe(
@@ -209,11 +208,11 @@ test("a stalled clip cannot block the next policy and stopping the match aborts 
     Deferred.doneUnsafe(fetched, Exit.void)
     signal.addEventListener("abort", () => { aborted = true; reject(signal.reason) })
   }) })
-})
+}, 4000)
 
-test("a failed cue reports the error without terminating the match", () => {
+it.live("a failed cue reports the error without terminating the match", () => {
   const errors: Array<Asset.LoadError | Audio.AudioError> = []
-  return run(Effect.gen(function*() {
+  return withAudio(Effect.gen(function*() {
     const cue = Audio.on(Race, Boosted, { clip: sound, onError: error => errors.push(error) })
     const session = yield* Game.open(Game.fromScene(Race).pipe(Game.withPolicy(cue)), { runId: "local" })
     yield* session.send(new Boost())
@@ -222,10 +221,10 @@ test("a failed cue reports the error without terminating the match", () => {
     assert.ok(errors[0] instanceof Asset.LoadError)
     assert.equal((yield* session.step()).state.tick, 2)
   }), {}, { fetch: async () => new Response(null, { status: 404 }) })
-})
+}, 4000)
 
-test("music.stop also cancels the outgoing side of an unfinished crossfade", () =>
-  run(Effect.gen(function*() {
+it.live("music.stop also cancels the outgoing side of an unfinished crossfade", () =>
+  withAudio(Effect.gen(function*() {
     const music = yield* Audio.music
     const first = yield* music.transition("/intro", { fadeMs: 0 })
     const second = yield* music.transition("/loop", { fadeMs: 60_000 })
@@ -234,12 +233,12 @@ test("music.stop also cancels the outgoing side of an unfinished crossfade", () 
     assert.equal((yield* Audio.stats).voices, 0)
     assert.equal(yield* first.awaitEnd, "stopped")
     assert.equal(yield* second.awaitEnd, "stopped")
-  })))
+  })), 4000)
 
-test("pending loads are bounded and mixer shutdown releases another scope's pending lease", () => {
+it.live("pending loads are bounded and mixer shutdown releases another scope's pending lease", () => {
   const started = Deferred.makeUnsafe<void>()
   let aborted = false
-  return run(Effect.gen(function*() {
+  return withAudio(Effect.gen(function*() {
     const lifetime = yield* Scope.make()
     const mixer = yield* Audio.makeSilent({ maxPending: 1 }).pipe(Scope.provide(lifetime))
     const loading = yield* Effect.forkChild(Effect.exit(mixer.play(sound)))
@@ -257,10 +256,10 @@ test("pending loads are bounded and mixer shutdown releases another scope's pend
     Deferred.doneUnsafe(started, Exit.void)
     signal.addEventListener("abort", () => { aborted = true; reject(signal.reason) })
   }) })
-})
+}, 4000)
 
-test("failed preparation and failed playback release partial work in a live caller scope", () =>
-  run(Effect.gen(function*() {
+it.live("failed preparation and failed playback release partial work in a live caller scope", () =>
+  withAudio(Effect.gen(function*() {
     let released = 0
     const owner = yield* Scope.make()
     const driver: Audio.Driver = {
@@ -288,10 +287,10 @@ test("failed preparation and failed playback release partial work in a live call
     assert.equal((yield* mixer.stats).voices, 0)
     yield* Scope.close(owner, Exit.void)
     assert.equal((yield* Effect.flip(mixer.unlock)).reason, "closed")
-  })))
+  })), 4000)
 
-test("policy confirmations match event positions across a scene replacement", () =>
-  run(Effect.gen(function*() {
+it.live("policy confirmations match event positions across a scene replacement", () =>
+  withAudio(Effect.gen(function*() {
     const received = yield* Deferred.make<Policy.Confirmation>()
     const policy = Policy.on(Race, Boosted).make(({ confirmation }) => Deferred.succeed(received, confirmation))
     const match = yield* Game.open(Relay.pipe(Game.withPolicy(policy)), {})
@@ -302,4 +301,4 @@ test("policy confirmations match event positions across a scene replacement", ()
     yield* match.send(Race, new Boost())
     yield* match.step()
     assert.deepEqual(yield* Deferred.await(received), { instance, tick: 2, index: 0 })
-  })))
+  })), 4000)

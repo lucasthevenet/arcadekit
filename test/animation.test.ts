@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { test } from "vitest"
 import { Schema } from "effect"
 import { Animation } from "arcadekit/animation"
 import { Post, Jump, end, flight } from "../examples/animation.ts"

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as T from "three"
 import { Asset } from "arcadekit/assets"
@@ -25,11 +25,11 @@ function glb() {
   return Buffer.concat([header, metadata, chunk, bytes])
 }
 
-test("a shared binary glTF asset owns the geometry and material until the last lease ends", async () => {
+it.live("a shared binary glTF asset owns the geometry and material until the last lease ends", () => Effect.gen(function*() {
   const ref = Three.gltf("data:model/gltf-binary;base64," + glb().toString("base64"))
   let geometries = 0
   let materials = 0
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const first = yield* Asset.acquire(ref)
     const mesh = first.scene.children[0]
     assert.ok(mesh instanceof T.Mesh)
@@ -40,26 +40,26 @@ test("a shared binary glTF asset owns the geometry and material until the last l
     yield* Asset.clear
     assert.equal(geometries, 0)
     assert.equal(materials, 0)
-  })).pipe(Effect.provide(Asset.layer({ maxEntries: 0 }))))
+  })).pipe(Effect.provide(Asset.layer({ maxEntries: 0 })))
   assert.equal(geometries, 1)
   assert.equal(materials, 1)
-})
+}))
 
-test("external glTF files and malformed payloads fail at decode without follow-up requests", async () => {
+it.live("external glTF files and malformed payloads fail at decode without follow-up requests", () => Effect.gen(function*() {
   const external = { ...triangle, buffers: [{ uri: "missing.bin", byteLength: 36 }] }
   const linked = model(external)
   for (const ref of [linked, model({})]) {
-    const error = await Effect.runPromise(Effect.flip(Effect.scoped(Asset.acquire(ref))).pipe(Effect.provide(Asset.layer())))
+    const error = yield* Effect.flip(Effect.scoped(Asset.acquire(ref))).pipe(Effect.provide(Asset.layer()))
     assert.equal(error.stage, "decode")
     assert.equal(error.url, ref.source.url)
     if (ref === linked) assert.match(String(error.cause), /self-contained glTF/)
   }
-})
+}))
 
-test("an invalid WebGL setup fails before the host opens a session", async () => {
+it.live("an invalid WebGL setup fails before the host opens a session", () => Effect.gen(function*() {
   const screen = Three.configure({ pixelRatio: 0 }).scene(Rink).make({ size: [4, 4], view: () => [] })
   const canvas = { ownerDocument: { defaultView: {} } } as HTMLCanvasElement
-  const error = await Effect.runPromise(Effect.flip(Effect.scoped(BrowserHost.mountEffect(screen, {}, canvas))))
+  const error = yield* Effect.flip(Effect.scoped(BrowserHost.mountEffect(screen, {}, canvas)))
   assert.ok(error instanceof Renderer.Unavailable)
   assert.equal(error.backend, "Three.js")
-})
+}))

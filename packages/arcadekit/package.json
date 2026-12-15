@@ -170,7 +170,7 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "prepack": "npm run build"
+    "prepack": "pnpm run build"
   },
   "peerDependencies": {
     "@dimforge/rapier2d-compat": "0.21.0",

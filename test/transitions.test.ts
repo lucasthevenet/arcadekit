@@ -1,17 +1,14 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import { Cause, Context, Deferred, Effect, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Cause, Context, Deferred, Effect } from "effect"
 import { Game, Route, Scene } from "arcadekit"
 import { Race } from "../examples/race.ts"
 import { Lobby, Pause, Relay, Results, RunRequested, Start } from "../examples/relay.ts"
 
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("3 seconds")))
-
 class Log extends Context.Service<Log, { write: (line: string) => void }>()("test/Log") {}
 
-test("loading uses the opening services, leaves the source live and commits at the next boundary", () =>
-  run(Effect.gen(function*() {
+it.effect("loading uses the opening services, leaves the source live and commits at the next boundary", () =>
+  Effect.gen(function*() {
     const gate = yield* Deferred.make<void>()
     const log: string[] = []
     const game = Relay.pipe(
@@ -47,10 +44,10 @@ test("loading uses the opening services, leaves the source live and commits at t
     assert.deepEqual(log, ["open lobby", "open r7", "close lobby"])
     yield* match.stop
     assert.deepEqual(log, ["open lobby", "open r7", "close lobby", "close race"])
-  })))
+  }), 3000)
 
-test("a failed routed load cleans up, preserves the old scene and can be retried", () =>
-  run(Effect.gen(function*() {
+it.effect("a failed routed load cleans up, preserves the old scene and can be retried", () =>
+  Effect.gen(function*() {
     const failure = { code: 404 }
     let cleaned = 0
     const prepare = Scene.prepare(Race, state => Effect.gen(function*() {
@@ -71,10 +68,10 @@ test("a failed routed load cleans up, preserves the old scene and can be retried
     assert.equal(next.lastTransition?._tag, "Applied")
     yield* match.stop
     assert.equal(cleaned, 2)
-  })))
+  }), 3000)
 
-test("superseding a load interrupts its work and a late completion cannot steal focus", () =>
-  run(Effect.gen(function*() {
+it.effect("superseding a load interrupts its work and a late completion cannot steal focus", () =>
+  Effect.gen(function*() {
     const blocked = yield* Deferred.make<void>()
     const finalized = yield* Deferred.make<void>()
     let interrupted = false
@@ -100,10 +97,10 @@ test("superseding a load interrupts its work and a late completion cannot steal 
     assert.equal(now.current.name, "Pause")
     assert.equal(now.lastTransition?.key, third.key)
     assert.deepEqual(now.scenes.map(s => s.name), ["Lobby", "Pause"])
-  })))
+  }), 3000)
 
-test("a prepared but uncommitted scene closes when replaced and input order wins route conflicts", () =>
-  run(Effect.gen(function*() {
+it.effect("a prepared but uncommitted scene closes when replaced and input order wins route conflicts", () =>
+  Effect.gen(function*() {
     const released: string[] = []
     const game = Relay.pipe(Game.withPreparation(Scene.prepare(Race, ({ props }) =>
       Effect.addFinalizer(() => Effect.sync(() => { released.push(props.runId) })))))
@@ -118,10 +115,10 @@ test("a prepared but uncommitted scene closes when replaced and input order wins
     assert.deepEqual(released, ["old"])
     yield* match.stop
     assert.deepEqual(released, ["old", "first"])
-  })))
+  }), 3000)
 
-test("a failed initial preparation releases resources before returning an error", () =>
-  run(Effect.gen(function*() {
+it.effect("a failed initial preparation releases resources before returning an error", () =>
+  Effect.gen(function*() {
     let cleaned = false
     const game = Relay.pipe(Game.withPreparation(Scene.prepare(Lobby, Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned = true }))
@@ -129,25 +126,25 @@ test("a failed initial preparation releases resources before returning an error"
     }))))
     assert.equal(yield* Effect.flip(Game.open(game, {})), "offline")
     assert.ok(cleaned)
-  })))
+  }), 3000)
 
-test("closing the outer scope cancels an outstanding load and settles both waits", async () => {
+it.effect("closing the outer scope cancels an outstanding load and settles both waits", () => Effect.gen(function*() {
   let cleaned = 0
-  const ticket = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const ticket = yield* Effect.scoped(Effect.gen(function*() {
     const prep = Scene.prepare(Race, Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned++ }))
       yield* Effect.never
     }))
     const match = yield* Game.open(Relay.pipe(Game.withPreparation(prep)), {})
     return yield* match.transition(Scene.push(Race, { runId: "end" }))
-  })))
+  }))
   assert.equal(cleaned, 1)
   assert.ok(Effect.runSync(Effect.flip(ticket.awaitReady)) instanceof Game.Closed)
   assert.ok(Effect.runSync(Effect.flip(ticket.awaitCommitted)) instanceof Game.Closed)
-})
+}))
 
-test("bad props, an unknown destination, duplicate instances and an invalid pop are recoverable", () =>
-  run(Effect.gen(function*() {
+it.effect("bad props, an unknown destination, duplicate instances and an invalid pop are recoverable", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Relay, {})
     for (const move of [
       Scene.replace(Race, { runId: 42 } as never), Scene.push(Lobby, {}), Scene.pop(),
@@ -164,10 +161,10 @@ test("bad props, an unknown destination, duplicate instances and an invalid pop 
     const bad = yield* Game.open(dynamic, {})
     yield* bad.send(Lobby, new Start({ runId: "test" }))
     assert.ok((yield* bad.step()).state.lastTransition instanceof Game.TransitionFailed)
-  })))
+  }), 3000)
 
-test("retiring an instance does not block the next tick and shutdown joins its finalizer", () =>
-  run(Effect.gen(function*() {
+it.effect("retiring an instance does not block the next tick and shutdown joins its finalizer", () =>
+  Effect.gen(function*() {
     const released = yield* Deferred.make<void>()
     const release = yield* Deferred.make<void>()
     const prepare = Scene.prepare(Lobby, Effect.addFinalizer(() => Effect.gen(function*() {
@@ -184,4 +181,4 @@ test("retiring an instance does not block the next tick and shutdown joins its f
     yield* Deferred.succeed(release, undefined)
     yield* match.awaitExit
     assert.ok(yield* Deferred.isDone(released))
-  })))
+  }), 3000)

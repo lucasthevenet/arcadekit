@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+
+# The adapters use browser WebGPU and a mock device in Node. Skip optional native GPU downloads.
+allowBuilds:
+  esbuild: true
+  '@vgpu/adapter-node': false
+  webgpu: false

@@ -28,7 +28,7 @@ const flag = {
   `)
 }
 
-export async function run() {
+export const run = Effect.gen(function*() {
   const canvas = document.body.appendChild(document.createElement("canvas"))
   const errors: string[] = []
   let gpu: Gpu
@@ -56,7 +56,7 @@ export async function run() {
   dust.burst({ x: 43, y: 45 }, 1)
   const h = screen.adapter.draw
   const cycles = 5
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const device = yield* screen.adapter.open(canvas, [64, 64], 0)
     const car = yield* Asset.acquire(Art.car)
     function paint(x: number, count: number) {
@@ -120,16 +120,16 @@ export async function run() {
       const restored = yield* paint(38, 1)
       check(restored(38, 24) === 0xff0000 && restored(20, 44) === first(20, 44), "restored scene")
     }
-  })).pipe(Effect.provide(Asset.layer()), Effect.timeout("15 seconds")))
+  })).pipe(Effect.provide(Asset.layer()), Effect.timeout("15 seconds"))
   check(gpu!.disposed && surface!.disposed, "scoped release")
 
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(screen, {}, canvas)
     check(canvas.width === 640 && canvas.height === 360, "host remount")
     yield* Effect.promise(() => gpu.settled())
     yield* handle.stop
-  })))
+  }))
   check(gpu!.disposed && surface!.disposed && !canvas.hasAttribute("tabindex"), "host cleanup")
   check(!errors.length, errors.join("\n"))
   return { cycles, devices: seen.size, errors }
-}
+})

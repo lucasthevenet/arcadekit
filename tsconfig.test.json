@@ -3,11 +3,11 @@
   "compilerOptions": {
     "composite": false,
     "declaration": false,
-    "types": ["node"],
+    "types": ["node", "@vitest/browser-playwright"],
     "rootDir": ".",
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["test", "examples", "bench"],
-  "exclude": ["test/pixi*", "examples/pixi*", "test/vgpu*", "examples/vgpu*"]
+  "include": ["test", "examples", "bench", "vitest.config.ts"],
+  "exclude": ["test/pixi*", "examples/pixi*", "test/vgpu*", "examples/vgpu*", "test/browser/renderers.test.ts"]
 }

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
 import { Game, Scene, Tick } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
@@ -44,7 +44,7 @@ const boost = { _tag: "Boost" } as const
 const land = { _tag: "Land", target: { pad: 7 } } as const
 const hop = { _tag: "Hop" } as const
 
-test("an instant boost cast on tick 1 is ready on tick 31, and finite charges require a grant", () => {
+it("an instant boost cast on tick 1 is ready on tick 31, and finite charges require a grant", () => {
   const initial = Kit.initial()
   assert.equal(Kit.step(initial).state, initial)
   const cast = use(initial, boost)
@@ -65,7 +65,7 @@ test("an instant boost cast on tick 1 is ready on tick 31, and finite charges re
   assert.equal(Kit.step(spent).state, spent)
 })
 
-test("shared cooldowns and multi-resource costs apply together, with explicit bounded gains", () => {
+it("shared cooldowns and multi-resource costs apply together, with explicit bounded gains", () => {
   const low = Kit.initial({ focus: 0 })
   assert.deepEqual(refused(low, { _tag: "Lift" }), {
     _tag: "InsufficientResource", resource: "focus", needed: 1, available: 0
@@ -82,7 +82,7 @@ test("shared cooldowns and multi-resource costs apply together, with explicit bo
   assert.equal(Kit.status(advance(next, 3), "Glide").ready, true)
 })
 
-test("charges recharge serially and spending again never restarts a partially elapsed interval", () => {
+it("charges recharge serially and spending again never restarts a partially elapsed interval", () => {
   let s = Kit.initial()
   for (let i = 0; i < 3; i++) s = advance(use(s, hop), 1)
   assert.deepEqual(refused(s, hop), { _tag: "NoCharges", remaining: 2 })
@@ -94,7 +94,7 @@ test("charges recharge serially and spending again never restarts a partially el
   assert.deepEqual(advance(s, 12).timers.Hop, Kit.initial().timers.Hop)
 })
 
-test("windup, channel and recovery survive checkpoints before and after each pulse", () => {
+it("windup, channel and recovery survive checkpoints before and after each pulse", () => {
   const encode = Schema.encodeSync(Kit.schema)
   const restore = Schema.decodeUnknownSync(Kit.schema)
   const raw = { _tag: "Land" as const, target: { pad: 7 } }
@@ -123,7 +123,7 @@ test("windup, channel and recovery survive checkpoints before and after each pul
   assert.ok(Object.isFrozen(live.timers.Land))
 })
 
-test("cancel stops remaining pulses without refunding costs, uses or cooldowns", () => {
+it("cancel stops remaining pulses without refunding costs, uses or cooldowns", () => {
   const cast = use(Kit.initial(), land)
   for (const elapsed of [0, 1, 3, 6]) {
     const mid = advance(cast, elapsed)
@@ -140,7 +140,7 @@ test("cancel stops remaining pulses without refunding costs, uses or cooldowns",
   assert.equal(Kit.step(advance(beacon, 2)).pulse?.request._tag, "Beacon")
 })
 
-test("simple kits need no pools or groups, and definitions copy the caller's configuration", () => {
+it("simple kits need no pools or groups, and definitions copy the caller's configuration", () => {
   const charges = { max: 2, recharge: 4 }
   const solo = Ability.define({ name: "Solo", abilities: { Leap: { charges } } })
   charges.max = 50
@@ -153,7 +153,7 @@ test("simple kits need no pools or groups, and definitions copy the caller's con
   assert.equal(Schema.is(solo.id)("Other"), false)
 })
 
-test("invalid definitions, impossible timers, unsafe numbers and malformed targets are rejected", () => {
+it("invalid definitions, impossible timers, unsafe numbers and malformed targets are rejected", () => {
   const bad = (rules: object) => Ability.define({ name: "Def", abilities: { A: rules } })
   for (const rule of [
     { cooldown: -1 }, { windup: 1.2 }, { recovery: Infinity }, { charges: { max: 0 } },
@@ -192,7 +192,7 @@ test("invalid definitions, impossible timers, unsafe numbers and malformed targe
   assert.equal(Schema.is(Kit.pulse)({ request: land, index: 1, total: 2 }), false)
 })
 
-test("ECS actors keep separate timers and typed targets in checkpoint and durable save codecs", async () => {
+it.effect("ECS actors keep separate timers and typed targets in checkpoint and durable save codecs", () => Effect.gen(function*() {
   const powers = Component.value("Powers", Kit.schema)
   const player = Prefab.make("Player", { powers })
   const actors = Query.make({ read: { powers } })
@@ -219,7 +219,7 @@ test("ECS actors keep separate timers and typed targets in checkpoint and durabl
   assert.equal(live.model, 7)
   const mid = live.world.rows(actors)[0]!.powers
   assert.equal(live.world.rows(actors)[1]!.powers.resources.energy, 8)
-  let restored = await Effect.runPromise(flight.restore(flight.checkpoint(live)))
+  let restored = yield* flight.restore(flight.checkpoint(live))
   for (let i = 0; i < 8; i++) {
     live = flight.step(live).state
     restored = flight.step(restored).state
@@ -227,14 +227,14 @@ test("ECS actors keep separate timers and typed targets in checkpoint and durabl
   }
   assert.equal(restored.model, 21)
   const profile = Save.define("flight", { version: 1, schema: Kit.schema })
-  await Effect.runPromise(Effect.gen(function*() {
+  yield* Effect.gen(function*() {
     yield* profile.write({ slot: "A", expectedRevision: 0, value: mid })
     const saved = Option.getOrThrow(yield* profile.read("A")).value
     assert.deepEqual(Kit.step(saved), Kit.step(mid))
-  }).pipe(Effect.provide(Save.memory)))
-})
+  }).pipe(Effect.provide(Save.memory))
+}))
 
-test("restarting a partly completed channel awards light only for new growth", () => {
+it("restarting a partly completed channel awards light only for new growth", () => {
   const rain = new Cast({ request: { _tag: "Rain", target: 1 } })
   const beam = new Cast({ request: { _tag: "Sunbeam", target: 1 } })
   let state = Skybloom.initial({})
@@ -260,8 +260,8 @@ test("restarting a partly completed channel awards light only for new growth", (
   assert.deepEqual(step(beam), ["InvalidTarget"])
 })
 
-test("a late cancellation rolls back predicted growth and light for the host and both players", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a late cancellation rolls back predicted growth and light for the host and both players", () =>
+  Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Skybloom), {
       players: ["keeper", "wind"], input: {}, hashInterval: 1,
       command: Schema.Union([Spells.request, Schema.TaggedStruct("Cancel", {})]),
@@ -312,4 +312,4 @@ test("a late cancellation rolls back predicted growth and light for the host and
     assert.equal(yield* host.checkpoint, expected)
     assert.equal(yield* keeper.checkpoint, expected)
     assert.equal(yield* wind.checkpoint, expected)
-  }))))
+  }))

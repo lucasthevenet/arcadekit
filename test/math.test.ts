@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { test } from "vitest"
 import { Option, Schema, pipe } from "effect"
 import * as Three from "three"
 import { Bounds2, Bounds3, Mat3, Mat4, Quat, Scalar, Vec2, Vec3 } from "arcadekit/math"

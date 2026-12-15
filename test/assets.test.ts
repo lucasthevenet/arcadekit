@@ -1,11 +1,8 @@
 import { strict as assert } from "node:assert"
 import { createHash } from "node:crypto"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Option, Schema, Scope, Stream } from "effect"
 import { Asset, Manifest } from "arcadekit/assets"
-
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("4 seconds")))
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 
@@ -26,8 +23,8 @@ function until(check: () => boolean) {
   })
 }
 
-test("two waiters share a download and the first can leave without aborting the other", () =>
-  run(Effect.gen(function*() {
+it.live("two waiters share a download and the first can leave without aborting the other", () =>
+  Effect.gen(function*() {
     const slow = gate()
     const store = yield* Asset.make({ fetch: slow.fetch })
     const ref = Asset.text("/level")
@@ -45,10 +42,10 @@ test("two waiters share a download and the first can leave without aborting the 
     assert.equal(slow.signals.length, 1)
     assert.equal(Option.getOrThrow(store.peek(ref)), "shared")
     assert.deepEqual(yield* store.stats, { resident: 1, idle: 0, leases: 2, cpuBytes: 6, gpuBytes: 0, loading: 0 })
-  })))
+  }), 4000)
 
-test("closing a consumer scope wakes its waiter even while the shared worker is blocked", () =>
-  run(Effect.gen(function*() {
+it.live("closing a consumer scope wakes its waiter even while the shared worker is blocked", () =>
+  Effect.gen(function*() {
     const slow = gate()
     const store = yield* Asset.make({ fetch: slow.fetch })
     const ref = Asset.text("/tiles")
@@ -62,10 +59,10 @@ test("closing a consumer scope wakes its waiter even while the shared worker is 
     assert.equal(slow.signals[0]!.aborted, false)
     slow.send("tiles")
     assert.equal(yield* Fiber.join(second), "tiles")
-  })))
+  }), 4000)
 
-test("the last waiter aborts the transfer and a later acquisition starts cleanly", () =>
-  run(Effect.gen(function*() {
+it.live("the last waiter aborts the transfer and a later acquisition starts cleanly", () =>
+  Effect.gen(function*() {
     const slow = gate()
     const ref = Asset.text("/level")
     const store = yield* Asset.make({ fetch: slow.fetch, retries: 2, concurrency: 1 })
@@ -78,10 +75,10 @@ test("the last waiter aborts the transfer and a later acquisition starts cleanly
     yield* until(() => slow.signals.length > 1)
     slow.send("retry")
     assert.equal(yield* Fiber.join(second), "retry")
-  })))
+  }), 4000)
 
-test("bounded scheduling promotes a queued ref, keeps FIFO ties and removes cancelled work", () =>
-  run(Effect.gen(function*() {
+it.live("bounded scheduling promotes a queued ref, keeps FIFO ties and removes cancelled work", () =>
+  Effect.gen(function*() {
     const slow = gate()
     const urls: string[] = []
     const store = yield* Asset.make({
@@ -107,9 +104,9 @@ test("bounded scheduling promotes a queued ref, keeps FIFO ties and removes canc
     for (const fiber of [first, low, shared, tie, fast]) yield* Fiber.join(fiber)
     assert.deepEqual(urls, ["first", "promoted", "low", "tie"])
     assert.equal((yield* store.stats).loading, 0)
-  })))
+  }), 4000)
 
-test("manifest versions describe sources without embedding loaders or leases", () => {
+it("manifest versions describe sources without embedding loaders or leases", () => {
   const grid = Asset.bytes("grid")
   const refs = Asset.bundle("map", {
     tile: Asset.texture("tile", { priority: 3, dependencies: [grid], variants: { mobile: "small" }, fallback: "safe" }),
@@ -129,8 +126,8 @@ test("manifest versions describe sources without embedding loaders or leases", (
   assert.throws(() => Asset.preload([], { concurrency: -1 }), /concurrency/)
 })
 
-test("schema decoding is strict and failures are retryable without poisoning the cache", () =>
-  run(Effect.gen(function*() {
+it.live("schema decoding is strict and failures are retryable without poisoning the cache", () =>
+  Effect.gen(function*() {
     const ref = Asset.json("course", Schema.Struct({ levels: Schema.Array(Schema.NumberFromString) }))
     const replies = ["{", '{"levels":[1]}', '{"levels":[],"extra":1}', '{"levels":["42"]}']
     const store = yield* Asset.make({ fetch: async () => new Response(replies.shift()) })
@@ -145,10 +142,10 @@ test("schema decoding is strict and failures are retryable without poisoning the
     assert.deepEqual(value, { levels: [42] })
     assert.ok(Object.isFrozen(value.levels))
     assert.equal(value, yield* store.acquire(ref))
-  })))
+  }), 4000)
 
-test("variants, retries, streamed bytes and decode fallback report progress in order", () =>
-  run(Effect.gen(function*() {
+it.live("variants, retries, streamed bytes and decode fallback report progress in order", () =>
+  Effect.gen(function*() {
     const ref = Asset.json("normal", Schema.Int, { variants: { small: "mobile" }, fallback: "fallback" })
     const urls: string[] = []
     const store = yield* Asset.make({
@@ -177,10 +174,10 @@ test("variants, retries, streamed bytes and decode fallback report progress in o
       "Queued", "Fetching", "Retry", "Fetching", "Progress", "Fallback", "Fetching", "Progress", "Progress", "Ready"
     ])
     assert.deepEqual(log.flatMap(e => e._tag === "Progress" ? [[e.loaded, e.total]] : []), [[1, undefined], [1, 2], [2, 2]])
-  })))
+  }), 4000)
 
-test("integrity failures block decode, retry and fallback, and ordinary 404s are not retried", () =>
-  run(Effect.gen(function*() {
+it.live("integrity failures block decode, retry and fallback, and ordinary 404s are not retried", () =>
+  Effect.gen(function*() {
     const ref = Asset.text("track", { sha256: digest("ok"), fallback: { url: "backup", sha256: digest("ok") } })
     const urls: string[] = []
     const store = yield* Asset.make({ retries: 2, fetch: async url => {
@@ -193,10 +190,10 @@ test("integrity failures block decode, retry and fallback, and ordinary 404s are
     assert.equal(yield* store.acquire(ref), "ok")
     assert.equal((yield* Effect.flip(store.acquire(Asset.bytes("missing")))).status, 404)
     assert.deepEqual(urls, ["track", "track", "missing"])
-  })))
+  }), 4000)
 
-test("batch failure rolls back sibling leases, prefetch warms the cache and load returns named values", () =>
-  run(Effect.gen(function*() {
+it.live("batch failure rolls back sibling leases, prefetch warms the cache and load returns named values", () =>
+  Effect.gen(function*() {
     const refs = Asset.bundle("race", {
       theme: Asset.text("theme"), course: Asset.json("course", Schema.Int), chime: Asset.sound("chime"), ship: Asset.gltf("ship")
     })
@@ -222,10 +219,10 @@ test("batch failure rolls back sibling leases, prefetch warms the cache and load
       yield* Asset.clear
       assert.equal((yield* Asset.stats).leases, 4)
     }).pipe(Effect.provide(Asset.layer({ fetch })))
-  })))
+  }), 4000)
 
-test("separate CPU and GPU budgets evict the least recently used idle entries and protect live leases", () =>
-  run(Effect.gen(function*() {
+it.live("separate CPU and GPU budgets evict the least recently used idle entries and protect live leases", () =>
+  Effect.gen(function*() {
     for (const budget of [{ cpuBytes: 2 }, { gpuBytes: 8 }, { maxEntries: 2 }]) {
       const closed: string[] = []
       const loader = Asset.loader("sprite", {
@@ -246,10 +243,10 @@ test("separate CPU and GPU budgets evict the least recently used idle entries an
       assert.deepEqual(closed, ["b", "a"])
       assert.equal(Option.getOrThrow(store.peek(c)), held)
     }
-  })))
+  }), 4000)
 
-test("dependencies stay pinned until parent release, even at concurrency one", () =>
-  run(Effect.gen(function*() {
+it.live("dependencies stay pinned until parent release, even at concurrency one", () =>
+  Effect.gen(function*() {
     const log: string[] = []
     const loader = Asset.loader("resource", {
       decode: (_, { url }) => Effect.succeed(url),
@@ -267,10 +264,10 @@ test("dependencies stay pinned until parent release, even at concurrency one", (
     yield* store.clear
     assert.deepEqual(log, ["base", "parent", "release parent", "release base"])
     assert.equal((yield* store.stats).resident, 0)
-  })))
+  }), 4000)
 
-test("invalidation reloads on demand and retires the old value only after its last lease", () =>
-  run(Effect.gen(function*() {
+it.live("invalidation reloads on demand and retires the old value only after its last lease", () =>
+  Effect.gen(function*() {
     const closed: number[] = []
     let version = 0
     const ref = Asset.from("atlas", Asset.loader("atlas", {
@@ -291,10 +288,10 @@ test("invalidation reloads on demand and retires the old value only after its la
     yield* Scope.close(owner, Exit.void)
     assert.deepEqual(closed, [1, 2])
     assert.equal((yield* Effect.flip(store.acquire(ref))).stage, "closed")
-  })))
+  }), 4000)
 
-test("same-turn interruption clears pending entries and releases queue slots", () =>
-  run(Effect.gen(function*() {
+it.live("same-turn interruption clears pending entries and releases queue slots", () =>
+  Effect.gen(function*() {
     const slow = gate()
     const store = yield* Asset.make({ concurrency: 1, fetch: slow.fetch })
     const ref = Asset.text("level")
@@ -307,10 +304,10 @@ test("same-turn interruption clears pending entries and releases queue slots", (
     const retry = yield* Effect.forkChild(store.acquire(ref), { startImmediately: true })
     slow.send("ok")
     assert.equal(yield* Fiber.join(retry), "ok")
-  })))
+  }), 4000)
 
-test("a failed upload releases decoded resources before fallback and shutdown joins release", () =>
-  run(Effect.gen(function*() {
+it.live("a failed upload releases decoded resources before fallback and shutdown joins release", () =>
+  Effect.gen(function*() {
     const events: string[] = []
     const record = (event: string) => Effect.sync(() => { events.push(event) })
     const loader = Asset.loader("sprite", {
@@ -328,4 +325,4 @@ test("a failed upload releases decoded resources before fallback and shutdown jo
       assert.deepEqual(events, ["decode large", "discard large", "decode small"])
     }))
     assert.deepEqual(events, ["decode large", "discard large", "decode small", "release small", "discard small"])
-  })))
+  }), 4000)

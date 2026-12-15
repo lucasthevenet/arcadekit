@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { test } from "vitest"
 import { Schema } from "effect"
 import { Timeline, Tween } from "arcadekit/timeline"
 import { Crossing } from "../examples/timeline.ts"

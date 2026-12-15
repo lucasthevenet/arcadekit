@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import { createMockAdapter, getMockGPUDeviceInstrumentation, type Gpu, type Surface } from "vgpu/mock"
 import { Renderer } from "arcadekit/browser"
@@ -40,9 +40,9 @@ function setup() {
   }
 }
 
-test("vgpu batches use one stable instance buffer across panels, resize and reordering", async () => {
+it.live("vgpu batches use one stable instance buffer across panels, resize and reordering", () => Effect.gen(function*() {
   const s = setup()
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const device = yield* s.adapter.open(s.canvas, [32, 24], 0)
     const h = s.adapter.draw
     const a = h.circle("shared", { x: 4, y: 8, radius: 4, fill: 0xdddddd })
@@ -68,11 +68,11 @@ test("vgpu batches use one stable instance buffer across panels, resize and reor
     assert.throws(() => h.batch("bad", null, -1, () => {}), RangeError)
     assert.throws(() => device.present([{ id: 1, nodes: [a, a] }], 1, 30), /Duplicate render key/)
     device.present([], 1, 40)
-  })))
+  }))
   assert.ok(s.surface.disposed && s.gpu.disposed && !s.configured)
-})
+}))
 
-test("vgpu rejects unsupported surfaces and unavailable adapters as typed startup errors", async () => {
+it.live("vgpu rejects unsupported surfaces and unavailable adapters as typed startup errors", () => Effect.gen(function*() {
   const s = setup()
   const unavailable = Vgpu.configure({ init: { adapter: {
     requestDevice: async () => { throw new Error("unavailable") }
@@ -82,9 +82,9 @@ test("vgpu rejects unsupported surfaces and unavailable adapters as typed startu
     s.adapter.open(s.canvas, [9000, 24], 0),
     unavailable.adapter.open(s.canvas, [32, 24], 0)
   ]) {
-    const error = await Effect.runPromise(Effect.flip(Effect.scoped(open)))
+    const error = yield* Effect.flip(Effect.scoped(open))
     assert.ok(error instanceof Renderer.Unavailable)
     assert.equal(error.backend, "vgpu")
     assert.equal(s.configured, false)
   }
-})
+}))

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
 import { Game, Input, Scene } from "arcadekit"
@@ -64,38 +64,36 @@ function surface() {
   }
 }
 
-test("interpolation, visibility changes and explicit stop", async t => {
+it.live("interpolation, visibility changes and explicit stop", () => Effect.gen(function*() {
   const s = surface()
-  const scope = Scope.makeUnsafe()
-  t.after(() => Effect.runPromise(Scope.close(scope, Exit.void)))
-  const handle = await Effect.runPromise(BrowserHost.mountEffect(Screen, {}, s.canvas).pipe(Scope.provide(scope)))
+  const handle = yield* BrowserHost.mountEffect(Screen, {}, s.canvas)
   const state = () => Effect.runSync(handle.read(s => [s.tick, s.model.x]))
   assert.deepEqual(s.positions, [160])
-  await s.advance(0)
+  yield* Effect.promise(() => s.advance(0))
   assert.equal(s.key("ArrowRight"), true)
-  await s.advance(25)
+  yield* Effect.promise(() => s.advance(25))
   assert.deepEqual(state(), [1, 162])
   assert.equal(s.positions.at(-1), 161)
   s.doc.hidden = true
   s.doc.dispatchEvent(new Event("visibilitychange"))
-  await s.advance(200)
+  yield* Effect.promise(() => s.advance(200))
   s.doc.hidden = false
   s.doc.dispatchEvent(new Event("visibilitychange"))
-  await s.advance(12000)
-  await s.advance(12017)
+  yield* Effect.promise(() => s.advance(12000))
+  yield* Effect.promise(() => s.advance(12017))
   assert.deepEqual(state(), [2, 162])
-  await Effect.runPromise(handle.stop)
-  await Effect.runPromise(handle.awaitExit)
+  yield* handle.stop
+  yield* handle.awaitExit
   s.assertReleased()
-})
+}))
 
-test("background time is excluded when a browser suspends every hidden animation frame", async () => {
+it.live("background time is excluded when a browser suspends every hidden animation frame", () => Effect.gen(function*() {
   for (const attach of [
     (canvas: HTMLCanvasElement) => BrowserHost.mountEffect(Screen, {}, canvas),
     (canvas: HTMLCanvasElement) => BrowserHost.mountEffect(RelayScreen, {}, canvas)
   ]) {
     const s = surface()
-    await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    yield* Effect.scoped(Effect.gen(function*() {
       const host = yield* attach(s.canvas)
       const profile = yield* Profiler.attach(host)
       yield* Effect.promise(() => s.advance(10))
@@ -109,18 +107,18 @@ test("background time is excluded when a browser suspends every hidden animation
       const { frames, summary } = yield* profile.snapshot
       assert.deepEqual(frames.map(frame => frame.intervalMs), [null, 17, null, 17])
       assert.equal(summary.dropped, 0)
-    })))
+    }))
     s.assertReleased()
   }
-})
+}))
 
-test("an action consumes a key edge once across multiple ticks and cleans up with its scope", async () => {
+it.live("an action consumes a key edge once across multiple ticks and cleans up with its scope", () => Effect.gen(function*() {
   const s = surface()
   const screen = Canvas.scene(Race).make({
     size: [200, 40], onPress: { Space: new Boost() },
     view: (h, f) => h.rect("track", { x: 0, y: 0, width: f.model.distance, height: 8, fill: "blue" })
   })
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(screen, { runId: "local" }, s.canvas, { inputCapacity: 1 })
     yield* Effect.promise(() => s.advance(0))
     assert.equal(s.key("Space"), true)
@@ -129,22 +127,22 @@ test("an action consumes a key edge once across multiple ticks and cleans up wit
     yield* Effect.promise(() => s.advance(5))
     yield* Effect.promise(() => s.advance(70))
     assert.deepEqual(yield* handle.read(a => [a.tick, a.model.distance, a.model.charges]), [4, 16, 1])
-  })))
+  }))
   s.assertReleased()
-})
+}))
 
-test("interrupting a Layer cancels the scheduled frame and removes listeners", async () => {
+it.live("interrupting a Layer cancels the scheduled frame and removes listeners", () => Effect.gen(function*() {
   const s = surface()
   const fiber = mount(s.canvas)
-  await s.advance(0)
-  await Effect.runPromise(Fiber.interrupt(fiber))
+  yield* Effect.promise(() => s.advance(0))
+  yield* Fiber.interrupt(fiber)
   s.assertReleased()
-})
+}))
 
-test("contexts isolate mounts, unwind out of order, clear held keys and preserve live rebinding", async () => {
+it.live("contexts isolate mounts, unwind out of order, clear held keys and preserve live rebinding", () => Effect.gen(function*() {
   const a = surface()
   const b = surface()
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const left = yield* BrowserHost.mountEffect(Screen, {}, a.canvas)
     yield* BrowserHost.mountEffect(Screen, {}, b.canvas)
     const advance = (time: number) => Effect.promise(() => a.advance(time))
@@ -175,14 +173,14 @@ test("contexts isolate mounts, unwind out of order, clear held keys and preserve
     assert.equal(a.key("ArrowRight"), true)
     yield* left.stop
     assert.ok((yield* Effect.flip(left.input.reset)) instanceof Game.Closed)
-  })))
+  }))
   a.assertReleased()
   b.assertReleased()
-})
+}))
 
-test("a stage supports chord transitions, action triggers and scoped bindings for an inactive panel", async () => {
+it.live("a stage supports chord transitions, action triggers and scoped bindings for an inactive panel", () => Effect.gen(function*() {
   const s = surface()
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
     const advance = (time: number) => Effect.promise(() => s.advance(time))
     yield* handle.input(Race).rebind({
@@ -210,11 +208,11 @@ test("a stage supports chord transitions, action triggers and scoped bindings fo
     yield* advance(68)
     assert.equal(yield* handle.read(s => s.current.name), "Race")
     assert.equal(s.key("KeyB"), true)
-  })))
+  }))
   s.assertReleased()
-})
+}))
 
-test("the scoped standalone reader shares the host's overflow and cleanup semantics", async () => {
+it.live("the scoped standalone reader shares the host's overflow and cleanup semantics", () => Effect.gen(function*() {
   const s = surface()
   const scope = Scope.makeUnsafe()
   const reader = Effect.runSync(BrowserInput.open(s.canvas, Rink.spec.input, {
@@ -232,22 +230,22 @@ test("the scoped standalone reader shares the host's overflow and cleanup semant
     s.key("Enter")
   })))
   assert.deepEqual(Effect.runSync(reader.sample), { input: { steer: 0 }, commands: [] })
-  await Effect.runPromise(Scope.close(scope, Exit.void))
+  yield* Scope.close(scope, Exit.void)
   assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Game.Closed)
   s.assertReleased()
-})
+}))
 
-test("a missing drawing context reports a typed startup error", async () => {
+it.live("a missing drawing context reports a typed startup error", () => Effect.gen(function*() {
   const s = surface()
   Object.assign(s.canvas, { getContext: () => null })
-  const error = await Effect.runPromise(Effect.flip(Effect.scoped(BrowserHost.mountEffect(Screen, {}, s.canvas))))
+  const error = yield* Effect.flip(Effect.scoped(BrowserHost.mountEffect(Screen, {}, s.canvas)))
   assert.ok(error instanceof BrowserHost.CanvasUnavailable)
   s.assertReleased()
-})
+}))
 
-test("one animation loop follows the stack and clears stale controls across a catch-up frame", async () => {
+it.live("one animation loop follows the stack and clears stale controls across a catch-up frame", () => Effect.gen(function*() {
   const s = surface()
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
     const advance = (time: number) => Effect.promise(() => s.advance(time))
     yield* advance(0)
@@ -273,12 +271,12 @@ test("one animation loop follows the stack and clears stale controls across a ca
     assert.equal(s.positions.at(-1), last)
     yield* handle.stop
     s.assertReleased()
-  })))
-})
+  }))
+}))
 
-test("a restored host draws the saved stack immediately, binds its foreground and resets frame timing", async () => {
+it.live("a restored host draws the saved stack immediately, binds its foreground and resets frame timing", () => Effect.gen(function*() {
   const s = surface()
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const advance = (time: number) => Effect.promise(() => s.advance(time))
     const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
     yield* advance(0)
@@ -307,11 +305,11 @@ test("a restored host draws the saved stack immediately, binds its foreground an
     const rink = yield* BrowserHost.restore(Screen, Rink.checkpoint(single), s.canvas)
     assert.equal(s.positions.at(-1), 162)
     assert.deepEqual(yield* rink.read(s => s), single)
-  })))
+  }))
   s.assertReleased()
-})
+}))
 
-test("a sleeping scene is omitted and a replacement never interpolates from its predecessor", async () => {
+it.live("a sleeping scene is omitted and a replacement never interpolates from its predecessor", () => Effect.gen(function*() {
   const s = surface()
   const game = Game.make({ name: "Restart", initial: Rink, scenes: [Rink] })
   const stage = Canvas.game(game).make({
@@ -323,7 +321,7 @@ test("a sleeping scene is omitted and a replacement never interpolates from its 
       }
     }
   })
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(stage, {}, s.canvas)
     const advance = (time: number) => Effect.promise(() => s.advance(time))
     yield* advance(0)
@@ -342,11 +340,11 @@ test("a sleeping scene is omitted and a replacement never interpolates from its 
     assert.equal(s.positions.at(-1), 160)
     yield* advance(150)
     assert.equal(s.positions.at(-1), 160)
-  })))
+  }))
   s.assertReleased()
-})
+}))
 
-test("a crossfade holds pixels while the outgoing scene releases its owner", async () => {
+it.live("a crossfade holds pixels while the outgoing scene releases its owner", () => Effect.gen(function*() {
   const s = surface()
   let captures = 0
   const alphas: number[] = []
@@ -368,7 +366,7 @@ test("a crossfade holds pixels while the outgoing scene releases its owner", asy
       Pause: { view: () => [] }
     }
   })
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(screen, {}, s.canvas)
     const advance = (time: number) => Effect.promise(() => s.advance(time))
     yield* advance(0)
@@ -379,11 +377,11 @@ test("a crossfade holds pixels while the outgoing scene releases its owner", asy
     yield* advance(120)
     assert.equal(captures, 1)
     assert.deepEqual(alphas, [1, 0.5])
-  })))
+  }))
   s.assertReleased()
-})
+}))
 
-test("view assets are isolated per mount and remain leased until a replacement commits", async () => {
+it.live("view assets are isolated per mount and remain leased until a replacement commits", () => Effect.gen(function*() {
   const a = surface()
   const b = surface()
   const ref = Asset.text("title")
@@ -394,7 +392,7 @@ test("view assets are isolated per mount and remain leased until a replacement c
     views: { Lobby: { view: (_, f) => { frames.push(f.assets.title); return [] } } }
   })
 
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     let version = 0
     const store = yield* Asset.make({ maxEntries: 0, fetch: async () => new Response("v" + ++version) })
     const mount = (target: HTMLCanvasElement) =>
@@ -423,12 +421,12 @@ test("view assets are isolated per mount and remain leased until a replacement c
     assert.equal((yield* store.stats).leases, 1)
     yield* restored.stop
     assert.equal((yield* store.stats).leases, 0)
-  })).pipe(Effect.timeout("3 seconds")))
+  })).pipe(Effect.timeout("3 seconds"))
   a.assertReleased()
   b.assertReleased()
-})
+}))
 
-test("a custom renderer shares the host clock, with a single scene's assets and resize", async () => {
+it.live("a custom renderer shares the host clock, with a single scene's assets and resize", () => Effect.gen(function*() {
   const s = surface()
   Object.assign(s.canvas, { getContext() { assert.fail("The host opened a drawing context") } })
   const log: string[] = []
@@ -447,7 +445,7 @@ test("a custom renderer shares the host clock, with a single scene's assets and 
     size: [32, 16],
     view: (h, f) => h.label(`${f.assets.name} ${f.tick} ${f.size}`)
   })
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(screen, {}, s.canvas)
     assert.equal((yield* Asset.stats).leases, 1)
     yield* Effect.promise(() => s.advance(0))
@@ -456,12 +454,12 @@ test("a custom renderer shares the host clock, with a single scene's assets and 
     yield* handle.stop
     assert.equal((yield* Asset.stats).leases, 0)
     yield* handle.resize([12, 10])
-  })).pipe(Effect.provide(Asset.layer())))
+  })).pipe(Effect.provide(Asset.layer()))
   assert.deepEqual(log, ["open 32,16", "rink 0 32,16", "rink 0 32,16", "resize 64,32", "rink 1 64,32", "close"])
   s.assertReleased()
-})
+}))
 
-test("a failed first view releases the device and input before the outer scope closes", async () => {
+it.live("a failed first view releases the device and input before the outer scope closes", () => Effect.gen(function*() {
   const s = surface()
   let closed = 0
   const adapter = Renderer.define({
@@ -472,11 +470,11 @@ test("a failed first view releases the device and input before the outer scope c
     )
   })
   const screen = adapter.scene(Rink).make({ size: [4, 4], view: () => [] })
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const result = yield* Effect.exit(BrowserHost.mountEffect(screen, {}, s.canvas))
     assert.ok(Exit.isFailure(result))
     assert.equal(closed, 1)
     s.assertReleased()
-  })))
+  }))
   assert.equal(closed, 1)
-})
+}))

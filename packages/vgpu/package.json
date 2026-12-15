@@ -22,7 +22,7 @@
   },
   "scripts": {
     "build": "tsc -b && node prepare.mjs",
-    "prepack": "npm run build"
+    "prepack": "pnpm run build"
   },
   "peerDependencies": {
     "arcadekit": "1.0.0-alpha.0",
@@ -30,6 +30,8 @@
     "vgpu": "^0.6.0"
   },
   "devDependencies": {
+    "arcadekit": "workspace:*",
+    "effect": "4.2.1",
     "@vgpu/wgsl": "0.6.0",
     "@webgpu/types": "0.1.74",
     "vgpu": "0.6.0"

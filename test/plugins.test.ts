@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import { it } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
 import { Game } from "arcadekit"
 import { Plugin } from "arcadekit/plugins"
 import { Replay } from "arcadekit/replay"
 import { breeze, festival, Height, Kite } from "../examples/plugins.ts"
 
-test("dependency order, schedules, configuration and checkpoint contracts are stable", () => {
+it("dependency order, schedules, configuration and checkpoint contracts are stable", () => {
   const { plan, scene } = festival(2)
   const other = Plugin.assemble([breeze(2), Kite])
   assert.equal(plan.build, other.build)
@@ -23,7 +23,7 @@ test("dependency order, schedules, configuration and checkpoint contracts are st
   config.a.push(4)
   assert.deepEqual(p.config.a, [2, 3])
 })
-test("fail fast on invalid graphs, owners, capability claims and host requirements", () => {
+it("fail fast on invalid graphs, owners, capability claims and host requirements", () => {
   const a = { id: "a", version: 1 }
   const b = { id: "b", version: 1 }
   assert.throws(() => Plugin.assemble([a, a]), /Duplicate/)
@@ -35,7 +35,7 @@ test("fail fast on invalid graphs, owners, capability claims and host requiremen
   assert.throws(() => Plugin.assemble([a], { require: ["rollback"] }), /lacks/)
   assert.throws(() => Plugin.define({ ...a, capabilities: ["rollback"] }), /replay/)
 })
-test("Layer requirements flow through the graph and partial startup releases providers", async () => {
+it.effect("Layer requirements flow through the graph and partial startup releases providers", () => Effect.gen(function*() {
   class Weather extends Context.Service<Weather, number>()("Weather") {}
   class Sail extends Context.Service<Sail, number>()("Sail") {}
   const trace: string[] = []
@@ -51,14 +51,14 @@ test("Layer requirements flow through the graph and partial startup releases pro
     }))
   })
   const use = (fail: boolean) => Sail.pipe(Effect.provide(Plugin.assemble([second(fail), first]).layer))
-  assert.equal(await Effect.runPromise(use(false)), 14)
-  assert.equal(await Effect.runPromise(Effect.flip(use(true))), "offline")
+  assert.equal(yield* use(false), 14)
+  assert.equal(yield* Effect.flip(use(true)), "offline")
   assert.deepEqual(trace, ["open", "release", "open", "release"])
-})
-test("replay verifies identical plugins and rejects changed simulation configuration", async () => {
+}))
+it.effect("replay verifies identical plugins and rejects changed simulation configuration", () => Effect.gen(function*() {
   const { scene, plan } = festival(2)
   const game = Game.fromScene(scene)
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const session = yield* Game.open(game, {})
     const recorder = yield* Replay.record(session, { build: plan.build })
     for (let i = 0; i < 40; i++) yield* session.step()
@@ -69,5 +69,5 @@ test("replay verifies identical plugins and rejects changed simulation configura
     const mismatch = yield* Effect.flip(Replay.verify(Game.fromScene(changed.scene), tape, { build: changed.plan.build }))
     assert.equal(mismatch._tag, "InvalidReplay")
     yield* Effect.flip(changed.scene.restore(result.checkpoint))
-  })))
-})
+  }))
+}))

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
 import { Game, Scene, Tick } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
@@ -21,7 +21,7 @@ function failed<A, E>(result: Result.Result<A, E>) {
   return result.failure
 }
 
-test("fill partial stacks before empty slots and consume later slots first, in canonical item order", () => {
+it("fill partial stacks before empty slots and consume later slots first, in canonical item order", () => {
   const state = Bag.initial({ Mold: 1, Clay: 5 })
   assert.deepEqual(state, Bag.initial({ Clay: 5, Mold: 1 }))
   assert.deepEqual(state.slots, [
@@ -40,7 +40,7 @@ test("fill partial stacks before empty slots and consume later slots first, in c
   assert.ok(Object.isFrozen(removed.slots) && Object.isFrozen(removed.slots[0]))
 })
 
-test("slot moves split, merge and swap whole stacks and never partially succeed", () => {
+it("slot moves split, merge and swap whole stacks and never partially succeed", () => {
   const state = Bag.initial({ Clay: 4, Mold: 1 })
   const split = ok(Bag.move(state, 0, 2, 2))
   assert.deepEqual(split.slots.map(s => s?.quantity), [2, 1, 2, undefined])
@@ -62,7 +62,7 @@ test("slot moves split, merge and swap whole stacks and never partially succeed"
   assert.throws(() => Bag.move(state, 0, undefined as never))
 })
 
-test("transfers commit both owners together and read quantities exactly once", () => {
+it("transfers commit both owners together and read quantities exactly once", () => {
   const source = Bag.initial({ Clay: 5, Mold: 1 })
   const target = Bag.initial({ Mold: 3 })
   assert.deepEqual(failed(Bag.transfer(source, target, { Clay: 4, Mold: 1 })),
@@ -77,7 +77,7 @@ test("transfers commit both owners together and read quantities exactly once", (
   assert.equal(failed(Bag.transfer(target, source, { Clay: 2 }))._tag, "MissingItem")
 })
 
-test("crafting checks the final capacity, shares retained tools and never reuses output within a batch", () => {
+it("crafting checks the final capacity, shares retained tools and never reuses output within a batch", () => {
   const full = Bag.initial({ Clay: 4, Glass: 6, Mold: 1 })
   assert.equal(Bag.space(full, "Cup"), 0)
   assert.deepEqual(failed(Book.craft(full, "fire")), { _tag: "NoSpace", item: "Cup", needed: 1, available: 0 })
@@ -95,7 +95,7 @@ test("crafting checks the final capacity, shares retained tools and never reuses
   assert.deepEqual(ok(Bag.exchange(full, { take: { Clay: 4 }, give: { Cup: 2 } })), cups)
 })
 
-test("compiled item limits and recipes are independent of their input objects", () => {
+it("compiled item limits and recipes are independent of their input objects", () => {
   const config = { Clay: { stack: 4 }, Cup: { stack: 1 } }
   const rules = { fire: { take: { Clay: 2 }, give: { Cup: 1 } } }
   const bag = Inventory.define({ name: "Pottery", slots: 2, items: config })
@@ -111,7 +111,7 @@ test("compiled item limits and recipes are independent of their input objects", 
   assert.equal(Schema.is(bag.slot)(2), false)
 })
 
-test("definitions reject invalid quantities, malformed states and unknown items or recipes", () => {
+it("definitions reject invalid quantities, malformed states and unknown items or recipes", () => {
   const state = Bag.initial({ Clay: 4 })
   const read = Schema.decodeUnknownSync(Bag.schema)
   assert.deepEqual(read(JSON.parse(JSON.stringify(state))), state)
@@ -142,7 +142,7 @@ test("definitions reject invalid quantities, malformed states and unknown items 
   assert.equal(failed(Bag.add(state, { Cup: Number.MAX_SAFE_INTEGER }))._tag, "NoSpace")
 })
 
-test("ECS owners and durable profiles preserve exact slots on restore", async () => {
+it.effect("ECS owners and durable profiles preserve exact slots on restore", () => Effect.gen(function*() {
   const backpack = Component.value("Backpack", Bag.schema)
   const owner = Prefab.make("Owner", { backpack })
   const query = Query.make({ read: { backpack } })
@@ -165,19 +165,19 @@ test("ECS owners and durable profiles preserve exact slots on restore", async ()
     }
   })
   const state = scene.initial({})
-  const restored = await Effect.runPromise(scene.restore(scene.checkpoint(state)))
+  const restored = yield* scene.restore(scene.checkpoint(state))
   assert.deepEqual(restored.world.rows(query)[0]!.backpack, initial)
   assert.equal(scene.checkpoint(scene.step(restored).state), scene.checkpoint(scene.step(state).state))
   const profile = Save.define("pack", { version: 1, schema: Bag.schema })
-  await Effect.runPromise(Effect.gen(function*() {
+  yield* Effect.gen(function*() {
     yield* profile.write({ slot: "a", value: initial, expectedRevision: 0 })
     const bag = Option.getOrThrow(yield* profile.read("a")).value
     assert.deepEqual(bag, initial)
     assert.deepEqual(ok(Bag.add(bag, { Mold: 1 })), ok(Bag.add(initial, { Mold: 1 })))
-  }).pipe(Effect.provide(Save.memory)))
-})
+  }).pipe(Effect.provide(Save.memory))
+}))
 
-test("random transfers and rearrangements conserve every item and agree with the capacity check", () => {
+it("random transfers and rearrangements conserve every item and agree with the capacity check", () => {
   let seed = 468
   const pick = (n: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -208,7 +208,7 @@ test("random transfers and rearrangements conserve every item and agree with the
   }
 })
 
-test("the same order cannot consume or pay twice, including multiple actions in one tick", () => {
+it("the same order cannot consume or pay twice, including multiple actions in one tick", () => {
   const brew = new Brew({ recipe: "Rose" }), deliver = new Deliver({ recipe: "Rose" })
   const frame = Moonbrew.step(Moonbrew.initial({}), { actions: [brew, brew, deliver, deliver, brew] })
   assert.deepEqual(frame.receipts.map(r => r._tag === "Accepted" ? r.events[0]!._tag : r.reason._tag),
@@ -218,8 +218,8 @@ test("the same order cannot consume or pay twice, including multiple actions in 
   assert.equal(Satchel.count(frame.state.model.delivered, "Rose"), 1)
 })
 
-test("late multiplayer crafting rolls back a competing brew without spending the shared stock twice", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("late multiplayer crafting rolls back a competing brew without spending the shared stock twice", () =>
+  Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Moonbrew), {
       players: ["first", "second"], input: {}, command: Orders.recipe, hashInterval: 1,
       batch: ({ order, players }) => ({
@@ -246,4 +246,4 @@ test("late multiplayer crafting rolls back a competing brew without spending the
     assert.equal(yield* host.checkpoint, Moonbrew.checkpoint(expected.state))
     assert.equal(yield* first.checkpoint, yield* host.checkpoint)
     assert.equal(yield* second.checkpoint, yield* host.checkpoint)
-  }))))
+  }))

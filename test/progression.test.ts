@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Deferred, Effect, Option, Result, Schema } from "effect"
 import { Game, Policy } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
@@ -29,7 +29,7 @@ function failed<A, E>(result: Result.Result<A, E>): E {
 const start = Track.initial()
 const full = Track.initial(100)
 
-test("XP crosses every threshold in order, handles exact boundaries and grants each unlock once", () => {
+it("XP crosses every threshold in order, handles exact boundaries and grants each unlock once", () => {
   assert.deepEqual(Track.view(start), { level: 1, floor: 0, next: 10, remaining: 10, points: 1, earned: 1, spent: 0 })
   assert.ok(Track.unlocked(start, "Hangar"))
   assert.equal(Track.gain(start, 0).state, start)
@@ -54,7 +54,7 @@ test("XP crosses every threshold in order, handles exact boundaries and grants e
   assert.ok(Object.isFrozen(leap.levels) && Object.isFrozen(leap.unlocks))
 })
 
-test("level-only tracks and safe integer caps work without optional systems", () => {
+it("level-only tracks and safe integer caps work without optional systems", () => {
   const cap = Number.MAX_SAFE_INTEGER
   const small = Progression.define({ name: "Pass", levels: [{ xp: 0 }, { xp: cap - 1 }, { xp: cap }] })
   const gain = small.gain(small.initial(cap - 2), cap)
@@ -70,7 +70,7 @@ test("level-only tracks and safe integer caps work without optional systems", ()
   assert.equal(solo.gain(solo.initial(), 1).overflow, 1)
 })
 
-test("status and train agree on gates, missing ranks, price and maximum rank", () => {
+it("status and train agree on gates, missing ranks, price and maximum rank", () => {
   function denied(s: typeof start, skill: typeof Track.skill.Type) {
     const status = Track.status(s, skill)
     assert.equal(status.ready, false)
@@ -93,7 +93,7 @@ test("status and train agree on gates, missing ranks, price and maximum rank", (
   assert.equal(start.ranks.Lift, 0)
 })
 
-test("refund returns the last rank's price and preserves every dependent skill", () => {
+it("refund returns the last rank's price and preserves every dependent skill", () => {
   assert.deepEqual(failed(Track.refund(full, "Lift")), { _tag: "NotLearned", skill: "Lift" })
   let s = ok(Track.train(full, "Lift"))
   s = ok(Track.train(s, "Glide"))
@@ -109,7 +109,7 @@ test("refund returns the last rank's price and preserves every dependent skill",
   assert.equal(Track.view(ok(Track.refund(lower, "Glide"))).points, 5)
 })
 
-test("branches can share prerequisite ranks and compete for the last point", () => {
+it("branches can share prerequisite ranks and compete for the last point", () => {
   const skills = {
     A: { costs: [1, 1] },
     B: { costs: [1], requires: { A: 1 } },
@@ -126,7 +126,7 @@ test("branches can share prerequisite ranks and compete for the last point", () 
   assert.throws(() => Progression.define({ name: "TooSmall", levels: [{ xp: 0, points: 4 }], skills }), /D exceeds/)
 })
 
-test("invalid definitions and unsafe edits fail early, and a definition copies mutable input", () => {
+it("invalid definitions and unsafe edits fail early, and a definition copies mutable input", () => {
   const levels = [{ xp: 0, points: 2, unlocks: ["Home"] }]
   const skills = { A: { costs: [1] }, B: { costs: [1], requires: { A: 1 } } }
   const saved = Progression.define({ name: "Mutable", levels, skills })
@@ -161,7 +161,7 @@ test("invalid definitions and unsafe edits fail early, and a definition copies m
   assert.throws(() => Track.train(full, "Missing" as never))
 })
 
-test("restore rejects overspending, invalid prerequisites, unknown IDs and impossible ranks", () => {
+it("restore rejects overspending, invalid prerequisites, unknown IDs and impossible ranks", () => {
   const read = Schema.decodeUnknownSync(Track.schema)
   const invalid = [
     { ...full, track: "Other" }, { ...full, xp: 101 }, { ...full, xp: -1 }, { ...full, ranks: {} },
@@ -176,8 +176,8 @@ test("restore rejects overspending, invalid prerequisites, unknown IDs and impos
   }
 })
 
-test("durable saves rebuild the unspent balance, including after a partial refund", () =>
-  Effect.runPromise(Effect.gen(function*() {
+it.effect("durable saves rebuild the unspent balance, including after a partial refund", () =>
+  Effect.gen(function*() {
     const pilot = ok(Track.train(ok(Track.train(full, "Lift")), "Glide"))
     const profile = Save.define("pilot", { version: 1, schema: Track.schema })
     yield* profile.write({ slot: "pilot", value: pilot, expectedRevision: 0 })
@@ -185,14 +185,14 @@ test("durable saves rebuild the unspent balance, including after a partial refun
     assert.deepEqual(Track.view(read), Track.view(pilot))
     assert.equal(Track.view(ok(Track.refund(read, "Glide"))).points, 5)
     assert.deepEqual(Track.train(read, "Lift"), Track.train(pilot, "Lift"))
-  }).pipe(Effect.provide(Save.memory))))
+  }).pipe(Effect.provide(Save.memory)))
 
 const move = (to: number) => new Move({ to })
 const tank = new Train({ skill: "Tank" })
 const fins = new Train({ skill: "Fins" })
 const magnet = new Train({ skill: "Magnet" })
 
-test("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", async () => {
+it.effect("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", () => Effect.gen(function*() {
   const start = ReefRunner.initial({})
   const first = ReefRunner.step(start, { actions: [move(1), tank, fins, move(9)] })
   assert.deepEqual(first.receipts.map(r => r._tag === "Rejected" ? r.reason._tag : r._tag),
@@ -202,7 +202,7 @@ test("one catch can cross two levels, and backtracking or changing upgrades neve
   const catchUp = ReefRunner.step(surface.state, { actions: [2, 9, 10, 9, 16].map(move) })
   assert.deepEqual(catchUp.events.flatMap(e => e._tag === "LeveledUp" ? [e.level] : []), [3, 4])
   assert.equal(catchUp.state.model.diver.xp, 50)
-  const resume = await Effect.runPromise(ReefRunner.restore(ReefRunner.checkpoint(catchUp.state)))
+  const resume = yield* ReefRunner.restore(ReefRunner.checkpoint(catchUp.state))
   const finish = { actions: [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)] }
   const arrived = ReefRunner.step(resume, finish)
   assert.ok(won(arrived.state.model))
@@ -211,9 +211,9 @@ test("one catch can cross two levels, and backtracking or changing upgrades neve
   assert.equal(arrived.receipts.at(-1)!._tag, "Rejected")
   assert.deepEqual(arrived.events.flatMap(e => e._tag === "Unlocked" ? [e.reward] : []), ["Vault"])
   assert.equal(ReefRunner.checkpoint(arrived.state), ReefRunner.checkpoint(ReefRunner.step(catchUp.state, finish).state))
-})
+}))
 
-test("a magnet picks up neighbors, and an empty tank stops movement until capacity increases", () => {
+it("a magnet picks up neighbors, and an empty tank stops movement until capacity increases", () => {
   const start = ReefRunner.initial({})
   const quick = ReefRunner.step(start, { actions: [move(1), fins, move(9), move(16), magnet, move(23)] })
   assert.equal(quick.state.model.diver.xp, 50)
@@ -230,8 +230,8 @@ test("a magnet picks up neighbors, and an empty tank stops movement until capaci
   assert.equal(canExtend(exhausted.state.model), false)
 })
 
-test("a competing upgrade rolls back predicted movement and XP before confirmed level rewards run", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a competing upgrade rolls back predicted movement and XP before confirmed level rewards run", () =>
+  Effect.gen(function*() {
     const paid: number[] = []
     const done = yield* Deferred.make<void>()
     const rewards = Policy.on(ReefRunner, LeveledUp).make(({ event }) => Effect.gen(function*() {
@@ -283,4 +283,4 @@ test("a competing upgrade rolls back predicted movement and XP before confirmed 
     assert.deepEqual(paid, [2, 3])
     assert.equal(yield* first.checkpoint, yield* host.checkpoint)
     assert.equal(yield* second.checkpoint, yield* host.checkpoint)
-  }))))
+  }))

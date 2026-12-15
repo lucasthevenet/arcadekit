@@ -1,17 +1,14 @@
 import assert from "node:assert/strict"
-import test from "node:test"
-import { Effect, Fiber, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Cause, Effect, Exit, Fiber } from "effect"
 import { Replica } from "arcadekit/replication"
 import { ServerHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { ChartView, Expedition, Reef, survey } from "../examples/replication.ts"
 
-const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout(4000)))
-
-test("link time is independent of wall time, with asymmetric delays and stable ordering", () =>
-  run(Effect.gen(function*() {
+it.effect("link time is independent of wall time, with asymmetric delays and stable ordering", () =>
+  Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ latency: 2, upstream: { latency: 4 } })
     yield* link.client.send("one")
     yield* link.client.send("two")
@@ -29,10 +26,10 @@ test("link time is independent of wall time, with asymmetric delays and stable o
     assert.equal(link.upstream.queued, 0)
     assert.equal(link.upstream.pendingBytes, 0)
     assert.throws(() => link.advance(-1), RangeError)
-  })))
+  }), 4000)
 
-test("fault schedules are repeatable, independent in each direction and ordered by default", async () => {
-  const sample = (reorder: boolean, reverse = false) => run(Effect.gen(function*() {
+it.effect("fault schedules are repeatable, independent in each direction and ordered by default", () => Effect.gen(function*() {
+  const sample = (reorder: boolean, reverse = false) => Effect.scoped(Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ latency: 4, jitter: 4, reorder, loss: 0.2, duplicate: 0.4, seed: 783 })
     const trace = []
     for (let i = 0; i < 35; i++) {
@@ -50,15 +47,15 @@ test("fault schedules are repeatable, independent in each direction and ordered 
     assert.equal(stats.inFlight + stats.queued, 0)
     return trace
   }))
-  const first = await sample(true)
-  assert.deepEqual(first, await sample(true, true))
+  const first = yield* sample(true)
+  assert.deepEqual(first, yield* sample(true, true))
   const sorted = first.flat().map(Number).sort((a, b) => a - b)
   assert.notDeepEqual(first.flat().map(Number), sorted)
-  assert.deepEqual((await sample(false)).flat().map(Number), sorted)
-})
+  assert.deepEqual((yield* sample(false)).flat().map(Number), sorted)
+}))
 
-test("partition discards traffic in flight, preserves delivered packets and permits recovery", () =>
-  run(Effect.gen(function*() {
+it.effect("partition discards traffic in flight, preserves delivered packets and permits recovery", () =>
+  Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ latency: 1 })
     yield* link.client.send("early")
     link.advance()
@@ -75,10 +72,10 @@ test("partition discards traffic in flight, preserves delivered packets and perm
     yield* link.server.send("back")
     link.advance()
     assert.equal(yield* link.client.receive, "back")
-  })))
+  }), 4000)
 
-test("limits include UTF-8 and duplicate packets, and overflow closes both ends atomically", () =>
-  run(Effect.gen(function*() {
+it.effect("limits include UTF-8 and duplicate packets, and overflow closes both ends atomically", () =>
+  Effect.gen(function*() {
     for (const options of [{ maxQueuedBytes: 5 }, { capacity: 1 }, { duplicate: 1, capacity: 1 }, { maxPacketBytes: 2 }]) {
       const link = yield* TestNetwork.pair({ latency: 2, ...options })
       if (!options.maxPacketBytes && !options.duplicate) yield* link.client.send("abc")
@@ -92,10 +89,10 @@ test("limits include UTF-8 and duplicate packets, and overflow closes both ends 
       assert.equal((yield* Effect.flip(link.client.drain)).direction, "outbound")
       assert.strictEqual(yield* Effect.flip(link.client.send("retry")), error)
     }
-  })))
+  }), 4000)
 
-test("scope exit drops pending packets, wakes readers and prevents writes", () =>
-  run(Effect.gen(function*() {
+it.effect("scope exit drops pending packets, wakes readers and prevents writes", () =>
+  Effect.gen(function*() {
     const link = yield* Effect.scoped(Effect.gen(function*() {
       const link = yield* TestNetwork.pair({ latency: 2 })
       yield* link.client.send("pending")
@@ -110,17 +107,19 @@ test("scope exit drops pending packets, wakes readers and prevents writes", () =
     yield* other.server.close
     yield* other.client.close
     assert.equal((yield* Effect.flip(Fiber.join(reader))).reason, "closed")
-  })))
+  }), 4000)
 
-test("bad network settings are rejected before endpoints are exposed", async () => {
+it.effect("bad network settings are rejected before endpoints are exposed", () => Effect.gen(function*() {
   for (const invalid of [{ loss: -0.1 }, { duplicate: 1.1 }, { jitter: NaN }, { seed: -1 },
     { latency: 0.5 }, { upstream: { loss: Infinity } }, { capacity: 0 }]) {
-    await assert.rejects(run(TestNetwork.pair(invalid)), RangeError)
+    const exit = yield* Effect.exit(TestNetwork.pair(invalid))
+    assert.ok(Exit.isFailure(exit))
+    assert.ok(Cause.squash(exit.cause) instanceof RangeError)
   }
-})
+}))
 
-test("a server, replica and player input use the link through the public transport contract", () =>
-  run(Effect.gen(function*() {
+it.effect("a server, replica and player input use the link through the public transport contract", () =>
+  Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ latency: 2 })
     const server = yield* ServerHost.open(Expedition, {}, { match: "test", replication: survey })
     yield* Effect.forkScoped(server.serve("amber", link.server))
@@ -141,10 +140,10 @@ test("a server, replica and player input use the link through the public transpo
     assert.equal(view.entities.find(row => row.id === "amber")!.value.x, 306)
     yield* server.stop
     assert.equal(link.closed, true)
-  })))
+  }), 4000)
 
-test("replica views converge despite loss, jitter, duplication and a temporary outage", () =>
-  run(Effect.gen(function*() {
+it.effect("replica views converge despite loss, jitter, duplication and a temporary outage", () =>
+  Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
     const pub = survey.open("test", "amber"), receiver = Replica.receiver(ChartView, { player: "amber", history: 2 })
     let state = Reef.initial({})
@@ -172,4 +171,4 @@ test("replica views converge despite loss, jitter, duplication and a temporary o
     assert.ok(receiver.latest!.tick > 570)
     assert.ok(stale > 0 && resync > 0)
     assert.ok(link.upstream.lost > 0 && link.downstream.duplicated > 0)
-  })))
+  }), 4000)

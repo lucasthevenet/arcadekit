@@ -1,13 +1,10 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import { Effect, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Effect } from "effect"
 import { Game, Scene } from "arcadekit"
 import { Select, Ui } from "arcadekit/ui"
 import { Boost, Race } from "../examples/race.ts"
 import { Pause, Relay } from "../examples/relay.ts"
-
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("3 seconds")))
 
 const props = Select.struct({ charges: (m: Scene.Model<typeof Race.spec>) => m.charges })
 function panel() {
@@ -25,8 +22,8 @@ function panel() {
   return { log, buttons, hud }
 }
 
-test("HUD selects props, preserves the mount while racing, sends intents and closes with the session", () =>
-  run(Effect.gen(function*() {
+it.effect("HUD selects props, preserves the mount while racing, sends intents and closes with the session", () =>
+  Effect.gen(function*() {
     const session = yield* Game.open(Game.fromScene(Race), { runId: "local" })
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(session, hud, "HUD")
@@ -43,10 +40,10 @@ test("HUD selects props, preserves the mount while racing, sends intents and clo
     yield* session.stop
     yield* handle.awaitExit
     assert.equal(log.at(-1), "closed")
-  })))
+  }), 3000)
 
-test("HUD follows active instances and ignores old controls after pause and replacement", () =>
-  run(Effect.gen(function*() {
+it.effect("HUD follows active instances and ignores old controls after pause and replacement", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Relay, {})
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(match, hud, "HUD")
@@ -79,10 +76,10 @@ test("HUD follows active instances and ignores old controls after pause and repl
     yield* handle.awaitExit
     assert.equal(log.filter(s => s === "closed").length, 3)
     yield* match.step()
-  })))
+  }), 3000)
 
-test("input overflow fails the overlay independently of the session", () =>
-  run(Effect.gen(function*() {
+it.effect("input overflow fails the overlay independently of the session", () =>
+  Effect.gen(function*() {
     const session = yield* Game.open(Game.fromScene(Race), { runId: "local" }, { inputCapacity: 1 })
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(session, hud, "HUD")
@@ -92,4 +89,4 @@ test("input overflow fails the overlay independently of the session", () =>
     assert.ok((yield* Effect.flip(handle.awaitExit)) instanceof Game.InputFull)
     assert.equal(log.at(-1), "closed")
     assert.equal((yield* session.step()).receipts.length, 1)
-  })))
+  }), 3000)

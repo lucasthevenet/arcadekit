@@ -22,13 +22,14 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "prepack": "npm run build"
+    "prepack": "pnpm run build"
   },
   "peerDependencies": {
     "arcadekit": "1.0.0-alpha.0",
     "pixi.js": "^8.23.0"
   },
   "devDependencies": {
+    "arcadekit": "workspace:*",
     "pixi.js": "8.23.0"
   }
 }

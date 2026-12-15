@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
+import type { Scene } from "arcadekit"
 import { Turns } from "arcadekit/turns"
 import { Choose, Draft as Market, Orchard, fruit, hare } from "../examples/turns.ts"
 
@@ -19,7 +20,7 @@ const rejected = (out: ReturnType<typeof bid>) => {
   return out.failure._tag
 }
 
-test("simultaneous submissions are canonical before and after resolution", () => {
+it("simultaneous submissions are canonical before and after resolution", () => {
   assert.deepEqual(first.order, ["B", "C", "A"])
   const a = act(first, "A")
   assert.equal(a.resolved, null)
@@ -37,7 +38,7 @@ test("simultaneous submissions are canonical before and after resolution", () =>
   assert.ok(Object.isFrozen(complete.resolved?.answers))
 })
 
-test("a restored timed vote resolves exactly once and reports only missing players", () => {
+it("a restored timed vote resolves exactly once and reports only missing players", () => {
   const partial = Draft.step(act(first, "A").state)
   assert.equal(partial.state.remaining, 1)
   const encoded = Schema.encodeSync(Draft.schema)(partial.state)
@@ -51,7 +52,7 @@ test("a restored timed vote resolves exactly once and reports only missing playe
   assert.deepEqual(Draft.step(timeout.state).resolved?.missed, ["B"])
 })
 
-test("changing initiative preserves seats through the round, then stops at the round limit", () => {
+it("changing initiative preserves seats through the round, then stops at the round limit", () => {
   let s = Draft.initiative(Draft.step(Draft.step(first).state).state, { C: 4 })
   for (const player of ["B", "C", "A"] as const) s = act(s, player).state
   assert.equal(Draft.view(s).round, 2)
@@ -65,7 +66,7 @@ test("changing initiative preserves seats through the round, then stops at the r
   assert.ok(Schema.is(Draft.schema)(s))
 })
 
-test("unlimited rounds and untimed phases advance only on submission", () => {
+it("unlimited rounds and untimed phases advance only on submission", () => {
   const Solo = Turns.define({ name: "Solo", players: ["P"], decision: Schema.Null, phases: [{ id: "Play" }] })
   const s = Solo.initial()
   assert.equal(Solo.step(s).state, s)
@@ -74,7 +75,7 @@ test("unlimited rounds and untimed phases advance only on submission", () => {
   assert.equal(next.remaining, null)
 })
 
-test("invalid definitions, malformed choices and inconsistent saves fail at the boundary", () => {
+it("invalid definitions, malformed choices and inconsistent saves fail at the boundary", () => {
   const base = { name: "Test", players: ["A"], decision: Schema.Int, phases: [{ id: "P" }] }
   for (const invalid of [{ rounds: 0 }, { rounds: Number.MAX_SAFE_INTEGER }, { players: [] },
     { players: ["A", "A"] }, { phases: [] }, { phases: [{ id: "P", timeout: 0 }] },
@@ -88,11 +89,10 @@ test("invalid definitions, malformed choices and inconsistent saves fail at the 
   ]) assert.throws(() => Draft.view({ ...first, ...patch } as typeof first))
 })
 
-
-test("every Orchard Draft path can be restored halfway through a vote and settles exactly three rounds", async () => {
+it.effect("every Orchard Draft path can be restored halfway through a vote and settles exactly three rounds", () => Effect.gen(function*() {
   let matches = 0
   const outcomes = new Set<number>()
-  async function visit(s: ReturnType<typeof Orchard.initial>) {
+  const visit = (s: ReturnType<typeof Orchard.initial>): Effect.Effect<void, Scene.InvalidCheckpoint> => Effect.gen(function*() {
     const m = s.model
     const view = Market.view(m.turns)
     if (view.finished) {
@@ -107,10 +107,10 @@ test("every Orchard Draft path can be restored halfway through a vote and settle
       const action = { actions: [hare(m)] }
       const next = Orchard.step(s, action)
       if (view.phase === "Predict") {
-        const restored = await Effect.runPromise(Orchard.restore(Orchard.checkpoint(s)))
+        const restored = yield* Orchard.restore(Orchard.checkpoint(s))
         assert.equal(Orchard.checkpoint(Orchard.step(restored, action).state), Orchard.checkpoint(next.state))
       }
-      return visit(next.state)
+      return yield* visit(next.state)
     }
     for (const decision of fruit) {
       const choice = new Choose({ choice: { turn: view.turn, player: "Fox", decision } })
@@ -118,10 +118,10 @@ test("every Orchard Draft path can be restored halfway through a vote and settle
       if (view.phase === "Pick" && m.picks.Hare === decision) {
         assert.equal(next.receipts[0]!._tag, "Rejected")
         assert.deepEqual(next.state.model, m)
-      } else await visit(next.state)
+      } else yield* visit(next.state)
     }
-  }
-  await visit(Orchard.initial({}))
+  })
+  yield* visit(Orchard.initial({}))
   assert.deepEqual(outcomes, new Set([1, 0, -1]))
   assert.equal(matches, 663)
-})
+}))

@@ -6,52 +6,52 @@ This branch is the **1.0.0-alpha.0** remake. It targets Effect 4. The core and e
 
 ## Run the examples
 
-Use Node 24 and npm in this checkout.
+Use Node 24 and pnpm 11 in this checkout. The root `package.json` pins the exact pnpm version.
 
 ```sh
-npm ci
-npm test
-npm run example
-npm run example:relay
-npm run example:save
-npm run example:replay
-npm run example:inspector
-npm run example:input
-npm run example:spatial
-npm run example:navigation
-npm run example:ai
-npm run example:level
-npm run example:inventory
-npm run example:abilities
-npm run example:dialogue
-npm run example:progression
-npm run example:turns
-npm run example:timers
-npm run example:constraints
-npm run example:animation
-npm run example:timeline
-npm run example:camera
-npm run example:sprites
-npm run example:lighting
-npm run example:particles
-npm run example:quality
-npm run example:accessibility
-npm run example:commands
-npm run example:plugins
-npm run example:worker
-npm run example:outbox
-npm run example:server
-npm run example:rooms
-npm run example:replication
-npm run example:testing
-npm run example:profiling
-npm run example:multiplayer
-npm run example:multiplayer:web
-npm run example:ecs
-npm run example:physics
-npm run example:physics3d
-npm run example:assets
-npm run example:audio
+pnpm install --frozen-lockfile
+pnpm test
+pnpm run example
+pnpm run example:relay
+pnpm run example:save
+pnpm run example:replay
+pnpm run example:inspector
+pnpm run example:input
+pnpm run example:spatial
+pnpm run example:navigation
+pnpm run example:ai
+pnpm run example:level
+pnpm run example:inventory
+pnpm run example:abilities
+pnpm run example:dialogue
+pnpm run example:progression
+pnpm run example:turns
+pnpm run example:timers
+pnpm run example:constraints
+pnpm run example:animation
+pnpm run example:timeline
+pnpm run example:camera
+pnpm run example:sprites
+pnpm run example:lighting
+pnpm run example:particles
+pnpm run example:quality
+pnpm run example:accessibility
+pnpm run example:commands
+pnpm run example:plugins
+pnpm run example:worker
+pnpm run example:outbox
+pnpm run example:server
+pnpm run example:rooms
+pnpm run example:replication
+pnpm run example:testing
+pnpm run example:profiling
+pnpm run example:multiplayer
+pnpm run example:multiplayer:web
+pnpm run example:ecs
+pnpm run example:physics
+pnpm run example:physics3d
+pnpm run example:assets
+pnpm run example:audio
 ```
 
 [The console example](examples/play.ts) queues boosts at ticks 1, 2 and 31. The middle boost is refused. The runner finishes at tick 76, and a score service prints the result. No graphics or external services are required.
@@ -112,11 +112,11 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Parcel Pier](examples/outbox.ts) builds `dist/outbox.html`. Simulate a lost reply and recover the same delivery after a reload.
 
-[Rally Bay](examples/server.ts) builds `dist/server.html` for offline play against the computer. For live WebSockets, run `npm run serve:server` and open `http://127.0.0.1:3000` in one or two tabs. Drag on the court or use the arrow keys to move. Press Space to serve. The first player to five points wins.
+[Rally Bay](examples/server.ts) builds `dist/server.html` for offline play against the computer. For live WebSockets, run `pnpm run serve:server` and open `http://127.0.0.1:3000` in one or two tabs. Drag on the court or use the arrow keys to move. Press Space to serve. The first player to five points wins.
 
-[Windward Cup](examples/rooms.ts) builds `dist/rooms.html` for solo racing. Run `npm run serve:rooms` for live rooms at `http://127.0.0.1:3000`. Use **Quick match** in two tabs or open a **Private room** and follow its player and spectator links. Both skippers must be ready. Press Space or tap **Trim sail** when the needle enters the green zone. Try **Drop link** and **Reconnect** during a race.
+[Windward Cup](examples/rooms.ts) builds `dist/rooms.html` for solo racing. Run `pnpm run serve:rooms` for live rooms at `http://127.0.0.1:3000`. Use **Quick match** in two tabs or open a **Private room** and follow its player and spectator links. Both skippers must be ready. Press Space or tap **Trim sail** when the needle enters the green zone. Try **Drop link** and **Reconnect** during a race.
 
-[Lantern Reef](examples/replication.ts) builds `dist/replication.html` for offline play. Run `npm run serve:replication` and open `http://127.0.0.1:3000` in two tabs for live play. Tap to steer or use WASD and the arrow keys. Find five specimens matching your private targets to score. Toggle **Interpolate** to see the ten updates per second, or **Spectate** to see the public view. Extra tabs join as spectators.
+[Lantern Reef](examples/replication.ts) builds `dist/replication.html` for offline play. Run `pnpm run serve:replication` and open `http://127.0.0.1:3000` in two tabs for live play. Tap to steer or use WASD and the arrow keys. Find five specimens matching your private targets to score. Toggle **Interpolate** to see the ten updates per second, or **Spectate** to see the public view. Extra tabs join as spectators.
 
 [Echo Pass](examples/testing.ts) builds `dist/testing.html`. Hold Space or touch the course to climb through eight hoops. Release to dive. Change the connection to **Storm** to see the blue plane follow delayed, lossy updates. **Run checks** exercises 64 generated flights and a full autopilot run. Select **Lower speed limit** to try an intentionally false property and see the shortest failing sequence the runner found.
 
@@ -134,9 +134,9 @@ The [asset example](examples/play-assets.ts) verifies and loads a course, clears
 
 The [audio example](examples/play-audio.ts) runs the same race cues on a silent mixer and reports what played. The [browser example](examples/feedback-canvas.ts) adds Web Audio and an Effect UI control.
 
-The repository root is a private npm workspace. [The core](packages/arcadekit) and the three optional renderers live under `packages/`. Run `npm run build` at the root to build all four packages or `npm run build:core` for the core alone.
+The repository root is a private pnpm workspace. [The core](packages/arcadekit) and the three optional renderers live under `packages/`. Run `pnpm run build` at the root to build all four packages or `pnpm run build:core` for the core alone.
 
-To try this branch in another app, run `npm pack --workspace arcadekit` at the root and install the resulting tarball alongside `effect@^4.2.1`. To pack a renderer, use its workspace name, for example `npm pack --workspace @arcadekit/vgpu`. Install its tarball alongside the matching core and renderer peer. `npm pack --workspaces` builds all four tarballs.
+To try this branch in another app, run `pnpm --filter arcadekit pack` at the root and install the resulting tarball alongside `effect@^4.2.1`. To pack a renderer, use its workspace name, for example `pnpm --filter @arcadekit/vgpu pack`. Install its tarball alongside the matching core and renderer peer. `pnpm -r pack` builds all four tarballs.
 
 | Import | Use |
 | --- | --- |
@@ -181,6 +181,22 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `@arcadekit/pixi` | Optional PixiJS views, sprite frames, text, graphics and particle batches |
 | `@arcadekit/three` | Optional Three.js views, cameras, lights, meshes, instancing and glTF |
 | `@arcadekit/vgpu` | WebGPU views, batched 2D graphics, WGSL effects and custom draws |
+
+## Run the tests
+
+`pnpm test` builds all four packages, checks the TypeScript contracts and runs the Vitest `unit` project in Node. Use `it.effect` from `@effect/vitest` for scoped tests with a test clock. Use `it.live` when the test depends on real timers or browser events. For a focused run after building, use `pnpm exec vitest run --project unit test/race.test.ts`.
+
+Install Chromium once for the browser projects. On Linux, Playwright can install its system dependencies with `--with-deps`.
+
+```sh
+pnpm exec playwright install --no-shell chromium
+pnpm run test:browser
+pnpm run test:e2e
+```
+
+- `browser` runs tests directly in Chromium with Vitest Browser Mode and the Playwright provider. It checks canvas input, IndexedDB and graphics recovery.
+- `e2e` runs Vitest in Node and drives complete games with Playwright. Tests build their own HTML, open multiple pages and start local servers as needed. Use a focused command such as `pnpm run test:rooms` to run one game.
+- `validation` runs the [cross-browser and sustained load checks](VALIDATION.md). Its JSON reports feed the GitHub Actions summary.
 
 ## A first scene
 
@@ -285,7 +301,7 @@ The [PixiJS](examples/pixi-circuit.ts), [Three.js](examples/three-circuit.ts) an
 
 WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device implementing `resize` and `present`.
 
-Run `npm run test:renderers` with Chromium at `/usr/bin/chromium` or set `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, resize, five forced losses per renderer and same-canvas remounts. `npm test` runs the type checks and headless suite independently.
+Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, resize, five forced losses per renderer and same-canvas remounts.
 
 PixiJS 8.23's bitmap font declarations and vgpu 0.6's optional depth declarations conflict with `exactOptionalPropertyTypes`. The wgpu-matrix declarations also contain extensionless ESM imports. This checkout applies `skipLibCheck` to the PixiJS and vgpu workspaces and their fixtures. Projects encountering those dependency errors can use the same workaround.
 
@@ -399,7 +415,7 @@ const reader = yield* BrowserInput.open(canvas, OnlineRace.input, {
 const frame = yield* client.step(yield* reader.sample)
 ```
 
-`BrowserHost` already owns a reader. Only open a separate one for a canvas you drive yourself. Run `npm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and scope cleanup.
+`BrowserHost` already owns a reader. Only open a separate one for a canvas you drive yourself. Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and scope cleanup.
 
 ## Run a match
 
@@ -555,7 +571,7 @@ await Effect.runPromise(record(76).pipe(Effect.provide(IndexedDB.layer("wind-rel
 - **Revision** counts successful writes for a name and slot. Use `expectedRevision: 0` to create one. For updates, supply the revision you read. A successful write returns the new revision. A stale writer gets `Save.Conflict` and can reread the slot before applying a game-specific merge rule. A newer stored schema returns `Save.NewerVersion` and blocks downgrades.
 - **Recovery** uses `Profile.readPrevious(slot)`. Each successful write retains one prior revision. `Save.CorruptSave` reports unreadable data or failed migrations. `Save.InvalidValue` reports invalid writes. A full database reports `Save.QuotaExceeded`. Other backend failures use `Save.StorageError`. A failed transaction preserves both revisions.
 
-Run `npm run test:save` with Chromium to check page reload, a restored Canvas session, concurrent writers, quota exhaustion and connection cleanup. Set `CHROMIUM_PATH` to override `/usr/bin/chromium`.
+Run `pnpm run test:save` in Chromium to check a restored Canvas session, concurrent writers, quota exhaustion and connection cleanup. `pnpm run test:cross-browser` also checks recovery after page reloads across all five targets.
 
 ## Replay and debug a run
 
@@ -610,7 +626,7 @@ A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. A single-sc
 - Recording computes a fingerprint every tick and stores model values and outcomes. ECS worlds use per-tick hashes and periodic full checkpoints. Use `{ worlds: "full" }` for exact world field paths on every tick. This can be expensive for large worlds and physics snapshots. Sessions without recorders skip this work.
 - Supply the same optional `{ build: "rules-and-content-v2" }` to recording and playback when code or assets affect compatibility beyond the checkpoint versions. Fingerprints are diagnostic. Only load trusted recordings, and review props, actions and model data before sharing them.
 
-Run `npm run test:replay` to replay a Node Rapier recording in Chromium and verify browser keyboard input in Node. This checks the installed builds on the same machine.
+Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and verify browser keyboard input in Node. This checks the installed builds on the same machine.
 
 ## Inspect a running game
 
@@ -649,11 +665,11 @@ History holds references to the last `maxTicks` completed ticks (default 300) an
 - **Checkpoint** downloads the selected state. `yield* inspector.checkpoint` returns its JSON for `Game.restore`.
 - **Replay** downloads the whole retained window. `yield* inspector.recording` returns a `Replay.Recording` for `Replay.verify`, `Replay.seek` or `Replay.branch`. Use the same optional `build` key during playback. Encoding failures surface as `Replay.RecordingError` and leave the game running.
 
-Review checkpoints and replays before sharing files. They include full simulation data even when a value is collapsed or shortened on screen. Run `npm run test:inspector` to exercise the overlay in Chromium and check an exported replay in Node.
+Review checkpoints and replays before sharing files. They include full simulation data even when a value is collapsed or shortened on screen. Run `pnpm run test:inspector` to exercise the overlay in Chromium and check an exported replay in Node.
 
 ## Inspector and profiling
 
-Run `npm run example:profiling` and open `dist/profiling.html`. Click a bar in **Profile** to inspect that tick in **World**, **Scenes** or **Activity**. The same slider moves all four panels. On a narrow screen, open **Inspect** first.
+Run `pnpm run example:profiling` and open `dist/profiling.html`. Click a bar in **Profile** to inspect that tick in **World**, **Scenes** or **Activity**. The same slider moves all four panels. On a narrow screen, open **Inspect** first.
 
 | View | Measurements |
 | --- | --- |
@@ -718,7 +734,7 @@ Counters advance after a successful send or receive. Packet sizes exclude WebSoc
 
 For a mounted inspector, use `profile: { network: traffic.read }`. A custom `network` callback can supply additional readings such as `rttMs` and `lostPackets`. Provide `heapUsed` for platforms without `performance.memory` and `now` for a custom monotonic clock in milliseconds. Invalid samples increment `summary.sampleErrors`.
 
-Run `npm run test:profiling` for desktop and touch Chromium checks. `npm run bench:profiling` compares the same ECS and Rapier games with profiling disabled and enabled and verifies matching final checkpoints.
+Run `pnpm run test:profiling` for desktop and touch Chromium checks. `pnpm run bench:profiling` compares the same ECS and Rapier games with profiling disabled and enabled and verifies matching final checkpoints.
 
 ## Multiplayer prediction and rollback
 
@@ -788,7 +804,7 @@ Only the host runs authority policies, once per confirmed fact. If its policy qu
 - The host sends a state fingerprint every `hashInterval` ticks (default 30). The client checks it before committing the received batch. A `Desync` includes the tick and both fingerprints. Request a fresh snapshot and replace the client if a gap cannot be filled or state diverges. Fingerprints detect drift and provide no authentication. Bump `build` for rule, codec or content changes.
 - A session covers one simulation scene, including its ECS world, random state and prepared data. Handle loading, menus and scene changes outside the rollback window. Start a new match for a roster or scene change.
 
-Run `npm run test:multiplayer` for a Node host and two isolated Chromium clients exchanging delayed, duplicated and reordered frames over HTTP.
+Run `pnpm run test:multiplayer` for a Node host and two isolated Chromium clients exchanging delayed, duplicated and reordered frames over HTTP.
 
 ## Load assets
 
@@ -1030,7 +1046,7 @@ rows.chunks(({ p, v, length }) => {
 })
 ```
 
-Keep rows and chunks inside their callbacks. Chunks use temporary typed arrays and copy back only writable columns. Integer assignments follow native typed-array overflow rules. Run `npm run bench:ecs` to compare both paths at 10,000 and 100,000 movers. It times whole simulation ticks and verifies the final coordinates. Rendering and checkpoint encoding are excluded.
+Keep rows and chunks inside their callbacks. Chunks use temporary typed arrays and copy back only writable columns. Integer assignments follow native typed-array overflow rules. Run `pnpm run bench:ecs` to compare both paths at 10,000 and 100,000 movers. It times whole simulation ticks and verifies the final coordinates. Rendering and checkpoint encoding are excluded.
 
 ## Math and spatial queries
 
@@ -1096,9 +1112,9 @@ Both `Spatial2D` and `Spatial3D` offer `grid(entries, { cellSize })` and `bvh(en
 - `within(point, radius)` measures distance to the nearest point on each box. Hits include the reference, point and distance, sorted by distance and then entity index.
 - `nearest(point, options)` and `raycast(origin, direction, maxDistance)` return an optional hit. Ray directions are normalized. A ray starting inside returns distance zero. All queries accept an optional `exclude` reference.
 
-These queries test world-space axis-aligned boxes. Use Rapier for shape-accurate physics contacts. Run `npm run test:spatial` for a cross-runtime replay and interactive Chromium checks.
+These queries test world-space axis-aligned boxes. Use Rapier for shape-accurate physics contacts. Run `pnpm run test:spatial` for a cross-runtime replay and interactive Chromium checks.
 
-`npm run bench:spatial` compares a scan, a grid and a BVH over the same 10,000 2D boxes. It reports median build time separately from 500 overlap queries and checks every result against a direct scan. Include the rebuild cost when choosing an index for moving objects.
+`pnpm run bench:spatial` compares a scan, a grid and a BVH over the same 10,000 2D boxes. It reports median build time separately from 500 overlap queries and checks every result against a direct scan. Include the rebuild cost when choosing an index for moving objects.
 
 ## Navigation and steering
 
@@ -1152,7 +1168,7 @@ The budget counts expanded cells or faces. Equal A* scores favor the higher cost
 
 Use `Nav.gridSchema`, `Nav.meshSchema`, `Nav.searchSchema` and `Nav.resultSchema` in scene models and ECS resources. A checkpoint stores the map, endpoints and expansion count for each pending search. Restoring it rebuilds the search by repeating those expansions once. For many agents sharing a large map, saving completed results alone reduces checkpoint size and restore work.
 
-Run `npm run test:navigation` to check a 450-tick replay across Node and Chromium and exercise the Harbor Pilot controls. `npm run bench:navigation` compares immediate and budgeted searches on the same 96 × 64 grid, checks that each result matches and reports total and per-tick timings.
+Run `pnpm run test:navigation` to check a 450-tick replay across Node and Chromium and exercise the Harbor Pilot controls. `pnpm run bench:navigation` compares immediate and budgeted searches on the same 96 × 64 grid, checks that each result matches and reports total and per-tick timings.
 
 ## Statecharts and behavior trees
 
@@ -1229,7 +1245,7 @@ Use unique leaf names in a tree. A step returns `status`, `visited`, `interrupte
 
 Put `Sky.schema` and `Bee.schema` in a scene model, `Component.value` or `Resource.make`. Checkpoints store active states, timers, the running leaf and the board. Keep callbacks pure and pass changing observations explicitly so rollback can repeat each decision. Bump the scene version when changing the meaning of saved states or leaf names.
 
-Run `npm run test:ai` to verify a 610-tick recording in Chromium, seek into two active tasks and exercise the controls. `npm run bench:ai` measures 1,000 independent statecharts and behavior trees over 300 ticks and checks a second run from a checkpoint. The timed loop includes steering and excludes rendering, ECS and serialization.
+Run `pnpm run test:ai` to verify a 610-tick recording in Chromium, seek into two active tasks and exercise the controls. `pnpm run bench:ai` measures 1,000 independent statecharts and behavior trees over 300 ticks and checks a second run from a checkpoint. The timed loop includes steering and excludes rendering, ECS and serialization.
 
 ## Authored worlds and region streaming
 
@@ -1305,7 +1321,7 @@ Use `Region.changeSchema(Cave.schema)` for announcements and `Region.schema(Cave
 
 The [multiplayer test](test/level.test.ts) reserves a dispatcher seat for the host. Only commands from that seat can announce maps. A client that predicts past the activation tick rolls back when the announcement arrives. A reconnecting client picks up the same pending change from its snapshot. For large maps, agree on a content version outside the input stream and send the ID and tick within the packet size limit.
 
-Run `npm run test:level` to replay a 1,840-tick round trip from Node in Chromium with fetching disabled and exercise the browser controls. `npm run bench:level` measures interest, scheduling, activation and state validation for four players in 10,000 regions. It checks membership every tick and repeats the run from a checkpoint.
+Run `pnpm run test:level` to replay a 1,840-tick round trip from Node in Chromium with fetching disabled and exercise the browser controls. `pnpm run bench:level` measures interest, scheduling, activation and state validation for four players in 10,000 regions. It checks membership every tick and repeats the run from a checkpoint.
 
 ## Inventory and crafting
 
@@ -1370,7 +1386,7 @@ Use `Pack.item`, `Pack.slot` and `Pottery.recipe` in input schemas. Slots are ze
 
 Put `Pack.schema` in a scene model, an ECS value component or a save profile. It validates the inventory name, slot count, item IDs and stack sizes. Migrate saved layouts when changing the catalogue. The game chooses who can transfer items and when a recipe finishes. [Moonbrew](examples/inventory.ts) uses a second inventory for deliveries and derives earnings from its contents so duplicate requests cannot pay twice.
 
-Run `npm run test:inventory` for the browser controls and a Node-to-Chromium replay with rejected actions. `npm run bench:inventory` measures 128 crafts and 128 transfers per turn across 256 inventories and repeats 300 turns from a checkpoint. Timings exclude serialization and rendering.
+Run `pnpm run test:inventory` for the browser controls and a Node-to-Chromium replay with rejected actions. `pnpm run bench:inventory` measures 128 crafts and 128 transfers per turn across 256 inventories and repeats 300 turns from a checkpoint. Timings exclude serialization and rendering.
 
 ## Abilities
 
@@ -1426,7 +1442,7 @@ Each actor state allows one active cast. Set `interruptible: false` to prevent c
 
 Handle refusals with `Result.isFailure` and use `Flight.failure` in a rejection. A scene can record `Flight.pulse` in an event and store `Flight.schema` in a model, component or save profile. The state includes the target, elapsed ticks, resource balances and timers. Keep external effects such as audio on confirmed ticks so rollback can safely repeat a pulse. [Skybloom](examples/abilities.ts) shows how to award sunlight only for new growth when a player cancels and retries a channel.
 
-Run `npm run test:abilities` to play through the garden in Chromium and verify a Node replay with two mid-cast seeks. `npm run bench:abilities` steps 512 actors for 300 ticks and checks the final state and pulse count after restoring a checkpoint. Timings exclude rendering and serialization.
+Run `pnpm run test:abilities` to play through the garden in Chromium and verify a Node replay with two mid-cast seeks. `pnpm run bench:abilities` steps 512 actors for 300 ticks and checks the final state and pulse count after restoring a checkpoint. Timings exclude rendering and serialization.
 
 ## Dialogue and quests
 
@@ -1491,7 +1507,7 @@ Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest 
 
 Store `Captain.schema` and `Watch.schema` in a model, ECS value component or save profile. They preserve the conversation position, used choices and quest progress. Keep IDs stable and migrate saved data when changing the graph or objectives.
 
-Run `npm run test:dialogue` to check both ferry routes and compare a Node replay against Chromium. `npm run bench:dialogue` measures 64 headless ferry scenes over 330 turns, then repeats the trips from checkpoints and compares claims and final states.
+Run `pnpm run test:dialogue` to check both ferry routes and compare a Node replay against Chromium. `pnpm run bench:dialogue` measures 64 headless ferry scenes over 330 turns, then repeats the trips from checkpoints and compares claims and final states.
 
 ## Progression and leveling
 
@@ -1537,7 +1553,7 @@ Use `Diver.skill`, `Diver.level`, `Diver.unlock` and `Diver.failure` as action, 
 
 Store `Diver.schema` in your scene, ECS value component or save profile. It records the track name, XP and ranks. Restoring checks rank limits, level gates, prerequisites and the total budget. Level, unlocks and balances follow from the definition. Migrate old saves when changing skill IDs, prices or thresholds.
 
-Run `npm run test:progression` to play both routes in Chromium and compare replay checkpoints with Node. `npm run bench:progression` times 512 actors gaining XP and changing skills over 300 ticks, then repeats the run from a saved checkpoint and compares results.
+Run `pnpm run test:progression` to play both routes in Chromium and compare replay checkpoints with Node. `pnpm run bench:progression` times 512 actors gaining XP and changing skills over 300 ticks, then repeats the run from a saved checkpoint and compares results.
 
 ## Turn order and simultaneous decisions
 
@@ -1565,7 +1581,7 @@ console.log(hare.resolved?.answers, Draft.view(hare.state).pending) // Hare answ
 - Higher initiative goes first. Ties follow declaration order. `initiative(state, scores)` replaces scores for the next round and later rounds. Unspecified players receive zero.
 - Store `Draft.schema` in your model and use `Draft.submission` and `Draft.failure` for messages. A saved state contains partial answers. Keep secret decisions on the authority and authenticate the player before submission.
 
-Run `npm run test:turns` to compare Node and Chromium replays, and `npm run bench:turns` to measure 128 concurrent drafts and check restored results.
+Run `pnpm run test:turns` to compare Node and Chromium replays, and `pnpm run bench:turns` to measure 128 concurrent drafts and check restored results.
 
 ## Schedule actions and split random streams
 
@@ -1600,7 +1616,7 @@ const Garden = Scene.define({
 - `$.random()` keeps the original seeded sequence. `$.random.for(key)` returns a draw function for a separate stream derived from the initial seed. Reusing the same name continues that stream. Use stable keys, since the scene retains each used cursor. ECS systems can also use named streams. Keep all draw functions inside their callback.
 - Checkpoints include future timers, action payloads and stream cursors. Replay compares scheduled receipts and regenerates them from simulation state. Old checkpoints without an original seed start new named streams from the saved default cursor.
 
-Run `npm run test:timers` for a browser replay and `npm run bench:timers` for 512 recurring timers across 16 streams.
+Run `pnpm run test:timers` for a browser replay and `pnpm run bench:timers` for 512 recurring timers across 16 streams.
 
 ## Joints and character movement
 
@@ -1622,7 +1638,7 @@ The solver retains joints while both bodies stay unchanged. Replacing a body's c
 
 Call `frame.moveCharacter(entity, displacement, options)` on the last physics frame from a motion system. It returns an Effect `Option` with the safe movement, grounded flag and collisions. Missing or stale references return `None`. Use a kinematic body and divide the movement by `dt` to write its next velocity. The query ignores sensors and never applies impulses. Options include `offset`, `up`, `step`, `snap`, `slide`, slope limits, groups and a body to exclude.
 
-Run `npm run test:constraints` to resume a mid-swing Node checkpoint in Chromium. `npm run bench:constraints` runs the hiker for 600 ticks and verifies the restored solver.
+Run `pnpm run test:constraints` to resume a mid-swing Node checkpoint in Chromium. `pnpm run bench:constraints` runs the hiker for 600 ticks and verifies the restored solver.
 
 ## Clips and animation state
 
@@ -1651,7 +1667,7 @@ Call `step` once per tick. Markers run from tick 1 through the duration, includi
 
 `sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values in a view.
 
-Run `npm run test:animation` for cross-runtime replay and `npm run bench:animation` to step and sample 512 birds.
+Run `pnpm run test:animation` for cross-runtime replay and `pnpm run bench:animation` to step and sample 512 birds.
 
 ## Tweens and cutscene timelines
 
@@ -1676,7 +1692,7 @@ const { x, opacity } = Entrance.sample(frame.state, 0.5)
 
 `advance` returns the new state, all crossed cues in order and a one-time `completed` flag. A cue at zero fires on the first positive advance. `pause` and `resume` preserve position. `cancel` stops without cues. `skip` reaches the final pose and delivers remaining cues marked `onSkip`. `seek` moves silently and can reopen a finished or cancelled timeline. Seeking backward allows cues to play again. Store the cursor with `Entrance.schema` and use `Entrance.cue` for typed events.
 
-Run `npm run test:timeline` to check playback controls. `npm run bench:timeline` measures full crossings with fractional samples.
+Run `pnpm run test:timeline` to check playback controls. `pnpm run bench:timeline` measures full crossings with fractional samples.
 
 ## Cameras and viewports
 
@@ -1697,7 +1713,7 @@ Viewports use top-left pixel coordinates and exclude the far edges. Convert clie
 
 `Camera3D.make` takes a viewport, eye, target, optional up, positive near and far distances and either a perspective vertical field of view in radians or an orthographic height. It uses right-handed coordinates looking down local −Z. `worldToScreen` includes depth from zero to one inside the frustum. Pass that depth to `screenToWorld` or call `ray(point)` for a normalized picking ray starting at the near plane.
 
-Run `npm run test:camera` for touch picking on scaled surfaces and `npm run bench:camera` for follow and projection timings.
+Run `pnpm run test:camera` for touch picking on scaled surfaces and `pnpm run bench:camera` for follow and projection timings.
 
 ## Sprites and tilemaps
 
@@ -1715,7 +1731,7 @@ const cart = (image: CanvasImageSource) => h.group("train", { smoothing: false }
 
 Use `h.batch` for an ordered list sharing one image. Each item issues a Canvas draw. Pass a `Level.Grid`, an atlas image and a region lookup to `h.tilemap`. Zero means empty. Enable `tiled` for orthogonal Tiled transform flags. Supply `visible: camera.visible` to skip off-screen cells. Draw `h.parallax` outside the camera using a repeated image, scroll displacement and per-axis scroll factors.
 
-`h.group` scopes an affine transform, a `Path2D` mask, sampling, opacity, blend and native Canvas filters to the enclosed draws. `h.path` fills a path. `h.nineSlice` takes top, right, bottom and left source insets. `h.bitmapText` maps Unicode code points to regions with tracking, line height and optional fallback. Run `npm run test:sprites` to check pixels and controls or `npm run bench:sprites` to measure dispatch over a million-cell map.
+`h.group` scopes an affine transform, a `Path2D` mask, sampling, opacity, blend and native Canvas filters to the enclosed draws. `h.path` fills a path. `h.nineSlice` takes top, right, bottom and left source insets. `h.bitmapText` maps Unicode code points to regions with tracking, line height and optional fallback. Run `pnpm run test:sprites` to check pixels and controls or `pnpm run bench:sprites` to measure dispatch over a million-cell map.
 
 ## Three.js lighting and render passes
 
@@ -1734,7 +1750,7 @@ const renderer = Three.configure({ graph, shadows: true })
 
 The graph checks dependencies and rejects cycles or unused passes. Intermediate targets accept `scale` and `hdr` for half-float color on supporting devices. Shader inputs are sampler uniforms. `resolution` gives this pass's pixel size, `time` gives presentation seconds and the output converts from linear color. Use `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects a distance band. Environment maps remain caller-owned.
 
-Run `npm run test:lighting` for the WebGL example, `npm run test:renderers` for adapter lifetimes and `npm run bench:lighting` for graph planning.
+Run `pnpm run test:lighting` for the WebGL example, `pnpm run test:renderers` for adapter lifetimes and `pnpm run bench:lighting` for graph planning.
 
 ## Particle emitters and trails
 
@@ -1754,7 +1770,7 @@ path.step(Vec2.unitX)
 
 Advance once per presentation tick. Pass a point for continuous emission or omit it to age existing particles. All rates, motion and lifetimes use these ticks. Angles use radians. Independent random state resets with `reset()`. Excess births increment `dropped`, and expired rows compact in place. Indices may change. Keep these mutable pools outside the simulation model. Rebuild from recorded events on seek if the effect must match a replay.
 
-Pass `sparks.count, sparks.write` as the final arguments to a vgpu batch, or create a Pixi writer with `sparks.sprite(textureWidth, textureHeight)`. `Trail.forEach` visits samples oldest first with strength from one down to zero. Run `npm run test:particles` for browser controls, `npm run test:renderers` for GPU integration and `npm run bench:particles` for CPU updates and batch writes.
+Pass `sparks.count, sparks.write` as the final arguments to a vgpu batch, or create a Pixi writer with `sparks.sprite(textureWidth, textureHeight)`. `Trail.forEach` visits samples oldest first with strength from one down to zero. Run `pnpm run test:particles` for browser controls, `pnpm run test:renderers` for GPU integration and `pnpm run bench:particles` for CPU updates and batch writes.
 
 ## Quality and visibility
 
@@ -1771,7 +1787,7 @@ Supply measured render cost in milliseconds once per frame. Higher costs lower t
 
 Yield `Quality.probe` in a browser and pass its result to `Quality.select(caps, [{ name: "Three", requires: ["webgl2"] }, { name: "Canvas", requires: ["canvas"] }])`. The first supported choice wins or the Effect fails with `Quality.Unsupported`. Device creation can still fail. `Visibility.visible(camera2D, bounds)` tests the visible rectangle. Reuse `Visibility.frustum(camera3D)` to reject off-screen boxes and spheres for one frame.
 
-Run `npm run test:quality` for adaptive scaling, `npm run test:renderers` for GPU resize tests and `npm run bench:quality` for a million sphere tests.
+Run `pnpm run test:quality` for adaptive scaling, `pnpm run test:renderers` for GPU resize tests and `pnpm run bench:quality` for a million sphere tests.
 
 ## Accessibility and localization
 
@@ -1792,7 +1808,7 @@ const menu = (root: HTMLElement) => Effect.gen(function*() {
 
 Run the menu in a scope. Mount on a dedicated root to own its language, direction, `--text-scale`, safe-area variables, data attributes and a polite live region. Apply text scaling and motion or contrast rules in CSS. `ui.read()` reflects media queries until overridden by `ui.update`. Announce meaningful changes. Native buttons retain Tab and Enter behavior. Feed the active menu one gamepad sample per frame with `buttons.gamepad(pad)`. Use `BrowserInput` profiles for gameplay remapping.
 
-`Locale.define` checks placeholder names. Text, number and plural helpers use the chosen catalog locale. `Captions.track(cues).at(time)` returns overlapping cues with inclusive starts and exclusive ends. Use the same units for both. Call `Haptics.pulse` from an input gesture with explicit opt-in. Unavailable hardware returns false. Run `npm run test:accessibility` for keyboard, simulated controller and RTL checks and `npm run bench:accessibility` for formatting.
+`Locale.define` checks placeholder names. Text, number and plural helpers use the chosen catalog locale. `Captions.track(cues).at(time)` returns overlapping cues with inclusive starts and exclusive ends. Use the same units for both. Call `Haptics.pulse` from an input gesture with explicit opt-in. Unavailable hardware returns false. Run `pnpm run test:accessibility` for keyboard, simulated controller and RTL checks and `pnpm run bench:accessibility` for formatting.
 
 ## Commands and subscriptions
 
@@ -1818,7 +1834,7 @@ Keep the providing Layer alive for the lifetime of the owner. Acquire one owner 
 
 Within a key, `latest` invalidates older replies, `serial` waits for prior cleanup, `dropWhileBusy` returns `"dropped"` during an active request and `parallel(key, { limit })` bounds active work. The owner rejects overflow with `Command.Full`. `cancel(key)` invalidates queued and active requests. `owner.subscriptions([Subscription.make(key, stream)])` reconciles a complete list. A retained key preserves its original subscription, so include changing dependencies in the key. Scope closure interrupts the work and prevents late delivery.
 
-Run `npm run test:commands` for interactive races and `npm run bench:commands` for dispatch throughput.
+Run `pnpm run test:commands` for interactive races and `pnpm run bench:commands` for dispatch throughput.
 
 ## Plugins and compatibility
 
@@ -1840,7 +1856,7 @@ Register `components`, `resources`, `relations` and `systems` with the plugins a
 
 Declare exact plugin dependencies in `requires`, exclusive responsibilities in `owns` and host requirements in `needs`. Pass available host features as `host` to assembly. If a plugin contributes an Effect `layer`, declare dependencies on its providers. Supply `plan.layer` to the host with `Effect.provide`. External service requirements and errors remain in the type. Layers own external resources, which are outside checkpoints.
 
-`plan.manifest` lists resolved plugins and deterministic configuration. Bump the version when behavior changes and pass `plan.build` to replay recording, verification and multiplayer. This diagnostic fingerprint also versions the ECS checkpoint layout. Run `npm run test:plugins` for configuration changes and `npm run bench:plugins` for dependency assembly.
+`plan.manifest` lists resolved plugins and deterministic configuration. Bump the version when behavior changes and pass `plan.build` to replay recording, verification and multiplayer. This diagnostic fingerprint also versions the ECS checkpoint layout. Run `pnpm run test:plugins` for configuration changes and `pnpm run bench:plugins` for dependency assembly.
 
 ## Worker simulation
 
@@ -1861,7 +1877,7 @@ const advance = Effect.scoped(Effect.gen(function*() {
 
 This driver runs one fixed-tick scene. Keep DOM input, activation and accessibility on the host. Supply the same `build` on both ends. The handshake checks protocol, scene, version and clock. Start from props and optional prepared data or from `{ checkpoint }`. Pass `canvas.transferControlToOffscreen()` once as the `canvas` option for worker drawing. Returning a buffer to `step` transfers ownership and detaches it on the sender. Keep one request outstanding. Timeouts and interrupted requests close the port because commit status is unknown. Scope closure terminates the owned worker.
 
-Run `npm run test:worker` to compare local simulation with a Chromium worker and exercise both drawing paths. `npm run bench:worker` measures round trips through a local message channel.
+Run `pnpm run test:worker` to compare local simulation with a Chromium worker and exercise both drawing paths. `pnpm run bench:worker` measures round trips through a local message channel.
 
 ## Durable results and delivery
 
@@ -1892,7 +1908,7 @@ Keep `start` and the session in one Effect scope. On an authority server use `SQ
 
 Run `box.run(send)` in a supervised delivery scope or call `box.deliver(send)` for one due item. Pass the key to the receiver and enforce uniqueness there. An interruption or lost acknowledgement can cause another attempt after `leaseMs`. A later claim invalidates the old acknowledgement. Typed delivery failures back off exponentially from `retryMs` to `maxRetryMs`. After `maxAttempts` the row becomes dead until `box.redrive(key)`. Handle storage errors and defects separately from typed delivery failures. This gives at-least-once attempts with idempotent effects when the receiver enforces the key.
 
-`npm test` exercises SQLite rollback, process death and stale leases. `npm run test:outbox` tests IndexedDB across browser reloads. `npm run bench:outbox` measures in-memory SQLite transactions.
+`pnpm test` exercises SQLite rollback, process death and stale leases. `pnpm run test:outbox` tests IndexedDB across browser reloads. `pnpm run bench:outbox` measures in-memory SQLite transactions.
 
 ## Dedicated servers and transport
 
@@ -1946,7 +1962,7 @@ const play = Effect.scoped(Effect.gen(function*() {
 
 `Transport.Failure` reports a `reason` such as `"backpressure"` and the affected `direction` when applicable. Successful writes indicate local acceptance. The server's confirmed frame establishes the simulation outcome. Treat a broken stream as terminal. See [rooms and matchmaking](#rooms-and-matchmaking) for assigning authenticated players to a fixed roster and recovering a connection.
 
-Run `npm run test:server` for offline touch controls and two Chromium clients playing through a Node WebSocket server. `npm run bench:server` times 1,000 two-player ticks including input, authority, broadcast and client reconciliation over in-memory links.
+Run `pnpm run test:server` for offline touch controls and two Chromium clients playing through a Node WebSocket server. `pnpm run bench:server` times 1,000 two-player ticks including input, authority, broadcast and client reconciliation over in-memory links.
 
 ## Rooms and matchmaking
 
@@ -2000,7 +2016,7 @@ Map every simulation slot to a team. Repeat a team name for multiple players. Wi
 2. Connection failure, scope exit and `member.disconnect` reserve the seat for `graceMs`, defaulting to 30 seconds. Keep the directory scope alive. Reauthenticate with `rooms.reconnect(proof, resumeToken)`. If the prior connection is still active, `RoomFailure` with reason `"busy"` lets you retry the same token after disconnect. On success, save the new token. The prior handle is stale. Once previously accepted inputs settle, the new connection gets a fresh snapshot. Discard the previous client's speculative state.
 3. `member.leave` releases a lobby seat immediately. When the owner leaves, leadership passes to another player and outstanding invitations expire. A player leaving an active match or missing the reconnect deadline ends the fixed-roster match. Spectator departures have no effect on play. Use `rooms.close(id)` for server shutdown of a room and `member.awaitEnd` to observe the outcome, including policy failures.
 
-The directory lives in one process. Route every participant in a room to the same host. A process restart discards its sessions and reservations. Run `npm run test:rooms` for the multi-browser flow and `npm run bench:rooms` to time matchmaking and seat recovery with 64 unrelated lobbies.
+The directory lives in one process. Route every participant in a room to the same host. A process restart discards its sessions and reservations. Run `pnpm run test:rooms` for the multi-browser flow and `pnpm run bench:rooms` to time matchmaking and seat recovery with 64 unrelated lobbies.
 
 ## State replication
 
@@ -2073,7 +2089,7 @@ Each connection starts with a full snapshot identifying the game, contract versi
 
 Acknowledgements and refresh requests share a separate per-step budget of `Math.max(4, inputBudget)`. For custom transports, call `replication.open(match, player)` and `Replica.receiver(standings, { player, match })` once per connection. Send each defined `publisher.snapshot(confirmed)` result to `receiver.receive(packet)` and return its `reply` to `publisher.control`. A `false` result indicates a game input packet that still needs authenticated multiplayer validation.
 
-Run `npm run test:replication` for touch controls, two players and a spectator over WebSockets. `npm run bench:replication` compares acknowledged deltas with full snapshots for 256 visible entities and checks every reconstructed view.
+Run `pnpm run test:replication` for touch controls, two players and a spectator over WebSockets. `pnpm run bench:replication` compares acknowledged deltas with full snapshots for 256 visible entities and checks every reconstructed view.
 
 ## 2D physics and collisions
 
@@ -2147,7 +2163,7 @@ Read `state.world.resource(physics.frame)` for the last completed physics step. 
 
 Each published physics frame holds an immutable binary snapshot. The scoped adapter reuses a working Rapier world and reloads it when stepping a branch or querying an earlier frame. Explicit checkpoints include the solver bytes, entity mappings and contacts. Restore with matching scene, engine version and settings. Use only trusted local saves. The checksum detects accidental damage.
 
-When the scope closes, the native world and event queue are freed. Saved states can still be serialized. Stepping and spatial queries require a live engine. Use `npm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
+When the scope closes, the native world and event queue are freed. Saved states can still be serialized. Stepping and spatial queries require a live engine. Use `pnpm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
 
 ## 3D physics and collisions
 
@@ -2212,7 +2228,7 @@ const dumbbell = Shape.compound([
 
 Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one entity reference. Parts must be primitives. For a sweep or overlap, pass either a packed pose or `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [frame methods](#filtering-and-queries) return 3D points and normals. To emit contacts into scene logic use `events: true` on the solver, `events: [Physics3D.Contact]` on the scene and an `evolve.Contact` handler.
 
-Run `npm run test:physics3d` to replay 300 recorded ticks in Chromium and exercise the Three.js controls. `npm run bench:physics3d` measures 600 simulation ticks with ECS, contacts and binary snapshots, then repeats those ticks from a checkpoint and checks the final state. Rendering and explicit JSON serialization are excluded from the timing.
+Run `pnpm run test:physics3d` to replay 300 recorded ticks in Chromium and exercise the Three.js controls. `pnpm run bench:physics3d` measures 600 simulation ticks with ECS, contacts and binary snapshots, then repeats those ticks from a checkpoint and checks the final state. Rendering and explicit JSON serialization are excluded from the timing.
 
 ## Test a scene
 
@@ -2324,12 +2340,12 @@ await Effect.runPromise(Leaks.check(t => Effect.gen(function*() {
 
 `track(label)` returns an idempotent callback to call on actual disposal. You can also pass a predicate that reports whether a handle is still live. `fiber` observes completion without taking ownership. `acquireRelease` tracks successful acquisition until its release effect succeeds. The checker observes registered resources and counter growth. For shared caches count active leases or voices, since idle entries may stay resident. See [resource tests](test/leaks.test.ts) for an escaped asset lease, a failed finalizer and interrupted work.
 
-Run `npm run test:testing` to reproduce a Chromium failure in Node. `npm run bench:testing` measures generated races and simulated flights with cleanup checks.
+Run `pnpm run test:testing` to reproduce a Chromium failure in Node. `pnpm run bench:testing` measures generated races and simulated flights with cleanup checks.
 
 ## Production validation
 
 Open [Production validation in GitHub Actions](https://github.com/lucasthevenet/arcadekit/actions/workflows/production-validation.yml) and select a run. Its **Summary** compares compatibility, recovery and one minute of sustained load in Chromium, Firefox, WebKit and two emulated phone profiles. Download the **production-validation** artifact for per-second measurements and failure details.
 
-For local reproduction, run `npm run test:production` for a short check or `npm run test:soak` for a minute per target. The [validation guide](VALIDATION.md) covers browser installation, thresholds and longer trials.
+For local reproduction, run `pnpm run test:production` for a short check or `pnpm run test:soak` for a minute per target. The [validation guide](VALIDATION.md) covers browser installation, thresholds and longer trials.
 
 This alpha supports local scene stacks and networked single-scene simulations.

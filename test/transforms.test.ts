@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { test } from "vitest"
 import { Effect, Option, Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { Component, Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"

@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.test.json",
   "compilerOptions": { "skipLibCheck": true },
-  "include": ["test/pixi*", "examples/pixi*", "test/vgpu*", "examples/vgpu*"],
+  "include": ["test/pixi*", "examples/pixi*", "test/vgpu*", "examples/vgpu*", "test/browser/renderers.test.ts"],
   "exclude": []
 }
