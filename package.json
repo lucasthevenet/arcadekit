@@ -35,6 +35,8 @@
     "example:plugins": "npm run build:core && node examples/play-plugins.mjs",
     "example:worker": "npm run build:core && node examples/play-worker.mjs",
     "example:outbox": "npm run build:core && node examples/play-outbox.mjs",
+    "example:server": "npm run build:core && node examples/play-server.mjs",
+    "serve:server": "npm run example:server && node examples/serve-server.ts",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -66,6 +68,7 @@
     "bench:plugins": "npm run build:core && node bench/plugins.ts",
     "bench:worker": "npm run build:core && node bench/worker.ts",
     "bench:outbox": "npm run build:core && node bench/outbox.ts",
+    "bench:server": "npm run build:core && node bench/server.ts",
     "bench:physics": "npm run build:core && node bench/run-physics2d.ts",
     "bench:physics3d": "npm run build:core && node bench/physics3d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
@@ -97,13 +100,16 @@
     "test:plugins": "npm run example:plugins && node test/plugins.mjs",
     "test:worker": "npm run example:worker && node test/worker.mjs",
     "test:outbox": "npm run example:outbox && node test/outbox.mjs",
+    "test:server": "npm run example:server && node test/server.mjs",
     "test:physics3d": "npm run example:physics3d && node test/physics3d.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
+    "@types/ws": "8.18.2",
     "esbuild": "0.25.12",
     "playwright-core": "1.62.1",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "ws": "8.23.2"
   }
 }

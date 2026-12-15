@@ -1,0 +1,218 @@
+import * as Clock from "effect/Clock"
+import * as Data from "effect/Data"
+import * as Deferred from "effect/Deferred"
+import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
+import * as Queue from "effect/Queue"
+import * as Semaphore from "effect/Semaphore"
+import type * as Scope from "effect/Scope"
+import * as Game from "../Game.js"
+import type * as Input from "../Input.js"
+import type * as Scene from "../Scene.js"
+import * as Tick from "../Tick.js"
+import { capacity } from "../internal/runtime.js"
+import { Trace } from "../internal/trace.js"
+import * as Multiplayer from "../multiplayer/Multiplayer.js"
+import * as Transport from "../transport/Transport.js"
+
+export interface Options extends Multiplayer.HostOptions {
+  /** Hold this many ticks open for late input. Must be below maxPrediction. */
+  readonly confirmationDelay?: number
+  /** Per connection, excluding the one packet being written. */
+  readonly sendCapacity?: number
+  /** Per player per simulation step, including duplicates and stale packets. */
+  readonly inputBudget?: number
+}
+
+export class PlayerUnavailable extends Data.TaggedError("PlayerUnavailable")<{
+  readonly player: string
+  readonly reason: "unknown" | "connected"
+}> {}
+
+export type PeerError = PlayerUnavailable | Transport.Failure | Multiplayer.InputError
+export type AdvanceError = Multiplayer.StepError | Multiplayer.ConfirmError
+export interface Stats<P extends string> {
+  readonly peers: readonly {
+    readonly player: P
+    readonly queued: number
+    readonly received: number
+    readonly sent: number
+  }[]
+  readonly droppedSteps: number
+  readonly policyStalls: number
+  readonly overflows: number
+}
+
+export interface Handle<D extends Scene.Spec, P extends string, E>
+  extends Omit<Multiplayer.Session<D, P, E>, "awaitExit"> {
+  /** Assign the player on the server. Runs until disconnect, interruption or shutdown. Owns the connection. */
+  readonly serve: (player: P, connection: Transport.Connection) => Effect.Effect<void, PeerError>
+  readonly stats: Effect.Effect<Stats<P>>
+  readonly awaitExit: Effect.Effect<void, E | AdvanceError>
+}
+
+export interface Manual<D extends Scene.Spec, P extends string, E> extends Handle<D, P, E> {
+  /** Drive one fixed tick, or retry the previous confirmation on PolicyBusy. */
+  readonly advance: Effect.Effect<void, AdvanceError>
+}
+
+interface Peer {
+  readonly outgoing: Queue.Queue<string>
+  readonly stop: Deferred.Deferred<void, Transport.Failure>
+  readonly done: Deferred.Deferred<void>
+  inputs: number
+  received: number
+  sent: number
+}
+
+function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
+  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<D>, options: Options,
+  driver?: Tick.Options
+) {
+  return Effect.gen(function*() {
+    const delay = options.confirmationDelay ?? 0
+    if (!Number.isSafeInteger(delay) || delay < 0 || delay >= (options.maxPrediction ?? 12)) {
+      throw new RangeError("Expected 0 <= confirmationDelay < maxPrediction")
+    }
+    const limit = capacity(options.sendCapacity ?? 64)
+    const budget = capacity(options.inputBudget ?? 32)
+    const host = yield* Multiplayer.host(definition, props, options)
+    const peers = new Map<P, Peer>()
+    const gate = Semaphore.makeUnsafe(1)
+    let stopped = false, droppedSteps = 0, policyStalls = 0, overflows = 0
+    const stats = Effect.sync((): Stats<P> => ({
+      droppedSteps, policyStalls, overflows,
+      peers: Array.from(peers, ([player, peer]) => ({
+        player, queued: Queue.sizeUnsafe(peer.outgoing), received: peer.received, sent: peer.sent
+      }))
+    }))
+
+    // Take the snapshot and subscribe in the same critical section as confirmation.
+    // No transport I/O holds this permit.
+    const register = (player: P) => gate.withPermit(Effect.gen(function*() {
+      if (stopped) return yield* Effect.fail(new Game.Closed())
+      if (!definition.players.includes(player) || peers.has(player)) {
+        return yield* Effect.fail(new PlayerUnavailable({ player, reason: peers.has(player) ? "connected" : "unknown" }))
+      }
+      const outgoing = yield* Queue.dropping<string>(limit)
+      const snapshot = yield* host.snapshot
+      Queue.offerUnsafe(outgoing, snapshot)
+      const peer: Peer = {
+        outgoing, inputs: 0, received: 0, sent: 0,
+        stop: Deferred.makeUnsafe(), done: Deferred.makeUnsafe()
+      }
+      peers.set(player, peer)
+      return peer
+    }))
+
+    function serve(player: P, connection: Transport.Connection) {
+      return Effect.acquireUseRelease(
+        register(player).pipe(Effect.onError(() => connection.close)),
+        peer => {
+          const read = Effect.forever(Effect.gen(function*() {
+            const packet = yield* connection.receive
+            if (Deferred.isDoneUnsafe(peer.stop)) return yield* Deferred.await(peer.stop)
+            if (++peer.inputs > budget) {
+              return yield* Effect.fail(new Transport.Failure({ reason: "backpressure", direction: "inbound" }))
+            }
+            yield* host.receive(player, packet)
+            peer.received++
+          }))
+          const write = Effect.forever(Effect.gen(function*() {
+            const packet = yield* Queue.take(peer.outgoing)
+            yield* connection.send(packet)
+            peer.sent++
+          }))
+          return Effect.raceAllFirst([Deferred.await(peer.stop), read, write]).pipe(
+            Effect.tapError(error => Effect.sync(() => {
+              if (error instanceof Transport.Failure && error.reason === "backpressure") overflows++
+            }))
+          )
+        },
+        peer => Effect.gen(function*() {
+          peers.delete(player)
+          Queue.shutdownUnsafe(peer.outgoing)
+          yield* connection.close
+        }).pipe(Effect.ensuring(Effect.asVoid(Deferred.succeed(peer.done, undefined))))
+      )
+    }
+
+    const advance = gate.withPermit(Effect.uninterruptible(Effect.gen(function*() {
+      const pending = yield* host.read(s => s.predicted.tick - s.confirmed.tick)
+      if (pending <= delay) {
+        yield* host.step()
+        for (const peer of peers.values()) peer.inputs = 0
+        if (pending < delay) return
+      }
+      // A busy policy queue leaves the oldest prediction intact. Retry before stepping again.
+      const frame = yield* host.confirm().pipe(Effect.tapError(error => Effect.sync(() => {
+        if (error._tag === "PolicyBusy") policyStalls++
+      })))
+      for (const peer of peers.values()) {
+        if (!Deferred.isDoneUnsafe(peer.stop) && !Queue.offerUnsafe(peer.outgoing, frame)) {
+          Deferred.doneUnsafe(peer.stop, Effect.fail(new Transport.Failure({
+            reason: "backpressure", direction: "outbound"
+          })))
+        }
+      }
+    })))
+
+    const close = Effect.gen(function*() {
+      const active = yield* gate.withPermit(Effect.sync(() => {
+        stopped = true
+        const active = Array.from(peers.values())
+        for (const peer of active) Deferred.doneUnsafe(peer.stop, Effect.void)
+        return active
+      }))
+      yield* host.stop
+      for (const peer of active) yield* Deferred.await(peer.done)
+    })
+
+    const running = driver === undefined ? host.awaitExit : Effect.raceFirst(host.awaitExit,
+      drive(definition.game.scene.spec.clock, driver, advance, count => { droppedSteps += count }).pipe(
+        Effect.catchTag("Closed", () => host.awaitExit)
+      ))
+    const loop = yield* Effect.forkScoped(running.pipe(Effect.ensuring(close)), { startImmediately: true })
+    const handle: Handle<D, P, E> = {
+      match: host.match, [Trace]: host[Trace], read: host.read, changes: host.changes, frames: host.frames,
+      events: host.events, checkpoint: host.checkpoint, serve, stats,
+      stop: Effect.andThen(host.stop, Effect.asVoid(Fiber.await(loop))),
+      awaitExit: Fiber.join(loop)
+    }
+    return { handle, advance }
+  })
+}
+
+function drive(clock: Tick.Fixed, options: Tick.Options, advance: Effect.Effect<void, AdvanceError>,
+  dropped: (count: number) => void) {
+  return Effect.gen(function*() {
+    const driver = Tick.driver(clock, options)
+    const start = yield* Clock.currentTimeNanos
+    driver.advance(0)
+    let wait = 1000 / clock.hz
+    while (true) {
+      yield* Effect.sleep(Math.max(1, Math.ceil(wait)))
+      const timing = driver.advance(Number((yield* Clock.currentTimeNanos) - start) / 1e6)
+      dropped(timing.dropped)
+      for (let i = 0; i < timing.steps; i++) {
+        const busy = yield* advance.pipe(Effect.as(false), Effect.catchTag("PolicyBusy", () => Effect.succeed(true)))
+        if (busy) break
+      }
+      wait = (1 - timing.alpha) * 1000 / clock.hz
+    }
+  })
+}
+
+/** Open a manually driven authority for deterministic tests or a shared server clock. */
+export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
+  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options
+): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
+  return Effect.map(make(definition, props, options), ({ handle, advance }) => ({ ...handle, advance }))
+}
+
+/** Run the authority at the scene's fixed rate until stopped or its scope closes. */
+export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
+  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options & Tick.Options
+): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
+  return Effect.map(make(definition, props, options, options), ({ handle }) => handle)
+}
