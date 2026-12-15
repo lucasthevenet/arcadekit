@@ -23,7 +23,7 @@ const next = Rink.step(start, { input: { steer: 1 } })
 console.log(next.state.model.x) // 162
 ```
 
-The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio`, `arcadekit/ui` and `arcadekit/browser`. For `arcadekit/physics2d`, add `@dimforge/rapier2d-compat@0.21.0`.
+The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio`, `arcadekit/ui` and `arcadekit/browser`. Install `@dimforge/rapier2d-compat@0.21.0` for `arcadekit/physics2d` or `@dimforge/rapier3d-compat@0.21.0` for `arcadekit/physics3d`. Each solver is optional and scoped to its Effect lifetime.
 
 Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar` from `arcadekit/math`. Use `Transform2D` and `Transform3D` from `arcadekit/spatial` to resolve parented entities, then build an immutable `Spatial2D` or `Spatial3D` grid or BVH for overlap, radius, nearest and ray queries.
 

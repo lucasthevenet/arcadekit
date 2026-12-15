@@ -1,9 +1,9 @@
 import R from "@dimforge/rapier2d-compat"
-import * as Equal from "effect/Equal"
 import * as Entity from "../../ecs/Entity.js"
 import * as Query from "../../ecs/Query.js"
 import * as Body from "../Body.js"
-import * as Groups from "../Groups.js"
+import * as Groups from "../../internal/physics/Groups.js"
+import { reconcile, type Binding as Link } from "../../internal/physics/bodies.js"
 import type * as Shape from "../Shape.js"
 
 export const bodies = Query.make({
@@ -13,12 +13,7 @@ export const bodies = Query.make({
 type Rows = Query.Rows<typeof bodies>
 type Row = Query.Row<typeof bodies>
 
-export interface Binding {
-  readonly entity: Entity.Ref
-  readonly config: Body.Definition
-  readonly body: number
-  readonly collider: number
-}
+export type Binding = Link<Body.Definition>
 
 export function geometry(shape: Shape.Shape): R.Shape {
   switch (shape.kind) {
@@ -58,25 +53,8 @@ function push(rb: R.RigidBody, { pose, velocity, body }: Row) {
   if (rb.angvel() !== velocity.angular) rb.setAngvel(velocity.angular, true)
 }
 
-/** Reconcile in ECS slot order. Generation changes and body replacements retire old contacts. */
 export function synchronize(world: R.World, previous: readonly Binding[], rows: Rows) {
-  const prior = new Map(previous.map(link => [link.entity.index, link]))
-  const retired = new Set(prior.keys())
-  if (prior.size) rows.forEach(({ entity, body }) => {
-    const link = prior.get(entity.index)
-    if (link && link.entity.generation === entity.generation && Equal.equals(link.config, body)) {
-      retired.delete(entity.index)
-    }
-  })
-  for (const index of retired) {
-    world.removeRigidBody(world.getRigidBody(prior.get(index)!.body))
-    prior.delete(index)
-  }
-
-  const links: Binding[] = []
-  const colliders = new Map<number, Binding>()
-  rows.forEach(row => {
-    const old = prior.get(row.entity.index)
+  return reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
     const link = old ?? create(world, row)
     const rb = world.getRigidBody(link.body)
     if (old) push(rb, row)
@@ -87,10 +65,8 @@ export function synchronize(world: R.World, previous: readonly Binding[], rows: 
       rb.applyTorqueImpulse(impulse.angular, true)
       impulse.x = impulse.y = impulse.angular = 0
     }
-    links.push(link)
-    colliders.set(link.collider, link)
+    return link
   })
-  return { links, colliders, retired }
 }
 
 export function publish(world: R.World, links: readonly Binding[], rows: Rows) {

@@ -14,6 +14,8 @@ export type Vec3 = readonly [x: number, y: number, z: number]
 export interface Transform {
   readonly position?: Vec3
   readonly rotation?: Vec3
+  /** Unit quaternion in XYZW order. Supply either quaternion or Euler rotation. */
+  readonly quaternion?: readonly [x: number, y: number, z: number, w: number]
   readonly scale?: number | Vec3
   readonly visible?: boolean
   readonly renderOrder?: number
@@ -95,7 +97,12 @@ const draw: Draw = {
 
 function transform(object: T.Object3D, props: Transform) {
   object.position.set(...props.position ?? [0, 0, 0] as const)
-  object.rotation.set(...props.rotation ?? [0, 0, 0] as const)
+  if (props.quaternion) {
+    if (props.rotation) throw new TypeError("Specify either rotation or quaternion")
+    object.quaternion.set(...props.quaternion)
+  } else {
+    object.rotation.set(...props.rotation ?? [0, 0, 0] as const)
+  }
   const scale = props.scale ?? 1
   if (typeof scale === "number") object.scale.setScalar(scale)
   else object.scale.set(...scale)

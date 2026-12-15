@@ -22,6 +22,7 @@ npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
 npm run example:physics
+npm run example:physics3d
 npm run example:assets
 npm run example:audio
 ```
@@ -46,6 +47,8 @@ The [courier example](examples/play-couriers.ts) dispatches two parcels, saves t
 
 The [physics example](examples/play-physics.ts) restores a falling ball halfway through a sensor crossing and detects the landing on tick 60.
 
+[Domino Run](examples/dominoes.ts) builds a self-contained `dist/dominoes.html`. Tap the board to tip the first of 57 tiles, switch cameras and watch the collision count. With the board focused, Space starts the chain and R resets it.
+
 The [asset example](examples/play-assets.ts) verifies and loads a course, clears the cache, then finishes the race on tick 204 from a saved checkpoint. All its sources are inline, so it works offline.
 
 The [audio example](examples/play-audio.ts) runs the same race cues on a silent mixer and reports what played. The [browser example](examples/feedback-canvas.ts) adds Web Audio and an Effect UI control.
@@ -61,6 +64,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/math` | Vectors, angles, unit quaternions, matrices and axis-aligned bounds |
 | `arcadekit/spatial` | 2D and 3D transform hierarchies, grids and bounding volume hierarchies |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
+| `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
 | `arcadekit/save` | Versioned progress, migrations, revision checks and memory or IndexedDB storage |
 | `arcadekit/replay` | Record and verify runs, inspect a tick, branch from a checkpoint and compare results |
@@ -995,6 +999,69 @@ Read `state.world.resource(physics.frame)` for the last completed physics step. 
 Each published physics frame holds an immutable binary snapshot. The scoped adapter reuses a working Rapier world and reloads it when stepping a branch or querying an earlier frame. Explicit checkpoints include the solver bytes, entity mappings and contacts. Restore with matching scene, engine version and settings. Use only trusted local saves. The checksum detects accidental damage.
 
 When the scope closes, the native world and event queue are freed. Saved states can still be serialized. Stepping and spatial queries require a live engine. Use `npm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
+
+## 3D physics and collisions
+
+Install `@dimforge/rapier3d-compat@0.21.0` alongside `arcadekit` and `effect`. The 2D and 3D peers are independently optional. The simulation can run headlessly. [Domino Run](examples/dominoes-three.ts) adds a Three.js view to the same scene.
+
+```ts
+import { Effect, Option, Schema } from "effect"
+import { Scene, Tick } from "arcadekit"
+import { World } from "arcadekit/ecs"
+import { Quat, Vec3 } from "arcadekit/math"
+import { Body, Physics3D, Rapier3D, Shape } from "arcadekit/physics3d"
+
+const run = Effect.gen(function*() {
+  const physics = yield* Physics3D.Engine
+  const scene = Scene.define({
+    name: "Tumble", clock: Tick.fixed(60), world: World.define(physics),
+    model: Schema.Struct({})
+  }).logic({
+    init({ world }) {
+      const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
+      const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
+      world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -0.25, 0)))
+      world.spawn(Body.prefab, Body.at(crate, {
+        x: 0, y: 3, z: 0,
+        rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 4),
+        angular: Vec3.make(0, 0, 1)
+      }))
+      return {}
+    }
+  })
+  let state = scene.initial({})
+  for (let i = 0; i < 90; i++) state = scene.step(state).state
+  const frame = state.world.resource(physics.frame)
+  const hit = frame.raycast(Vec3.make(0, 8, 0), Vec3.make(0, -1, 0), 12)
+  if (Option.isSome(hit)) console.log(hit.value.entity, hit.value.point)
+})
+
+await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer({ substeps: 2 }))))
+```
+
+Use `yield* Rapier3D.make(options)` inside `Effect.scoped` to acquire a solver directly. The same [physics phase, contact ordering, groups and snapshot rules](#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. Keep the layer or scope alive for the entire session, including restores and historical queries. A restore requires matching dimension, Rapier version and settings.
+
+### Poses and motion
+
+The packed `Body.Pose` stores `x`, `y`, `z`, `qx`, `qy`, `qz` and `qw` as f32 columns. Use `Body.pose(position, rotation)` to teleport a body and `Body.rotation(pose)` to read a unit quaternion. For a Three.js node pass `position: Vec3.toTuple(pose)` and `quaternion: Quat.toTuple(Body.rotation(pose))`. The solver owns world-space poses. Parent transforms and visual scale do not change a collider.
+
+`Body.at` accepts initial linear velocity as `vx`, `vy`, `vz` and angular velocity as a vector in radians per second. Use `Body.motion(linear, angular)` to set all six columns of `Body.Velocity` or `Body.Impulse`. In a writing query, assign individual columns directly, for example `velocity.z = -2` or `impulse.angularY += 0.5`. Only dynamic bodies accept impulses. The physics phase consumes them once, including when a tick has multiple substeps.
+
+### Shapes and contacts
+
+Each body has one collider. Use `Shape.sphere(radius)`, `Shape.box(width, height, depth)`, `Shape.capsule(length, radius)`, `Shape.cylinder(height, radius)` or `Shape.cone(height, radius)`. All dimensions are full lengths in metres. The last three use local Y as their axis. Capsule length measures the straight section.
+
+```ts
+const dumbbell = Shape.compound([
+  { shape: Shape.cylinder(2, 0.12) },
+  { shape: Shape.sphere(0.4), position: Vec3.unitY },
+  { shape: Shape.sphere(0.4), position: Vec3.make(0, -1, 0) }
+])
+```
+
+Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one entity reference. Parts must be primitives. For a sweep or overlap, pass either a packed pose or `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [frame methods](#filtering-and-queries) return 3D points and normals. To emit contacts into scene logic use `events: true` on the solver, `events: [Physics3D.Contact]` on the scene and an `evolve.Contact` handler.
+
+Run `npm run test:physics3d` to replay 300 recorded ticks in Chromium and exercise the Three.js controls. `npm run bench:physics3d` measures 600 simulation ticks with ECS, contacts and binary snapshots, then repeats those ticks from a checkpoint and checks the final state. Rendering and explicit JSON serialization are excluded from the timing.
 
 ## Test a scene
 
