@@ -27,6 +27,8 @@ The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arc
 
 Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar` from `arcadekit/math`. Use `Transform2D` and `Transform3D` from `arcadekit/spatial` to resolve parented entities, then build an immutable `Spatial2D` or `Spatial3D` grid or BVH for overlap, radius, nearest and ray queries.
 
+Import `Nav` and `Steering` from `arcadekit/navigation` for weighted grids and convex 2D navigation meshes. Call `Nav.findPath(map, from, to)` for an immediate route, or keep `Nav.start(map, from, to)` in a model with `Nav.searchSchema` and call `Nav.advance(search, budget)` each tick. Once the route is found, `Steering.follow(position, route.path, next, speed * dt)` moves along the waypoints. See [Harbor Pilot](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/navigation.ts) for a boat that replans around obstacles.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

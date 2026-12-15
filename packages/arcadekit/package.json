@@ -35,6 +35,10 @@
       "types": "./dist/spatial/index.d.ts",
       "import": "./dist/spatial/index.js"
     },
+    "./navigation": {
+      "types": "./dist/navigation/index.d.ts",
+      "import": "./dist/navigation/index.js"
+    },
     "./assets": {
       "types": "./dist/assets/index.d.ts",
       "import": "./dist/assets/index.js"

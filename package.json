@@ -13,6 +13,7 @@
     "example:inspector": "npm run build:core && node examples/play-inspector.mjs",
     "example:input": "npm run build:core && node examples/play-input.mjs",
     "example:spatial": "npm run build:core && node examples/play-spatial.mjs",
+    "example:navigation": "npm run build:core && node examples/play-navigation.mjs",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -22,6 +23,7 @@
     "example:audio": "npm run build:core && node examples/play-audio.ts",
     "bench:ecs": "npm run build:core && node bench/ecs.ts",
     "bench:spatial": "npm run build:core && node bench/spatial.ts",
+    "bench:navigation": "npm run build:core && node bench/navigation.ts",
     "bench:physics": "npm run build:core && node bench/run-physics2d.ts",
     "bench:physics3d": "npm run build:core && node bench/physics3d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
@@ -31,6 +33,7 @@
     "test:inspector": "npm run build:core && node test/inspector.mjs",
     "test:input": "npm run example:input && node test/input.mjs",
     "test:spatial": "npm run example:spatial && node test/spatial.mjs",
+    "test:navigation": "npm run example:navigation && node test/navigation.mjs",
     "test:physics3d": "npm run example:physics3d && node test/physics3d.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },
