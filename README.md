@@ -40,6 +40,7 @@ npm run example:commands
 npm run example:plugins
 npm run example:worker
 npm run example:outbox
+npm run example:server
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -107,6 +108,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Parcel Pier](examples/outbox.ts) builds `dist/outbox.html`. Simulate a lost reply and recover the same delivery after a reload.
 
+[Rally Bay](examples/server.ts) builds `dist/server.html` for offline play against the computer. For live WebSockets, run `npm run serve:server` and open `http://127.0.0.1:3000` in one or two tabs. Drag on the court or use the arrow keys to move. Press Space to serve. The first player to five points wins.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -148,6 +151,8 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/plugins` | Dependency planning, typed Layers, ECS contributions and compatibility manifests |
 | `arcadekit/worker` | Scoped worker sessions, transferable frames and OffscreenCanvas |
 | `arcadekit/outbox` | Atomic result storage, leased delivery, retries and recovery on SQLite and IndexedDB |
+| `arcadekit/server` | Fixed-rate and manually driven multiplayer servers, input budgets and per-player queues |
+| `arcadekit/transport` | Scoped, bounded WebSocket and in-memory packet connections |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -694,7 +699,7 @@ Only the host runs authority policies, once per confirmed fact. If its policy qu
 
 ### Transport and recovery
 
-- The packets are JSON strings. Supply your own transport, authentication, resend policy and clock pacing. Authenticate senders and validate game-specific permissions in your rules. Treat snapshots and authority frames as trusted server data. Input packets are capped at 65,536 characters. Enforce transport limits before buffering data.
+- The packets are JSON strings. [ServerHost and Transport](#dedicated-servers-and-transport) provide fixed-rate hosting and ordered delivery. You can also drive both clocks yourself. Authenticate senders and validate game-specific permissions in your rules. Treat snapshots and authority frames as trusted server data. Input packets are capped at 65,536 characters. Enforce transport limits before buffering data.
 - Use `maxPrediction` (default 12) on both sides to bound the number of speculative ticks and the future packet window. At `WindowExceeded`, stop advancing and fill missing confirmations. Identical retransmissions are safe. A conflicting unconfirmed packet for one slot returns `Conflict`. Inputs for finalized ticks are stale.
 - The host sends a state fingerprint every `hashInterval` ticks (default 30). The client checks it before committing the received batch. A `Desync` includes the tick and both fingerprints. Request a fresh snapshot and replace the client if a gap cannot be filled or state diverges. Fingerprints detect drift and provide no authentication. Bump `build` for rule, codec or content changes.
 - A session covers one simulation scene, including its ECS world, random state and prepared data. Handle loading, menus and scene changes outside the rollback window. Start a new match for a roster or scene change.
@@ -1804,6 +1809,60 @@ Keep `start` and the session in one Effect scope. On an authority server use `SQ
 Run `box.run(send)` in a supervised delivery scope or call `box.deliver(send)` for one due item. Pass the key to the receiver and enforce uniqueness there. An interruption or lost acknowledgement can cause another attempt after `leaseMs`. A later claim invalidates the old acknowledgement. Typed delivery failures back off exponentially from `retryMs` to `maxRetryMs`. After `maxAttempts` the row becomes dead until `box.redrive(key)`. Handle storage errors and defects separately from typed delivery failures. This gives at-least-once attempts with idempotent effects when the receiver enforces the key.
 
 `npm test` exercises SQLite rollback, process death and stale leases. `npm run test:outbox` tests IndexedDB across browser reloads. `npm run bench:outbox` measures in-memory SQLite transactions.
+
+## Dedicated servers and transport
+
+`ServerHost.start` drives one fixed-roster `Multiplayer.define` game at its scene rate. The [Node example](examples/server-node.ts) assigns each accepted socket a player and runs `server.serve(player, link)` in its own Effect fiber. The [browser](examples/server-view.ts) sends inputs and consumes confirmed frames. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
+
+Here is the same exchange in one scope with an in-memory transport.
+
+```ts
+import { Effect, Fiber } from "effect"
+import { Multiplayer } from "arcadekit/multiplayer"
+import { ServerHost } from "arcadekit/server"
+import { Transport } from "arcadekit/transport"
+import { Rally } from "./examples/server.ts"
+
+const play = Effect.scoped(Effect.gen(function*() {
+  const server = yield* ServerHost.start(Rally, {}, {
+    match: "court-1", seed: 17, confirmationDelay: 2, sendCapacity: 16
+  })
+  const [local, remote] = yield* Transport.pair()
+  const peer = yield* Effect.forkScoped(server.serve("coral", remote))
+  const client = yield* Multiplayer.client(Rally, "coral", yield* local.receive)
+  const first = yield* client.step({ input: { active: true, aim: -0.5, start: true } })
+  yield* local.send(first.packet)
+  yield* client.receive(yield* local.receive)
+  const score = yield* client.read(s => s.confirmed.model.coral.score)
+  yield* server.stop
+  yield* Fiber.join(peer)
+  return score
+}))
+```
+
+### Own the clock and the connections
+
+- Give each run a unique `match`. `ServerHost.start` uses the Effect clock and `Tick.driver` with the scene's `hz`. Set `maxSteps` and `backlog` to control catch-up. For a shared clock or deterministic tests, use `ServerHost.open` and `yield* server.advance` once per tick.
+- `confirmationDelay` defaults to zero. With a delay of two, the first two steps predict and the third commits tick one. Keep the delay below `maxPrediction`. If the policy queue fills, manual advancement fails with `Game.PolicyBusy`. Retry the same effect. The automatic driver retries on its next wake. Neither path steps past the blocked confirmation.
+- Bind the player ID on the server after authentication. `serve` rejects unknown or duplicate players with `PlayerUnavailable`. It sends one snapshot followed by every committed frame in order. The peer owns its connection until shutdown, failure or interruption. Handle peer errors in the connection fiber. Missing players follow the game's `predict` rule.
+- Use `server.read`, `server.frames`, `server.events` and `Replay.record(server)` as for a multiplayer host. Check `server.stats` for queue depths, accepted inputs, sent packets, overflows, policy stalls and dropped clock steps. Monitor `server.awaitExit` for simulation and policy failures. `server.stop` and scope exit release connections and the host.
+
+### Bound network work
+
+`Transport.Connection` has one reader (`yield* link.receive`), one writer (`yield* link.send(packet)`) and an idempotent `link.close`. Supply an ordered text transport with interruptible reads and writes. Wrap an accepted socket with `yield* Transport.webSocket(socket)` or dial with `yield* Transport.connect(url)`. Configure a payload limit at the WebSocket server as well, since the runtime assembles each message before the adapter sees it.
+
+| Limit | Default | When exceeded |
+| --- | --- | --- |
+| `inputBudget` | 32 packets per player per step | The sender disconnects. Duplicates and stale inputs count. |
+| `sendCapacity` | 64 queued packets per peer | The slow peer disconnects. Other writers and the clock continue. |
+| `maxPacketBytes` | 1 MiB | Reject an oversized UTF-8 packet. Size this for the initial snapshot too. |
+| `capacity` and `maxQueuedBytes` | 64 inbound packets and 2 MiB | The connection fails on either limit. |
+| `maxBufferedBytes` and `drainTimeoutMs` | 2 MiB and 2 seconds | The WebSocket writer waits for buffer space, then fails if still full. |
+| `openTimeoutMs` | 10 seconds | A pending WebSocket handshake closes. |
+
+`Transport.Failure` reports a `reason` such as `"backpressure"` and the affected `direction` when applicable. Successful writes indicate local acceptance. The server's confirmed frame establishes the simulation outcome. Treat a broken stream as terminal. This host sends complete simulation packets to a fixed roster. Account authentication, room membership, reconnect policies and private state belong outside this API.
+
+Run `npm run test:server` for offline touch controls and two Chromium clients playing through a Node WebSocket server. `npm run bench:server` times 1,000 two-player ticks including input, authority, broadcast and client reconciliation over in-memory links.
 
 ## 2D physics and collisions
 

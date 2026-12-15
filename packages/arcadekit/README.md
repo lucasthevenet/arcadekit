@@ -103,4 +103,6 @@ For local debugging, import `Inspector` from `arcadekit/inspector` and run `yiel
 
 Use `Multiplayer.define` from `arcadekit/multiplayer` to bind a fixed player roster and typed controls to a `Game.fromScene` game. `Multiplayer.host` and `Multiplayer.client` predict inputs and rewind unconfirmed ticks. Pass their JSON packets through your own authenticated transport. Render predicted state immediately and consume final receipts from `session.frames`. Only the host runs policies on confirmation.
 
+Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick authority, or `ServerHost.open` for manual steps. `Transport` from `arcadekit/transport` supports bounded WebSocket and in-memory connections. Run `server.serve(player, connection)` per peer. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/server-node.ts) shows two browsers sharing one Node host.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.
