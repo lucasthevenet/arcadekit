@@ -87,6 +87,10 @@
       "types": "./dist/quality/index.d.ts",
       "import": "./dist/quality/index.js"
     },
+    "./accessibility": {
+      "types": "./dist/accessibility/index.d.ts",
+      "import": "./dist/accessibility/index.js"
+    },
     "./navigation": {
       "types": "./dist/navigation/index.d.ts",
       "import": "./dist/navigation/index.js"

@@ -61,6 +61,8 @@ The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/remake/effect
 
 `Quality` and `Visibility` from `arcadekit/quality` provide browser capability checks, adaptive resolution and culling. [Star Census](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/quality-view.ts) demonstrates logical sizing as the drawing buffer changes.
 
+`arcadekit/accessibility` includes DOM preferences, focus navigation, translated messages, timed captions and optional haptics. [Bell Garden](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/accessibility-view.ts) supports English and Arabic.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.
