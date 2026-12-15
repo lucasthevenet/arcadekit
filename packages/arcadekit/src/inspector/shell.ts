@@ -10,6 +10,7 @@ const paths = {
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   stack: "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
   activity: "M2 12h5l3-8 4 16 3-8h5",
+  profile: "M4 20V9m5 11V4m6 16v-7m5 7V6",
   world: "M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10",
   chevron: "M9 5l7 7-7 7"
 }
@@ -57,6 +58,7 @@ export const shell = `
     <button id="scenes">${icon("stack")} Scenes</button>
     <button id="activity">${icon("activity")} Activity <span id="count"></span></button>
     <button id="world">${icon("world")} World</button>
+    <button id="profile">${icon("profile")} Profile</button>
     ${button("clear", "Clear history")}
   </nav>
   <div class="filters" hidden>
@@ -69,6 +71,7 @@ export const shell = `
   <div id="content" tabindex="0"></div>
   <footer>
     <span id="range"></span>
+    <button id="report" title="Download profile">${icon("download")} Profile</button>
     <button id="checkpoint" title="Download selected checkpoint">${icon("download")} Checkpoint</button>
     <button id="replay" title="Download retained replay">${icon("download")} Replay</button>
   </footer>

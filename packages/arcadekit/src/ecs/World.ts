@@ -1,7 +1,7 @@
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import { freeze } from "../internal/data.js"
-import type { Plan, Transaction } from "../internal/world.js"
+import { PhysicsDebug, type Geometry, type Plan, type Transaction } from "../internal/world.js"
 import type { Commands } from "./Commands.js"
 import type * as Component from "./Component.js"
 import type * as Entity from "./Entity.js"
@@ -147,6 +147,20 @@ export function define<const C extends Component.Any, const R extends Resource.A
       validate: scheduler.validate, begin,
       encode: (state: unknown) => checkpoint.encode(lookup(state)),
       decode: (raw: unknown) => publish(checkpoint.decode(raw)),
+      metrics(view) {
+        const store = lookup(view)
+        let columnBytes = 0
+        for (const table of store.tables.values()) {
+          columnBytes += table.present.byteLength
+          for (const column of Object.values(table.columns)) columnBytes += column.byteLength
+        }
+        const physics: Geometry[] = []
+        for (const [resource, value] of store.resources) {
+          const debug = (resource as { [PhysicsDebug]?: (value: unknown) => Geometry })[PhysicsDebug]
+          if (debug) physics.push(debug(value))
+        }
+        return { entities: store.roster.size, slots: store.roster.ids.length, columnBytes, physics }
+      },
       inspect(view, index) {
         const store = lookup(view)
         const { ids, size } = store.roster

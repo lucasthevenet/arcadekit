@@ -100,6 +100,7 @@ export function history(source: Source, size: number) {
   return {
     clear,
     get latest() { return latest },
+    current: () => entries.get(latest)!.sample,
     entries: () => Array.from(entries.values()),
     close() {
       detach()

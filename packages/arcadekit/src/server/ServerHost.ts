@@ -101,6 +101,12 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       new ReplicationFailure({ reason: "projection", cause })
     const host = yield* Multiplayer.host(definition, props, options)
     const peers = new Map<P | symbol, Peer<D>>()
+    const trace = host[Trace]
+    trace.network.transport = () => {
+      let queued = 0
+      for (const peer of peers.values()) queued += Queue.sizeUnsafe(peer.outgoing)
+      return { connections: peers.size, queued }
+    }
     let spectators = 0
     const gate = Semaphore.makeUnsafe(1)
     let stopped = false, droppedSteps = 0, policyStalls = 0, overflows = 0
@@ -151,6 +157,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
         peer => {
           const read = Effect.forever(Effect.gen(function*() {
             const packet = yield* connection.receive
+            trace.probe?.packet("received", packet)
             if (Deferred.isDoneUnsafe(peer.stop)) return yield* Deferred.await(peer.stop)
             const publisher = peer.publisher
             if (publisher && (yield* Effect.try({ try: () => publisher.control(packet), catch: failed }))) {
@@ -169,11 +176,15 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
           const write = Effect.forever(Effect.gen(function*() {
             const packet = yield* Queue.take(peer.outgoing)
             yield* connection.send(packet)
+            trace.probe?.packet("sent", packet)
             peer.sent++
           }))
           return Effect.raceAllFirst([Deferred.await(peer.stop), read, write]).pipe(
             Effect.tapError(error => Effect.sync(() => {
-              if (error instanceof Transport.Failure && error.reason === "backpressure") overflows++
+              if (error instanceof Transport.Failure && error.reason === "backpressure") {
+                overflows++
+                trace.probe?.pressure()
+              }
             }))
           )
         },
@@ -232,7 +243,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       ))
     const loop = yield* Effect.forkScoped(running.pipe(Effect.ensuring(close)), { startImmediately: true })
     const handle: Handle<D, P, E> = {
-      match: host.match, [Trace]: host[Trace], read: host.read, changes: host.changes, frames: host.frames,
+      match: host.match, [Trace]: trace, read: host.read, changes: host.changes, frames: host.frames,
       events: host.events, checkpoint: host.checkpoint, serve, stats,
       spectate: connection => serve(Symbol(), connection), awaitInputs: host.awaitInputs,
       stop: Effect.andThen(host.stop, Effect.asVoid(Fiber.await(loop))),

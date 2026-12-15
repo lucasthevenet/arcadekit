@@ -2,6 +2,7 @@ import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import { TickFailed } from "../internal/errors.js"
 import { sync } from "../internal/simulation.js"
+import { measured, type Probe } from "../internal/trace.js"
 import { hash } from "../replay/Snapshot.js"
 import type { Definition, Sample } from "./definition.js"
 import { Conflict, Desync, NothingToConfirm, WindowExceeded } from "./errors.js"
@@ -36,7 +37,7 @@ export interface Update {
 /** The committed point plus a bounded, replaceable suffix. All edits stage their work before publishing. */
 export function timeline<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
   rules: Definition<D, P, L, C, E, R>, wire: ReturnType<typeof protocol<D, P, L, C, E, R>>,
-  initial: Scene.State<D>, previous: readonly Choice<L, C>[], limit: number
+  initial: Scene.State<D>, previous: readonly Choice<L, C>[], limit: number, probe: () => Probe | undefined
 ) {
   type Point = { readonly state: Scene.State<D>; readonly choices: readonly Choice<L, C>[] }
   type Received = ReadonlyMap<P, Choice<L, C>>
@@ -71,7 +72,8 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
         Readonly<Record<P, Sample<L, C>>>
       const batch = rules.batch({ tick, state: before.state, order, players })
       sync(batch)
-      const frame = scene.step(before.state, batch)
+      const meter = probe()
+      const frame = meter ? measured(meter, scene.step, before.state, batch) : scene.step(before.state, batch)
       return { state: frame.state, frame, received, choices, missing: Object.freeze(missing) }
     } catch (cause) {
       throw new TickFailed({ tick, cause })
@@ -159,6 +161,7 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
 
   return {
     get base() { return base },
+    prediction: () => ({ lead: tip().state.tick - base.state.tick, rollbacks }),
     pendingThrough(player: P) {
       return pending.findLast(step => step.received.has(player))?.state.tick ?? base.state.tick
     },

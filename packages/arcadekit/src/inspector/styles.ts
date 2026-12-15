@@ -125,14 +125,46 @@ del { color: var(--muted) }
 footer { padding: 10px 14px; border-top: 1px solid var(--edge); background: var(--surface); font-size: 12px }
 footer button { border: 1px solid #374250; background: #232b35; padding: 6px 10px; font-weight: 550 }
 #range { font: 11px var(--mono); margin-right: auto }
-@media (max-width: 390px) {
+.modes { display: flex; align-items: center; gap: 2px; font-size: 12px; margin: 3px 0 10px }
+.modes button { padding: 5px 8px; color: var(--muted) }
+.modes [aria-pressed=true] { background: #65e6bc19; color: var(--mint) }
+#collisions { margin-left: auto; border: 1px solid var(--edge) }
+#collisions::before { content: ""; width: 7px; height: 7px; border: 1px solid; border-radius: 2px }
+#collisions[aria-pressed=true]::before { background: currentColor }
+.totals { display: grid; gap: 6px; grid-template-columns: repeat(3,minmax(0,1fr)); margin-bottom: 5px }
+.totals div { border-radius: 7px; background: var(--surface); padding: 6px 10px }
+.totals span { font-size: 11px }
+.totals strong { display: block; font: bold 14px/1.5 var(--mono) }
+.metric { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; padding: 5px 2px }
+.metric code { white-space: nowrap; font: 12px var(--mono) }
+.metric span:first-child { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.groupTitle { font-weight: 600; border-bottom: 1px solid var(--edge); padding-bottom: 6px; margin-bottom: 2px }
+.chart { width: 100%; height: 66px; cursor: crosshair; display: block; margin-bottom: 7px; border-radius: 4px;
+  background: repeating-linear-gradient(0deg,#27313b 0px 1px,#191e25 1px 16px) }
+.system small { font: 11px var(--mono); margin-left: 7px }
+.system span { flex: 1 }
+.system code { min-width: 9ch; text-align: right }
+.trackTime { width: 30%; height: 6px; border-radius: 2px; position: relative; overflow: hidden; background: var(--edge) }
+.trackTime i { position: absolute; top: 0; bottom: 0; min-width: 1px; background: var(--mint) }
+@media (max-width: 456px) {
   nav { padding: 0 6px }
   nav button:not(.icon) { padding: 0 6px }
   nav svg, .subtitle, #rate { display: none }
   #clear svg { display: block }
+  .modes button { padding: 5px 4px; font-size: 11px }
+  .totals div { padding: 5px 6px }
+  .totals strong { font-size: 12px }
+  .trackTime { width: 22% }
+  footer svg { display: none }
   .log { gap: 5px }
   footer button { padding-inline: 6px }
   #content { padding-inline: 8px }
+}
+@media (max-width: 345px) {
+  #count, #range, #collisions::before { display: none }
+  .modes { flex-wrap: wrap }
+  nav button:not(.icon) { font-size: 12px }
+  footer { justify-content: flex-end }
 }
 @media (max-height: 420px) {
   header, .transport, footer { padding-block: 4px }

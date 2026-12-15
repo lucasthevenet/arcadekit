@@ -44,6 +44,7 @@ npm run example:server
 npm run example:rooms
 npm run example:replication
 npm run example:testing
+npm run example:profiling
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -119,6 +120,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Echo Pass](examples/testing.ts) builds `dist/testing.html`. Hold Space or touch the course to climb through eight hoops. Release to dive. Change the connection to **Storm** to see the blue plane follow delayed, lossy updates. **Run checks** exercises 64 generated flights and a full autopilot run. Select **Lower speed limit** to try an intentionally false property and see the shortest failing sequence the runner found.
 
+[Peg Drop](examples/profiling-view.ts) builds `dist/profiling.html`. Tap the board to drop a marble or press Space for a burst of 20. In **Profile**, click a slow tick to inspect its systems, toggle **Collisions** and follow the score packets on **Network**. The scoreboard uses a local transport pair and works offline.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -169,7 +172,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
 | `arcadekit/save` | Versioned progress, migrations, revision checks and memory or IndexedDB storage |
 | `arcadekit/replay` | Record and verify runs, inspect a tick, branch from a checkpoint and compare results |
-| `arcadekit/inspector` | Local browser overlay with tick history, scene state, action outcomes and ECS inspection |
+| `arcadekit/inspector` | Browser inspector, scoped profiling, ECS timings, Rapier overlays, memory and transport counters |
 | `arcadekit/multiplayer` | Predict controls, correct late inputs, confirm ticks and reconcile network clients |
 | `arcadekit/audio` | Scoped mixer, confirmed cues, streaming and a silent test device |
 | `arcadekit/ui` | Selectors and HUDs for Effect UI or custom views |
@@ -635,6 +638,7 @@ export function debug(canvas: HTMLCanvasElement) {
 | **Scenes** | Select a scene instance to see its status, local tick, model, sampled input, props, prepared data and random state. Changed scalar fields show the preceding value. |
 | **Activity** | Filter actions, rejections, events and transitions by kind, name or scene. Select a row to inspect its tick and expand the payload or rejection reason. |
 | **World** | Enter an entity index or step between live entities. Inspect its generation, components, incoming and outgoing relations, resources and scheduled systems. |
+| **Profile** | Select a slow tick, inspect its system timings and compare display frames, memory and network samples. |
 
 Pass a `Game.open` handle instead to follow a manually stepped game in a browser. **Freeze history** pins the displayed window while the simulation continues. Return to live to see new commits.
 
@@ -645,7 +649,76 @@ History holds references to the last `maxTicks` completed ticks (default 300) an
 - **Checkpoint** downloads the selected state. `yield* inspector.checkpoint` returns its JSON for `Game.restore`.
 - **Replay** downloads the whole retained window. `yield* inspector.recording` returns a `Replay.Recording` for `Replay.verify`, `Replay.seek` or `Replay.branch`. Use the same optional `build` key during playback. Encoding failures surface as `Replay.RecordingError` and leave the game running.
 
-Review exported data before sharing files. Downloads include full simulation data even when a value is collapsed or shortened on screen. Run `npm run test:inspector` to exercise the overlay in Chromium and check an exported replay in Node.
+Review checkpoints and replays before sharing files. They include full simulation data even when a value is collapsed or shortened on screen. Run `npm run test:inspector` to exercise the overlay in Chromium and check an exported replay in Node.
+
+## Inspector and profiling
+
+Run `npm run example:profiling` and open `dist/profiling.html`. Click a bar in **Profile** to inspect that tick in **World**, **Scenes** or **Activity**. The same slider moves all four panels. On a narrow screen, open **Inspect** first.
+
+| View | Measurements |
+| --- | --- |
+| **Ticks** | Mean, 95th percentile, peak and count over the fixed tick budget. Each scene lists systems in execution order with their phase, start offset and elapsed time. Skipped systems are absent. |
+| **Frames** | Browser display intervals, mean FPS, CPU draw time, steps, backlog and dropped steps. Frames can contain zero or several ticks. Idle redraws while paused are excluded. |
+| **Memory** | Live entities, allocated entity slots, typed columns and presence maps, Rapier snapshot bytes, bodies and active contacts. JS heap use appears when available. |
+| **Network** | UTF-8 bytes, packets and backpressure, plus prediction lead and rollback totals on multiplayer sessions. Dedicated hosts also report connections and queued packets. |
+
+For a Rapier game, set `collisions` on the browser inspector. The projection converts each solver endpoint to logical canvas coordinates. This example uses 50 pixels per metre with positive Y pointing down.
+
+```ts
+import { Inspector } from "arcadekit/inspector"
+
+const inspector = yield* Inspector.mount(game, {
+  open: true, tab: "profile", maxTicks: 240,
+  collisions: {
+    project: ({ x, y }) => ({ x: x * 50, y: y * 50 })
+  }
+})
+const report = yield* inspector.profile
+```
+
+**Collisions** draws Rapier's debug lines over the selected state. For a 3D camera use `x`, `y` and `z` in `project` and return `undefined` for points behind the camera. The callback also receives `size`, `scene`, `instance`, `dimension` and `tick`. Use `Collisions.lines(scene, state)` for a custom renderer while the solver scope is open. Geometry is requested on demand.
+
+### Profile without a browser
+
+`Profiler.attach` accepts an open game, composition, multiplayer session, dedicated server or browser host. The recorder keeps independent bounded windows for committed ticks and display frames. Each defaults to 300 entries. The **Profile** download and `snapshot` contain names, timings and counters. They omit game state, input payloads and packet contents.
+
+```ts
+import { Effect } from "effect"
+import { Game } from "arcadekit"
+import { Profiler } from "arcadekit/inspector"
+import { Couriers, Dispatch } from "./examples/couriers.ts"
+
+const report = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const session = yield* Game.open(Game.fromScene(Couriers), {})
+  const profiler = yield* Profiler.attach(session, { maxTicks: 120 })
+  yield* session.send(new Dispatch({ parcel: "local", speed: 1 }))
+  for (let i = 0; i < 12; i++) yield* session.step()
+  return yield* profiler.snapshot
+})))
+console.log(report.summary, report.ticks.at(-1)?.scenes)
+```
+
+Only one profiler can own a session. `Inspector.mount` starts one by default. Set `profile: false` to skip timing or to use a separate recorder. `yield* profiler.clear` resets its window and internal traffic counters. `yield* profiler.stop` and scope exit release the recorder. Existing reports stay immutable.
+
+Simulation time sums synchronous scene steps. A tick excludes asynchronous policies, rendering and time spent waiting for confirmation. Multiplayer retains the final simulation of each confirmed frame. Predictions made before attachment have `ms: null`. Browser draw times measure CPU work through renderer submission. GPU completion time, JavaScript object overhead and native solver allocations are outside these measurements. The memory graph adds column and snapshot bytes for each tick individually. Shared data can be present in several ticks.
+
+### Measure a transport
+
+`ServerHost` counts traffic automatically. On a client, wrap the `Transport.Connection` that the game actually uses. A meter can aggregate several connections.
+
+```ts
+const traffic = Profiler.traffic()
+const link = traffic.wrap(connection)
+const profiler = yield* Profiler.attach(client, { network: traffic.read })
+yield* link.send(packet)
+const counters = (yield* profiler.snapshot).network
+```
+
+Counters advance after a successful send or receive. Packet sizes exclude WebSocket and lower-level headers. Call `traffic.reset()` to reset an external meter. For a custom link, call `traffic.packet("sent", packet)` and `traffic.packet("received", reply)` at the transport boundary. The [rollback lab](examples/rollback.ts) measures round-trip time and queue length this way.
+
+For a mounted inspector, use `profile: { network: traffic.read }`. A custom `network` callback can supply additional readings such as `rttMs` and `lostPackets`. Provide `heapUsed` for platforms without `performance.memory` and `now` for a custom monotonic clock in milliseconds. Invalid samples increment `summary.sampleErrors`.
+
+Run `npm run test:profiling` for desktop and touch Chromium checks. `npm run bench:profiling` compares the same ECS and Rapier games with profiling disabled and enabled and verifies matching final checkpoints.
 
 ## Multiplayer prediction and rollback
 

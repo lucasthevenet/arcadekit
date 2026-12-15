@@ -1,7 +1,7 @@
 import { Deferred, Effect, Exit, Schema, Scope } from "effect"
 import { Game, Scene, Tick } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
-import { Inspector } from "arcadekit/inspector"
+import { Inspector, Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Couriers, Dispatch } from "../examples/couriers.ts"
 import { RelayScreen } from "../examples/relay-canvas.ts"
@@ -40,6 +40,7 @@ function controls(scope: Scope.Closeable, inspector: Inspector.Handle) {
   return {
     checkpoint: () => Effect.runPromise(inspector.checkpoint),
     recording: () => Effect.runPromise(inspector.recording),
+    profile: () => Effect.runPromise(inspector.profile),
     stop: () => Effect.runPromise(inspector.stop),
     dispose: () => Effect.runPromise(Scope.close(scope, Exit.void))
   }
@@ -51,11 +52,13 @@ export async function rink() {
   const game = await Effect.runPromise(BrowserHost.mountEffect(Screen, {}, clock.canvas).pipe(Scope.provide(scope)))
   const tool = await Effect.runPromise(Inspector.mount(game, { maxTicks: 6, build: "rink-v1" }).pipe(Scope.provide(scope)))
   const duplicate = await Effect.runPromise(Effect.flip(Inspector.mount(game)).pipe(Scope.provide(scope)))
+  let replacement: Inspector.Handle
   return {
     ...clock, ...controls(scope, tool), duplicate: duplicate._tag,
     state: () => Effect.runSync(game.read(s => [s.tick, s.model.x])),
     pixel: (x: number) => clock.canvas.getContext("2d")!.getImageData(x, 90, 1, 1).data[3],
-    remount: () => Effect.runPromise(Effect.asVoid(Inspector.mount(game)).pipe(Scope.provide(scope)))
+    remount: async () => { replacement = await Effect.runPromise(Inspector.mount(game).pipe(Scope.provide(scope))) },
+    replacement: () => Effect.runPromise(replacement.profile)
   }
 }
 
@@ -141,5 +144,19 @@ export function broken() {
     yield* session.step()
     const replay = yield* Replay.verify(game, yield* inspector.recording)
     return { invalid: invalid._tag, failure: error._tag, tick: error.tick, recovered: replay.tick }
+  })))
+}
+
+export function exclusive() {
+  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const game = yield* Game.open(Game.fromScene(Couriers), {})
+    const profiler = yield* Profiler.attach(game)
+    const error = yield* Effect.flip(Inspector.mount(game))
+    const panel = yield* Inspector.mount(game, { profile: false, tab: "profile", open: true })
+    yield* game.step()
+    return {
+      error: error._tag, hidden: document.querySelector("iframe")!.contentDocument!.getElementById("profile")!.hidden,
+      ticks: (yield* profiler.snapshot).ticks.length, disabled: (yield* panel.profile) === undefined
+    }
   })))
 }

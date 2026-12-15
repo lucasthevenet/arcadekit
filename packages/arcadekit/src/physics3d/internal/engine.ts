@@ -12,6 +12,7 @@ const ready = initialize(R)
 export async function open(config: Physics3D.Definition) {
   await ready()
   const { frame, advance, close } = runtime(config, {
+    dimension: 3,
     name: "Physics3D.Frame", version: `rapier3d/${R.version()}/1`, schema: Body.schema,
     initial() {
       const world = new R.World(config.gravity)

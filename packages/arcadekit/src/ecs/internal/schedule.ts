@@ -67,7 +67,11 @@ export function schedule(
             if (typeof enabled !== "boolean") throw new TypeError("System condition must return a boolean")
             if (!enabled) continue
           }
-          run(system, draft, frame)
+          if (frame.timer) {
+            const start = frame.timer.now()
+            run(system, draft, frame)
+            frame.timer.system(system.name, group.phase, start, frame.timer.now())
+          } else run(system, draft, frame)
         }
         if (group.phase === Phase.gameplay) gameplay()
         draft.flush()

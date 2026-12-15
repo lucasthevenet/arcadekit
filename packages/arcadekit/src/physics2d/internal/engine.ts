@@ -12,6 +12,7 @@ const ready = initialize(R)
 export async function open(config: Physics2D.Definition) {
   await ready()
   const { frame, advance, close } = runtime(config, {
+    dimension: 2,
     name: "Physics2D.Frame", version: `rapier2d/${R.version()}/1`, schema: Body.schema,
     initial: () => new R.World(config.gravity),
     load: bytes => R.World.restoreSnapshot(bytes),
