@@ -35,6 +35,8 @@ Import `Level`, `Partition` and `Region` from `arcadekit/level` to turn Tiled, L
 
 Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stack limits, slot moves, transfers and recipe batches. Share the definitions and store separate inventories in your model, ECS or save profile. Inventory edits return a synchronous Effect `Result`. [Moonbrew](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/inventory.ts) shows how to reject an order without losing ingredients.
 
+Use `Ability.define` from `arcadekit/abilities` for typed targets, resource costs, charges and shared cooldowns. Process casts and interruptions, then step each actor once per tick. The scene applies each pulse. [Skybloom](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/abilities.ts) shows instant rain, a three-pulse channel and a final bloom that spends the sunlight earned by growing trees.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.
