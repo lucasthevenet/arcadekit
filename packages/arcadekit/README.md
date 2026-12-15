@@ -29,6 +29,8 @@ Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar`
 
 Import `Nav` and `Steering` from `arcadekit/navigation` for weighted grids and convex 2D navigation meshes. Call `Nav.findPath(map, from, to)` for an immediate route, or keep `Nav.start(map, from, to)` in a model with `Nav.searchSchema` and call `Nav.advance(search, budget)` each tick. Once the route is found, `Steering.follow(position, route.path, next, speed * dt)` moves along the waypoints. See [Harbor Pilot](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/navigation.ts) for a boat that replans around obstacles.
 
+Use `Statechart.make` and `Behavior.tree` from `arcadekit/ai` for event-driven modes and agent decisions. Store each definition's `schema` in your scene model or an ECS value component. Share one definition across agents and step their individual states each tick. [Pollen Patrol](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/ai.ts) shows how rain interrupts a foraging bee while preserving its cargo.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.
