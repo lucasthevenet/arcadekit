@@ -22,29 +22,39 @@ const links = [
 </div>
 
 <style>
-  .ak-bar, nav, .ak-logo, .utilities, .git { display: flex; align-items: center; }
-  .ak-bar { max-width: 82rem; margin-inline: auto; height: 100%; gap: clamp(1.5rem,4.5vw,4.6rem); }
-  :global([data-has-sidebar]) .ak-bar { max-width: none; }
-  a { color: var(--ink); text-decoration: none; }
-  .ak-logo { font-weight: 790; font-size: 1.42rem; letter-spacing: -.052em; gap: .58rem; }
-  .ak-logo img { width: 2.12rem; height: auto; }
-  nav { gap: clamp(1.2rem,2.4vw,2.25rem); }
-  nav a { font-size: .94rem; font-weight: 520; letter-spacing: -.013em; color: var(--text); }
-  nav a:hover, nav a[aria-current], .git :global(a:hover) { color: var(--purple); }
-  .utilities { gap: 1rem; margin-inline-start: auto; }
-  .git { padding-left: .7rem; border-left: 1px solid var(--edge); }
-  .git :global(a) { color: var(--ink); padding: .25rem; font-size: 1.3rem; }
-  .utilities :global(starlight-theme-select label) { --sl-label-icon-size: 1.21rem; padding: 0; cursor: pointer; }
-  .utilities :global(starlight-theme-select select) { opacity: 0; width: 1.65rem; padding: 0; cursor: pointer; }
-  .utilities :global(starlight-theme-select label:focus-within) { outline: 2px solid var(--purple); border-radius: 4px; }
-  .utilities :global(starlight-theme-select .label-icon) { inset-inline-start: .15rem; color: var(--ink); }
+  .ak-bar, nav, .ak-logo, .utilities, .git { display:flex; align-items:center; }
+  .ak-bar { max-width:85rem; margin-inline:auto; height:100%; gap:clamp(2.2rem, 5vw, 5.2rem); }
+  :global([data-has-sidebar]) .ak-bar { max-width:none; }
+  a { color:#fffaf0; text-decoration:none; }
+  .ak-logo { font: 2.58rem/.9 var(--display); gap:.62rem; }
+  .ak-logo img { width:2.25rem; height:auto; }
+  nav { gap:clamp(1.3rem, 2.55vw, 2.75rem); height:var(--sl-nav-height); }
+  nav a { position:relative; display:flex; height:100%; align-items:center; font-size:.97rem; font-weight:540; color:#dfdef5; }
+  nav a[aria-current]::after { content:""; position:absolute; width:100%; height:3px; bottom:0; background:currentColor; }
+  nav a:hover, nav a[aria-current], .git :global(a:hover) { color:var(--gold); }
+  .utilities { gap:1rem; margin-inline-start:auto; }
+  .git { padding-inline-start:1rem; border-left:1px solid #403f63; }
+  .git :global(a) { color:#efedff; margin:0; padding:.27rem; font-size:1.35rem; }
+  .utilities :global(starlight-theme-select label) { --sl-label-icon-size:1.28rem; padding:0; cursor:pointer; }
+  .utilities :global(starlight-theme-select select) { opacity:0; width:2rem; height:2.2rem; margin:0; padding:0; cursor:pointer; }
+  .utilities :global(starlight-theme-select label:focus-within) { outline:2px solid var(--gold); }
+  .utilities :global(starlight-theme-select .label-icon) { inset-inline-start:.36rem; color:#efedff; }
+  .utilities :global(starlight-theme-select label:hover .label-icon) { color:var(--gold); }
   .utilities :global(starlight-theme-select .caret) { display:none; }
-  @media(max-width: 54rem) { nav { display:none; } }
-  @media(max-width: 31rem) {
-    .utilities { gap:.45rem; } .ak-bar { gap:.4rem; }
+  @media(max-width:63rem) {
+    .ak-bar { gap:2rem; }
+    .utilities { gap:.72rem; }
+    .git { padding-inline-start:.8rem; }
+    nav a { font-size:.9rem; }
+  }
+  @media(max-width:55rem) {
+    nav { display:none; }
+  }
+  @media(max-width:31rem) {
+    .utilities { gap:.5rem; } .ak-bar { gap:.38rem; }
     .git { padding:0; border:0; }
-    .ak-logo { font-size:1.22rem; gap:.42rem; }
-    .ak-logo img { width:1.75rem; }
+    .ak-logo { font-size:2.08rem; gap:.42rem; }
+    .ak-logo img { width:1.9rem; }
     :global([data-has-sidebar]) .git { display:none; }
   }
 </style>

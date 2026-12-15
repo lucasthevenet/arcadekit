@@ -101,6 +101,9 @@ importers:
       '@fontsource-variable/jetbrains-mono':
         specifier: 5.3.1
         version: 5.3.1
+      '@fontsource/jersey-10':
+        specifier: 5.3.1
+        version: 5.3.1
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5
@@ -904,6 +907,9 @@ packages:
 
   '@fontsource-variable/jetbrains-mono@5.3.1':
     resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
+
+  '@fontsource/jersey-10@5.3.1':
+    resolution: {integrity: sha512-tJhUYIMt3QXXpifrnu30Vd3INe4Pp6ReY8oNITJeNDXlyyN+BXGclkRDnvBHpfaMonF1LDol3uWXaNuYxii2Uw==}
 
   '@gerrit0/mini-shiki@3.23.0':
     resolution: {integrity: sha512-bEMORlG0cqdjVyCEuU0cDQbORWX+kYCeo0kV1lbxF5bt4r7SID2l9bqsxJEM0zndaxpOUT7riCyIVEuqq/Ynxg==}
@@ -4137,6 +4143,8 @@ snapshots:
   '@fontsource-variable/geist@5.3.1': {}
 
   '@fontsource-variable/jetbrains-mono@5.3.1': {}
+
+  '@fontsource/jersey-10@5.3.1': {}
 
   '@gerrit0/mini-shiki@3.23.0':
     dependencies:

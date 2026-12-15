@@ -1,0 +1,14 @@
+---
+const shapes = {
+  arrow: "M9 3h3v3h3v3h3v3H3V9h9V6H9zM12 12h3v3h-3v3H9v-3h3z",
+  play: "M5 3h3v2h3v2h3v2h3v3h-3v2h-3v2H8v2H5z",
+  code: "M5 5h2v2H5v2H3v3h2v2h2v2H5v-2H3v-2H1V9h2V7h2zM14 5h2v2h2v2h2v3h-2v2h-2v2h-2v-2h2v-2h2V9h-2V7h-2zM11 3h2v5h-1v5h-1v5H9v-5h1V8h1z",
+  star: "M9 1h3v5h2v2h2v1h4v3h-4v1h-2v2h-2v5H9v-5H7v-2H5v-1H1V9h4V8h2V6h2z"
+}
+interface Props {
+  name: keyof typeof shapes
+  size?: number
+}
+const { name, size = 21 } = Astro.props
+---
+<svg width={size} height={size} viewBox="0 0 21 21" aria-hidden="true" fill="currentColor" shape-rendering="crispEdges"><path d={shapes[name]} /></svg>

@@ -16,13 +16,14 @@ export default defineConfig({
       favicon: "/mark.svg",
       credits: false,
       expressiveCode: {
-        styleOverrides: { borderRadius: "0.65rem", borderColor: "var(--edge)" }
+        styleOverrides: { borderRadius: "0.32rem", borderColor: "var(--edge)" }
       },
       social: [{ icon: "github", label: "GitHub", href: repository }],
       customCss: ["./src/styles/site.css"],
       components: {
         Header: "./src/components/Header.astro",
-        Hero: "./src/components/Home.astro"
+        Hero: "./src/components/Home.astro",
+        PageTitle: "./src/components/PageTitle.astro"
       },
       routeMiddleware: "./src/sidebar.ts",
       sidebar: [
