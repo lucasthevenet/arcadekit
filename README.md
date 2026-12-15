@@ -32,6 +32,7 @@ npm run example:animation
 npm run example:timeline
 npm run example:camera
 npm run example:sprites
+npm run example:lighting
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -82,6 +83,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 [Twin Trails](examples/camera.ts) builds `dist/camera.html`. Guide two rovers from their own cameras or the shared minimap.
 
 [Cloud Cart](examples/sprites.ts) builds `dist/sprites.html`. Switch rails to collect stars along a scrolling mountain route.
+
+[Lantern Hill](examples/lighting.ts) builds `dist/lighting.html`. Watch a windmill at sunset and pull back to lower its detail.
 
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
@@ -1596,6 +1599,25 @@ const cart = (image: CanvasImageSource) => h.group("train", { smoothing: false }
 Use `h.batch` for an ordered list sharing one image. Each item issues a Canvas draw. Pass a `Level.Grid`, an atlas image and a region lookup to `h.tilemap`. Zero means empty. Enable `tiled` for orthogonal Tiled transform flags. Supply `visible: camera.visible` to skip off-screen cells. Draw `h.parallax` outside the camera using a repeated image, scroll displacement and per-axis scroll factors.
 
 `h.group` scopes an affine transform, a `Path2D` mask, sampling, opacity, blend and native Canvas filters to the enclosed draws. `h.path` fills a path. `h.nineSlice` takes top, right, bottom and left source insets. `h.bitmapText` maps Unicode code points to regions with tracking, line height and optional fallback. Run `npm run test:sprites` to check pixels and controls or `npm run bench:sprites` to measure dispatch over a million-cell map.
+
+## Three.js lighting and render passes
+
+The Three.js package exports `RenderGraph` alongside `Three`. A pass writes to its own target. The named output writes to the current drawing surface. The adapter renders the entire scene stack into a scene pass, so a shader can process overlays along with the world.
+
+```ts
+import { RenderGraph, Three } from "@arcadekit/three"
+
+const graph = RenderGraph.define({
+  world: { kind: "scene" },
+  grade: { kind: "shader", inputs: { picture: "world" },
+    fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv) * vec4(1., .9, .8, 1.); }" }
+}, "grade")
+const renderer = Three.configure({ graph, shadows: true })
+```
+
+The graph checks dependencies and rejects cycles or unused passes. Intermediate targets accept `scale` and `hdr` for half-float color on supporting devices. Shader inputs are sampler uniforms. `resolution` gives this pass's pixel size, `time` gives presentation seconds and the output converts from linear color. Use `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects a distance band. Environment maps remain caller-owned.
+
+Run `npm run test:lighting` for the WebGL example, `npm run test:renderers` for adapter lifetimes and `npm run bench:lighting` for graph planning.
 
 ## 2D physics and collisions
 
