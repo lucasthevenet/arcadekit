@@ -159,6 +159,9 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
 
   return {
     get base() { return base },
+    pendingThrough(player: P) {
+      return pending.findLast(step => step.received.has(player))?.state.tick ?? base.state.tick
+    },
     next, check, append, update, correct, confirm, reconcile,
     state(): State<D, P> {
       return Object.freeze({
