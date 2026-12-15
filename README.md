@@ -35,6 +35,7 @@ npm run example:sprites
 npm run example:lighting
 npm run example:particles
 npm run example:quality
+npm run example:accessibility
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -92,6 +93,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Star Census](examples/quality.ts) builds `dist/quality.html`. Pan across a star field and simulate rendering costs to exercise adaptive resolution.
 
+[Bell Garden](examples/accessibility.ts) builds `dist/accessibility.html`. Play a melody in English or Arabic with sound on or off.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -125,6 +128,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/turns` | Rounds, sequential and simultaneous phases, initiative and tick deadlines |
 | `arcadekit/particles` | Fixed-capacity emitters, GPU batch writers and fading trails |
 | `arcadekit/quality` | Renderer capability selection, adaptive resolution and frustum culling |
+| `arcadekit/accessibility` | Scoped DOM preferences, focus, captions, translations and haptics |
 | `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
 | `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
 | `arcadekit/camera` | 2D follow, minimaps, split screens and 3D picking |
@@ -1663,6 +1667,27 @@ Supply measured render cost in milliseconds once per frame. Higher costs lower t
 Yield `Quality.probe` in a browser and pass its result to `Quality.select(caps, [{ name: "Three", requires: ["webgl2"] }, { name: "Canvas", requires: ["canvas"] }])`. The first supported choice wins or the Effect fails with `Quality.Unsupported`. Device creation can still fail. `Visibility.visible(camera2D, bounds)` tests the visible rectangle. Reuse `Visibility.frustum(camera3D)` to reject off-screen boxes and spheres for one frame.
 
 Run `npm run test:quality` for adaptive scaling, `npm run test:renderers` for GPU resize tests and `npm run bench:quality` for a million sphere tests.
+
+## Accessibility and localization
+
+```ts
+import { Effect } from "effect"
+import { Accessibility, Focus, Locale } from "arcadekit/accessibility"
+
+const messages = Locale.define("en", { score: "{n} points" }, { es: { score: "{n} puntos" } })
+const menu = (root: HTMLElement) => Effect.gen(function*() {
+  const text = messages("es-MX")
+  const ui = yield* Accessibility.mount(root, { locale: text.locale })
+  const buttons = yield* Focus.group(root, { columns: 2 })
+  buttons.move("first")
+  ui.announce(text.text("score", { n: 12 }))
+  yield* Effect.never
+})
+```
+
+Run the menu in a scope. Mount on a dedicated root to own its language, direction, `--text-scale`, safe-area variables, data attributes and a polite live region. Apply text scaling and motion or contrast rules in CSS. `ui.read()` reflects media queries until overridden by `ui.update`. Announce meaningful changes. Native buttons retain Tab and Enter behavior. Feed the active menu one gamepad sample per frame with `buttons.gamepad(pad)`. Use `BrowserInput` profiles for gameplay remapping.
+
+`Locale.define` checks placeholder names. Text, number and plural helpers use the chosen catalog locale. `Captions.track(cues).at(time)` returns overlapping cues with inclusive starts and exclusive ends. Use the same units for both. Call `Haptics.pulse` from an input gesture with explicit opt-in. Unavailable hardware returns false. Run `npm run test:accessibility` for keyboard, simulated controller and RTL checks and `npm run bench:accessibility` for formatting.
 
 ## 2D physics and collisions
 

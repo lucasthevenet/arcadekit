@@ -30,6 +30,7 @@
     "example:lighting": "npm run build:core && npm run build --workspace @arcadekit/three && node examples/play-lighting.mjs",
     "example:particles": "npm run build:core && node examples/play-particles.mjs",
     "example:quality": "npm run build:core && node examples/play-quality.mjs",
+    "example:accessibility": "npm run build:core && node examples/play-accessibility.mjs",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -56,6 +57,7 @@
     "bench:lighting": "npm run build:core && npm run build --workspace @arcadekit/three && node bench/lighting.ts",
     "bench:particles": "npm run build:core && node bench/particles.ts",
     "bench:quality": "npm run build:core && node bench/quality.ts",
+    "bench:accessibility": "npm run build:core && node bench/accessibility.ts",
     "bench:physics": "npm run build:core && node bench/run-physics2d.ts",
     "bench:physics3d": "npm run build:core && node bench/physics3d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
@@ -82,6 +84,7 @@
     "test:lighting": "npm run example:lighting && node test/lighting.mjs",
     "test:particles": "npm run example:particles && node test/particles.mjs",
     "test:quality": "npm run example:quality && node test/quality.mjs",
+    "test:accessibility": "npm run example:accessibility && node test/accessibility.mjs",
     "test:physics3d": "npm run example:physics3d && node test/physics3d.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },
