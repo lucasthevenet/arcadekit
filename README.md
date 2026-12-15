@@ -33,6 +33,7 @@ npm run example:timeline
 npm run example:camera
 npm run example:sprites
 npm run example:lighting
+npm run example:particles
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -86,6 +87,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Lantern Hill](examples/lighting.ts) builds `dist/lighting.html`. Watch a windmill at sunset and pull back to lower its detail.
 
+[Night Bloom](examples/particles.ts) builds `dist/particles.html`. Draw a trail of sparks and trigger bursts.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -117,6 +120,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/quests` | Quest prerequisites, objective counts, abandonment and reward claims |
 | `arcadekit/progression` | XP thresholds, level unlocks, ranked skills, prerequisites and refunds |
 | `arcadekit/turns` | Rounds, sequential and simultaneous phases, initiative and tick deadlines |
+| `arcadekit/particles` | Fixed-capacity emitters, GPU batch writers and fading trails |
 | `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
 | `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
 | `arcadekit/camera` | 2D follow, minimaps, split screens and 3D picking |
@@ -1618,6 +1622,26 @@ const renderer = Three.configure({ graph, shadows: true })
 The graph checks dependencies and rejects cycles or unused passes. Intermediate targets accept `scale` and `hdr` for half-float color on supporting devices. Shader inputs are sampler uniforms. `resolution` gives this pass's pixel size, `time` gives presentation seconds and the output converts from linear color. Use `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects a distance band. Environment maps remain caller-owned.
 
 Run `npm run test:lighting` for the WebGL example, `npm run test:renderers` for adapter lifetimes and `npm run bench:lighting` for graph planning.
+
+## Particle emitters and trails
+
+```ts
+import { Particles, Trail } from "arcadekit/particles"
+import { Vec2 } from "arcadekit/math"
+
+const sparks = Particles.make({
+  capacity: 2000, lifetime: [16, 35], speed: [1, 4],
+  rate: 2.5, size: [6, 0], seed: 91, colors: [0xffaa66, 0x88ffff]
+})
+const path = Trail.make({ capacity: 40, lifetime: 30, minDistance: 1 })
+sparks.burst(Vec2.zero, 40)
+sparks.step(Vec2.unitX)
+path.step(Vec2.unitX)
+```
+
+Advance once per presentation tick. Pass a point for continuous emission or omit it to age existing particles. All rates, motion and lifetimes use these ticks. Angles use radians. Independent random state resets with `reset()`. Excess births increment `dropped`, and expired rows compact in place. Indices may change. Keep these mutable pools outside the simulation model. Rebuild from recorded events on seek if the effect must match a replay.
+
+Pass `sparks.count, sparks.write` as the final arguments to a vgpu batch, or create a Pixi writer with `sparks.sprite(textureWidth, textureHeight)`. `Trail.forEach` visits samples oldest first with strength from one down to zero. Run `npm run test:particles` for browser controls, `npm run test:renderers` for GPU integration and `npm run bench:particles` for CPU updates and batch writes.
 
 ## 2D physics and collisions
 
