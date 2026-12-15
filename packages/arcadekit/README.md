@@ -33,6 +33,8 @@ Use `Statechart.make` and `Behavior.tree` from `arcadekit/ai` for event-driven m
 
 Import `Level`, `Partition` and `Region` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed spawn plans. Query nearby sections with `Partition.interest`, load them in an Effect scope and apply `Region.schedule` and `Region.activate` on simulation ticks. [Alpine Post](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/level.ts) streams five Tiled maps and preserves collected mail across unloads and replay.
 
+Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stack limits, slot moves, transfers and recipe batches. Share the definitions and store separate inventories in your model, ECS or save profile. Inventory edits return a synchronous Effect `Result`. [Moonbrew](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/inventory.ts) shows how to reject an order without losing ingredients.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

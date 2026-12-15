@@ -16,6 +16,7 @@
     "example:navigation": "npm run build:core && node examples/play-navigation.mjs",
     "example:ai": "npm run build:core && node examples/play-ai.mjs",
     "example:level": "npm run build:core && node examples/play-level.mjs",
+    "example:inventory": "npm run build:core && node examples/play-inventory.mjs",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -28,6 +29,7 @@
     "bench:navigation": "npm run build:core && node bench/navigation.ts",
     "bench:ai": "npm run build:core && node bench/ai.ts",
     "bench:level": "npm run build:core && node bench/level.ts",
+    "bench:inventory": "npm run build:core && node bench/inventory.ts",
     "bench:physics": "npm run build:core && node bench/run-physics2d.ts",
     "bench:physics3d": "npm run build:core && node bench/physics3d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
@@ -40,6 +42,7 @@
     "test:navigation": "npm run example:navigation && node test/navigation.mjs",
     "test:ai": "npm run example:ai && node test/ai.mjs",
     "test:level": "npm run example:level && node test/level.mjs",
+    "test:inventory": "npm run example:inventory && node test/inventory.mjs",
     "test:physics3d": "npm run example:physics3d && node test/physics3d.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },

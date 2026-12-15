@@ -21,6 +21,7 @@ npm run example:spatial
 npm run example:navigation
 npm run example:ai
 npm run example:level
+npm run example:inventory
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -50,6 +51,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Alpine Post](examples/level.ts) builds a self-contained `dist/level.html` from [five Tiled maps](examples/levels). Drive east to collect the mail. Reverse to watch unloaded sections return with their letters still collected. The track shows scheduled and active sections. Zoom changes the view while the train determines which sections load. With the game focused, use the arrow keys to travel, Space to stop and R to reset.
 
+[Moonbrew](examples/inventory.ts) builds a self-contained `dist/inventory.html`. Gather ingredients and brew three orders. Select a stack in the satchel, then choose another slot to move, merge or swap it. **Split one** moves a single unit. **Return one** gives an ingredient back to the garden. Deliver each order to earn its coins.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -75,6 +78,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/navigation` | Weighted grids, convex 2D navigation meshes, deterministic A* searches and steering |
 | `arcadekit/ai` | Hierarchical statecharts, behavior trees and per-agent memory |
 | `arcadekit/level` | Typed Tiled, LDtk and glTF imports, 2D and 3D regions and scheduled activation |
+| `arcadekit/inventory` | Fixed slots, stack limits, transfers, recipe batches and retained tools |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1144,6 +1148,71 @@ Use `Region.changeSchema(Cave.schema)` for announcements and `Region.schema(Cave
 The [multiplayer test](test/level.test.ts) reserves a dispatcher seat for the host. Only commands from that seat can announce maps. A client that predicts past the activation tick rolls back when the announcement arrives. A reconnecting client picks up the same pending change from its snapshot. For large maps, agree on a content version outside the input stream and send the ID and tick within the packet size limit.
 
 Run `npm run test:level` to replay a 1,840-tick round trip from Node in Chromium with fetching disabled and exercise the browser controls. `npm run bench:level` measures interest, scheduling, activation and state validation for four players in 10,000 regions. It checks membership every tick and repeats the run from a checkpoint.
+
+## Inventory and crafting
+
+Define the layout once and give each player, chest or merchant a separate state. Inventory edits return an Effect `Result` synchronously, so a scene can check the outcome in `decide` and commit it in `evolve`. The original slots stay intact on success and failure.
+
+```ts
+import { Result, Schema } from "effect"
+import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Crafting, Inventory } from "arcadekit/inventory"
+
+const Pack = Inventory.define({
+  name: "Pack", slots: 3,
+  items: { Clay: { stack: 4 }, Cup: { stack: 2 }, Mold: { stack: 1 } }
+})
+const Pottery = Crafting.define(Pack, {
+  Fire: { take: { Clay: 2 }, keep: { Mold: 1 }, give: { Cup: 1 } }
+})
+
+class Crafted extends Event.make("Crafted", { pack: Pack.schema }) {}
+class Blocked extends Rejection.make("Blocked", { reason: Pack.failure }) {}
+class Craft extends Action.make("Craft", {
+  input: { recipe: Pottery.recipe, batches: Schema.Literals([1, 2]) },
+  events: [Crafted], rejects: [Blocked]
+}) {}
+
+const Workshop = Scene.define({
+  name: "Workshop", clock: Tick.fixed(30), model: Pack.schema, actions: [Craft]
+}).logic({
+  init: () => Pack.initial({ Clay: 4, Mold: 1 }),
+  decide: {
+    Craft: ({ model }, { recipe, batches }) =>
+      Result.match(Pottery.craft(model, recipe, batches), {
+        onSuccess: pack => [new Crafted({ pack })],
+        onFailure: reason => new Blocked({ reason })
+      })
+  },
+  evolve: { Crafted: (_, event) => event.pack }
+})
+
+const turn = Workshop.step(Workshop.initial({}), {
+  actions: [new Craft({ recipe: "Fire", batches: 2 })]
+})
+Pack.count(turn.state.model, "Cup") // 2
+Pack.count(turn.state.model, "Mold") // 1
+```
+
+`Pottery.craft` consumes all inputs for the requested batch, checks the retained tools once, then places all outputs. The clay can free a slot for the cups. A missing tool or insufficient space rejects the entire batch. An output from one repetition cannot fund the next repetition within that batch. Preview a recipe by checking the same result in a view. Check it again against the current model when the action arrives.
+
+### Work with slots
+
+| Call | Behavior |
+| --- | --- |
+| `Pack.count(bag, item)`, `Pack.space(bag, item)` | Count all units or the number that would fit if only this item were added. |
+| `Pack.add(bag, { Clay: 3 })` | Fill partial stacks from left to right, then empty slots. Multi-item operations process IDs in sorted order. |
+| `Pack.remove(bag, { Clay: 2 })` | Consume from the last matching slot first. |
+| `Pack.move(bag, from, to, quantity?)` | Move to an empty slot, merge with a matching stack or swap two different whole stacks. Omit the quantity to move everything. |
+| `Pack.discard(bag, slot, quantity?)` | Remove from this specific slot. Omit the quantity to clear it. |
+| `Pack.transfer(bag, chest, { Cup: 1 })` | Return both updated owners as `{ source, target }` on success. Both use the same inventory definition. |
+| `Pack.exchange(bag, { take, keep, give }, times)` | Apply the same atomic rules as crafting to a one-off exchange. Only `take` and `give` scale with the multiplier. |
+
+Use `Pack.item`, `Pack.slot` and `Pottery.recipe` in input schemas. Slots are zero-based. A failure carries a `_tag` of `MissingItem`, `NoSpace`, `EmptySlot` or `OccupiedSlot`. The first two report the item, units needed and units available. Invalid definitions, unknown IDs, out-of-range indices, unsafe arithmetic and nonpositive quantities throw. Validate player requests at the boundary and derive prices, quantities and ownership from trusted rules.
+
+Put `Pack.schema` in a scene model, an ECS value component or a save profile. It validates the inventory name, slot count, item IDs and stack sizes. Migrate saved layouts when changing the catalogue. The game chooses who can transfer items and when a recipe finishes. [Moonbrew](examples/inventory.ts) uses a second inventory for deliveries and derives earnings from its contents so duplicate requests cannot pay twice.
+
+Run `npm run test:inventory` for the browser controls and a Node-to-Chromium replay with rejected actions. `npm run bench:inventory` measures 128 crafts and 128 transfers per turn across 256 inventories and repeats 300 turns from a checkpoint. Timings exclude serialization and rendering.
 
 ## 2D physics and collisions
 
