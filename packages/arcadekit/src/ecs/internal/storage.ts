@@ -154,6 +154,7 @@ type Change =
   | { kind: "Relate" | "Unrelate"; id: Entity; relation: Relation.Any; target: Entity }
   | { kind: "Spawn"; id: Entity; entries: readonly [Component.Any, unknown][] }
   | { kind: "Attach"; id: Entity; component: Component.Any; value: unknown }
+  | { kind: "Set"; id: Entity; component: Component.Any; value: unknown }
   | { kind: "Detach"; id: Entity; component: Component.Any }
   | { kind: "Despawn"; id: Entity }
 
@@ -207,12 +208,14 @@ export class Draft {
     this.store.resources.set(resource, freeze(codec(resource).check(value)))
   }
 
-  set(id: Entity, component: Component.Any, value: unknown) {
+  set(id: Entity, component: Component.Any, value: unknown, defer = false) {
     this.check()
     if (!alive(this.store, id) || !table(this.store, component).present[id.index]) {
       throw new Error(`Entity lacks ${component.name}`)
     }
-    put(this.write(component), component, id.index, validate(component, value))
+    const checked = validate(component, value)
+    if (defer) this.changes.push({ kind: "Set", id, component, value: checked })
+    else put(this.write(component), component, id.index, checked)
   }
 
   private spawn(prefab: Prefab.Prefab, props: unknown) {
@@ -280,6 +283,11 @@ export class Draft {
         const edges = this.links.write(relation)
         if (change.kind === "Relate") link(edges, relation, id.index, target.index)
         else unlink(edges, id.index, target.index)
+        continue
+      }
+      if (change.kind === "Set") {
+        if (!table(store, change.component).present[id.index]) throw new Error(`Entity lacks ${change.component.name}`)
+        put(this.write(change.component), change.component, id.index, change.value)
         continue
       }
       if (change.kind === "Despawn") {
