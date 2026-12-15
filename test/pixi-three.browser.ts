@@ -67,13 +67,13 @@ export async function run(name: "Pixi" | "Three") {
   let disposed = 0
   let device: T.WebGLRenderer | undefined
   let presentations = 0
-  let count = 2
+  let count = 2, scale = 1
 
   const dust = Particles.make({ capacity: 3, lifetime: [8, 10], speed: [0, 0], direction: 0, spread: 0,
     size: [6, 6], colors: [0xffff00] })
   dust.burst({ x: 43, y: 45 }, 1)
   const pixi = Pixi.configure({
-    preserveDrawingBuffer: true,
+    preserveDrawingBuffer: true, resolution: () => scale,
     beforeRender(stage) {
       presentations++
       marker = stage.getChildByLabel("marker", true) ?? undefined
@@ -93,7 +93,7 @@ export async function run(name: "Pixi" | "Three") {
       h.batch("sparks", f.assets.car, count, (p, i) => { p.x = 64 + i * 30; p.y = 12 }))
   })
   const three = Three.configure({
-    preserveDrawingBuffer: true,
+    preserveDrawingBuffer: true, resolution: () => scale,
     beforeRender(scene, camera, renderer) {
       presentations++
       device = renderer
@@ -143,6 +143,15 @@ export async function run(name: "Pixi" | "Three") {
     yield* Effect.promise(() => frame(85))
     check(canvas.width === 360 && canvas.height === 200 && red(x), "resize")
 
+    scale = .5
+    yield* Effect.promise(() => frame(90))
+    check(Number(canvas.width) === 180 && Number(canvas.height) === 100, "dynamic pixel ratio")
+    const scaled = new Uint8Array(4)
+    gl.readPixels(x / 2, 55, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, scaled)
+    check(scaled[0]! > 230 && scaled[1]! < 20 && scaled[2]! < 20, "logical position after scaling")
+    scale = 1
+    yield* Effect.promise(() => frame(95))
+    check(red(x), "restored resolution")
     const cycles = 5
     for (let i = 0; i < cycles; i++) {
       const ext = gl.getExtension("WEBGL_lose_context")!

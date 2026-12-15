@@ -34,6 +34,7 @@ npm run example:camera
 npm run example:sprites
 npm run example:lighting
 npm run example:particles
+npm run example:quality
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -89,6 +90,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Night Bloom](examples/particles.ts) builds `dist/particles.html`. Draw a trail of sparks and trigger bursts.
 
+[Star Census](examples/quality.ts) builds `dist/quality.html`. Pan across a star field and simulate rendering costs to exercise adaptive resolution.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -121,6 +124,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/progression` | XP thresholds, level unlocks, ranked skills, prerequisites and refunds |
 | `arcadekit/turns` | Rounds, sequential and simultaneous phases, initiative and tick deadlines |
 | `arcadekit/particles` | Fixed-capacity emitters, GPU batch writers and fading trails |
+| `arcadekit/quality` | Renderer capability selection, adaptive resolution and frustum culling |
 | `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
 | `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
 | `arcadekit/camera` | 2D follow, minimaps, split screens and 3D picking |
@@ -1642,6 +1646,23 @@ path.step(Vec2.unitX)
 Advance once per presentation tick. Pass a point for continuous emission or omit it to age existing particles. All rates, motion and lifetimes use these ticks. Angles use radians. Independent random state resets with `reset()`. Excess births increment `dropped`, and expired rows compact in place. Indices may change. Keep these mutable pools outside the simulation model. Rebuild from recorded events on seek if the effect must match a replay.
 
 Pass `sparks.count, sparks.write` as the final arguments to a vgpu batch, or create a Pixi writer with `sparks.sprite(textureWidth, textureHeight)`. `Trail.forEach` visits samples oldest first with strength from one down to zero. Run `npm run test:particles` for browser controls, `npm run test:renderers` for GPU integration and `npm run bench:particles` for CPU updates and batch writes.
+
+## Quality and visibility
+
+```ts
+import { Quality } from "arcadekit/quality"
+import { Canvas } from "arcadekit/browser"
+
+const controller = Quality.adaptive({ budgetMs: 16.67, window: 30 })
+const renderer = Canvas.configure({ resolution: controller.resolution })
+controller.sample(12.3)
+```
+
+Supply measured render cost in milliseconds once per frame. Higher costs lower the scale after a sample window. Sustained headroom raises it. `Canvas`, `Pixi`, `Three` and `Vgpu` multiply `pixelRatio` by the current `resolution()`. Keep the CSS size fixed. Camera and simulation coordinates remain logical and resizing the Canvas drawing buffer ends an active fade. `Quality.presets` exposes low, medium and high defaults for scale, antialiasing, particles and shadows. Apply those choices when configuring a view.
+
+Yield `Quality.probe` in a browser and pass its result to `Quality.select(caps, [{ name: "Three", requires: ["webgl2"] }, { name: "Canvas", requires: ["canvas"] }])`. The first supported choice wins or the Effect fails with `Quality.Unsupported`. Device creation can still fail. `Visibility.visible(camera2D, bounds)` tests the visible rectangle. Reuse `Visibility.frustum(camera3D)` to reject off-screen boxes and spheres for one frame.
+
+Run `npm run test:quality` for adaptive scaling, `npm run test:renderers` for GPU resize tests and `npm run bench:quality` for a million sphere tests.
 
 ## 2D physics and collisions
 

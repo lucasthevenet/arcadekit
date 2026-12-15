@@ -97,33 +97,51 @@ export type Layout<S extends Scene.Any, A extends Renderer.Sources<S> = {}> = Re
 export type Stage<S extends Scene.Any, I extends S, E, R, P> =
   Renderer.Stage<S, I, E, R, P, typeof draw, Node, CanvasUnavailable>
 
-export const { scene, game } = Renderer.define<typeof draw, Node, CanvasUnavailable>({
-  draw,
-  open: (canvas, size, duration) => Effect.gen(function*() {
-    const ctx = canvas.getContext("2d")
-    if (!ctx) return yield* Effect.fail(new CanvasUnavailable())
-    let fade = crossfade(canvas, duration)
-    let presented: number | undefined
-    const resize = ([width, height]: Renderer.Size) => {
-      canvas.width = width
-      canvas.height = height
-      presented = undefined
-      fade = crossfade(canvas, duration)
-    }
-    resize(size)
-    const device: Renderer.Device<Node> = {
-      resize,
-      present(batches, id, time) {
-        if (presented !== undefined && presented !== id) fade.capture(time)
-        presented = id
-        ctx.clearRect(0, 0, canvas.width, canvas.height)
-        for (const batch of batches) drawNodes(ctx, batch.nodes)
-        fade.blend(ctx, time)
+export function configure(options: Renderer.Resolution = {}) {
+  return Renderer.define<typeof draw, Node, CanvasUnavailable>({
+    draw,
+    open: (canvas, size, duration) => Effect.gen(function*() {
+      const ctx = canvas.getContext("2d")
+      if (!ctx) return yield* Effect.fail(new CanvasUnavailable())
+      let fade = crossfade(canvas, duration)
+      let presented: number | undefined
+      let ratio = Renderer.pixelRatio(options), current = size
+      const resize = (next: Renderer.Size) => {
+        current = next
+        canvas.width = Math.max(1, Math.round(next[0] * ratio))
+        canvas.height = Math.max(1, Math.round(next[1] * ratio))
+        presented = undefined
+        fade = crossfade(canvas, duration)
       }
-    }
-    return device
+      resize(size)
+      const device: Renderer.Device<Node> = {
+        resize,
+        present(batches, id, time) {
+          if (options.resolution) {
+            const next = Renderer.pixelRatio(options)
+            if (next !== ratio) { ratio = next; resize(current) }
+          }
+          if (presented !== undefined && presented !== id) fade.capture(time)
+          presented = id
+          ctx.clearRect(0, 0, canvas.width, canvas.height)
+          if (ratio === 1) {
+            for (const batch of batches) drawNodes(ctx, batch.nodes)
+          } else {
+            ctx.save()
+            try {
+              ctx.scale(canvas.width / current[0], canvas.height / current[1])
+              for (const batch of batches) drawNodes(ctx, batch.nodes)
+            } finally { ctx.restore() }
+          }
+          fade.blend(ctx, time)
+        }
+      }
+      return device
+    })
   })
-})
+}
+
+export const { scene, game } = configure()
 
 /** Draw one interpolated frame. No state is written back to the simulation. */
 export function render<D extends Scene.Spec>(

@@ -34,7 +34,9 @@ export async function run() {
   let gpu: Gpu
   let surface: Surface
   const seen = new Set<Gpu>()
+  let scale = 1
   const screen = Vgpu.configure({
+    resolution: () => scale,
     pixelRatio: 2,
     scaleMode: "nearest",
     onError(error) { errors.push(error.message) },
@@ -99,6 +101,10 @@ export async function run() {
     check(moved(59, 8) === 0x00ff00, "batch growth")
     check(moved(63, 24) === 0xffffff, "updated shader uniforms")
 
+    scale = .5
+    yield* paint(38, 8)
+    check(Number(canvas.width) === 72 && Number(canvas.height) === 60, "dynamic pixel ratio")
+    scale = 1
     for (let i = 0; i < cycles; i++) {
       const previous = gpu!
       const old = surface!

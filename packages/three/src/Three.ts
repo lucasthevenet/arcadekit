@@ -373,6 +373,10 @@ export function configure(settings: Settings = {}): Builder {
         device = undefined
       }
       return {
+        setRatio(next) {
+          ratio = next
+          device?.setPixelRatio(ratio)
+        },
         resize(size) {
           current = size
           device?.setSize(...size, false)
