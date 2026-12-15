@@ -108,7 +108,6 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
       get paused() { return paused },
       get closed() { return lifetime.state._tag === "Closed" },
       hold(sample) {
-        session[Trace].probe?.idle()
         if (!paused) driver.controls.suspend(true)
         paused = true
         requested = 0

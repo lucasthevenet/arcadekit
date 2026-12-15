@@ -43,6 +43,7 @@
     "serve:replication": "npm run example:replication && node examples/serve-server.ts replication",
     "example:testing": "npm run build:core && node examples/play-testing.mjs",
     "example:profiling": "npm run build:core && node examples/play-profiling.mjs",
+    "example:validation": "npm run build:core && node examples/play-validation.mjs",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -115,6 +116,10 @@
     "test:replication": "npm run example:replication && node test/replication.mjs",
     "test:testing": "npm run example:testing && node test/testing.mjs",
     "test:profiling": "npm run example:profiling && node test/profiling.mjs",
+    "test:cross-browser": "npm run build:core && node test/cross-browser.mjs",
+    "test:production": "npm run example:validation && node test/cross-browser.mjs && node test/production.mjs",
+    "test:soak": "npm run example:validation && node test/production.mjs --seconds 60",
+    "test:hardware": "node test/hardware.mjs",
     "test:physics3d": "npm run example:physics3d && node test/physics3d.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },

@@ -9,7 +9,7 @@
 | 18 | [State replication](README.md#state-replication) | Delta snapshots, interpolation, interest management and private player state |
 | 21 | [Advanced testing](README.md#advanced-testing) | Property-based testing, simulated networks, virtual devices and resource leak detection |
 | 22 | [Inspector and profiling](README.md#inspector-and-profiling) | Performance timelines, system timings, collision overlays, memory and network diagnostics |
-| 25 | Production validation | Real hardware, mobile browsers, Firefox, WebKit, sustained performance and failure recovery |
+| 25 | [Production validation](VALIDATION.md) | Mobile browsers, Firefox, WebKit, sustained performance and failure recovery. Physical desktop, Android and iOS runs are pending. |
 | 26 | Documentation and release | API reference, tutorials, starter templates, complete example games, CI and npm releases |
 
 ## After 1.0
