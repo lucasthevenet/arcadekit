@@ -1,5 +1,7 @@
 import starlight from "@astrojs/starlight"
+import { unified } from "@astrojs/markdown-remark"
 import { defineConfig } from "astro/config"
+import { guideLinks } from "./scripts/guide-links.ts"
 import { repository, sections } from "./src/catalog.ts"
 import modules from "./src/generated/modules.json"
 
@@ -8,6 +10,7 @@ const byEntry = Map.groupBy(modules, item => item.specifier)
 export default defineConfig({
   site: process.env.DOCS_SITE || undefined,
   trailingSlash: "always",
+  markdown: { processor: unified({ remarkPlugins: [guideLinks] }) },
   devToolbar: { enabled: false },
   integrations: [
     starlight({
@@ -30,7 +33,7 @@ export default defineConfig({
       sidebar: [
         { label: "Start here", items: ["start", "examples", "api"] },
         ...Object.entries(sections).map(([label, list]) => ({
-          label, collapsed: label !== "Game loop", items: list.map(([id]) => "guides/" + id)
+          label, collapsed: label !== "Game loop", items: list.map(id => "guides/" + id)
         })),
         ...Array.from(byEntry, ([label, items]) => ({
           label, collapsed: true, items: items.map(item => item.slug)

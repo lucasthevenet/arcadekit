@@ -1,0 +1,148 @@
+---
+import { Tween } from "arcadekit/timeline"
+import Example from "./Example.astro"
+import Pixel from "../Pixel.astro"
+
+const eases = ["linear", "inCubic", "outCubic"] as const
+const progress = 0.5
+---
+<Example id="easing" label="Compare easing curves">
+  <Fragment slot="call"><b>Tween.sample</b>(0, 100, <span data-progress>{progress.toFixed(2)}</span>, ease)</Fragment>
+  <div class="lanes">
+    {eases.map(ease => {
+      const position = Tween.sample(0, 100, progress, ease)
+      const points = Array.from({ length: 25 }, (_, x) => `${x},${Tween.sample(24, 0, x / 24, ease)}`)
+      return (
+        <div class="lane" data-ease={ease}>
+          <span>
+            <svg viewBox="-2 -2 28 28" width="23" height="23" aria-hidden="true">
+              <polyline points={points.join(" ")} fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+            </svg>
+            {ease}
+          </span>
+          <div class="track" aria-hidden="true"><div style={{ width: position + "%" }}></div></div>
+          <span data-value>{position.toFixed(1)}</span>
+        </div>
+      )
+    })}
+  </div>
+  <div class="controls">
+    <button type="button" data-play>
+      <Pixel name="play" size={16} /><span>Play</span>
+    </button>
+    <input type="range" aria-label="Tween progress" min="0" max="100" value={progress * 100} />
+    <span data-percent>{progress * 100}%</span>
+  </div>
+</Example>
+
+<script>
+  import { Tween } from "arcadekit/timeline"
+
+  const root = document.querySelector<HTMLElement>("#easing")!
+  const slider = root.querySelector("input")!
+  const play = root.querySelector<HTMLButtonElement>("[data-play]")!
+  const percent = root.querySelector("[data-percent]")!
+  const argument = root.querySelector("[data-progress]")!
+  const lanes = Array.from(root.querySelectorAll<HTMLElement>("[data-ease]"), lane => ({
+    ease: lane.dataset.ease as keyof typeof Tween.curves,
+    track: lane.querySelector<HTMLElement>(".track div")!,
+    value: lane.querySelector("[data-value]")!
+  }))
+
+  function draw() {
+    const progress = slider.valueAsNumber / 100
+    argument.textContent = progress.toFixed(2)
+    percent.textContent = slider.value + "%"
+    const positions = lanes.map(({ ease, track, value }) => {
+      const x = Tween.sample(0, 100, progress, ease)
+      track.style.width = x + "%"
+      value.textContent = x.toFixed(1)
+      return ease + " " + x.toFixed(1)
+    })
+    slider.setAttribute("aria-valuetext", percent.textContent + ", " + positions.join(", "))
+  }
+
+  let preview = true
+  let frame: number | undefined
+  function pause() {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
+    play.removeAttribute("data-playing")
+    play.querySelector("span")!.textContent = slider.valueAsNumber === 100 ? "Replay" : "Play"
+  }
+
+  play.addEventListener("click", () => {
+    if (frame !== undefined) return pause()
+    // The initial preview is halfway through. Play it from the beginning.
+    const from = slider.valueAsNumber === 100 || preview ? 0 : slider.valueAsNumber
+    preview = false
+    const start = performance.now()
+    play.setAttribute("data-playing", "")
+    play.querySelector("span")!.textContent = "Pause"
+    function animate(now: number) {
+      slider.valueAsNumber = Math.min(100, from + Math.round(Math.max(0, now - start) / 25))
+      draw()
+      if (slider.valueAsNumber === 100) pause()
+      else frame = requestAnimationFrame(animate)
+    }
+    animate(start)
+  })
+  slider.addEventListener("input", () => {
+    preview = false
+    pause()
+    draw()
+  })
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    preview = true
+    slider.value = slider.defaultValue
+    pause()
+    draw()
+  })
+  window.addEventListener("pagehide", pause)
+  draw()
+</script>
+
+<style>
+  [data-progress] { color:var(--accent); }
+  .lanes { display:grid; gap:1.35rem; padding:1.6rem 1.5rem; }
+  .lane, .controls {
+    display:grid; align-items:center; gap:1.25rem;
+    grid-template-columns:7rem 1fr 3.2rem;
+    font:500 .86rem var(--sl-font-mono); color:var(--ink);
+  }
+  .lane { --tone:var(--accent); }
+  [data-ease="inCubic"] { --tone:light-dark(#ba570c,#ffb55c); }
+  [data-ease="outCubic"] { --tone:light-dark(#008678,#50ddbf); }
+  .lane span:first-child { display:flex; align-items:center; gap:.7rem; }
+  .lane svg, [data-value] { color:var(--tone); }
+  [data-value], [data-percent] { text-align:right; }
+  .track, .track div { height:4px; border-radius:4px; }
+  .track { background:var(--edge); margin-inline:8px; }
+  .track div { position:relative; background:var(--tone); }
+  .track div::after {
+    content:""; position:absolute; top:50%; right:0; transform:translate(50%, -50%);
+    width:15px; height:15px; background:var(--tone); border:2px solid var(--surface);
+    border-radius:5px; box-shadow:0 0 0 1px var(--tone);
+  }
+  .controls { padding:.75rem 1.5rem; border-top:1px solid var(--edge); }
+  input { min-width:0; width:100%; margin:0; height:2rem; accent-color:var(--accent); cursor:pointer; }
+  button {
+    display:flex; align-items:center; justify-content:center; gap:.35rem;
+    padding:.5rem .6rem; width:5.75rem; min-height:2.35rem; border:none; border-radius:4px;
+    font:600 .86rem var(--sl-font); cursor:pointer; background:var(--accent); color:var(--surface);
+  }
+  button:hover { background:var(--ink); }
+  button[data-playing] :global(svg) { display:none; }
+  button[data-playing]::before {
+    content:""; width:10px; height:11px; margin-inline:3px;
+    border-inline:3px solid currentColor;
+  }
+  @container (max-width: 30rem) {
+    .lanes { padding:1.35rem .9rem; }
+    .lane, .controls { grid-template-columns:5.3rem 1fr 2.5rem; font-size:.77rem; gap:.45rem; }
+    .lane span:first-child { gap:.32rem; }
+    .lane svg { width:17px; }
+    .controls { padding:.65rem .9rem; }
+    button { width:5.2rem; font-size:.8rem; }
+  }
+</style>

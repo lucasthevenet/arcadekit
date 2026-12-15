@@ -50,7 +50,7 @@ function requireFile(path: string) {
 
 requireFile("/pagefind/pagefind.js")
 requireFile("/404.html")
-for (const [id] of guides) requireFile(`/guides/${id}/`)
+for (const id of guides) requireFile(`/guides/${id}/`)
 for (const [id] of games) requireFile(`/play/${id}/`)
 let total = 0
 for (const { slug, symbols } of modules) {

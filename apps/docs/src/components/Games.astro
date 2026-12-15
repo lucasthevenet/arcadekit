@@ -2,8 +2,8 @@
 import { Icon } from "@astrojs/starlight/components"
 import Pixel from "./Pixel.astro"
 import { games } from "../games.ts"
-import { repository } from "../catalog.ts"
-const source = repository + "/blob/" + (process.env.GITHUB_SHA || "remake/effect-core") + "/examples/"
+import { sourceRoot } from "../catalog.ts"
+const source = sourceRoot + "/examples/"
 const featured = 6
 ---
 <div class="not-content games">

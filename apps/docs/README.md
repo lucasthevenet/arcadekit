@@ -18,14 +18,15 @@ pnpm run docs:build
 pnpm run docs:preview
 ```
 
-Both development and production first build the four packages and generate the guides, reference and games. For edits to source comments, package exports, the root README or game code, restart `docs:dev` to regenerate those inputs. Astro watches changes to the site itself.
+Both development and production first build the four packages and generate the API reference and games. Astro watches guide content and components directly. Restart `docs:dev` after editing JSDoc, package exports, guide titles or topics, or standalone game code to refresh the generated pages and bundles.
 
 ## Write a guide or example
 
 - Edit the tutorial in [start.mdx](src/content/docs/start.mdx). Both the running demo and the displayed source use [first-game.ts](src/first-game.ts).
-- Edit guides in the [root README](../../README.md). [The catalog](src/catalog.ts) matches its headings to stable URLs and package topics for cross-links. To rename a heading, update its title in the catalog and keep the slug.
+- Write each guide in [src/content/docs/guides](src/content/docs/guides/). Use Markdown for text and code, or MDX to import an [interactive example](src/components/examples/) where the reader can try the concept. See [Navigation](src/content/docs/guides/navigation.mdx) for an example.
+- The filename sets the URL. Add a new guide’s slug to the reading order in [the catalog](src/catalog.ts). Set `title` and optionally `topics` in the guide’s frontmatter. For example, `topics: [core, browser]` links the guide to those API entry points in both directions. Use relative paths to link to repository files. The site resolves them to GitHub at build time.
 - Add a standalone game to [games.ts](src/games.ts). The ID matches `examples/play-<id>.mjs` and its `dist/<id>.html` output. The first six slots have screenshots in `public/covers/`.
-- Keep generated files out of commits. The generators own `src/content/docs/guides/`, `src/content/docs/api/`, `src/generated/` and `public/play/`.
+- Keep generated files out of commits. The generators own `src/content/docs/api/`, `src/generated/` and `public/play/`.
 
 ## Document an API
 
