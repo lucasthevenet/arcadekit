@@ -37,6 +37,7 @@ npm run example:particles
 npm run example:quality
 npm run example:accessibility
 npm run example:commands
+npm run example:plugins
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -98,6 +99,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Trail Radio](examples/commands.ts) builds `dist/commands.html`. Change routes to cancel a forecast or disconnect a simulated radio feed.
 
+[Kite Festival](examples/plugins.ts) builds `dist/plugins.html`. Save and restore a flight with matching wind and kite plugins.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -133,6 +136,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/quality` | Renderer capability selection, adaptive resolution and frustum culling |
 | `arcadekit/accessibility` | Scoped DOM preferences, focus, captions, translations and haptics |
 | `arcadekit/commands` | Typed Effect services, request concurrency and keyed streams |
+| `arcadekit/plugins` | Dependency planning, typed Layers, ECS contributions and compatibility manifests |
 | `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
 | `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
 | `arcadekit/camera` | 2D follow, minimaps, split screens and 3D picking |
@@ -1718,6 +1722,28 @@ Keep the providing Layer alive for the lifetime of the owner. Acquire one owner 
 Within a key, `latest` invalidates older replies, `serial` waits for prior cleanup, `dropWhileBusy` returns `"dropped"` during an active request and `parallel(key, { limit })` bounds active work. The owner rejects overflow with `Command.Full`. `cancel(key)` invalidates queued and active requests. `owner.subscriptions([Subscription.make(key, stream)])` reconciles a complete list. A retained key preserves its original subscription, so include changing dependencies in the key. Scope closure interrupts the work and prevents late delivery.
 
 Run `npm run test:commands` for interactive races and `npm run bench:commands` for dispatch throughput.
+
+## Plugins and compatibility
+
+```ts
+import { Plugin } from "arcadekit/plugins"
+
+const wind = Plugin.define({
+  id: "wind", version: 1, config: { strength: 2 },
+  capabilities: ["headless", "replay", "rollback"]
+})
+const kite = Plugin.define({
+  id: "kite", version: 2, requires: { wind: 1 }, owns: ["altitude"],
+  capabilities: ["headless", "replay"]
+})
+const plan = Plugin.assemble([kite, wind], { require: ["replay"], build: "festival/1" })
+```
+
+Register `components`, `resources`, `relations` and `systems` with the plugins and pass `plan.world` to `Scene.define`. The ECS scheduler still enforces system access and ordering. Keep all mutable simulation state in that world. `Plugin.contract(plan, state.world)` verifies a capture, restore and digest round trip. A capability declaration is a claim to test against gameplay, including replay and rollback.
+
+Declare exact plugin dependencies in `requires`, exclusive responsibilities in `owns` and host requirements in `needs`. Pass available host features as `host` to assembly. If a plugin contributes an Effect `layer`, declare dependencies on its providers. Supply `plan.layer` to the host with `Effect.provide`. External service requirements and errors remain in the type. Layers own external resources, which are outside checkpoints.
+
+`plan.manifest` lists resolved plugins and deterministic configuration. Bump the version when behavior changes and pass `plan.build` to replay recording, verification and multiplayer. This diagnostic fingerprint also versions the ECS checkpoint layout. Run `npm run test:plugins` for configuration changes and `npm run bench:plugins` for dependency assembly.
 
 ## 2D physics and collisions
 

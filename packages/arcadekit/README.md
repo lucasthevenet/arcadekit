@@ -65,6 +65,8 @@ The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/remake/effect
 
 `Command` and `Subscription` from `arcadekit/commands` run typed requests and keyed streams within an Effect scope. [Trail Radio](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/commands.ts) replaces in-flight requests on selection.
 
+Use `Plugin.define` and `Plugin.assemble` from `arcadekit/plugins` to compose ECS declarations and scoped Layers. [Kite Festival](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/plugins.ts) checks plugin compatibility on restore.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.
