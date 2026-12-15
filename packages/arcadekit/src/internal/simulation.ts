@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
+import * as Timing from "./timing.js"
 import { freeze } from "./data.js"
 import { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./errors.js"
 import type * as World from "./world.js"
@@ -42,21 +43,10 @@ function registry<K extends string>(kind: K, list: readonly Named<K>[]) {
   return table
 }
 
-function randomSource(seed: number) {
-  let current = seed
-  return {
-    random() {
-      current = (Math.imul(current, 1664525) + 1013904223) >>> 0
-      return current / 0x1_0000_0000
-    },
-    state: () => current
-  }
-}
-
 // Erase handler keys only inside dispatch. The declaration and the tag are both checked
 // before invoking a handler because JavaScript callers can bypass the TypeScript API.
 type Message = { readonly _tag: string }
-type Folds<D extends Scene.Spec> = Record<string, (m: Scene.Model<D>, e: Message, ctx: Scene.Read<D, World.Write<D>>) => Scene.Model<D>>
+type Folds<D extends Scene.Spec> = Record<string, (m: Scene.Model<D>, e: Message, ctx: Scene.Write<D>) => Scene.Model<D>>
 type Decisions<D extends Scene.Spec> = Record<string, (ctx: Scene.Read<D>, a: Message) => unknown>
 
 export function propCodec(spec: Scene.Spec) {
@@ -83,15 +73,27 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
   const routes = new Map(actions.map(a => [a.tag, {
     decide: handler(decisions, a.tag),
     decode: Schema.decodeUnknownSync(a, strict),
+    encode: Schema.encodeUnknownSync(a, strict),
     events: registry("Event", a.events),
     rejects: registry("Rejection", a.rejects)
   }]))
+  function verifyAction(action: unknown) {
+    const tag = tagOf(action)
+    if (!actionTypes.get(tag)?.check(action)) throw new TypeError("Invalid action " + tag)
+  }
+  function decodeAction(value: unknown) {
+    const tag = tagOf(value)
+    const route = routes.get(tag)
+    if (!route) throw new TypeError("Unknown action " + tag)
+    return freeze(route.decode(value)) as Scene.Intent<D>
+  }
   const { schema: propsSchema, check: checkProps } = propCodec(spec)
   const checkPrepared = spec.prepared && Schema.decodeUnknownSync(Schema.toType(spec.prepared), strict)
   const checkModel = Schema.decodeUnknownSync(Schema.toType(spec.model), strict)
   const envelope = Schema.Struct({
     scene: Schema.Literal(name), version: Schema.Literal(version), hz: Schema.Literal(clock.hz),
     props: propsSchema, model: spec.model, tick: Schema.Int, randomState: Schema.Int,
+    ...Timing.fields,
     prepared: spec.prepared ?? Schema.optionalKey(Schema.Never),
     world: world ? Schema.Unknown : Schema.optionalKey(Schema.Never)
   })
@@ -100,9 +102,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
   const owned = new WeakSet<object>()
 
   function commit(
-    props: Scene.Props<D>, prepared: Scene.Prepared<D>, candidate: unknown, tick: number, randomState: number, snapshot: unknown
+    props: Scene.Props<D>, prepared: Scene.Prepared<D>, candidate: unknown, tick: number,
+    timing: Timing.Timing<Scene.Intent<D>>, snapshot: unknown
   ): Scene.State<D> {
-    if (tick < 0 || !Number.isSafeInteger(tick) || !uint32(randomState)) throw new RangeError("Invalid tick or seed")
+    if (tick < 0 || !Number.isSafeInteger(tick) || !uint32(timing.randomState)) throw new RangeError("Invalid tick or seed")
     sync(candidate)
     // Validate the type side, preserving reference identity for unchanged subtrees.
     checkModel(candidate)
@@ -111,7 +114,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
     for (const [rule, check] of checks) {
       if (check(model, view) !== true) throw new InvariantViolation({ scene: name, tick, rule })
     }
-    const state = Object.freeze({ props, prepared, model, tick, randomState, world: view })
+    const state = Object.freeze({ props, prepared, model, tick, ...timing, world: view })
     owned.add(state)
     return state
   }
@@ -127,31 +130,32 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
       if (!uint32(seed)) throw new RangeError("Seed must be an unsigned 32-bit integer")
       const props = freeze(checkProps(rawProps)) as Scene.Props<D>
       const prepared = freeze(checkPrepared?.(options[0]?.prepared)) as Scene.Prepared<D>
-      const rng = randomSource(seed)
+      const timing = Timing.begin<Scene.Intent<D>>(0, seed, verifyAction)
       const tx = world?.begin()
       try {
-        const model = init({ props, prepared, random: rng.random, world: tx?.writer as World.Write<D> })
-        return commit(props, prepared, model, 0, rng.state(), tx?.finish())
+        const model = init({ props, prepared, ...timing.api, world: tx?.writer as World.Write<D> })
+        return commit(props, prepared, model, 0, timing.finish(), tx?.finish())
       } finally {
+        timing.close()
         tx?.revoke()
       }
     },
     decodeAction(value) {
       return Effect.try({
-        try: () => {
-          const tag = tagOf(value)
-          const route = routes.get(tag)
-          if (!route) throw new TypeError(`Unknown action ${tag}`)
-          return freeze(route.decode(value)) as Scene.Intent<D>
-        },
+        try: () => decodeAction(value),
         catch: cause => new InvalidAction({ cause })
       })
     },
     checkpoint(state) {
       verify(state)
-      const { world: snapshot, prepared, ...rest } = state
+      const { world: snapshot, prepared, timers, streams, randomSeed, ...rest } = state
       const data = encode({
         ...rest, scene: name, version, hz: clock.hz,
+        ...(randomSeed !== rest.randomState && { randomSeed }),
+        ...(streams.length && { streams }),
+        ...(timers.length && { timers: timers.map(t => ({
+          ...t, action: routes.get(tagOf(t.action))!.encode(t.action)
+        })) }),
         ...(spec.prepared && { prepared }),
         ...(world && { world: world.encode(snapshot) })
       })
@@ -169,7 +173,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
           const data = decode(JSON.parse(json))
           return commit(
             freeze(data.props) as Scene.Props<D>, freeze(data.prepared) as Scene.Prepared<D>,
-            data.model, data.tick, data.randomState, world?.decode(data.world)
+            data.model, data.tick, Timing.restore(data, decodeAction), world?.decode(data.world)
           )
         },
         catch: cause => new InvalidCheckpoint({ cause })
@@ -180,9 +184,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
       const { props, prepared } = previous
       const tick = previous.tick + 1
       const sampled = Input.sample(input, batch.input) as Scene.Controls<D>
-      const rng = randomSource(previous.randomState)
+      const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyAction)
       const facts: Scene.Fact<D>[] = []
       const receipts: Scene.Receipt<Scene.Actions<D>>[] = []
+      const scheduled: Array<Scene.Frame<D>["scheduled"][number]> = []
       const tx = world?.begin(previous.world)
       const reader = tx?.reader as World.Read<D>
       const writer = tx?.writer as World.Write<D>
@@ -193,7 +198,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
         if (!eventTypes.get(tag)?.check(event)) throw new TypeError(`Invalid event ${tag}`)
         const fact = freeze(event) as Scene.Fact<D>
         const next = handler(folds, tag)(model, fact, {
-          props, prepared, model, tick, input: sampled, dt: clock.dt, world: writer
+          ...timing.api, props, prepared, model, tick, input: sampled, dt: clock.dt, world: writer
         })
         sync(next)
         model = freeze(next)
@@ -201,32 +206,35 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
         return model as Scene.Next<D>
       }
 
-      function decide() {
-        for (const action of batch.actions ?? []) {
-          const tag = tagOf(action)
-          const route = routes.get(tag)
-          if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
-          const result = route.decide({ props, prepared, model, tick, input: sampled, dt: clock.dt, world: reader }, freeze(action))
-          sync(result)
-          if (Array.isArray(result)) {
-            for (const event of result) {
-              if (!route.events.has(tagOf(event))) throw new TypeError(`Undeclared outcome for ${tag}`)
-              record(event)
-            }
-            const accepted = { _tag: "Accepted", tick, action, events: result.slice() }
-            receipts.push(freeze(accepted) as unknown as Scene.Receipt<Scene.Actions<D>>)
-          } else {
-            if (!route.rejects.get(tagOf(result))?.check(result)) throw new TypeError(`Undeclared refusal for ${tag}`)
-            receipts.push(freeze({ _tag: "Rejected", tick, action, reason: result }) as Scene.Receipt<Scene.Actions<D>>)
+      function dispatch(action: Scene.Intent<D>) {
+        const tag = tagOf(action)
+        const route = routes.get(tag)
+        if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
+        const result = route.decide({ props, prepared, model, tick, input: sampled, dt: clock.dt, world: reader }, freeze(action))
+        sync(result)
+        if (Array.isArray(result)) {
+          for (const event of result) {
+            if (!route.events.has(tagOf(event))) throw new TypeError(`Undeclared outcome for ${tag}`)
+            record(event)
           }
+          const accepted = { _tag: "Accepted", tick, action, events: result.slice() }
+          return freeze(accepted) as unknown as Scene.Receipt<Scene.Actions<D>>
+        } else {
+          if (!route.rejects.get(tagOf(result))?.check(result)) throw new TypeError(`Undeclared refusal for ${tag}`)
+          return freeze({ _tag: "Rejected", tick, action, reason: result }) as Scene.Receipt<Scene.Actions<D>>
         }
+      }
+
+      function decide() {
+        for (const { key, action } of timing.due) scheduled.push(Object.freeze({ key, receipt: dispatch(action) }))
+        for (const action of batch.actions ?? []) receipts.push(dispatch(action))
       }
 
       function gameplay() {
         if (step) {
           model = step({
             get model() { return model },
-            props, prepared, tick, dt: clock.dt, input: sampled, random: rng.random, world: writer,
+            props, prepared, tick, dt: clock.dt, input: sampled, ...timing.api, world: writer,
             set: next => next as Scene.Next<D>,
             record,
             evolve(patch) {
@@ -247,14 +255,15 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
 
       try {
         if (tx) {
-          tx.execute({ tick, dt: clock.dt, random: rng.random, input: sampled, record }, decide, gameplay)
+          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, record }, decide, gameplay)
         } else {
           decide()
           gameplay()
         }
-        const state = commit(props, prepared, model, tick, rng.state(), tx?.finish())
-        return Object.freeze({ state, input: sampled, events: Object.freeze(facts), receipts: Object.freeze(receipts) })
+        const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish())
+        return Object.freeze({ state, input: sampled, events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts) })
       } finally {
+        timing.close()
         tx?.revoke()
       }
     }

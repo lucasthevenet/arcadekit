@@ -52,8 +52,29 @@ export interface Read<D extends Spec, W = World.Read<D>> {
   readonly dt: number
 }
 
-export interface Step<D extends Spec> extends Read<D, World.Write<D>> {
-  readonly random: () => number
+export interface Random {
+  (): number
+  /** Return a tick-local draw function for a persistent, independently seeded stream. */
+  readonly for: (key: string) => () => number
+}
+
+export interface Timer<A> {
+  readonly key: string
+  readonly at: number
+  readonly interval: number | null
+  readonly action: A
+}
+
+export interface Scheduler<D extends Spec> {
+  readonly random: Random
+  readonly after: (key: string, ticks: number, action: Intent<D>) => void
+  readonly every: (key: string, ticks: number, action: Intent<D>) => void
+  readonly cancel: (key: string) => boolean
+}
+
+export interface Write<D extends Spec> extends Read<D, World.Write<D>>, Scheduler<D> {}
+
+export interface Step<D extends Spec> extends Write<D> {
   readonly set: (model: Model<D>) => Next<D>
   readonly evolve: (patch: Patch<Model<D>>) => Next<D>
   readonly record: (fact: Fact<D>) => Next<D>
@@ -65,15 +86,14 @@ export type Rules<D extends Spec> = {
   readonly init: (ctx: {
     readonly props: Props<D>
     readonly prepared: Prepared<D>
-    readonly random: () => number
     readonly world: World.Write<D>
-  }) => Next<D>
+  } & Scheduler<D>) => Next<D>
   readonly step?: (ctx: Step<D>) => Next<D>
   readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
 } & ([Actions<D>] extends [never] ? { readonly decide?: never } : {
   readonly decide: { readonly [A in Actions<D> as A["tag"]]: (ctx: Read<D>, action: A["Type"]) => Decision<A> }
 }) & ([Events<D>] extends [never] ? { readonly evolve?: never } : {
-  readonly evolve: { readonly [E in Events<D> as E["tag"]]: (model: Model<D>, event: E["Type"], ctx: Read<D, World.Write<D>>) => Next<D> }
+  readonly evolve: { readonly [E in Events<D> as E["tag"]]: (model: Model<D>, event: E["Type"], ctx: Write<D>) => Next<D> }
 })
 
 export interface State<D extends Spec> {
@@ -83,6 +103,9 @@ export interface State<D extends Spec> {
   readonly prepared: Prepared<D>
   readonly model: Model<D>
   readonly randomState: number
+  readonly randomSeed: number
+  readonly streams: readonly (readonly [string, number])[]
+  readonly timers: readonly Timer<Intent<D>>[]
 }
 
 export interface Batch<D extends Spec> {
@@ -104,6 +127,7 @@ export interface Frame<D extends Spec> {
   readonly input: Controls<D>
   readonly events: ReadonlyArray<Fact<D>>
   readonly receipts: ReadonlyArray<Receipt<Actions<D>>>
+  readonly scheduled: ReadonlyArray<{ readonly key: string; readonly receipt: Receipt<Actions<D>> }>
 }
 
 export interface Scene<D extends Spec> {

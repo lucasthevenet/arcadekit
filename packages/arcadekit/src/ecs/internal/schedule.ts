@@ -111,7 +111,13 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   const context = Object.freeze({
     targets: links("forward"), sources: links("reverse"),
     tick: frame.tick, dt: frame.dt, input,
-    random: () => { guard(); return frame.random() },
+    random: Object.assign(() => { guard(); return frame.random() }, {
+      for(key: string) {
+        guard()
+        const draw = frame.random.for(key)
+        return () => { guard(); return draw() }
+      }
+    }),
     resources: Object.freeze(resources),
     ...(spec.query && { rows: rows(draft, spec.query, guard) }),
     ...(spec.commands && draft.commands(guard, spec.relations ?? [])),

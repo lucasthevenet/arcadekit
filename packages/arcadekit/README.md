@@ -43,6 +43,8 @@ Use `Progression.define` from `arcadekit/progression` for XP thresholds, level r
 
 Use `Turns.define` from `arcadekit/turns` for turn order, rounds, simultaneous choices and tick deadlines. [Orchard Draft](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/turns.ts) switches from simultaneous predictions to sequential picks.
 
+Use `$.after`, `$.every` and `$.cancel` to schedule actions in simulation ticks. [Starfall](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/timers.ts) uses `$.random.for(key)` to separate target placement from sky colors.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

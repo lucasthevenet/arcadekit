@@ -1,6 +1,7 @@
 import * as Pipeable from "effect/Pipeable"
 import type * as Input from "../Input.js"
 import type * as Event from "../Event.js"
+import type * as Scene from "../Scene.js"
 import type { Commands } from "./Commands.js"
 import type * as Component from "./Component.js"
 import * as Phase from "./Phase.js"
@@ -37,7 +38,7 @@ type Resources<S extends Spec> = {
 type Relations<S extends Spec> = S extends { relations: readonly Relation.Any[] } ? S["relations"][number] : never
 
 export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
-  readonly random: () => number
+  readonly random: Scene.Random
   readonly resources: Resources<S>
   readonly input: S extends { input: Input.Layout } ? Input.State<S["input"]> : {}
 } & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &

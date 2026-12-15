@@ -30,21 +30,30 @@ export function evidence(
 ): Frame {
   const { id, scene } = slot
   const { name, actions = [], events = [] } = scene.spec
-  const receipts = (frame.receipts as readonly Scene.Receipt<Action.Any>[]).map(r => {
+  function receipt(value: unknown) {
+    const r = value as Scene.Receipt<Action.Any>
     const type = declaration(actions, r.action)
     const action = encode(type, r.action)
     return r._tag === "Accepted"
       ? { _tag: r._tag, action, events: r.events.map(e => encode(declaration(type.events, e), e)) }
       : { _tag: r._tag, action, reason: encode(declaration(type.rejects, r.reason), r.reason) }
-  })
+  }
+  const receipts = frame.receipts.map(receipt)
+  const scheduled = frame.scheduled.map(s => ({ key: s.key, receipt: receipt(s.receipt) }))
   const facts = frame.events.map(event => {
     const type = events.find(e => e.tag === event._tag) ?? declaration(actions.flatMap(a => a.events), event)
     return encode(type, event)
   })
-  const { tick, model, randomState, world } = JSON.parse(checkpoint ?? scene.checkpoint(frame.state as never))
+  const { tick, model, randomState, world, randomSeed, streams, timers } =
+    JSON.parse(checkpoint ?? scene.checkpoint(frame.state as never))
   return {
     name, id, input: frame.input, receipts, events: facts,
-    state: { tick, model, randomState, ...(world === undefined ? {} : { world: worlds === "full" ? world : Values.hash(world) }) }
+    ...(scheduled.length && { scheduled }),
+    state: {
+      tick, model, randomState, ...(randomSeed !== undefined && { randomSeed }),
+      ...(streams && { streams }), ...(timers && { timers }),
+      ...(world === undefined ? {} : { world: worlds === "full" ? world : Values.hash(world) })
+    }
   }
 }
 

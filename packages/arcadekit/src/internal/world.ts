@@ -1,11 +1,12 @@
 import type * as Event from "../Event.js"
 import type * as Input from "../Input.js"
+import type * as Scene from "../Scene.js"
 
 /** The core calls this interface only when the scene opts into an ECS world. */
 export interface Frame {
   readonly tick: number
   readonly dt: number
-  readonly random: () => number
+  readonly random: Scene.Random
   readonly input: Readonly<Record<string, number | boolean>>
   readonly record: (fact: { readonly _tag: string }) => unknown
 }
