@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { test } from "vitest"
 import { Effect, Schema } from "effect"
 import { Action, Event, Input, Scene, Tick } from "arcadekit"
 import { Boost, Race } from "../examples/race.ts"

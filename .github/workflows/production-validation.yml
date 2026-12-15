@@ -31,21 +31,23 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
+      - uses: pnpm/action-setup@v5
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
       - name: Build, type-check and run unit tests
-        run: npm test
+        run: pnpm test
       - name: Install Chromium
         run: |
-          node node_modules/playwright-core/cli.js install --with-deps --no-shell chromium
-          node -p '"CHROMIUM_PATH=" + require("playwright-core").chromium.executablePath()' >> "$GITHUB_ENV"
+          pnpm exec playwright install --with-deps --no-shell chromium
+          node -p '"CHROMIUM_PATH=" + require("playwright").chromium.executablePath()' >> "$GITHUB_ENV"
       - name: Exercise renderer and service recovery
         run: |
           echo '### Chromium recovery checks' >> "$GITHUB_STEP_SUMMARY"
           status=0
-          for suite in renderers save rooms worker profiling; do
+          for suite in browser rooms worker profiling; do
             echo "::group::$suite"
-            if npm run "test:$suite"; then
+            if pnpm run "test:$suite"; then
               echo "- **Passed** $suite" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "- **Failed** $suite" >> "$GITHUB_STEP_SUMMARY"
@@ -60,7 +62,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      DURATION: ${{ inputs.seconds || '60' }}
+      VALIDATION_SECONDS: ${{ inputs.seconds || '60' }}
       # Firefox needs a display to test context loss on Linux.
       HEADED: firefox
       LIBGL_ALWAYS_SOFTWARE: "1"
@@ -72,22 +74,24 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build:core
+      - uses: pnpm/action-setup@v5
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:core
       - name: Install Playwright browsers
         id: install
         run: |
-          node node_modules/playwright-core/cli.js install --with-deps --no-shell chromium firefox webkit
-          node -p '"CHROMIUM_PATH=" + require("playwright-core").chromium.executablePath()' >> "$GITHUB_ENV"
+          pnpm exec playwright install --with-deps --no-shell chromium firefox webkit
+          node -p '"CHROMIUM_PATH=" + require("playwright").chromium.executablePath()' >> "$GITHUB_ENV"
       - name: Compare replay, saves and physics against Node
-        run: xvfb-run -a node test/cross-browser.mjs
+        run: xvfb-run -a pnpm exec vitest run --project validation test/cross-browser.validation.mjs
       - name: Measure performance and test browser recovery
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: xvfb-run -a node test/production.mjs --seconds "$DURATION"
+        run: xvfb-run -a pnpm exec vitest run --project validation test/production.validation.mjs
       - name: Summarize all five targets
         if: always()
-        run: node test/production/summary.ts "$DURATION"
+        run: node test/production/summary.ts "$VALIDATION_SECONDS"
       - name: Upload measurements and failure details
         if: always()
         uses: actions/upload-artifact@v6

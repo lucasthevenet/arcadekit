@@ -2,16 +2,15 @@ import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { once } from "node:events"
-import { existsSync } from "node:fs"
-import { chromium, firefox, webkit, devices } from "playwright-core"
+import { afterAll, beforeAll, describe, test } from "vitest"
+import { chromiumPath } from "../chromium.ts"
+import { chromium, firefox, webkit, devices } from "playwright"
 import { targets } from "./targets.ts"
 
 const engines = { chromium, firefox, webkit }
 
 function executable(engine) {
-  const path = process.env[engine.name().toUpperCase() + "_PATH"]
-  if (path) return path
-  if (engine === chromium && existsSync("/usr/bin/chromium")) return "/usr/bin/chromium"
+  return engine === chromium ? chromiumPath : process.env[engine.name().toUpperCase() + "_PATH"]
 }
 
 async function exercise(target, origin, run, entry, timeout) {
@@ -42,7 +41,8 @@ async function exercise(target, origin, run, entry, timeout) {
 }
 
 /** Isolate each target. A failed launch must leave evidence and fail the overall run. */
-export async function matrix({ name, target, files, timeout = 90_000, run }) {
+export function matrix({ name, files, timeout = 90_000, run }) {
+  const target = process.env.VALIDATION_TARGET
   const selected = targets.filter(item => !target || item.id === target)
   assert.ok(selected.length, "Unknown target. Choose " + targets.map(t => t.id).join(", "))
   const server = createServer((req, res) => {
@@ -50,37 +50,43 @@ export async function matrix({ name, target, files, timeout = 90_000, run }) {
     if (file) res.writeHead(200, { "Content-Type": file.type, "Cache-Control": "no-store" }).end(file.body)
     else res.writeHead(404).end()
   })
-  server.listen(0, "127.0.0.1")
-  await once(server, "listening")
-  const origin = `http://127.0.0.1:${server.address().port}`
   const output = `dist/validation/${name}${target ? "-" + target : ""}.json`
   const report = {
     started: new Date().toISOString(), node: process.version, platform: process.platform,
     commit: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID, rows: []
   }
-  try {
-    await mkdir("dist/validation", { recursive: true })
+
+  describe(name, { concurrent: false }, () => {
+    beforeAll(async () => {
+      await mkdir("dist/validation", { recursive: true })
+      server.listen(0, "127.0.0.1")
+      await once(server, "listening")
+    })
+    afterAll(() => {
+      server.close()
+      server.closeAllConnections()
+    })
+
     for (const item of selected) {
-      const headless = !["1", item.engine].includes(process.env.HEADED)
-      const row = {
-        target: item.id, engine: item.engine, deviceProfile: item.device,
-        headless, environment: item.device ? "emulation" : headless ? "headless" : "headed", passed: false
-      }
-      report.rows.push(row)
-      try {
-        await exercise(item, origin, run, row, timeout)
-        row.passed = true
-        console.log(`PASS ${item.id} / ${row.version}`, row.results.summary)
-      } catch (error) {
-        row.error = String(error).slice(0, 2500)
-        console.error("FAIL", item.id, row.error)
-        process.exitCode = 1
-      }
-      await writeFile(output, JSON.stringify(report, null, 2) + "\n")
+      test(item.id, { timeout: timeout + 45_000 }, async () => {
+        const origin = `http://127.0.0.1:${server.address().port}`
+        const headless = !["1", item.engine].includes(process.env.HEADED)
+        const row = {
+          target: item.id, engine: item.engine, deviceProfile: item.device,
+          headless, environment: item.device ? "emulation" : headless ? "headless" : "headed", passed: false
+        }
+        report.rows.push(row)
+        try {
+          await exercise(item, origin, run, row, timeout)
+          row.passed = true
+          console.log(item.id, row.version, row.results.summary)
+        } catch (error) {
+          row.error = String(error).slice(0, 2500)
+          throw error
+        } finally {
+          await writeFile(output, JSON.stringify(report, null, 2) + "\n")
+        }
+      })
     }
-    console.log("Saved", output)
-  } finally {
-    server.close()
-    server.closeAllConnections()
-  }
+  })
 }

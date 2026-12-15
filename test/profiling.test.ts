@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
-import test from "node:test"
-import { Effect, Schema, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
 import { Game, Scene, Tick } from "arcadekit"
 import { Phase, System, World } from "arcadekit/ecs"
 import { Collisions, Profiler } from "arcadekit/inspector"
@@ -17,11 +17,8 @@ import { Race } from "../examples/multiplayer.ts"
 import { Drop, pegDrop } from "../examples/profiling.ts"
 import { Pause, Relay } from "../examples/relay.ts"
 
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("10 seconds")))
-
-test("a bounded, immutable window captures ordered spans without model, input or replay data", () =>
-  run(Effect.gen(function*() {
+it.live("a bounded, immutable window captures ordered spans without model, input or replay data", () =>
+  Effect.gen(function*() {
     const game = Game.fromScene(Couriers)
     const session = yield* Game.open(game, {})
     const tape = yield* Replay.record(session)
@@ -49,10 +46,10 @@ test("a bounded, immutable window captures ordered spans without model, input or
     yield* session.step()
     assert.deepEqual(report.ticks.map(t => t.tick), [2, 3])
     assert.equal((yield* Replay.verify(game, yield* tape.stop)).checkpoint, yield* session.checkpoint)
-  })))
+  }), 10000)
 
-test("skipped systems take no samples, failed transactions never publish", () =>
-  run(Effect.gen(function*() {
+it.live("skipped systems take no samples, failed transactions never publish", () =>
+  Effect.gen(function*() {
     const world = World.define({ components: [], systems: [
       System.define("Slow", { phase: Phase.gameplay, every: 2 }).make(() => {}),
       System.define("Disabled", { phase: Phase.cleanup, when: () => false }).make(() => {})
@@ -74,10 +71,10 @@ test("skipped systems take no samples, failed transactions never publish", () =>
     assert.deepEqual(report.ticks.map(t => t.scenes.flatMap(s => s.systems.map(system => system.name))), [[], ["Slow"]])
     assert.equal(report.summary.meanMs, 2)
     assert.equal(report.summary.p95Ms, 3)
-  })))
+  }), 10000)
 
-test("profile ownership, sampler failures, stop and scope exit are isolated per session", () =>
-  run(Effect.gen(function*() {
+it.live("profile ownership, sampler failures, stop and scope exit are isolated per session", () =>
+  Effect.gen(function*() {
     const session = yield* Game.open(Game.fromScene(Couriers), {})
     assert.ok((yield* Effect.flip(Profiler.attach(session, { maxTicks: 0 }))).cause instanceof RangeError)
     const broken = () => { throw new Error("missing platform metric") }
@@ -98,10 +95,10 @@ test("profile ownership, sampler failures, stop and scope exit are isolated per 
     yield* session.step()
     assert.equal(reads, 6)
     assert.deepEqual((yield* profile.snapshot).ticks, [])
-  })))
+  }), 10000)
 
-test("stacked scenes keep distinct instance spans, including the transition tick", () =>
-  run(Effect.gen(function*() {
+it.live("stacked scenes keep distinct instance spans, including the transition tick", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Relay, {})
     let now = 0
     const profile = yield* Profiler.attach(match, { now: () => ++now })
@@ -112,10 +109,10 @@ test("stacked scenes keep distinct instance spans, including the transition tick
     assert.deepEqual(ticks.map(t => [t.ms, t.scenes.map(s => [s.scene, s.instance])]), [
       [1, [["Lobby", 1]]], [2, [["Lobby", 1], ["Pause", 2]]]
     ])
-  })))
+  }), 10000)
 
-test("Rapier 2D history exposes solver lines and contacts without changing future checkpoints", () =>
-  run(Effect.gen(function*() {
+it.live("Rapier 2D history exposes solver lines and contacts without changing future checkpoints", () =>
+  Effect.gen(function*() {
     const { scene } = yield* Effect.provideService(landing, Physics2D.Engine, yield* Rapier2D.make(settings))
     const game = Game.fromScene(scene)
     const session = yield* Game.open(game, {})
@@ -138,10 +135,10 @@ test("Rapier 2D history exposes solver lines and contacts without changing futur
     const plain = yield* Game.open(game, {})
     for (let i = 0; i < 43; i++) yield* plain.step()
     assert.equal(yield* session.checkpoint, yield* plain.checkpoint)
-  })))
+  }), 10000)
 
-test("Rapier 3D exposes line pairs from a live board without retaining a native world in the report", () =>
-  run(Effect.gen(function*() {
+it.live("Rapier 3D exposes line pairs from a live board without retaining a native world in the report", () =>
+  Effect.gen(function*() {
     const { scene } = yield* Effect.provideService(dominoes, Physics3D.Engine, yield* Rapier3D.make(settings3D))
     const session = yield* Game.open(Game.fromScene(scene), {})
     const profile = yield* Profiler.attach(session)
@@ -153,10 +150,10 @@ test("Rapier 3D exposes line pairs from a live board without retaining a native 
     assert.ok(last.memory.bodies > 50)
     assert.ok(last.scenes[0]!.systems.some(s => s.name === "Rapier3D"))
     assert.doesNotMatch(JSON.stringify(last), /vertices|world|links/)
-  })))
+  }), 10000)
 
-test("transport wrappers count successful UTF-8 packets and pressure without exposing payloads", () =>
-  run(Effect.gen(function*() {
+it.live("transport wrappers count successful UTF-8 packets and pressure without exposing payloads", () =>
+  Effect.gen(function*() {
     const [one, two] = yield* Transport.pair()
     const traffic = Profiler.traffic()
     const link = traffic.wrap(one)
@@ -179,10 +176,10 @@ test("transport wrappers count successful UTF-8 packets and pressure without exp
     assert.doesNotMatch(JSON.stringify(report), /secret|🟠|again/)
     yield* link.close
     assert.equal((yield* Effect.flip(two.receive)).reason, "closed")
-  })))
+  }), 10000)
 
-test("server counters follow real wire traffic and only the corrected prediction is retained", () =>
-  run(Effect.gen(function*() {
+it.live("server counters follow real wire traffic and only the corrected prediction is retained", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, { match: "cup", seed: 99, confirmationDelay: 1 })
     let now = 0
     const profile = yield* Profiler.attach(server, { now: () => ++now })
@@ -208,10 +205,10 @@ test("server counters follow real wire traffic and only the corrected prediction
     assert.equal(report.network?.connections, 1)
     assert.equal(report.network?.queued, 0)
     assert.equal(yield* client.checkpoint, yield* server.checkpoint)
-  })))
+  }), 10000)
 
-test("predictions from before attachment and clear do not skew timing percentiles", () =>
-  run(Effect.gen(function*() {
+it.live("predictions from before attachment and clear do not skew timing percentiles", () =>
+  Effect.gen(function*() {
     const host = yield* Multiplayer.host(Race, {}, { match: "cup", seed: 42 })
     yield* host.step()
     let now = 0
@@ -226,10 +223,10 @@ test("predictions from before attachment and clear do not skew timing percentile
     const { ticks, summary } = yield* profile.snapshot
     assert.deepEqual(ticks.map(t => t.ms), [null, 1])
     assert.equal(summary.meanMs, 1)
-  })))
+  }), 10000)
 
-test("Peg Drop records an identical score and checkpoint through replay after a burst", () =>
-  run(Effect.gen(function*() {
+it.live("Peg Drop records an identical score and checkpoint through replay after a burst", () =>
+  Effect.gen(function*() {
     const scene = yield* pegDrop
     const game = Game.fromScene(scene)
     const session = yield* Game.open(game, {})
@@ -241,4 +238,4 @@ test("Peg Drop records an identical score and checkpoint through replay after a 
     const end = yield* Replay.verify(game, yield* tape.stop)
     assert.ok(end.state.model.score > 0)
     assert.equal(end.checkpoint, yield* session.checkpoint)
-  })))
+  }), 10000)

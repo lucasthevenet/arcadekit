@@ -1,4 +1,4 @@
-import test from "node:test"
+import { test } from "vitest"
 import assert from "node:assert/strict"
 import { Canvas } from "arcadekit/browser"
 import { Bounds2, Vec2 } from "arcadekit/math"

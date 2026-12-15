@@ -1,20 +1,18 @@
-import test from "node:test"
+import { it } from "@effect/vitest"
 import assert from "node:assert/strict"
-import { Effect, Latch, Stream, type Scope } from "effect"
+import { Effect, Latch, Stream } from "effect"
 import { Game, Scene } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 import { Rink } from "../examples/rink.ts"
 import { forecast, Forecast, type Route } from "../examples/commands.ts"
 
-const run = <E>(effect: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(effect).pipe(Effect.timeout("3 seconds")))
 function until(done: () => boolean) {
   return Effect.gen(function*() { while (!done()) yield* Effect.yieldNow })
 }
 
-test("a latest reply replaces uninterruptible work and maps typed errors", () => {
+it.live("a latest reply replaces uninterruptible work and maps typed errors", () => {
   const gate = Latch.makeUnsafe(), entered = Latch.makeUnsafe()
-  return run(Effect.gen(function*() {
+  return Effect.gen(function*() {
     const replies: string[] = []
     const owner = yield* Command.open<{ route: Route; weather: string }>(m => replies.push(m.weather))
     yield* owner.run(forecast("Marsh"))
@@ -30,10 +28,10 @@ test("a latest reply replaces uninterruptible work and maps typed errors", () =>
       yield* entered.open
       yield* gate.await
       return "obsolete"
-    }))))))
-})
+    })))))
+}, 3000)
 
-test("serial starts the next job after release, and overflow is explicit", () => run(Effect.gen(function*() {
+it.live("serial starts the next job after release, and overflow is explicit", () => Effect.gen(function*() {
   const trace: string[] = []
   const gate = Latch.makeUnsafe()
   const owner = yield* Command.open<string>(s => trace.push(s), { capacity: 2 })
@@ -49,9 +47,9 @@ test("serial starts the next job after release, and overflow is explicit", () =>
   yield* gate.open
   yield* until(() => trace.length === 6)
   assert.deepEqual(trace, ["start a", "a", "end a", "start b", "b", "end b"])
-})))
+}), 3000)
 
-test("bounded parallel execution, drop and keyed cancellation", () => run(Effect.gen(function*() {
+it.live("bounded parallel execution, drop and keyed cancellation", () => Effect.gen(function*() {
   let active = 0, high = 0, total = 0
   const owner = yield* Command.open<number>(() => { total++ })
   const gate = Latch.makeUnsafe()
@@ -71,9 +69,9 @@ test("bounded parallel execution, drop and keyed cancellation", () => run(Effect
   yield* gate.open
   yield* until(() => total === 8 && active === 0)
   assert.equal(high, 2)
-})))
+}), 3000)
 
-test("stable subscription keys retain one stream and release on removal", () => run(Effect.gen(function*() {
+it.live("stable subscription keys retain one stream and release on removal", () => Effect.gen(function*() {
   let release = 0
   const received: number[] = []
   const owner = yield* Command.open<number>(n => received.push(n))
@@ -91,9 +89,9 @@ test("stable subscription keys retain one stream and release on removal", () => 
   yield* owner.stop
   assert.deepEqual(received, [1, 3])
   assert.equal(release, 2)
-})))
+}), 3000)
 
-test("scene replacement retires the previous owner even for the same scene type", () => run(Effect.gen(function*() {
+it.live("scene replacement retires the previous owner even for the same scene type", () => Effect.gen(function*() {
   const owners: Command.Owner<number>[] = []
   const game = Game.make({ name: "Menus", initial: Rink, scenes: [Rink] }).pipe(
     Game.withPreparation(Scene.resources(Rink, () => Effect.gen(function*() {
@@ -111,4 +109,4 @@ test("scene replacement retires the previous owner even for the same scene type"
   }
   assert.equal(yield* owners[0]!.pending, 0)
   assert.equal(yield* owners[1]!.pending, 1)
-})))
+}), 3000)

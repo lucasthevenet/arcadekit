@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import { Deferred, Effect, Fiber, Schema, type Scope, Stream } from "effect"
+import { it } from "@effect/vitest"
+import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { Game, Input, Policy, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Query, World } from "arcadekit/ecs"
@@ -8,8 +8,6 @@ import { Body, Physics2D, Rapier2D, Shape } from "arcadekit/physics2d"
 import { Replay } from "arcadekit/replay"
 import { Dash, Dashed, Race, Track } from "../examples/multiplayer.ts"
 
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("10 seconds")))
 const options = { match: "one", seed: 17 }
 const pair = Effect.gen(function*() {
   const host = yield* Multiplayer.host(Race, {}, options)
@@ -19,8 +17,8 @@ const pair = Effect.gen(function*() {
   return { host, coral, mint }
 })
 
-test("late inputs replace only the dependent suffix and matching actual controls pin their tick", () =>
-  run(Effect.gen(function*() {
+it.effect("late inputs replace only the dependent suffix and matching actual controls pin their tick", () =>
+  Effect.gen(function*() {
     const { host, coral, mint } = yield* pair
     const first = yield* mint.step({ input: { move: 1 }, commands: ["dash"] })
     const second = yield* mint.step()
@@ -48,10 +46,10 @@ test("late inputs replace only the dependent suffix and matching actual controls
     assert.equal((yield* host.receive("mint", second.packet))._tag, "Stale")
     assert.equal((yield* coral.receive(firstFrame))._tag, "Stale")
     assert.ok((yield* Effect.flip(host.confirm())) instanceof Multiplayer.NothingToConfirm)
-  })))
+  }), 10000)
 
-test("matching inputs reuse predictions, commands last one tick and reordering waits for a contiguous prefix", () =>
-  run(Effect.gen(function*() {
+it.effect("matching inputs reuse predictions, commands last one tick and reordering waits for a contiguous prefix", () =>
+  Effect.gen(function*() {
     const { host, coral, mint } = yield* pair
     const one = yield* coral.step({ input: { move: 1 }, commands: ["dash"] })
     const two = yield* coral.step({ input: { move: 1 } })
@@ -78,10 +76,10 @@ test("matching inputs reuse predictions, commands last one tick and reordering w
     assert.equal(forecast.frame.input.coral, 1)
     assert.equal(forecast.frame.receipts.length, 0)
     assert.deepEqual(forecast.frame.state.model, (yield* host.step()).frame.state.model)
-  })))
+  }), 10000)
 
-test("deterministic packet jitter converges against an independent in-order simulation and identical replay", () =>
-  run(Effect.gen(function*() {
+it.effect("deterministic packet jitter converges against an independent in-order simulation and identical replay", () =>
+  Effect.gen(function*() {
     const { host, coral, mint } = yield* pair
     const authority = yield* Replay.record(host)
     const observed = yield* Replay.record(coral)
@@ -118,10 +116,10 @@ test("deterministic packet jitter converges against an independent in-order simu
     assert.equal(tape.ticks.length, 180)
     assert.equal((yield* Replay.verify(Race.game, tape)).checkpoint, Track.checkpoint(reference))
     assert.ok((yield* coral.read(s => s.rollbacks)) > 0)
-  })))
+  }), 10000)
 
-test("only confirmed events reach streams and only the host runs policies, even after multiple rewinds", () =>
-  run(Effect.gen(function*() {
+it.effect("only confirmed events reach streams and only the host runs policies, even after multiple rewinds", () =>
+  Effect.gen(function*() {
     const delivered: unknown[] = []
     const done = yield* Deferred.make<void>()
     const policy = Policy.on(Track, Dashed).make(({ event, confirmation }) => Effect.gen(function*() {
@@ -164,10 +162,10 @@ test("only confirmed events reach streams and only the host runs policies, even 
     const receipts = (yield* tape.stop).ticks[0]!.frames[0]!.receipts
     assert.deepEqual(receipts.map(r => r._tag), ["Accepted", "Accepted", "Rejected"])
     assert.equal(yield* mint.checkpoint, yield* host.checkpoint)
-  })))
+  }), 10000)
 
-test("window limits, invalid wire values, spoofed senders, stale sessions and conflicting resends", () =>
-  run(Effect.gen(function*() {
+it.effect("window limits, invalid wire values, spoofed senders, stale sessions and conflicting resends", () =>
+  Effect.gen(function*() {
     const host = yield* Multiplayer.host(Race, {}, { ...options, maxPrediction: 2 })
     const snapshot = yield* host.snapshot
     const client = yield* Multiplayer.client(Race, "mint", snapshot, { maxPrediction: 2 })
@@ -211,10 +209,10 @@ test("window limits, invalid wire values, spoofed senders, stale sessions and co
     assert.ok((yield* Effect.flip(host.receive("mint", packet))) instanceof Game.Closed)
     assert.ok((yield* Effect.flip(host.confirm())) instanceof Game.Closed)
     assert.ok((yield* Effect.flip(host.snapshot)) instanceof Game.Closed)
-  })))
+  }), 10000)
 
-test("a bad hash in a buffered frame cannot partially confirm a prefix or poison a retransmission", () =>
-  run(Effect.gen(function*() {
+it.effect("a bad hash in a buffered frame cannot partially confirm a prefix or poison a retransmission", () =>
+  Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, { ...Race, hashInterval: 2 })
     const host = yield* Multiplayer.host(rules, {}, options)
     const client = yield* Multiplayer.client(rules, "coral", yield* host.snapshot)
@@ -238,10 +236,10 @@ test("a bad hash in a buffered frame cannot partially confirm a prefix or poison
     yield* client.receive(second)
     assert.equal(yield* client.checkpoint, yield* host.checkpoint)
     assert.equal((yield* tape.stop).endTick, 2)
-  })))
+  }), 10000)
 
-test("late thrust rewinds ECS columns, solver bytes and contact history in Rapier", () =>
-  run(Effect.gen(function*() {
+it.effect("late thrust rewinds ECS columns, solver bytes and contact history in Rapier", () =>
+  Effect.gen(function*() {
     const engine = yield* Physics2D.Engine
     const balls = Query.make({ read: { body: Body.Config, pose: Body.Pose } })
     const ball = Body.dynamic({ shape: Shape.circle(0.25) })
@@ -289,10 +287,10 @@ test("late thrust rewinds ECS columns, solver bytes and contact history in Rapie
     assert.equal(yield* left.checkpoint, expected)
     assert.equal(yield* host.checkpoint, expected)
     assert.equal((yield* Replay.verify(rules.game, yield* replay.stop)).checkpoint, expected)
-  }).pipe(Effect.provide(Rapier2D.layer(Physics2D.define({ substeps: 2, events: true }))))))
+  }).pipe(Effect.provide(Rapier2D.layer(Physics2D.define({ substeps: 2, events: true })))), 10000)
 
-test("a failed resimulation publishes no partial prediction and leaves the tick open for another input", () =>
-  run(Effect.gen(function*() {
+it.effect("a failed resimulation publishes no partial prediction and leaves the tick open for another input", () =>
+  Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, {
       ...Race,
       batch: context => {
@@ -313,10 +311,10 @@ test("a failed resimulation publishes no partial prediction and leaves the tick 
     assert.equal(yield* host.read(s => s.rollbacks), 0)
     yield* host.receive("mint", (yield* good.step({ input: { move: -1 } })).packet)
     assert.equal(yield* host.read(s => s.predicted.model.mint), -2)
-  })))
+  }), 10000)
 
-test("policy backpressure refuses confirmation without losing the frame", () =>
-  run(Effect.gen(function*() {
+it.effect("policy backpressure refuses confirmation without losing the frame", () =>
+  Effect.gen(function*() {
     const started = yield* Deferred.make<void>()
     const resume = yield* Deferred.make<void>()
     const finished = yield* Deferred.make<void>()
@@ -342,10 +340,10 @@ test("policy backpressure refuses confirmation without losing the frame", () =>
     yield* Deferred.await(finished)
     yield* host.confirm()
     assert.equal(yield* host.read(s => s.confirmed), frame.frame.state)
-  })))
+  }), 10000)
 
-test("prepared scenes, command codecs and custom prediction work across a join without replaying commands", () =>
-  run(Effect.gen(function*() {
+it.effect("prepared scenes, command codecs and custom prediction work across a join without replaying commands", () =>
+  Effect.gen(function*() {
     const Counter = Scene.define({
       name: "Counter", model: Schema.Int, prepared: Schema.Int, clock: Tick.fixed(30),
       input: { total: Input.axis() }
@@ -369,10 +367,10 @@ test("prepared scenes, command codecs and custom prediction work across a join w
     assert.equal((yield* late.step()).frame.state.model, 13)
     assert.equal((yield* host.step()).frame.state.model, 13)
     assert.equal(yield* host.read(s => s.confirmed.randomState), 7)
-  })))
+  }), 10000)
 
-test("a client with divergent rules detects drift and can rejoin from a fresh host snapshot", () =>
-  run(Effect.gen(function*() {
+it.effect("a client with divergent rules detects drift and can rejoin from a fresh host snapshot", () =>
+  Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, { ...Race, hashInterval: 1 })
     const drift = Multiplayer.define(Race.game, { ...rules, batch: () => ({ input: { coral: -1 } }) })
     const host = yield* Multiplayer.host(rules, {}, options)
@@ -387,10 +385,10 @@ test("a client with divergent rules detects drift and can rejoin from a fresh ho
     yield* host.step()
     yield* replacement.receive(yield* host.confirm())
     assert.equal(yield* replacement.checkpoint, yield* host.checkpoint)
-  })))
+  }), 10000)
 
-test("network rules must be synchronous and predicted controls use wire number semantics", () =>
-  run(Effect.gen(function*() {
+it.effect("network rules must be synchronous and predicted controls use wire number semantics", () =>
+  Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, {
       ...Race, predict: () => ({ move: -0 }), batch: ({ players }) => ({
         input: { coral: Object.is(players.coral.input.move, -0) ? 1 : 0 }
@@ -402,4 +400,4 @@ test("network rules must be synchronous and predicted controls use wire number s
     const session = yield* Multiplayer.host(bad, {}, options)
     assert.ok((yield* Effect.flip(session.step())) instanceof Game.TickFailed)
     assert.equal(yield* session.read(s => s.predicted.tick), 0)
-  })))
+  }), 10000)

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Event, Game, Scene, Tick } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
@@ -25,7 +25,7 @@ const duty = Statechart.make({
 })
 const decodeMode = Schema.decodeUnknownSync(duty.schema)
 
-test("statecharts descend to the initial leaf, try guards in order and bubble unmatched events", () => {
+it("statecharts descend to the initial leaf, try guards in order and bubble unmatched events", () => {
   const start = duty.initial()
   assert.ok(duty.matches(start, "Working") && duty.matches(start, "Patrol") && duty.matches(start, "Look"))
   assert.equal(duty.matches(start, "Move"), false)
@@ -50,7 +50,7 @@ test("statecharts descend to the initial leaf, try guards in order and bubble un
   assert.ok(Object.isFrozen(start.parents[0]) && Object.isFrozen(change.entered))
 })
 
-test("parent timers survive sibling switches, checkpoints and independent branches", () => {
+it("parent timers survive sibling switches, checkpoints and independent branches", () => {
   const one = duty.step(duty.initial()).state
   const move = duty.send(one, new Alert({ level: 2 })).state
   const two = duty.step(move).state
@@ -76,7 +76,7 @@ test("parent timers survive sibling switches, checkpoints and independent branch
   assert.throws(() => duty.send(one, { _tag: "Alert", level: NaN }))
 })
 
-test("a simultaneous child timeout wins, then the overdue parent fires on the next tick", () => {
+it("a simultaneous child timeout wins, then the overdue parent fires on the next tick", () => {
   const chart = Statechart.make({
     name: "Shift", initial: "Day",
     states: {
@@ -90,7 +90,7 @@ test("a simultaneous child timeout wins, then the overdue parent fires on the ne
   assert.equal(chart.step(first.state).state.value, "Night")
 })
 
-test("malformed statecharts and dynamic handler errors fail at the boundary", () => {
+it("malformed statecharts and dynamic handler errors fail at the boundary", () => {
   const compile = (states: object) => Statechart.make({ name: "X", initial: "A", events: [Wake], states: states as never })
   for (const states of [
     {}, { A: { parent: "Missing" } }, { A: { initial: "A" } }, { A: {}, B: { parent: "A" } },
@@ -114,7 +114,7 @@ const work = Behavior.tree({
 ))
 const newWorker = () => work.initial({ count: 0, paid: 0 })
 
-test("sequences resume a wait without repeating prior actions and start fresh after completion", () => {
+it("sequences resume a wait without repeating prior actions and start fresh after completion", () => {
   const start = newWorker()
   const one = work.step(start, false)
   assert.equal(one.status, "Running")
@@ -136,7 +136,7 @@ test("sequences resume a wait without repeating prior actions and start fresh af
   assert.ok(Object.isFrozen(three.state.board) && Object.isFrozen(three.visited))
 })
 
-test("priority interrupts an entire branch, forgets its cursor and preserves board changes", () => {
+it("priority interrupts an entire branch, forgets its cursor and preserves board changes", () => {
   const prior = work.step(newWorker(), false).state
   const interrupted = work.step(prior, true)
   assert.equal(interrupted.interrupted, "Sort")
@@ -153,7 +153,7 @@ test("priority interrupts an entire branch, forgets its cursor and preserves boa
   assert.equal(work.step(prior, false).state.elapsed, 2)
 })
 
-test("selectors remember their child and actions see prior writes, including failures", () => {
+it("selectors remember their child and actions see prior writes, including failures", () => {
   const tree = Behavior.tree({ name: "Counter", board: Schema.Int, input: Schema.Boolean }, b =>
     b.selector(
       b.condition("Shortcut", ({ input }) => input),
@@ -172,7 +172,7 @@ test("selectors remember their child and actions see prior writes, including fai
   assert.deepEqual(tree.step(third.state, true).visited, ["Shortcut"])
 })
 
-test("guards can abort running work and the completed sibling starts a fresh cursor", () => {
+it("guards can abort running work and the completed sibling starts a fresh cursor", () => {
   const tree = Behavior.tree({ name: "Gate", board: Schema.Int, input: Schema.Boolean }, b =>
     b.sequence(b.when(({ input }) => input, b.wait("Gate", 1)), b.wait("Finish", 2)))
   const one = tree.step(tree.initial(0), true)
@@ -185,7 +185,7 @@ test("guards can abort running work and the completed sibling starts a fresh cur
   assert.equal(complete.state.elapsed, 1)
 })
 
-test("snapshots support transformed boards and reject bad leaf names, elapsed ticks and inputs", () => {
+it("snapshots support transformed boards and reject bad leaf names, elapsed ticks and inputs", () => {
   const tree = Behavior.tree({ name: "Timer", board: Schema.FiniteFromString }, b => b.wait("Sleep", 2))
   const one = tree.step(tree.initial(7)).state
   const encoded = Schema.encodeSync(tree.schema)(one)
@@ -202,7 +202,7 @@ test("snapshots support transformed boards and reject bad leaf names, elapsed ti
   assert.throws(() => condition.step({ ...condition.initial(0), active: "Test", elapsed: 1 }))
 })
 
-test("invalid trees, asynchronous actions and invalid board updates are rejected", () => {
+it("invalid trees, asynchronous actions and invalid board updates are rejected", () => {
   const spec = { name: "Runner", board: Schema.Int }
   assert.throws(() => Behavior.tree(spec, b => b.wait("Short", 0)))
   assert.throws(() => Behavior.tree(spec, b => b.selector(b.wait("X", 1), b.wait("X", 2))))
@@ -217,7 +217,7 @@ test("invalid trees, asynchronous actions and invalid board updates are rejected
   assert.throws(() => asyncGuard.step(asyncGuard.initial(0)), /boolean/)
 })
 
-test("agents sharing a tree keep independent ECS cursors after checkpoint and restore", async () => {
+it.effect("agents sharing a tree keep independent ECS cursors after checkpoint and restore", () => Effect.gen(function*() {
   const Brain = Component.value("Brain", work.schema)
   const Mode = Component.value("Mode", duty.schema)
   const Worker = Prefab.make("Worker", { brain: Brain, mode: Mode })
@@ -240,7 +240,7 @@ test("agents sharing a tree keep independent ECS cursors after checkpoint and re
   })
   const first = factory.step(factory.initial({})).state
   const saved = factory.checkpoint(first)
-  let restored = await Effect.runPromise(factory.restore(saved))
+  let restored = yield* factory.restore(saved)
   let live = first
   for (let i = 0; i < 5; i++) {
     live = factory.step(live).state
@@ -252,9 +252,9 @@ test("agents sharing a tree keep independent ECS cursors after checkpoint and re
     assert.equal(row.brain.board.paid, row.entity.index % 2 ? 2 : 1)
   }
   assert.equal(factory.checkpoint(first), saved)
-})
+}))
 
-test("retargeting mid-gather cancels that wait and carrying keeps its load through rain", () => {
+it("retargeting mid-gather cancels that wait and carrying keeps its load through rain", () => {
   let state = Meadow.initial({})
   for (let i = 0; i < 95; i++) state = Meadow.step(state).state
   assert.equal(state.model.bee.active, "Gather")
@@ -276,8 +276,8 @@ test("retargeting mid-gather cancels that wait and carrying keeps its load throu
   assert.equal(state.model.flower, 2)
 })
 
-test("late rain rolls a predicted harvest back and matches an in-order scene and client", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("late rain rolls a predicted harvest back and matches an in-order scene and client", () =>
+  Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Meadow), {
       players: ["keeper"], input: {}, command: Schema.Literal("rain"),
       batch: ({ players }) => ({ actions: players.keeper.commands.map(() => new Weather()) })
@@ -307,4 +307,4 @@ test("late rain rolls a predicted harvest back and matches an in-order scene and
     assert.equal(expected.model.bee.board.nectar, null)
     assert.equal(yield* host.checkpoint, Meadow.checkpoint(expected))
     assert.equal(yield* client.checkpoint, yield* host.checkpoint)
-  }))))
+  }))

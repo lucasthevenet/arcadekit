@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Game, Input, Route, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
@@ -13,7 +13,7 @@ const payload = (x = 0) => ({ position: { x, y: 8 }, velocity: { x: 1, y: -1 }, 
 const send = () => new Dispatch({ parcel: "a", speed: 3 })
 const blank = { name: "Test", clock: Tick.fixed(60), model: Schema.Struct({}) }
 
-test("decision facts spawn before motion, system facts drive the model and the existing story cursor", () => {
+it("decision facts spawn before motion, system facts drive the model and the existing story cursor", () => {
   const story = Story.start(Couriers, {})
   story.send(new Dispatch({ parcel: "a", speed: 0 })).step().rejected(new InvalidSpeed())
   assert.equal(story.state.world.size, 0)
@@ -26,8 +26,8 @@ test("decision facts spawn before motion, system facts drive the model and the e
   assert.ok(Object.isFrozen(parcel!.cargo))
 })
 
-test("a system fact can route a live game, and a replacement owns a fresh world", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a system fact can route a live game, and a replacement owns a fresh world", () =>
+  Effect.gen(function*() {
     const done = Scene.define({ ...blank, name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
       .logic({ init: () => ({}) })
     const game = Game.make({
@@ -49,9 +49,9 @@ test("a system fact can route a live game, and a replacement owns a fresh world"
     assert.equal(again.name, "Couriers")
     assert.equal(again.state.world.size, 1)
     assert.equal(again.state.world.has(id), false)
-  }))))
+  }))
 
-test("entity identity is world-local, generation-safe and stable across immutable snapshots", () => {
+it("entity identity is world-local, generation-safe and stable across immutable snapshots", () => {
   const start = Course.initial(w => { w.spawn(Courier, payload()) })
   const a = start.rows(Movers)[0]!.entity
   const other = Course.initial(w => { w.spawn(Courier, payload()) })
@@ -89,7 +89,7 @@ test("entity identity is world-local, generation-safe and stable across immutabl
   assert.equal(World.diff(start, start, Movers).changed.length, 0)
 })
 
-test("same-phase structural changes wait for the barrier and later phases see them", () => {
+it("same-phase structural changes wait for the barrier and later phases see them", () => {
   const observed: number[] = []
   const Active = Query.make({ with: [Position, Velocity], without: [Frozen] })
   const Mark = System.define("Mark", { phase: Phase.intent, commands: true, query: Active })
@@ -111,7 +111,7 @@ test("same-phase structural changes wait for the barrier and later phases see th
   assert.equal(state.world.count(Movers), 0)
 })
 
-test("resource access, sparse values, inputs, frequency and system order are explicit", () => {
+it("resource access, sparse values, inputs, frequency and system order are explicit", () => {
   const Total = Resource.make("Total", Schema.Int, () => 0)
   const input = { boost: Input.button() }
   const Multiply = System.define("Multiply", {

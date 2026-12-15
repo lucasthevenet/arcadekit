@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import { Deferred, Effect, Schema, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Deferred, Effect, Schema } from "effect"
 import { Action, Event, Game, Input, Policy, Route, Scene, Tick } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Couriers, Dispatch, Packages } from "../examples/couriers.ts"
@@ -8,12 +8,10 @@ import { Boost, Boosted, CoolingDown, Finished, Race } from "../examples/race.ts
 import { Continue, Lobby, Pause, Relay, RunRequested, Start } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("5 seconds")))
 const practice = Game.fromScene(Race)
 
-test("record, encode, verify and seek preserve ordered facts, rejections, inputs and policy isolation", () =>
-  run(Effect.gen(function*() {
+it.effect("record, encode, verify and seek preserve ordered facts, rejections, inputs and policy isolation", () =>
+  Effect.gen(function*() {
     let published = 0
     const finished = yield* Deferred.make<void>()
     const game = practice.pipe(Game.withPolicy(Policy.on(Race, Finished).make(() => Effect.gen(function*() {
@@ -59,7 +57,7 @@ test("record, encode, verify and seek preserve ordered facts, rejections, inputs
     assert.ok((yield* Effect.flip(Replay.verify(game, tape, { build: "other" }))) instanceof Replay.InvalidReplay)
     assert.ok((yield* Effect.flip(Replay.seek(game, tape, 77, options))) instanceof Replay.InvalidReplay)
     assert.ok((yield* Effect.flip(Replay.verify(Game.fromScene(Rink), tape, options))) instanceof Replay.InvalidReplay)
-  })))
+  }), 5000)
 
 class Jumped extends Event.make("Jumped", { amount: Schema.NumberFromString }) {}
 class Jump extends Action.make("Jump", { input: { amount: Schema.NumberFromString }, events: [Jumped] }) {}
@@ -79,8 +77,8 @@ function jumper(change: "model" | "event" | "throw" | "none" = "none") {
   }))
 }
 
-test("the first divergence names the field and tick even when later checkpoints match their own hashes", () =>
-  run(Effect.gen(function*() {
+it.effect("the first divergence names the field and tick even when later checkpoints match their own hashes", () =>
+  Effect.gen(function*() {
     const game = jumper()
     const live = yield* Game.open(game, {}, { seed: 55 })
     const recorder = yield* Replay.record(live, { checkpointInterval: 5 })
@@ -112,10 +110,10 @@ test("the first divergence names the field and tick even when later checkpoints 
     assert.equal(bug.scene, "Jumper")
     // A bounded seek executes only the tail after the nearest earlier anchor.
     assert.equal((yield* Replay.seek(jumper("throw"), tape, 12)).checkpoint, yield* live.checkpoint)
-  })))
+  }), 5000)
 
-test("a bounded recorder rotates whole intervals, owns immutable snapshots and detaches on scope close", () =>
-  run(Effect.gen(function*() {
+it.effect("a bounded recorder rotates whole intervals, owns immutable snapshots and detaches on scope close", () =>
+  Effect.gen(function*() {
     const game = Game.fromScene(Rink)
     const live = yield* Game.open(game, {})
     for (let i = 0; i < 5; i++) yield* live.step()
@@ -137,10 +135,10 @@ test("a bounded recorder rotates whole intervals, owns immutable snapshots and d
     assert.equal((yield* recorder.stop).endTick, 15)
     assert.ok((yield* Effect.flip(Replay.record(live, { maxTicks: 0 }))) instanceof Replay.RecordingError)
     assert.ok((yield* Effect.flip(Replay.record(live, { maxTicks: 2, checkpointInterval: 3 }))) instanceof Replay.RecordingError)
-  })))
+  }), 5000)
 
-test("composed playback checks routed requests, active siblings, sleeping layers and the original match clock", () =>
-  run(Effect.gen(function*() {
+it.effect("composed playback checks routed requests, active siblings, sleeping layers and the original match clock", () =>
+  Effect.gen(function*() {
     const game = Game.make({ ...Relay.definition, scenes: [...Relay.definition.scenes, Rink] })
     const live = yield* Game.open(game, {}, { seed: 99 })
     const recorder = yield* Replay.record(live, { checkpointInterval: 3 })
@@ -172,10 +170,10 @@ test("composed playback checks routed requests, active siblings, sleeping layers
     assert.ok(mismatch instanceof Replay.Diverged)
     assert.equal(mismatch.tick, 1)
     assert.deepEqual(mismatch.path, ["route"])
-  })))
+  }), 5000)
 
-test("async preparations replay at the recorded boundary without I/O, including failed and superseded requests", () =>
-  run(Effect.gen(function*() {
+it.effect("async preparations replay at the recorded boundary without I/O, including failed and superseded requests", () =>
+  Effect.gen(function*() {
     const gate = yield* Deferred.make<void>()
     const Course = Scene.define({
       name: "Course", clock: Tick.fixed(60), props: Schema.Struct({ index: Schema.NumberFromString }),
@@ -234,10 +232,10 @@ test("async preparations replay at the recorded boundary without I/O, including 
     assert.deepEqual((yield* alternate.step()).state.current.state.model, { x: 6 })
     assert.equal(requests, 3)
     assert.equal(resources, 1)
-  })))
+  }), 5000)
 
-test("corrupt ticks, unknown actions and mismatched checkpoints report typed errors", () =>
-  run(Effect.gen(function*() {
+it.effect("corrupt ticks, unknown actions and mismatched checkpoints report typed errors", () =>
+  Effect.gen(function*() {
     const live = yield* Game.open(practice, { runId: "bad" })
     const recorder = yield* Replay.record(live, { checkpointInterval: 2 })
     yield* live.send(new Boost())
@@ -262,10 +260,10 @@ test("corrupt ticks, unknown actions and mismatched checkpoints report typed err
       assert.ok(error instanceof Replay.InvalidReplay)
       assert.equal(error.tick, 1)
     }
-  })))
+  }), 5000)
 
-test("failed ticks and queued actions never enter the recording, and capture failures stay outside gameplay", () =>
-  run(Effect.gen(function*() {
+it.effect("failed ticks and queued actions never enter the recording, and capture failures stay outside gameplay", () =>
+  Effect.gen(function*() {
     const live = yield* Game.open(jumper("throw"), {})
     const recorder = yield* Replay.record(live)
     for (let i = 1; i <= 3; i++) yield* live.step()
@@ -282,10 +280,10 @@ test("failed ticks and queued actions never enter the recording, and capture fai
     assert.equal((yield* match.step()).state.model.x, Infinity)
     assert.equal((yield* Effect.flip(bad.stop)).tick, 1)
     assert.equal((yield* match.step()).state.tick, 2)
-  })))
+  }), 5000)
 
-test("snapshot and recording comparisons use canonical field order and identify the earliest differing input", () =>
-  run(Effect.gen(function*() {
+it.effect("snapshot and recording comparisons use canonical field order and identify the earliest differing input", () =>
+  Effect.gen(function*() {
     const game = Game.fromScene(Rink)
     const original = yield* Game.open(game, {})
     const other = yield* Game.open(game, {})
@@ -316,10 +314,10 @@ test("snapshot and recording comparisons use canonical field order and identify 
     member.checkpoint = JSON.stringify({ ...JSON.parse(member.checkpoint), randomState: 1 })
     assert.deepEqual(Snapshot.diff(stack, JSON.stringify(data))?.path,
       ["layers", 0, "members", 0, "checkpoint", "randomState"])
-  })))
+  }), 5000)
 
-test("full world tracing pinpoints an individual ECS field and replays through entity retirement", () =>
-  run(Effect.gen(function*() {
+it.effect("full world tracing pinpoints an individual ECS field and replays through entity retirement", () =>
+  Effect.gen(function*() {
     const game = Game.fromScene(Couriers)
     const live = yield* Game.open(game, {})
     const recorder = yield* Replay.record(live, { worlds: "full", checkpointInterval: 3 })
@@ -341,4 +339,4 @@ test("full world tracing pinpoints an individual ECS field and replays through e
     assert.equal(error.tick, 2)
     assert.deepEqual(error.path, ["state", "world", "rows", 0, 0, 1, "x"])
     assert.equal(error.actual, 4)
-  })))
+  }), 5000)

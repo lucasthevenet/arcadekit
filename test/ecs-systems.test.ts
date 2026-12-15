@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Game, Input, Scene, Tick } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
@@ -11,7 +11,7 @@ const data = (x: number) => ({ p: { x, y: -x }, v: { x: 1, y: 2 } })
 const components = [Position, Velocity, Frozen] as const
 const spec = { phase: Phase.motion, query: Movers } as const
 
-test("compilation orders phases and dependencies and rejects ambiguous schedules", () => {
+it("compilation orders phases and dependencies and rejects ambiguous schedules", () => {
   const later = System.define("Later", spec).make(() => {})
   const third = System.define("Third", spec).make(() => {})
   const cleanup = System.define("Cleanup", { phase: Phase.cleanup }).make(() => {})
@@ -36,7 +36,7 @@ test("compilation orders phases and dependencies and rejects ambiguous schedules
   assert.throws(() => Query.make({ read: { entity: Velocity } }), /alias/)
 })
 
-test("systems must declare compatible scene inputs and facts", () => {
+it("systems must declare compatible scene inputs and facts", () => {
   const event = System.define("Emit", { phase: Phase.commit, events: [Delivered] }).make(() => {})
   const drive = System.define("Drive", { phase: Phase.input, input: { x: Input.axis() } }).make(() => {})
   const init = () => ({})
@@ -48,7 +48,7 @@ test("systems must declare compatible scene inputs and facts", () => {
   }).logic({ init }), /incompatible input/)
 })
 
-test("rows, resources, commands, and scene writers expire and no read aliases allow writes", () => {
+it("rows, resources, commands, and scene writers expire and no read aliases allow writes", () => {
   const global = Resource.make("Global", Schema.Int, () => 2)
   const captured: Array<() => unknown> = []
   const inspect = System.define("Inspect", { ...spec, read: { n: global }, commands: true }).make($ => {
@@ -73,7 +73,7 @@ test("rows, resources, commands, and scene writers expire and no read aliases al
   assert.equal(frame.state.world.rows(Movers)[0]!.p.x, 2)
 })
 
-test("chunk and row kernels agree on holes, multiple blocks and a tail without exposing live buffers", () => {
+it("chunk and row kernels agree on holes, multiple blocks and a tail without exposing live buffers", () => {
   let leaked: Int32Array | undefined
   let readEntity: (() => unknown) | undefined
   const bulk = System.define("Bulk", spec).make(({ rows }) => {
@@ -118,7 +118,7 @@ test("chunk and row kernels agree on holes, multiple blocks and a tail without e
   assert.equal(result[1]!.vel.x, 1)
 })
 
-test("a throwing kernel leaves no partial updates and the session keeps its last checkpoint", async () => {
+it.effect("a throwing kernel leaves no partial updates and the session keeps its last checkpoint", () => Effect.gen(function*() {
   const broken = System.define("Break", spec).make(({ rows }) => {
     rows.forEach(({ p }) => { p.x++ })
     throw new Error("simulated failure")
@@ -131,16 +131,16 @@ test("a throwing kernel leaves no partial updates and the session keeps its last
   const saved = scene.checkpoint(initial)
   assert.throws(() => scene.step(initial), /simulated failure/)
   assert.equal(scene.checkpoint(initial), saved)
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const match = yield* Game.open(Game.fromScene(scene), {})
     const error = yield* Effect.flip(match.step())
     assert.ok(error instanceof Game.TickFailed)
     assert.equal(yield* match.checkpoint, saved)
     assert.equal(yield* Effect.flip(match.awaitExit), error)
-  })))
-})
+  }))
+}))
 
-test("packed fields validate on ingestion, and invalid runtime callbacks cannot bypass synchrony", () => {
+it("packed fields validate on ingestion, and invalid runtime callbacks cannot bypass synchrony", () => {
   const Flags = Component.struct("Flags", { n: Field.u8(), x: Field.f32() })
   const Bits = Prefab.make("Bits", { flags: Flags, frozen: Frozen })
   const world = World.define({ components: [Flags, Frozen] })
@@ -157,7 +157,7 @@ test("packed fields validate on ingestion, and invalid runtime callbacks cannot 
   assert.throws(() => bad.step(bad.initial({})), /synchronous/)
 })
 
-test("late facts observe a frozen gameplay model and cannot hide an asynchronous step", () => {
+it("late facts observe a frozen gameplay model and cannot hide an asynchronous step", () => {
   const late = System.define("Late", { phase: Phase.cleanup, events: [Delivered] }).make(({ emit, tick }) => {
     emit(new Delivered({ parcel: "box", tick }))
   })
@@ -182,7 +182,7 @@ test("late facts observe a frozen gameplay model and cannot hide an asynchronous
   assert.throws(() => bad.step(bad.initial({})), /synchronous/)
 })
 
-test("packed chunks use native integer widths and reject non-finite float writes atomically", () => {
+it("packed chunks use native integer widths and reject non-finite float writes atomically", () => {
   const Signal = Component.struct("Signal", { sequence: Field.u8(), level: Field.f32(), ["__proto__"]: Field.i16() })
   const Sample = Prefab.make("Sample", { signal: Signal })
   const signals = Query.make({ write: { s: Signal } })

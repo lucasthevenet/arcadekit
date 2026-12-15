@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { Profiler } from "arcadekit/inspector"
 import { budgets, sampler, violations, type Measurement } from "./production/metrics.ts"
@@ -26,7 +26,7 @@ function report(ticks: Profiler.Tick[], frames: Profiler.Frame[], sampleErrors =
   }
 }
 
-test("load sampler counts overlapping histories, redraws and catch-up frames exactly once", () => {
+it("load sampler counts overlapping histories, redraws and catch-up frames exactly once", () => {
   const stream = sampler(96)
   const first = frame(96, 0, null)
   const catchUp = frame(98, 2, 33, 1)
@@ -42,7 +42,7 @@ test("load sampler counts overlapping histories, redraws and catch-up frames exa
   })
 })
 
-test("full-run percentiles use every sample, including tails from short periods", () => {
+it("full-run percentiles use every sample, including tails from short periods", () => {
   const stream = sampler(0)
   const first = frame(1, 1, 1100)
   stream.capture(report([tick(1, 90)], [first]), 1100)
@@ -56,7 +56,7 @@ test("full-run percentiles use every sample, including tails from short periods"
   assert.ok(violations(total, 1).includes("Display stalled for over one second"))
 })
 
-test("missing ticks, history rollover, sampling errors and display mismatches invalidate a run", () => {
+it("missing ticks, history rollover, sampling errors and display mismatches invalidate a run", () => {
   const stream = sampler(0)
   const start = frame(1, 1, null)
   stream.capture(report([tick(1)], [start]), 16)
@@ -74,7 +74,7 @@ const period: Measurement = {
   p95StepMs: 2, p95DrawMs: 1, peakEntities: 105, peakWorldBytes: 72_000, heapUsed: null
 }
 
-test("performance limits reject incomplete and invalid data and bound active work independently", () => {
+it("performance limits reject incomplete and invalid data and bound active work independently", () => {
   assert.deepEqual(violations(period, 1), [])
   for (const invalid of [
     { ticks: 56 }, { dropped: 1 }, { frames: 0 }, { elapsedMs: 999 }, { fps: Infinity }, { dropped: -1 },
@@ -83,9 +83,9 @@ test("performance limits reject incomplete and invalid data and bound active wor
   assert.deepEqual(violations({ ...period, frames: 30, fps: 30, p95IntervalMs: 34, maxIntervalMs: 38 }, 1), [])
 })
 
-test("asset recovery evicts failed entries and releases every lease", async () => {
-  assert.deepEqual(await Effect.runPromise(recoverAssets), { requests: 3, rejected: "integrity", leases: 0 })
-})
+it.live("asset recovery evicts failed entries and releases every lease", () => Effect.gen(function*() {
+  assert.deepEqual(yield* recoverAssets, { requests: 3, rejected: "integrity", leases: 0 })
+}))
 
 const hash = "644e27fd307bcaa2"
 const result: Result = {
@@ -98,7 +98,7 @@ const result: Result = {
   save: { rejected: "InvalidCheckpoint", revision: 1 }, graphics: "Restored"
 }
 
-test("browser evidence must match the Node recording, duration and expected input path", () => {
+it("browser evidence must match the Node recording, duration and expected input path", () => {
   checkReport(result, 60, hash, true)
   checkReport({ ...result, pointers: ["mouse"], rotations: 0, resizes: 0 }, 60, hash, false)
   assert.throws(() => checkReport(result, 60, hash, false))
@@ -109,7 +109,7 @@ test("browser evidence must match the Node recording, duration and expected inpu
   }
 })
 
-test("incomplete data, failed recovery and budget violations fail the runner", () => {
+it("incomplete data, failed recovery and budget violations fail the runner", () => {
   for (const invalid of [
     { windows: result.windows.slice(1) }, { total: { ...result.total, ticks: 3599 } },
     { total: { ...result.total, p95StepMs: 30 } }, { save: { ...result.save, revision: 2 } },
@@ -119,7 +119,7 @@ test("incomplete data, failed recovery and budget violations fail the runner", (
 
 const rows = targets.map(({ id }) => ({ target: id, passed: true, version: "123", results: result }))
 
-test("Actions reports both emulation profiles and measured values for each engine", () => {
+it("Actions reports both emulation profiles and measured values for each engine", () => {
   const { passed, markdown } = summarize(rows, rows, 60)
   assert.ok(passed)
   assert.match(markdown, /Pixel 5 emulation/)
@@ -128,7 +128,7 @@ test("Actions reports both emulation profiles and measured values for each engin
   assert.doesNotMatch(markdown, /Missing/)
 })
 
-test("Actions keeps failing measurements and distinguishes missing, rejected and partial runs", () => {
+it("Actions keeps failing measurements and distinguishes missing, rejected and partial runs", () => {
   const load = rows.slice(0, -1)
   const failed = { ...load[0]!, passed: false, error: "bad <frame> | stalled" }
   const report = summarize(rows.slice(1), [failed, ...load.slice(1)], 60)

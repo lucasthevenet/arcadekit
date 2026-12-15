@@ -1,12 +1,9 @@
 import assert from "node:assert/strict"
-import test from "node:test"
-import { Effect, Fiber, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Fiber } from "effect"
 import type { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { Transport } from "arcadekit/transport"
-
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("5 seconds")))
 
 class SocketStub implements Transport.WebSocketLike {
   readyState = 1
@@ -27,8 +24,8 @@ class SocketStub implements Transport.WebSocketLike {
   }
 }
 
-test("bounded pairs preserve packet boundaries and close both ways on overflow", () =>
-  run(Effect.gen(function*() {
+it.live("bounded pairs preserve packet boundaries and close both ways on overflow", () =>
+  Effect.gen(function*() {
     const [a, b] = yield* Transport.pair({ capacity: 2, maxQueuedBytes: 4 })
     yield* a.send("ab")
     yield* a.send("cd")
@@ -44,10 +41,10 @@ test("bounded pairs preserve packet boundaries and close both ways on overflow",
     yield* y.send("one")
     assert.equal((yield* Effect.flip(y.send("two"))).reason, "backpressure")
     assert.equal((yield* Effect.flip(x.send("three"))).reason, "backpressure")
-  })))
+  }), 5000)
 
-test("socket ingress bounds count and UTF-8 bytes, rejects binary and wakes waiting readers", () =>
-  run(Effect.gen(function*() {
+it.live("socket ingress bounds count and UTF-8 bytes, rejects binary and wakes waiting readers", () =>
+  Effect.gen(function*() {
     for (const [data, reason] of [
       [["a", "b", "c"], "backpressure"], [["é", "🐧"], "backpressure"],
       [[new Uint8Array(2)], "binary"], [["🐧!"], "oversized"]
@@ -67,10 +64,10 @@ test("socket ingress bounds count and UTF-8 bytes, rejects binary and wakes wait
     const reader = yield* Effect.forkScoped(link.receive, { startImmediately: true })
     socket.close()
     assert.equal((yield* Effect.flip(Fiber.join(reader))).reason, "closed")
-  })))
+  }), 5000)
 
-test("WebSocket writes wait for native buffer space, bound concurrency and time out without a late write", () =>
-  run(Effect.gen(function*() {
+it.effect("WebSocket writes wait for native buffer space, bound concurrency and time out without a late write", () =>
+  Effect.gen(function*() {
     const socket = new SocketStub()
     socket.bufferedAmount = 4
     const link = yield* Transport.webSocket(socket, { maxBufferedBytes: 5, maxPacketBytes: 5, drainTimeoutMs: 20 })
@@ -90,10 +87,10 @@ test("WebSocket writes wait for native buffer space, bound concurrency and time 
     yield* TestClock.adjust(20)
     yield* link.send("ok")
     assert.deepEqual(socket.sent, ["é", "ok"])
-  }).pipe(Effect.provide(TestClock.layer()))))
+  }), 5000)
 
-test("failed opens and cancelled reads dispose sockets even with a handshake pending", () =>
-  run(Effect.gen(function*() {
+it.effect("failed opens and cancelled reads dispose sockets even with a handshake pending", () =>
+  Effect.gen(function*() {
     const pending = new SocketStub()
     pending.readyState = 0
     const task = yield* Effect.forkScoped(Transport.webSocket(pending, { openTimeoutMs: 10 }), { startImmediately: true })
@@ -111,4 +108,4 @@ test("failed opens and cancelled reads dispose sockets even with a handshake pen
     assert.equal(working.closes, 1)
     assert.equal(working.handlers.size, 0)
     assert.equal((yield* Effect.flip(Transport.connect("bad url"))).reason, "open")
-  }).pipe(Effect.provide(TestClock.layer()))))
+  }), 5000)

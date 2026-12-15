@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Action, Event, Game, Rejection, Scene, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
@@ -31,7 +31,7 @@ const Counter = Scene.define({ name: "Counter", clock, model: Schema.Array(Schem
   }
 })
 
-test("one-shot and recurring timers run in key order before player actions and restore typed payloads", () => {
+it("one-shot and recurring timers run in key order before player actions and restore typed payloads", () => {
   const start = Counter.initial({})
   const json = Counter.checkpoint(start)
   assert.equal(JSON.parse(json).timers[0].action.value, "1")
@@ -51,8 +51,8 @@ test("one-shot and recurring timers run in key order before player actions and r
   assert.equal(Counter.checkpoint(start), json)
 })
 
-test("scheduled actions are replay evidence and never consume an input ticket", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("scheduled actions are replay evidence and never consume an input ticket", () =>
+  Effect.gen(function*() {
     const program = Game.fromScene(Counter)
     const session = yield* Game.open(program, {})
     const recorder = yield* Replay.record(session, { checkpointInterval: 2 })
@@ -67,9 +67,9 @@ test("scheduled actions are replay evidence and never consume an input ticket", 
     assert.equal(tape.ticks[1]!.frames[0]!.scheduled?.length, 3)
     assert.equal((yield* Replay.verify(program, tape)).checkpoint, yield* session.checkpoint)
     assert.deepEqual((yield* Replay.seek(program, tape, 3)).state.model, [1, 2, 3, 4])
-  }))))
+  }))
 
-test("malformed timer queues and random cursors fail checkpoint validation", () => {
+it("malformed timer queues and random cursors fail checkpoint validation", () => {
   const data = JSON.parse(Counter.checkpoint(Counter.initial({})))
   const [first] = data.timers
   for (const patch of [
@@ -80,7 +80,7 @@ test("malformed timer queues and random cursors fail checkpoint validation", () 
   ]) assert.ok(Effect.runSync(Effect.flip(Counter.restore(JSON.stringify({ ...data, ...patch })))) instanceof Scene.InvalidCheckpoint)
 })
 
-test("named streams start from the seed and are isolated from other streams and default draws", () => {
+it("named streams start from the seed and are isolated from other streams and default draws", () => {
   const make = (noise: number) => Scene.define({ name: "Draw", clock, model: Schema.Array(Schema.Finite) }).logic({
     init({ random }) {
       for (let i = 0; i < noise; i++) random()
@@ -104,7 +104,7 @@ test("named streams start from the seed and are isolated from other streams and 
   assert.deepEqual(first.streams.map(([k]) => k), ["effects", "loot"])
 })
 
-test("invalid delays, leaks and failed ticks cannot mutate a published queue or cursor", () => {
+it("invalid delays, leaks and failed ticks cannot mutate a published queue or cursor", () => {
   let draw: () => number, cancel: () => boolean
   const test = Scene.define({ name: "Clock", clock, model: Schema.Int, actions: [Add] }).logic({
     init($) {
@@ -128,7 +128,7 @@ test("invalid delays, leaks and failed ticks cannot mutate a published queue or 
   assert.equal(test.checkpoint(start), before)
 })
 
-test("every star is catchable once across different skies and the last timer stops", () => {
+it("every star is catchable once across different skies and the last timer stops", () => {
   let plain = Starfall.initial({}), colored = plain
   for (let i = 0; i < rounds * period; i++) {
     assert.equal(plain.model.star, colored.model.star)
@@ -145,8 +145,8 @@ test("every star is catchable once across different skies and the last timer sto
   assert.equal(Starfall.step(plain).state.model, plain.model)
 })
 
-test("a late multiplayer action replays the same scheduled star and stream cursor", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a late multiplayer action replays the same scheduled star and stream cursor", () =>
+  Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Starfall), {
       players: ["P"], input: {}, command: Schema.Boolean,
       batch: ({ players }) => ({ actions: players.P.commands.map(() => new Paint()) })
@@ -173,4 +173,4 @@ test("a late multiplayer action replays the same scheduled star and stream curso
     yield* client.receive(yield* host.confirm())
     yield* client.receive(yield* host.confirm())
     assert.equal(yield* client.checkpoint, yield* host.checkpoint)
-  }))))
+  }))

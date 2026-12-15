@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { Entity, Query, World } from "arcadekit/ecs"
@@ -12,7 +12,7 @@ const parent = { index: 0, generation: 1 }
 const all = Query.make({ read: Body.parts })
 const poses = Query.make({ read: B3.parts })
 
-test("joint rules reject invalid axes, limits, stiffness, anchors and body IDs", () => {
+it("joint rules reject invalid axes, limits, stiffness, anchors and body IDs", () => {
   assert.throws(() => Joint.prismatic({ parent, axis: { x: 0, y: 0 } }))
   assert.throws(() => Joint.revolute({ parent, limits: [1, -1] }))
   assert.throws(() => J3.spring({ parent, stiffness: 0, damping: 1, length: 2 }))
@@ -21,8 +21,8 @@ test("joint rules reject invalid axes, limits, stiffness, anchors and body IDs",
   assert.throws(() => Joint.revolute({ parent, motor: { speed: 1, factor: -1 } }))
 })
 
-test("revolute joints survive a body rebuild and rollback but never follow a recycled slot", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("revolute joints survive a body rebuild and rollback but never follow a recycled slot", () =>
+  Effect.gen(function*() {
     const p = yield* Rapier2D.make({ substeps: 2 })
     const pin = Body.fixed({ shape: Shape.circle(0.1) })
     const scene = Scene.define({ ...base, world: World.define(p) }).logic({
@@ -56,10 +56,10 @@ test("revolute joints survive a body rebuild and rollback but never follow a rec
     const [newPin, ball] = s.world.rows(all)
     assert.equal(newPin!.entity.generation, 2)
     assert.ok(ball!.pose.y < -5)
-  }))))
+  }))
 
-test("3D constraints, motor limits and contacts resume on a fresh solver", async () => {
-  const run = (saved?: string) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("3D constraints, motor limits and contacts resume on a fresh solver", () => Effect.gen(function*() {
+  const run = (saved?: string) => Effect.scoped(Effect.gen(function*() {
     const p = yield* Rapier3D.make()
     const scene = Scene.define({ ...base, world: World.define(p) }).logic({
       init({ world }) {
@@ -90,13 +90,13 @@ test("3D constraints, motor limits and contacts resume on a fresh solver", async
     assert.ok(Math.abs(rows[5]!.pose.y + 1.5) < .01)
     for (const i of [7, 9, 11]) assert.ok(Math.abs(rows[i]!.pose.y + 1) < .05)
     return { mid, end: scene.checkpoint(state) }
-  })))
-  const { mid, end } = await run()
-  assert.equal((await run(mid)).end, end)
-})
+  }))
+  const { mid, end } = yield* run()
+  assert.equal((yield* run(mid)).end, end)
+}))
 
-test("kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", () =>
+  Effect.gen(function*() {
     const p = yield* Rapier2D.make()
     const scene = Scene.define({ ...base, world: World.define(p) }).logic({
       init({ world }) {
@@ -123,10 +123,10 @@ test("kinematic motion detects floor and wall, ignores sensors and can filter an
     const restored = yield* scene.restore(saved)
     assert.deepEqual(restored.world.resource(p.frame).moveCharacter(hero!, { x: 3, y: -.1 }, { snap: .2 }).pipe(Option.getOrThrow), result)
     assert.equal(scene.checkpoint(s), saved)
-  }))))
+  }))
 
-test("3D character sweeps return world contacts without pushing obstacles or retaining controllers", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("3D character sweeps return world contacts without pushing obstacles or retaining controllers", () =>
+  Effect.gen(function*() {
     const p = yield* Rapier3D.make({ gravity: Vec3.zero })
     const scene = Scene.define({ ...base, world: World.define(p) }).logic({
       init({ world }) {
@@ -150,4 +150,4 @@ test("3D character sweeps return world contacts without pushing obstacles or ret
     const restored = yield* scene.restore(checkpoint)
     assert.equal(scene.checkpoint(next), scene.checkpoint(scene.step(restored).state))
     assert.equal(next.world.rows(poses)[1]!.pose.z, 2)
-  }))))
+  }))

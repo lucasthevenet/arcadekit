@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Game, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
@@ -21,8 +21,8 @@ function arena(physics: Physics2D.Integration, ...bodies: ReturnType<typeof Body
   })
 }
 
-test("a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick", () =>
-  Effect.runPromise(Effect.gen(function*() {
+it.effect("a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick", () =>
+  Effect.gen(function*() {
     const { scene, physics } = yield* landing
     let live = scene.initial({})
     const report: [number, boolean, string][] = []
@@ -64,10 +64,10 @@ test("a sensor admits the ball, a solid stops it and mid-contact restore preserv
     assert.deepEqual(frame.manifolds(a, { ...b, generation: 99 }), [])
     const restored = yield* scene.restore(scene.checkpoint(live))
     assert.deepEqual(restored.world.resource(physics.frame).manifolds(a, b), [contact])
-  }).pipe(Effect.provide(Rapier2D.layer(settings)))))
+  }).pipe(Effect.provide(Rapier2D.layer(settings))))
 
-test("a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes", async () => {
-  const play = (saved?: string) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes", () => Effect.gen(function*() {
+  const play = (saved?: string) => Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* landing
     const game = Game.make({ name: "Drop", initial: scene, scenes: [scene, Pause] })
     const match = saved ? yield* Game.restore(game, saved) : yield* Game.open(game, {})
@@ -82,13 +82,13 @@ test("a sleeping Rapier world resumes mid-contact on a new engine with the same 
     for (let i = 42; i < 65; i++) yield* match.step()
     assert.deepEqual(yield* match.read(s => s.current.state.model), { crossed: true, landed: true })
     return { paused, final: yield* match.checkpoint }
-  })).pipe(Effect.provide(Rapier2D.layer(settings))))
-  const live = await play()
-  assert.deepEqual(await play(live.paused), live)
-})
+  })).pipe(Effect.provide(Rapier2D.layer(settings)))
+  const live = yield* play()
+  assert.deepEqual(yield* play(live.paused), live)
+}))
 
-test("queries normalize directions, apply filters, expose portable refs and keep older frames readable", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("queries normalize directions, apply filters, expose portable refs and keep older frames readable", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier2D.make(zero)
     const scene = arena(physics,
       Body.at(Body.fixed({ shape: Shape.box(2, 2), groups: Groups.make(1) }), { x: 3, y: 0 }),
@@ -127,10 +127,10 @@ test("queries normalize directions, apply filters, expose portable refs and keep
     assert.equal(scene.checkpoint(scene.step(copy).state), scene.checkpoint(next))
     assert.throws(() => frame.raycast(origin, origin, 1), /direction/)
     assert.throws(() => frame.raycast(origin, east, -1), /distance/)
-  }))))
+  }))
 
-test("collision masks are mutual and sensor transitions are ordered across substeps", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("collision masks are mutual and sensor transitions are ordered across substeps", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier2D.make({ ...zero, substeps: 8 })
     const gate = Body.fixed({ shape: Shape.box(0.4, 4), sensor: true, groups: Groups.make(1, 2) })
     const mover = (member: number, filter: number) =>
@@ -147,10 +147,10 @@ test("collision masks are mutual and sensor transitions are ordered across subst
     assert.deepEqual(contacts.map(c => [c.a.index, c.b.index, c.phase]), [[0, 1, "begin"], [0, 1, "end"]])
     assert.ok(contacts[0]!.substep < contacts[1]!.substep)
     assert.deepEqual(scene.step(next.state).state.world.resource(physics.frame).contacts, [])
-  }))))
+  }))
 
-test("direct component writes reach the solver, impulses last one tick and contacts run afterward", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("direct component writes reach the solver, impulses last one tick and contacts run afterward", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier2D.make({ ...zero, substeps: 4 })
     const move = System.define("Steer", {
       phase: Phase.motion, query: Query.make({ read: { body: Body.Config }, write: {
@@ -189,10 +189,10 @@ test("direct component writes reach the solver, impulses last one tick and conta
     const third = scene.step(second).state
     assert.equal(third.world.rows(inspect)[0]!.pose.x, 4)
     assert.deepEqual(seen, ["begin", "stay", "end"])
-  }))))
+  }))
 
-test("despawn, slot reuse and shape changes retire contacts without transferring the old generation", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("despawn, slot reuse and shape changes retire contacts without transferring the old generation", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier2D.make(zero)
     const sensor = Body.fixed({ sensor: true, shape: Shape.circle(1) })
     const unit = Body.dynamic({ shape: Shape.circle(0.2) })
@@ -226,10 +226,10 @@ test("despawn, slot reuse and shape changes retire contacts without transferring
       [1, "begin", 1], [2, "end", 1], [3, "begin", 2],
       [4, "end", 2], [4, "begin", 2], [5, "stay", 2]
     ])
-  }))))
+  }))
 
-test("a failed solver input or later system cannot advance the last published state", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a failed solver input or later system cannot advance the last published state", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier2D.make(zero)
     const input = { bad: Input.button(), fail: Input.button() }
     const edit = System.define("Edit", {
@@ -256,10 +256,10 @@ test("a failed solver input or later system cannot advance the last published st
       assert.equal(scene.checkpoint(start), saved)
       assert.equal(scene.checkpoint(scene.step(start).state), expected)
     }
-  }))))
+  }))
 
-test("restore rejects corrupted snapshots, incompatible settings and invalid body mappings", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("restore rejects corrupted snapshots, incompatible settings and invalid body mappings", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier2D.make()
     const spec = Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 })
     const scene = arena(physics, spec)
@@ -279,9 +279,9 @@ test("restore rejects corrupted snapshots, incompatible settings and invalid bod
     const other = arena(yield* Rapier2D.make({ substeps: 3 }), spec)
     assert.ok((yield* Effect.flip(other.restore(saved))) instanceof Scene.InvalidCheckpoint)
     assert.equal(scene.checkpoint(state), saved)
-  }))))
+  }))
 
-test("scoped solvers are independent and released frames cannot access native resources", async () => {
+it.effect("scoped solvers are independent and released frames cannot access native resources", () => Effect.gen(function*() {
   const make = () => Effect.scoped(Effect.gen(function*() {
     const physics = yield* Rapier2D.make()
     const scene = arena(physics, Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 }))
@@ -289,15 +289,15 @@ test("scoped solvers are independent and released frames cannot access native re
     const frame = state.world.resource(physics.frame)
     return { frame, scene, state, save: scene.checkpoint(state) }
   }))
-  const [a, b] = await Promise.all([Effect.runPromise(make()), Effect.runPromise(make())])
+  const [a, b] = yield* Effect.all([make(), make()], { concurrency: 2 })
   assert.equal(a.save, b.save)
   assert.throws(() => a.frame.point({ x: 0, y: 0 }), /scope has closed/)
   assert.throws(() => b.scene.step(b.state), /scope has closed/)
   assert.equal(b.scene.checkpoint(b.state), b.save)
-})
+}))
 
-test("invalid dimensions, collision groups, settings and undeclared contact events fail early", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("invalid dimensions, collision groups, settings and undeclared contact events fail early", () =>
+  Effect.gen(function*() {
     assert.throws(() => Shape.circle(0))
     assert.throws(() => Shape.box(-1, 2))
     assert.throws(() => Shape.capsule(1, Infinity))
@@ -308,10 +308,10 @@ test("invalid dimensions, collision groups, settings and undeclared contact even
     assert.throws(() => Physics2D.define({ gravity: { x: 0, y: NaN } }))
     const physics = yield* Rapier2D.make({ events: true })
     assert.throws(() => arena(physics), /Undeclared event Contact/)
-  }))))
+  }))
 
-test("a physical contact routes a match after the sensor has updated the scene model", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a physical contact routes a match after the sensor has updated the scene model", () =>
+  Effect.scoped(Effect.gen(function*() {
     const game = yield* drop
     const match = yield* Game.open(game, {})
     for (let i = 0; i < 45; i++) yield* match.step()
@@ -322,4 +322,4 @@ test("a physical contact routes a match after the sensor has updated the scene m
     const landed = yield* match.read(s => s.current)
     assert.equal(landed.name, "Result")
     assert.equal(landed.state.props.ticks, 60)
-  })).pipe(Effect.provide(Rapier2D.layer(settings)))))
+  })).pipe(Effect.provide(Rapier2D.layer(settings))))

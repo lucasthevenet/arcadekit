@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import { it } from "@effect/vitest"
 import { DatabaseSync } from "node:sqlite"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -11,8 +11,8 @@ import { Outbox, SQLite } from "arcadekit/outbox"
 import { contract, crossing, harbor, parcel } from "../examples/outbox.ts"
 
 const item = parcel(crossing, 100)
-test("confirmation stores a complete result, with immutable idempotency across replays", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.live("confirmation stores a complete result, with immutable idempotency across replays", () =>
+  Effect.gen(function*() {
     const { game, queue } = harbor(Outbox.memory())
     const race = yield* Game.open(game, { runId: crossing })
     for (let i = 0; i < 99; i++) yield* race.step()
@@ -27,9 +27,9 @@ test("confirmation stores a complete result, with immutable idempotency across r
     assert.equal((yield* queue.deliver(() => Effect.void))._tag, "Delivered")
     assert.equal(yield* queue.commit(item), "duplicate")
     assert.equal((yield* queue.deliver(() => Effect.die("duplicate")))._tag, "Idle")
-  }))))
+  }))
 
-test("exponential delay caps, dead letters and explicit redrive", () => Effect.runPromise(Effect.gen(function*() {
+it.live("exponential delay caps, dead letters and explicit redrive", () => Effect.gen(function*() {
   let time = 0
   const q = Outbox.make(Outbox.memory(), { ...contract, name: "jobs", now: Effect.sync(() => time),
     retryMs: 10, maxRetryMs: 15, maxAttempts: 3 })
@@ -47,10 +47,10 @@ test("exponential delay caps, dead letters and explicit redrive", () => Effect.r
   assert.equal(yield* q.redrive(crossing), false)
   assert.equal((yield* q.deliver(() => Effect.void))._tag, "Delivered")
   assert.equal((yield* q.read(crossing))?.attempts, 1)
-})))
+}))
 
-test("two consumers cannot hold the same lease, and a stale reply cannot overwrite an acknowledgement", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.live("two consumers cannot hold the same lease, and a stale reply cannot overwrite an acknowledgement", () =>
+  Effect.gen(function*() {
     let time = 0
     const db = new DatabaseSync(":memory:")
     yield* Effect.addFinalizer(() => Effect.sync(() => db.close()))
@@ -71,22 +71,22 @@ test("two consumers cannot hold the same lease, and a stale reply cannot overwri
     const row = yield* queue.read(crossing)
     assert.equal(row?.status, "delivered")
     assert.equal(row?.attempts, 2)
-  }))))
+  }))
 
-test("a database failure rolls back the entire result and delivery row", async () => {
+it.live("a database failure rolls back the entire result and delivery row", () => Effect.gen(function*() {
   const db = new DatabaseSync(":memory:")
   try {
     const { queue } = harbor(SQLite.make(db))
     db.exec(`CREATE TRIGGER crash AFTER INSERT ON arcadekit_outbox BEGIN SELECT RAISE(ABORT, 'failed'); END`)
-    const failed = await Effect.runPromise(Effect.flip(queue.commit(item)))
+    const failed = yield* Effect.flip(queue.commit(item))
     assert.equal(failed.reason, "storage")
-    assert.equal(await Effect.runPromise(queue.read(crossing)), undefined)
+    assert.equal(yield* queue.read(crossing), undefined)
     db.exec("DROP TRIGGER crash")
-    assert.equal(await Effect.runPromise(queue.commit(item)), "inserted")
+    assert.equal(yield* queue.commit(item), "inserted")
   } finally { db.close() }
-})
+}))
 
-test("process death after receiver commit reclaims the same key without a second award", async () => {
+it.live("process death after receiver commit reclaims the same key without a second award", () => Effect.gen(function*() {
   const dir = mkdtempSync(join(tmpdir(), "arcadekit-outbox-"))
   const path = join(dir, "crash.sqlite")
   try {
@@ -108,21 +108,21 @@ test("process death after receiver commit reclaims the same key without a second
     const db = new DatabaseSync(path)
     try {
       const { queue, ledger } = harbor(SQLite.make(db), Effect.succeed(1201))
-      assert.equal((await Effect.runPromise(queue.read(crossing)))?.status, "leased")
+      assert.equal((yield* queue.read(crossing))?.status, "leased")
       let answer = ""
-      const outcome = await Effect.runPromise(queue.deliver(entry => Effect.gen(function*() {
+      const outcome = yield* queue.deliver(entry => Effect.gen(function*() {
         answer = yield* ledger.commit(entry)
-      })))
+      }))
       assert.equal(outcome._tag, "Delivered")
       assert.equal(answer, "duplicate")
-      assert.equal((await Effect.runPromise(queue.read(crossing)))?.attempts, 2)
+      assert.equal((yield* queue.read(crossing))?.attempts, 2)
       assert.equal(db.prepare("SELECT count(*) AS n FROM arcadekit_outbox WHERE queue = 'stamps'").get()?.["n"], 1)
     } finally { db.close() }
   } finally { rmSync(dir, { recursive: true }) }
-})
+}))
 
-test("typed encoding failures never create rows and a scoped drain delivers work", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.live("typed encoding failures never create rows and a scoped drain delivers work", () =>
+  Effect.gen(function*() {
     const q = Outbox.make(Outbox.memory(), { ...contract, name: "checked", result: Schema.Int })
     const bad = yield* Effect.flip(q.commit({ ...item, result: 3.5 }))
     assert.equal(bad.reason, "invalid")
@@ -134,4 +134,4 @@ test("typed encoding failures never create rows and a scoped drain delivers work
     yield* q.commit({ ...item, result: 42 })
     yield* done.await.pipe(Effect.timeout("2 seconds"))
     assert.equal((yield* q.read(crossing))?.status, "delivered")
-  }))))
+  }))

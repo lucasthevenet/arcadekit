@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { test } from "vitest"
 import { Camera2D, Camera3D, Viewport } from "arcadekit/camera"
 import { Vec2, Vec3 } from "arcadekit/math"
 import { map, park, setup, surface, travel } from "../examples/camera.ts"

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Game, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
@@ -22,8 +22,8 @@ function arena(physics: Physics3D.Integration, ...items: ReturnType<typeof Body.
   })
 }
 
-test("a 3D sensor lets a sphere through, the floor supports it and events match the frame", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a 3D sensor lets a sphere through, the floor supports it and events match the frame", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier3D.make({ substeps: 2, events: true })
     const scene = Scene.define({
       ...spec, world: World.define(physics), events: [Physics3D.Contact],
@@ -71,10 +71,10 @@ test("a 3D sensor lets a sphere through, the floor supports it and events match 
     assert.deepEqual(frame.manifolds(a, { ...b, generation: 2 }), [])
     const restored = yield* scene.restore(scene.checkpoint(state))
     assert.deepEqual(restored.world.resource(physics.frame).manifolds(a, b), [m])
-  }))))
+  }))
 
-test("3D rays, shape casts, rotated overlaps and points use the requested snapshot and filter", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("3D rays, shape casts, rotated overlaps and points use the requested snapshot and filter", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier3D.make(zero)
     const solid = Body.fixed({ shape: Shape.box(2, 2, 2), groups: Groups.make(1) })
     const sensor = Body.fixed({ shape: Shape.sphere(0.5), sensor: true, groups: Groups.make(2) })
@@ -120,10 +120,10 @@ test("3D rays, shape casts, rotated overlaps and points use the requested snapsh
     assert.throws(() => frame.castShape(rod, Vec3.zero, forward, -1), /distance/)
     assert.throws(() => frame.point(Vec3.zero, { groups: -1 }), /groups/)
     assert.throws(() => frame.point({ x: 1, y: 2, z: NaN }), /coordinate/)
-  }))))
+  }))
 
-test("compound parts keep their local offsets, rotations and a single ECS identity after restore", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("compound parts keep their local offsets, rotations and a single ECS identity after restore", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier3D.make(zero)
     const shape = Shape.compound([
       { shape: Shape.box(3, 0.25, 0.25), position: Vec3.make(2, 0, 0), rotation: Quat.fromAxisAngle(Vec3.unitZ, Math.PI / 2) },
@@ -144,10 +144,10 @@ test("compound parts keep their local offsets, rotations and a single ECS identi
       assert.deepEqual(frame.overlap(shape, { ...Vec3.zero, rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 2) }), expected)
     }
     assert.equal(scene.checkpoint(scene.step(state).state), scene.checkpoint(scene.step(restored).state))
-  }))))
+  }))
 
-test("collision masks are mutual and a fast kinematic sensor crossing retains both substeps", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("collision masks are mutual and a fast kinematic sensor crossing retains both substeps", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier3D.make({ ...zero, substeps: 8 })
     const gate = Body.fixed({ shape: Shape.box(5, 5, 0.4), sensor: true, groups: Groups.make(1, 2) })
     const pass = (member: number, filter: number) => Body.at(Body.kinematic({
@@ -160,10 +160,10 @@ test("collision masks are mutual and a fast kinematic sensor crossing retains bo
     assert.deepEqual(contacts.map(c => [c.a.index, c.b.index, c.phase]), [[0, 1, "begin"], [0, 1, "end"]])
     assert.ok(contacts[0]!.substep < contacts[1]!.substep)
     assert.deepEqual(scene.step(next.state).state.world.resource(physics.frame).contacts, [])
-  }))))
+  }))
 
-test("direct edits, angular velocity and linear and torque impulses cross the physics phase exactly once", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("direct edits, angular velocity and linear and torque impulses cross the physics phase exactly once", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier3D.make(zero)
     const turn = Quat.fromAxisAngle(Vec3.unitZ, Math.PI / 2)
     const move = System.define("Move", {
@@ -204,10 +204,10 @@ test("direct edits, angular velocity and linear and torque impulses cross the ph
     const third = scene.step(second).state.world.rows(inspect)[0]!
     close(third.pose.z, 5)
     close(Quat.rotate(Body.rotation(third.pose), Vec3.unitX).y, 1)
-  }))))
+  }))
 
-test("3D body changes and recycled entity slots end old contacts before starting new ones", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("3D body changes and recycled entity slots end old contacts before starting new ones", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier3D.make(zero)
     const ball = Body.at(Body.dynamic({ shape: Shape.sphere(0.3) }), Vec3.zero)
     const seen: [number, string, number][] = []
@@ -235,10 +235,10 @@ test("3D body changes and recycled entity slots end old contacts before starting
       state = yield* scene.restore(scene.checkpoint(state))
     }
     assert.deepEqual(seen, [[1, "begin", 1], [2, "end", 1], [3, "begin", 2], [4, "end", 2], [4, "begin", 2], [5, "stay", 2]])
-  }))))
+  }))
 
-test("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
+  Effect.gen(function*() {
     const physics = yield* Rapier3D.make()
     const input = { spin: Input.button(), broken: Input.button(), fail: Input.button() }
     const edit = System.define("Edit", {
@@ -268,11 +268,11 @@ test("bad rotations, illegal impulses and a later system failure leave the origi
       assert.equal(scene.checkpoint(state), before)
       assert.equal(scene.checkpoint(scene.step(state).state), after)
     }
-  }))))
+  }))
 
-test("corrupt, foreign and incompatible 3D snapshots are rejected and closed engines free native state", async () => {
+it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and closed engines free native state", () => Effect.gen(function*() {
   const ball = Body.at(Body.dynamic({ shape: Shape.sphere(0.5) }), { ...Vec3.zero, angular: Vec3.unitY })
-  const { frame, state, scene, save } = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const { frame, state, scene, save } = yield* Effect.scoped(Effect.gen(function*() {
     const engine = yield* Rapier3D.make()
     const scene = arena(engine, ball)
     const state = scene.step(scene.initial({})).state
@@ -290,14 +290,14 @@ test("corrupt, foreign and incompatible 3D snapshots are rejected and closed eng
     assert.ok((yield* Effect.flip(arena(small, ball).restore(save))) instanceof Scene.InvalidCheckpoint)
     assert.throws(() => World.define(other).initial(w => w.setResource(other.frame, frame)))
     return { frame, state, scene, save }
-  })))
+  }))
   assert.throws(() => frame.point(Vec3.zero), /scope has closed/)
   assert.throws(() => scene.step(state), /scope has closed/)
   assert.equal(scene.checkpoint(state), save)
-})
+}))
 
-test("invalid 3D shapes, body options, engine settings and undeclared events fail early", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("invalid 3D shapes, body options, engine settings and undeclared events fail early", () =>
+  Effect.gen(function*() {
     assert.throws(() => Shape.box(1, 1, 0))
     assert.throws(() => Shape.capsule(1, NaN))
     assert.throws(() => Shape.cylinder(1, 1e-60))
@@ -313,10 +313,10 @@ test("invalid 3D shapes, body options, engine settings and undeclared events fai
     }
     const engine = yield* Rapier3D.make({ events: true })
     assert.throws(() => arena(engine), /Undeclared event Contact/)
-  }))))
+  }))
 
-test("a late push rewinds the 3D host and client to the same solver, poses and contact history", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a late push rewinds the 3D host and client to the same solver, poses and contact history", () =>
+  Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* dominoes
     const rules = Multiplayer.define(Game.fromScene(scene), {
       players: ["red", "blue"], input: { push: Input.button() }, predict: () => ({}), hashInterval: 1,
@@ -340,10 +340,10 @@ test("a late push rewinds the 3D host and client to the same solver, poses and c
     const expected = scene.checkpoint(reference)
     assert.ok((yield* host.checkpoint) === expected)
     assert.ok((yield* blue.checkpoint) === expected)
-  })).pipe(Effect.provide(Rapier3D.layer(settings)))))
+  })).pipe(Effect.provide(Rapier3D.layer(settings))))
 
-test("the full domino chain finishes from a mid-turn checkpoint on a fresh engine and resets", async () => {
-  const run = (saved?: string) => Effect.runPromise(Effect.gen(function*() {
+it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh engine and resets", () => Effect.gen(function*() {
+  const run = (saved?: string) => Effect.gen(function*() {
     const { scene } = yield* dominoes
     let state = saved ? yield* scene.restore(saved) : scene.step(scene.initial({}), { actions: [new Push()] }).state
     if (!saved) assert.equal(state.model.impacts, 0, "standing tiles should be outside the contact prediction distance")
@@ -358,9 +358,9 @@ test("the full domino chain finishes from a mid-turn checkpoint on a fresh engin
     assert.deepEqual(reset.model, { running: false, elapsed: 0, fallen: 0, impacts: 0 })
     for (const { pose } of reset.world.rows(tiles)) close(pose.y, 0.025)
     return { turn, finish: scene.checkpoint(state) }
-  }).pipe(Effect.provide(Rapier3D.layer(settings))))
-  const live = await run()
-  const restored = await run(live.turn)
+  }).pipe(Effect.provide(Rapier3D.layer(settings)))
+  const live = yield* run()
+  const restored = yield* run(live.turn)
   assert.ok(restored.turn === live.turn)
   assert.ok(restored.finish === live.finish)
-})
+}))

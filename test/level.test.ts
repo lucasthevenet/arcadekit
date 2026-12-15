@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Game, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
@@ -33,7 +33,7 @@ const invalid = (format: Level.Format, source: unknown) => {
   return error.message
 }
 
-test("Tiled imports nested groups, rotations, properties and negative chunks with raw flags", () => {
+it("Tiled imports nested groups, rotations, properties and negative chunks with raw flags", () => {
   assert.deepEqual(plan.spawns.map(item => item.id), ["1", "2"])
   const gem = plan.spawns[1]!
   assert.equal(gem._tag, "Gem")
@@ -57,7 +57,7 @@ test("Tiled imports nested groups, rotations, properties and negative chunks wit
   assert.throws(() => Schema.decodeUnknownSync(things.schema)({ ...encoded, spawns: [wire, wire] }))
 })
 
-test("finite Tiled arrays support tile-only maps and reject missing cells, compressed and malformed objects", () => {
+it("finite Tiled arrays support tile-only maps and reject missing cells, compressed and malformed objects", () => {
   const layer = { type: "tilelayer", name: "Road", width: 1, height: 2, data: [0, 7] }
   const source = { ...tiled(), layers: [layer] }
   const onlyTiles = Effect.runSync(Level.decode(Level.define({}), "tiled", JSON.stringify(source)))
@@ -77,7 +77,7 @@ test("finite Tiled arrays support tile-only maps and reject missing cells, compr
   assert.match(invalid("tiled", "{"), /JSON/)
 })
 
-test("LDtk combines world, layer and entity coordinates once, preserving pivot and IntGrid values", () => {
+it("LDtk combines world, layer and entity coordinates once, preserving pivot and IntGrid values", () => {
   const level = { worldX: -40, worldY: 30, pxWid: 256, layerInstances: [
     { __identifier: "Solid", __type: "IntGrid", __cWid: 2, __cHei: 1, __gridSize: 16, intGridCsv: [2, 1] },
     { __identifier: "Items", __type: "Entities", __pxTotalOffsetX: 4, __pxTotalOffsetY: -2, entityInstances: [
@@ -101,7 +101,7 @@ test("LDtk combines world, layer and entity coordinates once, preserving pivot a
   assert.match(invalid("ldtk", { levels: [{ layerInstances: null }] }), /separate/)
 })
 
-test("glTF walks only the selected scene in source order and composes column-major transforms", () => {
+it("glTF walks only the selected scene in source order and composes column-major transforms", () => {
   const marker = { extras: { arcadekit: { type: "Start" } } }
   const source = {
     asset: { version: "2.0" }, scene: 1, scenes: [{ nodes: [3] }, { name: "Hall", nodes: [0] }],
@@ -123,7 +123,7 @@ test("glTF walks only the selected scene in source order and composes column-maj
   }
 })
 
-test("spawn bindings survive ECS restore and unloading never removes a recycled slot", async () => {
+it.live("spawn bindings survive ECS restore and unloading never removes a recycled slot", () => Effect.gen(function*() {
   const points = Component.value("Points", Schema.Int)
   const gem = Prefab.make("Gem", { points })
   const query = Query.make({ read: { points } })
@@ -142,14 +142,14 @@ test("spawn bindings survive ECS restore and unloading never removes a recycled 
   })
   const first = scene.initial({}, { prepared: plan })
   assert.equal(first.world.rows(query)[0]!.points, 7)
-  const restored = await Effect.runPromise(scene.restore(scene.checkpoint(first)))
+  const restored = yield* scene.restore(scene.checkpoint(first))
   const empty = scene.step(restored).state
   assert.equal(empty.world.size, 0)
   const second = scene.step(scene.step(empty).state).state.world.rows(query)[0]!
   assert.equal(second.points, 100)
   assert.equal(second.entity.index, first.model.links[0]!.entity.index)
   assert.notEqual(second.entity.generation, first.model.links[0]!.entity.generation)
-})
+}))
 
 const box = (x: number) => Bounds2.make(Vec2.make(x, -5), Vec2.make(x + 10, 5))
 
@@ -158,7 +158,7 @@ const section = (id: string) => {
   return { id, value: Effect.runSync(Level.decode(Stops, "tiled", source)) }
 }
 
-test("Alpine Post waits at inactive boundaries, ignores stale loads and clears a scheduled change on reset", () => {
+it("Alpine Post waits at inactive boundaries, ignores stale loads and clears a scheduled change on reset", () => {
   const ready = (id: string) => new Ready({ chunks: [section(id)] })
   const east = new Drive({ direction: 1 }), west = new Drive({ direction: -1 })
   let state = Alpine.initial({})
@@ -186,8 +186,8 @@ test("Alpine Post waits at inactive boundaries, ignores stale loads and clears a
   assert.equal(state.model.collected.length, 0)
 })
 
-test("a late authority frame rolls back across region activation and matches a mid-load reconnect", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a late authority frame rolls back across region activation and matches a mid-load reconnect", () =>
+  Effect.gen(function*() {
     // The host owns the dispatcher seat. Driver commands cannot announce map data.
     const rules = Multiplayer.define(Game.fromScene(Alpine), {
       players: ["dispatcher", "driver"], input: {}, hashInterval: 1,
@@ -222,9 +222,9 @@ test("a late authority frame rolls back across region activation and matches a m
     for (const frame of frames.slice(20)) yield* resumed.receive(frame)
     assert.equal(yield* driver.checkpoint, yield* host.checkpoint)
     assert.equal(yield* resumed.checkpoint, yield* host.checkpoint)
-  }))))
+  }))
 
-test("2D and 3D interest includes shared boundaries and is independent of player and region order", () => {
+it("2D and 3D interest includes shared boundaries and is independent of player and region order", () => {
   const entries = [{ id: "z", value: 4, bounds: box(-10) }, { id: "a", value: 2, bounds: box(0) },
     { id: "b", value: 0, bounds: box(10) }]
   const map = Partition.make(entries)
@@ -242,7 +242,7 @@ test("2D and 3D interest includes shared boundaries and is independent of player
   assert.deepEqual(Partition.interest(stacked, [Bounds3.point(Vec3.unitZ)]), ["1"])
 })
 
-test("interest queries agree with a scan over a sparse region catalog", () => {
+it("interest queries agree with a scan over a sparse region catalog", () => {
   const entries = Array.from({ length: 500 }, (_, i) => ({
     id: String(i), bounds: Bounds2.fromCenter(Vec2.make((i * 37) % 239, (i * 479) % 181), Vec2.make(i % 13, i % 12)), value: i
   }))
@@ -254,7 +254,7 @@ test("interest queries agree with a scan over a sparse region catalog", () => {
   }
 })
 
-test("future region batches are immutable, checkpointable and applied only on the announced tick", () => {
+it("future region batches are immutable, checkpointable and applied only on the announced tick", () => {
   const codec = Region.schema(things.schema)
   const first = Region.initial([{ id: "a", value: plan }])
   const second = Region.schedule(first, { tick: 4, enter: ["z", "b"].map(id => ({ id, value: plan })), leave: ["a"] })
@@ -287,7 +287,7 @@ test("future region batches are immutable, checkpointable and applied only on th
   assert.throws(() => restore({ ...data, pending: [...data.pending].reverse() }))
 })
 
-test("assets load independently of activation, share cache entries and release on failure or scope exit", async () => {
+it.live("assets load independently of activation, share cache entries and release on failure or scope exit", () => Effect.gen(function*() {
   const requests: string[] = []
   const ref = Level.asset(things, "tiled", "cave.tmj")
   const bad = Level.asset(things, "tiled", "bad.tmj")
@@ -295,7 +295,7 @@ test("assets load independently of activation, share cache entries and release o
     { id: "a", value: ref, bounds: box(0) }, { id: "b", value: ref, bounds: box(10) },
     { id: "bad", value: bad, bounds: box(20) }
   ])
-  await Effect.runPromise(Effect.gen(function*() {
+  yield* Effect.gen(function*() {
     const missing = yield* Effect.flip(Region.load(map, ["a", "missing"]))
     assert.ok(missing instanceof Region.UnknownRegion)
     assert.deepEqual(requests, [])
@@ -315,5 +315,5 @@ test("assets load independently of activation, share cache entries and release o
       requests.push(url)
       return Response.json(url === "bad.tmj" ? {} : tiled())
     }
-  }))))
-})
+  })))
+}))

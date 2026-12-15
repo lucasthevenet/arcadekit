@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
-import test from "node:test"
-import { Effect, Fiber, Latch, Schema, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Fiber, Latch, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Replica, Interest } from "arcadekit/replication"
 import { Rooms, SessionAuth } from "arcadekit/rooms"
@@ -8,8 +8,6 @@ import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Race, Track } from "../examples/multiplayer.ts"
 
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout(5000)))
 const match = "final"
 const contract = Replica.define({
   name: "race", version: 2, shared: Schema.String,
@@ -34,7 +32,7 @@ const state = (tick: number, coral = tick, mint = 0) =>
 const decoder = (history = 32) => Replica.receiver(contract, { player: "coral", match, signature: Race.signature, history })
 const failure = (reason: Replica.Failure["reason"]) => (e: unknown) => e instanceof Replica.Failure && e.reason === reason
 
-test("interest predicates support 2D and 3D hysteresis, boxes and regions", () => {
+it("interest predicates support 2D and 3D hysteresis, boxes and regions", () => {
   const near = Interest.radius({ x: 1, y: 1, z: 1 }, { enter: 3, exit: 5 })
   assert.ok(near({ x: 1, y: 1, z: -2 }))
   assert.equal(near({ x: 1, y: 1 }), false)
@@ -50,7 +48,7 @@ test("interest predicates support 2D and 3D hysteresis, boxes and regions", () =
   assert.equal(subscribed("port"), false)
 })
 
-test("each connection sees only the selected rows and its own private state, including on the first snapshot", () => {
+it("each connection sees only the selected rows and its own private state, including on the first snapshot", () => {
   const plan = setup()
   for (const player of ["coral", "mint", null] as const) {
     const publisher = plan.open(match, player)
@@ -65,7 +63,7 @@ test("each connection sees only the selected rows and its own private state, inc
   }
 })
 
-test("ACK-relative deltas recover skipped packets and omit unchanged rows and owner values", () => {
+it("ACK-relative deltas recover skipped packets and omit unchanged rows and owner values", () => {
   const publisher = setup().open(match, "coral")
   const client = decoder()
   const first = client.receive(publisher.snapshot(initial)!)
@@ -91,7 +89,7 @@ test("ACK-relative deltas recover skipped packets and omit unchanged rows and ow
   assert.equal(client.sample(1)!.owner!.ready, 17)
 })
 
-test("fractional ticks clamp to history, respect hysteresis and never interpolate across visibility gaps", () => {
+it("fractional ticks clamp to history, respect hysteresis and never interpolate across visibility gaps", () => {
   const pub = setup().open(match, "coral"), client = decoder(3)
   assert.equal(client.sample(0), undefined)
   const send = (tick: number, x: number, y: number) => {
@@ -116,7 +114,7 @@ test("fractional ticks clamp to history, respect hysteresis and never interpolat
   assert.throws(() => client.sample(NaN), RangeError)
 })
 
-test("missing baselines request a full view without partial application or reviving old acknowledgements", () => {
+it("missing baselines request a full view without partial application or reviving old acknowledgements", () => {
   const pub = setup().open(match, "coral"), client = decoder(1)
   pub.control(client.receive(pub.snapshot(initial)!).reply)
   const delayed = client.receive(pub.snapshot(state(1))!)
@@ -131,7 +129,7 @@ test("missing baselines request a full view without partial application or reviv
   assert.equal(client.receive(pub.snapshot(state(4))!)._tag, "Delta")
 })
 
-test("rate limits, keyframes and sender history bound dependencies even when acknowledgements stall", () => {
+it("rate limits, keyframes and sender history bound dependencies even when acknowledgements stall", () => {
   const pub = setup({ every: 2, keyframeEvery: 6, history: 2 }).open(match, "coral"), client = decoder()
   const send = (tick: number) => client.receive(pub.snapshot(state(tick))!)
   pub.control(send(0).reply)
@@ -149,7 +147,7 @@ test("rate limits, keyframes and sender history bound dependencies even when ack
   assert.throws(() => setup({ every: 0 }), RangeError)
 })
 
-test("cross-session, forged or malformed messages cannot mutate a view or select a different audience", () => {
+it("cross-session, forged or malformed messages cannot mutate a view or select a different audience", () => {
   const pub = setup().open(match, "coral"), client = decoder()
   const first = pub.snapshot(initial)!, full = JSON.parse(first)
   for (const patch of [{ version: 1 }, { name: "other" }, { player: "mint" }, { match: "other" },
@@ -174,7 +172,7 @@ test("cross-session, forged or malformed messages cannot mutate a view or select
   assert.equal(client.receive(next)._tag, "Delta")
 })
 
-test("projections reject excess fields, duplicate IDs and oversized packets before publication", () => {
+it("projections reject excess fields, duplicate IDs and oversized packets before publication", () => {
   const plain = Replica.define({ name: "x", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int }) })
   const publish = (extra: boolean) => Replica.project(Race, plain, {
     entities: () => [1, 2], interest: () => () => true, id: () => "repeat",
@@ -189,8 +187,8 @@ test("projections reject excess fields, duplicate IDs and oversized packets befo
     failure("limit"))
 })
 
-test("only confirmed views cross the wire and spectators can acknowledge but never control a player", () =>
-  run(Effect.gen(function*() {
+it.effect("only confirmed views cross the wire and spectators can acknowledge but never control a player", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, { match, replication: setup(), confirmationDelay: 1 })
     const [client, wire] = yield* Transport.pair(), [observer, feed] = yield* Transport.pair()
     const packets: string[] = []
@@ -224,10 +222,10 @@ test("only confirmed views cross the wire and spectators can acknowledge but nev
     assert.equal((yield* player.next).tick, 2)
     yield* server.stop
     assert.equal((yield* Effect.flip(player.next))._tag, "TransportFailure")
-  })))
+  }), 5000)
 
-test("the scoped client recovers an evicted baseline and sends input using public metadata alone", () =>
-  run(Effect.gen(function*() {
+it.effect("the scoped client recovers an evicted baseline and sends input using public metadata alone", () =>
+  Effect.gen(function*() {
     const [client, remote] = yield* Transport.pair()
     const pub = setup().open(match, "coral")
     const { input, players, command, hashInterval, signature } = Race
@@ -255,10 +253,10 @@ test("the scoped client recovers an evicted baseline and sends input using publi
     assert.equal(submitted.match, match)
     assert.deepEqual(submitted.sample, { input: { move: 1 }, commands: ["dash"] })
     assert.equal((yield* Effect.flip(reader.send(6, { input: { move: 2 } })))._tag, "ReplicationFailure")
-  })))
+  }), 5000)
 
-test("a blocked writer coalesces unsent views and receives a usable latest snapshot", () =>
-  run(Effect.gen(function*() {
+it.effect("a blocked writer coalesces unsent views and receives a usable latest snapshot", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, { match, replication: setup(), sendCapacity: 1 })
     const [client, wire] = yield* Transport.pair()
     const entered = Latch.makeUnsafe(), release = Latch.makeUnsafe()
@@ -274,10 +272,10 @@ test("a blocked writer coalesces unsent views and receives a usable latest snaps
     assert.equal((yield* reader.next).tick, 45)
     assert.equal(reader.stats.full, 2)
     assert.equal((yield* server.stats).overflows, 0)
-  })))
+  }), 5000)
 
-test("a failed projection closes just that peer and never falls back to a raw checkpoint", () =>
-  run(Effect.gen(function*() {
+it.effect("a failed projection closes just that peer and never falls back to a raw checkpoint", () =>
+  Effect.gen(function*() {
     const replication = Replica.project(Race, contract, {
       entities: () => [], interest: () => () => false, id: () => "", entity: () => ({ x: 0 }), shared: () => "cup",
       owner(state, player) {
@@ -298,10 +296,10 @@ test("a failed projection closes just that peer and never falls back to a raw ch
     assert.equal((yield* Effect.flip(Fiber.join(playing)))._tag, "ReplicationFailure")
     assert.equal((yield* Effect.flip(client.receive)).reason, "closed")
     assert.equal((yield* observer.next).tick, 1)
-  })))
+  }), 5000)
 
-test("control traffic has a separate bounded budget and cannot submit input on another seat", () =>
-  run(Effect.gen(function*() {
+it.effect("control traffic has a separate bounded budget and cannot submit input on another seat", () =>
+  Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, { match, replication: setup(), inputBudget: 1 })
     const [client, wire] = yield* Transport.pair(), [viewer, feed] = yield* Transport.pair()
     const task = yield* Effect.forkScoped(server.spectate(feed))
@@ -314,10 +312,10 @@ test("control traffic has a separate bounded budget and cannot submit input on a
     yield* client.send(JSON.stringify({ _tag: "Input", version: 1, match, signature: Race.signature,
       player: "mint", tick: 1, sample: { input: { move: 1 }, commands: [] } }))
     assert.equal((yield* Effect.flip(Fiber.join(playing)))._tag, "InvalidPacket")
-  })))
+  }), 5000)
 
-test("room membership binds a fresh private stream on reconnect and keeps viewers public", () =>
-  run(Effect.gen(function*() {
+it.effect("room membership binds a fresh private stream on reconnect and keeps viewers public", () =>
+  Effect.gen(function*() {
     const auth = yield* SessionAuth.guests()
     const a = (yield* auth.issue("A")).credential
     const b = (yield* auth.issue("B")).credential
@@ -349,4 +347,4 @@ test("room membership binds a fresh private stream on reconnect and keeps viewer
     assert.equal(fresh.tick, 2)
     assert.equal(fresh.owner.secret, "coral-only")
     assert.equal((yield* watch.next).owner, undefined)
-  }).pipe(Effect.provide(TestClock.layer()))))
+  }), 5000)

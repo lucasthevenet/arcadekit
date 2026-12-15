@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import { Effect } from "effect"
+import { it } from "@effect/vitest"
+import { Cause, Effect, Exit } from "effect"
 import { Story } from "arcadekit/testing"
 import { Boost, Boosted, CoolingDown, Empty, Finished, Race, RaceOver } from "../examples/race.ts"
 
-test("a boost is legal on the exact cooldown boundary", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a boost is legal on the exact cooldown boundary", () =>
+  Effect.gen(function*() {
     const s = yield* Story.make(Race, { runId: "r7" }, { seed: 9 })
     s.send(new Boost()).step()
       .emitted(new Boosted({ readyAt: 31 }))
@@ -20,9 +20,9 @@ test("a boost is legal on the exact cooldown boundary", () =>
     s.step(44).at(76).emitted(new Finished({ ticks: 76 }))
       .expect({ distance: 100, finished: true })
     s.send(new Boost()).step().rejected(new RaceOver()).expectNoEvents()
-  }))))
+  }))
 
-test("two intents in a tick see each other's changes and get separate receipts", () => {
+it("two intents in a tick see each other's changes and get separate receipts", () => {
   const initial = Race.initial({ runId: "same-tick" })
   const first = new Boost()
   const second = new Boost()
@@ -35,27 +35,29 @@ test("two intents in a tick see each other's changes and get separate receipts",
   assert.equal(initial.model.charges, 2)
 })
 
-test("an overshoot emits both facts in order and clamps before checking invariants", () => {
+it("an overshoot emits both facts in order and clamps before checking invariants", () => {
   Story.start(Race, { runId: "late" }).step(97).send(new Boost()).step()
     .emitted(new Boosted({ readyAt: 128 }))
     .emitted(new Finished({ ticks: 98 }))
     .expect({ distance: 100 }).done()
 })
 
-test("a successful story scope cannot leave work unobserved", async () => {
+it.effect("a successful story scope cannot leave work unobserved", () => Effect.gen(function*() {
   for (const [count, pattern] of [[0, /unprocessed actions/], [1, /unexpected events/]] as const) {
     const program = Effect.gen(function*() {
       const s = yield* Story.make(Race, { runId: "strict" })
       s.send(new Boost()).step(count)
     })
-    await assert.rejects(Effect.runPromise(Effect.scoped(program)), pattern)
+    const exit = yield* Effect.exit(Effect.scoped(program))
+    assert.ok(Exit.isFailure(exit))
+    assert.match(Cause.pretty(exit.cause), pattern)
   }
   const s = Story.start(Race, { runId: "refusal" })
   s.send(new Boost()).send(new Boost()).step().emitted(new Boosted({ readyAt: 31 }))
   assert.throws(() => s.done(), /unacknowledged rejections/)
-})
+}))
 
-test("all 5,565 two-boost schedules agree with an arithmetic oracle across a checkpoint", () => {
+it("all 5,565 two-boost schedules agree with an arithmetic oracle across a checkpoint", () => {
   const boost = new Boost()
   const start = Race.initial({ runId: "grid" })
   for (let a = 1; a <= 105; a++) {

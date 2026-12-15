@@ -22,7 +22,7 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "prepack": "npm run build"
+    "prepack": "pnpm run build"
   },
   "peerDependencies": {
     "arcadekit": "1.0.0-alpha.0",
@@ -30,6 +30,8 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "arcadekit": "workspace:*",
+    "effect": "4.2.1",
     "@types/three": "0.187.0",
     "three": "0.187.0"
   }

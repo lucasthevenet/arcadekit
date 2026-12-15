@@ -1,13 +1,10 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import { Cause, Effect, Exit, Schema, type Scope } from "effect"
+import { it } from "@effect/vitest"
+import { Cause, Effect, Exit, Schema } from "effect"
 import { Game, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Story } from "arcadekit/testing"
 import { Lobby, Pause } from "../examples/relay.ts"
-
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("4 seconds")))
 
 const Track = Schema.Struct({ speed: Schema.NumberFromString })
 const Race = Scene.define({
@@ -28,8 +25,8 @@ const program = Game.make({ name: "Race", initial: Lobby, scenes: [Lobby, Race, 
   Game.withPreparation(prepare)
 )
 
-test("prepared input is validated before init, shared across ticks, encoded and restored without a fetch", () =>
-  run(Effect.gen(function*() {
+it.live("prepared input is validated before init, shared across ticks, encoded and restored without a fetch", () =>
+  Effect.gen(function*() {
     let requests = 0
     const store = yield* Asset.make({ fetch: async () => {
       requests++
@@ -61,10 +58,10 @@ test("prepared input is validated before init, shared across ticks, encoded and 
       assert.ok((yield* Effect.flip(Race.restore(modified))) instanceof Scene.InvalidCheckpoint)
     }
     assert.ok(!("prepared" in JSON.parse(Lobby.checkpoint(Lobby.initial({})))))
-  })))
+  }), 4000)
 
-test("headless stories and single-scene games can supply explicit typed fixtures", () =>
-  run(Effect.gen(function*() {
+it.live("headless stories and single-scene games can supply explicit typed fixtures", () =>
+  Effect.gen(function*() {
     const options = { prepared: { track: { speed: 4 } }, seed: 21 }
     const story = yield* Story.make(Race, { start: 3 }, options)
     story.expect({ position: 12 }).step(2).expect({ position: 20 })
@@ -72,10 +69,10 @@ test("headless stories and single-scene games can supply explicit typed fixtures
     yield* session.step()
     assert.deepEqual((yield* session.step()).state, story.state)
     assert.throws(() => Race.initial({ start: 1 }, { prepared: { track: { speed: "4" } } } as never))
-  })))
+  }), 4000)
 
-test("failed preparation preserves the lobby, retry commits on a boundary and pop releases the lease", () =>
-  run(Effect.gen(function*() {
+it.live("failed preparation preserves the lobby, retry commits on a boundary and pop releases the lease", () =>
+  Effect.gen(function*() {
     let calls = 0
     const store = yield* Asset.make({ maxEntries: 0, fetch: async () => {
       calls++
@@ -106,10 +103,10 @@ test("failed preparation preserves the lobby, retry commits on a boundary and po
     yield* match.step()
     yield* back.awaitCommitted
     assert.equal((yield* store.stats).resident, 0)
-  })))
+  }), 4000)
 
-test("superseding a pending scene cancels its last download and leaves the old scene playable", () =>
-  run(Effect.gen(function*() {
+it.live("superseding a pending scene cancels its last download and leaves the old scene playable", () =>
+  Effect.gen(function*() {
     const signals: AbortSignal[] = []
     const store = yield* Asset.make({ fetch: (_, { signal }) => new Promise((_, reject) => {
       signals.push(signal)
@@ -125,10 +122,10 @@ test("superseding a pending scene cancels its last download and leaves the old s
     yield* pause.awaitCommitted
     while ((yield* store.stats).loading) yield* Effect.yieldNow
     assert.equal(signals[0]!.aborted, true)
-  })))
+  }), 4000)
 
-test("invalid preparation configuration or output fails entry and cleans up resources", () =>
-  run(Effect.gen(function*() {
+it.live("invalid preparation configuration or output fails entry and cleans up resources", () =>
+  Effect.gen(function*() {
     const game = Game.make({ name: "Solo", initial: Race, scenes: [Race] })
     let closed = 0
     const invalid = Scene.prepare(Race, Effect.gen(function*() {
@@ -141,4 +138,4 @@ test("invalid preparation configuration or output fails entry and cleans up reso
       assert.ok(Exit.isFailure(yield* Effect.exit(Game.open(definition, { start: 1 }))))
     }
     assert.equal(closed, 1)
-  })))
+  }), 4000)

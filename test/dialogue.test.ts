@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Deferred, Effect, Option, Result, Schema } from "effect"
 import { Game, Policy } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
@@ -28,7 +28,7 @@ const Talk = Dialogue.define({
 const rich = { coins: 2 }, poor = { coins: 1 }
 const start = Talk.initial()
 
-test("dialogue rechecks world conditions, retains authored order and never consumes a blocked choice", () => {
+it("dialogue rechecks world conditions, retains authored order and never consumes a blocked choice", () => {
   const line = Talk.view(start, rich)
   assert.equal(line.speaker, "Mira")
   assert.deepEqual(line.choices.map(c => c.reply.choice), ["ask", "buy"])
@@ -46,7 +46,7 @@ test("dialogue rechecks world conditions, retains authored order and never consu
   assert.throws(() => Talk.view(start, { coins: 1.5 }))
 })
 
-test("returning to a line invalidates outstanding replies and remembers one-time choices after a save", () => {
+it("returning to a line invalidates outstanding replies and remembers one-time choices after a save", () => {
   const before = Talk.view(start, rich)
   const ask = before.choices[0]!.reply
   const price = ok(Talk.respond(start, ask, rich))
@@ -60,7 +60,7 @@ test("returning to a line invalidates outstanding replies and remembers one-time
   assert.equal(ok(Talk.respond(saved, Talk.view(saved, rich).choices[0]!.reply, rich)).node, "exit")
 })
 
-test("the same choice ID can be used once per node, including in a loop without world context", () => {
+it("the same choice ID can be used once per node, including in a loop without world context", () => {
   const echo = Dialogue.define({ name: "Echo", initial: "left", nodes: {
     left: { text: "Hello?", choices: [{ id: "again", text: "Again", to: "right", once: true }] },
     right: { text: "Hello!", choices: [{ id: "again", text: "Again", to: "left", once: true }] }
@@ -74,7 +74,7 @@ test("the same choice ID can be used once per node, including in a loop without 
   assert.equal(Schema.is(solo.reply)({ node: "here", turn: 0, choice: null }), false)
 })
 
-test("malformed graphs, mismatched replies and corrupt one-time history fail validation", () => {
+it("malformed graphs, mismatched replies and corrupt one-time history fail validation", () => {
   const define = (node: unknown) => Dialogue.define({ name: "Example", initial: "a", nodes: { a: node as never } })
   const edge = { id: "e", text: "Hi", to: "a" }
   for (const changes of [
@@ -104,7 +104,7 @@ const Jobs = Quest.define({
 })
 const bread = { quest: "Bake", objective: "bread" } as const
 
-test("all prerequisites require a claim, and rewards cannot be claimed twice", () => {
+it("all prerequisites require a claim, and rewards cannot be claimed twice", () => {
   let s = Jobs.initial()
   assert.deepEqual(Jobs.view(s, "Ship").missing, ["Bake", "Pack"])
   const locked = failed(Jobs.accept(s, "Ship"))
@@ -135,7 +135,7 @@ test("all prerequisites require a claim, and rewards cannot be claimed twice", (
   assert.equal(Jobs.status(ok(Jobs.accept(s, "Ship")), "Ship"), "Active")
 })
 
-test("abandoning a quest clears only its own unclaimed counters", () => {
+it("abandoning a quest clears only its own unclaimed counters", () => {
   const initial = Jobs.initial()
   const active = ok(Jobs.accept(ok(Jobs.accept(initial, "Pack")), "Bake"))
   const part = ok(Jobs.advance(active, bread, 2))
@@ -148,7 +148,7 @@ test("abandoning a quest clears only its own unclaimed counters", () => {
   assert.ok(Object.isFrozen(part.entries.Bake))
 })
 
-test("a journal rejects cycles, missing prerequisites, impossible counts and mismatched objective IDs", () => {
+it("a journal rejects cycles, missing prerequisites, impossible counts and mismatched objective IDs", () => {
   const rule = { objectives: { n: 1 } }
   assert.throws(() => Quest.define({ name: "X", quests: {} }))
   assert.throws(() => Quest.define({ name: "X", quests: { A: { objectives: {} } } }))
@@ -176,7 +176,7 @@ const help = { node: "welcome", turn: 0, choice: "help" } as const
 const bell = { node: "lights", turn: 1, choice: "bell" } as const
 const answer = (reply: typeof Radio.reply.Type) => new Answer({ reply })
 
-test("a mid-quest save resumes at the same prompt, including rejected and repeated actions", async () => {
+it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated actions", () => Effect.gen(function*() {
   const [a, b, c] = lamps.map(lamp => new Signal({ lamp }))
   const begin = Ferry.step(Ferry.initial({}), { actions: [answer(help), a!, a!, answer(bell)] })
   assert.deepEqual(begin.receipts.map(r => r._tag === "Rejected" ? r.reason._tag : r._tag),
@@ -185,11 +185,11 @@ test("a mid-quest save resumes at the same prompt, including rejected and repeat
   assert.equal(Log.status(saved.log, "Beacons"), "Active")
   assert.equal(Radio.view(saved.radio, context(saved)).choices[0]!.enabled, false)
   const profile = Save.define("ferry", { version: 1, schema: Ferry.spec.model })
-  const model = await Effect.runPromise(Effect.gen(function*() {
+  const model = yield* Effect.gen(function*() {
     yield* profile.write({ slot: "dock", value: saved, expectedRevision: 0 })
     return Option.getOrThrow(yield* profile.read("dock")).value
-  }).pipe(Effect.provide(Save.memory)))
-  const resume = await Effect.runPromise(Ferry.restore(Ferry.checkpoint(begin.state)))
+  }).pipe(Effect.provide(Save.memory))
+  const resume = yield* Ferry.restore(Ferry.checkpoint(begin.state))
   assert.deepEqual(resume.model, model)
   const batch = { actions: [b!, c!, answer(bell), answer(bell)] }
   const frame = Ferry.step(resume, batch)
@@ -197,10 +197,10 @@ test("a mid-quest save resumes at the same prompt, including rejected and repeat
   assert.equal(frame.state.model.badges, 1)
   assert.equal(Log.status(frame.state.model.log, "Crossing"), "Available")
   assert.equal(Ferry.checkpoint(frame.state), Ferry.checkpoint(Ferry.step(begin.state, batch).state))
-})
+}))
 
-test("a late question retracts a predicted quest reward before the confirmed authority policy runs", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("a late question retracts a predicted quest reward before the confirmed authority policy runs", () =>
+  Effect.gen(function*() {
     const rewards: string[] = []
     const paid = yield* Deferred.make<void>()
     const policy = Policy.on(Ferry, Claimed).make(({ event }) => Effect.gen(function*() {
@@ -246,4 +246,4 @@ test("a late question retracts a predicted quest reward before the confirmed aut
     assert.equal(yield* first.read(s => s.predicted.model.badges), 1)
     assert.equal(yield* first.checkpoint, yield* host.checkpoint)
     assert.equal(yield* second.checkpoint, yield* host.checkpoint)
-  }))))
+  }))

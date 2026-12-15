@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect, Exit, Option, Schema } from "effect"
 import { IndexedDB, Save } from "arcadekit/save"
 
@@ -18,10 +18,9 @@ const slot = "runner"
 const original = { name: "runner", best: 88 }
 const upgraded = { name: "runner", bests: { courseA: 88 }, sound: true }
 const create = legacy.write({ slot, value: original, expectedRevision: 0 })
-const run = <E>(effect: Effect.Effect<void, E, Save.Store>) => Effect.runPromise(Effect.provide(effect, Save.memory))
 
-test("migration validates decoded values at each version, leaves disk unchanged and retains the prior revision", () =>
-  run(Effect.gen(function*() {
+it.effect("migration validates decoded values at each version, leaves disk unchanged and retains the prior revision", () =>
+  Effect.gen(function*() {
     assert.ok(Option.isNone(yield* progress.read(slot)))
     assert.equal(yield* create, 1)
     const store = yield* Save.Store
@@ -41,10 +40,10 @@ test("migration validates decoded values at each version, leaves disk unchanged 
     assert.equal(error.storedVersion, 3)
     assert.ok((yield* Effect.flip(legacy.write({ slot, value: original, expectedRevision: 2 }))) instanceof Save.NewerVersion)
     assert.equal(Option.getOrThrow(yield* progress.read(slot)).revision, 2)
-  })))
+  }).pipe(Effect.provide(Save.memory)))
 
-test("stale writes and invalid inputs preserve both revisions, including across concurrent writers", () =>
-  run(Effect.gen(function*() {
+it.effect("stale writes and invalid inputs preserve both revisions, including across concurrent writers", () =>
+  Effect.gen(function*() {
     yield* create
     const attempts = yield* Effect.forEach([75, 77], best => Effect.exit(legacy.write({
       slot, value: { ...original, best }, expectedRevision: 1
@@ -63,10 +62,10 @@ test("stale writes and invalid inputs preserve both revisions, including across 
     const other = Save.define("settings", { version: 1, schema: Schema.Boolean })
     assert.equal(yield* other.write({ slot, value: false, expectedRevision: 0 }), 1)
     assert.equal(Option.getOrThrow(yield* other.read(slot)).value, false)
-  })))
+  }).pipe(Effect.provide(Save.memory)))
 
-test("damaged data can be recovered explicitly from the previous revision", () =>
-  run(Effect.gen(function*() {
+it.effect("damaged data can be recovered explicitly from the previous revision", () =>
+  Effect.gen(function*() {
     yield* create
     const store = yield* Save.Store
     yield* store.compareAndSet({ name: progress.name, slot, version: 3, json: "{", expectedRevision: 1 })
@@ -76,10 +75,10 @@ test("damaged data can be recovered explicitly from the previous revision", () =
     const prior = Option.getOrThrow(yield* progress.readPrevious(slot))
     assert.equal(yield* progress.write({ slot, value: prior.value, expectedRevision: bad.revision }), 3)
     assert.deepEqual(Option.getOrThrow(yield* progress.read(slot)).value, upgraded)
-  })))
+  }).pipe(Effect.provide(Save.memory)))
 
-test("a broken migration cannot be hidden by a later upgrade or modify the stored profile", () =>
-  run(Effect.gen(function*() {
+it.effect("a broken migration cannot be hidden by a later upgrade or modify the stored profile", () =>
+  Effect.gen(function*() {
     yield* create
     let runs = 0
     for (const upgrade of [
@@ -97,10 +96,10 @@ test("a broken migration cannot be hidden by a later upgrade or modify the store
     assert.throws(() => Save.migrate(2, 1, v2, () => original), /advance/)
     assert.throws(() => Save.define("x", { version: 2, schema: v2, migrations: [first, first] }), /Invalid migration/)
     assert.throws(() => Save.define("x", { version: 3, schema: v3, migrations: [first] }), /Missing migration/)
-  })))
+  }).pipe(Effect.provide(Save.memory)))
 
-test("IndexedDB is optional and reports a typed error on an unavailable host", async () => {
-  const error = await Effect.runPromise(Effect.scoped(Effect.flip(IndexedDB.make("arcadekit-test"))))
+it.effect("IndexedDB is optional and reports a typed error on an unavailable host", () => Effect.gen(function*() {
+  const error = yield* Effect.scoped(Effect.flip(IndexedDB.make("arcadekit-test")))
   assert.ok(error instanceof Save.StorageError)
   assert.equal(error.operation, "open")
-})
+}))

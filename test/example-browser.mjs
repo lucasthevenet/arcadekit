@@ -1,15 +1,34 @@
 import { strict as assert } from "node:assert"
 import { readFile } from "node:fs/promises"
-import { chromium } from "playwright-core"
+import { chromium } from "playwright"
+import { beforeAll, test as base } from "vitest"
+import { chromiumPath } from "./chromium.ts"
 import { build } from "esbuild"
 import { Effect } from "effect"
 import { Game } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
-export async function browserTest(name, check) {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium" })
-  try {
-    const html = await readFile("dist/" + name + ".html", "utf8")
+// These tests need control over complete pages, including navigation, workers and multiple clients.
+export const test = base.extend({
+  browser: async ({}, use) => {
+    const browser = await chromium.launch({ executablePath: chromiumPath })
+    try {
+      await use(browser)
+    } finally {
+      await browser.close()
+    }
+  }
+})
+
+export async function buildExample(name) {
+  await import(`../examples/play-${name}.mjs`)
+  return readFile("dist/" + name + ".html", "utf8")
+}
+
+export function browserTest(name, check) {
+  let html
+  beforeAll(async () => { html = await buildExample(name) })
+  test(name + " standalone game", async ({ browser }) => {
     const errors = []
     const open = async (width = 1060, hasTouch = false) => {
       const page = await browser.newPage({
@@ -24,9 +43,7 @@ export async function browserTest(name, check) {
     }
     await check(open)
     assert.deepEqual(errors, [])
-  } finally {
-    await browser.close()
-  }
+  })
 }
 
 // Verify both an intermediate seek and full playback from a recording made in Node.

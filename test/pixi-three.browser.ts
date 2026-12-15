@@ -1,4 +1,5 @@
 import { Particles } from "arcadekit/particles"
+import { vi } from "vitest"
 import { Effect } from "effect"
 import * as P from "pixi.js"
 import * as T from "three"
@@ -44,13 +45,13 @@ function checkKeys<N>(
   check(duplicate, "duplicate siblings")
 }
 
-/** Run in an isolated page. Advance the real host with explicit repaint times. */
-export async function run(name: "Pixi" | "Three") {
+/** Advance the real host with explicit repaint times. */
+export function run(name: "Pixi" | "Three") {
   const canvas = document.body.appendChild(document.createElement("canvas"))
   const frames = new Map<number, FrameRequestCallback>()
   let id = 0
-  window.requestAnimationFrame = cb => { frames.set(++id, cb); return id }
-  window.cancelAnimationFrame = id => { frames.delete(id) }
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { frames.set(++id, cb); return id })
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames.delete(id) })
   async function frame(time: number) {
     const callbacks = Array.from(frames.values())
     frames.clear()
@@ -118,7 +119,7 @@ export async function run(name: "Pixi" | "Three") {
       h.instances("sparks", geometry, material, count, (m, i) => { m.makeTranslation(40 + i, 40, 0) }))
   })
 
-  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  return Effect.scoped(Effect.gen(function*() {
     const handle = name === "Pixi"
       ? yield* BrowserHost.mountEffect(pixi, {}, canvas)
       : yield* BrowserHost.mountEffect(three, {}, canvas)
@@ -210,5 +211,5 @@ export async function run(name: "Pixi" | "Three") {
     }))
     check(!frames.size && gl.getError() === 0, "key test cleanup")
     return { x, cycles, presentations, pendingFrames: frames.size }
-  })).pipe(Effect.provide(Asset.layer({ maxEntries: 0 })), Effect.timeout("20 seconds")))
+  })).pipe(Effect.provide(Asset.layer({ maxEntries: 0 })), Effect.timeout("20 seconds"))
 }

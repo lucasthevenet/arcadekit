@@ -1,16 +1,13 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import { Deferred, Effect, Fiber, Schema, type Scope, Stream } from "effect"
+import { it } from "@effect/vitest"
+import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { Game, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Race } from "../examples/race.ts"
 import { Continue, Lobby, Pause, Relay, Results, RunRequested, Start } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
-const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("4 seconds")))
-
-test("a restored stack and uninterrupted play agree across nested covers, parallel scenes and new instances", () =>
-  run(Effect.gen(function*() {
+it.effect("a restored stack and uninterrupted play agree across nested covers, parallel scenes and new instances", () =>
+  Effect.gen(function*() {
     const Dice = Scene.define({
       name: "Dice", clock: Tick.fixed(60), model: Schema.Struct({ roll: Schema.NumberFromString })
     }).logic({
@@ -47,10 +44,10 @@ test("a restored stack and uninterrupted play agree across nested covers, parall
       if (b.key === 10) assert.equal(replay.state.current.id, 6)
     }
     assert.deepEqual(yield* copy.read(s => s.current.state), Dice.initial({}, { seed: 0xfeed }))
-  })))
+  }), 4000)
 
-test("checkpoints keep the committed tick, exclude pending work and never replay confirmed policies", () =>
-  run(Effect.gen(function*() {
+it.effect("checkpoints keep the committed tick, exclude pending work and never replay confirmed policies", () =>
+  Effect.gen(function*() {
     const delivered = yield* Deferred.make<void>()
     const confirmations: Policy.Confirmation[] = []
     const game = Game.make({ name: "Pending", initial: Lobby, scenes: [Lobby, Race, Pause] }).pipe(
@@ -81,10 +78,10 @@ test("checkpoints keep the committed tick, exclude pending work and never replay
     yield* restored.stop
     assert.deepEqual(confirmations, [{ instance: 1, tick: 1, index: 0 }, { instance: 1, tick: 3, index: 0 }])
     assert.deepEqual((yield* Fiber.join(events)).map(e => [e.tick, e.event._tag]), [[3, "RunRequested"]])
-  })))
+  }), 4000)
 
-test("a single-scene session restores its props, clock and state with a new input queue", () =>
-  run(Effect.gen(function*() {
+it.effect("a single-scene session restores its props, clock and state with a new input queue", () =>
+  Effect.gen(function*() {
     const game = Game.fromScene(Race)
     const live = yield* Game.open(game, { runId: "saved" }, { seed: 42 })
     yield* live.send(new Boost())
@@ -98,10 +95,10 @@ test("a single-scene session restores its props, clock and state with a new inpu
     assert.deepEqual(yield* copy.step(), yield* live.step())
     assert.ok((yield* Effect.flip(Game.restore(Relay, json))) instanceof Game.InvalidCheckpoint)
     assert.ok((yield* Effect.flip(Game.restore(Game.fromScene(Rink), json))) instanceof Scene.InvalidCheckpoint)
-  })))
+  }), 4000)
 
-test("all members validate before leasing resources and a failed restore unwinds every owner", () =>
-  run(Effect.gen(function*() {
+it.effect("all members validate before leasing resources and a failed restore unwinds every owner", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Relay, {})
     yield* match.send(Lobby, new Start({ runId: "one" }))
     yield* match.step()
@@ -144,10 +141,10 @@ test("all members validate before leasing resources and a failed restore unwinds
     assert.throws(() => Game.make({ ...Relay.definition, version: 0 }), /version/)
     const upgraded = Game.make({ ...Relay.definition, version: 2 })
     assert.ok((yield* Effect.flip(Game.restore(upgraded, saved))) instanceof Game.InvalidCheckpoint)
-  })))
+  }), 4000)
 
-test("interrupting restore releases even a suspended resource acquisition", () =>
-  run(Effect.gen(function*() {
+it.effect("interrupting restore releases even a suspended resource acquisition", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Relay, {})
     const saved = yield* match.checkpoint
     const ready = yield* Deferred.make<void>()
@@ -161,10 +158,10 @@ test("interrupting restore releases even a suspended resource acquisition", () =
     yield* Deferred.await(ready)
     yield* Fiber.interrupt(pending)
     assert.equal(closed, 1)
-  })))
+  }), 4000)
 
-test("the saved pause menu still routes through to the same results as uninterrupted play", () =>
-  run(Effect.gen(function*() {
+it.effect("the saved pause menu still routes through to the same results as uninterrupted play", () =>
+  Effect.gen(function*() {
     const match = yield* Game.open(Relay, {})
     yield* match.send(Lobby, new Start({ runId: "relay" }))
     yield* match.step()
@@ -183,4 +180,4 @@ test("the saved pause menu still routes through to the same results as uninterru
     }
     assert.equal(yield* copy.read(s => s.current.scene), Results)
     assert.deepEqual(yield* copy.read(s => s.current.state.props), { runId: "relay", ticks: 76 })
-  })))
+  }), 4000)

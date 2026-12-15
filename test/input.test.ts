@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Game, Input } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
@@ -11,7 +11,7 @@ const pad = (x: number, pressed = false): Input.GamepadState => ({
   axes: [x], buttons: [{ pressed, value: pressed ? 1 : 0 }]
 })
 
-test("taps are ordered between ticks, chords fire on the combined edge and repeats use ticks", () => {
+it("taps are ordered between ticks, chords fire on the combined edge and repeats use ticks", () => {
   const combo = Input.chord(Input.key("ShiftLeft"), Input.key("Space"))
   const reader = Input.controller(layout, {
     bindings: { move: Input.keys("KeyA", "KeyD"), boost: combo },
@@ -40,7 +40,7 @@ test("taps are ordered between ticks, chords fire on the combined edge and repea
   assert.deepEqual(reader.sample(), { input: { move: 0, boost: false }, commands: [] })
 })
 
-test("a button combined across devices stays held until the last source releases", () => {
+it("a button combined across devices stays held until the last source releases", () => {
   const boost = Input.any(Input.key("KeyB"), Input.gamepad("South"), Input.mouse())
   const reader = Input.controller(layout, {
     bindings: { boost }, triggers: [Input.press(boost, "down"), Input.release(boost, "up")]
@@ -52,7 +52,7 @@ test("a button combined across devices stays held until the last source releases
   assert.deepEqual(reader.sample([pad(0)]).commands, ["up"])
 })
 
-test("sticks rescale dead zones, apply curves and quantize before threshold crossings", () => {
+it("sticks rescale dead zones, apply curves and quantize before threshold crossings", () => {
   const stick = Input.analog(Input.gamepadAxis("LeftX", 1), { deadZone: 0.25, curve: 2, quantize: 4, invert: true })
   const left = Input.threshold(stick, -0.5)
   const reader = Input.controller(layout, {
@@ -74,7 +74,7 @@ test("sticks rescale dead zones, apply curves and quantize before threshold cros
   assert.deepEqual(read(NaN).commands, ["lift"])
 })
 
-test("a gamepad disconnect cancels that pad without dropping another player's press", () => {
+it("a gamepad disconnect cancels that pad without dropping another player's press", () => {
   const reader = Input.controller({}, {
     triggers: [Input.release(Input.gamepad(0), "one"), Input.press(Input.gamepad(0, 1), "two")]
   })
@@ -82,7 +82,7 @@ test("a gamepad disconnect cancels that pad without dropping another player's pr
   assert.deepEqual(reader.sample([null, pad(0, true)]).commands, ["two"])
 })
 
-test("touch zones follow each contact independently until lift or cancellation", () => {
+it("touch zones follow each contact independently until lift or cancellation", () => {
   const left = { x: 0, y: 0, width: 0.5, height: 1 }
   const boost = Input.touch({ ...left, x: 0.5 })
   const reader = Input.controller(layout, {
@@ -106,7 +106,7 @@ test("touch zones follow each contact independently until lift or cancellation",
   assert.deepEqual(reader.sample().commands, ["go", "stop"])
 })
 
-test("pointer positions persist and deltas accumulate for exactly one tick", () => {
+it("pointer positions persist and deltas accumulate for exactly one tick", () => {
   const reader = Input.controller({ x: Input.axis(), y: Input.axis(), dx: Input.axis(), zoom: Input.axis() }, {
     bindings: { x: Input.pointer("x"), y: Input.pointer("y"), dx: Input.delta("x", 20), zoom: Input.wheel() },
     triggers: [Input.press(Input.mouse("right"), "look")]
@@ -121,7 +121,7 @@ test("pointer positions persist and deltas accumulate for exactly one tick", () 
   assert.deepEqual(reader.sample(), { input: { x: -0.5, y: 1, dx: 0, zoom: 0 }, commands: [] })
 })
 
-test("local seats sample separate keyboards, analog triggers and pad slots into one layout", () => {
+it("local seats sample separate keyboards, analog triggers and pad slots into one layout", () => {
   const seats = Input.seats(["mint", "coral"], layout)
   const reader = Input.controller(seats.layout, {
     bindings: seats.bindings({
@@ -136,8 +136,8 @@ test("local seats sample separate keyboards, analog triggers and pad slots into 
   assert.deepEqual(seats.read(input, "coral"), { move: 1, boost: true })
 })
 
-test("sampled input and one-shot commands can feed a predicting client and replay headlessly", () =>
-  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.effect("sampled input and one-shot commands can feed a predicting client and replay headlessly", () =>
+  Effect.gen(function*() {
     const host = yield* Multiplayer.host(Race, {}, { match: "controllers" })
     const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot)
     const recorder = yield* Replay.record(host)
@@ -155,9 +155,9 @@ test("sampled input and one-shot commands can feed a predicting client and repla
     const end = yield* Replay.verify(Race.game, yield* recorder.stop)
     assert.equal(end.state.model.ready.mint, 31)
     assert.deepEqual(end.state.model, yield* client.read(s => s.confirmed.model))
-  }))))
+  }))
 
-test("invalid bindings fail at setup and the input queue is bounded", () => {
+it("invalid bindings fail at setup and the input queue is bounded", () => {
   assert.throws(() => Input.analog(Input.pointer("y"), { deadZone: 1 }), RangeError)
   assert.throws(() => Input.analog(Input.pointer("x"), { quantize: 1.1 }), RangeError)
   assert.throws(() => Input.delta("x", 0), RangeError)
