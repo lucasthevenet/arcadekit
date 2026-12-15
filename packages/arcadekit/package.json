@@ -71,6 +71,10 @@
       "types": "./dist/animation/index.d.ts",
       "import": "./dist/animation/index.js"
     },
+    "./timeline": {
+      "types": "./dist/timeline/index.d.ts",
+      "import": "./dist/timeline/index.js"
+    },
     "./navigation": {
       "types": "./dist/navigation/index.d.ts",
       "import": "./dist/navigation/index.js"

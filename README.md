@@ -29,6 +29,7 @@ npm run example:turns
 npm run example:timers
 npm run example:constraints
 npm run example:animation
+npm run example:timeline
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -74,6 +75,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Puffin Post](examples/animation.ts) builds `dist/animation.html`. Tap the scene or press Space when the letter is in the striped zone. A marker at the top of the jump checks whether the puffin caught the letter.
 
+[Moonrise Crossing](examples/timeline.ts) builds `dist/timeline.html`. Pause the crossing, scrub the playhead or skip to the harbor. The moon, sail and lights run on independent tracks.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -106,6 +109,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/progression` | XP thresholds, level unlocks, ranked skills, prerequisites and refunds |
 | `arcadekit/turns` | Rounds, sequential and simultaneous phases, initiative and tick deadlines |
 | `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
+| `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1521,6 +1525,31 @@ Call `step` once per tick. Markers run from tick 1 through the duration, includi
 `sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values in a view.
 
 Run `npm run test:animation` for cross-runtime replay and `npm run bench:animation` to step and sample 512 birds.
+
+## Tweens and cutscene timelines
+
+Declare numeric channels and combine tweens, delays and cues. A sequence runs each part in order. Parallel branches begin together and finish when the longest branch ends. Overlapping writes to the same channel fail at definition time.
+
+```ts
+import { Timeline, Tween } from "arcadekit/timeline"
+
+const Entrance = Timeline.define({
+  name: "Entrance", initial: { x: -80, opacity: 0 },
+  timeline: Timeline.sequence(
+    Timeline.wait(5),
+    Timeline.parallel(Tween.to("x", 0, 24, "outCubic"), Tween.to("opacity", 1, 10)),
+    Timeline.cue("Ready", { onSkip: true })
+  )
+})
+const frame = Entrance.advance(Entrance.initial(), 12)
+const { x, opacity } = Entrance.sample(frame.state, 0.5)
+```
+
+`Tween.sample(from, to, progress, ease)` accepts a built-in curve name or four cubic Bézier coordinates. Positions and durations use integer ticks. `sample` interpolates playback between ticks, and `at` previews a fractional time directly.
+
+`advance` returns the new state, all crossed cues in order and a one-time `completed` flag. A cue at zero fires on the first positive advance. `pause` and `resume` preserve position. `cancel` stops without cues. `skip` reaches the final pose and delivers remaining cues marked `onSkip`. `seek` moves silently and can reopen a finished or cancelled timeline. Seeking backward allows cues to play again. Store the cursor with `Entrance.schema` and use `Entrance.cue` for typed events.
+
+Run `npm run test:timeline` to check playback controls. `npm run bench:timeline` measures full crossings with fractional samples.
 
 ## 2D physics and collisions
 
