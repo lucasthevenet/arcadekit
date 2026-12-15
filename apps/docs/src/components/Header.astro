@@ -25,21 +25,21 @@ const links = [
   .ak-bar, nav, .ak-logo, .utilities, .git { display:flex; align-items:center; }
   .ak-bar { max-width:85rem; margin-inline:auto; height:100%; gap:clamp(2.2rem, 5vw, 5.2rem); }
   :global([data-has-sidebar]) .ak-bar { max-width:none; }
-  a { color:#fffaf0; text-decoration:none; }
+  a { color:var(--ink); text-decoration:none; }
   .ak-logo { font: 2.58rem/.9 var(--display); gap:.62rem; }
   .ak-logo img { width:2.25rem; height:auto; }
   nav { gap:clamp(1.3rem, 2.55vw, 2.75rem); height:var(--sl-nav-height); }
-  nav a { position:relative; display:flex; height:100%; align-items:center; font-size:.97rem; font-weight:540; color:#dfdef5; }
+  nav a { position:relative; display:flex; height:100%; align-items:center; font-size:.97rem; font-weight:540; color:light-dark(var(--text),#dfdef5); }
   nav a[aria-current]::after { content:""; position:absolute; width:100%; height:3px; bottom:0; background:currentColor; }
-  nav a:hover, nav a[aria-current], .git :global(a:hover) { color:var(--gold); }
+  nav a:hover, nav a[aria-current], .git :global(a:hover) { color:var(--highlight); }
   .utilities { gap:1rem; margin-inline-start:auto; }
-  .git { padding-inline-start:1rem; border-left:1px solid #403f63; }
-  .git :global(a) { color:#efedff; margin:0; padding:.27rem; font-size:1.35rem; }
+  .git { padding-inline-start:1rem; border-left:1px solid light-dark(var(--edge),#403f63); }
+  .git :global(a) { color:var(--ink); margin:0; padding:.27rem; font-size:1.35rem; }
   .utilities :global(starlight-theme-select label) { --sl-label-icon-size:1.28rem; padding:0; cursor:pointer; }
   .utilities :global(starlight-theme-select select) { opacity:0; width:2rem; height:2.2rem; margin:0; padding:0; cursor:pointer; }
-  .utilities :global(starlight-theme-select label:focus-within) { outline:2px solid var(--gold); }
-  .utilities :global(starlight-theme-select .label-icon) { inset-inline-start:.36rem; color:#efedff; }
-  .utilities :global(starlight-theme-select label:hover .label-icon) { color:var(--gold); }
+  .utilities :global(starlight-theme-select label:focus-within) { outline:2px solid var(--highlight); }
+  .utilities :global(starlight-theme-select .label-icon) { inset-inline-start:.36rem; color:var(--ink); }
+  .utilities :global(starlight-theme-select label:hover .label-icon) { color:var(--highlight); }
   .utilities :global(starlight-theme-select .caret) { display:none; }
   @media(max-width:63rem) {
     .ak-bar { gap:2rem; }

@@ -29,20 +29,27 @@ import Pixel from "./Pixel.astro"
   window.addEventListener("pagehide", e => { if (!e.persisted) void stop() })
 </script>
 <style>
-  .demo { background:#191b3a; color:#e0e0ff; clip-path:var(--step-cut); }
-  canvas { display:block; width:100%; height:auto; image-rendering:pixelated; background:url(/clearing.png) center / cover; }
-  canvas:focus-visible { outline:3px solid var(--gold); outline-offset:-5px; }
+  .demo {
+    background:var(--panel) url(/clearing-day.png) top / 100% auto no-repeat;
+    color:var(--text); clip-path:var(--step-cut); image-rendering:pixelated;
+  }
+  :global([data-theme="dark"]) .demo { background-color:#191b3a; background-image:url(/clearing.png); color:#e0e0ff; }
+  canvas { display:block; width:100%; height:auto; }
+  :global([data-theme="light"]) canvas {
+    filter:drop-shadow(1px 1px #c16a1e) drop-shadow(-1px 1px #c16a1e) drop-shadow(0 -1px #ee942d);
+  }
+  canvas:focus-visible { outline:3px solid var(--highlight); outline-offset:-5px; }
   .demo div {
     display:flex; align-items:center; justify-content:space-between; text-align:center;
-    padding:.7rem 1rem; gap:.5rem; font-size:.88rem; line-height:1.3; border-top:1px solid #333764;
+    padding:.7rem 1rem; gap:.5rem; font-size:.88rem; line-height:1.3; border-top:1px solid var(--edge);
   }
   button {
     display:grid; place-items:center; cursor:pointer; min-width:3.35rem; min-height:2.75rem;
     border:2px solid #aba0f2; border-bottom:4px solid #8b7ed3; border-radius:4px;
-    color:#fff9ed; background:#383376; touch-action:none; user-select:none;
+    color:light-dark(var(--accent),#fff9ed); background:light-dark(white,#383376); touch-action:none; user-select:none;
   }
   button:first-child :global(svg) { transform:rotate(180deg); }
-  button:hover { background:#534991; }
+  button:hover { background:light-dark(var(--tint),#534991); }
   button:active { background:var(--gold); border-color:#ffb952; color:var(--night); transform:translateY(2px); }
-  button:focus-visible { outline-color:var(--gold); }
+  button:focus-visible { outline-color:var(--highlight); }
 </style>

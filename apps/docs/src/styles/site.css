@@ -15,7 +15,9 @@
   --sl-sidebar-width: 18.2rem;
   --gold: #ffda62;
   --night: #10132d;
-  --nav: #101128;
+  --highlight: var(--accent);
+  --valley: url(/valley-day.png);
+  --sky-details: url(/clouds.png);
   --ink: #1a183a;
   --text: #4b4c69;
   --edge: #dcdbed;
@@ -47,6 +49,9 @@
     4px calc(100% - 4px),4px calc(100% - 8px),0 calc(100% - 8px));
 }
 :root[data-theme="dark"] {
+  --highlight: var(--gold);
+  --valley: url(/valley.png);
+  --sky-details: url(/stars.png);
   --ink: #fcf8ef;
   --text: #c8cbe6;
   --edge: #303456;
@@ -60,20 +65,22 @@
 
 html { font-feature-settings:'ss01'; }
 :focus-visible { outline:3px solid var(--accent); outline-offset:4px; }
-header.header { background:var(--nav); border-bottom:1px solid #35345a; }
-header.header :focus-visible:not(dialog *) { outline-color:var(--gold); }
+header.header { background:light-dark(white,#101128); border-bottom:1px solid light-dark(var(--edge),#35345a); }
+header.header :focus-visible:not(dialog *) { outline-color:var(--highlight); }
 button.sl-menu-button, button.sl-menu-button:has(~ :popover-open) {
-  background-color:#282752; color:#fff8ec; border-radius:4px; box-shadow:none;
+  background-color:light-dark(var(--tint),#282752); color:var(--ink); border-radius:4px; box-shadow:none;
 }
-site-search button[data-open-modal] { box-shadow:none; color:#e5e5ff; }
+site-search button[data-open-modal] { box-shadow:none; color:light-dark(var(--ink),#e5e5ff); }
 @media(min-width:50rem) {
   site-search button[data-open-modal] {
     height:2.55rem; width:clamp(11rem,19vw,17.5rem); padding-inline:.86rem;
-    color:#c8cae8; background:#1d2040; border:1px solid #414465; border-radius:6px;
+    color:var(--text); background:light-dark(var(--panel),#1d2040);
+    border:1px solid light-dark(var(--edge),#414465); border-radius:6px;
   }
-  site-search button[data-open-modal]:hover { background:#242448; border-color:#a894ff; color:white; }
+  site-search button[data-open-modal]:hover { background:light-dark(var(--tint),#242448); border-color:var(--accent); color:var(--ink); }
   site-search button[data-open-modal] > kbd {
-    background:#2c3155; border:1px solid #494a77; color:#e7e6fe; border-radius:4px;
+    background:light-dark(white,#2c3155); border:1px solid light-dark(var(--edge),#494a77);
+    color:light-dark(var(--text),#e7e6fe); border-radius:4px;
     font: .75rem var(--sl-font-mono);
   }
 }
