@@ -69,6 +69,8 @@ Use `Plugin.define` and `Plugin.assemble` from `arcadekit/plugins` to compose EC
 
 `WorkerHost` from `arcadekit/worker` runs fixed-tick scenes on a dedicated worker. [Little Current](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/worker-view.ts) reuses transferable render buffers and supports OffscreenCanvas.
 
+`Policy.durable(box).on` commits a result and a delivery request together. `arcadekit/outbox` provides SQLite, IndexedDB and memory stores. [Parcel Pier](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/outbox.ts) demonstrates recovery and destination deduplication.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

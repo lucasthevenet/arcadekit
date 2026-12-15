@@ -52,3 +52,14 @@ export function on<D extends Scene.Spec, F extends Scene.Events<D>>(
     }
   }
 }
+
+/** Commit a result and its delivery request together at the confirmed authority boundary. */
+export function durable<A, E, R>(box: { readonly commit: (value: A) => Effect.Effect<unknown, E, R> }) {
+  return {
+    on<D extends Scene.Spec, F extends Scene.Events<D>>(
+      scene: Scene.Scene<D>, fact: F, select: (ctx: Context<D, F>) => A
+    ): Policy<D, E, R> {
+      return on(scene, fact).make(ctx => Effect.asVoid(box.commit(select(ctx))))
+    }
+  }
+}

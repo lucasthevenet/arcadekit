@@ -34,6 +34,7 @@
     "example:commands": "npm run build:core && node examples/play-commands.mjs",
     "example:plugins": "npm run build:core && node examples/play-plugins.mjs",
     "example:worker": "npm run build:core && node examples/play-worker.mjs",
+    "example:outbox": "npm run build:core && node examples/play-outbox.mjs",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -64,6 +65,7 @@
     "bench:commands": "npm run build:core && node bench/commands.ts",
     "bench:plugins": "npm run build:core && node bench/plugins.ts",
     "bench:worker": "npm run build:core && node bench/worker.ts",
+    "bench:outbox": "npm run build:core && node bench/outbox.ts",
     "bench:physics": "npm run build:core && node bench/run-physics2d.ts",
     "bench:physics3d": "npm run build:core && node bench/physics3d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
@@ -94,6 +96,7 @@
     "test:commands": "npm run example:commands && node test/commands.mjs",
     "test:plugins": "npm run example:plugins && node test/plugins.mjs",
     "test:worker": "npm run example:worker && node test/worker.mjs",
+    "test:outbox": "npm run example:outbox && node test/outbox.mjs",
     "test:physics3d": "npm run example:physics3d && node test/physics3d.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },
