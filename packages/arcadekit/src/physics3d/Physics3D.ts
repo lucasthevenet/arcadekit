@@ -13,15 +13,24 @@ export type Pose = Body.Pose | (Vector & { readonly rotation?: Quat.Quat })
 
 export interface Options {
   readonly gravity?: Vector
+  /** Typical dynamic body size in metres, used for Rapier's solver tolerances. Defaults to 1. */
+  readonly lengthUnit?: number
   /** Equal solver steps per simulation tick. Defaults to one. */
   readonly substeps?: number
   /** Also emit each contact as a scene fact. Register Contact on the scene. */
   readonly events?: boolean
 }
 
-export function define({ gravity = { x: 0, y: -9.81, z: 0 }, substeps = 1, events = false }: Options = {}) {
+export function define({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1, substeps = 1, events = false }: Options = {}) {
   Physics.settings([gravity.x, gravity.y, gravity.z], substeps)
-  return Object.freeze({ gravity: Object.freeze({ x: gravity.x, y: gravity.y, z: gravity.z }), substeps, events })
+  if (!Number.isFinite(lengthUnit) || !Number.isFinite(Math.fround(lengthUnit)) || Math.fround(lengthUnit) <= 0) {
+    throw new RangeError("Expected a positive finite length unit")
+  }
+  return Object.freeze({
+    gravity: Object.freeze({ x: gravity.x, y: gravity.y, z: gravity.z }), substeps, events,
+    // Keep the serialized settings of existing metre-scale checkpoints unchanged.
+    ...(lengthUnit !== 1 && { lengthUnit })
+  })
 }
 export type Definition = ReturnType<typeof define>
 

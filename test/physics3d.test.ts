@@ -286,6 +286,8 @@ test("corrupt, foreign and incompatible 3D snapshots are rejected and closed eng
     }
     const other = yield* Rapier3D.make(zero)
     assert.ok((yield* Effect.flip(arena(other, ball).restore(save))) instanceof Scene.InvalidCheckpoint)
+    const small = yield* Rapier3D.make({ lengthUnit: 0.05 })
+    assert.ok((yield* Effect.flip(arena(small, ball).restore(save))) instanceof Scene.InvalidCheckpoint)
     assert.throws(() => World.define(other).initial(w => w.setResource(other.frame, frame)))
     return { frame, state, scene, save }
   })))
@@ -306,6 +308,9 @@ test("invalid 3D shapes, body options, engine settings and undeclared events fai
     assert.throws(() => Body.dynamic({ shape: Shape.box(1, 1, 1), density: -1 }))
     assert.throws(() => Physics3D.define({ substeps: 65 }))
     assert.throws(() => Physics3D.define({ gravity: { x: 0, y: 0, z: 1e50 } }))
+    for (const lengthUnit of [0, -1, 1e-50, 1e50, NaN]) {
+      assert.throws(() => Physics3D.define({ lengthUnit }), RangeError)
+    }
     const engine = yield* Rapier3D.make({ events: true })
     assert.throws(() => arena(engine), /Undeclared event Contact/)
   }))))
@@ -341,14 +346,17 @@ test("the full domino chain finishes from a mid-turn checkpoint on a fresh engin
   const run = (saved?: string) => Effect.runPromise(Effect.gen(function*() {
     const { scene } = yield* dominoes
     let state = saved ? yield* scene.restore(saved) : scene.step(scene.initial({}), { actions: [new Push()] }).state
-    while (state.tick < 300) state = scene.step(state).state
+    if (!saved) assert.equal(state.model.impacts, 0, "standing tiles should be outside the contact prediction distance")
+    // The first bend starts after the opening row of 15 tiles.
+    while (state.tick < 120 && state.model.fallen < 18) state = scene.step(state).state
+    assert.ok(state.model.fallen >= 18 && state.model.fallen < 21)
     const turn = scene.checkpoint(state)
-    while (state.tick < 850 && state.model.fallen < count) state = scene.step(state).state
+    while (state.tick < 4 * scene.spec.clock.hz && state.model.fallen < count) state = scene.step(state).state
     assert.equal(state.model.fallen, count)
     assert.ok(state.model.impacts >= count - 1)
     const reset = scene.step(state, { actions: [new Restart()] }).state
     assert.deepEqual(reset.model, { running: false, elapsed: 0, fallen: 0, impacts: 0 })
-    for (const { pose } of reset.world.rows(tiles)) close(pose.y, 0.75, 0.01)
+    for (const { pose } of reset.world.rows(tiles)) close(pose.y, 0.025)
     return { turn, finish: scene.checkpoint(state) }
   }).pipe(Effect.provide(Rapier3D.layer(settings))))
   const live = await run()

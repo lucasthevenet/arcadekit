@@ -1041,6 +1041,8 @@ await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer({ substeps: 2 }))
 
 Use `yield* Rapier3D.make(options)` inside `Effect.scoped` to acquire a solver directly. The same [physics phase, contact ordering, groups and snapshot rules](#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. Keep the layer or scope alive for the entire session, including restores and historical queries. A restore requires matching dimension, Rapier version and settings.
 
+Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. [Domino Run](examples/dominoes.ts) uses `lengthUnit: 0.05` for 5 cm tiles, keeping the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
+
 ### Poses and motion
 
 The packed `Body.Pose` stores `x`, `y`, `z`, `qx`, `qy`, `qz` and `qw` as f32 columns. Use `Body.pose(position, rotation)` to teleport a body and `Body.rotation(pose)` to read a unit quaternion. For a Three.js node pass `position: Vec3.toTuple(pose)` and `quaternion: Quat.toTuple(Body.rotation(pose))`. The solver owns world-space poses. Parent transforms and visual scale do not change a collider.
@@ -1077,4 +1079,4 @@ Story.start(Rink, {})
 
 `yield* Story.make(scene, props)` checks outstanding actions, events and refusals automatically on successful scope exit. [The race tests](test/race.test.ts) cover two actions on the same tick, the exact cooldown boundary and 5,565 schedules with checkpoint restores. [The type tests](test/contract.ts) exercise the public declarations, including invalid programs that must keep failing compilation.
 
-This alpha supports local scene stacks and networked single-scene simulations. 3D physics remains future work.
+This alpha supports local scene stacks and networked single-scene simulations.
