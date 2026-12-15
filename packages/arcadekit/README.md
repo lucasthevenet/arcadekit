@@ -49,6 +49,8 @@ Both Rapier adapters support constrained bodies through `Joint` and kinematic mo
 
 Use `Animation.define` from `arcadekit/animation` for frame timing, transitions, weighted blends and tick markers. [Puffin Post](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/animation.ts) connects a catch marker to the score.
 
+Use `Timeline.define` and `Tween.to` from `arcadekit/timeline` to compose sequences and parallel tracks. [Moonrise Crossing](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/timeline.ts) includes a scrubber, pause and skip controls.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

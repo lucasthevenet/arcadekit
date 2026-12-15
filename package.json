@@ -24,6 +24,7 @@
     "example:timers": "npm run build:core && node examples/play-timers.mjs",
     "example:constraints": "npm run build:core && node examples/play-constraints.mjs",
     "example:animation": "npm run build:core && node examples/play-animation.mjs",
+    "example:timeline": "npm run build:core && node examples/play-timeline.mjs",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -44,6 +45,7 @@
     "bench:timers": "npm run build:core && node bench/timers.ts",
     "bench:constraints": "npm run build:core && node bench/constraints.ts",
     "bench:animation": "npm run build:core && node bench/animation.ts",
+    "bench:timeline": "npm run build:core && node bench/timeline.ts",
     "bench:physics": "npm run build:core && node bench/run-physics2d.ts",
     "bench:physics3d": "npm run build:core && node bench/physics3d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
@@ -64,6 +66,7 @@
     "test:timers": "npm run example:timers && node test/timers.mjs",
     "test:constraints": "npm run example:constraints && node test/constraints.mjs",
     "test:animation": "npm run example:animation && node test/animation.mjs",
+    "test:timeline": "npm run example:timeline && node test/timeline.mjs",
     "test:physics3d": "npm run example:physics3d && node test/physics3d.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },
