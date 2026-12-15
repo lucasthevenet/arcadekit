@@ -2,10 +2,46 @@
 @import "@fontsource-variable/jetbrains-mono";
 @import "@fontsource/jersey-10/latin-400.css";
 
+/* Match widths using the site headings and prose. The vertical overrides are
+   the web font's ascent and descent in em, divided by the size adjustment. */
+@font-face {
+  font-family: "Jersey Fallback";
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Roboto");
+  size-adjust: 78%;
+  ascent-override: 103.02%;
+  descent-override: 34.34%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Roboto");
+  size-adjust: 102.5%;
+  ascent-override: 98.05%;
+  descent-override: 28.78%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("Roboto Bold");
+  font-weight: 700;
+  ascent-override: 100.5%;
+  descent-override: 29.5%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src: local("Menlo"), local("Liberation Mono"), local("Courier New"), local("DejaVu Sans Mono");
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
+
 :root, :root[data-theme="light"] {
-  --sl-font: 'Geist Variable', sans-serif;
-  --sl-font-mono: 'JetBrains Mono Variable', monospace;
-  --display: 'Jersey 10', var(--sl-font-mono);
+  --sl-font: 'Geist Variable', 'Geist Fallback', sans-serif;
+  --sl-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono Fallback', monospace;
+  --display: 'Jersey 10', 'Jersey Fallback', Arial, sans-serif;
+  /* Match Jersey's capitals even if the browser skips local faces while loading. */
+  --display-adjust: cap-height calc(750 / 1400);
   --sl-nav-height: 4.75rem;
   --sl-nav-pad-x: clamp(1rem, 4.25vw, 5rem);
   --sl-text-h1: clamp(2.7rem, 4.9vw, 4.4rem);
@@ -98,7 +134,7 @@ html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:n
 /* Keep the display face for wayfinding. API identifiers stay in the code face. */
 .content-panel + .content-panel { border:0; padding-top:0; }
 .sl-markdown-content { font-size:1.025rem; line-height:1.75; }
-.sl-markdown-content h2 { font:var(--sl-text-h2)/1.08 var(--display); color:var(--ink); }
+.sl-markdown-content h2 { font:var(--sl-text-h2)/1.08 var(--display); font-size-adjust:var(--display-adjust); color:var(--ink); }
 .sl-markdown-content h3 { color:var(--ink); font-weight:670; letter-spacing:-.025em; }
 .sl-markdown-content a { text-underline-offset:.19em; }
 .sl-markdown-content :not(pre) > code {
@@ -146,7 +182,7 @@ html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:n
 }
 .sidebar-content details > ul { margin-top:.42rem; }
 .sidebar-content ul ul li { margin-inline-start:1.12rem; }
-#starlight__on-this-page { font:1.7rem/1.2 var(--display); }
+#starlight__on-this-page { font:1.7rem/1.2 var(--display); font-size-adjust:var(--display-adjust); }
 starlight-toc a { color:var(--text); overflow-wrap:anywhere; }
 starlight-toc a[aria-current="true"] { color:var(--accent); font-weight:650; }
 mobile-starlight-toc nav { background-color:var(--panel); border-color:var(--edge); }

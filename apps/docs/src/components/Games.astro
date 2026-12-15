@@ -41,7 +41,7 @@ const featured = 6
   }
   .play { text-decoration:none; color:var(--ink); }
   .play:hover { color:var(--accent); }
-  strong { display:flex; gap:.75rem; align-items:center; font:2.1rem/1 var(--display); }
+  strong { display:flex; gap:.75rem; align-items:center; font:2.1rem/1 var(--display); font-size-adjust:var(--display-adjust); }
   strong span {
     flex:none; display:grid; place-items:center; width:1.9rem; height:1.82rem;
     background:var(--gold); color:var(--night); border-radius:3px; box-shadow:0 3px #d17a2b;
@@ -55,7 +55,7 @@ const featured = 6
   nav a:hover { text-decoration:underline; text-underline-offset:.2em; }
   .featured nav { margin:auto 1.25rem 1.4rem; }
   .games h2, .row { grid-column:1/-1; }
-  .games h2 { font:2.65rem/1.1 var(--display); margin-top:1.2rem; }
+  .games h2 { font:2.65rem/1.1 var(--display); font-size-adjust:var(--display-adjust); margin-top:1.2rem; }
   .row {
     display:grid; grid-template-columns:auto 1fr; gap:.3rem 1rem;
     border-top:1px solid var(--edge); padding-top:1.15rem;
