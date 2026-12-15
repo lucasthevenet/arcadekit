@@ -16,6 +16,22 @@ export { make, type Request, type Service, type Settings, type Stats } from "./i
 export class Store extends Context.Service<Store, Service>()("arcadekit/Asset/Store") {}
 export const layer = (options?: Settings) => Layer.effect(Store, make(options))
 
+/**
+ * Acquire a lease on an asset. Concurrent requests can share the load. When the scope closes, the store releases this lease and can evict the entry.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Asset } from "arcadekit/assets"
+ *
+ * export const read = Effect.scoped(
+ *   Asset.acquire(Asset.text("data:text/plain,Welcome"))
+ * ).pipe(Effect.provide(Asset.layer()))
+ * ```
+ *
+ * @category Loading
+ * @since 1.0.0-alpha.0
+ */
 export const acquire = <A>(ref: Ref<A>, options?: Request) =>
   Effect.flatMap(Store, store => store.acquire(ref, options))
 export const invalidate = (ref: Any) => Effect.flatMap(Store, store => store.invalidate(ref))

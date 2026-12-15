@@ -7,7 +7,29 @@ export interface Route<Source extends Scene.Any, Target extends Scene.Any> {
   readonly decide: (event: never, state: never) => Scene.Transition<Target> | undefined
 }
 
-/** Return undefined to let another event select the transition for this tick. */
+/**
+ * Choose a transition when the source scene emits the declared fact.
+ * Return `undefined` to let another event select the transition for this tick.
+ *
+ * @example
+ * ```ts
+ * import { Event, Route, Scene, Tick } from "arcadekit"
+ * import { Schema } from "effect"
+ *
+ * class Resumed extends Event.make("Resumed") {}
+ * const Menu = Scene.define({
+ *   name: "Menu", clock: Tick.fixed(60), model: Schema.Int, events: [Resumed]
+ * }).logic({
+ *   init: () => 0,
+ *   evolve: { Resumed: selection => selection }
+ * })
+ *
+ * export const returnToPlay = Route.on(Menu, Resumed, () => Scene.pop())
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function on<
   S extends Scene.Any,
   F extends Scene.Events<S["spec"]>,

@@ -29,7 +29,31 @@ export interface Policy<D extends Scene.Spec, E = never, R = never> {
   readonly run: (state: Scene.State<D>, event: Scene.Fact<D>, confirmation: Confirmation) => Effect.Effect<void, E, R>
 }
 
-/** Subscribe to one declared fact. Capture the handler's errors and services in the policy type. */
+/**
+ * Subscribe to a confirmed fact on the authority. The policy type carries the
+ * handler's errors and service requirements. Attach it with `Game.withPolicy`.
+ *
+ * @example
+ * ```ts
+ * import { Event, Policy, Scene, Tick } from "arcadekit"
+ * import { Effect, Schema } from "effect"
+ *
+ * class Scored extends Event.make("Scored", { points: Schema.Int }) {}
+ * const Match = Scene.define({
+ *   name: "Match", clock: Tick.fixed(60), model: Schema.Int, events: [Scored]
+ * }).logic({
+ *   init: () => 0,
+ *   evolve: { Scored: (score, event) => score + event.points }
+ * })
+ *
+ * export const announce = Policy.on(Match, Scored).make(({ event }) =>
+ *   Effect.log("Points earned", event.points)
+ * )
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function on<D extends Scene.Spec, F extends Scene.Events<D>>(
   scene: Scene.Scene<D>,
   fact: F,

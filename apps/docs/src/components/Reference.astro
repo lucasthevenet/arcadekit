@@ -1,0 +1,59 @@
+---
+import modules from "../generated/modules.json"
+const byEntry = Map.groupBy(modules, m => m.specifier)
+---
+<div class="not-content finder" data-pagefind-ignore>
+  <label for="filter" class="sr-only">Filter modules and symbols</label>
+  <input type="search" id="filter" placeholder="Filter by name, e.g. Scene.define or restore" autocomplete="off" />
+  <output for="filter" aria-live="polite">{modules.length} modules</output>
+  {Array.from(byEntry, ([name, list]) => (
+    <section>
+      <h2>{name}</h2>
+      <div class="modules">
+        {list.map(m => <a href={`/${m.slug}/`} data-symbols={JSON.stringify(m.symbols)}><span>{m.name}</span><small>{m.symbols.length}</small></a>)}
+      </div>
+    </section>
+  ))}
+</div>
+<script>
+  const field = document.querySelector<HTMLInputElement>("#filter")!
+  const catalog = Array.from(document.querySelectorAll<HTMLElement>(".finder section"), section => ({
+    section,
+    entries: Array.from(section.querySelectorAll("a"), link => ({
+      link, name: link.querySelector("span")!.textContent!, path: section.querySelector("h2")!.textContent!,
+      symbols: JSON.parse(link.dataset.symbols!) as { name: string, id: string }[]
+    }))
+  }))
+  function search() {
+    const term = field.value.trim().toLowerCase()
+    let count = 0
+    for (const { section, entries } of catalog) {
+      let shown = 0
+      for (const { link, name, path, symbols } of entries) {
+        const all = (path + "/" + name).toLowerCase().includes(term)
+        const hits = all ? symbols : symbols.filter(symbol => (name + "." + symbol.name).toLowerCase().includes(term))
+        link.hidden = !hits.length
+        if (hits.length) {
+          shown++
+          link.hash = !all && hits.length === 1 ? hits[0].id : ""
+          link.querySelector("small")!.textContent = all ? String(hits.length) : hits.slice(0, 3).map(s => s.name).join(", ")
+        }
+      }
+      section.hidden = shown === 0
+      count += shown
+    }
+    document.querySelector("output")!.textContent = count ? count + (count === 1 ? " module" : " modules") : "No matching modules. Try a shorter name."
+  }
+  field.addEventListener("input", search)
+  search()
+</script>
+<style>
+  .finder input { font:inherit; width:100%; padding:.73rem 1rem; color:var(--ink); border-radius:.62rem; background:var(--panel); border:1px solid var(--edge); }
+  .finder input:focus { outline:2px solid var(--purple); }
+  output { display:block; font-size:.86rem; margin-top:.55rem; }
+  h2 { font:600 1rem var(--sl-font-mono); letter-spacing:-.035em; color:var(--ink); margin:1.85rem 0 .75rem; }
+  .modules { display:flex; gap:.55rem; flex-wrap:wrap; }
+  a:not([hidden]) { display:inline-flex; align-items:center; color:var(--purple); border:1px solid var(--edge); text-decoration:none; gap:.75rem; padding:.45rem .8rem; border-radius:.48rem; font-weight:560; }
+  small { font: .78rem var(--sl-font-mono); color:var(--text); overflow-wrap:anywhere; }
+  a:hover { background:var(--tint); border-color:var(--purple); }
+</style>

@@ -1,0 +1,81 @@
+---
+title: Getting started
+description: Build a small TypeScript game with a fixed clock, keyboard controls and a Canvas renderer.
+---
+
+import { Code } from "@astrojs/starlight/components"
+import game from "../../first-game.ts?raw"
+import Sample from "../../components/Sample.astro"
+
+A scene describes how your game changes on each tick. A host connects that scene to a clock, a display and input devices. You'll build both here.
+
+Focus the canvas and hold **←** or **→**. On a touch screen, hold either button.
+
+<Sample />
+
+## Get the alpha
+
+This site covers the Effect 4 rewrite of Arcadekit. Earlier releases on npm have a different API. Use **Node 24** and **pnpm 11** to build the matching package from source.
+
+```sh
+git clone --branch remake/effect-core https://github.com/lucasthevenet/arcadekit.git
+cd arcadekit
+pnpm install --frozen-lockfile
+pnpm --filter arcadekit pack --pack-destination ..
+```
+
+In the directory containing the checkout and tarball, start a TypeScript project with Vite.
+
+```sh
+cd ..
+pnpm create vite my-game --template vanilla-ts
+cd my-game
+pnpm add ../arcadekit-1.0.0-alpha.0.tgz effect@4.2.1
+```
+
+## Write the scene
+
+Create `src/game.ts` with the code below. This is the same file the demo imports.
+
+<Code code={game} lang="ts" title="src/game.ts" />
+
+The scene runs at 60 ticks per second. An input of `1` moves the ball right at 120 pixels per second, so one tick adds two pixels to `x`. The view interpolates between committed positions when the display refreshes between ticks.
+
+## Mount the game
+
+Replace `src/main.ts` with this entry point. Interrupting the Effect fiber releases the animation loop and input listeners when Vite replaces the module.
+
+```ts
+import { mount } from "./game"
+
+const canvas = document.createElement("canvas")
+document.querySelector("#app")!.replaceChildren(canvas)
+const stop = mount(canvas)
+if (import.meta.hot) import.meta.hot.dispose(stop)
+```
+
+Run `pnpm dev`, open the URL Vite prints and click the canvas to give it keyboard focus.
+
+## Check a tick without a browser
+
+The rules also work without a display. In a test, give the scene exactly one input sample and inspect the committed model.
+
+```ts
+import { expect, it } from "vitest"
+import { Run } from "./game"
+
+it("moves two pixels to the right in one tick", () => {
+  const start = Run.initial({})
+  const frame = Run.step(start, { input: { move: 1 } })
+  expect(frame.state.model.x).toBe(162)
+})
+```
+
+To run the test, install `vitest` with `pnpm add -D vitest`, save the snippet as `src/game.test.ts` and run `pnpm exec vitest run`.
+
+## Where to go next
+
+- [Scenes and rendering](/guides/scene/) explains how to separate rules from presentation.
+- [Decisions and facts](/guides/actions/) adds actions with typed outcomes.
+- [Scene API](/api/core/scene/) lists the full signatures and transition helpers.
+- [Playable examples](/examples/) pairs every game with a guide and source code.

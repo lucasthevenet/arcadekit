@@ -5,6 +5,21 @@ import * as Scalar from "./Scalar.js"
 
 export const schema = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 export type Vec2 = typeof schema.Type
+/**
+ * Create a two-dimensional vector with finite coordinates.
+ *
+ * @example
+ * ```ts
+ * import { Vec2 } from "arcadekit/math"
+ *
+ * const position = Vec2.make(10, 4)
+ * const velocity = Vec2.make(6, -2)
+ * export const next = Vec2.add(position, Vec2.scale(velocity, 0.5)) // (13, 3)
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const make = (x: number, y: number): Vec2 =>
   Object.freeze({ x: finite(x), y: finite(y) })
 

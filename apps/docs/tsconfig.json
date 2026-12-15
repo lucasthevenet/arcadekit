@@ -1,0 +1,10 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "types": ["node", "astro/client", "@astrojs/starlight/locals"],
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true
+  },
+  "include": [".astro/types.d.ts", "src/**/*", "scripts/*.ts", "astro.config.ts", "alchemy.run.ts"],
+  "exclude": ["dist", "node_modules"]
+}

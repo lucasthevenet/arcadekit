@@ -55,6 +55,25 @@ function build<S extends Spec>(name: string, spec: S, run: System<S>["run"]): Sy
   return Object.freeze({ ...Pipeable.Prototype, name, spec: Object.freeze(spec), run })
 }
 
+/**
+ * Describe when a system runs and which data it accesses. Call `make` to provide its synchronous work. Mutate only declared writable fields during a row or chunk callback.
+ *
+ * @example
+ * ```ts
+ * import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
+ *
+ * export const Position = Component.struct("Position", { x: Field.f32() })
+ * export const Drift = System.define("Drift", {
+ *   phase: Phase.motion,
+ *   query: Query.make({ write: { position: Position } })
+ * }).make(({ rows, dt }) => {
+ *   rows.forEach(({ position }) => { position.x += 60 * dt })
+ * })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function define<const S extends Spec>(name: string, spec: S) {
   if (!name.trim()) throw new TypeError("Expected a system name")
   const config = {

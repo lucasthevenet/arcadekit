@@ -1,0 +1,32 @@
+<div class="demo not-content">
+  <canvas id="run" width="320" height="80" aria-label="Use the left and right arrows to move the purple ball."></canvas>
+  <div><button type="button" data-key="ArrowLeft" aria-label="Move left">←</button>
+  <span>Hold an arrow to move</span>
+  <button type="button" data-key="ArrowRight" aria-label="Move right">→</button></div>
+</div>
+<script>
+  import { mount } from "../first-game.ts"
+  const canvas = document.querySelector<HTMLCanvasElement>("#run")!
+  const stop = mount(canvas)
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".demo button")) {
+    const send = (type: string) => canvas.dispatchEvent(new KeyboardEvent(type, { code: button.dataset.key }))
+    button.addEventListener("pointerdown", e => {
+      e.preventDefault()
+      button.setPointerCapture(e.pointerId)
+      canvas.focus({ preventScroll: true })
+      send("keydown")
+    })
+    button.addEventListener("lostpointercapture", () => send("keyup"))
+    button.addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") send("keydown") })
+    button.addEventListener("keyup", () => send("keyup"))
+    button.addEventListener("blur", () => send("keyup"))
+  }
+  window.addEventListener("pagehide", e => { if (!e.persisted) void stop() })
+</script>
+<style>
+  .demo { background:var(--panel); border:1px solid var(--edge); border-radius:.85rem; padding:.75rem; }
+  canvas { display:block; width:100%; height:auto; background:radial-gradient(var(--edge) 1px, transparent 1.5px) 0 0/16px 16px; }
+  .demo div { display:flex; align-items:center; justify-content:space-between; font-size:.87rem; }
+  button { background:var(--surface); cursor:pointer; font-size:1.38rem; border-radius:.5rem; border:1px solid var(--edge); color:var(--ink); padding:.4rem 1.15rem; touch-action:none; user-select:none; }
+  button:active { background:var(--purple); color:var(--surface); }
+</style>

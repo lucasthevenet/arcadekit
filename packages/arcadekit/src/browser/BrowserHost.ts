@@ -44,7 +44,12 @@ function animationFrame(win: Window) {
   })
 }
 
-/** The host is the sole tick driver. The returned handle is owned by the caller's scope. */
+/**
+ * Mount a screen in the caller's scope and return a handle for inspecting, resizing or controlling it. The host owns the clock and advances the simulation on animation frames.
+ *
+ * @category Lifecycle
+ * @since 1.0.0-alpha.0
+ */
 export function mountEffect<
   D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never
 >(
@@ -59,7 +64,12 @@ export function mountEffect<D extends Scene.Spec, E, R, H, N, F, S extends Scene
   return start(screen, { props }, canvas, options)
 }
 
-/** Mount a checkpoint on a new surface with fresh controls, assets and frame timing. */
+/**
+ * Resume a checkpoint with a fresh surface, bindings and frame timing. Assets are acquired again for the new scope.
+ *
+ * @category Lifecycle
+ * @since 1.0.0-alpha.0
+ */
 export function restore<
   D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never
 >(
@@ -174,14 +184,24 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
   })
 }
 
-/** Run until failure or interruption, surfacing errors from the animation loop and policies. */
+/**
+ * Keep the screen mounted until interruption or failure. Use this form to handle errors from the animation loop and policies in the calling Effect.
+ *
+ * @category Lifecycle
+ * @since 1.0.0-alpha.0
+ */
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
 ) {
   return Effect.scoped(Effect.flatMap(mountEffect(screen, props, canvas, options), handle => handle.awaitExit))
 }
 
-/** Keep a screen mounted for the lifetime of a Layer. Report later runtime failures to the logger. */
+/**
+ * Build a Layer that keeps the screen mounted for its lifetime. Later failures go to the logger. Use `run` to handle them in the calling Effect.
+ *
+ * @category Lifecycle
+ * @since 1.0.0-alpha.0
+ */
 export function mount<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
 ) {

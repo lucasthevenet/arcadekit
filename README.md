@@ -4,6 +4,8 @@ Write a game as a synchronous TypeScript scene. Step it in a test, drive it with
 
 This branch is the **1.0.0-alpha.0** remake. It targets Effect 4. The core and each optional renderer are separate ESM packages. Earlier versions of `arcadekit` have a different API.
 
+Run `pnpm run docs:dev` after installation to open the [documentation site](apps/docs/README.md) locally. Start with a playable scene, browse the guides or search the API reference generated from the package exports and JSDoc.
+
 ## Run the examples
 
 Use Node 24 and pnpm 11 in this checkout. The root `package.json` pins the exact pnpm version.
@@ -136,7 +138,7 @@ The [audio example](examples/play-audio.ts) runs the same race cues on a silent 
 
 The repository root is a private pnpm workspace. [The core](packages/arcadekit) and the three optional renderers live under `packages/`. Run `pnpm run build` at the root to build all four packages or `pnpm run build:core` for the core alone.
 
-To try this branch in another app, run `pnpm --filter arcadekit pack` at the root and install the resulting tarball alongside `effect@^4.2.1`. To pack a renderer, use its workspace name, for example `pnpm --filter @arcadekit/vgpu pack`. Install its tarball alongside the matching core and renderer peer. `pnpm -r pack` builds all four tarballs.
+To try this branch in another app, run `pnpm --filter arcadekit pack` at the root and install the resulting tarball alongside `effect@^4.2.1`. To pack a renderer, use its workspace name, for example `pnpm --filter @arcadekit/vgpu pack`. Install its tarball alongside the matching core and renderer peer. `pnpm --filter './packages/*' pack` builds all four tarballs.
 
 | Import | Use |
 | --- | --- |

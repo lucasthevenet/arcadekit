@@ -28,6 +28,12 @@ export class Game<D extends Scene.Spec, E = never, R = never> extends Pipeable.C
   }
 }
 
+/**
+ * Turn a scene into a game definition for a single simulation. Install policies on this definition before opening a session.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): Game<D> {
   return new Game(scene, [], ...options)
 }
@@ -81,7 +87,27 @@ export interface Session<D extends Scene.Spec, E = never> extends Source {
   readonly stop: Effect.Effect<void>
 }
 
-/** Open a locally authoritative session. The caller drives ticks and owns the scope. */
+/**
+ * Start a locally authoritative session or a composed match. The caller advances it with `step`. Closing the Effect scope stops the session and releases its resources.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Game, Scene, Tick } from "arcadekit"
+ *
+ * const Counter = Scene.define({
+ *   name: "Counter", clock: Tick.fixed(60), model: Schema.Int
+ * }).logic({ init: () => 0, step: $ => $.set($.model + 1) })
+ *
+ * export const first = Effect.scoped(Effect.gen(function*() {
+ *   const session = yield* Game.open(Game.fromScene(Counter), {})
+ *   return (yield* session.step()).state.model
+ * }))
+ * ```
+ *
+ * @category Lifecycle
+ * @since 1.0.0-alpha.0
+ */
 export function open<S extends Scene.Any, I extends S, E, R, P>(
   game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: Options
 ): Effect.Effect<Match<S, E, P>, P, R | Scope.Scope>

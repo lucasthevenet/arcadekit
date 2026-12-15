@@ -15,10 +15,36 @@ export type Layout = Readonly<Record<string, Axis | Button>>
 type Value<C> = C extends Axis ? number : boolean
 export type State<L extends Layout> = { readonly [K in keyof L]: Value<L[K]> }
 
+/**
+ * Declare a continuous control ranging from −1 to 1. Its neutral value is zero.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const axis = (): Axis => Object.freeze({ _tag: "Axis" })
+/**
+ * Declare a held button with a neutral value of `false`.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const button = (): Button => Object.freeze({ _tag: "Button" })
 
-/** Unspecified controls are neutral. A sampled input describes one entire tick. */
+/**
+ * Build the complete input for one tick. Omitted controls are neutral. Unknown controls and out-of-range values throw a `TypeError`.
+ *
+ * @example
+ * ```ts
+ * import { Input } from "arcadekit"
+ *
+ * const layout = { steer: Input.axis(), brake: Input.button() }
+ * const sample = Input.sample(layout, { steer: -0.5 })
+ * console.log(sample.brake) // false
+ * ```
+ *
+ * @category Sampling
+ * @since 1.0.0-alpha.0
+ */
 export function sample<L extends Layout>(layout: L, values: Partial<State<L>> = {}): State<L> {
   for (const name of Object.keys(values)) {
     if (!Object.hasOwn(layout, name)) throw new TypeError(`Unknown input ${name}`)

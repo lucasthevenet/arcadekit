@@ -10,9 +10,34 @@ export type Definition = typeof schema.Type
 export type Options = Omit<Definition, "kind">
 
 const make = builders(schema)
+/**
+ * Create a body that responds to forces, impulses and collisions. Use `Body.at` to provide its initial pose and velocity.
+ *
+ * @example
+ * ```ts
+ * import { Body, Shape } from "arcadekit/physics2d"
+ *
+ * const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })
+ * export const spawn = Body.at(ball, { x: 0, y: 3 })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const dynamic: (options: Options) => Definition = make.dynamic
+/**
+ * Create stationary geometry such as a floor or a wall. Other bodies collide with it without moving it.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const fixed: (options: Options) => Definition = make.fixed
-/** Velocity-controlled. A direct change to the pose teleports the body. */
+/**
+ * Create a velocity-controlled body for moving platforms. Setting its pose directly teleports it.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const kinematic: (options: Options) => Definition = make.kinematic
 
 export const Config = Component.value("Physics2D.Body", schema)

@@ -337,6 +337,19 @@ function layer(id: number) {
 
 type Builder = Renderer.Builder<Draw, Node, Renderer.Unavailable>
 
+/**
+ * Create Three.js builders with shared settings. Enable shadows here before configuring lights and meshes that cast them.
+ *
+ * @example
+ * ```ts
+ * import { Three } from "@arcadekit/three"
+ *
+ * export const renderer = Three.configure({ shadows: true })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function configure(settings: Settings = {}): Builder {
   return Renderer.define({
     draw,
@@ -405,5 +418,17 @@ export function configure(settings: Settings = {}): Builder {
 }
 
 const defaults = configure()
+/**
+ * Start a Three.js view for a single scene with the default settings. Call `make` to supply the screen size, input bindings and view.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const scene: Builder["scene"] = defaults.scene
+/**
+ * Build a Three.js screen for a game or composition. A composition supplies a separate panel for each scene on the same surface.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const game: Builder["game"] = defaults.game

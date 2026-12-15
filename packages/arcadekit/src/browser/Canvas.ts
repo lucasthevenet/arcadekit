@@ -97,6 +97,19 @@ export type Layout<S extends Scene.Any, A extends Renderer.Sources<S> = {}> = Re
 export type Stage<S extends Scene.Any, I extends S, E, R, P> =
   Renderer.Stage<S, I, E, R, P, typeof draw, Node, CanvasUnavailable>
 
+/**
+ * Set the backing pixel ratio independently of the screen’s logical coordinates. Use the returned builders for a single scene or a composed game.
+ *
+ * @example
+ * ```ts
+ * import { Canvas } from "arcadekit/browser"
+ *
+ * export const retina = Canvas.configure({ pixelRatio: 2 })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function configure(options: Renderer.Resolution = {}) {
   return Renderer.define<typeof draw, Node, CanvasUnavailable>({
     draw,
