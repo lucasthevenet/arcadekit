@@ -1,0 +1,223 @@
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import * as Input from "../Input.js"
+import type * as Scene from "../Scene.js"
+
+export const protocol = "arcadekit/worker/1"
+export interface Port {
+  postMessage(message: unknown, transfer: Transferable[]): void
+  addEventListener(type: "message", listener: (event: MessageEvent) => void): void
+  removeEventListener(type: "message", listener: (event: MessageEvent) => void): void
+  start?(): void
+}
+export interface ClientPort extends Port {
+  addEventListener(type: "message", listener: (event: MessageEvent) => void): void
+  addEventListener(type: "error" | "messageerror", listener: (event: Event) => void): void
+  removeEventListener(type: "message", listener: (event: MessageEvent) => void): void
+  removeEventListener(type: "error" | "messageerror", listener: (event: Event) => void): void
+  terminate?(): void
+  close?(): void
+}
+export interface Frame<D extends Scene.Spec> {
+  readonly tick: number
+  readonly events: readonly Scene.Fact<D>[]
+  readonly buffer: ArrayBuffer | undefined
+}
+export class Failure extends Data.TaggedError("WorkerFailure")<{
+  readonly reason: "busy" | "closed" | "invalid" | "transport" | "timeout" | "remote"
+  readonly detail: string
+}> {}
+export interface Handle<D extends Scene.Spec> {
+  readonly initial: Frame<D>
+  readonly step: (batch?: Scene.Batch<D>, reuse?: ArrayBuffer) => Effect.Effect<Frame<D>, Failure>
+  readonly checkpoint: Effect.Effect<string, Failure>
+  readonly stop: Effect.Effect<void>
+}
+export interface Server<D extends Scene.Spec> {
+  readonly build?: string
+  /** Return ownership of a render buffer to the host with each frame. */
+  readonly project?: (state: Scene.State<D>, reuse: ArrayBuffer | undefined) => ArrayBuffer
+  readonly draw?: (canvas: OffscreenCanvas, state: Scene.State<D>) => void
+}
+export interface Options {
+  readonly build?: string
+  readonly timeoutMs?: number
+  readonly canvas?: OffscreenCanvas
+}
+export type Start<D extends Scene.Spec> = { readonly checkpoint: string } |
+  ({ readonly props: Scene.Props<D> } & NonNullable<Scene.InitialArgs<D>[0]>)
+
+const strict = { onExcessProperty: "error" } as const
+function codecs(spec: Scene.Spec, build = "") {
+  const actions = new Map(spec.actions?.map(a => [a.tag, Schema.encodeUnknownSync(a, strict)]))
+  const events = [...spec.events ?? [], ...spec.actions?.flatMap(a => a.events) ?? []]
+  const facts = new Map(events.map(e => [e.tag, {
+    encode: Schema.encodeUnknownSync(e, strict), decode: Schema.decodeUnknownSync(e, strict)
+  }]))
+  const props = spec.props ?? Schema.Record(Schema.String, Schema.Never)
+  const prepared = spec.prepared
+  return {
+    identity: JSON.stringify([spec.name, spec.version ?? 1, spec.clock, build]),
+    encodeProps: Schema.encodeUnknownSync(props, strict),
+    decodeProps: Schema.decodeUnknownSync(props, strict),
+    encodePrepared: prepared && Schema.encodeUnknownSync(prepared, strict),
+    decodePrepared: prepared && Schema.decodeUnknownSync(prepared, strict),
+    actions, facts
+  }
+}
+function describe(error: unknown) { return error instanceof Error ? error.message : String(error) }
+
+/** Install on a dedicated worker or MessagePort. Requests are committed in sequence. */
+export function serve<D extends Scene.Spec>(scene: Scene.Scene<D>, port: Port, options: Server<NoInfer<D>> = {}) {
+  const codec = codecs(scene.spec, options.build)
+  let state: Scene.State<D> | undefined, canvas: OffscreenCanvas | undefined, sequence = 0
+  function receive({ data }: MessageEvent) {
+    if (!data || typeof data !== "object" || !Number.isSafeInteger(data.id)) return
+    const reply = (body: object, transfer: Transferable[] = []) =>
+      port.postMessage({ protocol, id: data.id, ...body }, transfer)
+    try {
+      if (data.protocol !== protocol || data.identity !== codec.identity) throw new TypeError("Incompatible worker protocol or scene build")
+      if (data.id !== sequence + 1) throw new TypeError("Out of order worker request")
+      sequence++
+      let next: Scene.State<D>
+      let events: readonly Scene.Fact<D>[] = []
+      if (data.kind === "start" && !state) {
+        if (data.canvas && !options.draw) throw new TypeError("Missing offscreen renderer")
+        canvas = data.canvas
+        next = data.checkpoint !== undefined
+          ? Effect.runSync(scene.restore(data.checkpoint))
+          : scene.initial(codec.decodeProps(data.props) as Scene.Props<D>,
+            ...[{ seed: data.seed, prepared: codec.decodePrepared?.(data.prepared) }] as Scene.InitialArgs<D>)
+      } else if (data.kind === "step" && state) {
+        if (!Array.isArray(data.actions)) throw new TypeError("Invalid actions")
+        const actions = data.actions.map((raw: unknown) => Effect.runSync(scene.decodeAction(raw)))
+        const frame = scene.step(state, { actions, input: data.input })
+        next = frame.state
+        events = frame.events
+      } else if (data.kind === "checkpoint" && state) {
+        reply({ checkpoint: scene.checkpoint(state) })
+        return
+      } else throw new TypeError("Invalid worker request")
+      const facts = events.map(e => codec.facts.get(e._tag)!.encode(e))
+      const buffer = options.project?.(next, data.buffer)
+      if (buffer !== undefined && !(buffer instanceof ArrayBuffer)) throw new TypeError("Expected a render buffer")
+      if (canvas) options.draw!(canvas, next)
+      reply({ tick: next.tick, events: facts, buffer }, buffer ? [buffer] : [])
+      state = next
+    } catch (cause) {
+      reply({ error: describe(cause) })
+    }
+  }
+  port.addEventListener("message", receive)
+  port.start?.()
+  return () => {
+    port.removeEventListener("message", receive)
+    canvas = undefined
+    state = undefined
+  }
+}
+
+type Pending = {
+  readonly id: number
+  readonly finish: (effect: Effect.Effect<unknown, Failure>) => void
+  readonly timer: ReturnType<typeof setTimeout>
+}
+function connect(port: ClientPort, identity: string, timeout: number) {
+  let closed = false, sequence = 0, pending: Pending | undefined
+  function settle(result: Effect.Effect<unknown, Failure>) {
+    const current = pending
+    if (!current) return
+    pending = undefined
+    clearTimeout(current.timer)
+    current.finish(result)
+  }
+  function receive({ data }: MessageEvent) {
+    if (!pending || data?.id !== pending.id) return
+    if (data.protocol !== protocol) return close(new Failure({ reason: "invalid", detail: "Worker protocol mismatch" }))
+    if (typeof data.error === "string") settle(Effect.fail(new Failure({ reason: "remote", detail: data.error })))
+    else settle(Effect.succeed(data))
+  }
+  function error(event: Event) { close(new Failure({ reason: "transport", detail: event.type })) }
+  function close(cause = new Failure({ reason: "closed", detail: "Worker closed" })) {
+    if (closed) return
+    closed = true
+    port.removeEventListener("message", receive)
+    port.removeEventListener("error", error)
+    port.removeEventListener("messageerror", error)
+    port.terminate?.()
+    port.close?.()
+    settle(Effect.fail(cause))
+  }
+  port.addEventListener("message", receive)
+  port.addEventListener("error", error)
+  port.addEventListener("messageerror", error)
+  port.start?.()
+  function request(body: () => object, transfer: Transferable[] = []) {
+    return Effect.callback<unknown, Failure>(resume => {
+      if (closed || pending) return resume(Effect.fail(new Failure({
+        reason: closed ? "closed" : "busy", detail: closed ? "Worker closed" : "Wait for the previous response"
+      })))
+      let message
+      try { message = body() } catch (cause) {
+        return resume(Effect.fail(new Failure({ reason: "invalid", detail: describe(cause) })))
+      }
+      const id = ++sequence
+      const timer = setTimeout(() => close(new Failure({ reason: "timeout", detail: "Worker timed out" })), timeout)
+      pending = { id, finish: resume, timer }
+      try { port.postMessage({ protocol, identity, id, ...message }, transfer) }
+      catch (cause) { close(new Failure({ reason: "transport", detail: describe(cause) })) }
+      // An interrupted reply leaves commit status unknown. Retire the endpoint.
+      return Effect.sync(() => { if (pending?.id === id) close() })
+    })
+  }
+  return { request, stop: Effect.sync(() => close()) }
+}
+
+/** The scope owns the supplied worker or message port. Send at most one request at a time. */
+export function open<D extends Scene.Spec>(
+  scene: Scene.Scene<D>, port: ClientPort, start: Start<NoInfer<D>>, options: Options = {}
+) {
+  return Effect.gen(function*() {
+    const timeout = options.timeoutMs ?? 10000
+    if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2147483647) throw new RangeError("Invalid worker timeout")
+    const codec = codecs(scene.spec, options.build)
+    const { request, stop } = yield* Effect.acquireRelease(
+      Effect.sync(() => connect(port, codec.identity, timeout)), client => client.stop)
+    let tick = -1
+    function frame(reply: unknown) {
+      return Effect.try({
+        try: (): Frame<D> => {
+          const data = reply as { tick: number; events: { _tag: string }[]; buffer?: ArrayBuffer }
+          if (!Number.isSafeInteger(data.tick) || data.tick < 0 || tick >= 0 && data.tick !== tick + 1 ||
+            !Array.isArray(data.events) || data.buffer !== undefined && !(data.buffer instanceof ArrayBuffer)) {
+            throw new TypeError("Invalid worker frame")
+          }
+          const events = data.events.map(e => codec.facts.get(e._tag)!.decode(e) as Scene.Fact<D>)
+          tick = data.tick
+          return { tick, events, buffer: data.buffer }
+        },
+        catch: cause => new Failure({ reason: "invalid", detail: describe(cause) })
+      }).pipe(Effect.onError(() => stop))
+    }
+    const initial = yield* request(() => ({
+      kind: "start", canvas: options.canvas,
+      ...("checkpoint" in start ? { checkpoint: start.checkpoint } : {
+        props: codec.encodeProps(start.props), seed: start.seed, prepared: codec.encodePrepared?.(start.prepared)
+      })
+    }), options.canvas ? [options.canvas] : []).pipe(Effect.flatMap(frame), Effect.onExit(exit => exit._tag === "Failure" ? stop : Effect.void))
+    const client: Handle<D> = {
+      initial, stop,
+      step: (batch = {}, buffer) => request(() => ({
+        kind: "step", buffer, input: Input.sample(scene.spec.input ?? {}, batch.input ?? {}),
+        actions: (batch.actions ?? []).map(a => codec.actions.get(a._tag)!(a))
+      }), buffer ? [buffer] : []).pipe(Effect.flatMap(frame)),
+      checkpoint: request(() => ({ kind: "checkpoint" })).pipe(Effect.flatMap(data => {
+        const value = (data as { checkpoint?: unknown }).checkpoint
+        return typeof value === "string" ? Effect.succeed(value) :
+          Effect.fail(new Failure({ reason: "invalid", detail: "Invalid worker checkpoint" }))
+      }))
+    }
+    return client
+  })
+}

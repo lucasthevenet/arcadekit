@@ -38,6 +38,7 @@ npm run example:quality
 npm run example:accessibility
 npm run example:commands
 npm run example:plugins
+npm run example:worker
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -101,6 +102,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Kite Festival](examples/plugins.ts) builds `dist/plugins.html`. Save and restore a flight with matching wind and kite plugins.
 
+[Little Current](examples/worker.ts) builds `dist/worker.html` with a bundled worker. Guide the shoal while its simulation runs off the main thread.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -137,6 +140,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/accessibility` | Scoped DOM preferences, focus, captions, translations and haptics |
 | `arcadekit/commands` | Typed Effect services, request concurrency and keyed streams |
 | `arcadekit/plugins` | Dependency planning, typed Layers, ECS contributions and compatibility manifests |
+| `arcadekit/worker` | Scoped worker sessions, transferable frames and OffscreenCanvas |
 | `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
 | `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
 | `arcadekit/camera` | 2D follow, minimaps, split screens and 3D picking |
@@ -1744,6 +1748,27 @@ Register `components`, `resources`, `relations` and `systems` with the plugins a
 Declare exact plugin dependencies in `requires`, exclusive responsibilities in `owns` and host requirements in `needs`. Pass available host features as `host` to assembly. If a plugin contributes an Effect `layer`, declare dependencies on its providers. Supply `plan.layer` to the host with `Effect.provide`. External service requirements and errors remain in the type. Layers own external resources, which are outside checkpoints.
 
 `plan.manifest` lists resolved plugins and deterministic configuration. Bump the version when behavior changes and pass `plan.build` to replay recording, verification and multiplayer. This diagnostic fingerprint also versions the ECS checkpoint layout. Run `npm run test:plugins` for configuration changes and `npm run bench:plugins` for dependency assembly.
+
+## Worker simulation
+
+Install `WorkerHost.serve(scene, self, { project, draw })` inside a dedicated worker. The project function receives the committed scene state and an optional reusable buffer. The drawing hook runs only when an `OffscreenCanvas` was supplied. See [the worker entry](examples/worker-thread.ts) and [the host](examples/worker-view.ts).
+
+```ts
+import { Effect } from "effect"
+import { WorkerHost } from "arcadekit/worker"
+import { Current, Turn } from "./examples/worker.ts"
+
+const advance = Effect.scoped(Effect.gen(function*() {
+  const port = new Worker(new URL("./worker-thread.js", import.meta.url), { type: "module" })
+  const host = yield* WorkerHost.open(Current, port, { props: {}, seed: 12 })
+  const frame = yield* host.step({ actions: [new Turn()] }, host.initial.buffer)
+  return { tick: frame.tick, events: frame.events, checkpoint: yield* host.checkpoint }
+}))
+```
+
+This driver runs one fixed-tick scene. Keep DOM input, activation and accessibility on the host. Supply the same `build` on both ends. The handshake checks protocol, scene, version and clock. Start from props and optional prepared data or from `{ checkpoint }`. Pass `canvas.transferControlToOffscreen()` once as the `canvas` option for worker drawing. Returning a buffer to `step` transfers ownership and detaches it on the sender. Keep one request outstanding. Timeouts and interrupted requests close the port because commit status is unknown. Scope closure terminates the owned worker.
+
+Run `npm run test:worker` to compare local simulation with a Chromium worker and exercise both drawing paths. `npm run bench:worker` measures round trips through a local message channel.
 
 ## 2D physics and collisions
 
