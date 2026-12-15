@@ -1,0 +1,176 @@
+import { strict as assert } from "node:assert"
+import { test } from "node:test"
+import { Effect } from "effect"
+import { Game, Input } from "arcadekit"
+import { Multiplayer } from "arcadekit/multiplayer"
+import { Replay } from "arcadekit/replay"
+import { Race } from "../examples/multiplayer.ts"
+
+const layout = { move: Input.axis(), boost: Input.button() }
+const pad = (x: number, pressed = false): Input.GamepadState => ({
+  axes: [x], buttons: [{ pressed, value: pressed ? 1 : 0 }]
+})
+
+test("taps are ordered between ticks, chords fire on the combined edge and repeats use ticks", () => {
+  const combo = Input.chord(Input.key("ShiftLeft"), Input.key("Space"))
+  const reader = Input.controller(layout, {
+    bindings: { move: Input.keys("KeyA", "KeyD"), boost: combo },
+    onPress: { Enter: "enter" },
+    triggers: [
+      Input.repeat(combo, "boost", { delay: 2, interval: 3 }),
+      Input.release(combo, "stop")
+    ]
+  })
+  reader.key("KeyA", true)
+  reader.key("KeyD", true)
+  reader.key("Space", true)
+  reader.key("ShiftLeft", true)
+  reader.key("ShiftLeft", true)
+  reader.key("ShiftLeft", false)
+  reader.key("Enter", true)
+  reader.key("Enter", false)
+  reader.key("ShiftLeft", true)
+  const first = reader.sample()
+  assert.deepEqual(first, { input: { move: 0, boost: true }, commands: ["boost", "stop", "enter", "boost"] })
+  assert.ok(Object.isFrozen(first.input) && Object.isFrozen(first.commands))
+  reader.key("KeyA", false)
+  assert.deepEqual(reader.sample(), { input: { move: 1, boost: true }, commands: [] })
+  assert.deepEqual(Array.from({ length: 4 }, () => reader.sample().commands), [["boost"], [], [], ["boost"]])
+  reader.clear()
+  assert.deepEqual(reader.sample(), { input: { move: 0, boost: false }, commands: [] })
+})
+
+test("a button combined across devices stays held until the last source releases", () => {
+  const boost = Input.any(Input.key("KeyB"), Input.gamepad("South"), Input.mouse())
+  const reader = Input.controller(layout, {
+    bindings: { boost }, triggers: [Input.press(boost, "down"), Input.release(boost, "up")]
+  })
+  reader.key("KeyB", true)
+  assert.deepEqual(reader.sample([pad(0, true)]).commands, ["down"])
+  reader.key("KeyB", false)
+  assert.deepEqual(reader.sample([pad(0, true)]), { input: { move: 0, boost: true }, commands: [] })
+  assert.deepEqual(reader.sample([pad(0)]).commands, ["up"])
+})
+
+test("sticks rescale dead zones, apply curves and quantize before threshold crossings", () => {
+  const stick = Input.analog(Input.gamepadAxis("LeftX", 1), { deadZone: 0.25, curve: 2, quantize: 4, invert: true })
+  const left = Input.threshold(stick, -0.5)
+  const reader = Input.controller(layout, {
+    bindings: { move: Input.strongest(stick, Input.keys("KeyA", "KeyD")), boost: left },
+    triggers: [Input.press(left, "left"), Input.release(left, "lift")]
+  })
+  const read = (x: number) => reader.sample([pad(1), pad(x)])
+  assert.equal(read(0.2).input.move, 0)
+  assert.equal(read(-0.625).input.move, 0.25)
+  assert.deepEqual(read(0.8125), { input: { move: -0.5, boost: true }, commands: ["left"] })
+  reader.key("KeyD", true)
+  assert.equal(read(1.2).input.move, -1)
+  assert.equal(read(0.8).input.move, 1)
+  assert.deepEqual(reader.sample([null, null]), { input: { move: 1, boost: false }, commands: [] })
+  reader.clear()
+  assert.equal(read(1).input.move, 0)
+  assert.equal(read(0).input.move, 0)
+  assert.deepEqual(read(1).commands, ["left"])
+  assert.deepEqual(read(NaN).commands, ["lift"])
+})
+
+test("a gamepad disconnect cancels that pad without dropping another player's press", () => {
+  const reader = Input.controller({}, {
+    triggers: [Input.release(Input.gamepad(0), "one"), Input.press(Input.gamepad(0, 1), "two")]
+  })
+  reader.sample([pad(0, true), pad(0)])
+  assert.deepEqual(reader.sample([null, pad(0, true)]).commands, ["two"])
+})
+
+test("touch zones follow each contact independently until lift or cancellation", () => {
+  const left = { x: 0, y: 0, width: 0.5, height: 1 }
+  const boost = Input.touch({ ...left, x: 0.5 })
+  const reader = Input.controller(layout, {
+    bindings: { move: Input.touchAxis("x", left), boost },
+    triggers: [Input.press(boost, "go"), Input.release(boost, "stop")]
+  })
+  const touch = (type: Input.Pointer["type"], id: number, x: number) =>
+    reader.pointer({ type, id, x, y: 0.5, device: "touch", buttons: 1 })
+  touch("down", 1, 0.125)
+  touch("down", 2, 0.5)
+  assert.deepEqual(reader.sample(), { input: { move: -0.5, boost: true }, commands: ["go"] })
+  touch("move", 1, 1.2)
+  touch("move", 2, 0.01)
+  assert.deepEqual(reader.sample(), { input: { move: 1, boost: true }, commands: [] })
+  touch("cancel", 2, 0)
+  touch("move", 2, 0.75)
+  touch("up", 1, 0)
+  assert.deepEqual(reader.sample(), { input: { move: 0, boost: false }, commands: [] })
+  touch("down", 3, 1)
+  touch("up", 3, 1)
+  assert.deepEqual(reader.sample().commands, ["go", "stop"])
+})
+
+test("pointer positions persist and deltas accumulate for exactly one tick", () => {
+  const reader = Input.controller({ x: Input.axis(), y: Input.axis(), dx: Input.axis(), zoom: Input.axis() }, {
+    bindings: { x: Input.pointer("x"), y: Input.pointer("y"), dx: Input.delta("x", 20), zoom: Input.wheel() },
+    triggers: [Input.press(Input.mouse("right"), "look")]
+  })
+  const pointer = { device: "pen", id: 1, x: 0.25, y: 1.25, buttons: 2 } as const
+  reader.pointer({ ...pointer, type: "down" })
+  reader.pointer({ ...pointer, type: "move", dx: -3 })
+  reader.pointer({ ...pointer, type: "move", dx: -7 })
+  reader.wheel(0, 80)
+  reader.wheel(0, 40)
+  assert.deepEqual(reader.sample(), { input: { x: -0.5, y: 1, dx: -0.5, zoom: 1 }, commands: ["look"] })
+  assert.deepEqual(reader.sample(), { input: { x: -0.5, y: 1, dx: 0, zoom: 0 }, commands: [] })
+})
+
+test("local seats sample separate keyboards, analog triggers and pad slots into one layout", () => {
+  const seats = Input.seats(["mint", "coral"], layout)
+  const reader = Input.controller(seats.layout, {
+    bindings: seats.bindings({
+      mint: { move: Input.buttons(Input.key("KeyA"), Input.key("KeyD")), boost: Input.gamepad("South") },
+      coral: { move: Input.gamepadValue(0, 1), boost: Input.gamepad("South", 1) }
+    })
+  })
+  reader.key("KeyA", true)
+  const { input } = reader.sample([pad(1), pad(0, true)])
+  assert.deepEqual(input, { "mint.move": -1, "mint.boost": false, "coral.move": 1, "coral.boost": true })
+  assert.deepEqual(seats.read(input, "mint"), { move: -1, boost: false })
+  assert.deepEqual(seats.read(input, "coral"), { move: 1, boost: true })
+})
+
+test("sampled input and one-shot commands can feed a predicting client and replay headlessly", () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const host = yield* Multiplayer.host(Race, {}, { match: "controllers" })
+    const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot)
+    const recorder = yield* Replay.record(host)
+    const reader = Input.controller(Race.input, {
+      bindings: { move: Input.gamepadAxis(0) },
+      triggers: [Input.press(Input.gamepad("South"), "dash")]
+    })
+    const frames = []
+    for (let tick = 0; tick < 5; tick++) {
+      frames.push(yield* client.step(reader.sample([pad(0.5, true)])))
+      yield* host.step()
+    }
+    for (const frame of frames) yield* host.receive("mint", frame.packet)
+    for (const _ of frames) yield* client.receive(yield* host.confirm())
+    const end = yield* Replay.verify(Race.game, yield* recorder.stop)
+    assert.equal(end.state.model.ready.mint, 31)
+    assert.deepEqual(end.state.model, yield* client.read(s => s.confirmed.model))
+  }))))
+
+test("invalid bindings fail at setup and the input queue is bounded", () => {
+  assert.throws(() => Input.analog(Input.pointer("y"), { deadZone: 1 }), RangeError)
+  assert.throws(() => Input.analog(Input.pointer("x"), { quantize: 1.1 }), RangeError)
+  assert.throws(() => Input.delta("x", 0), RangeError)
+  assert.throws(() => Input.gamepadAxis(-1), RangeError)
+  assert.throws(() => Input.touch({ x: 0, y: 0.5, width: 1, height: 1 }), RangeError)
+  assert.throws(() => Input.repeat(Input.key("KeyA"), "a", { delay: 1, interval: 0 }), RangeError)
+  assert.throws(() => Input.seats(["a", "a"], layout), TypeError)
+  assert.throws(() => Input.controller(layout, { bindings: { move: Input.key("KeyA") as never } }), /axis binding/)
+  assert.throws(() => Input.controller(layout, { bindings: { missing: Input.key("KeyA") } as never }), /Unknown input/)
+  const reader = Input.controller({}, { onPress: { KeyA: "a" } }, { inputCapacity: 1 })
+  reader.key("KeyA", true)
+  reader.key("KeyA", false)
+  reader.key("KeyA", true)
+  assert.throws(() => reader.sample(), Game.InputFull)
+  assert.deepEqual(reader.sample().commands, [])
+})

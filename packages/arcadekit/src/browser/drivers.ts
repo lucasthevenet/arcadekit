@@ -1,9 +1,11 @@
 import * as Effect from "effect/Effect"
 import * as Game from "../Game.js"
+import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import type * as Renderer from "./Renderer.js"
-import { keyboard } from "./keyboard.js"
+import { attach, devices } from "./devices.js"
+import { profiles, type Settings, type Command } from "./profiles.js"
 import { Trace, type Sample } from "../internal/trace.js"
 
 type Options = Tick.Options & Game.Options
@@ -41,23 +43,23 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
       : yield* Game.open(screen.game, start.props, options)
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
-    const keys = yield* Effect.acquireRelease(
-      Effect.sync(() => keyboard<D>(canvas, screen, options.inputCapacity ?? 256, () => {
+    const controls = yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
+      canvas, (screen.game.scene.spec.input ?? {}) as Scene.InputLayout<D>, screen, options.inputCapacity ?? 256, () => {
         clock.reset()
         previous = current
-      })),
-      keys => Effect.sync(keys.dispose)
+      }
     )
     const tick = Effect.gen(function*() {
-      if (keys.overflow) return yield* Effect.fail(new Game.InputFull())
-      for (const key of keys.pending.splice(0)) if ("action" in key) yield* session.send(key.action)
-      const result = yield* session.step(keys.sample())
+      const { input, commands } = yield* controls.sample
+      for (const command of commands) yield* session.send(command)
+      const result = yield* session.step(input as Scene.Controls<D>)
       previous = current
       current = result.state
     })
     const { scene, read, changes, events, send, checkpoint } = session
     return {
-      clock, tick, session, keys, handle: { scene, read, changes, events, send, checkpoint, [Trace]: session[Trace] },
+      clock, tick, session, controls,
+      handle: { scene, read, changes, events, send, checkpoint, input: controls.input, [Trace]: session[Trace] },
       draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const shown = preview ? preview.scenes[0]!.state as Scene.State<D> : current
         const frame = interpolate(shown, preview ? shown : previous, timing, size)
@@ -83,29 +85,51 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     // Layout maps each registered name to a panel typed for that scene's spec.
     const panel = (instance: Game.Instance<S>): Renderer.ScenePanel<S["spec"], S, H, N> =>
       screen.views[instance.name as keyof typeof screen.views] as Renderer.ScenePanel<S["spec"], S, H, N>
-    const controls = () => current.current.status === "active" ? panel(current.current) : {}
-    const keys = yield* Effect.acquireRelease(
-      Effect.sync(() => keyboard<S["spec"], Scene.Transition<S>>(canvas, controls(), options.inputCapacity ?? 256, () => {
+    type L = Scene.InputLayout<S["spec"]>
+    type A = Scene.Intent<S["spec"]>
+    type T = Scene.Transition<S>
+    const mappings = new Map(game.definition.scenes.map(scene => {
+      const view = screen.views[scene.spec.name as keyof typeof screen.views] as Renderer.ScenePanel<S["spec"], S, H, N>
+      const install = (next: Input.Controller<L, Command<A, T>>) => {
+        if (current.current.status === "active" && current.current.scene === scene) controls.bind(next)
+      }
+      return [scene, profiles<L, A, Command<A, T>, T>(
+        (scene.spec.input ?? {}) as L, view, options.inputCapacity ?? 256, install,
+        action => ({ action }), transition => ({ transition })
+      )]
+    }))
+    const idle = Input.controller({} as L, {})
+    const foreground = () => current.current.status === "active" ? mappings.get(current.current.scene as S)!.controller : idle
+    const controls = yield* Effect.acquireRelease(
+      Effect.sync(() => devices(canvas, foreground(), () => {
         clock.reset()
         previous = current
       })),
-      keys => Effect.sync(keys.dispose)
+      surface => Effect.sync(() => {
+        for (const mapping of mappings.values()) mapping.close()
+        surface.dispose()
+      })
     )
+    function input<U extends S>(scene: U) {
+      const mapping = mappings.get(scene)
+      if (!mapping) throw new TypeError("Expected a registered scene")
+      return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]>, T>
+    }
     const tick = Effect.gen(function*() {
-      if (keys.overflow) return yield* Effect.fail(new Game.InputFull())
+      const sample = yield* controls.sample
       const focus = current.current
-      for (const key of keys.pending.splice(0)) {
-        if ("action" in key) yield* session.send(focus.scene as S, key.action)
-        else yield* session.transition(key.transition)
+      for (const command of sample.commands) {
+        if ("action" in command) yield* session.send(focus.scene as S, command.action)
+        else yield* session.transition(command.transition)
       }
-      const result = yield* session.step({ [focus.name]: keys.sample() } as Game.Inputs<S>)
+      const result = yield* session.step({ [focus.name]: sample.input } as Game.Inputs<S>)
       previous = current
       current = result.state
-      if (focus.id !== current.current.id || focus.status !== current.current.status) keys.bind(controls())
+      if (focus.id !== current.current.id || focus.status !== current.current.status) controls.bind(foreground())
     })
     const { read, changes, events, send, transition, checkpoint } = session
     return {
-      clock, tick, session, keys, handle: { read, changes, events, send, transition, checkpoint, [Trace]: session[Trace] },
+      clock, tick, session, controls, handle: { read, changes, events, send, transition, checkpoint, input, [Trace]: session[Trace] },
       draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const batches: Renderer.Batch<N>[] = []
         // A historical view may only borrow resources from instances still owned by the host.

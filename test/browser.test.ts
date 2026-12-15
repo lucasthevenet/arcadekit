@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import { Effect, Exit, Fiber, Scope } from "effect"
-import { BrowserHost, Canvas, Renderer } from "arcadekit/browser"
+import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
 import { Game, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { RelayScreen } from "../examples/relay-canvas.ts"
@@ -112,6 +112,102 @@ test("interrupting a Layer cancels the scheduled frame and removes listeners", a
   const fiber = mount(s.canvas)
   await s.advance(0)
   await Effect.runPromise(Fiber.interrupt(fiber))
+  s.assertReleased()
+})
+
+test("contexts isolate mounts, unwind out of order, clear held keys and preserve live rebinding", async () => {
+  const a = surface()
+  const b = surface()
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const left = yield* BrowserHost.mountEffect(Screen, {}, a.canvas)
+    yield* BrowserHost.mountEffect(Screen, {}, b.canvas)
+    const advance = (time: number) => Effect.promise(() => a.advance(time))
+    yield* advance(0)
+    a.key("ArrowRight")
+    yield* left.input.rebind({ bindings: { steer: Input.keys("KeyA", "KeyD") } })
+    assert.equal(a.key("ArrowRight"), false)
+    assert.equal(b.key("ArrowRight"), true)
+    assert.equal(a.key("KeyD"), true)
+    yield* advance(17)
+    assert.equal(yield* left.read(s => s.model.x), 162)
+    const bottom = yield* Scope.fork(yield* Effect.scope)
+    const top = yield* Scope.fork(yield* Effect.scope)
+    yield* left.input.context({}).pipe(Scope.provide(bottom))
+    assert.equal(a.key("KeyD"), false)
+    yield* left.input.context({ bindings: { steer: Input.keys("KeyJ", "KeyL") } }).pipe(Scope.provide(top))
+    yield* Scope.close(bottom, Exit.void)
+    assert.equal(a.key("KeyD"), false)
+    assert.equal(a.key("KeyJ"), true)
+    yield* advance(34)
+    yield* Scope.close(top, Exit.void)
+    yield* advance(51)
+    assert.equal(yield* left.read(s => s.model.x), 160)
+    assert.equal(a.key("KeyD"), true)
+    yield* left.input.rebind({ bindings: { steer: null } })
+    assert.equal(a.key("KeyD"), false)
+    yield* left.input.reset
+    assert.equal(a.key("ArrowRight"), true)
+    yield* left.stop
+    assert.ok((yield* Effect.flip(left.input.reset)) instanceof Game.Closed)
+  })))
+  a.assertReleased()
+  b.assertReleased()
+})
+
+test("a stage supports chord transitions, action triggers and scoped bindings for an inactive panel", async () => {
+  const s = surface()
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
+    const advance = (time: number) => Effect.promise(() => s.advance(time))
+    yield* handle.input(Race).rebind({
+      onPress: {},
+      triggers: [Input.press(Input.key("KeyB"), new Boost())],
+      onTransition: [Input.press(Input.chord(Input.key("ShiftLeft"), Input.key("KeyP")), Scene.push(Pause, {}))]
+    })
+    yield* handle.input(Pause).context({ onTransition: { Escape: Scene.pop() } })
+    yield* advance(0)
+    s.key("Enter")
+    yield* advance(17)
+    assert.equal(s.key("Space"), false)
+    s.key("KeyB")
+    s.key("KeyP")
+    yield* advance(34)
+    const race = yield* handle.read(s => s.current)
+    assert.equal(race.name, "Race")
+    if (race.name === "Race") assert.equal(race.state.model.charges, 1)
+    s.key("ShiftLeft")
+    yield* advance(51)
+    assert.equal(yield* handle.read(s => s.current.name), "Pause")
+    assert.equal(s.key("KeyB"), false)
+    assert.equal(s.key("Enter"), false)
+    s.key("Escape")
+    yield* advance(68)
+    assert.equal(yield* handle.read(s => s.current.name), "Race")
+    assert.equal(s.key("KeyB"), true)
+  })))
+  s.assertReleased()
+})
+
+test("the scoped standalone reader shares the host's overflow and cleanup semantics", async () => {
+  const s = surface()
+  const scope = Scope.makeUnsafe()
+  const reader = Effect.runSync(BrowserInput.open(s.canvas, Rink.spec.input, {
+    bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
+    onPress: { Enter: "go", Space: "go" }
+  }, { inputCapacity: 1 }).pipe(Scope.provide(scope)))
+  s.key("Space")
+  s.key("Enter")
+  assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Game.InputFull)
+  Effect.runSync(Effect.scoped(Effect.gen(function*() {
+    yield* reader.context({ onPress: { KeyG: "go" } }, { blockBelow: false })
+    s.key("KeyG")
+    s.key("ArrowRight")
+    assert.deepEqual(yield* reader.sample, { input: { steer: 1 }, commands: ["go"] })
+    s.key("Enter")
+  })))
+  assert.deepEqual(Effect.runSync(reader.sample), { input: { steer: 0 }, commands: [] })
+  await Effect.runPromise(Scope.close(scope, Exit.void))
+  assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Game.Closed)
   s.assertReleased()
 })
 

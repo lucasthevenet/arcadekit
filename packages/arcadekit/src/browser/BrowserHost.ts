@@ -10,6 +10,7 @@ import { CanvasUnavailable } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
 import { composed, single, type Start } from "./drivers.js"
 import { Host, type Controlled } from "./controls.js"
+import type { Settings } from "./profiles.js"
 import type { Sample, Source } from "../internal/trace.js"
 
 export { CanvasUnavailable }
@@ -19,12 +20,14 @@ export type RuntimeError = Game.TickFailed | Game.InputFull | Game.PolicyBusy | 
 
 export type Handle<D extends Scene.Spec, E> =
   Pick<Game.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {
+    readonly input: Settings<Scene.InputLayout<D>, Scene.Intent<D>>
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
 
 export type MatchHandle<S extends Scene.Any, E, P> =
   Omit<Game.Match<S, E, P>, "step" | "awaitExit"> & Controlled & {
+    readonly input: <T extends S>(scene: T) => Settings<Scene.InputLayout<T["spec"]>, Scene.Intent<T["spec"]>, Scene.Transition<S>>
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
@@ -99,7 +102,7 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
       get paused() { return paused },
       get closed() { return lifetime.state._tag === "Closed" },
       hold(sample) {
-        if (!paused) driver.keys.suspend(true)
+        if (!paused) driver.controls.suspend(true)
         paused = true
         requested = 0
         preview = sample
@@ -109,7 +112,7 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
       },
       resume() {
         if (!paused) return
-        driver.keys.suspend(false)
+        driver.controls.suspend(false)
         paused = false
         requested = 0
         preview = undefined
