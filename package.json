@@ -41,6 +41,7 @@
     "serve:rooms": "npm run example:rooms && node examples/serve-server.ts rooms",
     "example:replication": "npm run build:core && node examples/play-replication.mjs",
     "serve:replication": "npm run example:replication && node examples/serve-server.ts replication",
+    "example:testing": "npm run build:core && node examples/play-testing.mjs",
     "example:multiplayer": "npm run build:core && node examples/play-multiplayer.ts",
     "example:multiplayer:web": "npm run build:core && node examples/play-rollback.mjs",
     "example:ecs": "npm run build:core && node examples/play-couriers.ts",
@@ -75,6 +76,7 @@
     "bench:server": "npm run build:core && node bench/server.ts",
     "bench:rooms": "npm run build:core && node bench/rooms.ts",
     "bench:replication": "npm run build:core && node bench/replication.ts",
+    "bench:testing": "npm run build:core && node bench/testing.ts",
     "bench:physics": "npm run build:core && node bench/run-physics2d.ts",
     "bench:physics3d": "npm run build:core && node bench/physics3d.ts",
     "test": "npm run build && tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && node --test test/*.test.ts",
@@ -109,6 +111,7 @@
     "test:server": "npm run example:server && node test/server.mjs",
     "test:rooms": "npm run example:rooms && node test/rooms.mjs",
     "test:replication": "npm run example:replication && node test/replication.mjs",
+    "test:testing": "npm run example:testing && node test/testing.mjs",
     "test:physics3d": "npm run example:physics3d && node test/physics3d.mjs",
     "test:multiplayer": "npm run build:core && node test/multiplayer.mjs"
   },
