@@ -2,8 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { build } from "esbuild"
 
 /** Bundle a playable example as one offline HTML file. */
-export async function standalone(name, title, body, css, entry = "examples/" + name + "-view.ts") {
-  const bundle = await build({ entryPoints: [entry], bundle: true, minify: true, write: false })
+export async function standalone(name, title, body, css, entry = "examples/" + name + "-view.ts", define = {}) {
+  const bundle = await build({ entryPoints: [entry], bundle: true, minify: true, write: false, define })
   const html = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
