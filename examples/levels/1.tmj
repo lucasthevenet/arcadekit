@@ -1,0 +1,56 @@
+{
+  "type": "map",
+  "version": "1.10",
+  "tiledversion": "1.11.2",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 18,
+  "height": 10,
+  "tilewidth": 40,
+  "tileheight": 40,
+  "infinite": false,
+  "nextobjectid": 3,
+  "nextlayerid": 2,
+  "tilesets": [],
+  "layers": [
+    {
+      "type": "objectgroup",
+      "id": 1,
+      "name": "Stops",
+      "draworder": "topdown",
+      "opacity": 1,
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "objects": [
+        {
+          "id": 1,
+          "name": "Pine Falls",
+          "type": "Station",
+          "point": true,
+          "x": 560,
+          "y": 274,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "roof",
+              "type": "string",
+              "value": "red"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "name": "Letter",
+          "type": "Mail",
+          "point": true,
+          "x": 408,
+          "y": 202,
+          "rotation": 0,
+          "visible": true
+        }
+      ]
+    }
+  ]
+}
