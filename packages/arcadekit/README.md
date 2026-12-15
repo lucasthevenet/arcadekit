@@ -41,6 +41,8 @@ Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with
 
 Use `Progression.define` from `arcadekit/progression` for XP thresholds, level rewards and ranked skills. Store the track's `schema` in your model or save profile. [Reef Runner](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/progression.ts) lets a diver earn points, buy upgrades and reassign them while exploring a reef.
 
+Use `Turns.define` from `arcadekit/turns` for turn order, rounds, simultaneous choices and tick deadlines. [Orchard Draft](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/turns.ts) switches from simultaneous predictions to sequential picks.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.
