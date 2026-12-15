@@ -45,6 +45,8 @@ Use `Turns.define` from `arcadekit/turns` for turn order, rounds, simultaneous c
 
 Use `$.after`, `$.every` and `$.cancel` to schedule actions in simulation ticks. [Starfall](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/timers.ts) uses `$.random.for(key)` to separate target placement from sky colors.
 
+Both Rapier adapters support constrained bodies through `Joint` and kinematic movement through `frame.moveCharacter`. [Bell Walk](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/constraints.ts) combines automatic steps and a hinged bell.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

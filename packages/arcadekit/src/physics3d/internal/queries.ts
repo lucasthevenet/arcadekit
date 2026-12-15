@@ -3,6 +3,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { Solver } from "../../internal/physics/bodies.js"
 import { finite, gather, queryTools } from "../../internal/physics/queries.js"
+import { character } from "../../internal/physics/character.js"
 import * as Quat from "../../math/Quat.js"
 import * as Vec3 from "../../math/Vec3.js"
 import * as Body from "../Body.js"
@@ -30,6 +31,16 @@ function rotation(pose: Pose) {
 /** Capture a snapshot key, never an escaping live Rapier object. */
 export function queries(read: () => Solver<R.World, Binding["config"]>): Omit<Frame, "contacts"> {
   return {
+    moveCharacter: character<Vector, R.Collider, R.World, Binding>(
+      read, vector, unit, R.QueryFilterFlags.EXCLUDE_SENSORS, (world, handle, offset, run) => {
+        const controller = world.createCharacterController(offset)
+        try {
+          return run(controller, world.getCollider(handle))
+        } finally {
+          world.removeCharacterController(controller)
+        }
+      }
+    ),
     manifolds: manifolds(read, (world, a, b, visit) => world.contactPair(world.getCollider(a), world.getCollider(b), visit)),
     raycast(origin, direction, distance, filter) {
       const solver = read()

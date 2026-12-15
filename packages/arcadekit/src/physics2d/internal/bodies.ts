@@ -5,6 +5,9 @@ import * as Body from "../Body.js"
 import * as Groups from "../../internal/physics/Groups.js"
 import { reconcile, type Binding as Link } from "../../internal/physics/bodies.js"
 import type * as Shape from "../Shape.js"
+import type * as Joint from "../Joint.js"
+import { connect } from "../../internal/physics/joints.js"
+import * as Vec2 from "../../math/Vec2.js"
 
 export const bodies = Query.make({
   read: { body: Body.Config },
@@ -53,8 +56,19 @@ function push(rb: R.RigidBody, { pose, velocity, body }: Row) {
   if (rb.angvel() !== velocity.angular) rb.setAngvel(velocity.angular, true)
 }
 
+function descriptor(j: Joint.Definition) {
+  const a = j.parentAnchor ?? Vec2.zero, b = j.anchor ?? Vec2.zero
+  switch (j.kind) {
+    case "fixed": return R.JointData.fixed(a, j.rotation ?? 0, b, 0)
+    case "revolute": return R.JointData.revolute(a, b)
+    case "prismatic": return R.JointData.prismatic(a, b, Vec2.normalize(j.axis))
+    case "spring": return R.JointData.spring(j.length, j.stiffness, j.damping, a, b)
+    case "rope": return R.JointData.rope(j.length, a, b)
+  }
+}
+
 export function synchronize(world: R.World, previous: readonly Binding[], rows: Rows) {
-  return reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
+  const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
     const link = old ?? create(world, row)
     const rb = world.getRigidBody(link.body)
     if (old) push(rb, row)
@@ -67,6 +81,16 @@ export function synchronize(world: R.World, previous: readonly Binding[], rows: 
     }
     return link
   })
+  connect(previous, result.links, (parent, body, j: Joint.Definition) => {
+    const joint = world.createImpulseJoint(descriptor(j), world.getRigidBody(parent), world.getRigidBody(body), true)
+    joint.setContactsEnabled(j.contacts ?? false)
+    if (j.kind === "prismatic" || j.kind === "revolute") {
+      const unit = joint as R.PrismaticImpulseJoint | R.RevoluteImpulseJoint
+      if (j.limits) unit.setLimits(...j.limits)
+      if (j.motor) unit.configureMotorVelocity(j.motor.speed, j.motor.factor)
+    }
+  })
+  return result
 }
 
 export function publish(world: R.World, links: readonly Binding[], rows: Rows) {
