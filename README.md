@@ -19,6 +19,7 @@ npm run example:inspector
 npm run example:input
 npm run example:spatial
 npm run example:navigation
+npm run example:ai
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -44,6 +45,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Harbor Pilot](examples/navigation.ts) builds a self-contained `dist/navigation.html`. Place a buoy in the narrow channel on the dotted route, then set sail. Move the flag or block a passage while underway to see the boat replan. With the map focused, use the arrows and Enter to edit, Space to sail or pause and R to reset.
 
+[Pollen Patrol](examples/ai.ts) builds `dist/ai.html`. Choose a flower and trigger rain while the bee carries nectar. Watch the active behavior switch to shelter, then finish delivery when the weather clears. With the meadow focused, use 1–3 to select a flower, R to change the weather, Space to pause and N to advance one tick.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -67,6 +70,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/math` | Vectors, angles, unit quaternions, matrices and axis-aligned bounds |
 | `arcadekit/spatial` | 2D and 3D transform hierarchies, grids and bounding volume hierarchies |
 | `arcadekit/navigation` | Weighted grids, convex 2D navigation meshes, deterministic A* searches and steering |
+| `arcadekit/ai` | Hierarchical statecharts, behavior trees and per-agent memory |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -983,6 +987,83 @@ The budget counts expanded cells or faces. Equal A* scores favor the higher cost
 Use `Nav.gridSchema`, `Nav.meshSchema`, `Nav.searchSchema` and `Nav.resultSchema` in scene models and ECS resources. A checkpoint stores the map, endpoints and expansion count for each pending search. Restoring it rebuilds the search by repeating those expansions once. For many agents sharing a large map, saving completed results alone reduces checkpoint size and restore work.
 
 Run `npm run test:navigation` to check a 450-tick replay across Node and Chromium and exercise the Harbor Pilot controls. `npm run bench:navigation` compares immediate and budgeted searches on the same 96 × 64 grid, checks that each result matches and reports total and per-tick timings.
+
+## Statecharts and behavior trees
+
+Use a statechart to decide which mode is active and a behavior tree to decide what an agent does next. Either works alone. Build each definition once and give each agent its own immutable state. Both APIs run synchronously and measure time in simulation ticks.
+
+### React to events and timers
+
+This weather chart accepts events declared with the same `Event.make` as scene facts. A light shower enters drizzle directly. A heavier one enters the default child of `Wet`. Both children inherit the parent's response to `Clear`.
+
+```ts
+import { Schema } from "effect"
+import { Event } from "arcadekit"
+import { Statechart } from "arcadekit/ai"
+
+class Shower extends Event.make("Shower", { strength: Schema.Int }) {}
+class Clear extends Event.make("Clear") {}
+
+const Sky = Statechart.make({
+  name: "Sky", initial: "Sunny", events: [Shower, Clear],
+  states: {
+    Sunny: { on: { Shower: [{ target: "Drizzle", when: e => e.strength < 2 }, "Wet"] } },
+    Wet: { initial: "Rain", on: { Clear: "Sunny" } },
+    Rain: { parent: "Wet", after: { ticks: 240, target: "Drizzle" } },
+    Drizzle: { parent: "Wet", after: { ticks: 120, target: "Sunny" } }
+  }
+})
+
+const start = Sky.send(Sky.initial(), new Shower({ strength: 3 }))
+const sky = Sky.step(start.state).state
+Sky.matches(sky, "Wet") // true
+sky.value // "Rain"
+sky.elapsed // 1
+```
+
+`send` consumes one event without advancing timers. It tries guards in order from the active leaf up through its parents. Guards receive the narrowed event and current state. A string target is unconditional. The first match wins. `step` advances all active timers once. If several expire together the deepest one wins, and an overdue parent still active on the next tick can fire then.
+
+Both calls return `{ state, exited, entered }`. Exits run from the leaf out and entries from the outside in. Consume these lists in your scene to produce facts. A sibling switch preserves the parent's elapsed time. Explicitly targeting an active state re-enters it and resets its timer. Each chart has one active leaf. Use separate charts for independent modes.
+
+### Choose work and handle interruptions
+
+An agent's `board` is the data it remembers across ticks. The optional `input` supplies observations for this tick. This bee pauses work in wet weather. In dry weather it waits two ticks and adds one unit of honey on the third.
+
+```ts
+import { Behavior } from "arcadekit/ai"
+
+const Bee = Behavior.tree({
+  name: "Bee", board: Schema.Struct({ honey: Schema.Int }), input: Schema.Boolean
+}, b => b.priority(
+  b.when(({ input }) => input, b.action("Shelter", $ => $.running())),
+  b.sequence(
+    b.wait("Gather", 2),
+    b.action("Deposit", $ => $.success({ honey: $.board.honey + 1 }))
+  )
+))
+
+const first = Bee.step(Bee.initial({ honey: 0 }), false)
+const next = Bee.step(first.state, Sky.matches(sky, "Wet"))
+next.state.active // "Shelter"
+next.interrupted // "Gather"
+```
+
+| Builder | Rule |
+| --- | --- |
+| `b.action(name, run)` | Return `$.running()`, `$.success()` or `$.failure()`. Pass a replacement board to any of the three. Later nodes in the same tick see the update. |
+| `b.condition(name, test)` | Succeed or fail immediately according to a boolean predicate. |
+| `b.wait(name, ticks)` | Stay running for the given number of ticks, then succeed on the next visit. |
+| `b.sequence(...children)` | Run in order until one fails or stays running. Resume at the running child next tick. |
+| `b.selector(...children)` | Try alternatives until one succeeds or stays running. Resume at the running child next tick. |
+| `b.priority(...children)` | Try alternatives from the beginning every tick so earlier branches can interrupt later ones. |
+| `b.when(test, child)` | Recheck a guard every visit, including while the child is running. A false guard fails the branch. |
+| `b.invert(child)` | Exchange success and failure. Preserve running work. |
+
+Use unique leaf names in a tree. A step returns `status`, `visited`, `interrupted` and the next `state`. Each leaf runs at most once per step. `$.elapsed` counts prior consecutive ticks running that leaf, starting at zero. A skipped running leaf loses its progress and appears in `interrupted`. Board changes persist. Store any work that must survive interruption on the board. A completed tree starts at the root on its next step.
+
+Put `Sky.schema` and `Bee.schema` in a scene model, `Component.value` or `Resource.make`. Checkpoints store active states, timers, the running leaf and the board. Keep callbacks pure and pass changing observations explicitly so rollback can repeat each decision. Bump the scene version when changing the meaning of saved states or leaf names.
+
+Run `npm run test:ai` to verify a 610-tick recording in Chromium, seek into two active tasks and exercise the controls. `npm run bench:ai` measures 1,000 independent statecharts and behavior trees over 300 ticks and checks a second run from a checkpoint. The timed loop includes steering and excludes rendering, ECS and serialization.
 
 ## 2D physics and collisions
 
