@@ -67,6 +67,10 @@
       "types": "./dist/turns/index.d.ts",
       "import": "./dist/turns/index.js"
     },
+    "./animation": {
+      "types": "./dist/animation/index.d.ts",
+      "import": "./dist/animation/index.js"
+    },
     "./navigation": {
       "types": "./dist/navigation/index.d.ts",
       "import": "./dist/navigation/index.js"
