@@ -2,7 +2,7 @@ import * as Clock from "effect/Clock"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import { capacity } from "../internal/runtime.js"
-import { randomId } from "./id.js"
+import { randomId } from "../internal/randomId.js"
 
 export interface Identity {
   /** Stable account key. Only display names and room-local IDs are shared with other members. */

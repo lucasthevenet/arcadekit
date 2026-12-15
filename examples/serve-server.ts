@@ -1,10 +1,11 @@
 import { createServer } from "node:http"
 import { Cause, Effect, Fiber } from "effect"
 
-const rooms = process.argv[2] === "rooms"
-const game = rooms ? await import("./rooms-node.ts") : await import("./server-node.ts")
+const name = process.argv[2] ?? "server"
+const game = name === "rooms" ? await import("./rooms-node.ts") :
+  name === "replication" ? await import("./replication-node.ts") : await import("./server-node.ts")
 const html = await game.onlinePage()
-const route = rooms ? "/rooms.html" : "/server.html"
+const route = "/" + name + ".html"
 const port = Number(process.env.PORT ?? 3000)
 const program = Effect.scoped(Effect.gen(function*() {
   const http = createServer((request, response) => {

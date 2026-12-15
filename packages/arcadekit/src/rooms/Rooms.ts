@@ -8,12 +8,12 @@ import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import { freeze } from "../internal/data.js"
 import { observations } from "../internal/observations.js"
+import { randomId } from "../internal/randomId.js"
 import { capacity } from "../internal/runtime.js"
 import type * as Multiplayer from "../multiplayer/Multiplayer.js"
 import * as ServerHost from "../server/ServerHost.js"
 import type * as Transport from "../transport/Transport.js"
 import type { Identity } from "./SessionAuth.js"
-import { randomId } from "./id.js"
 import { Failure, type Directory, type Invitation, type Member, type Options, type Role, type View } from "./model.js"
 
 export * from "./model.js"
@@ -31,7 +31,7 @@ function label(text: string) {
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R,
   const T extends string, Proof, A, AuthR>(
   rules: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>,
-  options: Options<P, T, Proof, A, AuthR>
+  options: Options<P, T, Proof, A, AuthR, NoInfer<D>>
 ): Effect.Effect<Directory<Proof, P, T, A, E>, never, Scope.Scope | R | AuthR> {
   return Effect.gen(function*() {
     const limit = capacity(options.maxRooms ?? 128)

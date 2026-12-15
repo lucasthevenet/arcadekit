@@ -50,7 +50,7 @@ function bounded(text: string, limit: number) {
 }
 
 export function protocol<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  rules: Definition<D, P, L, C, E, R>
+  rules: Pick<Definition<D, P, L, C, E, R>, "input" | "command" | "players" | "hashInterval" | "signature" | "predict">
 ) {
   const { command, signature, players } = rules
   const encode = command && Schema.encodeUnknownSync(command, strict)
