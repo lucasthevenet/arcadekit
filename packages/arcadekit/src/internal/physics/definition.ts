@@ -7,10 +7,11 @@ import { freeze } from "../data.js"
 const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
 const nonnegative = scalar.check(Schema.isGreaterThanOrEqualTo(0))
 
-export function bodySchema<S extends Schema.Top>(shape: S) {
+export function bodySchema<S extends Schema.Top, J extends Schema.Top>(shape: S, joint: J) {
   return Schema.Struct({
     kind: Schema.Literals(["dynamic", "fixed", "kinematic"]),
     shape,
+    joints: Schema.optionalKey(Schema.Array(joint)),
     sensor: Schema.optionalKey(Schema.Boolean),
     groups: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff }))),
     density: Schema.optionalKey(scalar.check(Schema.isGreaterThan(0))),
@@ -72,9 +73,30 @@ export interface Manifold<V> {
   readonly impulse: number
 }
 
+export interface CharacterOptions<V> {
+  /** Separation from obstacles, in metres. Defaults to 0.01. */
+  readonly offset?: number
+  readonly up?: V
+  readonly slide?: boolean
+  readonly snap?: number
+  readonly maxSlope?: number
+  readonly minSlide?: number
+  readonly step?: { readonly height: number; readonly width: number; readonly includeDynamic?: boolean }
+  readonly groups?: number
+  readonly exclude?: Entity.Ref
+}
+
+export interface CharacterMotion<V> {
+  readonly movement: V
+  readonly grounded: boolean
+  readonly collisions: readonly { readonly entity: Entity.Ref; readonly normal: V; readonly point: V }[]
+}
+
 /** Read-only results from the most recent physics phase. Distances are in metres. */
 export interface Frame<V, P, S> {
   readonly contacts: readonly Contact[]
+  /** Compute a safe displacement for a kinematic collider. The caller owns the velocity update. */
+  readonly moveCharacter: (entity: Entity.Ref, desired: V, options?: CharacterOptions<V>) => Option.Option<CharacterMotion<V>>
   readonly manifolds: (a: Entity.Ref, b: Entity.Ref) => readonly Manifold<V>[]
   readonly raycast: (origin: V, direction: V, distance: number, filter?: Filter) => Option.Option<Hit<V>>
   readonly castShape: (shape: S, pose: P, direction: V, distance: number, filter?: Filter) => Option.Option<Hit<V>>

@@ -3,8 +3,9 @@ import * as Field from "../ecs/Field.js"
 import * as Prefab from "../ecs/Prefab.js"
 import { bodySchema, builders } from "../internal/physics/definition.js"
 import * as Shape from "./Shape.js"
+import * as Joint from "./Joint.js"
 
-export const schema = bodySchema(Shape.schema)
+export const schema = bodySchema(Shape.schema, Joint.schema)
 export type Definition = typeof schema.Type
 export type Options = Omit<Definition, "kind">
 

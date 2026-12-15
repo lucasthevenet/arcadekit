@@ -37,6 +37,8 @@ export type Definition = ReturnType<typeof define>
 export { Contact, type Filter } from "../internal/physics/definition.js"
 export type Hit = Physics.Hit<Vector>
 export type Manifold = Physics.Manifold<Vector>
+export type CharacterOptions = Physics.CharacterOptions<Vector>
+export type CharacterMotion = Physics.CharacterMotion<Vector>
 export type Frame = Physics.Frame<Vector, Pose, Shape.Shape>
 
 export interface FrameResource {

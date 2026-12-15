@@ -27,6 +27,7 @@ npm run example:dialogue
 npm run example:progression
 npm run example:turns
 npm run example:timers
+npm run example:constraints
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -67,6 +68,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 [Orchard Draft](examples/turns.ts) builds `dist/turns.html`. Predict the fruit that will remain, then pick one fruit each. A correct prediction earns four extra points. The trailing player picks first in the next round. Tap the cards or use 1–3, Enter to continue and R to restart.
 
 [Starfall](examples/timers.ts) builds `dist/timers.html`. Tap a star or press its letter before it fades. Changing the sky leaves the star sequence intact. Press Escape to pause.
+
+[Bell Walk](examples/constraints.ts) builds `dist/constraints.html`. Hold an arrow key, A/D or an on-screen arrow to walk the hiker up two steps. Push the hanging bell and walk back through its swing. R resets the trail.
 
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
@@ -1463,6 +1466,28 @@ const Garden = Scene.define({
 - Checkpoints include future timers, action payloads and stream cursors. Replay compares scheduled receipts and regenerates them from simulation state. Old checkpoints without an original seed start new named streams from the saved default cursor.
 
 Run `npm run test:timers` for a browser replay and `npm run bench:timers` for 512 recurring timers across 16 streams.
+
+## Joints and character movement
+
+Both Rapier adapters export `Joint` alongside `Body` and `Shape`. Declare joints on the child body. The parent is an ECS reference, including its generation. Anchors use each body's local space and default to the origin.
+
+```ts
+import { Body, Joint, Shape } from "arcadekit/physics2d"
+import type { Entity } from "arcadekit/ecs"
+
+const pendulum = (parent: Entity.Ref) => Body.dynamic({
+  shape: Shape.circle(0.3),
+  joints: [Joint.revolute({ parent, anchor: { x: 0, y: 2 }, limits: [-1.2, 1.2] })]
+})
+```
+
+Use `fixed` to lock relative pose, `revolute` for a hinge, `prismatic` for a slider, `rope` to limit separation or `spring` for a damped connection. The 3D adapter also supports `spherical`. Supply a nonzero `axis` for sliders and 3D hinges. Hinges and sliders accept `limits` and a velocity `motor` with `speed` and `factor`. Use metres and radians. Set `contacts: true` to enable collisions between connected bodies.
+
+The solver retains joints while both bodies stay unchanged. Replacing a body's config rebuilds its incident joints. Removing a parent disconnects the child. A recycled entity slot cannot reconnect an old joint. Solver checkpoints preserve the live constraints.
+
+Call `frame.moveCharacter(entity, displacement, options)` on the last physics frame from a motion system. It returns an Effect `Option` with the safe movement, grounded flag and collisions. Missing or stale references return `None`. Use a kinematic body and divide the movement by `dt` to write its next velocity. The query ignores sensors and never applies impulses. Options include `offset`, `up`, `step`, `snap`, `slide`, slope limits, groups and a body to exclude.
+
+Run `npm run test:constraints` to resume a mid-swing Node checkpoint in Chromium. `npm run bench:constraints` runs the hiker for 600 ticks and verifies the restored solver.
 
 ## 2D physics and collisions
 
