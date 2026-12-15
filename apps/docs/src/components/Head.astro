@@ -1,0 +1,12 @@
+---
+import StarlightHead from "@astrojs/starlight/components/Head.astro"
+import jersey from "@fontsource/jersey-10/files/jersey-10-latin-400-normal.woff2?url"
+import geist from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url"
+import mono from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url"
+
+// Use the same Latin files as the Fontsource CSS. Other subsets load on demand.
+const { id } = Astro.locals.starlightRoute.entry
+const fonts = id === "examples" ? [jersey, geist] : [jersey, geist, mono]
+---
+<StarlightHead />
+{fonts.map(href => <link rel="preload" as="font" type="font/woff2" href={href} crossorigin="anonymous" />)}

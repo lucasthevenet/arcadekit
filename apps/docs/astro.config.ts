@@ -21,6 +21,7 @@ export default defineConfig({
       social: [{ icon: "github", label: "GitHub", href: repository }],
       customCss: ["./src/styles/site.css"],
       components: {
+        Head: "./src/components/Head.astro",
         Header: "./src/components/Header.astro",
         Hero: "./src/components/Home.astro",
         PageTitle: "./src/components/PageTitle.astro"

@@ -102,7 +102,7 @@ const paths = [
     align-items:center;
     padding:clamp(2.9rem,3.7vw,3.8rem) 0 clamp(5.4rem,7.5vw,7.6rem);
   }
-  .lead { z-index:1; }
+  .lead { z-index:1; min-width:0; }
   .version {
     display:inline-flex;
     align-items:center;
@@ -115,6 +115,7 @@ const paths = [
   .version:hover { color:var(--ink); }
   h1 {
     font:clamp(4.6rem,8.9vw,8rem)/.805 var(--display);
+    font-size-adjust:var(--display-adjust);
     margin:.9rem 0 1.55rem;
     color:light-dark(#282353,#fffaee);
     text-shadow:0 .05em light-dark(#959bdb,#524487), 0 .085em light-dark(white,#141630);
@@ -163,7 +164,7 @@ const paths = [
   .heading, .art, .heading a { display:flex; align-items:center; justify-content:space-between; }
   .heading a { font-weight:560; color:var(--highlight); font-size:1rem; gap:.46rem; }
   .heading a:hover { text-decoration:underline; text-underline-offset:.23em; }
-  h2 { font:clamp(2.4rem,3.75vw,3.55rem)/1 var(--display); color:inherit; }
+  h2 { font:clamp(2.4rem,3.75vw,3.55rem)/1 var(--display); font-size-adjust:var(--display-adjust); color:inherit; }
   .tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:1.25rem; margin-top:1.6rem; }
   .tile {
     position:relative;
@@ -183,7 +184,7 @@ const paths = [
   .tile p { font-size:1rem; color:light-dark(var(--text),#bdc3e1); }
   footer { display:flex; gap:1.6rem; border-top:1px solid var(--edge); padding-block:1.7rem; color:var(--text); font-size:.9rem; }
   footer a { display:inline-flex; align-items:center; gap:.33rem; }
-  footer a:first-child { margin-inline-end:auto; gap:.6rem; font:1.75rem/1 var(--display); color:var(--ink); }
+  footer a:first-child { margin-inline-end:auto; gap:.6rem; font:1.75rem/1 var(--display); font-size-adjust:var(--display-adjust); color:var(--ink); }
   footer a:hover { color:var(--highlight); }
   @media(min-width:104rem) {
     .sky::before { background-repeat:repeat-x; background-size:auto 100%; }
