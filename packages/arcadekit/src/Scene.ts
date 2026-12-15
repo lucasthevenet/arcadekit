@@ -8,6 +8,12 @@ import type { InvalidAction, InvalidCheckpoint } from "./internal/errors.js"
 import type * as World from "./internal/world.js"
 import { compile } from "./internal/simulation.js"
 
+/**
+ * The schema and clock shared by every instance of a scene. The spec also declares which actions, facts, controls and ECS systems the rules can use.
+ *
+ * @category Models
+ * @since 1.0.0-alpha.0
+ */
 export interface Spec {
   readonly name: string
   readonly version?: number
@@ -74,6 +80,12 @@ export interface Scheduler<D extends Spec> {
 
 export interface Write<D extends Spec> extends Read<D, World.Write<D>>, Scheduler<D> {}
 
+/**
+ * Context passed to the synchronous tick handler. Return a new model with `set`, apply a patch with `evolve` or emit a declared fact with `record`.
+ *
+ * @category Models
+ * @since 1.0.0-alpha.0
+ */
 export interface Step<D extends Spec> extends Write<D> {
   readonly set: (model: Model<D>) => Next<D>
   readonly evolve: (patch: Patch<Model<D>>) => Next<D>
@@ -96,6 +108,12 @@ export type Rules<D extends Spec> = {
   readonly evolve: { readonly [E in Events<D> as E["tag"]]: (model: Model<D>, event: E["Type"], ctx: Write<D>) => Next<D> }
 })
 
+/**
+ * A committed simulation snapshot. Pass it to `scene.step` to compute the next frame or to `scene.checkpoint` to serialize it.
+ *
+ * @category Models
+ * @since 1.0.0-alpha.0
+ */
 export interface State<D extends Spec> {
   readonly world: World.Read<D>
   readonly tick: number
@@ -121,6 +139,12 @@ export type Receipt<A extends Action.Any> = A extends Action.Any ? {
   | { readonly _tag: "Rejected"; readonly reason: A["rejects"][number]["Type"] }
 ) : never
 
+/**
+ * Result of one tick, including the new state, sampled controls, emitted facts and action receipts.
+ *
+ * @category Models
+ * @since 1.0.0-alpha.0
+ */
 export interface Frame<D extends Spec> {
   readonly state: State<D>
   /** The complete input sample consumed by this tick. */
@@ -141,7 +165,32 @@ export interface Scene<D extends Spec> {
 
 export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal/errors.js"
 
-/** Fix the protocol before inferring each handler. Definitions hold no live state. */
+/**
+ * Define the protocol of a scene before writing its rules. Call `.logic` to get a reusable scene, then `.initial` for each independent playthrough.
+ *
+ * Keep the handlers synchronous. The same inputs, seed and tick count must produce the same state on every host.
+ *
+ * @example
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Scene, Tick } from "arcadekit"
+ *
+ * const Counter = Scene.define({
+ *   name: "Counter",
+ *   clock: Tick.fixed(60),
+ *   model: Schema.Int
+ * }).logic({
+ *   init: () => 0,
+ *   step: $ => $.set($.model + 1)
+ * })
+ *
+ * const frame = Counter.step(Counter.initial({}))
+ * console.log(frame.state.model) // 1
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function define<const D extends Spec>(spec: D) {
   const definition = Object.freeze({
     ...spec,
@@ -184,24 +233,69 @@ export type Transition<S extends Any> =
     readonly below: Below
   } : never)
 
-/** Replace the foreground layer, including any parallel scenes it owns. */
+/**
+ * Replace the foreground layer, including any parallel scenes it owns.
+ *
+ * @category Transitions
+ * @since 1.0.0-alpha.0
+ */
 export const replace = <S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>) =>
   ({ _tag: "Replace", scene, props } as const)
 
-/** Keep the current layer underneath the new one. Its original activity is restored on pop. */
+/**
+ * Place a new scene on top of the foreground layer. The layer underneath pauses by default. Pass `{ below: "sleep" }` to hide it, or `{ below: "continue" }` to keep it running.
+ *
+ * @category Transitions
+ * @since 1.0.0-alpha.0
+ */
 export const push = <S extends Any>(
   scene: S, props: Props<NoInfer<S>["spec"]>, options: { readonly below?: Below } = {}
 ) => ({ _tag: "Push", scene, props, below: options.below ?? "pause" } as const)
 
+/**
+ * Remove the foreground layer and restore the previous layer's activity. The root layer cannot be popped.
+ *
+ * @category Transitions
+ * @since 1.0.0-alpha.0
+ */
 export const pop = () => ({ _tag: "Pop" } as const)
 
-/** Attach a sibling such as a HUD to the foreground layer. */
+/**
+ * Attach a sibling scene, such as a HUD, to the foreground layer.
+ *
+ * @category Transitions
+ * @since 1.0.0-alpha.0
+ */
 export const parallel = <S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>) =>
   ({ _tag: "Parallel", scene, props } as const)
 
+/**
+ * Suspend simulation for this scene while keeping its last frame visible.
+ *
+ * @category Transitions
+ * @since 1.0.0-alpha.0
+ */
 export const pause = <S extends Any>(scene: S) => ({ _tag: "Pause", scene } as const)
+/**
+ * Suspend this scene and omit it from rendering.
+ *
+ * @category Transitions
+ * @since 1.0.0-alpha.0
+ */
 export const sleep = <S extends Any>(scene: S) => ({ _tag: "Sleep", scene } as const)
+/**
+ * Reactivate a paused or sleeping scene.
+ *
+ * @category Transitions
+ * @since 1.0.0-alpha.0
+ */
 export const resume = <S extends Any>(scene: S) => ({ _tag: "Resume", scene } as const)
+/**
+ * Remove a sibling or a whole layer. Use the match handle to stop the last layer.
+ *
+ * @category Transitions
+ * @since 1.0.0-alpha.0
+ */
 export const stop = <S extends Any>(scene: S) => ({ _tag: "Stop", scene } as const)
 
 export interface Preparation<S extends Any, E, R> {

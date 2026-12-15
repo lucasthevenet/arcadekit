@@ -1,0 +1,29 @@
+---
+import { Icon } from "@astrojs/starlight/components"
+import { games } from "../games.ts"
+import { repository } from "../catalog.ts"
+const source = repository + "/blob/" + (process.env.GITHUB_SHA || "remake/effect-core") + "/examples/"
+---
+<div class="not-content games">
+  {games.map(([id, name, text, guide], i) => (
+    <article>
+      <a href={`/play/${id}/${import.meta.env.DEV ? "index.html" : ""}`} target="_blank" rel="noopener" aria-label={`Play ${name} in a new tab`}>
+        {i < 6 && <img width="600" height="300" src={`/covers/${id}.png`} alt="" loading="lazy"/>}
+        <strong>{name} <Icon name="external" size="1.1rem" /></strong>
+      </a>
+      <p>{text}</p>
+      <nav><a href={`/guides/${guide}/`}>Guide</a><a href={source + id + ".ts"}>Source <Icon name="external" size=".9rem" /></a></nav>
+    </article>
+  ))}
+</div>
+<style>
+  .games { display:grid; gap:1rem; grid-template-columns: repeat(auto-fit,minmax(min(16rem,100%),1fr)); }
+  article { display:flex; margin:0; flex-direction:column; border:1px solid var(--edge); border-radius:.85rem; overflow:hidden; }
+  img { display:block; object-fit:cover; width:100%; aspect-ratio:2; height:auto; background:var(--panel); }
+  article > a { text-decoration:none; color:var(--ink); }
+  article > a:hover, strong :global(svg) { color:var(--purple); }
+  strong { display:flex; justify-content:space-between; align-items:center; margin:1rem 1.2rem 0; font-size:1.12rem; font-weight:670; letter-spacing:-.03em; }
+  p { margin:.25rem 1.2rem 1rem; font-size:.93rem; line-height:1.45; }
+  nav { display:flex; gap:1.2rem; margin:auto 1.2rem 1.1rem; font-size:.88rem; font-weight:550; }
+  nav a { display:flex; gap:.25rem; align-items:center; color:var(--purple); text-underline-offset:.2em; }
+</style>

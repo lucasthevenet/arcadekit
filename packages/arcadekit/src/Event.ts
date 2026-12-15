@@ -2,7 +2,22 @@ import { declaration, type Declaration, type Fields, type Named } from "./intern
 
 export type Any = Named<"Event">
 
-/** A fact emitted by an accepted action or by the simulation. */
+/**
+ * Define a fact emitted by an accepted action or by the simulation. Declare it
+ * in the action or scene so routes and policies can subscribe to it.
+ *
+ * @example
+ * ```ts
+ * import { Event } from "arcadekit"
+ * import { Schema } from "effect"
+ *
+ * class Scored extends Event.make("Scored", { points: Schema.Int }) {}
+ * export const goal = new Scored({ points: 3 })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function make<const T extends string, const F extends Fields = {}>(
   tag: T,
   fields: F = {} as F

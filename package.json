@@ -5,7 +5,11 @@
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "build:core": "pnpm --filter arcadekit run build",
-    "build": "pnpm -r run build",
+    "build": "pnpm --filter './packages/*' run build",
+    "docs:dev": "pnpm run build && pnpm --filter @arcadekit/docs dev",
+    "docs:build": "pnpm run build && pnpm --filter @arcadekit/docs build",
+    "docs:preview": "pnpm --filter @arcadekit/docs preview",
+    "docs:deploy": "pnpm run docs:build && pnpm --filter @arcadekit/docs deploy:cloudflare",
     "example": "pnpm run build:core && node examples/play.ts",
     "example:relay": "pnpm run build:core && node examples/play-relay.ts",
     "example:save": "pnpm run build:core && node examples/play-save.ts",

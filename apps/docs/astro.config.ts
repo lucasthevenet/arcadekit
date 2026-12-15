@@ -1,0 +1,39 @@
+import starlight from "@astrojs/starlight"
+import { defineConfig } from "astro/config"
+import { repository, sections } from "./src/catalog.ts"
+import modules from "./src/generated/modules.json"
+
+const byEntry = Map.groupBy(modules, item => item.specifier)
+
+export default defineConfig({
+  site: process.env.DOCS_SITE || undefined,
+  trailingSlash: "always",
+  devToolbar: { enabled: false },
+  integrations: [
+    starlight({
+      title: "Arcadekit",
+      description: "Build web games with TypeScript and Effect.",
+      favicon: "/mark.svg",
+      credits: false,
+      expressiveCode: {
+        styleOverrides: { borderRadius: "0.65rem", borderColor: "var(--edge)" }
+      },
+      social: [{ icon: "github", label: "GitHub", href: repository }],
+      customCss: ["./src/styles/site.css"],
+      components: {
+        Header: "./src/components/Header.astro",
+        Hero: "./src/components/Home.astro"
+      },
+      routeMiddleware: "./src/sidebar.ts",
+      sidebar: [
+        { label: "Start here", items: ["start", "examples", "api"] },
+        ...Object.entries(sections).map(([label, list]) => ({
+          label, collapsed: label !== "Game loop", items: list.map(([id]) => "guides/" + id)
+        })),
+        ...Array.from(byEntry, ([label, items]) => ({
+          label, collapsed: true, items: items.map(item => item.slug)
+        }))
+      ]
+    })
+  ]
+})

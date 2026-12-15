@@ -1,0 +1,105 @@
+---
+import { Icon } from "@astrojs/starlight/components"
+import { version } from "../../../../packages/arcadekit/package.json"
+import { repository } from "../catalog"
+const paths = [
+  ["scene", "Scenes & game loop", "Define your game state and advance it one tick at a time.", "flag"],
+  ["ecs", "Entity component system", "Organize entities, query components and schedule systems.", "blocks"],
+  ["physics2d", "Physics & collisions", "Simulate bodies, joints and contacts with Rapier in 2D and 3D.", "gem"],
+  ["input", "Player input", "Map keys, pointers, touch and gamepads to the same controls.", "pad"],
+  ["renderers", "Rendering", "Draw your scene with Canvas, PixiJS, Three.js or WebGPU.", "island"],
+  ["multiplayer", "Multiplayer", "Predict local input and roll back when the server corrects a frame.", "heart"]
+] as const
+---
+<div class="home">
+  <section class="hero">
+    <div class="lead">
+      <a href={repository + "/tree/remake/effect-core"} class="version"><span></span> v{version}</a>
+      <h1 id="_top">Build games<br/>with <span>Effect.</span></h1>
+      <p>Arcadekit is a TypeScript toolkit for web games. Compose scenes, run deterministic simulations, and share game logic between browser and server.</p>
+      <div class="actions">
+        <a class="primary" href="/start/">Get started <Icon name="right-arrow" size="1.22rem"/></a>
+        <a href="/api/"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>API Reference</a>
+      </div>
+    </div>
+    <img class="vista" src="/islands.png" width="360" height="248" alt="A small traveller in a red scarf jumping between floating islands." fetchpriority="high" />
+  </section>
+  <section class="explore">
+    <div class="heading">
+      <h2>Explore the toolkit</h2>
+      <a href="/examples/">Play examples <Icon name="right-arrow" size="1.12rem"/></a>
+    </div>
+    <div class="tiles">
+      {paths.map(([slug, title, body, icon]) => (
+        <a class="tile" href={`/guides/${slug}/`}>
+          <div class="art">
+            <img src={`/icons/${icon}.png`} alt="" width="42" height="42" />
+            <Icon name="right-arrow" size="1.3rem" />
+          </div>
+          <h3>{title}</h3><p>{body}</p>
+        </a>
+      ))}
+    </div>
+  </section>
+  <footer><a href="/">Arcadekit</a><a href={repository}>GitHub <Icon name="external" size=".9rem" /></a><a href="https://effect.website/">Effect <Icon name="external" size=".9rem" /></a></footer>
+</div>
+
+<style>
+  .home { width: min(86%, 74rem); margin-inline:auto; color:var(--ink); }
+  a { color:inherit; text-decoration:none; }
+  .hero { display:grid; grid-template-columns: 45% 55%; align-items:center; padding:clamp(3rem,5vw,4.5rem) 0 clamp(3rem,4.5vw,4rem); }
+  .lead { position:relative; z-index:1; }
+  .lead p { text-wrap:pretty; }
+  .version { display:inline-flex; align-items:center; gap:.52rem; border-radius:6px; font: 550 .786rem var(--sl-font-mono); line-height: 1; background:var(--tint); color:var(--purple); padding:.48rem .7rem; }
+  .version span { width:7px; height:7px; background:currentColor; }
+  .version:hover { text-decoration: underline; }
+  h1 { font-size:clamp(3.35rem,6vw,5.5rem); font-weight:755; line-height:1.04; letter-spacing:-.05em; margin:1.42rem 0 1.15rem; }
+  h1 span { color:var(--purple); }
+  p { color:var(--text); font-size:clamp(1.02rem,1.45vw,1.215rem); line-height:1.57; letter-spacing:-.012em; max-width:25em; }
+  .actions { display:flex; gap:.8rem; margin-top:2.05rem; }
+  .actions a { display:inline-flex; gap:.64rem; align-items:center; justify-content:center; padding:0 1.32rem; min-height:3.12rem; font-weight:590; font-size:1rem; border-radius:.65rem; letter-spacing:-.014em; border:1px solid var(--edge); box-shadow:0 2px 3px #19154109; }
+  .actions .primary { background:#5747e8; border-color:#5747e8; color:white; }
+  .actions a:hover { border-color:var(--purple); background:var(--panel); }
+  .actions .primary:hover { background:#4330d1; }
+  .vista { width:107%; max-width:none; height:auto; margin-inline-start:-1.5%; image-rendering: pixelated; pointer-events:none; }
+  .explore { border-top:1px solid var(--edge); padding-block:2.55rem 4.8rem; }
+  .heading,.art, .heading a { display:flex; align-items:center; justify-content:space-between; gap:.42rem; }
+  h2 { font-weight:700; font-size:clamp(1.5rem,2.12vw,2rem); }
+  .heading a { font-weight:560; color:var(--purple); font-size:.96rem; }
+  .heading a:hover { text-decoration: underline; }
+  .tiles { display:grid; grid-template-columns:repeat(3, 1fr); gap:1.18rem; margin-top:1.55rem; }
+  .tile { padding:1.5rem 1.64rem 1.57rem; border-radius:.92rem; border:1px solid var(--edge); box-shadow: 0 3px 4px #24244904; }
+  .tile:hover { border-color:var(--purple); transform:translateY(-2px); }
+  .art { color:#9599ad; }
+  .tile:hover .art { color:var(--purple); }
+  .tile img { image-rendering:pixelated; }
+  h3 { font-size:1.25rem; font-weight:670; letter-spacing:-.03em; margin:.95rem 0 .45rem; line-height:1.26; }
+  .tile p { font-size:.986rem; line-height:1.56; }
+  footer { display:flex; gap:1.6rem; border-top:1px solid var(--edge); padding-block:1.8rem; color:var(--text); font-size:.9rem; }
+  footer a { display:inline-flex; align-items:center; gap:.25rem; }
+  footer a:first-child { margin-right:auto; font-weight:700; }
+  @media(max-width:65rem) {
+    .home { width:91%; }
+    .tiles { grid-template-columns:repeat(2,1fr); }
+    .actions a { padding:0 1rem; }
+  }
+  @media(max-width:52rem) {
+    .hero { grid-template-columns:1fr; padding-block:3rem 1.5rem; text-align:center; }
+    h1 { font-size:clamp(3.1rem,10vw,4.45rem); }
+    .lead p { margin-inline:auto; max-width:25rem; text-wrap:balance; }
+    .actions { justify-content:center; margin-top:1.45rem; }
+    .vista { width: min(94%,31rem); margin:.9rem auto 0; }
+  }
+  @media(max-width:39rem) {
+    .home { width:90%; }
+    .tiles { grid-template-columns:1fr; gap:.85rem; margin-top:1.1rem; }
+    .actions { gap:.55rem; }
+    .actions a { font-size:.9rem; min-height:2.85rem; gap:.45rem; padding:0 .92rem; }
+    .hero { padding-top:2.35rem; }
+    .explore { padding-block:1.45rem 2.6rem; }
+    .heading a { font-size:.83rem; }
+    .heading h2 { font-size:1.26rem; }
+    .tile { padding:1.3rem; }
+  }
+  @media(max-width:23rem) { .actions svg { display:none; } .heading a svg { display:none; } }
+</style>

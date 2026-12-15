@@ -1,0 +1,9 @@
+.astro/
+.alchemy/
+.wrangler/
+.env
+.env.*
+src/content/docs/api/
+src/content/docs/guides/
+src/generated/
+public/play/

@@ -225,6 +225,19 @@ function item(node: Node, acquire: ReturnType<typeof textures>): Retained.Item<N
 
 type Builder = Renderer.Builder<Draw, Node, Renderer.Unavailable>
 
+/**
+ * Create PixiJS builders with shared settings. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.
+ *
+ * @example
+ * ```ts
+ * import { Pixi } from "@arcadekit/pixi"
+ *
+ * export const renderer = Pixi.configure({ scaleMode: "nearest" })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function configure(settings: Settings = {}): Builder {
   return Renderer.define({
     draw,
@@ -277,5 +290,17 @@ export function configure(settings: Settings = {}): Builder {
 }
 
 const defaults = configure()
+/**
+ * Start a PixiJS view for a single scene with the default settings. Call `make` to supply the screen size, input bindings and view.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const scene: Builder["scene"] = defaults.scene
+/**
+ * Build a PixiJS screen for a game or composition. A composition supplies a separate panel for each scene on the same surface.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export const game: Builder["game"] = defaults.game

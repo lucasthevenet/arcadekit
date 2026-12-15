@@ -56,7 +56,19 @@ function code(value: string) {
   return value
 }
 
-/** Bind a signed axis using KeyboardEvent.code values. */
+/**
+ * Map two physical keyboard codes to the negative and positive directions of an axis.
+ *
+ * @example
+ * ```ts
+ * import { Input } from "arcadekit"
+ *
+ * export const bindings = { steer: Input.keys("ArrowLeft", "ArrowRight") }
+ * ```
+ *
+ * @category Bindings
+ * @since 1.0.0-alpha.0
+ */
 export const keys = (negative: string, positive: string): Keys =>
   Object.freeze({ _tag: "Keys", negative: code(negative), positive: code(positive) })
 export const key = (value: string): Key => Object.freeze({ _tag: "Key", code: code(value) })

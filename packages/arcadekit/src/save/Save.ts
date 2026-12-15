@@ -60,6 +60,23 @@ export interface Definition<A> {
 
 const json = <S extends Codec>(schema: S) => Schema.fromJsonString(Schema.toCodecJson(schema))
 
+/**
+ * Declare a versioned save format. A slot identifies an individual save in that format. Pass the last observed revision when writing to detect concurrent changes.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Save } from "arcadekit/save"
+ *
+ * const Best = Save.define("best", { version: 1, schema: Schema.Int })
+ * export const write = Best.write({
+ *   slot: "local", value: 1200, expectedRevision: 0
+ * }).pipe(Effect.provide(Save.memory))
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function define<S extends Codec>(name: string, options: {
   readonly version: number
   readonly schema: S

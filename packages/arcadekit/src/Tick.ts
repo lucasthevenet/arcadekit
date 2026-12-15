@@ -3,6 +3,22 @@ export interface Fixed {
   readonly dt: number
 }
 
+/**
+ * Choose a fixed number of simulation steps per second. The scene receives `1 / hz` seconds as `$.dt` on every tick.
+ *
+ * @throws RangeError if the rate is not an integer between 1 and 1,000,000.
+ *
+ * @example
+ * ```ts
+ * import { Tick } from "arcadekit"
+ *
+ * const clock = Tick.fixed(60)
+ * console.log(clock.dt === 1 / 60) // true
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function fixed(hz: number): Fixed {
   if (!Number.isSafeInteger(hz) || hz < 1 || hz > 1_000_000) {
     throw new RangeError("Tick rate must be an integer between 1 and 1,000,000 Hz")
@@ -17,7 +33,24 @@ export interface Options {
 
 const unit = 1_000_000
 
-/** The first timestamp establishes the origin. All inputs are absolute milliseconds. */
+/**
+ * Convert absolute, monotonic timestamps in milliseconds to fixed steps. The first timestamp sets the origin. Call `reset` after a suspension so the hidden interval does not advance play.
+ *
+ * By default each call returns at most five steps and discards any excess. Choose `backlog: "retain"` to catch up later.
+ *
+ * @example
+ * ```ts
+ * import { Tick } from "arcadekit"
+ *
+ * const driver = Tick.driver(Tick.fixed(50))
+ * driver.advance(1000)
+ * const frame = driver.advance(1050)
+ * console.log(frame.steps, frame.alpha) // 2, 0.5
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function driver(clock: Fixed, options: Options = {}) {
   const limit = options.maxSteps ?? 5
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Expected a positive step limit")

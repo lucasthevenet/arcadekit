@@ -41,6 +41,21 @@ export interface Rows<Q extends Query> {
     : never
 }
 
+/**
+ * Select matching entities and declare which columns a system may read or write. The keys in `read` and `write` become properties on each row.
+ *
+ * @example
+ * ```ts
+ * import { Component, Field, Query } from "arcadekit/ecs"
+ *
+ * const Speed = Component.struct("Speed", { x: Field.f32() })
+ * const Stopped = Component.tag("Stopped")
+ * export const Moving = Query.make({ write: { speed: Speed }, without: [Stopped] })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function make<
   const R extends Layout = {},
   const W extends Layout<Component.Struct | Component.Value> = {},

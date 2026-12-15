@@ -18,7 +18,26 @@ export interface Cursor<D extends Scene.Spec> {
   done(): void
 }
 
-/** Advance the production scene with an explicit clock. Call done to assert completion. */
+/**
+ * Drive a scene with an explicit clock. Queue actions with `send` and advance with `step`. Finish with `done` to check for unprocessed actions, events and rejections.
+ *
+ * @example
+ * ```ts
+ * import { Scene, Tick } from "arcadekit"
+ * import { Story } from "arcadekit/testing"
+ * import { Schema } from "effect"
+ *
+ * const Clock = Scene.define({
+ *   name: "Clock", clock: Tick.fixed(60),
+ *   model: Schema.Struct({ count: Schema.Int })
+ * }).logic({ init: () => ({ count: 0 }), step: $ => $.evolve({ count: n => n + 1 }) })
+ *
+ * Story.start(Clock, {}).step(3).at(3).expect({ count: 3 }).done()
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.0
+ */
 export function start<D extends Scene.Spec>(
   scene: Scene.Scene<D>,
   props: Scene.Props<D>,
