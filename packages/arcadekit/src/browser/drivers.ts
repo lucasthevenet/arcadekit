@@ -46,6 +46,7 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
     const controls = yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
       canvas, (screen.game.scene.spec.input ?? {}) as Scene.InputLayout<D>, screen, options.inputCapacity ?? 256, () => {
         clock.reset()
+        session[Trace].probe?.idle()
         previous = current
       }
     )
@@ -103,6 +104,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     const controls = yield* Effect.acquireRelease(
       Effect.sync(() => devices(canvas, foreground(), () => {
         clock.reset()
+        session[Trace].probe?.idle()
         previous = current
       })),
       surface => Effect.sync(() => {

@@ -4,6 +4,7 @@ import { Effect, Exit, Fiber, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
 import { Game, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
+import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 import { Lobby, Pause } from "../examples/relay.ts"
 import { Boost, Race } from "../examples/race.ts"
@@ -86,6 +87,31 @@ test("interpolation, visibility changes and explicit stop", async t => {
   await Effect.runPromise(handle.stop)
   await Effect.runPromise(handle.awaitExit)
   s.assertReleased()
+})
+
+test("background time is excluded when a browser suspends every hidden animation frame", async () => {
+  for (const attach of [
+    (canvas: HTMLCanvasElement) => BrowserHost.mountEffect(Screen, {}, canvas),
+    (canvas: HTMLCanvasElement) => BrowserHost.mountEffect(RelayScreen, {}, canvas)
+  ]) {
+    const s = surface()
+    await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const host = yield* attach(s.canvas)
+      const profile = yield* Profiler.attach(host)
+      yield* Effect.promise(() => s.advance(10))
+      yield* Effect.promise(() => s.advance(27))
+      s.doc.hidden = true
+      s.doc.dispatchEvent(new Event("visibilitychange"))
+      s.doc.hidden = false
+      s.doc.dispatchEvent(new Event("visibilitychange"))
+      yield* Effect.promise(() => s.advance(120_000))
+      yield* Effect.promise(() => s.advance(120_017))
+      const { frames, summary } = yield* profile.snapshot
+      assert.deepEqual(frames.map(frame => frame.intervalMs), [null, 17, null, 17])
+      assert.equal(summary.dropped, 0)
+    })))
+    s.assertReleased()
+  }
 })
 
 test("an action consumes a key edge once across multiple ticks and cleans up with its scope", async () => {
