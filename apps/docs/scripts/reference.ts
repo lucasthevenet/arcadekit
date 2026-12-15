@@ -3,6 +3,7 @@ import { basename, join, relative, resolve } from "node:path"
 import { format } from "prettier"
 import { Application, DeclarationReflection, ReferenceReflection, ReflectionKind, type Comment, type CommentDisplayPart } from "typedoc"
 import ts from "typescript"
+import { packages as manifests } from "../src/packages.ts"
 
 const packages = resolve("../../packages")
 
@@ -10,10 +11,9 @@ const packages = resolve("../../packages")
 // by two entry points still has a distinct import path on each page.
 function entryPoints() {
   const entries = new Map<string, { specifier: string; topic: string }>()
-  for (const name of ["arcadekit", "pixi", "three", "vgpu"]) {
-    const dir = join(packages, name)
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))
-    for (const [key, target] of Object.entries<{ types: string }>(pkg.exports)) {
+  for (const pkg of manifests) {
+    const dir = join(packages, basename(pkg.name))
+    for (const [key, target] of Object.entries(pkg.exports)) {
       const specifier = pkg.name + key.slice(1)
       const topic = specifier === "arcadekit" ? "core" : basename(specifier)
       entries.set(resolve(dir, target.types.replace("./dist/", "./src/").replace(/\.d\.ts$/, ".ts")), { specifier, topic })

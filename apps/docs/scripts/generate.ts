@@ -3,6 +3,7 @@ import { dirname, join } from "node:path"
 import { parseFrontmatter } from "@astrojs/markdown-remark"
 import GithubSlugger from "github-slugger"
 import { guides, sourceRoot } from "../src/catalog.ts"
+import { packages, packageSlug } from "../src/packages.ts"
 import { reference } from "./reference.ts"
 
 const output = "src/content/docs"
@@ -20,6 +21,18 @@ const examples: string[] = []
 const modules = await reference(sourceRoot, code => examples.push(code))
 if (!examples.length) throw new Error("No TypeScript examples found in the public JSDoc")
 const topics = new Set(modules.map(mod => mod.topic))
+for (const { name, description } of packages) {
+  files.set(`${output}/${packageSlug(name)}.mdx`, `---
+title: ${JSON.stringify(name)}
+description: ${JSON.stringify(description)}
+tableOfContents: false
+---
+
+import Reference from "../../../components/Reference.astro"
+
+<Reference name={${JSON.stringify(name)}} />
+`)
+}
 // Backlinks use the title and topics from each guide's frontmatter.
 const relatedGuides = guides.map(id => {
   const base = join(output, "guides", id)

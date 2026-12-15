@@ -1,26 +1,27 @@
 ---
 import PageTitle from "@astrojs/starlight/components/PageTitle.astro"
 import Pixel from "./Pixel.astro"
-import { areaFor } from "../catalog.ts"
+import { areaFor, areas } from "../catalog.ts"
 
 const { sidebar } = Astro.locals.starlightRoute
 const path = Astro.url.pathname
 const area = areaFor(path)
+const pkg = area === areas.reference && sidebar[1]?.type === "link" ? sidebar[1] : undefined
 const group = area && path !== area.href && sidebar.find(item =>
   item.type === "group" && item.entries.some(child => child.type === "link" && child.isCurrent)
 )
 const icon = area?.icon ?? (path === "/examples/" ? "pad" : "flag")
 ---
 <div class="title">
-  {group && (
+  {area && (group || pkg) && (
     <div class="trail" data-pagefind-ignore>
       <a href={area.href}>{area.label}</a>
-      <Pixel name="play" size={12} />
-      <span>{group.label}</span>
+      {pkg && !pkg.isCurrent && <><Pixel name="play" size={12} /><a href={pkg.href}>{pkg.label}</a></>}
+      {group && <><Pixel name="play" size={12} /><span>{group.label}</span></>}
     </div>
   )}
-  <div class="label">
-    {!group && <img src={`/icons/${icon}.png`} width="44" height="44" alt="" />}
+  <div class:list={["label", { package: pkg?.isCurrent }]}>
+    {!group && !pkg && <img src={`/icons/${icon}.png`} width="44" height="44" alt="" />}
     <PageTitle />
   </div>
 </div>
@@ -59,7 +60,8 @@ const icon = area?.icon ?? (path === "/examples/" ? "pad" : "flag")
     margin:0;
     text-shadow:0 3px light-dark(white,#534087), 0 6px light-dark(transparent,#15132f);
   }
-  .trail { gap:.64rem; margin-bottom:.78rem; font:500 .83rem/1.5 var(--sl-font-mono); color:light-dark(var(--text),#dfdcff); }
+  .package :global(h1) { font-size:min(var(--sl-text-h1), 11.75vw); }
+  .trail { flex-wrap:wrap; gap:.25rem .64rem; margin-bottom:.78rem; font:500 .83rem/1.5 var(--sl-font-mono); color:light-dark(var(--text),#dfdcff); }
   .trail a { color:var(--highlight); text-decoration:none; flex-shrink:0; }
   .trail a:hover { text-decoration:underline; text-underline-offset:.2em; }
   .trail a:focus-visible { outline-color:var(--highlight); }
