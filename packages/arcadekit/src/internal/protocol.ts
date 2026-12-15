@@ -1,6 +1,13 @@
 import * as Schema from "effect/Schema"
 
 export type Fields = Schema.Struct.Fields
+
+/** Preserve the constructor input when this codec is used in a tagged action or event. */
+export type ValueCodec<A, E = A> = Schema.Codec<A, E> & {
+  readonly "~type.make.in": A
+  readonly "~type.make": A
+}
+
 type Value<Tag extends string, F extends Fields> = { readonly _tag: Tag } & Schema.Struct<F>["Type"]
 
 /** A protocol declaration doubles as a constructor and a synchronous Effect codec. */

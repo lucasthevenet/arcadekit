@@ -1,17 +1,13 @@
 import type * as Result from "effect/Result"
 import type * as Schema from "effect/Schema"
+import type { ValueCodec } from "../internal/protocol.js"
+export type { ValueCodec } from "../internal/protocol.js"
 
 type Codec = Schema.ConstraintCodec<unknown, unknown>
 export type Targets = Readonly<Record<string, unknown>>
 export type Id<T> = keyof T & string
 type Side = "Type" | "Encoded"
 type Values<K extends string> = Readonly<Record<K, number>>
-
-/** Preserve the constructor input when this codec is used in a tagged action or event. */
-export type ValueCodec<A, E = A> = Schema.Codec<A, E> & {
-  readonly "~type.make.in": A
-  readonly "~type.make": A
-}
 
 /** All durations are integer simulation ticks. */
 export interface Rule<R extends string, G extends string> {
