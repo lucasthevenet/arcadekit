@@ -1,0 +1,309 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { Effect, Exit, Fiber, Scope, Stream } from "effect"
+import { TestClock } from "effect/testing"
+import { Game, Policy } from "arcadekit"
+import { Multiplayer } from "arcadekit/multiplayer"
+import { Rooms, SessionAuth } from "arcadekit/rooms"
+import { ServerHost } from "arcadekit/server"
+import { Transport } from "arcadekit/transport"
+import { Dashed, Race, Track } from "../examples/multiplayer.ts"
+
+const run = <E>(program: Effect.Effect<void, E, Scope.Scope>) =>
+  Effect.runPromise(Effect.scoped(program.pipe(Effect.provide(TestClock.layer()))).pipe(Effect.timeout(5000)))
+
+const teams = { coral: "sun", mint: "sea" } as const
+const setup = Effect.gen(function*() {
+  const guests = yield* SessionAuth.guests()
+  const names = ["Alba", "Bea", "Casey", "Drew"] as const
+  const [a, b, c, d] = yield* Effect.forEach(names, name => Effect.map(guests.issue(name), ticket => ticket.credential))
+  const rooms = yield* Rooms.open(Race, {}, {
+    teams, authenticate: guests.authenticate, maxRooms: 3, maxSpectators: 1,
+    maxInvites: 2, inviteMs: 200, graceMs: 500
+  })
+  return { guests, rooms, a: a!, b: b!, c: c!, d: d! }
+})
+
+test("guest credentials expire, revoke and respect capacity and scope", () =>
+  run(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const auth = yield* SessionAuth.guests({ ttlMs: 100, capacity: 1 }).pipe(Scope.provide(scope))
+    assert.equal((yield* Effect.flip(auth.issue(" "))).reason, "invalid")
+    const first = yield* auth.issue("  Guest ")
+    const identity = yield* auth.authenticate(first.credential)
+    assert.equal(identity.name, "Guest")
+    assert.ok(Object.isFrozen(identity))
+    assert.equal((yield* Effect.flip(auth.issue("Next"))).reason, "capacity")
+    yield* TestClock.adjust(100)
+    assert.equal((yield* Effect.flip(auth.authenticate(first.credential))).reason, "invalid")
+    const next = yield* auth.issue("Guest")
+    assert.notEqual((yield* auth.authenticate(next.credential)).id, identity.id)
+    assert.ok(yield* auth.revoke(next.credential))
+    assert.equal((yield* Effect.flip(auth.authenticate(next.credential))).reason, "invalid")
+    yield* Scope.close(scope, Exit.void)
+    assert.equal((yield* Effect.flip(auth.issue("Guest"))).reason, "closed")
+  })))
+
+test("private rooms hide credentials and membership, bind team invitations and consume them once", () =>
+  run(Effect.gen(function*() {
+    const { rooms, guests, a, b, c, d } = yield* setup
+    assert.ok((yield* Effect.flip(rooms.create("bad"))) instanceof SessionAuth.Failure)
+    const owner = yield* rooms.create(a, { visibility: "private" })
+    const code = yield* owner.invite({ team: "sea" })
+    const watch = yield* owner.invite({ role: "spectator" })
+    assert.equal((yield* Effect.flip(owner.invite())).reason, "capacity")
+    assert.deepEqual(yield* rooms.list, [])
+    assert.equal((yield* Effect.flip(rooms.join(b, owner.room))).reason, "missing")
+    assert.equal((yield* Effect.flip(rooms.spectate(c, owner.room))).reason, "missing")
+    const other = yield* rooms.accept(b, code)
+    assert.equal((yield* Effect.flip(rooms.accept(d, code))).reason, "invitation")
+    assert.equal((yield* Effect.flip(other.invite())).reason, "forbidden")
+    const viewer = yield* rooms.accept(c, watch)
+    const view = yield* viewer.read
+    assert.deepEqual(view.members.map(p => p.role === "player" ? p.team : "viewer"), ["sun", "sea", "viewer"])
+    assert.ok(Object.isFrozen(view.members))
+    for (const secret of [a, owner.resumeToken, other.resumeToken, code, watch, (yield* guests.authenticate(a)).id]) {
+      assert.ok(!JSON.stringify(view).includes(secret))
+    }
+    assert.equal((yield* Effect.flip(viewer.setTeam("sea"))).reason, "forbidden")
+    assert.equal((yield* Effect.flip(viewer.setReady(true))).reason, "forbidden")
+    assert.equal((yield* Effect.flip(rooms.matchmake(a))).reason, "occupied")
+    const revoked = yield* owner.invite()
+    assert.ok(yield* owner.revoke(revoked))
+    assert.equal((yield* Effect.flip(rooms.accept(d, revoked))).reason, "invitation")
+    const expires = yield* owner.invite()
+    yield* TestClock.adjust(200)
+    assert.equal((yield* Effect.flip(rooms.accept(d, expires))).reason, "invitation")
+  })))
+
+test("matchmaking selects the oldest compatible pool and respects team limits and readiness", () =>
+  run(Effect.gen(function*() {
+    const { rooms, a, b, c, d } = yield* setup
+    const first = yield* rooms.matchmake(a, { team: "sun", pool: "ranked" })
+    const next = yield* rooms.matchmake(b, { team: "sun", pool: "ranked" })
+    const third = yield* rooms.matchmake(c)
+    assert.notEqual(first.room, next.room)
+    assert.notEqual(first.room, third.room)
+    assert.equal((yield* Effect.flip(rooms.create(d))).reason, "capacity")
+    yield* first.setReady(true)
+    yield* first.setTeam("sea")
+    assert.equal((yield* first.read).members[0]!.ready, false)
+    const joined = yield* rooms.matchmake(d, { pool: "ranked" })
+    assert.equal(joined.room, first.room)
+    assert.equal((yield* Effect.flip(joined.setTeam("sea"))).reason, "full")
+    assert.equal((yield* Effect.flip(joined.start))._tag, "RoomFailure")
+    assert.equal((yield* Effect.flip(first.start))._tag, "RoomFailure")
+    yield* first.setReady(true)
+    yield* joined.setReady(true)
+    assert.ok((yield* joined.read).canStart)
+    yield* first.start
+    assert.equal((yield* joined.read).phase, "playing")
+    assert.equal((yield* Effect.flip(joined.setReady(false))).reason, "started")
+    yield* joined.leave
+    yield* first.awaitEnd
+    assert.equal((yield* Effect.flip(first.read)).reason, "stale")
+    assert.equal((yield* rooms.list).length, 2)
+  })))
+
+test("concurrent claims admit one player, and failed admission preserves an unused invitation", () =>
+  run(Effect.gen(function*() {
+    const { rooms, a, b, c, d } = yield* setup
+    const owner = yield* rooms.create(a)
+    const code = yield* owner.invite({ team: "sun" })
+    assert.equal((yield* Effect.flip(rooms.accept(d, code))).reason, "full")
+    yield* owner.setTeam("sea")
+    const [x, y] = yield* Effect.all([Effect.exit(rooms.accept(b, code)), Effect.exit(rooms.accept(c, code))],
+      { concurrency: "unbounded" })
+    assert.notEqual(Exit.isSuccess(x), Exit.isSuccess(y))
+    assert.equal((yield* owner.read).members.length, 2)
+    assert.equal((yield* Effect.flip(rooms.join(d, owner.room))).reason, "full")
+  })))
+
+test("reconnect is account-bound, rotates secrets and fences stale handles and finalizers", () =>
+  run(Effect.gen(function*() {
+    const { rooms, a, b, c } = yield* setup
+    const original = yield* Scope.make()
+    const owner = yield* rooms.create(a).pipe(Scope.provide(original))
+    const guest = yield* rooms.join(b, owner.room)
+    const changes = yield* Effect.forkScoped(Stream.runCollect(owner.changes), { startImmediately: true })
+    const old = yield* owner.invite()
+    yield* owner.setReady(true)
+    assert.equal((yield* Effect.flip(rooms.reconnect(a, owner.resumeToken))).reason, "busy")
+    yield* owner.disconnect
+    assert.ok((yield* Fiber.join(changes)).length)
+    assert.equal((yield* guest.read).members[0]!.reservedUntil, 500)
+    assert.equal((yield* Effect.flip(rooms.reconnect(c, owner.resumeToken))).reason, "resume")
+    assert.equal((yield* Effect.flip(rooms.reconnect(a, "invalid"))).reason, "resume")
+    assert.equal((yield* Effect.flip(rooms.join(c, owner.room))).reason, "full")
+    yield* TestClock.adjust(499)
+    const fresh = yield* rooms.reconnect(a, owner.resumeToken)
+    assert.equal((yield* Effect.flip(rooms.reconnect(a, owner.resumeToken))).reason, "resume")
+    assert.equal(fresh.id, owner.id)
+    assert.notEqual(fresh.resumeToken, owner.resumeToken)
+    assert.equal((yield* Effect.flip(owner.setReady(true))).reason, "stale")
+    yield* Scope.close(original, Exit.void)
+    assert.equal((yield* fresh.read).members[0]!.reservedUntil, null)
+    yield* fresh.disconnect
+    assert.equal((yield* Effect.flip(rooms.reconnect(a, owner.resumeToken))).reason, "resume")
+    yield* TestClock.adjust(500)
+    assert.equal((yield* Effect.flip(rooms.reconnect(a, fresh.resumeToken))).reason, "resume")
+    assert.equal((yield* guest.read).owner, guest.id)
+    assert.equal((yield* Effect.flip(rooms.accept(c, old))).reason, "invitation")
+    yield* guest.leave
+    assert.deepEqual(yield* rooms.list, [])
+  })))
+
+test("spectators receive exactly the committed timeline and cannot inject player packets", () =>
+  run(Effect.gen(function*() {
+    const server = yield* ServerHost.open(Race, {}, { match: "spectate", maxSpectators: 1 })
+    yield* server.advance
+    const [link, wire] = yield* Transport.pair()
+    const task = yield* Effect.forkScoped(server.spectate(wire))
+    const start = yield* link.receive
+    const viewer = yield* Multiplayer.spectator(Race, start)
+    assert.ok(!("step" in viewer) && !("player" in viewer))
+    const [extra, spare] = yield* Transport.pair()
+    const refused = yield* Effect.flip(server.spectate(spare))
+    assert.ok(refused instanceof ServerHost.SpectatorRejected && refused.reason === "full")
+    assert.equal((yield* Effect.flip(extra.receive)).reason, "closed")
+    for (let i = 0; i < 30; i++) {
+      yield* server.advance
+      yield* viewer.receive(yield* link.receive)
+    }
+    assert.equal(yield* viewer.checkpoint, yield* server.checkpoint)
+    const fake = yield* Multiplayer.client(Race, "coral", start)
+    yield* link.send((yield* fake.step({ input: { move: 1 } })).packet)
+    const rejected = yield* Effect.flip(Fiber.join(task))
+    assert.ok(rejected instanceof ServerHost.SpectatorRejected && rejected.reason === "input")
+    assert.equal((yield* server.stats).spectators, 0)
+    assert.equal(yield* server.read(s => s.confirmed.model.coral), 0)
+  })))
+
+test("rejoining during play waits out buffered commands and resumes on the same match", () =>
+  run(Effect.gen(function*() {
+    const { rooms, a, b, c, d } = yield* setup
+    const owner = yield* rooms.create(a)
+    const other = yield* rooms.join(b, owner.room)
+    yield* owner.setReady(true)
+    yield* other.setReady(true)
+    yield* owner.start
+    const spectator = yield* rooms.spectate(c, owner.room)
+    assert.equal((yield* Effect.flip(rooms.spectate(d, owner.room))).reason, "full")
+    assert.equal((yield* Effect.flip(rooms.join(d, owner.room))).reason, "started")
+    const [seats, watch] = yield* Transport.pair()
+    yield* Effect.forkScoped(spectator.serve(watch))
+    const mirror = yield* Multiplayer.spectator(Race, yield* seats.receive)
+    const [first, wire] = yield* Transport.pair()
+    const running = yield* Effect.forkScoped(owner.serve(wire))
+    const client = yield* Multiplayer.client(Race, "coral", yield* first.receive)
+    const [ignored, duplicate] = yield* Transport.pair()
+    assert.equal((yield* Effect.flip(owner.serve(duplicate)))._tag, "RoomFailure")
+    assert.equal((yield* Effect.flip(ignored.receive)).reason, "closed")
+    yield* first.send((yield* client.step()).packet)
+    yield* first.send((yield* client.step({ commands: ["dash"] })).packet)
+    yield* TestClock.adjust(17)
+    yield* owner.disconnect
+    yield* Fiber.join(running)
+    const resumed = yield* rooms.reconnect(a, owner.resumeToken)
+    const [second, next] = yield* Transport.pair()
+    yield* Effect.forkScoped(resumed.serve(next))
+    yield* TestClock.adjust(17)
+    const returned = yield* Multiplayer.client(Race, "coral", yield* second.receive)
+    assert.equal(returned.match, client.match)
+    assert.equal(yield* returned.read(s => s.confirmed.tick), 2)
+    assert.ok((yield* returned.read(s => s.confirmed.model.coral)) >= 6)
+    yield* second.send((yield* returned.step({ input: { move: 1 } })).packet)
+    yield* TestClock.adjust(17)
+    yield* returned.receive(yield* second.receive)
+    for (let i = 0; i < 3; i++) yield* mirror.receive(yield* seats.receive)
+    assert.equal(yield* returned.checkpoint, yield* mirror.checkpoint)
+    yield* second.close
+    yield* TestClock.adjust(499)
+    assert.equal((yield* other.read).phase, "playing")
+    yield* TestClock.adjust(1)
+    assert.deepEqual(yield* rooms.list, [])
+    yield* other.awaitEnd
+    assert.equal((yield* Effect.flip(seats.receive)).reason, "closed")
+  })))
+
+test("host policy failure closes the room, releases the roster and reaches the member's typed exit", () =>
+  run(Effect.gen(function*() {
+    const guests = yield* SessionAuth.guests()
+    const a = yield* guests.issue("Alba"), b = yield* guests.issue("Bea")
+    const policy = Policy.on(Track, Dashed).make(() => Effect.fail("service down"))
+    const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
+    const rooms = yield* Rooms.open(rules, {}, { teams, authenticate: guests.authenticate })
+    const owner = yield* rooms.create(a.credential)
+    const other = yield* rooms.join(b.credential, owner.room)
+    yield* owner.setReady(true)
+    yield* other.setReady(true)
+    yield* owner.start
+    const [link, remote] = yield* Transport.pair()
+    yield* Effect.forkScoped(owner.serve(remote))
+    const client = yield* Multiplayer.client(rules, "coral", yield* link.receive)
+    yield* link.send((yield* client.step({ commands: ["dash"] })).packet)
+    yield* TestClock.adjust(20)
+    assert.equal(yield* Effect.flip(other.awaitEnd), "service down")
+    assert.deepEqual(yield* rooms.list, [])
+    assert.notEqual((yield* rooms.create(a.credential)).room, owner.room)
+  })))
+
+test("room administration and directory scope close all admissions and active transports", () =>
+  run(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const { rooms, a, b } = yield* setup.pipe(Scope.provide(scope))
+    const waiting = yield* rooms.create(a)
+    yield* rooms.close(waiting.room)
+    yield* waiting.awaitEnd
+    const owner = yield* rooms.create(a)
+    const other = yield* rooms.join(b, owner.room)
+    yield* owner.setReady(true)
+    yield* other.setReady(true)
+    yield* owner.start
+    const [link, remote] = yield* Transport.pair()
+    yield* Effect.forkScoped(other.serve(remote))
+    yield* link.receive
+    yield* Scope.close(scope, Exit.void)
+    assert.equal((yield* Effect.flip(link.receive)).reason, "closed")
+    assert.equal((yield* Effect.flip(rooms.list)).reason, "closed")
+  })))
+
+test("idle reservations wake at their deadline and preempt a later invitation without polling", () =>
+  run(Effect.gen(function*() {
+    const guests = yield* SessionAuth.guests()
+    const rooms = yield* Rooms.open(Race, {}, { teams, authenticate: guests.authenticate, graceMs: 75, inviteMs: 1000 })
+    const owner = yield* rooms.create((yield* guests.issue("Owner")).credential)
+    yield* owner.invite()
+    let ended = false
+    yield* Effect.forkScoped(Effect.andThen(owner.awaitEnd, Effect.sync(() => { ended = true })))
+    yield* TestClock.adjust(20)
+    yield* owner.disconnect
+    yield* TestClock.adjust(74)
+    assert.equal(ended, false)
+    yield* TestClock.adjust(1)
+    assert.equal(ended, true)
+  })))
+
+test("larger teams balance by roster order, protect reserved seats and transfer leadership", () =>
+  run(Effect.gen(function*() {
+    const rules = Multiplayer.define(Race.game, {
+      players: ["a", "b", "c", "d"], input: {}, batch: () => ({})
+    })
+    const guests = yield* SessionAuth.guests()
+    const rooms = yield* Rooms.open(rules, {}, {
+      teams: { a: "red", b: "red", c: "blue", d: "blue" }, authenticate: guests.authenticate
+    })
+    const enter = (name: string) => Effect.flatMap(guests.issue(name), t => rooms.matchmake(t.credential))
+    const owner = yield* enter("First")
+    const second = yield* enter("Next")
+    const invitation = yield* owner.invite()
+    yield* second.disconnect
+    yield* enter("Third")
+    yield* enter("Last")
+    assert.deepEqual((yield* owner.read).members.map(p => p.role === "player" && p.player), ["a", "c", "b", "d"])
+    yield* owner.leave
+    const room = (yield* rooms.list)[0]!
+    assert.equal(room.owner, room.members[1]!.id)
+    const extra = yield* guests.issue("Late")
+    assert.equal((yield* Effect.flip(rooms.accept(extra.credential, invitation))).reason, "invitation")
+  })))

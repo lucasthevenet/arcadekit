@@ -127,6 +127,10 @@
       "types": "./dist/inspector/index.d.ts",
       "import": "./dist/inspector/index.js"
     },
+    "./rooms": {
+      "types": "./dist/rooms/index.d.ts",
+      "import": "./dist/rooms/index.js"
+    },
     "./server": {
       "types": "./dist/server/index.d.ts",
       "import": "./dist/server/index.js"

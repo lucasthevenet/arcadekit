@@ -41,6 +41,7 @@ npm run example:plugins
 npm run example:worker
 npm run example:outbox
 npm run example:server
+npm run example:rooms
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -110,6 +111,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Rally Bay](examples/server.ts) builds `dist/server.html` for offline play against the computer. For live WebSockets, run `npm run serve:server` and open `http://127.0.0.1:3000` in one or two tabs. Drag on the court or use the arrow keys to move. Press Space to serve. The first player to five points wins.
 
+[Windward Cup](examples/rooms.ts) builds `dist/rooms.html` for solo racing. Run `npm run serve:rooms` for live rooms at `http://127.0.0.1:3000`. Use **Quick match** in two tabs or open a **Private room** and follow its player and spectator links. Both skippers must be ready. Press Space or tap **Trim sail** when the needle enters the green zone. Try **Drop link** and **Reconnect** during a race.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -153,6 +156,7 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/outbox` | Atomic result storage, leased delivery, retries and recovery on SQLite and IndexedDB |
 | `arcadekit/server` | Fixed-rate and manually driven multiplayer servers, input budgets and per-player queues |
 | `arcadekit/transport` | Scoped, bounded WebSocket and in-memory packet connections |
+| `arcadekit/rooms` | Guest credentials, authenticated lobbies, matchmaking, teams, invitations, spectators and reconnects |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -1860,9 +1864,63 @@ const play = Effect.scoped(Effect.gen(function*() {
 | `maxBufferedBytes` and `drainTimeoutMs` | 2 MiB and 2 seconds | The WebSocket writer waits for buffer space, then fails if still full. |
 | `openTimeoutMs` | 10 seconds | A pending WebSocket handshake closes. |
 
-`Transport.Failure` reports a `reason` such as `"backpressure"` and the affected `direction` when applicable. Successful writes indicate local acceptance. The server's confirmed frame establishes the simulation outcome. Treat a broken stream as terminal. This host sends complete simulation packets to a fixed roster. Account authentication, room membership, reconnect policies and private state belong outside this API.
+`Transport.Failure` reports a `reason` such as `"backpressure"` and the affected `direction` when applicable. Successful writes indicate local acceptance. The server's confirmed frame establishes the simulation outcome. Treat a broken stream as terminal. See [rooms and matchmaking](#rooms-and-matchmaking) for assigning authenticated players to a fixed roster and recovering a connection.
 
 Run `npm run test:server` for offline touch controls and two Chromium clients playing through a Node WebSocket server. `npm run bench:server` times 1,000 two-player ticks including input, authority, broadcast and client reconciliation over in-memory links.
+
+## Rooms and matchmaking
+
+Open one `Rooms` directory for a multiplayer definition in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](examples/rooms-service.ts) shows the lobby protocol and handoff to `ServerHost`.
+
+```ts
+import { Effect } from "effect"
+import { Rooms, SessionAuth } from "arcadekit/rooms"
+import { Cup } from "./examples/rooms.ts"
+
+const fleet = Effect.scoped(Effect.gen(function*() {
+  const guests = yield* SessionAuth.guests()
+  const rooms = yield* Rooms.open(Cup, {}, {
+    authenticate: guests.authenticate,
+    teams: { red: "Coral", blue: "Azure" },
+    graceMs: 30_000, server: { confirmationDelay: 2 }
+  })
+  const a = yield* guests.issue("Jade")
+  const b = yield* guests.issue("River")
+  const captain = yield* rooms.create(a.credential, { visibility: "private" })
+  const invitation = yield* captain.invite({ team: "Azure" })
+  const friend = yield* rooms.accept(b.credential, invitation)
+  yield* captain.setReady(true)
+  yield* friend.setReady(true)
+  yield* captain.start
+
+  yield* friend.disconnect
+  const back = yield* rooms.reconnect(b.credential, friend.resumeToken)
+  return yield* back.read
+}))
+```
+
+### Admission and team selection
+
+`SessionAuth.guests()` issues in-memory bearer credentials. They expire after one hour by default. `revoke(credential)` blocks future admissions and reconnects. Already admitted members keep their connection. For account-backed play supply `authenticate: (proof) => Effect.Effect<{ id: string, name: string }, E, R>`. Verify the proof on the server and use a stable account ID. The directory captures the required services at startup. Send credentials and reconnect tokens only to their owner over secure connections.
+
+| Operation | Behavior |
+| --- | --- |
+| `rooms.matchmake(proof, { pool, team })` | Select the oldest public lobby in the pool with an eligible seat, or create one. Both filters are optional. |
+| `rooms.list`, `rooms.join(proof, id, team?)` | List public rooms and join an open lobby. A private ID alone grants no access. |
+| `captain.invite({ team })`, `captain.invite({ role: "spectator" })` | Create a single-use invitation valid for 60 seconds by default. `rooms.accept(proof, code)` consumes it on successful admission. The captain can `revoke(code)`. |
+| `member.read`, `member.changes` | Read the current immutable view or subscribe to coalesced updates. Member IDs are room-local. Credentials, invitation codes and account keys stay out of the view. |
+| `member.setTeam(team)`, `member.setReady(true)` | Move to a free slot and clear readiness, or signal readiness. The owner starts once all player slots are occupied, connected and ready. |
+| `rooms.spectate(proof, id)` | Watch a public lobby or running game. Spectators take no player slots and cannot ready up or submit input. |
+
+Map every simulation slot to a team. Repeat a team name for multiple players. Without a preference, the directory fills the least occupied team by proportion, using roster order to break ties. Each account holds at most one membership per directory. Defaults are 128 rooms, eight spectators and 32 outstanding invitations per room. Configure these with `maxRooms`, `maxSpectators` and `maxInvites`.
+
+### Match handoff and recovery
+
+1. When `view.phase` is `"playing"`, send the member's assigned role and slot to the client. Run `yield* member.serve(link)` for the lifetime of the connection. The first gameplay packet is a confirmed snapshot. Open `Multiplayer.client` for a player or `Multiplayer.spectator` for a viewer. Both consume the same public frames. Use this protocol only for games whose complete simulation state can be shared.
+2. Connection failure, scope exit and `member.disconnect` reserve the seat for `graceMs`, defaulting to 30 seconds. Keep the directory scope alive. Reauthenticate with `rooms.reconnect(proof, resumeToken)`. If the prior connection is still active, `RoomFailure` with reason `"busy"` lets you retry the same token after disconnect. On success, save the new token. The prior handle is stale. Once previously accepted inputs settle, the new connection gets a fresh snapshot. Discard the previous client's speculative state.
+3. `member.leave` releases a lobby seat immediately. When the owner leaves, leadership passes to another player and outstanding invitations expire. A player leaving an active match or missing the reconnect deadline ends the fixed-roster match. Spectator departures have no effect on play. Use `rooms.close(id)` for server shutdown of a room and `member.awaitEnd` to observe the outcome, including policy failures.
+
+The directory lives in one process. Route every participant in a room to the same host. A process restart discards its sessions and reservations. Run `npm run test:rooms` for the multi-browser flow and `npm run bench:rooms` to time matchmaking and seat recovery with 64 unrelated lobbies.
 
 ## 2D physics and collisions
 

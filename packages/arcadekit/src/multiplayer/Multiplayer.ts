@@ -60,14 +60,19 @@ export interface Host<D extends Scene.Spec, P extends string, E = never> extends
   readonly confirm: () => Effect.Effect<string, ConfirmError>
   /** Join or reconnect from the latest confirmation, including the last controls for each player. */
   readonly snapshot: Effect.Effect<string, Closed | InvalidPacket>
+  /** Wait until all inputs already accepted for this player have been confirmed. */
+  readonly awaitInputs: (player: P) => Effect.Effect<void, Closed>
 }
 
-export interface Client<D extends Scene.Spec, P extends string, L extends Input.Layout, C> extends Session<D, P> {
+export interface Spectator<D extends Scene.Spec, P extends string> extends Session<D, P> {
+  /** Accept an authority frame. Later frames wait for gaps to be filled. */
+  readonly receive: (packet: string) => Effect.Effect<Update, InputError | Desync>
+}
+
+export interface Client<D extends Scene.Spec, P extends string, L extends Input.Layout, C> extends Spectator<D, P> {
   readonly player: P
   readonly step: (data?: Submission<L, C>) =>
     Effect.Effect<Prediction<D, P> & { readonly packet: string }, StepError | InvalidPacket>
-  /** Accept an authority frame. Later frames wait for gaps to be filled. */
-  readonly receive: (packet: string) => Effect.Effect<Update, InputError | Desync>
 }
 
 const invalid = (cause: unknown) => new InvalidPacket({ cause })
@@ -146,6 +151,16 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
 
     return {
       ...session,
+      awaitInputs: (player: P) => Effect.suspend(() => {
+        let through = history.pendingThrough(player)
+        for (const [tick, batch] of queued) if (tick > through && batch.has(player)) through = tick
+        if (live.closed) return Effect.fail(new Closed())
+        if (through === history.base.state.tick) return Effect.void
+        return session.changes(s => s.confirmed.tick).pipe(
+          Stream.filter(tick => tick >= through), Stream.runHead,
+          Effect.flatMap(result => result._tag === "None" ? Effect.fail(new Closed()) : Effect.void)
+        )
+      }),
       receive: (player: P, packet: string) => operation(() => {
         const { tick, choice } = wire.receiveInput(match, player, packet)
         if (tick <= history.base.state.tick) return history.update("Stale")
@@ -251,4 +266,12 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
       }, cause => cause instanceof Desync ? cause : inputError(cause))
     }
   })
+}
+
+/** Follow confirmed frames without a local input channel or a prediction driver. */
+export function spectator<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
+  rules: Definition<D, P, L, C, E, R>, snapshot: string, options: Options = {}
+): Effect.Effect<Spectator<D, P>, InvalidPacket | Game.InvalidCheckpoint, Scope.Scope> {
+  // The local player is only used when predicting inputs. Drop that capability entirely.
+  return Effect.map(client(rules, rules.players[0]!, snapshot, options), ({ player: _, step: __, ...viewer }) => viewer)
 }

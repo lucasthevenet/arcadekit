@@ -105,4 +105,6 @@ Use `Multiplayer.define` from `arcadekit/multiplayer` to bind a fixed player ros
 
 Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick authority, or `ServerHost.open` for manual steps. `Transport` from `arcadekit/transport` supports bounded WebSocket and in-memory connections. Run `server.serve(player, connection)` per peer. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/server-node.ts) shows two browsers sharing one Node host.
 
+Import `Rooms` and `SessionAuth` from `arcadekit/rooms` to match verified players, invite teams and spectators, and reserve disconnected seats. [Windward Cup](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/rooms-service.ts) shows how a lobby starts a dedicated server and recovers a player connection.
+
 See the [Arcadekit guide and examples](https://github.com/lucasthevenet/arcadekit/tree/remake/effect-core#readme) for scene composition, scoped sessions, rendering and testing.
