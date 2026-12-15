@@ -39,6 +39,7 @@ npm run example:accessibility
 npm run example:commands
 npm run example:plugins
 npm run example:worker
+npm run example:outbox
 npm run example:multiplayer
 npm run example:multiplayer:web
 npm run example:ecs
@@ -104,6 +105,8 @@ The [inspector example](examples/inspector.ts) builds a self-contained `dist/ins
 
 [Little Current](examples/worker.ts) builds `dist/worker.html` with a bundled worker. Guide the shoal while its simulation runs off the main thread.
 
+[Parcel Pier](examples/outbox.ts) builds `dist/outbox.html`. Simulate a lost reply and recover the same delivery after a reload.
+
 The [multiplayer example](examples/play-multiplayer.ts) delays one player's first packet, then compares the host and both clients after rollback. The [interactive version](examples/rollback.ts) builds `dist/rollback.html`. Adjust the delay, drive with A, D and Space, then pause and step through a correction. Its three sessions run locally.
 
 The [courier example](examples/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
@@ -135,15 +138,16 @@ To try this branch in another app, run `npm pack --workspace arcadekit` at the r
 | `arcadekit/quests` | Quest prerequisites, objective counts, abandonment and reward claims |
 | `arcadekit/progression` | XP thresholds, level unlocks, ranked skills, prerequisites and refunds |
 | `arcadekit/turns` | Rounds, sequential and simultaneous phases, initiative and tick deadlines |
+| `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
+| `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
+| `arcadekit/camera` | 2D follow, minimaps, split screens and 3D picking |
 | `arcadekit/particles` | Fixed-capacity emitters, GPU batch writers and fading trails |
 | `arcadekit/quality` | Renderer capability selection, adaptive resolution and frustum culling |
 | `arcadekit/accessibility` | Scoped DOM preferences, focus, captions, translations and haptics |
 | `arcadekit/commands` | Typed Effect services, request concurrency and keyed streams |
 | `arcadekit/plugins` | Dependency planning, typed Layers, ECS contributions and compatibility manifests |
 | `arcadekit/worker` | Scoped worker sessions, transferable frames and OffscreenCanvas |
-| `arcadekit/animation` | Sprite sheet regions, clip transitions, weighted poses and tick markers |
-| `arcadekit/timeline` | Easing, sequences, parallel tracks, playback controls and ordered cues |
-| `arcadekit/camera` | 2D follow, minimaps, split screens and 3D picking |
+| `arcadekit/outbox` | Atomic result storage, leased delivery, retries and recovery on SQLite and IndexedDB |
 | `arcadekit/physics2d` | Scoped Rapier 2D simulation, collision events and spatial queries |
 | `arcadekit/physics3d` | Scoped Rapier 3D simulation, quaternion poses, compound shapes and collision queries |
 | `arcadekit/assets` | Typed asset references, versioned manifests, scoped loading and caching |
@@ -407,7 +411,7 @@ The caller drives a headless session. A browser host drives its own session. `Br
 | `checkpoint` | Serialize the last committed state, including after a tick failure. |
 | `awaitExit` and `stop` | Observe policy errors or a failed tick. Stopping interrupts outstanding work, closes pending tickets and ends active streams. |
 
-One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the action. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory and provides no durable delivery guarantee.
+One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the action. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](#durable-results-and-delivery).
 
 ## Compose scenes
 
@@ -1769,6 +1773,37 @@ const advance = Effect.scoped(Effect.gen(function*() {
 This driver runs one fixed-tick scene. Keep DOM input, activation and accessibility on the host. Supply the same `build` on both ends. The handshake checks protocol, scene, version and clock. Start from props and optional prepared data or from `{ checkpoint }`. Pass `canvas.transferControlToOffscreen()` once as the `canvas` option for worker drawing. Returning a buffer to `step` transfers ownership and detaches it on the sender. Keep one request outstanding. Timeouts and interrupted requests close the port because commit status is unknown. Scope closure terminates the owned worker.
 
 Run `npm run test:worker` to compare local simulation with a Chromium worker and exercise both drawing paths. `npm run bench:worker` measures round trips through a local message channel.
+
+## Durable results and delivery
+
+```ts
+import { Effect, Schema } from "effect"
+import { Game, Policy } from "arcadekit"
+import { Outbox, IndexedDB } from "arcadekit/outbox"
+import { Race, Finished } from "./examples/race.ts"
+
+const start = Effect.gen(function*() {
+  const store = yield* IndexedDB.make("cup-results")
+  const box = Outbox.make(store, {
+    name: "cup", version: 1, result: Schema.Int,
+    message: Schema.Struct({ run: Schema.String, ticks: Schema.Int })
+  })
+  const award = Policy.durable(box).on(Race, Finished, ({ props, event }) => ({
+    key: props.runId, result: event.ticks,
+    message: { run: props.runId, ticks: event.ticks }
+  }))
+  const session = yield* Game.open(Game.fromScene(Race).pipe(Game.withPolicy(award)), { runId: "cup/42" })
+  return { session, box }
+})
+```
+
+Keep `start` and the session in one Effect scope. On an authority server use `SQLite.make(db)` with a caller-owned synchronous SQLite connection, for example Node's `DatabaseSync`. `Outbox.memory()` is for isolated tests. Storage backends commit the business result and pending message together under the queue name and a stable business key. Repeating identical data returns `"duplicate"`. Reuse with different data fails with `reason: "conflict"`. Use a dedicated database for IndexedDB.
+
+**Durability starts at storage commit.** The match policy worker consumes confirmed facts asynchronously. Simulation confirmation alone cannot establish that the result reached disk. Before acknowledging an award, wait for `box.awaitStored(key)` with a timeout and monitor session failures. A crash before this point requires resubmitting or rederiving the authoritative result. Calling `box.commit(entry)` directly also waits for the transaction. Retain delivered rows for the entire deduplication window.
+
+Run `box.run(send)` in a supervised delivery scope or call `box.deliver(send)` for one due item. Pass the key to the receiver and enforce uniqueness there. An interruption or lost acknowledgement can cause another attempt after `leaseMs`. A later claim invalidates the old acknowledgement. Typed delivery failures back off exponentially from `retryMs` to `maxRetryMs`. After `maxAttempts` the row becomes dead until `box.redrive(key)`. Handle storage errors and defects separately from typed delivery failures. This gives at-least-once attempts with idempotent effects when the receiver enforces the key.
+
+`npm test` exercises SQLite rollback, process death and stale leases. `npm run test:outbox` tests IndexedDB across browser reloads. `npm run bench:outbox` measures in-memory SQLite transactions.
 
 ## 2D physics and collisions
 
