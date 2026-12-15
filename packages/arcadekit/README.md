@@ -57,6 +57,8 @@ Import `Camera2D`, `Camera3D` and `Viewport` from `arcadekit/camera` for bounded
 
 The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/lighting.ts) example uses `RenderGraph` from `@arcadekit/three` for shadows, level of detail and post-processing.
 
+`Particles` and `Trail` from `arcadekit/particles` run bounded visual effects independently of game randomness. See [Night Bloom](https://github.com/lucasthevenet/arcadekit/blob/remake/effect-core/examples/particles.ts) for burst, continuous and trail settings.
+
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
 Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.

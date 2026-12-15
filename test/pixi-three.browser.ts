@@ -1,3 +1,4 @@
+import { Particles } from "arcadekit/particles"
 import { Effect } from "effect"
 import * as P from "pixi.js"
 import * as T from "three"
@@ -68,6 +69,9 @@ export async function run(name: "Pixi" | "Three") {
   let presentations = 0
   let count = 2
 
+  const dust = Particles.make({ capacity: 3, lifetime: [8, 10], speed: [0, 0], direction: 0, spread: 0,
+    size: [6, 6], colors: [0xffff00] })
+  dust.burst({ x: 43, y: 45 }, 1)
   const pixi = Pixi.configure({
     preserveDrawingBuffer: true,
     beforeRender(stage) {
@@ -75,6 +79,8 @@ export async function run(name: "Pixi" | "Three") {
       marker = stage.getChildByLabel("marker", true) ?? undefined
       const sparks = stage.getChildByLabel("sparks", true) as P.ParticleContainer<P.Particle>
       check(sparks.particleChildren.length === count, "particle count")
+      const rendered = stage.getChildByLabel("dust", true) as P.ParticleContainer<P.Particle>
+      check(rendered.particleChildren[0]?.x === 43 && rendered.particleChildren[0]?.tint === 0xffff00, "particle writer")
       batch = sparks.particleChildren[0]
     }
   }).scene(Rink).withAssets({ car: Art.car }).make({
@@ -83,6 +89,7 @@ export async function run(name: "Pixi" | "Three") {
       h.rect("marker", { x: f.model.x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
       h.sprite("car", f.assets.car, { x: 10, y: 20, frame: [0, 0, 12, 8] }),
       h.text("score", String(f.tick), { x: 50 }),
+      h.batch("dust", f.assets.car, dust.count, dust.sprite(24, 16)),
       h.batch("sparks", f.assets.car, count, (p, i) => { p.x = 64 + i * 30; p.y = 12 }))
   })
   const three = Three.configure({

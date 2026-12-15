@@ -1,3 +1,4 @@
+import { Particles } from "arcadekit/particles"
 import { Effect } from "effect"
 import type { Gpu, Surface } from "vgpu"
 import { prepareShader } from "@vgpu/wgsl/prepare"
@@ -48,6 +49,9 @@ export async function run() {
     size: [320, 180],
     view: (h, f) => h.circle("skater", { x: f.model.x, y: 90, radius: 8, fill: 0xffffff })
   })
+  const dust = Particles.make({ capacity: 3, lifetime: [8, 10], speed: [0, 0], direction: 0, spread: 0,
+    size: [6, 6], colors: [0xffff00] })
+  dust.burst({ x: 43, y: 45 }, 1)
   const h = screen.adapter.draw
   const cycles = 5
   await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
@@ -59,6 +63,7 @@ export async function run() {
         h.effect("sky", backdrop, { color: [0, 0, 1, 1] }),
         h.circle("marker", { x, y: 24, radius: 4, fill: 0xff0000 }),
         h.sprite("car", car, { x: 8, y: 36, width: 24, height: 16 }),
+        h.batch("dust", null, dust.count, dust.write),
         h.batch("runners", null, count, (out, i) => {
           out.x = i % 60
           out.y = 6
@@ -83,6 +88,7 @@ export async function run() {
     }
     const first = yield* paint(24, 2)
     check(first(24, 24) === 0xff0000 && first(0, 0) === 0x0000ff, "shape and shader order")
+    check(first(43, 45) === 0xffff00, "particle writer")
     check(first(20, 44) !== 0x0000ff, "bitmap upload")
     check(first(56, 26) === 0xff00ff, "custom draw in a second scene with the same key")
     check(first(1, 8) === 0x00ff00 && first(3, 8) === 0x0000ff, "instance count")
