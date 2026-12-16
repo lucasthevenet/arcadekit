@@ -1,0 +1,93 @@
+name: npm release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Plan release and test packages
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      pack-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile
+      - id: plan
+        uses: changesets/action/select-mode@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+      - name: Build, type-check and test before packing
+        if: steps.plan.outputs.mode == 'publish'
+        run: pnpm test
+      - id: pack
+        if: steps.plan.outputs.mode == 'publish'
+        uses: changesets/action/pack@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          publish-plan-artifact-id: ${{ steps.plan.outputs.publish-plan-artifact-id }}
+
+  version:
+    name: Open or update the release PR
+    needs: prepare
+    if: needs.prepare.outputs.mode == 'version'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: changesets/action/version@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          script: pnpm run version-packages
+          pr-title: Release Arcadekit
+          commit-message: Version Arcadekit packages
+
+  publish:
+    name: Publish tested packages to npm
+    needs: prepare
+    if: needs.prepare.outputs.mode == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          pack-dir-artifact-id: ${{ needs.prepare.outputs.pack-id }}
+        env:
+          # pnpm prefers trusted publishing. New packages may need a token for their first release.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

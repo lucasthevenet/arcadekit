@@ -1,6 +1,6 @@
 # @arcadekit/vgpu
 
-WebGPU views for [Arcadekit](https://github.com/lucasthevenet/arcadekit) using [vgpu](https://vgpu.sh). Install with `arcadekit@1.0.0-alpha.0`, `effect@^4.2.1` and `vgpu@^0.6.0`. Use a WebGPU-capable browser on HTTPS or localhost.
+WebGPU views for [Arcadekit](https://github.com/lucasthevenet/arcadekit) using [vgpu](https://vgpu.sh). Install with the matching version of `arcadekit`, `effect@^4.2.1` and `vgpu@^0.6.0`. Use a WebGPU-capable browser on HTTPS or localhost.
 
 ```ts
 import { Vgpu } from "@arcadekit/vgpu"

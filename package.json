@@ -6,6 +6,7 @@
   "scripts": {
     "build:core": "pnpm --filter arcadekit run build",
     "build": "pnpm --filter './packages/*' run build",
+    "version-packages": "changeset version && pnpm install --lockfile-only --no-frozen-lockfile",
     "docs:dev": "pnpm run build && pnpm --filter @arcadekit/docs dev",
     "docs:build": "pnpm run build && pnpm --filter @arcadekit/docs build",
     "docs:preview": "pnpm --filter @arcadekit/docs preview",
@@ -132,6 +133,7 @@
     "@arcadekit/pixi": "workspace:*",
     "@arcadekit/three": "workspace:*",
     "@arcadekit/vgpu": "workspace:*",
+    "@changesets/cli": "3.2.0",
     "@dimforge/rapier2d-compat": "0.21.0",
     "@dimforge/rapier3d-compat": "0.21.0",
     "@effect/vitest": "4.2.1",

@@ -2,7 +2,7 @@
 
 Write deterministic game scenes in TypeScript. Step them directly in tests, run a headless match with Effect services or mount them in a browser.
 
-This is the **1.0.0-alpha.0** remake. Install it alongside `effect@^4.2.1`.
+Install `arcadekit` alongside `effect@^4.2.1`. Use the same version for the core and any optional renderers.
 
 ```ts
 import { Schema } from "effect"

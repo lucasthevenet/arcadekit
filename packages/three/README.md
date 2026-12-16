@@ -1,6 +1,6 @@
 # @arcadekit/three
 
-Three.js views for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Install with `arcadekit@1.0.0-alpha.0`, `effect@^4.2.1` and `three@^0.187.0`. For TypeScript, add `@types/three@^0.187.0`.
+Three.js views for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Install with the matching version of `arcadekit`, `effect@^4.2.1` and `three@^0.187.0`. For TypeScript, add `@types/three@^0.187.0`.
 
 ```ts
 import { Three } from "@arcadekit/three"

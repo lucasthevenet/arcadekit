@@ -1,6 +1,6 @@
 # @arcadekit/pixi
 
-PixiJS views for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Install with `arcadekit@1.0.0-alpha.0`, `effect@^4.2.1` and `pixi.js@^8.23.0`.
+PixiJS views for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Install with the matching version of `arcadekit`, `effect@^4.2.1` and `pixi.js@^8.23.0`.
 
 ```ts
 import { Pixi } from "@arcadekit/pixi"
