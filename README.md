@@ -51,6 +51,21 @@ The browser suite uses Vitest Browser Mode. The end-to-end suite drives complete
 
 Use `pnpm run docs:build` to check links, symbols and packaged assets. Run `pnpm run docs:preview` to try the static site with search enabled.
 
+## Try a pull request
+
+The [PR snapshots workflow](.github/workflows/snapshot.yml) publishes the core and all three renderers to [pkg.pr.new](https://pkg.pr.new/) when a PR opens, reopens or receives new commits. The [pkg.pr.new GitHub App](https://github.com/apps/pkg-pr-new) updates one PR comment with install links pinned to the latest successful commit. This requires no npm token or release.
+
+In your game project, copy the core install command from the comment. If you use a renderer, install it with the core from the same commit. The workflow summary includes a command for each pair. For example, replace `COMMIT_SHA` with the PR head commit to try Three.js.
+
+```sh
+pnpm add https://pkg.pr.new/lucasthevenet/arcadekit/arcadekit@COMMIT_SHA \
+  https://pkg.pr.new/lucasthevenet/arcadekit/@arcadekit/three@COMMIT_SHA
+```
+
+Snapshots use `0.0.0-preview-<short-sha>`. After another push, use the updated links to test the new commit.
+
+For `@arcadekit/vgpu`, the summary uses `pnpm add --ignore-scripts` to skip the native Node WebGPU downloads in browser projects. For repeated installs with pnpm 11, see the `allowBuilds` settings in [pnpm-workspace.yaml](pnpm-workspace.yaml).
+
 ## Build and pack
 
 Use `pnpm run build` for all packages or `pnpm run build:core` for the core alone. To test the published package layout locally, run `pnpm --filter arcadekit pack` for one tarball or `pnpm --filter './packages/*' pack` for all four. Each package builds before packing.
