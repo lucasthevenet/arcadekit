@@ -13,7 +13,7 @@
     "access": "public"
   },
   "sideEffects": false,
-  "files": ["dist"],
+  "files": ["dist", "skills"],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
