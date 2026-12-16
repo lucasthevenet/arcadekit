@@ -1,18 +1,20 @@
 ---
 import { Icon } from "@astrojs/starlight/components"
 import Pixel from "./Pixel.astro"
-import { moduleGroups, packageGroups, packageModules, packages, packageSlug, type Manifest } from "../packages.ts"
+import { moduleGroups, packageGroups, packages, packageSlug } from "../packages.ts"
 import modules from "../generated/modules.json"
 
 interface Props { name?: string }
 const current = packages.find(pkg => pkg.name === Astro.props.name)
-const groups: { label: string; lists: { pkg?: Manifest; items: typeof modules }[] }[] = current
-  ? moduleGroups(current.name, modules).map(({ label, items }) => ({ label, lists: [{ pkg: undefined, items }] }))
-  : packageGroups.map(({ label, packages }) => ({
-      label,
-      lists: packages.map(pkg => ({ pkg, items: packageModules(pkg.name, modules) }))
-    }))
-const count = groups.flatMap(group => group.lists).reduce((sum, list) => sum + list.items.length, 0)
+const categories = current ? [{ label: undefined, packages: [current] }] : packageGroups
+const groups = categories.map(({ label, packages }) => ({
+  label,
+  lists: packages.map(pkg => {
+    const entries = moduleGroups(pkg.name, modules)
+    return { pkg, entries, size: entries.reduce((sum, entry) => sum + entry.items.length, 0) }
+  })
+}))
+const count = groups.flatMap(group => group.lists).reduce((sum, list) => sum + list.size, 0)
 const prompt = current ? "Filter modules and symbols" : "Search all packages"
 ---
 {current && <p>{current.description}.</p>}
@@ -24,29 +26,34 @@ const prompt = current ? "Filter modules and symbols" : "Search all packages"
   </div>
   <output for="filter" aria-live="polite">{current ? "v" + current.version : packages.length + " packages"} · {count} {count === 1 ? "module" : "modules"}</output>
   {groups.map(({ label, lists }) => (
-    <section>
-      <h2>{label}</h2>
-      {lists.map(({ pkg, items }) => (
+    <div class="category">
+      {label && <h2>{label}</h2>}
+      {lists.map(({ pkg, entries, size }) => (
         <div class="list">
-          {pkg && (
+          {!current && (
             <a class="package" href={`/${packageSlug(pkg.name)}/`}>
               <strong>{pkg.name}</strong>
-              <small>{items.length} {items.length === 1 ? "module" : "modules"}</small>
+              <small>{size} {size === 1 ? "module" : "modules"}</small>
               <span>{pkg.description}</span>
               <Pixel name="arrow" size={19} />
             </a>
           )}
-          {Array.from(Map.groupBy(items, m => m.specifier), ([specifier, list]) => (
-            <div class="entry" hidden={!!pkg}>
-              <h3>{specifier}</h3>
+          {entries.map(({ label, specifier, items }) => (
+            <section class="entry" data-path={specifier} data-label={label} hidden={!current}>
+              {current ? (
+                <div class="entry-title">
+                  <h2>{label}</h2>
+                  <span>{specifier}</span>
+                </div>
+              ) : <h3>{specifier}</h3>}
               <div class="modules">
-                {list.map(m => <a href={`/${m.slug}/`} data-symbols={JSON.stringify(m.symbols)}><span>{m.name}</span><small>{m.symbols.length}</small></a>)}
+                {items.map(m => <a href={`/${m.slug}/`} data-symbols={JSON.stringify(m.symbols)}><span>{m.name}</span><small>{m.symbols.length}</small></a>)}
               </div>
-            </div>
+            </section>
           ))}
         </div>
       ))}
-    </section>
+    </div>
   ))}
 </div>
 
@@ -56,7 +63,7 @@ const prompt = current ? "Filter modules and symbols" : "Search all packages"
   const output = finder.querySelector("output")!
   const summary = output.textContent
   const catalog = Array.from(finder.querySelectorAll<HTMLElement>(".entry"), entry => ({
-    entry, path: entry.querySelector("h3")!.textContent!,
+    entry, path: entry.dataset.path!, label: entry.dataset.label!.toLowerCase(),
     links: Array.from(entry.querySelectorAll("a"), link => ({
       link, name: link.querySelector("span")!.textContent!,
       symbols: JSON.parse(link.dataset.symbols!) as { name: string, id: string }[]
@@ -67,14 +74,14 @@ const prompt = current ? "Filter modules and symbols" : "Search all packages"
   function search() {
     const term = field.value.trim().toLowerCase()
     let count = 0
-    for (const { entry, path, links } of catalog) {
+    for (const { entry, path, label, links } of catalog) {
       if (index && !term) {
         entry.hidden = true
         continue
       }
       let shown = 0
       for (const { link, name, symbols } of links) {
-        const all = (path + "/" + name).toLowerCase().includes(term)
+        const all = label.includes(term) || (path + "/" + name).toLowerCase().includes(term)
         const hits = all ? symbols : symbols.filter(symbol => (name + "." + symbol.name).toLowerCase().includes(term))
         link.hidden = !hits.length
         if (hits.length) {
@@ -89,8 +96,8 @@ const prompt = current ? "Filter modules and symbols" : "Search all packages"
     for (const list of finder.querySelectorAll<HTMLElement>(".list")) {
       list.hidden = !(index && !term) && !list.querySelector(".entry:not([hidden])")
     }
-    for (const section of finder.querySelectorAll("section")) {
-      section.hidden = !section.querySelector(".list:not([hidden])")
+    for (const group of finder.querySelectorAll<HTMLElement>(".category")) {
+      group.hidden = !group.querySelector(".list:not([hidden])")
     }
     output.textContent = !term ? summary : count ? count + (count === 1 ? " module" : " modules") : "No matching modules. Try a shorter name."
   }
@@ -112,6 +119,9 @@ const prompt = current ? "Filter modules and symbols" : "Search all packages"
     color:var(--ink); margin:1.6rem 0 .8rem;
   }
   h2::after { content:""; flex:1; border-top:2px dotted var(--rim); }
+  .entry-title { display:flex; align-items:center; flex-wrap:wrap; gap:.2rem 1rem; margin:1.6rem 0 .8rem; }
+  .entry-title h2 { flex:1 0 auto; margin:0; }
+  .entry-title span { font:.8rem/1.5 var(--sl-font-mono); overflow-wrap:anywhere; }
   .package {
     display:grid; align-items:center; grid-template-columns:auto 1fr auto; gap:.25rem .9rem;
     color:var(--ink); text-decoration:none; background:var(--panel); border:1px solid var(--rim);
@@ -123,16 +133,23 @@ const prompt = current ? "Filter modules and symbols" : "Search all packages"
   .package span { grid-column:1/3; color:var(--text); font-size:.91rem; line-height:1.5; }
   .package :global(svg) { grid-area:1/3/3; color:var(--accent); }
   h3 { color:var(--text); font-size:.9rem; margin:1rem 0 .6rem; }
-  .modules { display:flex; gap:.8rem .67rem; flex-wrap:wrap; }
+  .modules {
+    display:grid; gap:.72rem .6rem;
+    grid-template-columns:repeat(auto-fill, minmax(min(100%, max(10rem, 30%)), 1fr));
+  }
   .modules a:not([hidden]) {
-    display:inline-flex; align-items:center; color:var(--ink); text-decoration:none; font-size:.95rem;
-    gap:.72rem; padding:.42rem .68rem; border:1px solid var(--rim); border-radius:4px;
-    background:var(--panel); box-shadow:0 3px var(--shade); font-weight:560; overflow-wrap:anywhere;
+    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+    color:var(--ink); text-decoration:none; font:520 .9rem/1.5 var(--sl-font-mono);
+    gap:.35rem .45rem; padding:.65rem .7rem; border:1px solid var(--rim); border-radius:4px;
+    background:var(--panel); box-shadow:0 3px var(--shade); overflow-wrap:anywhere;
   }
   small { font:.76rem var(--sl-font-mono); color:var(--accent); background:var(--tint); border-radius:2px; padding:.18em .38em; }
   a:hover, .modules a:not([hidden]):hover { color:var(--accent); border-color:var(--accent); transform:translateY(-2px); }
   a:active { transform:translateY(2px); box-shadow:none; }
   @media(max-width:30rem) {
+    .entry-title, .entry-title h2 { column-gap:.5rem; }
+    .entry-title span { font-size:.72rem; }
+    .modules a:not([hidden]) { font-size:.83rem; }
     .package { grid-template-columns:1fr auto; padding:.8rem; }
     .package span { grid-column:1/-1; }
     .package small { grid-row:3; }

@@ -8,19 +8,18 @@ import modules from "./src/generated/modules.json"
 
 const referenceCategories = packageGroups.map(({ label, packages }) => ({
   label,
-  items: packages.map(({ name }) => ({
-    label: name,
-    items: [
-      packageSlug(name),
-      ...moduleGroups(name, modules).map(({ label, items }) => ({
-        label, collapsed: label !== "Modules",
-        items: items.map(m => ({
-          slug: m.slug,
-          badge: items.some(other => other !== m && other.name === m.name) ? m.topic : undefined
+  items: packages.map(({ name }) => {
+    const groups = moduleGroups(name, modules)
+    return {
+      label: name,
+      items: [
+        packageSlug(name),
+        ...groups.map(({ label, items }) => ({
+          label, collapsed: groups.length > 1, items: items.map(m => m.slug)
         }))
-      }))
-    ]
-  }))
+      ]
+    }
+  })
 }))
 
 export default defineConfig({

@@ -7,7 +7,7 @@ function contains(entry: Entry, href: string): boolean {
   return entry.type === "link" ? entry.href === href : entry.entries.some(child => contains(child, href))
 }
 
-// The index shows packages. Inside a package, expose only its module categories.
+// The index shows packages. Inside a package, group its modules by import path.
 function referenceSidebar([index, ...categories]: Entry[], path: string) {
   const groups = categories.filter(item => item.type === "group")
   const active = groups.flatMap(group => group.entries).find(item => contains(item, path))

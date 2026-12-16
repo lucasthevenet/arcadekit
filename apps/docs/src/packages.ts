@@ -3,7 +3,7 @@ import pixi from "../../../packages/pixi/package.json" with { type: "json" }
 import three from "../../../packages/three/package.json" with { type: "json" }
 import vgpu from "../../../packages/vgpu/package.json" with { type: "json" }
 
-export interface Manifest {
+interface Manifest {
   name: string
   version: string
   description: string
@@ -22,31 +22,26 @@ export function packageSlug(name: string) {
   return "api/" + name.split("/").at(-1)
 }
 
-const coreTopics = {
-  "Game loop": ["core", "commands"],
-  "Simulation": ["ecs", "math", "spatial", "ai", "level", "navigation"],
-  "Physics": ["physics2d", "physics3d"],
-  "Rendering and sound": ["browser", "assets", "animation", "camera", "timeline", "particles", "audio", "ui", "accessibility", "quality"],
-  "Gameplay": ["abilities", "dialogue", "inventory", "progression", "quests", "turns"],
-  "Runtime and storage": ["plugins", "worker", "outbox", "save", "replay"],
-  "Multiplayer": ["multiplayer", "replication", "rooms", "server", "transport"],
-  "Testing and debugging": ["inspector", "testing"]
-}
-
 export function packageModules<T extends { specifier: string }>(name: string, modules: T[]) {
   return modules.filter(m => m.specifier === name || m.specifier.startsWith(name + "/"))
 }
 
-export function moduleGroups<T extends { specifier: string; topic: string }>(name: string, modules: T[]) {
-  const entries = packageModules(name, modules)
-  if (name !== core.name) return [{ label: "Modules", items: entries }]
+const labels: Record<string, string> = {
+  ai: "AI", ecs: "ECS", physics2d: "Physics 2D", physics3d: "Physics 3D", ui: "UI"
+}
 
-  const byTopic = Map.groupBy(entries, m => m.topic)
-  const groups = Object.entries(coreTopics).map(([label, topics]) => {
-    const items = topics.flatMap(topic => byTopic.get(topic) ?? [])
-    for (const topic of topics) byTopic.delete(topic)
-    return { label, items }
-  }).filter(group => group.items.length)
-  if (byTopic.size) groups.push({ label: "Other", items: Array.from(byTopic.values()).flat() })
-  return groups
+function entryLabel(name: string, specifier: string) {
+  if (specifier === name) return name === core.name ? "Core" : "Modules"
+  const path = specifier.slice(name.length + 1)
+  return labels[path] ?? path[0].toUpperCase() + path.slice(1)
+}
+
+// One section per public import path, with the root first and modules in name order.
+export function moduleGroups<T extends { specifier: string; name: string }>(name: string, modules: T[]) {
+  const entries = packageModules(name, modules).sort((a, b) =>
+    a.specifier.localeCompare(b.specifier, "en") || a.name.localeCompare(b.name, "en")
+  )
+  return Array.from(Map.groupBy(entries, m => m.specifier), ([specifier, items]) => ({
+    specifier, label: entryLabel(name, specifier), items
+  }))
 }
