@@ -8,7 +8,8 @@ Use the public entry points in the package's `exports` map. Follow `types` to in
 
 | Target | Packages |
 | --- | --- |
-| Rules, headless play, Canvas 2D, input and testing | `arcadekit` and `effect` |
+| Rules, headless play, Canvas 2D, input and testing helpers | `arcadekit` and `effect` |
+| Test runner | `vitest` and `@effect/vitest` as dev dependencies compatible with the installed Effect version |
 | PixiJS | `@arcadekit/pixi` and `pixi.js` |
 | Three.js | `@arcadekit/three` and `three`, plus `@types/three` for TypeScript |
 | WebGPU | `@arcadekit/vgpu` and `vgpu` in a capable browser |
@@ -38,7 +39,7 @@ beacon-run/
                   Crew.test.ts                          late inputs and rollback
 ```
 
-Follow a lamp press from [web controls](./browser.md) to [the decision in Run](./building-blocks.md) and [a story that tests it](./testing.md). The [online crew](./multiplayer.md) reaches the same decision through a different driver. The snippets use explicit `.ts` imports and Node's test runner. Keep the target project's module and test conventions.
+Follow a lamp press from [web controls](./browser.md) to [the decision in Run](./building-blocks.md) and [a story that tests it](./testing.md). The [online crew](./multiplayer.md) reaches the same decision through a different driver. The snippets use explicit `.ts` imports and `@effect/vitest`. Keep the target project's module and test conventions.
 
 ## Separate rules from the host
 

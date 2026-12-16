@@ -2,9 +2,11 @@
 
 Choose the smallest test that can observe the failure. Use direct steps for exact frames, stories for behavior over time, a real session for policies and a browser for focus, rendering and teardown. Import `Story`, `Property`, `Devices`, `Leaks` and `TestNetwork` from `arcadekit/testing`.
 
+Import `it` and `expect` from `@effect/vitest`. Use `it.effect` for Effect tests and return the Effect from the callback. Each test gets a fresh scope and test services. Advance simulation ticks explicitly with `step`, even when using Effect's `TestClock`. Plain `it` works for synchronous checks such as sampling device bindings.
+
 ## Specify behavior with a story
 
-Start at tick zero with `Story.start(scene, props, options)`. Include a known `seed` for random behavior and supply any required `prepared` data. The cursor uses the actual rules and an explicit clock.
+Start at tick zero with `yield* Story.make(scene, props, options)` inside `it.effect`. Include a known `seed` for random behavior and supply any required `prepared` data. The cursor uses the actual rules and an explicit clock.
 
 | Cursor operation | What it checks or changes |
 | --- | --- |
@@ -14,33 +16,35 @@ Start at tick zero with `Story.start(scene, props, options)`. Include a known `s
 | `expect(model)` | Checks the model. A record can specify just the top-level fields that matter. |
 | `emitted(event)` and `rejected(reason)` | Consume the next outcome in their respective queues. Check payloads as well as tags. |
 | `expectNoEvents()` | Checks for outstanding events. Refusals are tracked separately. |
-| `done()` | Fails on outstanding actions, events or refusals. Finish every story. |
+| `done()` | Fails on outstanding actions, events or refusals. `Story.make` runs this check automatically on successful scope exit. |
 
-In a scoped Effect test, `yield* Story.make(scene, props, options)` performs the final check on successful scope exit. For a specific receipt's action, tick and reason, inspect `scene.step(state, batch).receipts` directly. For timer actions inspect `frame.scheduled`.
+For a synchronous story, use `Story.start(scene, props, options)` and call `done()` explicitly. For a specific receipt's action, tick and reason, inspect `scene.step(state, batch).receipts` directly. For timer actions inspect `frame.scheduled`.
 
 In [Beacon Run](./building-blocks.md) the first cove beacon is at 280 with a reach of 12. At tick 114 the boat moves from 266 to 268. The lamp press still sees 266. At tick 115 the first press succeeds and the second sees the next target at 40.
 
 ```ts
 // test/Run.test.ts
-import { test } from "node:test"
-import { Story } from "arcadekit/testing"
+import { it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Property, Story } from "arcadekit/testing"
 import { Run } from "../src/run/Run.ts"
 import { BeaconLit, LightBeacon, OutOfReach, RunEnded } from "../src/run/Run.actions.ts"
 
-test("the keeper can light each beacon once, in course order", () => {
-  Story.start(Run, { course: "cove" }, { seed: 7 })
-    .step(113, { move: 1 }).at(113).expect({ x: 266 })
-    .send(new LightBeacon()).step(1, { move: 1 })
-    .rejected(new OutOfReach({ targetX: 280 })).expect({ x: 268, lit: 0 })
-    .send(new LightBeacon()).send(new LightBeacon()).step()
-    .emitted(new BeaconLit({ index: 0 })).rejected(new OutOfReach({ targetX: 40 }))
-    .step(114, { move: -1 }).send(new LightBeacon()).step()
-    .emitted(new BeaconLit({ index: 1 }))
-    .step(60, { move: 1 }).send(new LightBeacon()).step()
-    .emitted(new BeaconLit({ index: 2 }))
-    .emitted(new RunEnded({ course: "cove", ticks: 291, cleared: true }))
-    .expect({ lit: 3, finishedAt: 291 }).done()
-})
+it.effect("the keeper can light each beacon once, in course order", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.make(Run, { course: "cove" }, { seed: 7 })
+    story.step(113, { move: 1 }).at(113).expect({ x: 266 })
+      .send(new LightBeacon()).step(1, { move: 1 })
+      .rejected(new OutOfReach({ targetX: 280 })).expect({ x: 268, lit: 0 })
+      .send(new LightBeacon()).send(new LightBeacon()).step()
+      .emitted(new BeaconLit({ index: 0 })).rejected(new OutOfReach({ targetX: 40 }))
+      .step(114, { move: -1 }).send(new LightBeacon()).step()
+      .emitted(new BeaconLit({ index: 1 }))
+      .step(60, { move: 1 }).send(new LightBeacon()).step()
+      .emitted(new BeaconLit({ index: 2 }))
+      .emitted(new RunEnded({ course: "cove", ticks: 291, cleared: true }))
+      .expect({ lit: 3, finishedAt: 291 })
+  }))
 ```
 
 Read [Test a scene](https://arcadekit.dev/guides/testing/).
@@ -62,16 +66,12 @@ The boat moves at most two units per tick. Check this over generated input seque
 
 ```ts
 // test/Run.test.ts, alongside the story
-import { Effect } from "effect"
-import { Property } from "arcadekit/testing"
-
-test("steering respects the speed limit", async () => {
-  await Effect.runPromise(Property.check(Run, { course: "cove" }, {
+it.effect("steering respects the speed limit", () =>
+  Property.check(Run, { course: "cove" }, {
     seed: "cove-motion", runs: 30, maxTicks: 120, checkpointEvery: 20,
     invariant: (frame, previous) =>
       Math.abs(frame.state.model.x - previous.model.x) <= 2 + 1e-9
   }))
-})
 ```
 
 Read [Advanced testing](https://arcadekit.dev/guides/advanced/).
@@ -86,19 +86,18 @@ Import the [production profile](./browser.md). A second copy of the bindings in 
 
 ```ts
 // test/controls.test.ts
-import { strict as assert } from "node:assert"
-import { test } from "node:test"
+import { expect, it } from "@effect/vitest"
 import { Devices } from "arcadekit/testing"
 import { Run } from "../src/run/Run.ts"
 import { LightBeacon } from "../src/run/Run.actions.ts"
 import { runControls } from "../src/web/controls.ts"
 
-test("holding right steers continuously and tapping Space sends one request", () => {
+it("holding right steers continuously and tapping Space sends one request", () => {
   const rig = Devices.make(Run.spec.input, runControls)
   rig.key("ArrowRight", true).tap("Space")
-  assert.deepEqual(rig.sample(), { input: { move: 1 }, commands: [new LightBeacon()] })
-  assert.deepEqual(rig.sample(), { input: { move: 1 }, commands: [] })
-  assert.equal(rig.blur().sample().input.move, 0)
+  expect(rig.sample()).toEqual({ input: { move: 1 }, commands: [new LightBeacon()] })
+  expect(rig.sample()).toEqual({ input: { move: 1 }, commands: [] })
+  expect(rig.blur().sample().input.move).toBe(0)
 })
 ```
 

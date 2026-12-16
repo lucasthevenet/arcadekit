@@ -62,23 +62,31 @@ Keep one driver per session. Stop prediction at `WindowExceeded` and let confirm
 To exercise rollback, let the authority predict no movement on tick one. Deliver the pilot's input before confirmation. The keeper should now see the boat at 42 instead of 40.
 
 ```ts
-// test/Crew.test.ts, inside a scoped Effect test
-const host = yield* Multiplayer.host(Online, { course: "cove" }, { match: "late-pilot" })
-const snapshot = yield* host.snapshot
-const pilot = yield* Multiplayer.client(Online, "pilot", snapshot)
-const keeper = yield* Multiplayer.client(Online, "keeper", snapshot)
+// test/Crew.test.ts
+import { expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Multiplayer } from "arcadekit/multiplayer"
+import { Online } from "../src/crew/Online.ts"
 
-const late = yield* pilot.step({ input: { move: 1 } })
-const idle = yield* keeper.step()
-yield* host.receive("keeper", idle.packet)
-const predicted = yield* host.step()
-assert.equal(predicted.frame.state.model.x, 40)
+it.effect("the keeper sees the pilot's late steering in the confirmed tick", () =>
+  Effect.gen(function*() {
+    const host = yield* Multiplayer.host(Online, { course: "cove" }, { match: "late-pilot" })
+    const snapshot = yield* host.snapshot
+    const pilot = yield* Multiplayer.client(Online, "pilot", snapshot)
+    const keeper = yield* Multiplayer.client(Online, "keeper", snapshot)
 
-yield* host.receive("pilot", late.packet)
-const packet = yield* host.confirm()
-yield* pilot.receive(packet)
-yield* keeper.receive(packet)
-assert.equal(yield* keeper.read(s => s.confirmed.model.x), 42)
+    const late = yield* pilot.step({ input: { move: 1 } })
+    const idle = yield* keeper.step()
+    yield* host.receive("keeper", idle.packet)
+    const predicted = yield* host.step()
+    expect(predicted.frame.state.model.x).toBe(40)
+
+    yield* host.receive("pilot", late.packet)
+    const packet = yield* host.confirm()
+    yield* pilot.receive(packet)
+    yield* keeper.receive(packet)
+    expect(yield* keeper.read(s => s.confirmed.model.x)).toBe(42)
+  }))
 ```
 
 Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).

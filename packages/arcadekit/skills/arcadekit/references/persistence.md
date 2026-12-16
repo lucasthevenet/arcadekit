@@ -23,19 +23,22 @@ A player suspends a practice run at the edge of lamp range. Check that the resto
 
 ```ts
 // test/Resume.test.ts
-import { strict as assert } from "node:assert"
+import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Run } from "../src/run/Run.ts"
 import { LightBeacon } from "../src/run/Run.actions.ts"
 
-let state = Run.initial({ course: "cove" }, { seed: 7 })
-for (let i = 0; i < 114; i++) state = Run.step(state, { input: { move: 1 } }).state
+it.effect("resuming in lamp range preserves the next tick", () =>
+  Effect.gen(function*() {
+    let state = Run.initial({ course: "cove" }, { seed: 7 })
+    for (let i = 0; i < 114; i++) state = Run.step(state, { input: { move: 1 } }).state
 
-const restored = await Effect.runPromise(Run.restore(Run.checkpoint(state)))
-const batch = { actions: [new LightBeacon()] }
-const next = Run.step(restored, batch)
-assert.equal(next.state.model.lit, 1)
-assert.equal(Run.checkpoint(next.state), Run.checkpoint(Run.step(state, batch).state))
+    const restored = yield* Run.restore(Run.checkpoint(state))
+    const batch = { actions: [new LightBeacon()] }
+    const next = Run.step(restored, batch)
+    expect(next.state.model.lit).toBe(1)
+    expect(Run.checkpoint(next.state)).toBe(Run.checkpoint(Run.step(state, batch).state))
+  }))
 ```
 
 Read [Save and resume a match](https://arcadekit.dev/guides/save/).
@@ -90,26 +93,25 @@ To investigate a missed lamp press, record the [practice session](./runtime.md) 
 
 ```ts
 // test/LampReplay.test.ts
-import { strict as assert } from "node:assert"
+import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Game } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Practice } from "../src/game/Practice.ts"
 import { LightBeacon } from "../src/run/Run.actions.ts"
 
-const reproduce = Effect.scoped(Effect.gen(function*() {
-  const session = yield* Game.open(Practice, { course: "cove" })
-  const recorder = yield* Replay.record(session)
-  for (let i = 0; i < 113; i++) yield* session.step({ move: 1 })
-  const ticket = yield* session.send(new LightBeacon())
-  yield* session.step({ move: 1 })
-  const end = yield* Replay.verify(Practice, yield* recorder.stop)
-  return { receipt: yield* ticket.awaitConfirmed, model: end.state.model }
-}))
-
-const { receipt, model } = await Effect.runPromise(reproduce)
-assert.equal(receipt._tag, "Rejected")
-assert.deepEqual(model, { x: 268, lit: 0, finishedAt: null })
+it.effect("replay preserves a lamp press made one tick too early", () =>
+  Effect.gen(function*() {
+    const session = yield* Game.open(Practice, { course: "cove" })
+    const recorder = yield* Replay.record(session)
+    for (let i = 0; i < 113; i++) yield* session.step({ move: 1 })
+    const ticket = yield* session.send(new LightBeacon())
+    yield* session.step({ move: 1 })
+    const receipt = yield* ticket.awaitConfirmed
+    const end = yield* Replay.verify(Practice, yield* recorder.stop)
+    expect(receipt._tag).toBe("Rejected")
+    expect(end.state.model).toEqual({ x: 268, lit: 0, finishedAt: null })
+  }))
 ```
 
 Read [Replay and debug a run](https://arcadekit.dev/guides/replay/).
