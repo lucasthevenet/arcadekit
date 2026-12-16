@@ -6,13 +6,54 @@ import mono from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin
 
 const route = Astro.locals.starlightRoute
 const { id } = route.entry
+const home = Astro.url.pathname === "/"
 // Cloudflare serves this page at any missing URL. There is no canonical /404/ route.
 if (id === "404") {
   route.head = route.head.filter(({ attrs }) => attrs?.rel !== "canonical" && attrs?.property !== "og:url")
 }
 
+// Use Starlight's final title and description, including defaults and page overrides.
+const title = route.head.find(({ tag }) => tag === "title")?.content
+const description = route.head.find(({ attrs }) => attrs?.name === "description")?.attrs?.content?.toString()
+const image = new URL("/og-image.png", Astro.site).href
+const alt = "Arcadekit — Build games with Effect. A pixel art traveller jumps between floating islands."
+const website = new URL("/", Astro.site).href
+const schema = home && {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite", "@id": website + "#website",
+      name: route.siteTitle, url: website, inLanguage: route.lang
+    },
+    {
+      "@type": "WebPage", name: title, description, url: website, inLanguage: route.lang,
+      isPartOf: { "@id": website + "#website" }, image
+    }
+  ]
+}
+
 // Use the same Latin files as the Fontsource CSS. Other subsets load on demand.
-const fonts = id === "examples" ? [jersey, geist] : [jersey, geist, mono]
+const fonts = home || id === "examples" ? [jersey, geist] : [jersey, geist, mono]
 ---
 <StarlightHead />
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+<link rel="manifest" href="/site.webmanifest" />
+<meta name="theme-color" content="#10132d" />
+{id !== "404" && (
+  <>
+    <meta property="og:image" content={image} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={alt} />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={image} />
+    <meta name="twitter:image:alt" content={alt} />
+  </>
+)}
+{schema && <script type="application/ld+json" is:inline set:html={JSON.stringify(schema).replaceAll("<", "\\u003c")} />}
 {fonts.map(href => <link rel="preload" as="font" type="font/woff2" href={href} crossorigin="anonymous" />)}

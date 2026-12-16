@@ -9,6 +9,7 @@ import modules from "../src/generated/modules.json" with { type: "json" }
 const origin = `https://${domain}`
 const files = new Set<string>()
 const canonicals = new Map<string, string>()
+const homeMeta = new Map<string, string>()
 const anchors = new Map<string, Set<string>>()
 const headings = new Map<string, Map<string, string>>()
 const links: [string, URL][] = []
@@ -25,6 +26,13 @@ function inspect(path: string, node: DefaultTreeAdapterTypes.Node, nav?: "sectio
   if ("tagName" in node) {
     const attr = (name: string) => node.attrs.find(a => a.name === name)?.value
     if (node.tagName === "link" && attr("rel") === "canonical") canonicals.set(path, attr("href") ?? "")
+    if (path === "/" && node.tagName === "meta") {
+      const key = attr("property") ?? attr("name")
+      if (key?.startsWith("og:") || key?.startsWith("twitter:")) {
+        if (homeMeta.has(key)) problems.add("Duplicate homepage tag " + key)
+        homeMeta.set(key, attr("content") ?? "")
+      }
+    }
     if (node.tagName === "ul" && attr("aria-label") === "Documentation sections") nav = "sections"
     if (node.tagName === "sl-sidebar-state-persist") nav = "sidebar"
     if (node.tagName === "a") {
@@ -80,6 +88,14 @@ function requireFile(path: string) {
 requireFile("/pagefind/pagefind.js")
 requireFile("/sitemap-index.xml")
 requireFile("/404.html")
+// Social crawlers and installed apps fetch these assets outside the normal link graph.
+if (homeMeta.get("og:type") !== "website") problems.add("Incorrect homepage Open Graph type")
+for (const key of ["og:image", "twitter:image"]) {
+  if (homeMeta.get(key) !== origin + "/og-image.png") problems.add("Incorrect homepage " + key)
+}
+requireFile("/og-image.png")
+const manifest = JSON.parse(readFileSync("dist/site.webmanifest", "utf8"))
+for (const icon of manifest.icons) requireFile(icon.src)
 const roots = Object.values(areas).map(area => area.href)
 for (const root of roots) requireFile(root)
 for (const id of guides) requireFile(`/guides/${id}/`)

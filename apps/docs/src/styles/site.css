@@ -99,6 +99,8 @@
   --panel: #191c3a;
 }
 
+/* The homepage only needs monospace for the version and search shortcut. */
+:root[data-has-hero] { --sl-font-mono:'JetBrains Mono Fallback',monospace; }
 html { font-feature-settings:'ss01'; }
 :focus-visible { outline:3px solid var(--accent); outline-offset:4px; }
 header.header { background:light-dark(white,#101128); border-bottom:1px solid light-dark(var(--edge),#35345a); }

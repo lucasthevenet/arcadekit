@@ -32,6 +32,7 @@ export default defineConfig({
       title: "Arcadekit",
       description: "Build web games with TypeScript and Effect.",
       favicon: "/mark.svg",
+      head: [{ tag: "meta", attrs: { property: "og:locale", content: "en_US" } }],
       credits: false,
       expressiveCode: {
         styleOverrides: { borderRadius: "0.32rem", borderColor: "var(--edge)" }

@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Arcadekit",
+  "short_name": "Arcadekit",
+  "description": "A TypeScript toolkit for building web games with Effect.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#10132d",
+  "theme_color": "#10132d",
+  "icons": [
+    { "src": "/icons/arcadekit-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/arcadekit-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
