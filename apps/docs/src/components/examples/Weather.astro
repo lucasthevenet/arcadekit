@@ -39,6 +39,7 @@ import { Sky } from "./sky.ts"
 
 <script>
   import { Sky, Clear, Shower, duration } from "./sky.ts"
+  import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#weather")!
   const rain = root.querySelectorAll<HTMLButtonElement>("[data-strength]")
@@ -62,11 +63,16 @@ import { Sky } from "./sky.ts"
 
   rain.forEach(button => button.addEventListener("click", () => {
     show(Sky.send(state, new Shower({ strength: Number(button.dataset.strength) })).state)
+    sound("off", state.value === "Rain" ? -5 : 5)
   }))
-  clear.addEventListener("click", () => show(Sky.send(state, new Clear()).state))
+  clear.addEventListener("click", () => {
+    show(Sky.send(state, new Clear()).state)
+    sound("on")
+  })
   advance.addEventListener("click", () => {
     for (let i = 0; i < 120; i++) state = Sky.step(state).state
     show(state)
+    sound(state.value === "Sunny" ? "finish" : "step")
   })
   root.querySelector("[data-reset]")!.addEventListener("click", () => show(Sky.initial()))
 </script>

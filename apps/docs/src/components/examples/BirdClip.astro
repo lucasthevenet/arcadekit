@@ -49,6 +49,7 @@ const wings = [
 
 <script>
   import { Bird } from "./bird.ts"
+  import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#bird-clip")!
   const slider = root.querySelector("input")!
@@ -84,12 +85,21 @@ const wings = [
     play.textContent = "Jump"
   }
   play.addEventListener("click", () => {
-    if (timer !== undefined) return pause()
+    if (timer !== undefined) {
+      sound("pause")
+      return pause()
+    }
     if (slider.valueAsNumber === jump.length) draw(0)
+    sound(slider.valueAsNumber === 0 ? "jump" : "play")
     play.textContent = "Pause"
     timer = window.setInterval(() => {
-      draw(slider.valueAsNumber + 1)
-      if (slider.valueAsNumber === jump.length) pause()
+      const tick = slider.valueAsNumber + 1
+      draw(tick)
+      if (jump[tick - 1].markers.includes("Peak")) sound("pickup")
+      if (tick === jump.length) {
+        pause()
+        sound("finish")
+      }
     }, 180)
   })
   slider.addEventListener("input", () => {

@@ -29,6 +29,7 @@ const couriers = inspect(initial)
 
 <script>
   import { initial, inspect, toggle } from "./movers.ts"
+  import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#movers")!
   const rows = root.querySelectorAll("tbody tr")
@@ -45,13 +46,15 @@ const couriers = inspect(initial)
     })
     const names = couriers.filter(row => row.matches).map(row => row.name)
     root.querySelector("output b")!.textContent = names.join(", ") || "No matches"
+    return couriers
   }
 
   rows.forEach((row, i) => {
     for (const key of ["velocity", "frozen"] as const) {
       row.querySelector(`[name=${key}]`)!.addEventListener("change", () => {
         view = toggle(view, i, key)
-        draw()
+        const couriers = draw()
+        sound(couriers[i].matches ? "on" : "off")
       })
     }
   })

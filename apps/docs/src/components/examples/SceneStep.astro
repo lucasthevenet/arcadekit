@@ -32,6 +32,7 @@ const start = Rink.initial({})
 
 <script>
   import { Rink } from "../../../../../examples/rink.ts"
+  import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#scene-step")!
   const directions = root.querySelectorAll<HTMLButtonElement>("[data-steer]")
@@ -49,12 +50,15 @@ const start = Rink.initial({})
   directions.forEach(button => button.addEventListener("click", () => {
     steer = Number(button.dataset.steer)
     render()
+    sound("step", steer * 5)
   }))
   root.querySelectorAll<HTMLButtonElement>("[data-ticks]").forEach(button => button.addEventListener("click", () => {
-    for (let i = 0; i < Number(button.dataset.ticks); i++) {
+    const ticks = Number(button.dataset.ticks)
+    for (let i = 0; i < ticks; i++) {
       state = Rink.step(state, { input: { steer } }).state
     }
     render()
+    sound("step", ticks === 1 ? 0 : 7)
   }))
   root.querySelector("[data-reset]")!.addEventListener("click", () => {
     state = Rink.initial({})
