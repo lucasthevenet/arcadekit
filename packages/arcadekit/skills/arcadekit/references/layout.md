@@ -1,0 +1,35 @@
+# Set up a game project
+
+## Check versions and imports
+
+Use the game's package manager, bundler and module conventions. Read the installed manifest and lockfile first. These references target the 1.0 API with Effect 4. For a new TypeScript ESM app on that release line, install `arcadekit@alpha` and `effect@^4.2.1`. Check the resolved version before using these APIs.
+
+Use the public entry points in the package's `exports` map. Follow `types` to inspect declarations. Keep `dist` paths out of application imports. Match each optional adapter to the core version and satisfy its peer dependencies. With preview builds, take core and adapters from the same commit.
+
+| Target | Packages |
+| --- | --- |
+| Rules, headless play, Canvas 2D, input and testing | `arcadekit` and `effect` |
+| PixiJS | `@arcadekit/pixi` and `pixi.js` |
+| Three.js | `@arcadekit/three` and `three`, plus `@types/three` for TypeScript |
+| WebGPU | `@arcadekit/vgpu` and `vgpu` in a capable browser |
+| Rapier | `@arcadekit/rapier` and the [solver peer for the chosen dimension](./worlds.md) |
+
+Read the [getting started tutorial](https://arcadekit.dev/start/), [API reference](https://arcadekit.dev/api/) and [renderer guide](https://arcadekit.dev/guides/renderers/).
+
+## Separate rules from the host
+
+A small game can start with one scene, one view and a test. Keep the rules importable from a headless test without constructing a canvas, connecting to a service or starting the game.
+
+| Responsibility | Owns | May depend on |
+| --- | --- | --- |
+| Scene | Props, model schema, control names, messages, decisions and tick rules | Pure gameplay modules and simulation data |
+| Game | Registered scenes, routes, policies, preparation and resource hooks | Scene definitions and service contracts |
+| Presentation | Device bindings, drawing, UI selectors and feedback | Scenes, shared selectors, the renderer and UI libraries |
+| Host | Startup, service Layers, asset lifetimes, event listeners and shutdown | The game, presentation and platform implementations |
+| Tests | Stories, invariants, device sequences and replay fixtures | The narrowest boundary that exercises the behavior |
+
+Keep a message and its exclusive outcomes near the rule they describe. Extract shared definitions when several scenes or consumers need them. Define scenes before wiring routes and policies so imports flow in one direction. Group by gameplay feature as the code grows.
+
+A multiplayer client and server can share the input protocol and deterministic rules. Keep credentials, authorization and private data in the server. A browser entry point should acquire the canvas after it exists and release the mount on disposal or hot reload.
+
+See [scene rules](./building-blocks.md), [runtime ownership](./runtime.md), [browser integration](./browser.md) and [testing](./testing.md).

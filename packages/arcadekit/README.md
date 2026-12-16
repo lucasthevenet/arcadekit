@@ -4,6 +4,16 @@ Write deterministic game scenes in TypeScript. Step them directly in tests, run 
 
 Install `arcadekit` alongside `effect@^4.2.1`. Use the same version for the core and any optional adapters.
 
+## Build with a coding agent
+
+The core package includes an [agent skill](./skills/arcadekit/SKILL.md) with focused references for [modeling](./skills/arcadekit/references/modeling.md), [testing](./skills/arcadekit/references/testing.md) and running a game. To use it directly, give your agent this prompt.
+
+> Read `node_modules/arcadekit/skills/arcadekit/SKILL.md` and follow the references relevant to the game we're building.
+
+If you use the [Skills CLI](https://skills.sh/), run `npx skills sync` from your game project to link skills from installed dependencies. Installing Arcadekit alone leaves your agent settings untouched.
+
+## Define a scene
+
 ```ts
 import { Schema } from "effect"
 import { Input, Scene, Tick } from "arcadekit"

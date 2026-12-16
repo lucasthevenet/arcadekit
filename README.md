@@ -4,6 +4,8 @@ Arcadekit is a TypeScript toolkit for web games built on Effect 4. This reposito
 
 For game development, see the [tutorial](apps/docs/src/content/docs/start.mdx) and [guides](apps/docs/src/content/docs/guides/). For upcoming work, see the [roadmap](ROADMAP.md).
 
+The core package ships an [Arcadekit skill](packages/arcadekit/skills/arcadekit/SKILL.md) for coding agents. See [how to use it in a game project](packages/arcadekit/README.md#build-with-a-coding-agent).
+
 ## Set up the workspace
 
 Use Node.js 24 and pnpm 11. The root [package.json](package.json) pins the pnpm version. Run commands from the repository root.

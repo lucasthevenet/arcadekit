@@ -1,0 +1,50 @@
+# Run a game and own its resources
+
+Import `Game`, `Scene`, `Route` and `Policy` from `arcadekit`. Choose one driver for each session. Run Effect operations in the scope that owns the game.
+
+## Choose a driver
+
+| Need | Entry point | Tick owner |
+| --- | --- | --- |
+| Pure simulation, preview or unit test | `scene.initial(props)` and `scene.step(state, batch)` | The caller passes the last committed state. |
+| A session with policies, streams or recording | `yield* Game.open(game, props)` in an Effect scope | The caller invokes `session.step(input)`. |
+| Local browser play | `BrowserHost.run` or `BrowserHost.mountEffect` from `arcadekit/browser` | The browser host owns animation frames, input and stepping. |
+| Dedicated worker | `WorkerHost.open` paired with `WorkerHost.serve` from `arcadekit/worker` | The main thread requests steps and owns DOM input. |
+| Network play | [Multiplayer](./multiplayer.md) | Each client predicts locally. The authority confirms. |
+
+## Drive a manual session
+
+1. Build a game with `Game.fromScene(scene)`. Open `yield* Game.open(game, props)` in an Effect scope. Supply any required services around the scope.
+2. Queue an action with `const ticket = yield* session.send(action)`. This reserves a place for the next tick.
+3. Advance with `yield* session.step(input)`. Read the receipt with `yield* ticket.awaitConfirmed` after stepping. Waiting on a ticket before a manual step would stall this driver.
+4. Use `session.read(select)` for the latest selection and `session.changes(select)` for distinct updates. A slow consumer can skip intermediate selections. Use `session.events` for confirmed facts and handle `Game.Lagged` if a reader falls behind.
+
+`Game.InputFull` means the queue is full. `Game.PolicyBusy` on a manual step leaves queued work intact so the driver can retry. A browser host stops on overload. Observe `awaitExit` for a failed tick or policy.
+
+Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](https://arcadekit.dev/guides/worker/).
+
+## Compose scenes when lifetimes differ
+
+Use `Game.make({ name, initial, scenes, routes })` when a menu, level or results screen needs its own lifecycle. Define event-driven transitions with `Route.on(scene, EventClass, handler)`. A route can return a transition such as `Scene.push(menu, props)` or `Scene.pop()`.
+
+- Register every scene, including the initial one. Use unique names, one live instance per definition and a shared tick rate. Pass the initial scene's props when opening the game.
+- `Scene.push` pauses the visible layer underneath by default. Choose `below: "sleep"` to hide it or `below: "continue"` to keep it ticking. `Scene.pop()` uncovers it. `Scene.replace` creates a fresh foreground, even when replacing a scene with itself.
+- `Route.on` sees the source event and that scene's final state for the tick. The first route that returns a transition wins. The new scene first advances on the following tick.
+- Address a composed match with `yield* match.send(scene, action)`. Pass controls keyed by scene name to `match.step` for manual ticks. Inspect `snapshot.current.name` to narrow the active scene.
+- For a manual transition, request `const ticket = yield* match.transition(Scene.push(menu, props))`, wait on `ticket.awaitReady`, advance a tick, then wait on `ticket.awaitCommitted`. In the browser the host steps automatically.
+
+Read [Compose scenes](https://arcadekit.dev/guides/composition/).
+
+## React to confirmed facts
+
+Use `Policy.on(scene, EventClass).make(handler)` for an Effect that should run after confirmation. Install it on the game with `game.pipe(Game.withPolicy(policy))`. Supply services around `Game.open` or the [browser host](./browser.md). Use `Canvas.game(gameWithPolicies)` to retain the policies. `Canvas.scene(scene)` constructs a fresh game from the scene.
+
+Policies run in confirmed event order on the authority. Their context includes the committed model for the tick. If a handler needs a per-event value, include it in the fact. A confirmed ticket means the simulation committed. A policy can still be running or fail later. Wait for any required acknowledgement before scope exit. For work that must survive a process restart, see [durable results](./persistence.md).
+
+## Bind resources to the right lifetime
+
+- **Data required by the rules.** In a composition, declare `prepared` and attach a loader with `Game.withPreparation(Scene.prepare(scene, load))`. The result is validated before `init` and included in checkpoints. For direct play or `Game.fromScene`, pass prepared data in the initialization options.
+- **Per-instance resources.** Attach `Scene.resources(scene, acquire)` with `Game.withPreparation` on the composition. Use `Effect.acquireRelease` or `Effect.addFinalizer` inside the hook. Resources are acquired after initialization and reacquired on restore.
+- **Requests and streams.** Use `Command` and `Subscription` from `arcadekit/commands` in the owning scope. `Command.latest` lets a new selection supersede an older request. Route accepted gameplay results back as typed actions so replay can reproduce them.
+
+Read [Load assets](https://arcadekit.dev/guides/assets/) and [Commands and subscriptions](https://arcadekit.dev/guides/commands/).
