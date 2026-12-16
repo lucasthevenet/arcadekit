@@ -1,6 +1,6 @@
 {
   "name": "arcadekit",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0-alpha.2",
   "description": "Typed, deterministic game scenes and scoped runtimes for Effect",
   "type": "module",
   "license": "MIT",
