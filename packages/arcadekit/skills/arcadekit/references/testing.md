@@ -25,10 +25,11 @@ In [Beacon Run](./building-blocks.md) the first cove beacon is at 280 with a rea
 ```ts
 // test/Run.test.ts
 import { it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Arbitrary, Effect } from "effect"
 import { Property, Story } from "arcadekit/testing"
+import { fogTick } from "../src/run/Course.ts"
 import { Run } from "../src/run/Run.ts"
-import { BeaconLit, LightBeacon, OutOfReach, RunEnded } from "../src/run/Run.actions.ts"
+import { BeaconLit, LightBeacon, OutOfReach, RunClosed, RunEnded } from "../src/run/Run.actions.ts"
 
 it.effect("the keeper can light each beacon once, in course order", () =>
   Effect.gen(function*() {
@@ -56,19 +57,34 @@ Read [Test a scene](https://arcadekit.dev/guides/testing/).
 - Test the tick before, on and after an expiry or crossing. A press that shares a tick with movement is decided before the scene's `step`.
 - Submit two actions competing for the same resource on one tick. Verify order, receipts and the final balance. Check a due timer competing with a player action too.
 
+Hold the boat at the first beacon until just before the deadline. The scheduled fog closes the course before the keeper's request on the same tick.
+
+```ts
+// test/Run.test.ts, alongside the clear
+it.effect("the fog wins a tie with the lamp", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.make(Run, { course: "cove" })
+    story.step(fogTick - 1, { move: 1 }).expect({ x: 280, finishedAt: null })
+      .send(new LightBeacon()).step().at(fogTick)
+      .emitted(new RunEnded({ course: "cove", ticks: fogTick, cleared: false }))
+      .rejected(new RunClosed()).expect({ lit: 0, finishedAt: fogTick })
+  }))
+```
+
 ## Generate inputs and reproduce failures
 
-Put universal state constraints in scene `invariants`. Use `yield* Property.check(scene, props, options)` for generated play. Supply `invariant(frame, previous)` for properties comparing consecutive snapshots. Limit `runs` and `maxTicks` to a useful budget. For correlated actions or private timer actions, supply a suitable `batch` generator.
+Put universal state constraints in scene `invariants`. Use `Property.check(scene, props, options)` for generated play. Supply `invariant(frame, previous)` for properties comparing consecutive snapshots. Limit `runs` and `maxTicks` to a useful budget.
 
 `seed` controls generation and shrinking. `gameSeed` fixes simulation draws. `checkpointEvery` compares restored play with uninterrupted play. On failure, save the shrunk scenario and failing tick. Use `Property.run` to keep that case as a regression. For a bug from live play, [record and verify a replay](./persistence.md).
 
-The boat moves at most two units per tick. Check this over generated input sequences, including analog values, while comparing checkpoint restores with uninterrupted play.
+The boat moves at most two units per tick. Check this with generated analog input and checkpoint restores. By default `Property.batch` draws from every declared action. Restrict it to the player's `LightBeacon` so only the timer can send `CloseCourse`.
 
 ```ts
 // test/Run.test.ts, alongside the story
 it.effect("steering respects the speed limit", () =>
   Property.check(Run, { course: "cove" }, {
     seed: "cove-motion", runs: 30, maxTicks: 120, checkpointEvery: 20,
+    batch: Property.batch(Run, { action: Arbitrary.schema(LightBeacon) }),
     invariant: (frame, previous) =>
       Math.abs(frame.state.model.x - previous.model.x) <= 2 + 1e-9
   }))

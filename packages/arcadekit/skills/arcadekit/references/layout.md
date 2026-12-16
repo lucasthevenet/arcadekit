@@ -2,7 +2,7 @@
 
 ## Check versions and imports
 
-Use the game's package manager, bundler and module conventions. Read the installed manifest and lockfile first. These references target the 1.0 API with Effect 4. For a new TypeScript ESM app on that release line, install `arcadekit@alpha` and `effect@^4.2.1`. Check the resolved version before using these APIs.
+Use the game's package manager, bundler and module conventions. Read the installed manifest and lockfile first. These references target the 1.0 API with Effect 4. For a new TypeScript ESM app targeting the 1.0 alpha, install `arcadekit@alpha` and `effect@^4.2.1`. Check the resolved versions and peer requirements before using these APIs.
 
 Use the public entry points in the package's `exports` map. Follow `types` to inspect declarations. Keep `dist` paths out of application imports. Match each optional adapter to the core version and satisfy its peer dependencies. With preview builds, take core and adapters from the same commit.
 
@@ -29,7 +29,7 @@ beacon-run/
     game/         Campaign.ts, RecordBest.ts            routes and confirmed effects
                   Practice.ts, Pause.ts, Results.ts     practice mode and campaign screens
     web/          controls.ts, CampaignScreen.ts        devices and drawing
-                  main.ts, inspect.ts                   browser entry and diagnostics
+                  panels.ts, main.ts, inspect.ts        artwork, entry and diagnostics
     profile/      BestTimes.ts                          versioned local records
     crew/         Local.ts, Online.ts                   two ways to control the same boat
     server/       matches.ts                            authoritative sessions

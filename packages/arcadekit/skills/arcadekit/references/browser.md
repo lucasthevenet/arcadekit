@@ -23,7 +23,11 @@ Use `Input.strongest` to combine keyboard, gamepad and touch axes. Wrap `Input.g
 
 Keyboard codes are physical. A combined button fires when its overall value changes. Avoid registering the same press in both `onPress` and `triggers`. Click or tab into the canvas for keyboard and gamepad input. Blur clears held values and queued commands. Gamepads are polled once per tick. After refocus, release held buttons and center the stick before the next press or movement.
 
-Use `handle.input.rebind` for per-mount changes. A scoped `handle.input.context({})` blocks controls while a dialog is open. The clock keeps running. Push a [pause scene](./runtime.md) to freeze play. Reserve `BrowserInput.open` for a custom driver that owns its own sampling.
+For a UI button that needs the exact refusal, send the action once from its handler. In the campaign, use `const ticket = yield* handle.send(Run, new LightBeacon())` and inspect `yield* ticket.awaitConfirmed`. The host advances the tick. Keep this work outside the view.
+
+For a single scene, use `yield* handle.input.rebind(patch)`. For a composition, select the scene with `yield* handle.input(Run).rebind(patch)`. A rebind merges named bindings and replaces any supplied trigger lists or shortcut tables.
+
+To block the run's controls temporarily, acquire `yield* handle.input(Run).context({})` in the dialog's scope. Closing that scope restores the previous profile. The clock keeps running. Push a [pause scene](./runtime.md) to freeze play. Use `BrowserInput.open` when a custom driver owns sampling.
 
 The solo player controls both jobs. A drag on the left half steers the boat, and a tap on the right half operates the lamp. The [device test](./testing.md) imports this same profile.
 
@@ -58,7 +62,7 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with independent randomness.
 - Show the goal, available controls and the outcome of the last interaction. For a DOM HUD, use `Select` and `Ui` from `arcadekit/ui` to derive props and send actions. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 
-The [campaign](./runtime.md) owns the scene stack. Its run panel interpolates the boat for display, but the lamp prompt checks the committed position using [the same selector as the scene](./modeling.md). The other panels and the artwork are separate modules.
+The [campaign](./runtime.md) owns the scene stack. Its run panel interpolates the boat for display. The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. A new press can first be processed on `frame.tick + 1`. Hide the prompt if the fog timer will close the course before that press is decided.
 
 ```ts
 // src/web/CampaignScreen.ts
@@ -66,7 +70,7 @@ import { Scene } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
 import { Campaign } from "../game/Campaign.ts"
 import { Pause } from "../game/Pause.ts"
-import { canLight } from "../run/Course.ts"
+import { fogTick, lampTarget } from "../run/Course.ts"
 import { runControls } from "./controls.ts"
 import { harborPanel, pausePanel, resultsPanel, drawCoast } from "./panels.ts"
 
@@ -79,13 +83,13 @@ export const CampaignScreen = Canvas.game(Campaign).make({
       onTransition: { KeyP: Scene.push(Pause, {}) },
       view(h, frame) {
         const { props, model } = frame
-        const ready = canLight(props.course, model)
+        const target = frame.tick + 1 < fogTick ? lampTarget(props.course, model) : undefined
         return [
           ...drawCoast(h, props.course, model.lit),
           h.circle("boat", { x: frame.lerp(m => m.x), y: 110, radius: 6, fill: "#7cedcf" }),
           h.text("hint", { x: 16, y: 26, font: "16px sans-serif", fill: "#fff",
-            value: model.finishedAt !== null ? "Run over"
-              : ready ? "Light the beacon" : "Steer toward the next beacon" })
+            value: !target ? "" : target.inReach ? "Light the beacon"
+              : target.x > model.x ? "Steer right" : "Steer left" })
         ]
       }
     }
@@ -126,6 +130,6 @@ See [Test actual controls](./testing.md) and [Run a game](./runtime.md).
 
 Declare reusable `Asset` references from `arcadekit/assets` once. Apply `.withAssets(assets)` before `.make` on a single-scene builder. Read resolved assets from `frame.assets` in the view. In a composition, key assets by scene name. Provide `Asset.layer()` around the host to keep leases alive.
 
-Attach `Audio.on` from `arcadekit/audio` as a confirmed event policy. Provide `WebAudio.layer()` from `arcadekit/browser` alongside the asset layer. Register `yield* WebAudio.unlockOn(canvas.ownerDocument)` in the host scope for the first user gesture. Use `Audio.silent` for headless tests. Starting a sound from a view can retrigger it on every redraw.
+Attach `Audio.on` from `arcadekit/audio` as a confirmed event policy. Provide `WebAudio.layer()` from `arcadekit/browser` alongside the asset layer. Register `yield* WebAudio.unlockOn(canvas.ownerDocument)` in the host scope for the first user gesture. In headless tests, replace the Web Audio layer with `Audio.silent()`. Starting a sound from a view can retrigger it on every redraw.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Play sounds](https://arcadekit.dev/guides/audio/).

@@ -49,9 +49,11 @@ Use `Game.make({ name, initial, scenes, routes })` when a menu, level or results
 
 - Register every scene, including the initial one. Use unique names, one live instance per definition and a shared tick rate. Pass the initial scene's props when opening the game.
 - `Scene.push` pauses the visible layer underneath by default. Choose `below: "sleep"` to hide it or `below: "continue"` to keep it ticking. `Scene.pop()` uncovers it. `Scene.replace` creates a fresh foreground, even when replacing a scene with itself.
-- `Route.on` sees the source event and that scene's final state for the tick. The first route that returns a transition wins. The new scene first advances on the following tick.
+- `Route.on` sees the source event and that scene's final state for the tick. The first route that returns a transition wins. A new scene starts at local tick zero when the transition commits. It first advances on the following tick.
 - Address a composed match with `yield* match.send(scene, action)`. Pass controls keyed by scene name to `match.step` for manual ticks. Inspect `snapshot.current.name` to narrow the active scene.
 - For a manual transition, request `const ticket = yield* match.transition(Scene.push(menu, props))`, wait on `ticket.awaitReady`, advance a tick, then wait on `ticket.awaitCommitted`. In the browser the host steps automatically.
+
+If the destination needs loading, the old stack keeps ticking during preparation. Watch `snapshot.pending` and `snapshot.lastTransition` for progress and failures. Keep the current scene usable or give the player a way to retry if the destination fails to load.
 
 The campaign starts in the harbor. Choosing a course replaces it with `Run`. The [browser](./browser.md) pushes a pause menu over play. Both a clear and a timeout lead to results. The menu and results definitions are omitted here.
 
@@ -86,7 +88,7 @@ Use `Policy.on(scene, EventClass).make(handler)` for an Effect that should run a
 
 Policies run in confirmed event order on the authority. Their context includes the committed model for the tick. If a handler needs a per-event value, include it in the fact. A confirmed ticket means the simulation committed. A policy can still be running or fail later. Wait for any required acknowledgement before scope exit. For work that must survive a process restart, see [durable results](./persistence.md).
 
-The results screen can show the finish time immediately. Only the policy writes a [personal best](./persistence.md), and only for a cleared course.
+An unhandled policy failure ends the session. Decide which effects are essential. In Beacon Run, the results screen can show the finish time immediately. The campaign tries to [save a personal best](./persistence.md) only for a clear. A failed write should leave the crew free to play again. Report that failure and avoid claiming a record was saved until the write succeeds.
 
 ```ts
 // src/game/RecordBest.ts
@@ -96,9 +98,13 @@ import { Run } from "../run/Run.ts"
 import { RunEnded } from "../run/Run.actions.ts"
 import { recordBest } from "../profile/BestTimes.ts"
 
-export const RecordBest = Policy.on(Run, RunEnded).make(({ event }) =>
-  event.cleared ? Effect.asVoid(recordBest(event.course, event.ticks)) : Effect.void
-)
+export const RecordBest = Policy.on(Run, RunEnded).make(({ event }) => {
+  if (!event.cleared) return Effect.void
+  return recordBest(event.course, event.ticks).pipe(
+    Effect.asVoid,
+    Effect.catch(error => Effect.logWarning("Could not save best time", event.course, error._tag))
+  )
+})
 ```
 
 ## Bind resources to the right lifetime

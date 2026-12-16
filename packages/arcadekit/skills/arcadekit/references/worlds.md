@@ -17,7 +17,7 @@ Use a world for entities that share data and behavior. Keep match-wide state in 
 2. Group the components of a spawnable entity with `Prefab.make`. Declare read and write access with `Query.make`. Include resource access on the system.
 3. Use `System.define(name, { phase, query }).make(handler)`. Write only declared writable fields inside a row or chunk callback. Cursors can be reused. Retain values or entity references.
 4. Pass a `World.define` plan with the components and systems to the scene's `world` field. Spawn initial entities in `init` with `world.spawn(prefab, values)`.
-5. Read committed data with `state.world.rows(query)` or `frame.world` in Canvas. Use `Entity.ref` and `world.resolve` for references that cross a restore. Handle a missing entity after despawn.
+5. Read committed data with `state.world.rows(query)` or `frame.world` in Canvas. To keep a reference across a restore, save `Entity.ref(id)` and use `restored.world.resolve(ref)`. Handle `Option.none` if the entity has despawned. A reused index belongs to a new generation.
 
 The [campaign](./runtime.md) has a busy harbor behind the course selector. Every ferry follows the same traffic rule. The player's boat in `Run` still uses a single position and a range check.
 
@@ -58,7 +58,7 @@ init(ctx) {
 
 ## Order changes within a tick
 
-The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. Scene decisions run before the decisions systems. The scene's `step` runs after the gameplay systems.
+The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The [scene's action decisions](./building-blocks.md) run after the `input` systems and before the `decisions` systems. The scene's `step` runs after the `gameplay` systems.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries.
 - Declare system-emitted facts on the system and scene. The scene's `evolve` handlers apply them in order when the system returns.

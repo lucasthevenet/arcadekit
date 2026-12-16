@@ -4,7 +4,7 @@ Import `Scene`, `Tick`, `Input`, `Action`, `Event` and `Rejection` from `arcadek
 
 ## Declare the scene
 
-`Scene.define(spec).logic(rules)` produces a reusable scene. Define it once and create an independent state for each run.
+`Scene.define(spec).logic(rules)` produces a reusable scene. Define it once and create an independent state for each run. For steering alone, start with `input`, `init` and `step`. Add actions and their outcomes when the player can make a discrete request.
 
 | Field in `spec` | Purpose |
 | --- | --- |
@@ -25,11 +25,9 @@ The [course model](./modeling.md) belongs to a single run. The harbor passes the
 // src/run/Run.ts
 import { Schema } from "effect"
 import { Input, Scene, Tick } from "arcadekit"
-import { beacons, canLight, CourseId, RunModel } from "./Course.ts"
+import { beacons, CourseId, fogTick, hz, lampTarget, RunModel } from "./Course.ts"
 import { BeaconLit, CloseCourse, LightBeacon, OutOfReach, RunClosed, RunEnded } from "./Run.actions.ts"
 
-const hz = 60
-const fogTick = 20 * hz
 const race = Scene.define({
   name: "Run", clock: Tick.fixed(hz),
   props: Schema.Struct({ course: CourseId }),
@@ -93,7 +91,7 @@ In `step`, return the existing model, a replacement or the result of `ctx.evolve
 
 Use `frame.events` for ordered facts, `frame.receipts` for external actions and `frame.scheduled` for timer keys and their receipts. Narrow a receipt by `_tag` to read `events` on `Accepted` or `reason` on `Rejected`.
 
-On the last light, record `BeaconLit` before `RunEnded`. A second request in that tick sees the finished run. A press on the deadline loses to the scheduled fog action.
+On the last light, record `BeaconLit` before `RunEnded`. A second request in that tick sees the finished run. On the deadline, the scheduled fog action sets `finishedAt` before the lamp decision runs. That decision can rely on the model without checking the deadline again.
 
 ```ts
 // src/run/Run.ts, continuing the scene above
@@ -104,10 +102,10 @@ export const Run = race.logic({
   },
   decide: {
     LightBeacon({ props: { course }, model, tick }) {
+      const target = lampTarget(course, model)
+      if (!target) return new RunClosed()
+      if (!target.inReach) return new OutOfReach({ targetX: target.x })
       const index = model.lit
-      const targetX = beacons[course][index]
-      if (model.finishedAt !== null || targetX === undefined) return new RunClosed()
-      if (!canLight(course, model)) return new OutOfReach({ targetX })
       const lit = new BeaconLit({ index })
       return index + 1 === beacons[course].length
         ? [lit, new RunEnded({ course, ticks: tick, cleared: true })]

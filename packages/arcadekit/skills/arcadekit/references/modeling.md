@@ -21,7 +21,7 @@ Trace a single interaction. The keeper presses the lamp control. If the boat is 
 
 For each value with a lifetime, decide who can change it and when it resets. Avoid storing a derived flag alongside the data that determines it. The view and the decision should agree about whether a move is available.
 
-The harbor chooses a course ID. The run tracks the boat and progress. Both the lamp prompt and the decision use the same range check, so the prompt changes at the exact boundary where a press can succeed.
+The harbor passes the chosen course ID to the run. The number of lit beacons determines the next target, and the boat's position determines whether it's in reach. Both the lamp decision and the [prompt](./browser.md) use this selector. A finish or a timeout sets `finishedAt` and makes the lamp unavailable.
 
 ```ts
 // src/run/Course.ts
@@ -30,6 +30,8 @@ import { Schema } from "effect"
 export const CourseId = Schema.Literals(["cove", "strait"])
 export type CourseId = typeof CourseId.Type
 
+export const hz = 60
+export const fogTick = 20 * hz
 export const beacons = { cove: [280, 40, 160], strait: [120, 260, 60, 220] } as const
 export const RunModel = Schema.Struct({
   x: Schema.Finite,
@@ -37,9 +39,10 @@ export const RunModel = Schema.Struct({
   finishedAt: Schema.NullOr(Schema.Int)
 })
 
-export function canLight(course: CourseId, model: typeof RunModel.Type) {
-  const target = beacons[course][model.lit]
-  return model.finishedAt === null && target !== undefined && Math.abs(model.x - target) <= 12
+export function lampTarget(course: CourseId, model: typeof RunModel.Type) {
+  const x = beacons[course][model.lit]
+  if (model.finishedAt !== null || x === undefined) return undefined
+  return { x, inReach: Math.abs(model.x - x) <= 12 }
 }
 ```
 
@@ -49,7 +52,7 @@ Read [A first scene](https://arcadekit.dev/guides/scene/) and [Load assets](http
 
 - Use a control for a value sampled every tick. Name it for the player's intent so the same rule works with a keyboard, gamepad or touchscreen.
 - Use an action for a discrete request. Name it with a verb. List every condition that could refuse it. Give each rejection a reason and enough data to explain it to the player.
-- Name an event in the past tense. Include the result that later systems, policies or views need. A continuous change can update the model directly when nothing needs to observe an event.
+- Name an event in the past tense. Include the result that later systems, policies or views need. For continuous motion, return the updated model from `step`. Emit a fact when something significant happens, such as crossing a finish line.
 - Reserve invariants for states that should be impossible. A missed jump or a refused move is ordinary play. Test that the player can recover from it.
 
 Here `LightBeacon` is the request, `OutOfReach` and `RunClosed` are refusals, and `BeaconLit` is the fact. The last accepted press also records `RunEnded`. The [campaign](./runtime.md) listens for that fact to enter results and [save the best time](./persistence.md). Neither the controls nor the view write a score.

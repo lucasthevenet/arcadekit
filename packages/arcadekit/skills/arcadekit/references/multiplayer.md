@@ -30,10 +30,10 @@ Read [Local multiplayer](https://arcadekit.dev/guides/input/).
 For prediction and rollback, `Multiplayer.define` from `arcadekit/multiplayer` takes one `Game.fromScene` game and a fixed player roster. Keep menus, changing rosters and loading outside that match. Share the same versions of the scene, input protocol and simulation data.
 
 1. Define `players`, the per-player `input` layout, a `build` ID and a `batch` function. Turn per-player samples into the scene's inputs and actions in the supplied player order. For one-shot requests declare a `command` schema.
-2. Open `Multiplayer.host(definition, props, options)` in an Effect scope. Give each live run a unique `match` ID. Bootstrap each `Multiplayer.client(definition, player, snapshot)` from `yield* host.snapshot`.
-3. A client calls `yield* client.step(submission)`, renders the prediction and sends the result's `packet`. Pass it to `host.receive(player, packet)` using identity from the authenticated connection.
+2. Open `yield* Multiplayer.host(definition, props, options)` in an Effect scope. Give each live run a unique `match` ID. Bootstrap each `yield* Multiplayer.client(definition, player, snapshot)` from `yield* host.snapshot`.
+3. A client calls `yield* client.step(submission)`, renders the prediction and sends the result's `packet`. Pass it to `yield* host.receive(player, packet)` using identity from the authenticated connection.
 4. Drive predictions with `yield* host.step()`. Keep `batch` and `predict` pure. Missing input holds the previous sample by default. Commands never repeat automatically. Late changes can replace unconfirmed ticks.
-5. Finalize each tick with `yield* host.confirm()`. Send the returned packet to every client, including the sender. Apply it with `client.receive(packet)` and read the corrected state. Use `session.frames` for final receipts. Only the host runs authority policies on confirmation.
+5. Finalize each tick with `yield* host.confirm()`. Send the returned packet to every client, including the sender. Apply it with `yield* client.receive(packet)` and read the corrected state. Use `session.frames` for final receipts. Only the host runs authority policies on confirmation.
 
 The online mode shares [the run rules](./building-blocks.md) with the solo campaign. The server assigns roles. Only the pilot's steering and the keeper's lamp commands reach the scene. Players cannot send `CloseCourse` or claim that a beacon was lit.
 
@@ -57,7 +57,9 @@ export const Online = Multiplayer.define(Game.fromScene(Run), {
 })
 ```
 
-Keep one driver per session. Stop prediction at `WindowExceeded` and let confirmations catch up. On divergence, compare build, seed, content and tick inputs. Recover from a trusted host snapshot.
+This match shares the scene, while the [campaign's local record policy](./runtime.md) stays in the solo game. For online awards, attach a policy to the authority's game and identify recipients from the authenticated roster. A predicted clear can still be rolled back.
+
+Use one driver per session. In a browser client, sample the local role's controls with `BrowserInput.open` from `arcadekit/browser` and pass them to `client.step`. Starting `BrowserHost.run` would open a separate local game. Stop prediction at `WindowExceeded` and let confirmations catch up. On divergence, compare build, seed, content and tick inputs. Recover from a trusted host snapshot.
 
 To exercise rollback, let the authority predict no movement on tick one. Deliver the pilot's input before confirmation. The keeper should now see the boat at 42 instead of 40.
 

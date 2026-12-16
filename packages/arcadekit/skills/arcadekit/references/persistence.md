@@ -75,10 +75,10 @@ export const recordBest = (course: CourseId, ticks: number) => Effect.gen(functi
     slot: course, expectedRevision: prior?.revision ?? 0,
     value: { bestTicks: ticks, showGhost: prior?.value.showGhost ?? true }
   })
-})
+}).pipe(Effect.retry({ times: 2, while: error => error instanceof Save.Conflict }))
 ```
 
-If two writers race, retry the comparison with the latest record on `Save.Conflict`. Keep retries bounded and surface other storage failures.
+Retry the whole read and comparison on `Save.Conflict`. Repeating the write alone would reuse a stale revision and could miss a better time set in another tab. After two retries, or for any other storage error, the [campaign policy](./runtime.md) handles the failure.
 
 ## Record and inspect a run
 
