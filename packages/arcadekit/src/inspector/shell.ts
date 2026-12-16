@@ -1,3 +1,5 @@
+import { logo } from "./assets.js"
+
 const paths = {
   pause: "M8 5v14M16 5v14",
   play: "M6 4l13 8-13 8z",
@@ -21,8 +23,7 @@ export function icon(name: keyof typeof paths) {
     <path d="${paths[name]}"/></svg>`
 }
 
-const mark = `<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" class="mark">
-  <path d="M8 3h8v4h4v5h3v9h-6v-5H7v5H1v-9h3V7h4zm0 5v5h8V8z" fill-rule="evenodd"/></svg>`
+const mark = `<span aria-hidden="true" class="mark">${logo}</span>`
 
 const button = (id: keyof typeof paths, title: string) =>
   `<button class="icon" id="${id}" aria-label="${title}" title="${title}">${icon(id)}</button>`

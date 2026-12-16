@@ -11,7 +11,7 @@ const bundle = await build({ entryPoints: ["test/inspector.browser.ts"], bundle:
 
 async function setup(browser, example) {
   const errors = []
-  const page = await browser.newPage()
+  const page = await browser.newPage({ offline: true })
   page.setDefaultTimeout(4000)
   page.on("pageerror", e => errors.push(e.message))
   await page.setContent("<style>button{display:none}body{background:#cfd8e7}</style>")
@@ -33,6 +33,28 @@ async function setup(browser, example) {
   }
   return { page, ui, click, tick, advance, scrub, dispose }
 }
+
+test("the launcher and panel render the docs branding offline", async ({ browser }) => {
+  const { page, ui, click, dispose } = await setup(browser, "rink")
+  const mark = await readFile("apps/docs/public/mark.svg", "utf8")
+  const checkMark = async selector => {
+    const svg = ui.locator(selector + " .mark svg")
+    await svg.waitFor()
+    assert.ok(await svg.evaluate((element, source) =>
+      element.isEqualNode(new DOMParser().parseFromString(source, "image/svg+xml").documentElement), mark))
+  }
+  await checkMark("#launcher")
+  await page.setViewportSize({ width: 320, height: 600 })
+  await click("launcher")
+  await checkMark("header")
+  const loaded = await ui.locator("main").evaluate(async panel => {
+    const fonts = await panel.ownerDocument.fonts.ready
+    return [...fonts].filter(font => font.status === "loaded").map(font => font.family).sort()
+  })
+  assert.deepEqual(loaded, ["Geist Variable", "Jersey 10", "JetBrains Mono Variable"])
+  assert.ok(await ui.locator("header").evaluate(el => el.scrollWidth === el.clientWidth))
+  await dispose()
+})
 
 test("scrub and export a recorded scene", async ({ browser }) => {
   const { page, ui, click, tick, advance, scrub, dispose } = await setup(browser, "rink")

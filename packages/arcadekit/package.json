@@ -177,13 +177,16 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node scripts/inspector-assets.mjs",
     "prepack": "pnpm run build"
   },
   "peerDependencies": {
     "effect": "^4.2.1"
   },
   "devDependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource/jersey-10": "5.3.1",
     "effect": "4.2.1"
   }
 }

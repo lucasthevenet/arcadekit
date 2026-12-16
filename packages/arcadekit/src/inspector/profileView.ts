@@ -1,5 +1,6 @@
 import type { overlay } from "./collisionOverlay.js"
 import type { Frame, Network, Report, Tick } from "./Profiler.js"
+import { accent, green } from "./styles.js"
 
 const ms = (n: number | null | undefined) => n == null ? "—" : n.toFixed(2) + " ms"
 function bytes(n: number | undefined) {
@@ -66,13 +67,13 @@ export function profileView(
     const height = (value: number) => Math.max(ratio * 1.5, h * value / scale)
     for (const [i, b] of bars.entries()) {
       if (b.value !== null) {
-        ctx.fillStyle = mode === "Ticks" ? "#65e6bc" : "#8d98ff"
+        ctx.fillStyle = accent
         if (budget !== undefined && b.value > budget) ctx.fillStyle = "#ff9778"
         const y = height(b.value)
         ctx.fillRect(i * step, h - y, width, y)
       }
       if (b.part) {
-        ctx.fillStyle = "#65e6bc"
+        ctx.fillStyle = green
         ctx.fillRect(i * step, h - height(b.part), width, height(b.part))
       }
     }
