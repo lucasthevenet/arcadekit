@@ -6,7 +6,5 @@ export * as Joint from "./Joint.js"
 export * as Groups from "../internal/physics/Groups.js"
 /** Connect the 3D physics simulation to world components and contact events. */
 export * as Physics3D from "./Physics3D.js"
-/** Provide the Rapier engine required by a scene that simulates three-dimensional rigid bodies. */
-export * as Rapier3D from "./Rapier3D.js"
 /** Define a collider from a primitive or compose several shapes with local offsets and orientations. */
 export * as Shape from "./Shape.js"

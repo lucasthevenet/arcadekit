@@ -1,6 +1,7 @@
 import * as Context from "effect/Context"
 import type * as Schema from "effect/Schema"
-import * as Physics from "../internal/physics/definition.js"
+import type * as Physics from "../physics/Physics.js"
+import { settings } from "../internal/physics/definition.js"
 import type * as System from "../ecs/System.js"
 import type * as Body from "./Body.js"
 import type * as Shape from "./Shape.js"
@@ -23,12 +24,12 @@ export interface Options {
 }
 
 export function define({ gravity = { x: 0, y: -9.81 }, substeps = 1, events = false }: Options = {}) {
-  Physics.settings([gravity.x, gravity.y], substeps)
+  settings([gravity.x, gravity.y], substeps)
   return Object.freeze({ gravity: Object.freeze({ x: gravity.x, y: gravity.y }), substeps, events })
 }
 export type Definition = ReturnType<typeof define>
 
-export { Contact, type Filter } from "../internal/physics/definition.js"
+export { Contact, type Filter } from "../physics/Physics.js"
 export type Hit = Physics.Hit<Vector>
 export type Manifold = Physics.Manifold<Vector>
 export type CharacterOptions = Physics.CharacterOptions<Vector>

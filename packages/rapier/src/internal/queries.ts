@@ -1,9 +1,8 @@
 import * as Option from "effect/Option"
-import type { Ref } from "../../ecs/Entity.js"
-import { freeze } from "../data.js"
+import type { Entity } from "arcadekit/ecs"
+import { Physics } from "arcadekit/physics"
 import type { Binding } from "./bodies.js"
 import { compare } from "./contacts.js"
-import type { Filter, Hit, Manifold } from "./definition.js"
 
 interface Lookup {
   readonly colliders: ReadonlyMap<number, Binding>
@@ -23,7 +22,7 @@ export function finite(n: number): number {
 }
 
 export function gather(solver: Lookup, visit: (add: (c: Collider) => boolean) => void) {
-  const found: Ref[] = []
+  const found: Entity.Ref[] = []
   visit(c => {
     found.push(solver.colliders.get(c.handle)!.entity)
     return true
@@ -35,7 +34,7 @@ export function queryTools<V>(
   vector: (v: V, flipped?: boolean) => V,
   flags: { readonly EXCLUDE_SOLIDS: number; readonly EXCLUDE_SENSORS: number }
 ) {
-  function filters({ colliders }: Lookup, { exclude, sensors, groups }: Filter = {}) {
+  function filters({ colliders }: Lookup, { exclude, sensors, groups }: Physics.Filter = {}) {
     if (groups !== undefined && (!Number.isInteger(groups) || groups < 0 || groups > 0xffff_ffff)) {
       throw new RangeError("Invalid collision groups")
     }
@@ -45,9 +44,9 @@ export function queryTools<V>(
     return [mask, groups, undefined, undefined, include] as const
   }
 
-  function hit(solver: Lookup, collider: Collider, distance: number, point: V, normal: V): Option.Option<Hit<V>> {
+  function hit(solver: Lookup, collider: Collider, distance: number, point: V, normal: V): Option.Option<Physics.Hit<V>> {
     const link = solver.colliders.get(collider.handle)!
-    return Option.some(freeze({
+    return Option.some(Physics.freeze({
       entity: link.entity, sensor: !!link.config.sensor, point: vector(point), normal: vector(normal), distance
     }))
   }
@@ -57,14 +56,14 @@ export function queryTools<V>(
     visit: (world: W, a: number, b: number, f: (m: Contacts<V>, flipped: boolean) => void) => void
   ) {
     let byIndex: Map<number, Binding> | undefined
-    return (a: Ref, b: Ref): readonly Manifold<V>[] => {
+    return (a: Entity.Ref, b: Entity.Ref): readonly Physics.Manifold<V>[] => {
       const { world, colliders } = read()
       byIndex ??= new Map(Array.from(colliders.values(), link => [link.entity.index, link]))
       const left = byIndex.get(a.index)
       const right = byIndex.get(b.index)
       if (!left || !right || left === right || compare(a, left.entity) || compare(b, right.entity) ||
           left.config.sensor || right.config.sensor) return Object.freeze([])
-      const result: Manifold<V>[] = []
+      const result: Physics.Manifold<V>[] = []
       visit(world, left.collider, right.collider, (m, flipped) => {
         if (!m.numContacts()) return
         const n = m.normal()
@@ -78,7 +77,7 @@ export function queryTools<V>(
         }
         result.push({ normal, impulse, points })
       })
-      return freeze(result)
+      return Physics.freeze(result)
     }
   }
   return { filters, hit, manifolds }

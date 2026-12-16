@@ -1,5 +1,5 @@
 import * as Equal from "effect/Equal"
-import type { Entity, Ref } from "../../ecs/Entity.js"
+import type { Entity } from "arcadekit/ecs"
 
 /** The shared layer needs only collision metadata. Geometry and motion stay in the dimensional adapters. */
 export interface Material {
@@ -8,7 +8,7 @@ export interface Material {
 }
 
 export interface Binding<B extends Material = Material> {
-  readonly entity: Ref
+  readonly entity: Entity.Ref
   readonly config: B
   readonly body: number
   readonly collider: number
@@ -24,7 +24,7 @@ interface Rows<Row> {
 }
 
 /** Remove stale bodies before creating replacements, always in ECS slot order. */
-export function reconcile<B extends Material, Row extends { readonly entity: Entity; readonly body: B }>(
+export function reconcile<B extends Material, Row extends { readonly entity: Entity.Entity; readonly body: B }>(
   previous: readonly Binding<B>[], rows: Rows<Row>,
   remove: (link: Binding<B>) => void,
   update: (row: Row, prior: Binding<B> | undefined) => Binding<B>

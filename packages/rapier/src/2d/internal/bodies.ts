@@ -1,15 +1,12 @@
 import R from "@dimforge/rapier2d-compat"
-import * as Entity from "../../ecs/Entity.js"
-import * as Query from "../../ecs/Query.js"
-import * as Body from "../Body.js"
-import * as Groups from "../../internal/physics/Groups.js"
-import { reconcile, type Binding as Link } from "../../internal/physics/bodies.js"
-import type * as Shape from "../Shape.js"
-import type * as Joint from "../Joint.js"
-import { connect } from "../../internal/physics/joints.js"
-import * as Vec2 from "../../math/Vec2.js"
+import { Entity, Query } from "arcadekit/ecs"
+import { Vec2 } from "arcadekit/math"
+import { Body, Groups, type Joint, type Shape } from "arcadekit/physics2d"
+import { reconcile, type Binding as Link } from "../../internal/bodies.js"
+import { connect } from "../../internal/joints.js"
 
-export const bodies = Query.make({
+type Parts = typeof Body.parts
+export const bodies: Query.Query<Pick<Parts, "body">, Omit<Parts, "body">, never> = Query.make({
   read: { body: Body.Config },
   write: { pose: Body.Pose, velocity: Body.Velocity, impulse: Body.Impulse }
 })

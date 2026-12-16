@@ -3,7 +3,7 @@ title: "Joints and character movement"
 topics: [physics2d, physics3d]
 ---
 
-Both Rapier adapters export `Joint` alongside `Body` and `Shape`. Declare joints on the child body. The parent is an ECS reference, including its generation. Anchors use each body's local space and default to the origin.
+Both `arcadekit/physics2d` and `arcadekit/physics3d` export `Joint` alongside `Body` and `Shape`. Declare joints on the child body. The parent is an ECS reference, including its generation. Anchors use each body's local space and default to the origin.
 
 ```ts
 import { Body, Joint, Shape } from "arcadekit/physics2d"

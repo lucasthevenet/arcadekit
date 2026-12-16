@@ -18,6 +18,7 @@
   "references": [
     { "path": "packages/arcadekit" },
     { "path": "packages/pixi" },
+    { "path": "packages/rapier" },
     { "path": "packages/three" },
     { "path": "packages/vgpu" }
   ]

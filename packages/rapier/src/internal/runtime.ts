@@ -1,9 +1,8 @@
 import type * as Schema from "effect/Schema"
-import { PhysicsDebug, type Geometry } from "../world.js"
+import { Physics } from "arcadekit/physics"
 import type { Binding, Material, Solver } from "./bodies.js"
 import { frames, restore, type Snapshot, type World } from "./checkpoint.js"
 import { collect, type Queue } from "./contacts.js"
-import type { Contact } from "./definition.js"
 
 /** Cache WASM initialization across scopes, allowing a failed import or init to be retried. */
 export function initialize(engine: { init(): Promise<void>; version(): string }) {
@@ -57,22 +56,19 @@ export function runtime<W extends World, Q extends Queue, B extends Material, Ro
   } finally {
     initial.free()
   }
-  type Frame = Queries & { readonly contacts: readonly Contact[] }
+  type Frame = Queries & { readonly contacts: readonly Physics.Contact[] }
   const { resource, wrap, unwrap } = frames<B, Frame, Name>(
     adapter.name, adapter.version, JSON.stringify(config), adapter.schema, empty, read,
     snapshot => ({ contacts: snapshot.contacts, ...adapter.queries(() => read(snapshot)) })
   )
   // Keep diagnostics off the schema and the hot path. Historical geometry is
   // requested lazily through the same snapshot cache as ordinary scene queries.
-  const frame: typeof resource = Object.freeze({
-    ...resource,
-    [PhysicsDebug](value: unknown): Geometry {
-      const snapshot = unwrap(value as Frame)
-      return {
-        dimension: adapter.dimension, bytes: snapshot.bytes.byteLength, bodies: snapshot.links.length,
-        contacts: snapshot.contacts.reduce((count, c) => count + Number(c.phase !== "end"), 0),
-        lines: () => read(snapshot).world.debugRender().vertices
-      }
+  const frame = Physics.withDiagnostics(resource, value => {
+    const snapshot = unwrap(value)
+    return {
+      dimension: adapter.dimension, bytes: snapshot.bytes.byteLength, bodies: snapshot.links.length,
+      contacts: snapshot.contacts.reduce((count, c) => count + Number(c.phase !== "end"), 0),
+      lines: () => read(snapshot).world.debugRender().vertices
     }
   })
   const queue = adapter.queue()

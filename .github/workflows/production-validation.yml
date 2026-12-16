@@ -78,7 +78,7 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run build:core
+      - run: pnpm run build:physics
       - name: Install Playwright browsers
         id: install
         run: |

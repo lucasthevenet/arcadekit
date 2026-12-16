@@ -1,6 +1,6 @@
 # Arcadekit
 
-Arcadekit is a TypeScript toolkit for web games built on Effect 4. This repository contains the 1.0 alpha. The core and three optional renderers ship as separate ESM packages.
+Arcadekit is a TypeScript toolkit for web games built on Effect 4. This repository contains the 1.0 alpha. The core, three optional renderers and Rapier physics adapter ship as separate ESM packages.
 
 For game development, see the [tutorial](apps/docs/src/content/docs/start.mdx) and [guides](apps/docs/src/content/docs/guides/). For upcoming work, see the [roadmap](ROADMAP.md).
 
@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm test
 ```
 
-`pnpm test` builds all four packages, checks the TypeScript contracts and runs the Vitest unit suite in Node. For a faster iteration on the core, rebuild it and run a single test file.
+`pnpm test` builds all five library packages, checks the TypeScript contracts and runs the Vitest unit suite in Node. For a faster iteration on the core, rebuild it and run a single test file.
 
 ```sh
 pnpm run build:core
@@ -26,6 +26,7 @@ pnpm exec vitest run --project unit test/race.test.ts
 | --- | --- |
 | [packages/arcadekit](packages/arcadekit/) | Core library, public entry points and optional integrations |
 | [packages/pixi](packages/pixi/), [packages/three](packages/three/), [packages/vgpu](packages/vgpu/) | Renderer adapters and their peer dependencies |
+| [packages/rapier](packages/rapier/) | Rapier engines for 2D and 3D physics |
 | [test](test/) | Type contracts, unit tests, browser tests and end-to-end tests |
 | [examples](examples/README.md) | Runnable fixtures and instructions for checking behavior manually |
 | [bench](bench/) | Benchmarks for individual subsystems |
@@ -53,9 +54,9 @@ Use `pnpm run docs:build` to check links, symbols and packaged assets. Run `pnpm
 
 ## Try a pull request
 
-The [PR snapshots workflow](.github/workflows/snapshot.yml) publishes the core and all three renderers to [pkg.pr.new](https://pkg.pr.new/) when a PR opens, reopens or receives new commits. The [pkg.pr.new GitHub App](https://github.com/apps/pkg-pr-new) updates one PR comment with install links pinned to the latest successful commit. This requires no npm token or release.
+The [PR snapshots workflow](.github/workflows/snapshot.yml) publishes the core and all adapters to [pkg.pr.new](https://pkg.pr.new/) when a PR opens, reopens or receives new commits. The [pkg.pr.new GitHub App](https://github.com/apps/pkg-pr-new) updates one PR comment with install links pinned to the latest successful commit. This requires no npm token or release.
 
-In your game project, copy the core install command from the comment. If you use a renderer, install it with the core from the same commit. The workflow summary includes a command for each pair. For example, replace `COMMIT_SHA` with the PR head commit to try Three.js.
+In your game project, copy the core install command from the comment. If you use an adapter, install it with the core from the same commit. The workflow summary includes a command for each pair. For example, replace `COMMIT_SHA` with the PR head commit to try Three.js.
 
 ```sh
 pnpm add https://pkg.pr.new/lucasthevenet/arcadekit/arcadekit@COMMIT_SHA \
@@ -70,10 +71,10 @@ For `@arcadekit/vgpu`, the summary uses `pnpm add --ignore-scripts` to skip the 
 
 For a change that should ship, run `pnpm changeset`, select the affected packages and commit the generated Markdown file with your code. Check the proposed versions with `pnpm changeset status --verbose`. Documentation and test changes can skip this step.
 
-The [npm release workflow](.github/workflows/release.yml) opens or updates a **Release Arcadekit** pull request on `main`. Review its versions and changelogs. Merging it publishes the tested packages to npm. The four packages share a version and currently use the `alpha` distribution tag.
+The [npm release workflow](.github/workflows/release.yml) opens or updates a **Release Arcadekit** pull request on `main`. Review its versions and changelogs. Merging it publishes the tested packages to npm. All published packages share a version and currently use the `alpha` distribution tag.
 
 See the [release guide](.changeset/README.md) for publishing credentials, retries and the transition to stable releases.
 
 ## Build and pack
 
-Use `pnpm run build` for all packages or `pnpm run build:core` for the core alone. To test the published package layout locally, run `pnpm --filter arcadekit pack` for one tarball or `pnpm --filter './packages/*' pack` for all four. Each package builds before packing.
+Use `pnpm run build` for all packages or `pnpm run build:core` for the core alone. To test the published package layout locally, run `pnpm --filter arcadekit pack` for one tarball or `pnpm --filter './packages/*' pack` for all packages. Each package builds before packing.

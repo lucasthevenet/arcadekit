@@ -1,14 +1,13 @@
 import * as Schema from "effect/Schema"
 import * as SchemaGetter from "effect/SchemaGetter"
-import * as Resource from "../../ecs/Resource.js"
-import { freeze } from "../data.js"
+import { Resource } from "arcadekit/ecs"
+import { Physics } from "arcadekit/physics"
 import type { Binding, Material, Solver } from "./bodies.js"
-import { Contact, ref } from "./definition.js"
 
 export interface Snapshot<B extends Material> {
   readonly bytes: Uint8Array
   readonly links: readonly Binding<B>[]
-  readonly contacts: readonly Contact[]
+  readonly contacts: readonly Physics.Contact[]
 }
 
 export interface World {
@@ -59,12 +58,12 @@ export function restore<W extends World, B extends Material>(
 }
 
 /** Snapshots own private binary data. Only explicit scene checkpoints pay for Base64. */
-export function frames<B extends Material, F extends { readonly contacts: readonly Contact[] }, const N extends string>(
+export function frames<B extends Material, F extends { readonly contacts: readonly Physics.Contact[] }, const N extends string>(
   name: N, version: string, settings: string, config: Schema.Codec<B>, empty: Snapshot<B>,
   validate: (snapshot: Snapshot<B>) => void, create: (snapshot: Snapshot<B>) => F
 ) {
-  const link = Schema.Struct({ entity: ref, config, body: Schema.Finite, collider: Schema.Finite })
-  const metadata = { links: Schema.Array(link), contacts: Schema.Array(Contact) }
+  const link = Schema.Struct({ entity: Physics.entityRef, config, body: Schema.Finite, collider: Schema.Finite })
+  const metadata = { links: Schema.Array(link), contacts: Schema.Array(Physics.Contact) }
   const encodeMetadata = Schema.encodeSync(Schema.Struct(metadata))
 
   // Detect damaged binary data or entity mappings before deserialization.
@@ -84,7 +83,7 @@ export function frames<B extends Material, F extends { readonly contacts: readon
     return snapshot
   }
   function wrap(snapshot: Snapshot<B>) {
-    const frame = freeze(create(snapshot))
+    const frame = Physics.freeze(create(snapshot))
     snapshots.set(frame, snapshot)
     return frame
   }
@@ -97,7 +96,7 @@ export function frames<B extends Material, F extends { readonly contacts: readon
   const codec = wire.pipe(Schema.decodeTo(frame, {
     decode: SchemaGetter.transform((data: typeof wire.Type) => {
       if (!data.bytes.length || checksum(data) !== data.checksum) throw new TypeError("Corrupt Rapier data")
-      const snapshot: Snapshot<B> = { bytes: data.bytes, links: freeze(data.links), contacts: data.contacts }
+      const snapshot: Snapshot<B> = { bytes: data.bytes, links: Physics.freeze(data.links), contacts: data.contacts }
       validate(snapshot)
       return wrap(snapshot)
     }),

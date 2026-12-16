@@ -15,7 +15,10 @@ function entryPoints() {
     const dir = join(packages, basename(pkg.name))
     for (const [key, target] of Object.entries(pkg.exports)) {
       const specifier = pkg.name + key.slice(1)
-      const topic = specifier === "arcadekit" ? "core" : basename(specifier)
+      // Keep scoped subpaths under their package, e.g. rapier/2d.
+      const topic = pkg.name === "arcadekit"
+        ? (key === "." ? "core" : key.slice(2))
+        : basename(pkg.name) + key.slice(1)
       entries.set(resolve(dir, target.types.replace("./dist/", "./src/").replace(/\.d\.ts$/, ".ts")), { specifier, topic })
     }
   }

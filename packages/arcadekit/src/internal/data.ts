@@ -1,5 +1,6 @@
 /** State consists of immutable records, arrays and scalars. Avoid traversing shared subtrees twice. */
 const frozen = new WeakSet<object>()
+/** Recursively freeze scene data in place. Mutable containers such as maps and typed arrays are rejected. */
 export function freeze<A>(value: A): A {
   if (value && typeof value === "object" && !frozen.has(value)) {
     if (value instanceof Map || value instanceof Set || value instanceof Date || ArrayBuffer.isView(value) ||

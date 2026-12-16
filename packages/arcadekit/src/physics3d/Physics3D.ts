@@ -1,6 +1,7 @@
 import * as Context from "effect/Context"
 import type * as Schema from "effect/Schema"
-import * as Physics from "../internal/physics/definition.js"
+import type * as Physics from "../physics/Physics.js"
+import { settings } from "../internal/physics/definition.js"
 import type * as System from "../ecs/System.js"
 import type * as Body from "./Body.js"
 import type * as Shape from "./Shape.js"
@@ -13,7 +14,7 @@ export type Pose = Body.Pose | (Vector & { readonly rotation?: Quat.Quat })
 
 export interface Options {
   readonly gravity?: Vector
-  /** Typical dynamic body size in metres, used for Rapier's solver tolerances. Defaults to 1. */
+  /** Typical dynamic body size in metres, used for solver tolerances. Defaults to 1. */
   readonly lengthUnit?: number
   /** Equal solver steps per simulation tick. Defaults to one. */
   readonly substeps?: number
@@ -22,7 +23,7 @@ export interface Options {
 }
 
 export function define({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1, substeps = 1, events = false }: Options = {}) {
-  Physics.settings([gravity.x, gravity.y, gravity.z], substeps)
+  settings([gravity.x, gravity.y, gravity.z], substeps)
   if (!Number.isFinite(lengthUnit) || !Number.isFinite(Math.fround(lengthUnit)) || Math.fround(lengthUnit) <= 0) {
     throw new RangeError("Expected a positive finite length unit")
   }
@@ -34,7 +35,7 @@ export function define({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1, sub
 }
 export type Definition = ReturnType<typeof define>
 
-export { Contact, type Filter } from "../internal/physics/definition.js"
+export { Contact, type Filter } from "../physics/Physics.js"
 export type Hit = Physics.Hit<Vector>
 export type Manifold = Physics.Manifold<Vector>
 export type CharacterOptions = Physics.CharacterOptions<Vector>

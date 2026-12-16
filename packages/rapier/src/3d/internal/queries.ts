@@ -1,37 +1,34 @@
 import R from "@dimforge/rapier3d-compat"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import type { Solver } from "../../internal/physics/bodies.js"
-import { finite, gather, queryTools } from "../../internal/physics/queries.js"
-import { character } from "../../internal/physics/character.js"
-import * as Quat from "../../math/Quat.js"
-import * as Vec3 from "../../math/Vec3.js"
-import * as Body from "../Body.js"
-import type { Frame, Pose, Vector } from "../Physics3D.js"
-import * as Shape from "../Shape.js"
+import { Quat, Vec3 } from "arcadekit/math"
+import { Body, type Physics3D, Shape } from "arcadekit/physics3d"
+import type { Solver } from "../../internal/bodies.js"
+import { finite, gather, queryTools } from "../../internal/queries.js"
+import { character } from "../../internal/character.js"
 import { geometry, type Binding } from "./bodies.js"
 
 const validShape = Schema.decodeUnknownSync(Shape.schema, { onExcessProperty: "error" })
 const { filters, hit, manifolds } = queryTools(vector, R.QueryFilterFlags)
 
-function vector(v: Vector, flipped = false): Vector {
+function vector(v: Physics3D.Vector, flipped = false): Physics3D.Vector {
   return flipped ? { x: -v.x, y: -v.y, z: -v.z } : { x: finite(v.x), y: finite(v.y), z: finite(v.z) }
 }
 
-function unit(v: Vector, distance: number) {
+function unit(v: Physics3D.Vector, distance: number) {
   const direction = Vec3.normalize(vector(v))
   if (direction === Vec3.zero || finite(distance) < 0) throw new RangeError("Expected a direction and a nonnegative distance")
   return direction
 }
 
-function rotation(pose: Pose) {
+function rotation(pose: Physics3D.Pose) {
   return "qw" in pose ? Body.rotation(pose) : Quat.normalize(pose.rotation ?? Quat.identity)
 }
 
 /** Capture a snapshot key, never an escaping live Rapier object. */
-export function queries(read: () => Solver<R.World, Binding["config"]>): Omit<Frame, "contacts"> {
+export function queries(read: () => Solver<R.World, Binding["config"]>): Omit<Physics3D.Frame, "contacts"> {
   return {
-    moveCharacter: character<Vector, R.Collider, R.World, Binding>(
+    moveCharacter: character<Physics3D.Vector, R.Collider, R.World, Binding>(
       read, vector, unit, R.QueryFilterFlags.EXCLUDE_SENSORS, (world, handle, offset, run) => {
         const controller = world.createCharacterController(offset)
         try {

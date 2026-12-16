@@ -1,6 +1,7 @@
 import type { Effect, Scope } from "effect"
 import { Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
-import { Body, Groups, Physics2D, Rapier2D, Shape } from "arcadekit/physics2d"
+import { Body, Groups, Physics2D, Shape } from "arcadekit/physics2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 
 declare const engine: Physics2D.Integration
 declare const ref: Entity.Ref

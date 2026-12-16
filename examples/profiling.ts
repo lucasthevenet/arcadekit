@@ -1,7 +1,8 @@
 import { Effect, Schema } from "effect"
 import { Action, Event, Scene, Tick } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
-import { Body, Rapier2D, Shape } from "arcadekit/physics2d"
+import { Body, Shape } from "arcadekit/physics2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 
 export const scores = [10, 25, 50, 100, 50, 25, 10]
 export const scale = 50

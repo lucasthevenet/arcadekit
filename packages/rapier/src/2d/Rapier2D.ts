@@ -1,8 +1,9 @@
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import * as Physics2D from "./Physics2D.js"
+import { Physics2D } from "arcadekit/physics2d"
 
+/** The 2D solver could not be loaded or initialized. Check the installed `@dimforge/rapier2d-compat` version. */
 export class InitializationError extends Data.TaggedError("RapierInitializationError")<{
   readonly cause: unknown
 }> {}
@@ -23,4 +24,20 @@ export function make(options: Physics2D.Options = {}) {
   )
 }
 
+/**
+ * Provide `Physics2D.Engine` for the lifetime of the program using this layer.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Physics2D } from "arcadekit/physics2d"
+ * import { Rapier2D } from "@arcadekit/rapier/2d"
+ *
+ * const program = Effect.gen(function*() {
+ *   const engine = yield* Physics2D.Engine
+ *   return engine.frame.name
+ * })
+ * export const run = program.pipe(Effect.provide(Rapier2D.layer({ substeps: 2 })))
+ * ```
+ */
 export const layer = (options: Physics2D.Options = {}) => Layer.effect(Physics2D.Engine, make(options))

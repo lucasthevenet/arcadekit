@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
-import { Rapier2D } from "arcadekit/physics2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 import { bellWalk } from "../examples/constraints.ts"
 
 await Effect.runPromise(Effect.gen(function*() {

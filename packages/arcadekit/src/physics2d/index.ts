@@ -6,7 +6,5 @@ export * as Joint from "./Joint.js"
 export * as Groups from "../internal/physics/Groups.js"
 /** Register the systems that step the 2D physics world and report contacts to the simulation. */
 export * as Physics2D from "./Physics2D.js"
-/** Provide the Rapier engine required by a scene that simulates two-dimensional rigid bodies. */
-export * as Rapier2D from "./Rapier2D.js"
 /** Specify the geometry of a circle, box or capsule in metres. */
 export * as Shape from "./Shape.js"

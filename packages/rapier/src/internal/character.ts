@@ -1,9 +1,8 @@
 import * as Option from "effect/Option"
-import { freeze } from "../data.js"
+import type { Entity } from "arcadekit/ecs"
+import { Physics } from "arcadekit/physics"
 import type { Binding } from "./bodies.js"
 import { compare } from "./contacts.js"
-import type { CharacterMotion, CharacterOptions } from "./definition.js"
-import type { Ref } from "../../ecs/Entity.js"
 import { finite } from "./queries.js"
 
 interface Collider { readonly handle: number }
@@ -33,10 +32,10 @@ function slope(n: number) {
 export function character<V, C extends Collider, W, B extends Binding<{ kind: string; groups?: number }>>(
   read: () => { world: W; colliders: ReadonlyMap<number, B> },
   vector: (v: V) => V, unit: (v: V, distance: number) => V, excludeSensors: number,
-  use: (world: W, handle: number, offset: number, run: (controller: Controller<V, C>, collider: C) => CharacterMotion<V>) => CharacterMotion<V>
+  use: (world: W, handle: number, offset: number, run: (controller: Controller<V, C>, collider: C) => Physics.CharacterMotion<V>) => Physics.CharacterMotion<V>
 ) {
   let byIndex: Map<number, B> | undefined
-  return (entity: Ref, desired: V, options: CharacterOptions<V> = {}): Option.Option<CharacterMotion<V>> => {
+  return (entity: Entity.Ref, desired: V, options: Physics.CharacterOptions<V> = {}): Option.Option<Physics.CharacterMotion<V>> => {
     const { world, colliders } = read()
     byIndex ??= new Map(Array.from(colliders.values(), b => [b.entity.index, b]))
     const body = byIndex.get(entity.index)
@@ -63,7 +62,7 @@ export function character<V, C extends Collider, W, B extends Binding<{ kind: st
           entity: colliders.get(hit.collider.handle)!.entity, normal: vector(hit.normal1), point: vector(hit.witness1)
         })
       }
-      return freeze({ movement: vector(controller.computedMovement()), grounded: controller.computedGrounded(), collisions })
+      return Physics.freeze({ movement: vector(controller.computedMovement()), grounded: controller.computedGrounded(), collisions })
     }))
   }
 }
