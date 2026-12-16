@@ -36,5 +36,6 @@ export const sections = {
 } as const
 
 export const guides = Object.values(sections).flat()
+export const domain = "arcadekit.dev"
 export const repository = "https://github.com/lucasthevenet/arcadekit"
 export const sourceRoot = repository + "/blob/" + (process.env.GITHUB_SHA || "remake/effect-core")
