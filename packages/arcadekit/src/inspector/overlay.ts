@@ -25,7 +25,9 @@ export function overlay(
   const main = doc.querySelector("main")!
   const filters = doc.querySelector<HTMLElement>(".filters")!
   const cursor = doc.querySelector<HTMLInputElement>("#cursor")!
-  const corner = doc.querySelector<HTMLSelectElement>("#position")!
+  const corner = button("position")
+  const corners = el("corners")
+  const choices = [...corners.querySelectorAll("button")]
   corner.value = options.position ?? "BottomRight"
   let tab: Tab | "profile" = options.tab === "profile" && !profile ? "scenes" : options.tab ?? "scenes"
   let entries = log.entries()
@@ -49,6 +51,11 @@ export function overlay(
   })
 
   function place() {
+    for (const choice of choices) {
+      const selected = choice.value === corner.value
+      choice.setAttribute("aria-pressed", String(selected))
+      choice.autofocus = selected
+    }
     const top = corner.value.startsWith("Top")
     const left = corner.value.endsWith("Left")
     const box = frame.style
@@ -168,6 +175,7 @@ export function overlay(
   }
 
   function show(open: boolean) {
+    if (!open) corners.hidePopover()
     main.hidden = !open
     el("launcher").hidden = open
     place()
@@ -205,9 +213,30 @@ export function overlay(
 
   el("launcher").onclick = () => { show(true); el("pause").focus() }
   el("close").onclick = () => show(false)
-  corner.onchange = place
+  // The browser handles outside clicks inside the iframe. Dismiss on return to the game too.
+  doc.defaultView!.onblur = () => corners.hidePopover()
+  corners.addEventListener("focusout", event => {
+    const next = event.relatedTarget as Node | null
+    if (next && next !== corner && !corners.contains(next)) corners.hidePopover()
+  })
+  for (const [index, choice] of choices.entries()) {
+    choice.onclick = () => {
+      corner.value = choice.value
+      corners.hidePopover()
+      place()
+    }
+    choice.onkeydown = event => {
+      const row = index < 2 ? 0 : 2
+      const col = index % 2
+      const target = event.key === "ArrowLeft" ? row : event.key === "ArrowRight" ? row + 1 :
+        event.key === "ArrowUp" ? col : event.key === "ArrowDown" ? col + 2 : undefined
+      if (target === undefined) return
+      event.preventDefault()
+      choices[target]!.focus()
+    }
+  }
   doc.onkeydown = event => {
-    if (!main.hidden && event.key === "Escape") show(false)
+    if (!main.hidden && event.key === "Escape" && !corners.matches(":popover-open")) show(false)
   }
   for (const name of tabs) {
     el(name).onclick = () => { tab = name; panel.reset(); render() }

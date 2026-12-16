@@ -28,14 +28,14 @@ ${fontFaces}
 [hidden] { display: none !important }
 body { margin: 0; height: 100dvh; overflow: hidden }
 button, input, select { font: inherit; color: inherit; min-width: 0 }
-button, .icon {
+button {
   border: none; background: transparent; padding: 0; cursor: pointer; border-radius: 6px;
   display: inline-flex; gap: 6px; align-items: center; justify-content: center
 }
 svg { flex-shrink: 0 }
 button:disabled { opacity: .4; cursor: default }
-button:hover:where(:enabled), .icon:hover { background: #ffffff0e; color: var(--ink) }
-:focus-visible, label:focus-within { outline: 2px solid var(--accent); outline-offset: -2px }
+button:hover:where(:enabled) { background: #ffffff0e; color: var(--ink) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 #launcher {
   width: 100%; height: 100%; font-weight: 600; color: var(--ink); border-radius: 20px;
   gap: 8px; border: 1px solid var(--rim); background: var(--panel)
@@ -54,8 +54,18 @@ header { padding: 10px 12px 10px 16px; background: var(--panel); border-bottom: 
 header strong { font: 28px/.9 "Jersey 10", var(--sans); font-size-adjust: cap-height calc(750 / 1400) }
 .subtitle { margin-left: 2px }
 .subtitle, .muted, .arrow, .arity, #range, .scale, .icon, #rate { color: var(--muted) }
-.icon { width: 30px; height: 30px; position: relative }
-#position { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer }
+.icon { width: 30px; height: 30px }
+#corners {
+  inset: 46px 12px auto auto; margin: 0; padding: 6px; width: min(238px, 100% - 24px);
+  border-radius: 9px; border: 1px solid var(--rim); background: var(--panel); color: var(--text);
+  box-shadow: 0 6px 24px #05061980; font: 500 12px var(--sans)
+}
+#corners:popover-open { display: grid; grid-template-columns: 1fr 1fr; gap: 4px }
+#corners button { min-height: 38px; justify-content: flex-start; padding: 5px 8px }
+#position:has(+ :popover-open), #corners [aria-pressed=true] { background: var(--tint); color: var(--accent) }
+button[value=TopLeft] svg { transform: rotate(180deg) }
+button[value=TopRight] svg { transform: scaleY(-1) }
+button[value=BottomLeft] svg { transform: scaleX(-1) }
 #status {
   margin: 0 5px 0 auto; display: inline-flex; gap: 6px; align-items: center;
   font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .7px
@@ -188,6 +198,7 @@ footer button:hover:enabled { border-color: var(--accent); color: var(--accent) 
 }
 @media (max-height: 420px) {
   header, .transport, footer { padding-block: 4px }
+  #corners { top: 39px }
   .track { margin-top: 0 }
   nav button:not(.icon) { height: 32px }
 }
