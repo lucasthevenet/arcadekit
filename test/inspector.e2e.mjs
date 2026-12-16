@@ -11,7 +11,7 @@ const bundle = await build({ entryPoints: ["test/inspector.browser.ts"], bundle:
 
 async function setup(browser, example) {
   const errors = []
-  const page = await browser.newPage()
+  const page = await browser.newPage({ offline: true })
   page.setDefaultTimeout(4000)
   page.on("pageerror", e => errors.push(e.message))
   await page.setContent("<style>button{display:none}body{background:#cfd8e7}</style>")
@@ -33,6 +33,75 @@ async function setup(browser, example) {
   }
   return { page, ui, click, tick, advance, scrub, dispose }
 }
+
+test("the launcher and panel render the docs branding offline", async ({ browser }) => {
+  const { page, ui, click, dispose } = await setup(browser, "rink")
+  const mark = await readFile("apps/docs/public/mark.svg", "utf8")
+  const checkMark = async selector => {
+    const svg = ui.locator(selector + " .mark svg")
+    await svg.waitFor()
+    assert.ok(await svg.evaluate((element, source) =>
+      element.isEqualNode(new DOMParser().parseFromString(source, "image/svg+xml").documentElement), mark))
+  }
+  await checkMark("#launcher")
+  await page.setViewportSize({ width: 320, height: 600 })
+  await click("launcher")
+  await checkMark("header")
+  const loaded = await ui.locator("main").evaluate(async panel => {
+    const fonts = await panel.ownerDocument.fonts.ready
+    return [...fonts].filter(font => font.status === "loaded").map(font => font.family).sort()
+  })
+  assert.deepEqual(loaded, ["Geist Variable", "Jersey 10", "JetBrains Mono Variable"])
+  assert.ok(await ui.locator("header").evaluate(el => el.scrollWidth === el.clientWidth))
+  await dispose()
+})
+
+test("choose a corner and dismiss the picker without minimizing the inspector", async ({ browser }) => {
+  const { page, ui, click, dispose } = await setup(browser, "rink")
+  const position = ui.getByRole("button", { name: "Inspector position" })
+  const picker = ui.getByRole("group", { name: "Move to corner" })
+  const selected = picker.getByRole("button", { pressed: true })
+  await click("launcher")
+  await position.press("Enter")
+  assert.equal(await selected.innerText(), "Bottom right")
+  await page.keyboard.press("ArrowUp")
+  await page.keyboard.press("ArrowLeft")
+  await page.keyboard.press("Enter")
+  await picker.waitFor({ state: "hidden" })
+  const frame = page.locator("iframe")
+  const box = await frame.boundingBox()
+  assert.deepEqual([box.x, box.y], [12, 12])
+  await position.click()
+  assert.equal(await selected.innerText(), "Top left")
+  await page.keyboard.press("Escape")
+  await picker.waitFor({ state: "hidden" })
+  assert.ok(await position.isVisible())
+  await position.click()
+  await page.locator("canvas").focus()
+  await picker.waitFor({ state: "hidden" })
+  await click("close")
+  const launcher = await frame.boundingBox()
+  assert.deepEqual([launcher.x, launcher.y], [12, 12])
+  await dispose()
+})
+
+test("switch live profile views with one click across a refresh", async ({ browser }) => {
+  const { page, ui, click, tick, advance, dispose } = await setup(browser, "rink")
+  await click("launcher")
+  await click("profile")
+  await advance(0)
+  for (const [i, name] of ["Frames", "Memory", "Network", "Ticks"].entries()) {
+    const button = ui.getByRole("button", { name, exact: true })
+    await button.hover()
+    await page.mouse.down()
+    // Make the inspector display a new tick between the press and release.
+    await advance((i + 1) * 17)
+    await tick(i + 1)
+    await page.mouse.up()
+    assert.equal(await button.getAttribute("aria-pressed"), "true", name)
+  }
+  await dispose()
+})
 
 test("scrub and export a recorded scene", async ({ browser }) => {
   const { page, ui, click, tick, advance, scrub, dispose } = await setup(browser, "rink")
@@ -96,7 +165,8 @@ test("scrub and export a recorded scene", async ({ browser }) => {
   await click("clear")
   assert.equal((await page.evaluate(() => game.recording())).ticks.length, 0)
   assert.equal((await page.evaluate(() => game.profile())).frames.length, 0)
-  await ui.locator("#position").selectOption("TopLeft")
+  await click("position")
+  await ui.getByRole("button", { name: "Top left" }).click()
   assert.equal((await page.locator("iframe").boundingBox()).x, 12)
   await click("pause")
   await ui.locator("#pause").press("Escape")

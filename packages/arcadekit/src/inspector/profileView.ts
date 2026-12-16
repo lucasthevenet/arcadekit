@@ -1,5 +1,6 @@
 import type { overlay } from "./collisionOverlay.js"
 import type { Frame, Network, Report, Tick } from "./Profiler.js"
+import { accent, green } from "./styles.js"
 
 const ms = (n: number | null | undefined) => n == null ? "—" : n.toFixed(2) + " ms"
 function bytes(n: number | undefined) {
@@ -19,10 +20,28 @@ interface Bar {
 export function profileView(
   doc: Document, collisions: ReturnType<typeof overlay> | undefined, render: () => void, select: (tick: number) => void
 ) {
-  const content = doc.getElementById("content")!
+  const viewport = doc.getElementById("content")!
   let mode: typeof modes[number] = "Ticks"
   let selectedFrame: Frame | undefined
   const canvas = node("canvas", "chart")
+  const content = node("div", "")
+  const buttons = modes.map(name => control(name, name === mode, () => {
+    mode = name
+    for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.key === mode))
+    viewport.scrollTop = 0
+    render()
+  }))
+  const toolbar = node("div", "modes", ...buttons)
+  if (collisions) {
+    const toggle = control("Collisions", collisions.enabled, () => {
+      collisions.toggle()
+      toggle.setAttribute("aria-pressed", String(collisions.enabled))
+      render()
+    })
+    toggle.id = "collisions"
+    toolbar.append(toggle)
+  }
+
   function node<K extends keyof HTMLElementTagNameMap>(tag: K, style: string, ...children: (Node | string)[]) {
     const element = doc.createElement(tag)
     element.className = style
@@ -66,13 +85,13 @@ export function profileView(
     const height = (value: number) => Math.max(ratio * 1.5, h * value / scale)
     for (const [i, b] of bars.entries()) {
       if (b.value !== null) {
-        ctx.fillStyle = mode === "Ticks" ? "#65e6bc" : "#8d98ff"
+        ctx.fillStyle = accent
         if (budget !== undefined && b.value > budget) ctx.fillStyle = "#ff9778"
         const y = height(b.value)
         ctx.fillRect(i * step, h - y, width, y)
       }
       if (b.part) {
-        ctx.fillStyle = "#65e6bc"
+        ctx.fillStyle = green
         ctx.fillRect(i * step, h - height(b.part), width, height(b.part))
       }
     }
@@ -179,15 +198,10 @@ export function profileView(
 
   function draw(report: Report, tick: number, held: boolean) {
     if (!held || selectedFrame?.tick !== tick) selectedFrame = undefined
-    const scroll = content.scrollTop
-    const focus = (doc.activeElement as HTMLElement | null)?.dataset.key
-    const buttons = modes.map(name => control(name, name === mode, () => { mode = name; content.scrollTop = 0; render() }))
-    if (collisions) {
-      const toggle = control("Collisions", collisions.enabled, () => { collisions.toggle(); render() })
-      toggle.id = "collisions"
-      buttons.push(toggle)
-    }
-    content.replaceChildren(node("div", "modes", ...buttons))
+    const scroll = viewport.scrollTop
+    // A live refresh can land between pointerdown and click. Keep the controls mounted.
+    if (toolbar.parentNode !== viewport) viewport.replaceChildren(toolbar, content)
+    content.replaceChildren()
     const sample = report.ticks.find(t => t.tick === tick)
     if (collisions?.error) row("Cannot project collision lines", "!")
     if (report.summary.sampleErrors) row("Invalid diagnostic samples", report.summary.sampleErrors)
@@ -195,8 +209,7 @@ export function profileView(
     if (mode === "Frames") display(report, tick)
     if (mode === "Memory") storage(report, tick, sample)
     if (mode === "Network") network(report, tick, held ? sample?.network : report.network)
-    if (focus) buttons.find(button => button.dataset.key === focus)?.focus({ preventScroll: true })
-    content.scrollTop = scroll
+    viewport.scrollTop = scroll
   }
   return { draw }
 }
