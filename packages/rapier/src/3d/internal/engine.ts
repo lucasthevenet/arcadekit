@@ -1,6 +1,6 @@
 import R from "@dimforge/rapier3d-compat"
 import { Phase, System } from "arcadekit/ecs"
-import { Body, Physics3D } from "arcadekit/physics3d"
+import { Body, Physics3D } from "arcadekit/physics/3d"
 import { initialize, runtime } from "../../internal/runtime.js"
 import { bodies, publish, synchronize } from "./bodies.js"
 import { queries } from "./queries.js"

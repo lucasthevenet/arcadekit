@@ -1,7 +1,7 @@
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import { Physics2D } from "arcadekit/physics2d"
+import { Physics2D } from "arcadekit/physics/2d"
 
 /** The 2D solver could not be loaded or initialized. Check the installed `@dimforge/rapier2d-compat` version. */
 export class InitializationError extends Data.TaggedError("RapierInitializationError")<{
@@ -30,7 +30,7 @@ export function make(options: Physics2D.Options = {}) {
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Physics2D } from "arcadekit/physics2d"
+ * import { Physics2D } from "arcadekit/physics/2d"
  * import { Rapier2D } from "@arcadekit/rapier/2d"
  *
  * const program = Effect.gen(function*() {

@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect"
 import { Game, Route, Scene, Tick } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Query } from "arcadekit/ecs"
-import { Body, Physics2D } from "arcadekit/physics2d"
+import { Body, Physics2D } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "./landing.ts"
 

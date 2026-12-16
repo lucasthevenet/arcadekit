@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect"
 import { Input, Scene, Tick } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
-import { Body, Groups, Joint, Physics2D, Shape } from "arcadekit/physics2d"
+import { Body, Groups, Joint, Physics2D, Shape } from "arcadekit/physics/2d"
 
 const input = { walk: Input.axis() }
 export const view = Query.make({ read: Body.parts })

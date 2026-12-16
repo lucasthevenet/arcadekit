@@ -1,12 +1,12 @@
 import * as Context from "effect/Context"
 import type * as Schema from "effect/Schema"
-import type * as Physics from "../physics/Physics.js"
-import { settings } from "../physics/internal/definition.js"
-import type * as System from "../ecs/System.js"
+import type * as Physics from "../Physics.js"
+import { settings } from "../internal/definition.js"
+import type * as System from "../../ecs/System.js"
 import type * as Body from "./Body.js"
 import type * as Shape from "./Shape.js"
-import type * as Quat from "../math/Quat.js"
-import type * as Vec3 from "../math/Vec3.js"
+import type * as Quat from "../../math/Quat.js"
+import type * as Vec3 from "../../math/Vec3.js"
 
 export type Vector = Vec3.Vec3
 /** A query accepts a packed body pose or a position with optional orientation. */
@@ -35,7 +35,7 @@ export function define({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1, sub
 }
 export type Definition = ReturnType<typeof define>
 
-export { Contact, type Filter } from "../physics/Physics.js"
+export { Contact, type Filter } from "../Physics.js"
 export type Hit = Physics.Hit<Vector>
 export type Manifold = Physics.Manifold<Vector>
 export type CharacterOptions = Physics.CharacterOptions<Vector>

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
-import { anchors, builder, drive, positive, scalar, spring as elastic } from "../physics/internal/joints.js"
-import * as Quat from "../math/Quat.js"
+import { anchors, builder, drive, positive, scalar, spring as elastic } from "../internal/joints.js"
+import * as Quat from "../../math/Quat.js"
 
 const vector = Schema.Struct({ x: scalar, y: scalar, z: scalar })
 const axis = vector.check(Schema.makeFilter(v => Object.values(v).some(n => Math.fround(n) !== 0)))

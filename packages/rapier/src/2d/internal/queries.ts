@@ -1,7 +1,7 @@
 import R from "@dimforge/rapier2d-compat"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import { type Physics2D, Shape } from "arcadekit/physics2d"
+import { type Physics2D, Shape } from "arcadekit/physics/2d"
 import type { Solver } from "../../internal/bodies.js"
 import { finite, gather, queryTools } from "../../internal/queries.js"
 import { character } from "../../internal/character.js"

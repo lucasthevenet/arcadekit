@@ -5,7 +5,7 @@ import { Three } from "@arcadekit/three"
 import { Input } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body } from "arcadekit/physics3d"
+import { Body } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { board, count, dominoes, Push, Restart, settings, size, tiles } from "./dominoes.ts"
 

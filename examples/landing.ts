@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { World } from "arcadekit/ecs"
-import { Body, Physics2D, Shape } from "arcadekit/physics2d"
+import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 
 export const settings = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2, events: true })
 const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })

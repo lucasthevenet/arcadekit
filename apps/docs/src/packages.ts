@@ -29,7 +29,8 @@ export function packageModules<T extends { specifier: string }>(name: string, mo
 }
 
 const labels: Record<string, string> = {
-  "2d": "2D", "3d": "3D", ai: "AI", ecs: "ECS", physics2d: "Physics 2D", physics3d: "Physics 3D", ui: "UI"
+  "2d": "2D", "3d": "3D", ai: "AI", ecs: "ECS", ui: "UI",
+  "physics/2d": "Physics 2D", "physics/3d": "Physics 3D"
 }
 
 function entryLabel(name: string, specifier: string) {

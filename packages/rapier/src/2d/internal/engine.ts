@@ -1,6 +1,6 @@
 import R from "@dimforge/rapier2d-compat"
 import { Phase, System } from "arcadekit/ecs"
-import { Body, Physics2D } from "arcadekit/physics2d"
+import { Body, Physics2D } from "arcadekit/physics/2d"
 import { initialize, runtime } from "../../internal/runtime.js"
 import { bodies, publish, synchronize } from "./bodies.js"
 import { queries } from "./queries.js"

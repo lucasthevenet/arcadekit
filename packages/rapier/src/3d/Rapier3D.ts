@@ -1,7 +1,7 @@
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import { Physics3D } from "arcadekit/physics3d"
+import { Physics3D } from "arcadekit/physics/3d"
 
 /** The 3D solver could not be loaded or initialized. Check the installed `@dimforge/rapier3d-compat` version. */
 export class InitializationError extends Data.TaggedError("Rapier3DInitializationError")<{
@@ -30,7 +30,7 @@ export function make(options: Physics3D.Options = {}) {
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Physics3D } from "arcadekit/physics3d"
+ * import { Physics3D } from "arcadekit/physics/3d"
  * import { Rapier3D } from "@arcadekit/rapier/3d"
  *
  * const program = Effect.gen(function*() {

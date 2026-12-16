@@ -25,7 +25,7 @@ console.log(next.state.model.x) // 162
 
 The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio`, `arcadekit/ui` and `arcadekit/browser`.
 
-Define bodies, shapes and joints in `arcadekit/physics2d` or `arcadekit/physics3d`. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Import `Rapier2D` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
+Define bodies, shapes and joints in `arcadekit/physics/2d` or `arcadekit/physics/3d`. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Import `Rapier2D` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
 
 Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar` from `arcadekit/math`. Use `Transform2D` and `Transform3D` from `arcadekit/spatial` to resolve parented entities, then build an immutable `Spatial2D` or `Spatial3D` grid or BVH for overlap, radius, nearest and ray queries.
 

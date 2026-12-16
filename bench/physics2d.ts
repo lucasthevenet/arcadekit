@@ -3,7 +3,7 @@
 import { Effect, Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
-import { Body, Shape } from "arcadekit/physics2d"
+import { Body, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 const push = System.define("Push", {

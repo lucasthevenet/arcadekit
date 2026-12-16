@@ -18,7 +18,7 @@ Keep scene definitions in terms of the core physics service. Provide the layer a
 ```ts
 import { Effect } from "effect"
 import { World } from "arcadekit/ecs"
-import { Body, Physics2D, Shape } from "arcadekit/physics2d"
+import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 const run = Effect.gen(function*() {

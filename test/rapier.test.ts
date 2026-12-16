@@ -15,7 +15,7 @@ async function solvers(entry: string) {
 }
 
 it("core physics entry points are independent of both Rapier solvers", async () => {
-  for (const entry of ["arcadekit/physics", "arcadekit/physics2d", "arcadekit/physics3d"]) {
+  for (const entry of ["arcadekit/physics", "arcadekit/physics/2d", "arcadekit/physics/3d"]) {
     assert.deepEqual(await solvers(entry), [], entry)
   }
 })

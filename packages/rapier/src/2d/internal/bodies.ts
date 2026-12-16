@@ -1,7 +1,7 @@
 import R from "@dimforge/rapier2d-compat"
 import { Entity, Query } from "arcadekit/ecs"
 import { Vec2 } from "arcadekit/math"
-import { Body, Groups, type Joint, type Shape } from "arcadekit/physics2d"
+import { Body, Groups, type Joint, type Shape } from "arcadekit/physics/2d"
 import { reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
 

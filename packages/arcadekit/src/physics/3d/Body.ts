@@ -1,9 +1,9 @@
-import * as Component from "../ecs/Component.js"
-import * as Field from "../ecs/Field.js"
-import * as Prefab from "../ecs/Prefab.js"
-import { bodySchema, builders } from "../physics/internal/definition.js"
-import * as Quat from "../math/Quat.js"
-import * as Vec3 from "../math/Vec3.js"
+import * as Component from "../../ecs/Component.js"
+import * as Field from "../../ecs/Field.js"
+import * as Prefab from "../../ecs/Prefab.js"
+import { bodySchema, builders } from "../internal/definition.js"
+import * as Quat from "../../math/Quat.js"
+import * as Vec3 from "../../math/Vec3.js"
 import * as Shape from "./Shape.js"
 import * as Joint from "./Joint.js"
 
@@ -17,7 +17,7 @@ const make = builders(schema)
  *
  * @example
  * ```ts
- * import { Body, Shape } from "arcadekit/physics3d"
+ * import { Body, Shape } from "arcadekit/physics/3d"
  *
  * const ball = Body.dynamic({ shape: Shape.sphere(0.25), ccd: true })
  * export const spawn = Body.at(ball, { x: 0, y: 3, z: 0 })
