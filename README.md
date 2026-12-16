@@ -66,6 +66,14 @@ Snapshots use `0.0.0-preview-<short-sha>`. After another push, use the updated l
 
 For `@arcadekit/vgpu`, the summary uses `pnpm add --ignore-scripts` to skip the native Node WebGPU downloads in browser projects. For repeated installs with pnpm 11, see the `allowBuilds` settings in [pnpm-workspace.yaml](pnpm-workspace.yaml).
 
+## Release to npm
+
+For a change that should ship, run `pnpm changeset`, select the affected packages and commit the generated Markdown file with your code. Check the proposed versions with `pnpm changeset status --verbose`. Documentation and test changes can skip this step.
+
+The [npm release workflow](.github/workflows/release.yml) opens or updates a **Release Arcadekit** pull request on `main`. Review its versions and changelogs. Merging it publishes the tested packages to npm. The four packages share a version and currently use the `alpha` distribution tag.
+
+See the [release guide](.changeset/README.md) for publishing credentials, retries and the transition to stable releases.
+
 ## Build and pack
 
 Use `pnpm run build` for all packages or `pnpm run build:core` for the core alone. To test the published package layout locally, run `pnpm --filter arcadekit pack` for one tarball or `pnpm --filter './packages/*' pack` for all four. Each package builds before packing.
