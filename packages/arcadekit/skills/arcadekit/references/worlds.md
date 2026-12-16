@@ -19,6 +19,43 @@ Use a world for entities that share data and behavior. Keep match-wide state in 
 4. Pass a `World.define` plan with the components and systems to the scene's `world` field. Spawn initial entities in `init` with `world.spawn(prefab, values)`.
 5. Read committed data with `state.world.rows(query)` or `frame.world` in Canvas. Use `Entity.ref` and `world.resolve` for references that cross a restore. Handle a missing entity after despawn.
 
+The [campaign](./runtime.md) has a busy harbor behind the course selector. Every ferry follows the same traffic rule. The player's boat in `Run` still uses a single position and a range check.
+
+```ts
+// src/harbor/Traffic.ts
+import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+
+const Position = Component.struct("Position", { x: Field.f32() })
+const Speed = Component.struct("Speed", { value: Field.f32() })
+export const Ferry = Prefab.make("Ferry", { position: Position, speed: Speed })
+export const ferries = Query.make({ read: { speed: Speed }, write: { position: Position } })
+
+const Sail = System.define("Sail", { phase: Phase.motion, query: ferries })
+  .make(({ rows, dt }) => {
+    rows.forEach(({ position, speed }) => {
+      position.x = (position.x + speed.value * dt) % 320
+    })
+  })
+
+export const Traffic = World.define({ components: [Position, Speed], systems: [Sail] })
+```
+
+The harbor scene declares `world: Traffic`. Seed its initial traffic once and draw the committed rows in the harbor panel. The selection logic and the `Departed` event are omitted here.
+
+```ts
+// src/harbor/Harbor.ts, inside the scene's logic
+init(ctx) {
+  const draw = ctx.random.for("ferries")
+  for (let i = 0; i < 12; i++) {
+    ctx.world.spawn(Ferry, {
+      position: { x: draw() * 320 },
+      speed: { value: 8 + draw() * 12 }
+    })
+  }
+  return { course: "cove" }
+}
+```
+
 ## Order changes within a tick
 
 The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. Scene decisions run before the decisions systems. The scene's `step` runs after the gameplay systems.
@@ -48,6 +85,32 @@ Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](h
 Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. Acquire `Rapier2D.make` or `Rapier3D.make` in an Effect scope around scene construction and the entire run. Include the physics plan in `World.define`. Spawn bodies with `Body.prefab` and `Body.at`. Read the resulting physics frame from `state.world.resource(physics.frame)`.
 
 Use metres, seconds and radians. `Shape.box` takes full dimensions. Apply controls in intent or motion and let the physics phase integrate bodies. Directly setting `Body.Pose` teleports a body. Read contacts after physics. For one reward per contact use the `begin` phase and account for sensors. A persisting overlap can produce `stay` every tick.
+
+The optional harbor editor previews how far a ferry can approach a pier before contact. The editor owns the solver scope. Its preview uses metres and a top-down view, independent of the race's logical screen coordinates.
+
+```ts
+// src/editor/DockPreview.ts, inside the editor's scoped Effect
+const physics = yield* Rapier2D.make({ gravity: { x: 0, y: 0 } })
+const Preview = Scene.define({
+  name: "DockPreview", clock: Tick.fixed(60),
+  model: Schema.Struct({}), world: World.define(physics)
+}).logic({
+  init({ world }) {
+    const pier = Body.fixed({ shape: Shape.box(1, 8) })
+    const hull = Body.dynamic({ shape: Shape.box(2, 1) })
+    world.spawn(Body.prefab, Body.at(pier, { x: 6, y: 0 }))
+    world.spawn(Body.prefab, Body.at(hull, { x: 0, y: 0, vx: 3 }))
+    return {}
+  }
+})
+
+let state = Preview.initial({})
+for (let i = 0; i < 180; i++) {
+  state = Preview.step(state).state
+  const frame = state.world.resource(physics.frame)
+  if (frame.contacts.some(c => c.phase === "begin")) break
+}
+```
 
 To route contacts through scene handlers, enable `events: true` and declare `Physics2D.Contact` or `Physics3D.Contact` on the scene. Keep the solver alive for queries, restored branches and replay. Match the engine version and settings when restoring.
 

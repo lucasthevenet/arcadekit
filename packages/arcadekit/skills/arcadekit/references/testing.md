@@ -18,6 +18,31 @@ Start at tick zero with `Story.start(scene, props, options)`. Include a known `s
 
 In a scoped Effect test, `yield* Story.make(scene, props, options)` performs the final check on successful scope exit. For a specific receipt's action, tick and reason, inspect `scene.step(state, batch).receipts` directly. For timer actions inspect `frame.scheduled`.
 
+In [Beacon Run](./building-blocks.md) the first cove beacon is at 280 with a reach of 12. At tick 114 the boat moves from 266 to 268. The lamp press still sees 266. At tick 115 the first press succeeds and the second sees the next target at 40.
+
+```ts
+// test/Run.test.ts
+import { test } from "node:test"
+import { Story } from "arcadekit/testing"
+import { Run } from "../src/run/Run.ts"
+import { BeaconLit, LightBeacon, OutOfReach, RunEnded } from "../src/run/Run.actions.ts"
+
+test("the keeper can light each beacon once, in course order", () => {
+  Story.start(Run, { course: "cove" }, { seed: 7 })
+    .step(113, { move: 1 }).at(113).expect({ x: 266 })
+    .send(new LightBeacon()).step(1, { move: 1 })
+    .rejected(new OutOfReach({ targetX: 280 })).expect({ x: 268, lit: 0 })
+    .send(new LightBeacon()).send(new LightBeacon()).step()
+    .emitted(new BeaconLit({ index: 0 })).rejected(new OutOfReach({ targetX: 40 }))
+    .step(114, { move: -1 }).send(new LightBeacon()).step()
+    .emitted(new BeaconLit({ index: 1 }))
+    .step(60, { move: 1 }).send(new LightBeacon()).step()
+    .emitted(new BeaconLit({ index: 2 }))
+    .emitted(new RunEnded({ course: "cove", ticks: 291, cleared: true }))
+    .expect({ lit: 3, finishedAt: 291 }).done()
+})
+```
+
 Read [Test a scene](https://arcadekit.dev/guides/testing/).
 
 ## Choose cases that distinguish the rules
@@ -33,6 +58,22 @@ Put universal state constraints in scene `invariants`. Use `yield* Property.chec
 
 `seed` controls generation and shrinking. `gameSeed` fixes simulation draws. `checkpointEvery` compares restored play with uninterrupted play. On failure, save the shrunk scenario and failing tick. Use `Property.run` to keep that case as a regression. For a bug from live play, [record and verify a replay](./persistence.md).
 
+The boat moves at most two units per tick. Check this over generated input sequences, including analog values, while comparing checkpoint restores with uninterrupted play.
+
+```ts
+// test/Run.test.ts, alongside the story
+import { Effect } from "effect"
+import { Property } from "arcadekit/testing"
+
+test("steering respects the speed limit", async () => {
+  await Effect.runPromise(Property.check(Run, { course: "cove" }, {
+    seed: "cove-motion", runs: 30, maxTicks: 120, checkpointEvery: 20,
+    invariant: (frame, previous) =>
+      Math.abs(frame.state.model.x - previous.model.x) <= 2 + 1e-9
+  }))
+})
+```
+
 Read [Advanced testing](https://arcadekit.dev/guides/advanced/).
 
 ## Check actual controls
@@ -40,6 +81,26 @@ Read [Advanced testing](https://arcadekit.dev/guides/advanced/).
 Drive the same profile used by the game with `Devices.make(scene.spec.input, profile)`. Use the rig's `key`, `tap`, `touch`, `axis` and `button` operations. Schedule changes with `rig.at(tick, event)` and take one `rig.sample()` per tick. Pass `sample.input` as controls and `sample.commands` as actions to a direct step.
 
 Check a held control across ticks, a tap between ticks, and cancellation with `rig.blur()`. A held gamepad control at refocus must return to neutral before it can activate again. Test actual focus and pointer capture in a browser.
+
+Import the [production profile](./browser.md). A second copy of the bindings in a test can keep passing after a real control breaks.
+
+```ts
+// test/controls.test.ts
+import { strict as assert } from "node:assert"
+import { test } from "node:test"
+import { Devices } from "arcadekit/testing"
+import { Run } from "../src/run/Run.ts"
+import { LightBeacon } from "../src/run/Run.actions.ts"
+import { runControls } from "../src/web/controls.ts"
+
+test("holding right steers continuously and tapping Space sends one request", () => {
+  const rig = Devices.make(Run.spec.input, runControls)
+  rig.key("ArrowRight", true).tap("Space")
+  assert.deepEqual(rig.sample(), { input: { move: 1 }, commands: [new LightBeacon()] })
+  assert.deepEqual(rig.sample(), { input: { move: 1 }, commands: [] })
+  assert.equal(rig.blur().sample().input.move, 0)
+})
+```
 
 ## Test outside the scene
 

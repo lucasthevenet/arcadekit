@@ -40,7 +40,7 @@ it("packs the skill and its references and links to it from the README", () => {
 
 it("the skill points to public entry points and existing guides", () => {
   const text = [skill, ...references].map(read).join("\n")
-  for (const [, name] of text.matchAll(/`((?:arcadekit|@arcadekit\/[\w-]+)\/[\w/-]+)`/g)) {
+  for (const [, name] of text.matchAll(/(?:`|from ")((?:arcadekit|@arcadekit\/[\w-]+)\/[\w/-]+)[`"]/g)) {
     assert.ok(existsSync(new URL(import.meta.resolve(name!))), `Missing entry point ${name}`)
   }
   const guides = new URL("../apps/docs/src/content/docs/guides/", import.meta.url)

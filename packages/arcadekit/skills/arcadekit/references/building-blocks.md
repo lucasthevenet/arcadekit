@@ -19,6 +19,26 @@ Import `Scene`, `Tick`, `Input`, `Action`, `Event` and `Rejection` from `arcadek
 
 In `rules.init(ctx)`, return a fresh model. Use `ctx.props`, `ctx.prepared`, seeded randomness and the writable world as needed. A direct call to `scene.initial(props, options)` starts at tick zero. Pass `{}` for absent props. Options can include `seed` and must include `prepared` when its schema is declared.
 
+The [course model](./modeling.md) belongs to a single run. The harbor passes the course ID on entry. Both the solo campaign and an online match use this definition.
+
+```ts
+// src/run/Run.ts
+import { Schema } from "effect"
+import { Input, Scene, Tick } from "arcadekit"
+import { beacons, canLight, CourseId, RunModel } from "./Course.ts"
+import { BeaconLit, CloseCourse, LightBeacon, OutOfReach, RunClosed, RunEnded } from "./Run.actions.ts"
+
+const hz = 60
+const fogTick = 20 * hz
+const race = Scene.define({
+  name: "Run", clock: Tick.fixed(hz),
+  props: Schema.Struct({ course: CourseId }),
+  model: RunModel,
+  input: { move: Input.axis() },
+  actions: [LightBeacon, CloseCourse]
+})
+```
+
 Read [A first scene](https://arcadekit.dev/guides/scene/).
 
 ## Define messages and handlers
@@ -35,6 +55,29 @@ Omit unused fields. The action's `input` describes its payload. The scene's `inp
 
 At external boundaries, validate unknown actions with `yield* scene.decodeAction(value)`. A valid payload still needs authorization and a gameplay decision.
 
+A player asks to light the next beacon. The scene determines the index and elapsed time. The deadline can end a run through the same event as the last light.
+
+```ts
+// src/run/Run.actions.ts
+import { Schema } from "effect"
+import { Action, Event, Rejection } from "arcadekit"
+import { CourseId } from "./Course.ts"
+
+export class BeaconLit extends Event.make("BeaconLit", { index: Schema.Int }) {}
+export class RunEnded extends Event.make("RunEnded", {
+  course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean
+}) {}
+export class OutOfReach extends Rejection.make("OutOfReach", { targetX: Schema.Finite }) {}
+export class RunClosed extends Rejection.make("RunClosed") {}
+
+export class LightBeacon extends Action.make("LightBeacon", {
+  events: [BeaconLit, RunEnded], rejects: [OutOfReach, RunClosed]
+}) {}
+export class CloseCourse extends Action.make("CloseCourse", { events: [RunEnded] }) {}
+```
+
+The [crew protocol](./multiplayer.md) accepts the keeper's lamp command. `CloseCourse` is an internal timer action. Keep it out of the player protocol.
+
 Read [Decisions and facts](https://arcadekit.dev/guides/actions/).
 
 ## Follow a tick in order
@@ -50,6 +93,47 @@ In `step`, return the existing model, a replacement or the result of `ctx.evolve
 
 Use `frame.events` for ordered facts, `frame.receipts` for external actions and `frame.scheduled` for timer keys and their receipts. Narrow a receipt by `_tag` to read `events` on `Accepted` or `reason` on `Rejected`.
 
+On the last light, record `BeaconLit` before `RunEnded`. A second request in that tick sees the finished run. A press on the deadline loses to the scheduled fog action.
+
+```ts
+// src/run/Run.ts, continuing the scene above
+export const Run = race.logic({
+  init(ctx) {
+    ctx.after("fog", fogTick, new CloseCourse())
+    return { x: 40, lit: 0, finishedAt: null }
+  },
+  decide: {
+    LightBeacon({ props: { course }, model, tick }) {
+      const index = model.lit
+      const targetX = beacons[course][index]
+      if (model.finishedAt !== null || targetX === undefined) return new RunClosed()
+      if (!canLight(course, model)) return new OutOfReach({ targetX })
+      const lit = new BeaconLit({ index })
+      return index + 1 === beacons[course].length
+        ? [lit, new RunEnded({ course, ticks: tick, cleared: true })]
+        : [lit]
+    },
+    CloseCourse({ props, model, tick }) {
+      return tick === fogTick && model.finishedAt === null
+        ? [new RunEnded({ course: props.course, ticks: tick, cleared: false })]
+        : []
+    }
+  },
+  evolve: {
+    BeaconLit: (m, event) => ({ ...m, lit: event.index + 1 }),
+    RunEnded(m, event, ctx) {
+      ctx.cancel("fog")
+      return { ...m, finishedAt: event.ticks }
+    }
+  },
+  step(ctx) {
+    if (ctx.model.finishedAt !== null) return ctx.model
+    return ctx.evolve({ x: x => Math.max(40, Math.min(280, x + ctx.input.move * 120 * ctx.dt)) })
+  },
+  invariants: { OnCourse: m => m.x >= 40 && m.x <= 280 }
+})
+```
+
 See [Test gameplay](./testing.md).
 
 ## Schedule work and draw randomness
@@ -59,5 +143,7 @@ The context in `init`, `step` and the third argument of each event handler provi
 - Use a tick comparison for a simple cooldown. For an action that must run without input, use `ctx.after(key, ticks, action)` once or `ctx.every(key, ticks, action)` repeatedly. Delays are positive integers.
 - Reusing a key replaces the future timer. `ctx.cancel(key)` cancels future occurrences. The current tick's due batch is already fixed, so a recurring action can cancel its next occurrence.
 - Use `ctx.random()` or `ctx.random.for(key)()` for an independent stream. Keep draw functions local to the callback. The state carries stream cursors forward. Give cosmetic effects separate randomness so changing particle counts leaves gameplay unchanged.
+
+The deadline above uses `after` and is cancelled on an early finish. In the [harbor](./worlds.md), a separate `"ferries"` stream controls traffic. Adding a ferry there cannot change the outcome of a run.
 
 Read [Schedule actions and split random streams](https://arcadekit.dev/guides/time/).

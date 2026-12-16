@@ -25,6 +25,29 @@ Keyboard codes are physical. A combined button fires when its overall value chan
 
 Use `handle.input.rebind` for per-mount changes. A scoped `handle.input.context({})` blocks controls while a dialog is open. The clock keeps running. Push a [pause scene](./runtime.md) to freeze play. Reserve `BrowserInput.open` for a custom driver that owns its own sampling.
 
+The solo player controls both jobs. A drag on the left half steers the boat, and a tap on the right half operates the lamp. The [device test](./testing.md) imports this same profile.
+
+```ts
+// src/web/controls.ts
+import { Input } from "arcadekit"
+import { LightBeacon } from "../run/Run.actions.ts"
+
+const helm = { x: 0, y: 0, width: 0.5, height: 1 }
+const lamp = { ...helm, x: 0.5 }
+const press = Input.any(Input.key("Space"), Input.gamepad("South"), Input.touch(lamp))
+
+export const runControls = {
+  bindings: {
+    move: Input.strongest(
+      Input.keys("ArrowLeft", "ArrowRight"),
+      Input.analog(Input.gamepadAxis("LeftX"), { deadZone: 0.15 }),
+      Input.touchAxis("x", helm)
+    )
+  },
+  triggers: [Input.press(press, new LightBeacon())]
+}
+```
+
 Read [Input and local players](https://arcadekit.dev/guides/input/).
 
 ## Draw a readable frame
@@ -34,6 +57,41 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Keep world, logical screen and backing pixels distinct. Resize with `yield* handle.resize([width, height])`. For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
 - Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with independent randomness.
 - Show the goal, available controls and the outcome of the last interaction. For a DOM HUD, use `Select` and `Ui` from `arcadekit/ui` to derive props and send actions. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
+
+The [campaign](./runtime.md) owns the scene stack. Its run panel interpolates the boat for display, but the lamp prompt checks the committed position using [the same selector as the scene](./modeling.md). The other panels and the artwork are separate modules.
+
+```ts
+// src/web/CampaignScreen.ts
+import { Scene } from "arcadekit"
+import { Canvas } from "arcadekit/browser"
+import { Campaign } from "../game/Campaign.ts"
+import { Pause } from "../game/Pause.ts"
+import { canLight } from "../run/Course.ts"
+import { runControls } from "./controls.ts"
+import { harborPanel, pausePanel, resultsPanel, drawCoast } from "./panels.ts"
+
+export const CampaignScreen = Canvas.game(Campaign).make({
+  size: [320, 180],
+  views: {
+    Harbor: harborPanel, Pause: pausePanel, Results: resultsPanel,
+    Run: {
+      ...runControls,
+      onTransition: { KeyP: Scene.push(Pause, {}) },
+      view(h, frame) {
+        const { props, model } = frame
+        const ready = canLight(props.course, model)
+        return [
+          ...drawCoast(h, props.course, model.lit),
+          h.circle("boat", { x: frame.lerp(m => m.x), y: 110, radius: 6, fill: "#7cedcf" }),
+          h.text("hint", { x: 16, y: 26, font: "16px sans-serif", fill: "#fff",
+            value: model.finishedAt !== null ? "Run over"
+              : ready ? "Light the beacon" : "Steer toward the next beacon" })
+        ]
+      }
+    }
+  }
+})
+```
 
 Read [Sprites](https://arcadekit.dev/guides/sprites/), [Cameras](https://arcadekit.dev/guides/camera/), [HUDs](https://arcadekit.dev/guides/ui/) and [Accessibility](https://arcadekit.dev/guides/accessibility/).
 
@@ -45,6 +103,22 @@ Choose one host per canvas. Mount after the canvas exists. Keep the mount alive 
 - **Access to a handle.** Acquire `yield* BrowserHost.mountEffect(screen, props, canvas)` inside an Effect scope. Inside that scope, attach any listeners and wait with `yield* handle.awaitExit`. Returning only the handle from a finished scope closes its session.
 - **Layer-based apps.** `BrowserHost.mount` supplies a Layer that owns the host and logs runtime failures.
 - **Local debugging.** Use `yield* Inspector.mount(handle, { open: true })` from `arcadekit/inspector` in the host scope. Keep the inspector in development builds.
+
+In development, this driver replaces the [normal mount](./layout.md). Supply the profile store at the same application boundary.
+
+```ts
+// src/web/inspect.ts
+import { Effect } from "effect"
+import { BrowserHost } from "arcadekit/browser"
+import { Inspector } from "arcadekit/inspector"
+import { CampaignScreen } from "./CampaignScreen.ts"
+
+export const inspect = (canvas: HTMLCanvasElement) => Effect.scoped(Effect.gen(function*() {
+  const handle = yield* BrowserHost.mountEffect(CampaignScreen, {}, canvas)
+  yield* Inspector.mount(handle, { open: true })
+  yield* handle.awaitExit
+}))
+```
 
 See [Test actual controls](./testing.md) and [Run a game](./runtime.md).
 

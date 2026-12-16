@@ -11,7 +11,7 @@ Start with the player's goal and one interaction they can perform. In an existin
 
 ## Workflow
 
-Read only the references relevant to the change.
+Read only the references relevant to the change. Their TypeScript snippets show parts of **Beacon Run**, a coastal racing game with solo and co-op play. Paths in comments belong to this fictional project. Adapt the patterns to the game you're building.
 
 1. [Model the game](./references/modeling.md). Define the player's choices, timing, feedback and win or loss conditions. Decide which values to store and which to derive.
 2. [Lay out the project](./references/layout.md). Check package versions and separate rules from the host, renderer and services.

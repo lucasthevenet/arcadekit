@@ -21,6 +21,26 @@ Import `Game`, `Scene`, `Route` and `Policy` from `arcadekit`. Choose one driver
 
 `Game.InputFull` means the queue is full. `Game.PolicyBusy` on a manual step leaves queued work intact so the driver can retry. A browser host stops on overload. Observe `awaitExit` for a failed tick or policy.
 
+A practice driver can check a player's first interaction without the campaign, a renderer or a profile store. The keeper tries the lamp at the starting position. The request is refused and the pilot still moves the boat to 42.
+
+```ts
+// src/game/Practice.ts
+import { Effect } from "effect"
+import { Game } from "arcadekit"
+import { Run } from "../run/Run.ts"
+import { LightBeacon } from "../run/Run.actions.ts"
+
+export const Practice = Game.fromScene(Run)
+
+export const firstTick = Effect.scoped(Effect.gen(function*() {
+  const session = yield* Game.open(Practice, { course: "cove" })
+  const ticket = yield* session.send(new LightBeacon())
+  yield* session.step({ move: 1 })
+  const receipt = yield* ticket.awaitConfirmed
+  return { receipt, x: yield* session.read(s => s.model.x) }
+}))
+```
+
 Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](https://arcadekit.dev/guides/worker/).
 
 ## Compose scenes when lifetimes differ
@@ -33,6 +53,31 @@ Use `Game.make({ name, initial, scenes, routes })` when a menu, level or results
 - Address a composed match with `yield* match.send(scene, action)`. Pass controls keyed by scene name to `match.step` for manual ticks. Inspect `snapshot.current.name` to narrow the active scene.
 - For a manual transition, request `const ticket = yield* match.transition(Scene.push(menu, props))`, wait on `ticket.awaitReady`, advance a tick, then wait on `ticket.awaitCommitted`. In the browser the host steps automatically.
 
+The campaign starts in the harbor. Choosing a course replaces it with `Run`. The [browser](./browser.md) pushes a pause menu over play. Both a clear and a timeout lead to results. The menu and results definitions are omitted here.
+
+```ts
+// src/game/Campaign.ts
+import { Game, Route, Scene } from "arcadekit"
+import { Harbor, Departed } from "../harbor/Harbor.ts"
+import { Run } from "../run/Run.ts"
+import { RunEnded } from "../run/Run.actions.ts"
+import { Pause, Resumed } from "./Pause.ts"
+import { Results, Returned } from "./Results.ts"
+import { RecordBest } from "./RecordBest.ts"
+
+export const Campaign = Game.make({
+  name: "BeaconRun", initial: Harbor, scenes: [Harbor, Run, Pause, Results],
+  routes: [
+    Route.on(Harbor, Departed, e => Scene.replace(Run, { course: e.course })),
+    Route.on(Pause, Resumed, () => Scene.pop()),
+    Route.on(Run, RunEnded, e => Scene.replace(Results, {
+      course: e.course, ticks: e.ticks, cleared: e.cleared
+    })),
+    Route.on(Results, Returned, () => Scene.replace(Harbor, {}))
+  ]
+}).pipe(Game.withPolicy(RecordBest))
+```
+
 Read [Compose scenes](https://arcadekit.dev/guides/composition/).
 
 ## React to confirmed facts
@@ -40,6 +85,21 @@ Read [Compose scenes](https://arcadekit.dev/guides/composition/).
 Use `Policy.on(scene, EventClass).make(handler)` for an Effect that should run after confirmation. Install it on the game with `game.pipe(Game.withPolicy(policy))`. Supply services around `Game.open` or the [browser host](./browser.md). Use `Canvas.game(gameWithPolicies)` to retain the policies. `Canvas.scene(scene)` constructs a fresh game from the scene.
 
 Policies run in confirmed event order on the authority. Their context includes the committed model for the tick. If a handler needs a per-event value, include it in the fact. A confirmed ticket means the simulation committed. A policy can still be running or fail later. Wait for any required acknowledgement before scope exit. For work that must survive a process restart, see [durable results](./persistence.md).
+
+The results screen can show the finish time immediately. Only the policy writes a [personal best](./persistence.md), and only for a cleared course.
+
+```ts
+// src/game/RecordBest.ts
+import { Effect } from "effect"
+import { Policy } from "arcadekit"
+import { Run } from "../run/Run.ts"
+import { RunEnded } from "../run/Run.actions.ts"
+import { recordBest } from "../profile/BestTimes.ts"
+
+export const RecordBest = Policy.on(Run, RunEnded).make(({ event }) =>
+  event.cleared ? Effect.asVoid(recordBest(event.course, event.ticks)) : Effect.void
+)
+```
 
 ## Bind resources to the right lifetime
 

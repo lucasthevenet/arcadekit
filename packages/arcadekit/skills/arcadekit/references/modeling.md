@@ -4,6 +4,10 @@
 
 Write down what the player sees, what they can do, what could prevent it and how they learn the outcome. Identify the initial state, the choices that advance play, the end conditions and what survives a restart. Turn that description into [a story](./testing.md) as you implement it.
 
+In **Beacon Run**, a crew leaves the harbor and lights a course's beacons in order before fog closes the route. In solo play one player steers and lights the beacons. In co-op the pilot steers and the keeper operates the lamp. Both modes share the same `Run` scene.
+
+Trace a single interaction. The keeper presses the lamp control. If the boat is close enough, the next beacon lights. The last light ends the run, shows the crew's time and can improve the course record. Pressing too early leaves the beacon dark. The player can keep moving and try again.
+
 ## Classify each value
 
 | Question | Representation |
@@ -17,6 +21,28 @@ Write down what the player sees, what they can do, what could prevent it and how
 
 For each value with a lifetime, decide who can change it and when it resets. Avoid storing a derived flag alongside the data that determines it. The view and the decision should agree about whether a move is available.
 
+The harbor chooses a course ID. The run tracks the boat and progress. Both the lamp prompt and the decision use the same range check, so the prompt changes at the exact boundary where a press can succeed.
+
+```ts
+// src/run/Course.ts
+import { Schema } from "effect"
+
+export const CourseId = Schema.Literals(["cove", "strait"])
+export type CourseId = typeof CourseId.Type
+
+export const beacons = { cove: [280, 40, 160], strait: [120, 260, 60, 220] } as const
+export const RunModel = Schema.Struct({
+  x: Schema.Finite,
+  lit: Schema.Int,
+  finishedAt: Schema.NullOr(Schema.Int)
+})
+
+export function canLight(course: CourseId, model: typeof RunModel.Type) {
+  const target = beacons[course][model.lit]
+  return model.finishedAt === null && target !== undefined && Math.abs(model.x - target) <= 12
+}
+```
+
 Read [A first scene](https://arcadekit.dev/guides/scene/) and [Load assets](https://arcadekit.dev/guides/assets/).
 
 ## Name intent and outcomes
@@ -25,6 +51,8 @@ Read [A first scene](https://arcadekit.dev/guides/scene/) and [Load assets](http
 - Use an action for a discrete request. Name it with a verb. List every condition that could refuse it. Give each rejection a reason and enough data to explain it to the player.
 - Name an event in the past tense. Include the result that later systems, policies or views need. A continuous change can update the model directly when nothing needs to observe an event.
 - Reserve invariants for states that should be impossible. A missed jump or a refused move is ordinary play. Test that the player can recover from it.
+
+Here `LightBeacon` is the request, `OutOfReach` and `RunClosed` are refusals, and `BeaconLit` is the fact. The last accepted press also records `RunEnded`. The [campaign](./runtime.md) listens for that fact to enter results and [save the best time](./persistence.md). Neither the controls nor the view write a score.
 
 Read [Decisions and facts](https://arcadekit.dev/guides/actions/).
 
