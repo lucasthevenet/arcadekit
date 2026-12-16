@@ -60,10 +60,8 @@ The build type-checks fenced `ts` and `typescript` examples under `@example` as 
 
 ## Deploy to Cloudflare
 
-[The Alchemy stack](alchemy.run.ts) serves `apps/docs/dist` as static assets on the `arcadekit-docs` Worker at `workers.dev`. It uses the `prod` stage and Cloudflare-backed state. On first deployment, Alchemy can provision the shared `alchemy-state-store` Worker, its Durable Object and state secrets in Cloudflare Secrets Store.
+The [Documentation workflow](../../.github/workflows/docs.yml) publishes [arcadekit.dev](https://arcadekit.dev) after a successful build on each push to `main`, including merges. To redeploy the current version, run **Documentation** manually on `main`. Pull requests and other branches only build and verify the site.
 
-1. Enable a `workers.dev` subdomain on the target account. Provide `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` through your environment or repository secrets. Use a token scoped to that account with permission to manage Workers and the Alchemy state resources, including Secrets Store.
-2. Run `CI=true pnpm run docs:deploy` from the root to build, verify and deploy with the environment credentials. Alchemy prints the Worker URL. Never put credentials in `PUBLIC_` variables, page content or the repository.
-3. Set `DOCS_SITE` to the public origin, including `https://`, for canonical links and a sitemap on subsequent builds. Leave it unset for a local build without a sitemap.
+The deploy job uses the `production` GitHub environment. Only the Alchemy step receives `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. It verifies the downloaded site against its symbol index and uploads `dist/` to the existing Cloudflare Worker. Missing credentials fail the deployment.
 
-[The Documentation workflow](../../.github/workflows/docs.yml) verifies pull requests, pushes to `remake/effect-core` and `main`, and manual runs. Only a successful push or manual run on `main` deploys. Set the two repository secrets above and optionally the `DOCS_SITE` repository variable. Missing credentials leave a build-only result with a notice in the job summary. Pull requests never receive deployment credentials.
+The [Alchemy stack](alchemy.run.ts) keeps the `arcadekit-docs` stack, `prod` stage and `Docs` resource tied to the existing Cloudflare state. Astro uses the [same domain](src/catalog.ts) for canonical URLs and the sitemap. For a local production deployment, provide the same credentials in your shell and run `CI=true pnpm run docs:deploy` from the repository root.

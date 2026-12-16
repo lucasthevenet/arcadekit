@@ -2,7 +2,7 @@ import starlight from "@astrojs/starlight"
 import { unified } from "@astrojs/markdown-remark"
 import { defineConfig } from "astro/config"
 import { guideLinks } from "./scripts/guide-links.ts"
-import { areas, repository, sections } from "./src/catalog.ts"
+import { areas, domain, repository, sections } from "./src/catalog.ts"
 import { moduleGroups, packageGroups, packageSlug } from "./src/packages.ts"
 import modules from "./src/generated/modules.json"
 
@@ -24,7 +24,7 @@ const referenceCategories = packageGroups.map(({ label, packages }) => ({
 }))
 
 export default defineConfig({
-  site: process.env.DOCS_SITE || undefined,
+  site: `https://${domain}`,
   trailingSlash: "always",
   markdown: { processor: unified({ remarkPlugins: [guideLinks] }) },
   devToolbar: { enabled: false },

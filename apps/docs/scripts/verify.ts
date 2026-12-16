@@ -1,13 +1,14 @@
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { parse, type DefaultTreeAdapterTypes } from "parse5"
-import { areaFor, areas, guides } from "../src/catalog.ts"
+import { areaFor, areas, domain, guides } from "../src/catalog.ts"
 import { games } from "../src/games.ts"
 import { packageModules, packages, packageSlug } from "../src/packages.ts"
 import modules from "../src/generated/modules.json" with { type: "json" }
 
-const origin = "https://docs.invalid"
+const origin = `https://${domain}`
 const files = new Set<string>()
+const canonicals = new Map<string, string>()
 const anchors = new Map<string, Set<string>>()
 const headings = new Map<string, Map<string, string>>()
 const links: [string, URL][] = []
@@ -23,6 +24,7 @@ for (const pkg of packages) referenceIndexes.set(`/${packageSlug(pkg.name)}/`, n
 function inspect(path: string, node: DefaultTreeAdapterTypes.Node, nav?: "sections" | "sidebar") {
   if ("tagName" in node) {
     const attr = (name: string) => node.attrs.find(a => a.name === name)?.value
+    if (node.tagName === "link" && attr("rel") === "canonical") canonicals.set(path, attr("href") ?? "")
     if (node.tagName === "ul" && attr("aria-label") === "Documentation sections") nav = "sections"
     if (node.tagName === "sl-sidebar-state-persist") nav = "sidebar"
     if (node.tagName === "a") {
@@ -76,12 +78,14 @@ function requireFile(path: string) {
 }
 
 requireFile("/pagefind/pagefind.js")
+requireFile("/sitemap-index.xml")
 requireFile("/404.html")
 const roots = Object.values(areas).map(area => area.href)
 for (const root of roots) requireFile(root)
 for (const id of guides) requireFile(`/guides/${id}/`)
 requireFile("/start/")
 for (const path of headings.keys()) {
+  if (path !== "/404.html" && canonicals.get(path) !== origin + path) problems.add("Incorrect canonical URL on " + path)
   if (!areaFor(path)) continue
   if (sectionLinks.get(path)?.join() !== roots.join()) problems.add("Incorrect documentation sections on " + path)
   if (!currentPages.has(path)) problems.add("Missing current page in sidebar on " + path)
