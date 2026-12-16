@@ -16,6 +16,25 @@ const active = areaFor(Astro.url.pathname)
 </ul>
 <StarlightSidebar />
 
+<script>
+  // A direct link can land several screens down the package's list of entry points.
+  const pane = document.getElementById("starlight__sidebar")
+  const current = pane?.querySelector('a[aria-current="page"][href^="/api/"]')
+  if (pane && current) {
+    const group = current.closest("details")
+    if (group) group.open = true
+    const revealCurrent = () => {
+      const bounds = pane.getBoundingClientRect()
+      const link = current.getBoundingClientRect()
+      if (link.top < bounds.top || link.bottom > bounds.bottom) {
+        pane.scrollTop += link.top - bounds.top - bounds.height / 2
+      }
+    }
+    revealCurrent()
+    pane.addEventListener("toggle", revealCurrent)
+  }
+</script>
+
 <style>
   .areas {
     margin:0; padding:0 0 1rem; list-style:none; border-bottom:1px solid var(--edge);
