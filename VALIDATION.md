@@ -2,7 +2,7 @@
 
 Open [Production validation in GitHub Actions](https://github.com/lucasthevenet/arcadekit/actions/workflows/production-validation.yml), select the commit or pull request and read **Summary**. The browser table includes versions, compatibility and load outcomes, simulation ticks, dropped steps, FPS, timing percentiles and WebGL recovery. Failed checks include the error and any available measurements. A missing target fails the summary.
 
-The [workflow](.github/workflows/production-validation.yml) runs on pull requests and pushes to `main` and `remake/effect-core`. Each browser runs for 60 seconds. Once the workflow is on the default branch, choose **Run workflow** to select a branch and either 60 or 300 seconds per target.
+The [workflow](.github/workflows/production-validation.yml) runs on pull requests and pushes to `main`. Each browser runs for 60 seconds. Choose **Run workflow** to select a branch and either 60 or 300 seconds per target.
 
 ## What runs
 

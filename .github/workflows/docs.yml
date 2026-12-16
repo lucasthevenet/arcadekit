@@ -2,7 +2,7 @@ name: Documentation
 
 on:
   push:
-    branches: [main, remake/effect-core]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
