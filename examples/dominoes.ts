@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
 import { Action, Event, Scene, Tick } from "arcadekit"
 import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
-import { Body, Physics3D, Shape } from "arcadekit/physics3d"
+import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
 
 // Dimensions in metres. Each 5 cm domino weighs 10 g at this density.

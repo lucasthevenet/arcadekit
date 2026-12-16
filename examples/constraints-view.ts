@@ -1,6 +1,6 @@
 import { Effect, Fiber } from "effect"
 import { Tick } from "arcadekit"
-import { Rapier2D } from "arcadekit/physics2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 import { bellWalk, pin, view } from "./constraints.ts"
 
 const get = (id: string) => document.getElementById(id)!

@@ -3,7 +3,7 @@ import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Game } from "arcadekit"
-import { Rapier3D } from "arcadekit/physics3d"
+import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
 import { count, dominoes, Push, settings } from "../examples/dominoes.ts"
 
@@ -24,7 +24,7 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
     stdin: {
       contents: `import { Effect } from "effect"
         import { Game } from "arcadekit"
-        import { Rapier3D } from "arcadekit/physics3d"
+        import { Rapier3D } from "@arcadekit/rapier/3d"
         import { Replay } from "arcadekit/replay"
         import { dominoes, settings } from "./examples/dominoes.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {

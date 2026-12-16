@@ -5,7 +5,8 @@ import { Game, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Body, Groups, Physics3D, Rapier3D, Shape } from "arcadekit/physics3d"
+import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
+import { Rapier3D } from "@arcadekit/rapier/3d"
 import { count, dominoes, Push, Restart, settings, tiles } from "../examples/dominoes.ts"
 
 const zero = { gravity: Vec3.zero }

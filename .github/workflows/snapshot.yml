@@ -29,7 +29,7 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
-      - name: Publish core and renderers together to pkg.pr.new
+      - name: Publish core and adapters together to pkg.pr.new
         run: >-
           pnpm exec pkg-pr-new publish
           --pnpm --previewVersion --peerDeps
@@ -37,7 +37,7 @@ jobs:
           --comment=update --commentWithSha --packageManager=pnpm
           --json "$RUNNER_TEMP/snapshots.json"
           './packages/*'
-      - name: Show install commands with matching core and renderer versions
+      - name: Show install commands with matching core and adapter versions
         run: |
           node >> "$GITHUB_STEP_SUMMARY" <<'NODE'
           const { packages } = require(`${process.env.RUNNER_TEMP}/snapshots.json`)
@@ -51,5 +51,12 @@ jobs:
             console.log("```sh")
             console.log(install + " " + urls.join(" \\\n  "))
             console.log("```")
+            if (pkg.name === "@arcadekit/rapier") {
+              const { peerDependenciesMeta, peerDependencies } = require("./packages/rapier/package.json")
+              console.log("Add the solver for each dimension you use.")
+              for (const name of Object.keys(peerDependenciesMeta)) {
+                console.log("- `pnpm add " + name + "@" + peerDependencies[name] + "`")
+              }
+            }
           }
           NODE

@@ -11,6 +11,9 @@ importers:
       '@arcadekit/pixi':
         specifier: workspace:*
         version: link:packages/pixi
+      '@arcadekit/rapier':
+        specifier: workspace:*
+        version: link:packages/rapier
       '@arcadekit/three':
         specifier: workspace:*
         version: link:packages/three
@@ -20,12 +23,6 @@ importers:
       '@changesets/cli':
         specifier: 3.2.0
         version: 3.2.0
-      '@dimforge/rapier2d-compat':
-        specifier: 0.21.0
-        version: 0.21.0
-      '@dimforge/rapier3d-compat':
-        specifier: 0.21.0
-        version: 0.21.0
       '@effect/vitest':
         specifier: 4.2.1
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
@@ -143,12 +140,6 @@ importers:
 
   packages/arcadekit:
     devDependencies:
-      '@dimforge/rapier2d-compat':
-        specifier: 0.21.0
-        version: 0.21.0
-      '@dimforge/rapier3d-compat':
-        specifier: 0.21.0
-        version: 0.21.0
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -161,6 +152,21 @@ importers:
       pixi.js:
         specifier: 8.23.0
         version: 8.23.0
+
+  packages/rapier:
+    devDependencies:
+      '@dimforge/rapier2d-compat':
+        specifier: 0.21.0
+        version: 0.21.0
+      '@dimforge/rapier3d-compat':
+        specifier: 0.21.0
+        version: 0.21.0
+      arcadekit:
+        specifier: workspace:*
+        version: link:../arcadekit
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
 
   packages/three:
     devDependencies:

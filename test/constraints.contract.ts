@@ -1,5 +1,5 @@
-import { Joint as Joint2 } from "arcadekit/physics2d"
-import { Joint, Physics3D } from "arcadekit/physics3d"
+import { Joint as Joint2 } from "arcadekit/physics/2d"
+import { Joint, Physics3D } from "arcadekit/physics/3d"
 const parent = { index: 1, generation: 1 }
 Joint2.revolute({ parent })
 Joint.revolute({ parent, axis: { x: 0, y: 0, z: 1 }, limits: [0, 2] })

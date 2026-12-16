@@ -1,15 +1,24 @@
 ---
 title: "2D physics and collisions"
-topics: [physics2d]
+topics: [physics/2d, rapier/2d, physics]
 ---
 
-Install `@dimforge/rapier2d-compat@0.21.0` alongside `arcadekit` in an app that uses physics. The core and ECS entry points run independently of Rapier. Acquire the engine once with Effect and keep its scope open around the scene, game or browser host.
+Define bodies and shapes with `arcadekit/physics/2d`. To simulate them with Rapier, install the matching version of [`@arcadekit/rapier`](../../../../../../packages/rapier/README.md) alongside `arcadekit` and `effect`. For a PR snapshot, use the core and adapter URLs from the same commit.
+
+Add the 2D solver to your project.
+
+```sh
+pnpm add @dimforge/rapier2d-compat@0.21.0
+```
+
+Acquire the engine once with Effect and keep its scope open around the scene, game or browser host.
 
 ```ts
 import { Effect, Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { World } from "arcadekit/ecs"
-import { Body, Physics2D, Rapier2D, Shape } from "arcadekit/physics2d"
+import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 
 const config = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
 

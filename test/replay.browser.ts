@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Game } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
-import { Rapier2D } from "arcadekit/physics2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay } from "arcadekit/replay"
 import { landing, settings } from "../examples/landing.ts"
 import { Pause } from "../examples/relay.ts"

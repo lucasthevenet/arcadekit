@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
-import { Rapier3D } from "arcadekit/physics3d"
+import { Rapier3D } from "@arcadekit/rapier/3d"
 import { count, dominoes, Push, Restart, settings } from "../examples/dominoes.ts"
 
 // Time only live simulation. Include ECS, contact processing and binary snapshots.

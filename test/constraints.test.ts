@@ -3,8 +3,10 @@ import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { Entity, Query, World } from "arcadekit/ecs"
-import { Body, Joint, Rapier2D, Shape } from "arcadekit/physics2d"
-import { Body as B3, Joint as J3, Rapier3D, Shape as S3 } from "arcadekit/physics3d"
+import { Body, Joint, Shape } from "arcadekit/physics/2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Body as B3, Joint as J3, Shape as S3 } from "arcadekit/physics/3d"
+import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Vec3 } from "arcadekit/math"
 
 const base = { name: "Constraints", clock: Tick.fixed(60), model: Schema.Int }

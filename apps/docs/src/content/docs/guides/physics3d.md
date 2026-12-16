@@ -1,16 +1,25 @@
 ---
 title: "3D physics and collisions"
-topics: [physics3d]
+topics: [physics/3d, rapier/3d, physics]
 ---
 
-Install `@dimforge/rapier3d-compat@0.21.0` alongside `arcadekit` and `effect`. The 2D and 3D peers are independently optional. The simulation can run headlessly. [Domino Run](../../../../../../examples/dominoes-three.ts) adds a Three.js view to the same scene.
+Define bodies and shapes with `arcadekit/physics/3d`. To simulate them with Rapier, install the matching version of [`@arcadekit/rapier`](../../../../../../packages/rapier/README.md) alongside `arcadekit` and `effect`. For a PR snapshot, use the core and adapter URLs from the same commit.
+
+Add the 3D solver to your project.
+
+```sh
+pnpm add @dimforge/rapier3d-compat@0.21.0
+```
+
+The simulation can run headlessly. [Domino Run](../../../../../../examples/dominoes-three.ts) adds a Three.js view to the same scene.
 
 ```ts
 import { Effect, Option, Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body, Physics3D, Rapier3D, Shape } from "arcadekit/physics3d"
+import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
+import { Rapier3D } from "@arcadekit/rapier/3d"
 
 const run = Effect.gen(function*() {
   const physics = yield* Physics3D.Engine

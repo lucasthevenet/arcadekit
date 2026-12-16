@@ -19,6 +19,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./Utils": {
+      "types": "./dist/Utils.d.ts",
+      "import": "./dist/Utils.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js"
@@ -155,13 +159,17 @@
       "types": "./dist/audio/index.d.ts",
       "import": "./dist/audio/index.js"
     },
-    "./physics2d": {
-      "types": "./dist/physics2d/index.d.ts",
-      "import": "./dist/physics2d/index.js"
+    "./physics": {
+      "types": "./dist/physics/index.d.ts",
+      "import": "./dist/physics/index.js"
     },
-    "./physics3d": {
-      "types": "./dist/physics3d/index.d.ts",
-      "import": "./dist/physics3d/index.js"
+    "./physics/2d": {
+      "types": "./dist/physics/2d/index.d.ts",
+      "import": "./dist/physics/2d/index.js"
+    },
+    "./physics/3d": {
+      "types": "./dist/physics/3d/index.d.ts",
+      "import": "./dist/physics/3d/index.js"
     },
     "./browser": {
       "types": "./dist/browser/index.d.ts",
@@ -173,21 +181,9 @@
     "prepack": "pnpm run build"
   },
   "peerDependencies": {
-    "@dimforge/rapier2d-compat": "0.21.0",
-    "@dimforge/rapier3d-compat": "0.21.0",
     "effect": "^4.2.1"
   },
-  "peerDependenciesMeta": {
-    "@dimforge/rapier2d-compat": {
-      "optional": true
-    },
-    "@dimforge/rapier3d-compat": {
-      "optional": true
-    }
-  },
   "devDependencies": {
-    "@dimforge/rapier2d-compat": "0.21.0",
-    "@dimforge/rapier3d-compat": "0.21.0",
     "effect": "4.2.1"
   }
 }

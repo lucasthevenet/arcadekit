@@ -1,12 +1,12 @@
 ---
 title: "Joints and character movement"
-topics: [physics2d, physics3d]
+topics: [physics/2d, physics/3d]
 ---
 
-Both Rapier adapters export `Joint` alongside `Body` and `Shape`. Declare joints on the child body. The parent is an ECS reference, including its generation. Anchors use each body's local space and default to the origin.
+Both `arcadekit/physics/2d` and `arcadekit/physics/3d` export `Joint` alongside `Body` and `Shape`. Declare joints on the child body. The parent is an ECS reference, including its generation. Anchors use each body's local space and default to the origin.
 
 ```ts
-import { Body, Joint, Shape } from "arcadekit/physics2d"
+import { Body, Joint, Shape } from "arcadekit/physics/2d"
 import type { Entity } from "arcadekit/ecs"
 
 const pendulum = (parent: Entity.Ref) => Body.dynamic({

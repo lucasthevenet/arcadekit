@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Rapier3D } from "arcadekit/physics3d"
+import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Snapshot } from "arcadekit/replay"
 import { count, dominoes, Push, settings } from "../examples/dominoes.ts"
 

@@ -1,0 +1,51 @@
+{
+  "name": "@arcadekit/rapier",
+  "version": "1.0.0-alpha.0",
+  "description": "Scoped Rapier physics engines for 2D and 3D Arcadekit scenes",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/rapier"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    "./2d": {
+      "types": "./dist/2d/index.d.ts",
+      "import": "./dist/2d/index.js"
+    },
+    "./3d": {
+      "types": "./dist/3d/index.d.ts",
+      "import": "./dist/3d/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "pnpm run build"
+  },
+  "peerDependencies": {
+    "@dimforge/rapier2d-compat": "0.21.0",
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "arcadekit": "1.0.0-alpha.0",
+    "effect": "^4.2.1"
+  },
+  "peerDependenciesMeta": {
+    "@dimforge/rapier2d-compat": {
+      "optional": true
+    },
+    "@dimforge/rapier3d-compat": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@dimforge/rapier2d-compat": "0.21.0",
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "arcadekit": "workspace:*",
+    "effect": "4.2.1"
+  }
+}

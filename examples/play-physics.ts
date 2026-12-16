@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect"
-import { Rapier2D } from "arcadekit/physics2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "./landing.ts"
 
 const play = Effect.gen(function*() {

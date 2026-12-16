@@ -15,7 +15,10 @@ function entryPoints() {
     const dir = join(packages, basename(pkg.name))
     for (const [key, target] of Object.entries(pkg.exports)) {
       const specifier = pkg.name + key.slice(1)
-      const topic = specifier === "arcadekit" ? "core" : basename(specifier)
+      // Keep scoped subpaths under their package, e.g. rapier/2d.
+      const topic = pkg.name === "arcadekit"
+        ? (key === "." ? "core" : key.slice(2))
+        : basename(pkg.name) + key.slice(1)
       entries.set(resolve(dir, target.types.replace("./dist/", "./src/").replace(/\.d\.ts$/, ".ts")), { specifier, topic })
     }
   }
@@ -116,8 +119,8 @@ export async function reference(sourceRoot: string, example: (source: string) =>
     const info = entries.get(entry.sources![0].fullFileName)!
     for (const item of entry.children ?? []) {
       const namespace = resolveExport(item)
-      const typeOnly = namespace.kind !== ReflectionKind.Namespace
-      const members = typeOnly ? [item] : namespace.children!
+      const typeOnly = namespace.kindOf(ReflectionKind.TypeAlias | ReflectionKind.Interface)
+      const members = namespace.kind === ReflectionKind.Namespace ? namespace.children! : [item]
       const groups = new Map<string, string[]>()
       const { name } = item
       for (const member of members) {
@@ -160,9 +163,9 @@ export async function reference(sourceRoot: string, example: (source: string) =>
         section.push(paragraphs.filter(Boolean).join("\n\n"))
         groups.set(group, section)
       }
-      const slug = `api/${info.topic}/${name.toLowerCase()}`
+      const slug = `api/${info.topic}/${name}`.toLowerCase()
       modules.push({ ...info, name, slug, typeOnly, symbols: members.map(m => m.name),
-        description: typeOnly ? "" : documentation(item.comment ?? namespace.comment),
+        description: namespace.kind === ReflectionKind.Namespace ? documentation(item.comment ?? namespace.comment) : "",
         content: [...groups].sort(([a], [b]) => priority(a) - priority(b))
           .map(([heading, sections]) => ["## " + heading, ...sections].join("\n\n")).join("\n\n")
       })

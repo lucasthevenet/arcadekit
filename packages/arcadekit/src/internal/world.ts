@@ -5,6 +5,7 @@ import type { Timer } from "./trace.js"
 
 export const PhysicsDebug = Symbol("arcadekit/PhysicsDebug")
 
+/** Snapshot counters and lazy line vertices for the inspector's collision overlay. */
 export interface Geometry {
   readonly dimension: 2 | 3
   readonly bodies: number

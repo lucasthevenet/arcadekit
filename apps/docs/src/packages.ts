@@ -1,5 +1,6 @@
 import core from "../../../packages/arcadekit/package.json" with { type: "json" }
 import pixi from "../../../packages/pixi/package.json" with { type: "json" }
+import rapier from "../../../packages/rapier/package.json" with { type: "json" }
 import three from "../../../packages/three/package.json" with { type: "json" }
 import vgpu from "../../../packages/vgpu/package.json" with { type: "json" }
 
@@ -13,7 +14,8 @@ interface Manifest {
 // The reference index and its sidebar use the same package and module ordering.
 export const packageGroups: { label: string; packages: Manifest[] }[] = [
   { label: "Core", packages: [core] },
-  { label: "Renderers", packages: [pixi, three, vgpu] }
+  { label: "Renderers", packages: [pixi, three, vgpu] },
+  { label: "Physics", packages: [rapier] }
 ]
 
 export const packages = packageGroups.flatMap(group => group.packages)
@@ -27,7 +29,8 @@ export function packageModules<T extends { specifier: string }>(name: string, mo
 }
 
 const labels: Record<string, string> = {
-  ai: "AI", ecs: "ECS", physics2d: "Physics 2D", physics3d: "Physics 3D", ui: "UI"
+  "2d": "2D", "3d": "3D", ai: "AI", ecs: "ECS", ui: "UI",
+  "physics/2d": "Physics 2D", "physics/3d": "Physics 3D"
 }
 
 function entryLabel(name: string, specifier: string) {

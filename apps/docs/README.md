@@ -18,7 +18,7 @@ pnpm run docs:build
 pnpm run docs:preview
 ```
 
-Both development and production first build the four packages and generate the API reference and games. Astro watches guide content and components directly. Restart `docs:dev` after editing JSDoc, package exports, guide titles or topics, or standalone game code to refresh the generated pages and bundles.
+Both development and production first build the library packages and generate the API reference and games. Astro watches guide content and components directly. Restart `docs:dev` after editing JSDoc, package exports, guide titles or topics, or standalone game code to refresh the generated pages and bundles.
 
 ## Write a guide or example
 
@@ -50,11 +50,11 @@ Write JSDoc on the public declaration. Put the module overview on its namespace 
  */
 ````
 
-[The reference generator](scripts/reference.ts) uses the four package export maps, TypeDoc reflections and the emitted TypeScript declarations. This follows [Effect’s reference approach](https://github.com/Effect-TS/website/tree/main/packages/api-reference) while preserving the signatures of the published Arcadekit packages. The docs workspace uses TypeScript 6 for TypeDoc’s compiler API. The library build uses TypeScript 7.
+[The reference generator](scripts/reference.ts) uses the package export maps, TypeDoc reflections and the emitted TypeScript declarations. This follows [Effect’s reference approach](https://github.com/Effect-TS/website/tree/main/packages/api-reference) while preserving the signatures of the published Arcadekit packages. The docs workspace uses TypeScript 6 for TypeDoc’s compiler API. The library build uses TypeScript 7.
 
 Register packages in `packageGroups` in the [package catalog](src/packages.ts). Each public import path gets its own section in the package index and sidebar. The root `arcadekit` exports appear under **Core**. New subpaths appear automatically, with their modules sorted alphabetically.
 
-Each public namespace gets its own path under its entry point. For example, `/api/physics2d/body/` and `/api/physics3d/body/` have independent imports, symbols and source links. GitHub builds pin source links to the commit being built.
+Each public namespace gets its own path under its entry point. For example, `/api/physics/2d/body/` and `/api/physics/3d/body/` have independent imports, symbols and source links. GitHub builds pin source links to the commit being built.
 
 The build type-checks fenced `ts` and `typescript` examples under `@example` as separate modules, so include imports and declarations in each fence. [The site check](scripts/verify.ts) checks the rendered symbol anchors, local links and files, the search index, gallery routes and Cloudflare's per-file size limit.
 
