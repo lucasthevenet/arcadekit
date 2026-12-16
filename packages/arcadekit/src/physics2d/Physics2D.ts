@@ -1,7 +1,7 @@
 import * as Context from "effect/Context"
 import type * as Schema from "effect/Schema"
 import type * as Physics from "../physics/Physics.js"
-import { settings } from "../internal/physics/definition.js"
+import { settings } from "../physics/internal/definition.js"
 import type * as System from "../ecs/System.js"
 import type * as Body from "./Body.js"
 import type * as Shape from "./Shape.js"

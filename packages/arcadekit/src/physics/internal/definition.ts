@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema"
-import { freeze } from "../data.js"
+import { freeze } from "../../internal/data.js"
 
 const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
 const nonnegative = scalar.check(Schema.isGreaterThanOrEqualTo(0))

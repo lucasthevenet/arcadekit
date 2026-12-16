@@ -1,7 +1,7 @@
 import * as Component from "../ecs/Component.js"
 import * as Field from "../ecs/Field.js"
 import * as Prefab from "../ecs/Prefab.js"
-import { bodySchema, builders } from "../internal/physics/definition.js"
+import { bodySchema, builders } from "../physics/internal/definition.js"
 import * as Quat from "../math/Quat.js"
 import * as Vec3 from "../math/Vec3.js"
 import * as Shape from "./Shape.js"

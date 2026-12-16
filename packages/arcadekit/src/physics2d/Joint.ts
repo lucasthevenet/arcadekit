@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema"
-import { anchors, builder, drive, positive, scalar, spring as elastic } from "../internal/physics/joints.js"
+import { anchors, builder, drive, positive, scalar, spring as elastic } from "../physics/internal/joints.js"
 
 const vector = Schema.Struct({ x: scalar, y: scalar })
 const axis = vector.check(Schema.makeFilter(v => Object.values(v).some(n => Math.fround(n) !== 0)))

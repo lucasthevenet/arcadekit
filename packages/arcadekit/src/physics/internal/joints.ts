@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
-import { freeze } from "../data.js"
-import { entityRef } from "../../physics/Physics.js"
+import { freeze } from "../../internal/data.js"
+import { entityRef } from "../Physics.js"
 
 export const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
 export const positive = scalar.check(Schema.makeFilter(n => Math.fround(n) > 0))

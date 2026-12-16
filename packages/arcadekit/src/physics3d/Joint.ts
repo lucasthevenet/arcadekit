@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema"
-import { anchors, builder, drive, positive, scalar, spring as elastic } from "../internal/physics/joints.js"
+import { anchors, builder, drive, positive, scalar, spring as elastic } from "../physics/internal/joints.js"
 import * as Quat from "../math/Quat.js"
 
 const vector = Schema.Struct({ x: scalar, y: scalar, z: scalar })
