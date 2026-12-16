@@ -85,6 +85,24 @@ test("choose a corner and dismiss the picker without minimizing the inspector", 
   await dispose()
 })
 
+test("switch live profile views with one click across a refresh", async ({ browser }) => {
+  const { page, ui, click, tick, advance, dispose } = await setup(browser, "rink")
+  await click("launcher")
+  await click("profile")
+  await advance(0)
+  for (const [i, name] of ["Frames", "Memory", "Network", "Ticks"].entries()) {
+    const button = ui.getByRole("button", { name, exact: true })
+    await button.hover()
+    await page.mouse.down()
+    // Make the inspector display a new tick between the press and release.
+    await advance((i + 1) * 17)
+    await tick(i + 1)
+    await page.mouse.up()
+    assert.equal(await button.getAttribute("aria-pressed"), "true", name)
+  }
+  await dispose()
+})
+
 test("scrub and export a recorded scene", async ({ browser }) => {
   const { page, ui, click, tick, advance, scrub, dispose } = await setup(browser, "rink")
   assert.equal(await page.evaluate(() => game.duplicate), "InspectorUnavailable")
