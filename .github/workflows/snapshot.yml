@@ -1,0 +1,55 @@
+name: PR snapshots
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-snapshots-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  snapshot:
+    name: Publish package previews
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Build the same commit that pkg.pr.new uses in its install URLs.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v5
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - name: Publish core and renderers together to pkg.pr.new
+        run: >-
+          pnpm exec pkg-pr-new publish
+          --pnpm --previewVersion --peerDeps
+          --no-compact --no-template
+          --comment=update --commentWithSha --packageManager=pnpm
+          --json "$RUNNER_TEMP/snapshots.json"
+          './packages/*'
+      - name: Show install commands with matching core and renderer versions
+        run: |
+          node >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const { packages } = require(`${process.env.RUNNER_TEMP}/snapshots.json`)
+          const core = packages.find(pkg => pkg.name === "arcadekit")
+          if (!core) throw new Error("Missing arcadekit snapshot")
+          for (const pkg of packages) {
+            const urls = pkg === core ? [core.url] : [core.url, pkg.url]
+            // The browser renderer doesn't need vgpu's native Node WebGPU downloads.
+            const install = pkg.name === "@arcadekit/vgpu" ? "pnpm add --ignore-scripts" : "pnpm add"
+            console.log(`### ${pkg.name}`)
+            console.log("```sh")
+            console.log(install + " " + urls.join(" \\\n  "))
+            console.log("```")
+          }
+          NODE

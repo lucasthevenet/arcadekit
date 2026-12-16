@@ -145,6 +145,7 @@
     "effect": "4.2.1",
     "esbuild": "0.28.2",
     "pixi.js": "8.23.0",
+    "pkg-pr-new": "0.0.95",
     "playwright": "1.62.1",
     "three": "0.187.0",
     "typescript": "7.0.2",
