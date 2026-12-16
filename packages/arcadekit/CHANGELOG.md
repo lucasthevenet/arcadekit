@@ -1,5 +1,14 @@
 # arcadekit
 
+## 1.0.0-alpha.2
+
+### Patch Changes
+
+- 31fe58b: Ship an Arcadekit skill for coding agents with the core package. Read `node_modules/arcadekit/skills/arcadekit/SKILL.md` for task-specific guides on modeling, testing, rendering and extending a game.
+- 293f554: Match the inspector to the documentation with a lavender accent, the Arcadekit pixel logo and bundled fonts that work offline. Choose a screen corner from a 2×2 picker using the mouse, touch or arrow keys.
+  
+  Fix missed clicks when switching Profile views or toggling collisions while the game is running.
+
 ## 1.0.0-alpha.1
 
 ### Major Changes

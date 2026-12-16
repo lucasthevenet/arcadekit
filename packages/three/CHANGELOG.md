@@ -1,5 +1,13 @@
 # @arcadekit/three
 
+## 1.0.0-alpha.2
+
+### Patch Changes
+
+- Updated dependencies [31fe58b]
+- Updated dependencies [293f554]
+  - arcadekit@1.0.0-alpha.2
+
 ## 1.0.0-alpha.1
 
 ### Major Changes
