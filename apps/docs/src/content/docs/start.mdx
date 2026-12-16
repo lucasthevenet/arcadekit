@@ -12,23 +12,21 @@ Build **Gem Run**, a game where one well-timed jump collects three gems. You'll 
 
 ## Get the alpha
 
-This site covers the Effect 4 rewrite of Arcadekit. Earlier releases on npm have a different API. Use **Node 24** and **pnpm 11** to build the matching package from source.
+Gem Run uses the Arcadekit 1.0 alpha and Effect 4. With **Node.js 24** and **pnpm 11**, start a TypeScript project with Vite.
 
-```sh
-git clone --branch remake/effect-core https://github.com/lucasthevenet/arcadekit.git
-cd arcadekit
-pnpm install --frozen-lockfile
-pnpm --filter arcadekit pack --pack-destination ..
-```
-
-In the directory containing the checkout and tarball, start a TypeScript project with Vite.
-
-```sh
-cd ..
-pnpm create vite my-game --template vanilla-ts
+```sh wrap
+pnpm create vite my-game --template vanilla-ts --no-interactive
 cd my-game
-pnpm add ../arcadekit-1.0.0-alpha.0.tgz effect@4.2.1
+pnpm add effect@4.2.1
 ```
+
+Open the [Arcadekit pull request](https://github.com/lucasthevenet/arcadekit/pulls) you want to try. Once [pkg.pr.new](https://pkg.pr.new/) has posted its comment, replace `PR_NUMBER` with the pull request number to install the latest alpha snapshot.
+
+```sh wrap
+pnpm add https://pkg.pr.new/lucasthevenet/arcadekit/arcadekit@PR_NUMBER
+```
+
+To pin a specific build, use the `arcadekit` URL from the comment. The core package includes the Canvas renderer you'll use here.
 
 ## Write the scene
 
