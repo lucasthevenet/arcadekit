@@ -13,7 +13,7 @@
     "access": "public"
   },
   "sideEffects": false,
-  "files": ["dist", "AGENTS.md", "CLAUDE.md", "skills"],
+  "files": ["dist", "skills"],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

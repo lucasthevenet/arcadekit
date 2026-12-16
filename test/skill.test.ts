@@ -12,7 +12,7 @@ const references = readdirSync(new URL(`${directory}/references/`, root))
   .map(name => `${directory}/references/${name}`)
 const read = (path: string) => readFileSync(new URL(path, root), "utf8")
 
-it("packs the skill, its entry points and the files they link to", () => {
+it("packs the skill and its references and links to it from the README", () => {
   // The unit suite already built core. Avoid rebuilding it in parallel with tests.
   const output = execSync("pnpm --config.ignore-scripts=true pack --dry-run --json", {
     cwd: root, encoding: "utf8"
@@ -20,10 +20,7 @@ it("packs the skill, its entry points and the files they link to", () => {
   const { files }: { files: { path: string }[] } = JSON.parse(output)
   const packed = new Set(files.map(file => file.path))
   assert.deepEqual([...packed].filter(path => path.startsWith(`${directory}/`)).sort(), [skill, ...references].sort())
-  const pointers = ["README.md", "AGENTS.md", "CLAUDE.md"]
-  for (const path of pointers) {
-    assert.ok(read(path).includes(`(./${skill})`), `Missing skill link in ${path}`)
-  }
+  assert.ok(read("README.md").includes(`(./${skill})`), "Missing skill link in README.md")
   const index = read(skill)
   const metadata = index.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ""
   assert.match(metadata, /^name: arcadekit$/m)
@@ -32,7 +29,7 @@ it("packs the skill, its entry points and the files they link to", () => {
     const link = posix.relative(directory, path)
     assert.ok(index.includes(`(./${link})`), `Missing reference in ${skill}: ${link}`)
   }
-  for (const path of [...pointers, skill, ...references]) {
+  for (const path of ["README.md", skill, ...references]) {
     assert.ok(packed.has(path), `Missing ${path} from core`)
     for (const [, link] of read(path).matchAll(/\]\((\.{1,2}\/[^)]+)\)/g)) {
       const target = posix.join(posix.dirname(path), link!)
