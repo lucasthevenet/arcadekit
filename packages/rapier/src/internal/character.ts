@@ -1,6 +1,7 @@
 import * as Option from "effect/Option"
 import type { Entity } from "arcadekit/ecs"
-import { Physics } from "arcadekit/physics"
+import type { Physics } from "arcadekit/physics"
+import { freeze } from "arcadekit/Utils"
 import type { Binding } from "./bodies.js"
 import { compare } from "./contacts.js"
 import { finite } from "./queries.js"
@@ -62,7 +63,7 @@ export function character<V, C extends Collider, W, B extends Binding<{ kind: st
           entity: colliders.get(hit.collider.handle)!.entity, normal: vector(hit.normal1), point: vector(hit.witness1)
         })
       }
-      return Physics.freeze({ movement: vector(controller.computedMovement()), grounded: controller.computedGrounded(), collisions })
+      return freeze({ movement: vector(controller.computedMovement()), grounded: controller.computedGrounded(), collisions })
     }))
   }
 }

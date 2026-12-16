@@ -1,6 +1,7 @@
 import * as Option from "effect/Option"
 import type { Entity } from "arcadekit/ecs"
-import { Physics } from "arcadekit/physics"
+import type { Physics } from "arcadekit/physics"
+import { freeze } from "arcadekit/Utils"
 import type { Binding } from "./bodies.js"
 import { compare } from "./contacts.js"
 
@@ -46,7 +47,7 @@ export function queryTools<V>(
 
   function hit(solver: Lookup, collider: Collider, distance: number, point: V, normal: V): Option.Option<Physics.Hit<V>> {
     const link = solver.colliders.get(collider.handle)!
-    return Option.some(Physics.freeze({
+    return Option.some(freeze({
       entity: link.entity, sensor: !!link.config.sensor, point: vector(point), normal: vector(normal), distance
     }))
   }
@@ -77,7 +78,7 @@ export function queryTools<V>(
         }
         result.push({ normal, impulse, points })
       })
-      return Physics.freeze(result)
+      return freeze(result)
     }
   }
   return { filters, hit, manifolds }

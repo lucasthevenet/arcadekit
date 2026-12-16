@@ -6,7 +6,6 @@ import type * as Resource from "../ecs/Resource.js"
 import { PhysicsDebug, type Geometry } from "../internal/world.js"
 
 export type { Geometry } from "../internal/world.js"
-export { freeze } from "../internal/data.js"
 
 /** Attach lazy inspector diagnostics to a frame resource without changing its checkpoint schema. */
 export function withDiagnostics<R extends Resource.Any>(resource: R, inspect: (frame: Resource.Data<R>) => Geometry): R {

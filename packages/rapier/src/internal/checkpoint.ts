@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema"
 import * as SchemaGetter from "effect/SchemaGetter"
 import { Resource } from "arcadekit/ecs"
 import { Physics } from "arcadekit/physics"
+import { freeze } from "arcadekit/Utils"
 import type { Binding, Material, Solver } from "./bodies.js"
 
 export interface Snapshot<B extends Material> {
@@ -83,7 +84,7 @@ export function frames<B extends Material, F extends { readonly contacts: readon
     return snapshot
   }
   function wrap(snapshot: Snapshot<B>) {
-    const frame = Physics.freeze(create(snapshot))
+    const frame = freeze(create(snapshot))
     snapshots.set(frame, snapshot)
     return frame
   }
@@ -96,7 +97,7 @@ export function frames<B extends Material, F extends { readonly contacts: readon
   const codec = wire.pipe(Schema.decodeTo(frame, {
     decode: SchemaGetter.transform((data: typeof wire.Type) => {
       if (!data.bytes.length || checksum(data) !== data.checksum) throw new TypeError("Corrupt Rapier data")
-      const snapshot: Snapshot<B> = { bytes: data.bytes, links: Physics.freeze(data.links), contacts: data.contacts }
+      const snapshot: Snapshot<B> = { bytes: data.bytes, links: freeze(data.links), contacts: data.contacts }
       validate(snapshot)
       return wrap(snapshot)
     }),

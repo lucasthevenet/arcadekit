@@ -1,6 +1,21 @@
 /** State consists of immutable records, arrays and scalars. Avoid traversing shared subtrees twice. */
 const frozen = new WeakSet<object>()
-/** Recursively freeze scene data in place. Mutable containers such as maps and typed arrays are rejected. */
+
+/**
+ * Recursively freeze scene records and arrays in place and return the original value.
+ * Shared references are preserved. Mutable containers such as maps, sets, dates
+ * and typed arrays cause a `TypeError`.
+ *
+ * @example
+ * ```ts
+ * import { freeze } from "arcadekit/Utils"
+ *
+ * const spawn = freeze({ position: { x: 4, y: 2 }, tags: ["player"] })
+ * Object.isFrozen(spawn.position) // true
+ * ```
+ *
+ * @since 1.0.0-alpha.1
+ */
 export function freeze<A>(value: A): A {
   if (value && typeof value === "object" && !frozen.has(value)) {
     if (value instanceof Map || value instanceof Set || value instanceof Date || ArrayBuffer.isView(value) ||
