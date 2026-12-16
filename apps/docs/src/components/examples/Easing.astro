@@ -37,6 +37,7 @@ const progress = 0.5
 
 <script>
   import { Tween } from "arcadekit/timeline"
+  import { sound } from "./sounds.ts"
 
   const root = document.querySelector<HTMLElement>("#easing")!
   const slider = root.querySelector("input")!
@@ -72,6 +73,7 @@ const progress = 0.5
   }
 
   play.addEventListener("click", () => {
+    sound(frame === undefined ? "play" : "pause")
     if (frame !== undefined) return pause()
     // The initial preview is halfway through. Play it from the beginning.
     const from = slider.valueAsNumber === 100 || preview ? 0 : slider.valueAsNumber
@@ -82,8 +84,10 @@ const progress = 0.5
     function animate(now: number) {
       slider.valueAsNumber = Math.min(100, from + Math.round(Math.max(0, now - start) / 25))
       draw()
-      if (slider.valueAsNumber === 100) pause()
-      else frame = requestAnimationFrame(animate)
+      if (slider.valueAsNumber === 100) {
+        pause()
+        sound("finish")
+      } else frame = requestAnimationFrame(animate)
     }
     animate(start)
   })

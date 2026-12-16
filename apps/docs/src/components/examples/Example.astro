@@ -8,15 +8,64 @@ const { id, label } = Astro.props
 <figure {id} class="not-content example" aria-label={label} data-interactive data-pagefind-ignore>
   <figcaption>
     <samp><slot name="call" /></samp>
-    <button type="button" data-reset title="Reset example" aria-label="Reset example">
-      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M3 3v5h5M3.5 7.5A7 7 0 1 1 3.6 13" />
-      </svg>
-      <span>Reset</span>
-    </button>
+    <div class="actions">
+      <button type="button" data-sound aria-label="Example sounds" aria-pressed="true" hidden>
+        <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 7h3l5-4v14l-5-4H2z" />
+          <path class="waves" d="M13 7a4.5 4.5 0 0 1 0 6m2.5-8.5a8 8 0 0 1 0 11" />
+          <path class="muted" d="m13.5 8 4 4m0-4-4 4" />
+        </svg>
+        <span>Sound</span>
+      </button>
+      <button type="button" data-reset title="Reset example" aria-label="Reset example">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 3v5h5M3.5 7.5A7 7 0 1 1 3.6 13" />
+        </svg>
+        <span>Reset</span>
+      </button>
+    </div>
   </figcaption>
   <slot />
 </figure>
+
+<script>
+  import { movementSound, setSoundEnabled, sound } from "./sounds.ts"
+
+  const key = "arcadekit:example-sound"
+  const toggles = document.querySelectorAll<HTMLButtonElement>("figure[data-interactive] [data-sound]")
+  function update(enabled: boolean) {
+    setSoundEnabled(enabled)
+    for (const button of toggles) {
+      button.hidden = !window.AudioContext
+      button.ariaPressed = String(enabled)
+      button.title = enabled ? "Mute example sounds" : "Enable example sounds"
+    }
+  }
+  function readPreference() {
+    try { update(localStorage.getItem(key) !== "off") }
+    catch { update(true) }
+  }
+  readPreference()
+  window.addEventListener("pageshow", event => { if (event.persisted) readPreference() })
+  window.addEventListener("storage", event => { if (event.key === key) readPreference() })
+  toggles.forEach(button => button.addEventListener("click", () => {
+    const enabled = button.ariaPressed !== "true"
+    update(enabled)
+    try { localStorage.setItem(key, enabled ? "on" : "off") }
+    catch { /* Keep the setting for this page when storage is blocked. */ }
+    if (enabled) sound("on")
+  }))
+
+  for (const example of document.querySelectorAll("figure[data-interactive]")) {
+    example.querySelector("[data-reset]")!.addEventListener("click", () => sound("reset"))
+    example.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach(slider => {
+      slider.addEventListener("input", () => {
+        const min = Number(slider.min)
+        movementSound((slider.valueAsNumber - min) / (Number(slider.max) - min))
+      })
+    })
+  }
+</script>
 
 <style>
   .example {
@@ -32,7 +81,7 @@ const { id, label } = Astro.props
     line-height:1.5;
     font-size:.93rem;
   }
-  figcaption, button { display:flex; align-items:center; gap:.45rem; }
+  figcaption, .actions, button { display:flex; align-items:center; gap:.45rem; }
   figcaption {
     padding:.54rem 1rem .54rem 1.25rem;
     justify-content:space-between;
@@ -40,7 +89,10 @@ const { id, label } = Astro.props
     border-bottom:1px solid var(--edge);
     border-radius:.5rem .5rem 0 0;
   }
-  samp { color:var(--ink); font:500 .9rem/1.5 var(--sl-font-mono); }
+  .actions { flex:none; }
+  button[hidden], [aria-pressed="true"] .muted, [aria-pressed="false"] .waves { display:none; }
+  [aria-pressed="true"] { color:var(--accent); }
+  samp { color:var(--ink); font:500 .9rem/1.5 var(--sl-font-mono); overflow-wrap:anywhere; }
   samp :global(b) { color:var(--accent); font-weight:650; }
   .example :global(input[type="range"]) {
     cursor:pointer; accent-color:var(--accent); min-width:0;
@@ -51,8 +103,9 @@ const { id, label } = Astro.props
     font:550 .82rem var(--sl-font); padding:.45rem; min-height:2.25rem;
   }
   button:hover { color:var(--accent); background:var(--tint); }
-  @container (max-width: 27rem) {
+  @container (max-width: 32rem) {
     figcaption { padding:.42rem .5rem .42rem .85rem; }
+    .actions { gap:0; }
     samp { font-size:clamp(.7rem,3.5cqi,.85rem); }
     button { justify-content:center; min-width:2.25rem; }
     button span { display:none; }

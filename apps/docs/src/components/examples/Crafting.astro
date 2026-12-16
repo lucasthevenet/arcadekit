@@ -49,6 +49,7 @@ const pack = Pack.initial({ Clay: 4, Mold: 1 })
 <script>
   import { Result } from "effect"
   import { Pack, Pottery } from "./pottery.ts"
+  import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#crafting")!
   const output = root.querySelector("output")!
@@ -68,12 +69,14 @@ const pack = Pack.initial({ Clay: 4, Mold: 1 })
     output.textContent = message
   }
 
-  function apply(change: ReturnType<typeof Pack.add>, message: string) {
+  function apply(change: ReturnType<typeof Pack.add>, message: string, cue: "success" | "on") {
     if (Result.isSuccess(change)) {
       pack = change.success
       draw(message)
+      sound(cue)
       return
     }
+    sound("error")
     const reason = change.failure
     if (reason._tag === "MissingItem") {
       draw(`Need ${reason.needed} ${reason.item.toLowerCase()}, only ${reason.available} left.`, true)
@@ -85,10 +88,10 @@ const pack = Pack.initial({ Clay: 4, Mold: 1 })
   root.querySelectorAll<HTMLButtonElement>("[data-fire]").forEach(button => button.addEventListener("click", () => {
     const count = Number(button.dataset.fire)
     root.querySelector("[data-batch]")!.textContent = String(count)
-    apply(Pottery.craft(pack, "Fire", count), `Fired ${count === 1 ? "1 cup" : "2 cups"}. The mold stays.`)
+    apply(Pottery.craft(pack, "Fire", count), `Fired ${count === 1 ? "1 cup" : "2 cups"}. The mold stays.`, "success")
   }))
   root.querySelector("[data-add]")!.addEventListener("click", () => {
-    apply(Pack.add(pack, { Clay: 2 }), "Added 2 clay.")
+    apply(Pack.add(pack, { Clay: 2 }), "Added 2 clay.", "on")
   })
   root.querySelector("[data-reset]")!.addEventListener("click", () => {
     pack = initial

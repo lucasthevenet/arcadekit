@@ -66,6 +66,7 @@ const ground = 64
 <script>
   import { Tick } from "arcadekit"
   import { Run, gems, simulate } from "../first-game.ts"
+  import { sound } from "./examples/sounds.ts"
 
   const root = document.querySelector("#gem-run")!
   const jump = root.querySelector<HTMLInputElement>("#jump-tick")!
@@ -122,10 +123,18 @@ const ground = 64
   }
 
   function advance(now: number) {
-    const next = Math.min(end, playhead.valueAsNumber + clock.advance(now).steps)
-    if (next !== playhead.valueAsNumber) seek(next)
-    if (next === end) pause()
-    else animation = requestAnimationFrame(advance)
+    const previous = playhead.valueAsNumber
+    const next = Math.min(end, previous + clock.advance(now).steps)
+    // Only cue events crossed during playback, including ticks skipped between frames.
+    if (previous < jump.valueAsNumber && jump.valueAsNumber <= next) sound("jump")
+    jewels.forEach(({ pickup }, i) => {
+      if (previous < pickup && pickup <= next) sound("pickup", [0, 4, 7][i])
+    })
+    if (next !== previous) seek(next)
+    if (next === end) {
+      pause()
+      sound(frames[end].model.collected.length === gems.length ? "success" : "finish")
+    } else animation = requestAnimationFrame(advance)
   }
 
   function plan() {
@@ -148,6 +157,7 @@ const ground = 64
   }
 
   play.addEventListener("click", () => {
+    sound(animation === undefined ? "play" : "pause")
     if (animation !== undefined) return pause()
     if (playhead.valueAsNumber === end) seek(0)
     clock.reset()

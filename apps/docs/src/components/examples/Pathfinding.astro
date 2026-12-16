@@ -40,6 +40,7 @@ const { cells, points, summary } = solve(initial)
 <script>
   import { Nav } from "arcadekit/navigation"
   import { initial, solve } from "./pathfinding.ts"
+  import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#pathfinding")!
   const tiles = root.querySelectorAll<HTMLElement>(".cell")
@@ -70,6 +71,7 @@ const { cells, points, summary } = solve(initial)
     tile.addEventListener("click", () => {
       const { x, y, next } = view.cells[i]!
       draw(Nav.update(view.map, [{ x, y, cost: next }]))
+      sound(!view.points ? "error" : next === 0 ? "off" : "on")
     })
     tile.addEventListener("pointerenter", () => numbers[i]!.classList.add("highlight"))
     tile.addEventListener("pointerleave", () => numbers[i]!.classList.remove("highlight"))
