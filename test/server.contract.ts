@@ -7,9 +7,9 @@ import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
 
-const rules = Multiplayer.define(Ranked, {
-  players: ["north", "south"], input: { go: Input.button() }
-})
+const rules = Multiplayer.bind(Multiplayer.define(Ranked, {
+  maxPlayers: 2, input: { go: Input.button() }
+}), ["north", "south"])
 const started = ServerHost.start(rules, { runId: "1" }, { match: "ranked" })
 declare const host: Effect.Success<typeof started>
 declare const peer: Transport.Connection

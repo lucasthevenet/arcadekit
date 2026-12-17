@@ -56,6 +56,7 @@ export interface Stats<P extends string> {
 
 export interface Handle<D extends Scene.Spec, P extends string, E>
   extends Omit<Multiplayer.Session<D, P, E>, "awaitExit"> {
+  readonly players: readonly P[]
   /** Assign the player on the server. Runs until disconnect, interruption or shutdown. Owns the connection. */
   readonly serve: (player: P, connection: Transport.Connection) => Effect.Effect<void, PeerError>
   /** A spectator may acknowledge replicated views but never submit game input. */
@@ -82,10 +83,19 @@ interface Peer<D extends Scene.Spec> {
 }
 
 function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<D>, options: Options<D, P>,
+  source: Multiplayer.Bound<D, P, L, E, R> | Multiplayer.Definition<D, L, E, R>,
+  props: Scene.Props<D>, options: Options<D, P> & { readonly players?: readonly P[] },
   driver?: Tick.Options
 ) {
   return Effect.gen(function*() {
+    const definition = yield* Effect.try({
+      try() {
+        if (options.players) return Multiplayer.bind("definition" in source ? source.definition : source, options.players)
+        if ("players" in source) return source
+        throw new TypeError("Supply the match roster")
+      },
+      catch: cause => new Multiplayer.InvalidPacket({ cause })
+    })
     const delay = options.confirmationDelay ?? 0
     if (!Number.isSafeInteger(delay) || delay < 0 || delay >= (options.maxPrediction ?? 12)) {
       throw new RangeError("Expected 0 <= confirmationDelay < maxPrediction")
@@ -242,13 +252,13 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
     })
 
     const running = driver === undefined ? host.awaitExit : Effect.raceFirst(host.awaitExit,
-      drive(definition.game.scene.spec.clock, driver,
+      drive(definition.simulation.scene.spec.clock, driver,
         advance.pipe(Effect.as(true), Effect.catchTag("PolicyBusy", () => Effect.succeed(false))),
         count => { droppedSteps += count }
       ).pipe(Effect.catchTag("Closed", () => host.awaitExit)))
     const loop = yield* Effect.forkScoped(running.pipe(Effect.ensuring(close)), { startImmediately: true })
     const handle: Handle<D, P, E> = {
-      match: host.match, [Trace]: trace, read: host.read, changes: host.changes, frames: host.frames,
+      match: host.match, players: definition.players, [Trace]: trace, read: host.read, changes: host.changes, frames: host.frames,
       events: host.events, checkpoint: host.checkpoint, serve, stats,
       spectate: connection => serve(Symbol(), connection), awaitInputs: host.awaitInputs,
       stop: Effect.andThen(host.stop, Effect.asVoid(Fiber.await(loop))),
@@ -259,15 +269,27 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
 }
 
 /** Open a manually driven authority for deterministic tests or a shared server clock. */
+export function open<D extends Scene.Spec, const P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & { readonly players: readonly P[] }
+): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope>
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
+  definition: Multiplayer.Bound<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
+): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope>
+export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Bound<D, P, L, E, R> | Multiplayer.Definition<D, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<D, P> & { readonly players?: readonly P[] }
 ): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options), ({ handle, advance }) => ({ ...handle, advance }))
 }
 
 /** Run the authority at the scene's fixed rate until stopped or its scope closes. */
+export function start<D extends Scene.Spec, const P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & { readonly players: readonly P[] } & Tick.Options
+): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope>
 export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
+  definition: Multiplayer.Bound<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
+): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope>
+export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Bound<D, P, L, E, R> | Multiplayer.Definition<D, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<D, P> & { readonly players?: readonly P[] } & Tick.Options
 ): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options, options), ({ handle }) => handle)
 }

@@ -34,7 +34,7 @@ export interface Manual<D extends Scene.Spec, P extends string> extends Handle<D
 }
 
 function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  definition: Multiplayer.Definition<D, P, L, E, R>, player: P, connection: Transport.Connection,
+  definition: Multiplayer.Bound<D, P, L, E, R>, player: P, connection: Transport.Connection,
   options: Options<L>, driver?: Tick.Options
 ) {
   return Effect.gen(function*() {
@@ -60,7 +60,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
     const read = Effect.forever(Effect.flatMap(connection.receive, client.receive))
     const tasks = [read, Deferred.await(failure), client.awaitExit]
     const running = Effect.raceAllFirst(driver === undefined ? tasks :
-      [...tasks, drive(definition.game.scene.spec.clock, driver, Effect.as(advance, true))])
+      [...tasks, drive(definition.simulation.scene.spec.clock, driver, Effect.as(advance, true))])
     const loop = yield* Effect.forkScoped(running.pipe(
       Effect.catchTag("Closed", () => client.awaitExit),
       Effect.ensuring(Effect.andThen(client.stop, connection.close))
@@ -78,7 +78,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
 
 /** Join over a connection and drive predictions manually, for tests or a shared render clock. Owns the connection. */
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  definition: Multiplayer.Definition<D, P, L, E, R>, player: NoInfer<P>, connection: Transport.Connection,
+  definition: Multiplayer.Bound<D, P, L, E, R>, player: NoInfer<P>, connection: Transport.Connection,
   options: Options<NoInfer<L>> = {}
 ): Effect.Effect<Manual<D, P>, JoinError, Scope.Scope> {
   return Effect.map(make(definition, player, connection, options), ({ handle, advance }) => ({ ...handle, advance }))
@@ -86,7 +86,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
 
 /** Join and predict at the scene's fixed rate until stopped or its scope closes. Owns the connection. */
 export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  definition: Multiplayer.Definition<D, P, L, E, R>, player: NoInfer<P>, connection: Transport.Connection,
+  definition: Multiplayer.Bound<D, P, L, E, R>, player: NoInfer<P>, connection: Transport.Connection,
   options: Options<NoInfer<L>> & Tick.Options = {}
 ): Effect.Effect<Handle<D, P>, JoinError, Scope.Scope> {
   return Effect.map(make(definition, player, connection, options, options), ({ handle }) => handle)

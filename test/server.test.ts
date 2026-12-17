@@ -151,7 +151,7 @@ it.live("policy backpressure retries exactly the pending confirmation", () =>
     const policy = Policy.on(Track, Dashed).make(({ tick }) => tick === 1
       ? Effect.andThen(entered.open, resume.await)
       : done.open)
-    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation.pipe(Simulation.withPolicy(policy)), Race.definition), Race.players)
     const server = yield* ServerHost.open(rules, {}, { ...options, policyCapacity: 1 })
     const a = yield* join(server, "coral")
     yield* a.send({}, [new Dash()])
@@ -177,7 +177,7 @@ it.live("policy backpressure retries exactly the pending confirmation", () =>
 it.live("a failed host policy terminates connections and preserves the typed exit", () =>
   Effect.gen(function*() {
     const policy = Policy.on(Track, Dashed).make(() => Effect.fail("unavailable"))
-    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation.pipe(Simulation.withPolicy(policy)), Race.definition), Race.players)
     const server = yield* ServerHost.open(rules, {}, options)
     const a = yield* join(server, "coral")
     yield* a.send({}, [new Dash()])

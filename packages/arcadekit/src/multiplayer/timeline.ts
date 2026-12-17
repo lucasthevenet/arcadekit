@@ -5,7 +5,7 @@ import { TickFailed } from "../internal/errors.js"
 import { sync } from "../internal/simulation.js"
 import { measured, type Probe } from "../internal/trace.js"
 import { hash } from "../replay/Snapshot.js"
-import type { Definition } from "./definition.js"
+import type { Bound } from "./definition.js"
 import { Conflict, Desync, NothingToConfirm, WindowExceeded } from "./errors.js"
 import { type Authority, type Choice, type Command, type protocol, same, sameInput } from "./wire.js"
 
@@ -43,7 +43,7 @@ export interface Contribution<L extends Input.Layout, C> {
 
 /** The committed point, a bounded replaceable suffix and data queued for later ticks. Edits stage before publishing. */
 export function timeline<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  rules: Definition<D, P, L, E, R>, wire: ReturnType<typeof protocol<P, L, Player.Intent<D>>>,
+  rules: Bound<D, P, L, E, R>, wire: ReturnType<typeof protocol<P, L, Player.Intent<D>>>,
   initial: Scene.State<D>, previous: readonly Choice<L, Player.Intent<D>>[], limit: number, probe: () => Probe | undefined
 ) {
   type C = Player.Intent<D>
@@ -55,7 +55,7 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
   const queued = new Map<number, Received>()
   let rollbacks = 0
   let lastRollback: Rollback | undefined
-  const { game: { scene }, players: order } = rules
+  const { simulation: { scene }, players: order } = rules
   const tip = () => pending.at(-1) ?? base
   const next = () => tip().state.tick + 1
   function check(tick: number) {
@@ -76,9 +76,8 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
         const input = actual?.input ?? wire.predict(player, tick, before.choices[i]!.input)
         return { input, commands: actual?.commands ?? [] }
       })
-      const players = Object.freeze(Object.fromEntries(order.map((id, i) => [id, choices[i]!.input]))) as
-        Readonly<Record<P, Input.State<L>>>
-      const input = rules.controls({ tick, state, order, players })
+      const seats = Object.freeze(choices.map(choice => choice.input))
+      const input = rules.controls({ tick, state, order, seats })
       sync(input)
       // Roster order, then send order: receipt i belongs to the i-th command of this tick.
       const actions = choices.flatMap(({ commands }, slot) =>

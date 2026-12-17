@@ -79,12 +79,12 @@ export const Reef = Scene.define({
   }
 })
 
-export const Expedition = Multiplayer.define(Simulation.fromScene(Reef), {
-  players: pilots, input: { x: axis(), y: axis(), point: button() },
+export const Expedition = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Reef), {
+  maxPlayers: 2, input: { x: axis(), y: axis(), point: button() },
   predict: () => ({}),
-  controls: ({ players: { amber: a, aqua: b } }) =>
-    ({ ax: a.x, ay: a.y, pointA: a.point, bx: b.x, by: b.y, pointB: b.point })
-})
+  controls: ({ seats: [a, b] }) =>
+    ({ ax: a!.x, ay: a!.y, pointA: a!.point, bx: b!.x, by: b!.y, pointB: b!.point })
+}), pilots)
 
 export const survey = Replica.project(Expedition, ChartView, {
   every: interval, keyframeEvery: hz * 5,

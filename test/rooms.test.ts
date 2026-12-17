@@ -229,7 +229,7 @@ it.effect("host policy failure closes the room, releases the roster and reaches 
     const guests = yield* SessionAuth.guests()
     const a = yield* guests.issue("Alba"), b = yield* guests.issue("Bea")
     const policy = Policy.on(Track, Dashed).make(() => Effect.fail("service down"))
-    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation.pipe(Simulation.withPolicy(policy)), Race.definition), Race.players)
     const rooms = yield* Rooms.open(rules, {}, { teams, authenticate: guests.authenticate })
     const owner = yield* rooms.create(a.credential)
     const other = yield* rooms.join(b.credential, owner.room)
@@ -285,9 +285,9 @@ it.effect("idle reservations wake at their deadline and preempt a later invitati
 
 it.effect("larger teams balance by roster order, protect reserved seats and transfer leadership", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Race.game, {
-      players: ["a", "b", "c", "d"], input: {}
-    })
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation, {
+      maxPlayers: 4, input: {}
+    }), ["a", "b", "c", "d"])
     const guests = yield* SessionAuth.guests()
     const rooms = yield* Rooms.open(rules, {}, {
       teams: { a: "red", b: "red", c: "blue", d: "blue" }, authenticate: guests.authenticate

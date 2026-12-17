@@ -120,7 +120,7 @@ it.effect("deterministic packet jitter converges against an independent in-order
     const tape = yield* observed.stop
     assert.equal(Replay.diff(yield* authority.stop, tape), undefined)
     assert.equal(tape.ticks.length, 180)
-    assert.equal((yield* Replay.verify(Race.game, tape)).checkpoint, Track.checkpoint(reference))
+    assert.equal((yield* Replay.verify(Race.simulation, tape)).checkpoint, Track.checkpoint(reference))
     assert.ok((yield* coral.read(s => s.rollbacks)) > 0)
   }), 10000)
 
@@ -132,7 +132,7 @@ it.effect("only confirmed events reach streams and only the host runs policies, 
       delivered.push({ player: event.player, ...confirmation })
       if (delivered.length === 2) yield* Deferred.succeed(done, undefined)
     }))
-    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation.pipe(Simulation.withPolicy(policy)), Race.definition), Race.players)
     const host = yield* Multiplayer.host(rules, {}, options)
     const snapshot = yield* host.snapshot("mint")
     const mint = yield* Multiplayer.client(rules, "mint", snapshot)
@@ -181,7 +181,7 @@ it.effect("window limits, invalid wire values, spoofed senders, stale sessions a
     const bad = (s: string) => Effect.flip(Multiplayer.client(Race, "mint", s))
     assert.ok((yield* bad("invalid")) instanceof Multiplayer.InvalidPacket)
     assert.ok((yield* bad(JSON.stringify({ ...JSON.parse(snapshot), match: "other" }))) instanceof Multiplayer.InvalidPacket)
-    const wrong = Multiplayer.define(Race.game, { ...Race, build: "v2" })
+    const wrong = Multiplayer.bind(Multiplayer.define(Race.simulation, { ...Race.definition, build: "v2" }), Race.players)
     assert.ok((yield* Effect.flip(Multiplayer.client(wrong, "mint", snapshot))) instanceof Multiplayer.InvalidPacket)
     assert.ok((yield* Effect.flip(client.step({ move: 2 }))) instanceof Multiplayer.InvalidPacket)
     const { packet } = yield* client.step({ move: 1 })
@@ -222,7 +222,7 @@ it.effect("window limits, invalid wire values, spoofed senders, stale sessions a
 
 it.effect("a bad hash in a buffered frame cannot partially confirm a prefix or poison a retransmission", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Race.game, { ...Race, hashInterval: 2 })
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation, { ...Race.definition, hashInterval: 2 }), Race.players)
     const host = yield* Multiplayer.host(rules, {}, options)
     const client = yield* Multiplayer.client(rules, "coral", yield* host.snapshot("coral"))
     const tape = yield* Replay.record(client)
@@ -273,10 +273,10 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
         return model
       }
     })
-    const rules = Multiplayer.define(Simulation.fromScene(scene), {
-      players: ["left", "right"], input: { power: Input.axis() }, predict: () => ({}), hashInterval: 1,
-      controls: ({ players }) => ({ thrust: players.right.power })
-    })
+    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(scene), {
+      maxPlayers: 2, input: { power: Input.axis() }, predict: () => ({}), hashInterval: 1,
+      controls: ({ seats }) => ({ thrust: seats[1]!.power })
+    }), ["left", "right"])
     const host = yield* Multiplayer.host(rules, {}, options)
     const first = yield* host.snapshot("left")
     const left = yield* Multiplayer.client(rules, "left", first)
@@ -296,18 +296,18 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
     const expected = scene.checkpoint(target)
     assert.equal(yield* left.checkpoint, expected)
     assert.equal(yield* host.checkpoint, expected)
-    assert.equal((yield* Replay.verify(rules.game, yield* replay.stop)).checkpoint, expected)
+    assert.equal((yield* Replay.verify(rules.simulation, yield* replay.stop)).checkpoint, expected)
   }).pipe(Effect.provide(Rapier2D.layer(Physics2D.define({ substeps: 2, events: true })))), 10000)
 
 it.effect("a failed resimulation publishes no partial prediction and leaves the tick open for another input", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Race.game, {
-      ...Race,
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation, {
+      ...Race.definition,
       controls: context => {
         if (context.tick === 2 && context.state.model.mint > 0) throw new Error("Simulated failure")
         return Race.controls(context)
       }
-    })
+    }), Race.players)
     const host = yield* Multiplayer.host(rules, {}, options)
     const data = yield* host.snapshot("mint")
     const bad = yield* Multiplayer.client(rules, "mint", data)
@@ -331,7 +331,7 @@ it.effect("policy backpressure refuses confirmation without losing the frame", (
     const policy = Policy.on(Track, Dashed).make(({ tick }) => tick === 1
       ? Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(resume))
       : Effect.asVoid(Deferred.succeed(finished, undefined)))
-    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation.pipe(Simulation.withPolicy(policy)), Race.definition), Race.players)
     const host = yield* Multiplayer.host(rules, {}, { ...options, policyCapacity: 1 })
     const start = yield* host.snapshot("coral")
     const coral = yield* Multiplayer.client(rules, "coral", start)
@@ -367,11 +367,11 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
       evolve: { Added: (model, { amount }) => model + amount },
       step: $ => $.set($.model + $.input.total * 10)
     })
-    const rules = Multiplayer.define(Simulation.fromScene(Counter, { prepared: 10, seed: 7 }), {
-      players: ["one", "two"], input: { held: Input.button() },
+    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Counter, { prepared: 10, seed: 7 }), {
+      maxPlayers: 2, input: { held: Input.button() },
       predict: () => ({ held: false }),
-      controls: ({ players }) => ({ total: players.one.held ? 0.1 : 0 })
-    })
+      controls: ({ seats }) => ({ total: seats[0]!.held ? 0.1 : 0 })
+    }), ["one", "two"])
     const host = yield* Multiplayer.host(rules, {}, { match: "count" })
     const client = yield* Multiplayer.client(rules, "one", yield* host.snapshot("one"))
     yield* client.player.send(new Add({ amount: 3 }))
@@ -389,8 +389,8 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
 
 it.effect("a client with divergent rules detects drift and can rejoin from a fresh host snapshot", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Race.game, { ...Race, hashInterval: 1 })
-    const drift = Multiplayer.define(Race.game, { ...rules, controls: () => ({ coral: -1 }) })
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation, { ...Race.definition, hashInterval: 1 }), Race.players)
+    const drift = Multiplayer.bind(Multiplayer.define(Race.simulation, { ...rules.definition, controls: () => ({ coral: -1 }) }), Race.players)
     const host = yield* Multiplayer.host(rules, {}, options)
     const client = yield* Multiplayer.client(drift, "mint", yield* host.snapshot("mint"))
     yield* host.step()
@@ -407,13 +407,13 @@ it.effect("a client with divergent rules detects drift and can rejoin from a fre
 
 it.effect("network rules must be synchronous and predicted controls use wire number semantics", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Race.game, {
-      ...Race, predict: () => ({ move: -0 }),
-      controls: ({ players }) => ({ coral: Object.is(players.coral.move, -0) ? 1 : 0 })
-    })
+    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation, {
+      ...Race.definition, predict: () => ({ move: -0 }),
+      controls: ({ seats }) => ({ coral: Object.is(seats[0]!.move, -0) ? 1 : 0 })
+    }), Race.players)
     const host = yield* Multiplayer.host(rules, {}, options)
     assert.equal((yield* host.step()).frame.input.coral, 0)
-    const bad = Multiplayer.define(Race.game, { ...Race, controls: () => Effect.void as never })
+    const bad = Multiplayer.bind(Multiplayer.define(Race.simulation, { ...Race.definition, controls: () => Effect.void as never }), Race.players)
     const session = yield* Multiplayer.host(bad, {}, options)
     assert.ok((yield* Effect.flip(session.step())) instanceof Simulation.TickFailed)
     assert.equal(yield* session.read(s => s.predicted.tick), 0)

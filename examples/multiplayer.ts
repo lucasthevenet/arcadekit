@@ -37,8 +37,8 @@ export const Track = Scene.define({
 })
 
 // Player identity comes from the connection. Each player can only move and dash for themselves.
-export const Race = Multiplayer.define(Simulation.fromScene(Track), {
-  players: ["coral", "mint"],
+export const Race = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Track), {
+  maxPlayers: 2,
   input: { move: Input.axis() },
-  controls: ({ players }) => ({ coral: players.coral.move, mint: players.mint.move })
-})
+  controls: ({ seats }) => ({ coral: seats[0]!.move, mint: seats[1]!.move })
+}), ["coral", "mint"])

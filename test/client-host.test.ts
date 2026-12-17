@@ -34,11 +34,11 @@ const Field = Scene.define({
 })
 
 const input = { move: Input.axis() }
-const Duel = Multiplayer.define(Simulation.fromScene(Field), {
-  players: ["a", "b"],
+const Duel = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Field), {
+  maxPlayers: 2,
   input,
-  controls: ({ players }) => ({ a: players.a.move, b: players.b.move })
-})
+  controls: ({ seats }) => ({ a: seats[0]!.move, b: seats[1]!.move })
+}), ["a", "b"])
 
 const period = 1000 / Field.spec.clock.hz
 

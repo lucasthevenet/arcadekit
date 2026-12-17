@@ -8,7 +8,7 @@ import type { Protocol } from "./definition.js"
 const strict = { onExcessProperty: "error" } as const
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
 const count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
-const header = { version: Schema.Literal(3), match: Schema.String, signature: Schema.String }
+const header = { version: Schema.Literal(4), match: Schema.String, signature: Schema.String }
 const controls = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean]))
 const applied = Schema.Struct({ id: tick, generation: tick, value: Schema.Json })
 const input = Schema.TaggedStruct("Input", {
@@ -20,7 +20,8 @@ const frame = Schema.TaggedStruct("Frame", {
   heard: Schema.Array(count), hash: Schema.optionalKey(Schema.String)
 })
 const snapshot = Schema.TaggedStruct("Snapshot", {
-  ...header, checkpoint: Schema.String, previous: Schema.Array(controls), accepted: count, player: Schema.NullOr(Schema.String), generation: count,
+  ...header, players: Schema.Array(Schema.String), maxPrediction: tick,
+  checkpoint: Schema.String, previous: Schema.Array(controls), accepted: count, player: Schema.NullOr(Schema.String), generation: count,
   hash: Schema.String
 })
 const readInput = Schema.decodeUnknownSync(input, strict)
@@ -78,7 +79,7 @@ function bounded(text: string, limit: number) {
   return text
 }
 
-export function protocol<P extends string, L extends Input.Layout, C>(rules: Protocol<P, L, C>) {
+export function protocol<P extends string, L extends Input.Layout, C>(rules: Protocol<P, L, C>, maxPrediction = 12) {
   const { actions: command, signature, players } = rules
   const encode = command && Schema.encodeUnknownSync(command, strict)
   const decode = command && Schema.decodeUnknownSync(command, strict)
@@ -114,7 +115,7 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
   const written = (commands: readonly Command<C>[]) => commands.map(({ id, generation, wire }) => ({ id, generation, value: wire }))
   function encodeInput(match: string, player: P, generation: number, tick: number, input: object, commands: readonly Queued<C>[]) {
     return JSON.stringify({
-      _tag: "Input", version: 3, match, signature, player, generation, tick, input,
+      _tag: "Input", version: 4, match, signature, player, generation, tick, input,
       commands: commands.map(({ id, until, wire }) => ({ id, until, value: wire }))
     })
   }
@@ -158,7 +159,7 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
     },
     frame(match: string, tick: number, choices: readonly Choice<L, C>[], heard: readonly number[], hash?: string) {
       return bounded(JSON.stringify({
-        _tag: "Frame", version: 3, match, signature, tick,
+        _tag: "Frame", version: 4, match, signature, tick,
         players: choices.map(({ input, commands }) => ({ input, commands: written(commands) })), heard, hash
       }), maxFrame)
     },
@@ -173,13 +174,14 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
       return { tick: data.tick, players: choices, heard: data.heard, hash: data.hash }
     },
     snapshot(match: string, checkpoint: string, previous: readonly Choice<L, C>[], player: P | null, generation: number, accepted: number) {
-      const payload = { match, signature, checkpoint, previous: previous.map(c => c.input), player, generation, accepted }
-      return JSON.stringify({ _tag: "Snapshot", version: 3, ...payload, hash: hash(payload) })
+      const payload = { match, signature, players, maxPrediction, checkpoint, previous: previous.map(c => c.input), player, generation, accepted }
+      return JSON.stringify({ _tag: "Snapshot", version: 4, ...payload, hash: hash(payload) })
     },
     join(player: P | null, packet: string) {
       const { _tag, version, hash: expected, ...data } = readSnapshot(JSON.parse(packet))
       checkMatch(data.match)
       if (data.signature !== signature || data.previous.length !== players.length ||
+          data.maxPrediction !== maxPrediction || diff(data.players, players) ||
           data.player !== player || (player !== null && (!players.includes(player) || !data.generation)) || expected !== hash(data)) {
         throw new TypeError("Incompatible snapshot or player")
       }

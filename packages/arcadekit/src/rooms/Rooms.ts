@@ -30,7 +30,7 @@ function label(text: string) {
 /** A scoped, in-process directory. Authentication runs before taking the admission lock. */
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R,
   const T extends string, Proof, A, AuthR>(
-  rules: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>,
+  rules: Multiplayer.Bound<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>,
   options: Options<P, T, Proof, A, AuthR, NoInfer<D>>
 ): Effect.Effect<Directory<Proof, P, T, A, E>, never, Scope.Scope | R | AuthR> {
   return Effect.gen(function*() {

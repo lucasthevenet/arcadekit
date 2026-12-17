@@ -21,9 +21,9 @@ const Field = Scene.define({
   decide: { Pause: () => [new Paused()], Resume: () => [new Resumed()] },
   evolve: { Paused: () => true, Resumed: () => false }
 })
-const Match = Multiplayer.define(Simulation.fromScene(Field), {
-  players: ["a"], input: {}
-})
+const Match = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Field), {
+  maxPlayers: 1, input: {}
+}), ["a"])
 const setup = Effect.gen(function*() {
   const host = yield* Multiplayer.host(Match, {}, { match: "m" })
   const client = yield* Multiplayer.client(Match, "a", yield* host.snapshot("a"))
