@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Context, Effect } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { ArenaLogic, Boost, Play, RallyLogic } from "../examples/rally.ts"
@@ -53,3 +53,13 @@ const rally = Browser.scene(RallyLogic).make({
 })
 const race = BrowserHost.run(rally, {}, root)
 export type ChildAssets = Check<Asset.Store extends Effect.Services<typeof race> ? true : false>
+
+class Picking extends Context.Service<Picking, { readonly watch: (canvas: HTMLCanvasElement) => void }>()("Picking") {}
+const plain = Canvas.scene(ArenaLogic).make({ size: [800, 360], view: () => [] })
+const switchable = Browser.scene(ArenaLogic).make({
+  view: (h, model) => h.viewport(model.boosts ? board : plain, {
+    onMount: ({ canvas }) => Effect.map(Picking, service => service.watch(canvas))
+  })
+})
+const switchHost = BrowserHost.run(switchable, { map: "training" }, root)
+export type SwitchServices = Check<Equal<Effect.Services<typeof switchHost>, Asset.Store | Picking>>

@@ -18,7 +18,7 @@ Import `Game`, `Session`, `Simulation`, `Scene` and `Policy` from `arcadekit`. C
 
 Use one root scene for the application. Bind a child with `const arena = Scene.child(ArenaLogic, { props })` and `children: () => ({ arena })` on `Scene.define`. Return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())` from the parent's update. Keep the party in the root scope. Acquire the assignment in a shorter scope before calling `ClientHost.join`. Practice stays playable until a validated snapshot is ready. Only the client drives its online clock. Bound children recover locally on restore.
 
-Run the tree with `Session.start(rootLogic, props)` or complete a presentation with `Browser.scene(rootLogic).make({ view })`. Place a child with `h.children.arena(WebArena)`. Read `arena.pending`, `arena.hosted` and `arena.active` from the view's `h.children`. Use `BrowserHost.attach(screen, session, element)` to mount a scoped view on a longer-lived session.
+Run the tree with `Session.start(rootLogic, props)` or complete a presentation with `Browser.scene(rootLogic).make({ view })`. Place a child with `h.children.arena(WebArena)` for HTML or `h.children.arena(Track)` for a renderer. They can share the instance. Read `arena.pending`, `arena.hosted` and `arena.active` from the view's `h.children`. Use `BrowserHost.attach(screen, session, element)` to mount a scoped view on a longer-lived session.
 
 ## Drive a manual session
 

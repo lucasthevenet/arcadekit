@@ -38,9 +38,15 @@ export const RallyLogic = Rally.logic({
   }
 })
 
+const Track = Canvas.scene(ArenaLogic).make({
+  size: [800, 360],
+  onPress: { Space: new Boost() },
+  view: (h, frame) => h.paint("track", ctx => draw(ctx, frame))
+})
+
 export const WebArena = Browser.scene(ArenaLogic).make({
   view: (h, model) => h.section(
-    h.viewport(track),
+    h.viewport(Track),
     h.button.on("click", new Boost()).children(`Boost · ${model.boosts}`)
   )
 })
@@ -63,6 +69,8 @@ export const WebRally = Browser.scene(RallyLogic).make({
 Session.open(RallyLogic, {})
 BrowserHost.run(WebRally, {}, element)
 ```
+
+For direct placement of a renderer beside a bound child's HUD, see the [viewport composition plan](VIEWPORT-PLAN.md) and [Rally](examples/rally-track.ts).
 
 The child descriptor is immutable. Commands describe work performed in the owning parent's scope. A playlist is input to Play. Avoid a parent model used only to mirror session state, a children table on logic, a user-written restoreChild resolver or redundant action to event mappings. Retain independent service inference. The view gets typed child placements, pending and hosted flags, scene props, actions and model. Buttons, text and layout are ordinary Effect UI elements. A viewport draws a committed frame. Use `BrowserHost.attach(WebRally, session, element)` in a shorter scope to detach the presentation without stopping the game. The convenience runner owns both lifetimes.
 

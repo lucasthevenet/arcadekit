@@ -123,8 +123,8 @@ function identity(renderer: object) {
   return key
 }
 
-export type Place<D extends Scene.Spec, M> = <R, F, A = never>(
-  renderer: Renderer.Viewport<D, R, F>, options?: Options<D, A>
+export type Place<D extends Scene.Spec, M> = <R, A = never>(
+  renderer: Renderer.Viewport<D, R, unknown>, options?: Options<D, A>
 ) => View.Content<M, Surfaces | Presentation.Frames | R | A>
 
 export function viewport<D extends Scene.Spec, M>(
@@ -134,13 +134,13 @@ export function viewport<D extends Scene.Spec, M>(
     if (renderer.game.scene !== snapshot.logic) throw new TypeError("The viewport belongs to another scene")
     const { id } = snapshot
     const name = snapshot.logic.spec.name
-    const key = "viewport/" + id + "/" + identity(renderer) + "/" + (options.key ?? "")
+    const interactive = options.input ?? !!(renderer.bindings || renderer.onPress || renderer.triggers)
+    const key = "viewport/" + id + "/" + identity(renderer) + "/" + interactive + "/" + (options.key ?? "")
     const open = Mount.make(key, {}, (canvas: HTMLCanvasElement) => Effect.gen(function*() {
       const registry = yield* Surfaces
       const frames = yield* Presentation.Frames
       yield* Effect.scoped(Effect.gen(function*() {
         const device = yield* renderer.open(canvas)
-        const interactive = options.input ?? !!(renderer.bindings || renderer.onPress || renderer.triggers)
         const controls = interactive ? yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
           canvas, (renderer.game.scene.spec.input ?? {}) as Scene.InputLayout<D>, renderer, registry.capacity, registry.reset
         ) : undefined

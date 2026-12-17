@@ -22,7 +22,7 @@ const Campaign = Scene.define({
 
 The runtime keeps an instance while its binding name, scene and key stay the same. Change the key to start a new run. Return `false`, `null` or `undefined` to remove it. Restore evaluates the same declaration against the saved parent state. There is no separate list of scenes or recovery callback for these children.
 
-In a browser view, `h.children.race(WebRace)` places the existing run or returns `null` when absent. Use `h.children.race.active` to check presence. A temporary tooltip or menu can be an ordinary Effect UI component.
+In a browser view, `h.children.race(WebRace)` places the existing run or returns `null` when absent. Place a matching renderer directly with `h.children.race(Track)`. Both can appear together as in [Rally](/guides/game/#place-the-arena-in-a-view). Use `h.children.race.active` to check presence. A temporary tooltip or menu can be an ordinary Effect UI component.
 
 ## Push and pop layers
 
