@@ -34,12 +34,12 @@ const report = yield* inspector.profile
 
 ```ts
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 import { Couriers, Dispatch } from "./examples/couriers.ts"
 
 const report = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const session = yield* Game.open(Game.fromScene(Couriers), {})
+  const session = yield* Session.open(Simulation.fromScene(Couriers), {})
   const profiler = yield* Profiler.attach(session, { maxTicks: 120 })
   yield* session.send(new Dispatch({ parcel: "local", speed: 1 }))
   for (let i = 0; i < 12; i++) yield* session.step()
@@ -58,7 +58,10 @@ Simulation time sums synchronous scene steps. A tick excludes asynchronous polic
 
 ```ts
 const traffic = Profiler.traffic()
-const client = yield* ClientHost.start(Race, "coral", traffic.wrap(connection))
+const client = yield* ClientHost.join(Race.definition, {
+  ...assignment,
+  connect: Effect.map(assignment.connect, connection => traffic.wrap(connection))
+})
 const profiler = yield* Profiler.attach(client, { network: traffic.read })
 const counters = (yield* profiler.snapshot).network
 ```

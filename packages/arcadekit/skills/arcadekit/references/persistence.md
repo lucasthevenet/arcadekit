@@ -13,7 +13,7 @@ Choose the data by what should survive.
 
 Use `scene.checkpoint(state)` to serialize a snapshot and `yield* scene.restore(json)` to validate and resume it. Compare the next tick of the restored run with uninterrupted play using the same input batch.
 
-For a session or composed match, capture `yield* handle.checkpoint`. Resume in a fresh scope with `yield* Game.restore(game, json)` or `yield* BrowserHost.restore(screen, json, canvas)`. Restore the whole composition to preserve stack order, instance IDs and local scene clocks.
+For a session or composed match, capture `yield* handle.checkpoint`. Resume in a fresh scope with `yield* Session.restore(game, json)` or `yield* BrowserHost.restore(screen, json, canvas)`. Restore the whole composition to preserve stack order, instance IDs and local scene clocks.
 
 - A checkpoint captures committed state including seeded streams, future timers, prepared data and world snapshots. Queued requests, pending transitions and unfinished policies stay with the old runtime. Wait for required confirmations before capture.
 - Restore validates the snapshot and skips initialization and data preparation. Live resources and view assets are acquired again. Keep any physics engine alive for the full restored session.
@@ -34,7 +34,7 @@ it.effect("resuming in lamp range preserves the next tick", () =>
     for (let i = 0; i < 114; i++) state = Run.step(state, { input: { move: 1 } }).state
 
     const restored = yield* Run.restore(Run.checkpoint(state))
-    const batch = { actions: [new LightBeacon()] }
+    const batch = { actions: [Run.local(new LightBeacon())] }
     const next = Run.step(restored, batch)
     expect(next.state.model.lit).toBe(1)
     expect(Run.checkpoint(next.state)).toBe(Run.checkpoint(Run.step(state, batch).state))
@@ -95,17 +95,17 @@ To investigate a missed lamp press, record the [practice session](./runtime.md) 
 // test/LampReplay.test.ts
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Practice } from "../src/game/Practice.ts"
 import { LightBeacon } from "../src/run/Run.actions.ts"
 
 it.effect("replay preserves a lamp press made one tick too early", () =>
   Effect.gen(function*() {
-    const session = yield* Game.open(Practice, { course: "cove" })
+    const session = yield* Session.open(Practice, { course: "cove" })
     const recorder = yield* Replay.record(session)
     for (let i = 0; i < 113; i++) yield* session.step({ move: 1 })
-    const ticket = yield* session.send(new LightBeacon())
+    const ticket = yield* session.player.send(new LightBeacon())
     yield* session.step({ move: 1 })
     const receipt = yield* ticket.awaitConfirmed
     const end = yield* Replay.verify(Practice, yield* recorder.stop)

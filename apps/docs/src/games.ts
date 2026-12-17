@@ -1,7 +1,5 @@
 // IDs match examples/play-<id>.mjs. Only the standalone clients are published.
 export const games = [
-  ["pong", "Lumen Court", "Reverse your paddle to return the ball.", "game"],
-  ["rally", "Slipstream", "Practice while searching, then race a second client.", "game"],
   ["sprites", "Cloud Cart", "Switch rails to collect stars on a mountain route.", "sprites"],
   ["dominoes", "Domino Run", "Tip the first tile and follow the chain in 3D.", "physics3d"],
   ["ai", "Pollen Patrol", "Send the bee out for nectar and change the weather.", "ai"],
@@ -28,6 +26,8 @@ export const games = [
   ["plugins", "Kite Festival", "Restore a flight using compatible plugins.", "plugins"],
   ["worker", "Little Current", "Guide a shoal simulated in a web worker.", "worker"],
   ["outbox", "Parcel Pier", "Recover a delivery after losing the reply.", "outbox"],
+  ["pong", "Lumen Court", "Reverse your paddle to return the ball.", "game"],
+  ["rally", "Slipstream", "Practice while searching, then race a second client.", "game"],
   ["server", "Rally Bay", "Play against the computer on a local connection.", "server"],
   ["rooms", "Windward Cup", "Race solo and reconnect after dropping the link.", "rooms"],
   ["replication", "Lantern Reef", "Switch between pilot and spectator views.", "replication"],

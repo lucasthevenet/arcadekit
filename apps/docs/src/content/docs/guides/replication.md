@@ -10,7 +10,7 @@ import { Effect, Schema } from "effect"
 import { Interest, Replica } from "arcadekit/replication"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Race } from "./examples/multiplayer.ts"
+import { Dash, Race } from "./examples/multiplayer.ts"
 
 const standings = Replica.define({
   name: "race", version: 1,
@@ -37,7 +37,7 @@ const session = Effect.scoped(Effect.gen(function*() {
   const [link, peer] = yield* Transport.pair()
   yield* Effect.forkScoped(server.serve("coral", peer))
   const pilot = yield* Replica.player(standings, Race, "coral", link)
-  yield* pilot.send(pilot.latest.tick + 2, { move: 1 }, ["dash"])
+  yield* pilot.send(pilot.latest.tick + 2, { move: 1 }, [new Dash()])
   const view = yield* pilot.next
   return pilot.sample(view.tick - 1.5)
 }))
@@ -54,9 +54,9 @@ const session = Effect.scoped(Effect.gen(function*() {
 
 Set `replication` on `ServerHost.open` or `ServerHost.start`, or pass `server: { replication }` to `Rooms.open`. Keep assigning seats on the server. Pair `server.serve` with `Replica.player` and `server.spectate` with `Replica.spectator(standings, link)`. The [example host](../../../../../../examples/replication-node.ts) assigns available seats for a shared demo. Use authenticated rooms when an identity must own a seat. A reconnect gets a new stream and full view. Create a new client for that connection.
 
-Both scoped clients wait for the first snapshot. The player can use just the definition's `players`, `input`, optional `command`, `hashInterval` and `signature`. Keep `yield* client.next` running to apply updates, acknowledge them and recover missing baselines. `client.latest` is immutable. `client.stats` counts full snapshots, deltas, resync requests and received UTF-8 bytes. Only a player can `send(tick, input, commands)`. Target a future tick within `maxPrediction` and account for network delay and the publication interval. Missing inputs follow the game's `predict` rule.
+Both scoped clients wait for the first snapshot. The player can use just the bound roster's `players`, `input`, `actions` codec, `hashInterval` and `signature`. Keep `yield* client.next` running to apply updates, acknowledge them and recover missing baselines. `client.latest` is immutable. `client.stats` counts full snapshots, deltas, resync requests and received UTF-8 bytes. Only a player can `send(tick, input, commands)`. Target a future tick within `maxPrediction` and account for network delay and the publication interval. Missing inputs follow the game's `predict` rule.
 
-A replicated player receives views, not confirmed frames, so `send` returns no ticket. Read the outcome of a command from a later view. The player numbers its commands above the host's cursor from its first full view, so a reconnect never reuses a command ID. The host applies each command at most once, at the packet's tick or at the earliest tick still open if that tick is already confirmed. `send` puts each command in one packet only and never sends it again, so the connection must deliver every packet.
+A replicated player receives projections without authoritative receipts. `send` returns no ticket. A change in a later view cannot prove that a particular request succeeded. The player numbers its commands above the host's cursor from its first full view, so a reconnect never reuses a command ID. The host applies each command at most once, at the packet's tick or at the earliest tick still open if that tick is already confirmed. `send` puts each command in one packet only and never sends it again, so the connection must deliver every packet.
 
 Call `client.sample(fractionalTick)` on the render clock. The [browser example](../../../../../../examples/replication-view.ts) renders one publication interval behind and advances the sampling tick using elapsed time. Sampling clamps to available history. The optional `interpolate` function blends continuously visible rows. Shared values, private values and membership follow the latest view immediately. Newly visible rows snap into place. Without an interpolator the client always returns its latest view.
 
@@ -72,6 +72,6 @@ Each connection starts with a full snapshot identifying the game, contract versi
 | `maxEntities` | 10,000 | Visible rows per snapshot |
 | `maxPacketBytes` | 1 MiB | Encoded view size on each side, in addition to transport limits |
 
-Acknowledgements and refresh requests share a separate per-step budget of `Math.max(4, inputBudget)`. For custom transports, call `replication.open(match, player, accepted)` and `Replica.receiver(standings, { player, match })` once per connection. For a player, pass `yield* host.accepted(player)` as `accepted`, so the player's commands number above the host's cursor. Send each defined `publisher.snapshot(confirmed)` result to `receiver.receive(packet)` and return its `reply` to `publisher.control`. A `false` result indicates a game input packet that still needs authenticated multiplayer validation.
+Acknowledgements and refresh requests share a separate per-step budget of `Math.max(4, inputBudget)`. For custom transports, call `replication.open(match, player, accepted, generation)` and `Replica.receiver(standings, { player, match })` once per connection. For each new player connection, obtain `generation` with `yield* host.admit(player)` and `accepted` with `yield* host.accepted(player)`. A spectator uses zero for both. Send each defined `publisher.snapshot(confirmed)` result to `receiver.receive(packet)` and return its `reply` to `publisher.control`. A `false` result indicates a game input packet that still needs authenticated multiplayer validation.
 
 Run `pnpm run test:replication` for touch controls, two players and a spectator over WebSockets. `pnpm run bench:replication` compares acknowledged deltas with full snapshots for 256 visible entities and checks every reconstructed view.

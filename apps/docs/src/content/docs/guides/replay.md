@@ -7,13 +7,13 @@ Attach a recorder to an open session, composed match or browser handle. The [rep
 
 ```ts
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Boost, Race } from "./examples/race.ts"
 
-const game = Game.fromScene(Race)
+const game = Simulation.fromScene(Race)
 const inspect = Effect.gen(function*() {
-  const live = yield* Game.open(game, { runId: "practice" })
+  const live = yield* Session.open(game, { runId: "practice" })
   const recorder = yield* Replay.record(live, { checkpointInterval: 15 })
   for (let tick = 1; tick <= 76; tick++) {
     if (tick === 1 || tick === 31) yield* live.send(new Boost())
@@ -55,3 +55,5 @@ A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. A single-sc
 - Supply the same optional `{ build: "rules-and-content-v2" }` to recording and playback when code or assets affect compatibility beyond the checkpoint versions. Fingerprints are diagnostic. Only load trusted recordings, and review props, actions and model data before sharing them.
 
 Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and verify browser keyboard input in Node. This checks the installed builds on the same machine.
+
+Replay format 2 stores deterministic player slots alongside player actions. Playback, verification, seeking and branching use the recorded sender. Retry counters, deadlines and connection generations stay outside the simulation. Earlier recordings require their original runtime.

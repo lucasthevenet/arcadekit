@@ -7,7 +7,7 @@ Declare references once and reuse them across scenes. Declaring a reference, bun
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Game, Scene, Tick } from "arcadekit"
+import { Simulation, Scene, Tick } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 const Course = Schema.Struct({ start: Schema.Int, speed: Schema.Int })
@@ -27,15 +27,15 @@ const Sprint = Scene.define({
   step: $ => $.evolve({ x: x => x + $.prepared.course.speed })
 })
 
-const Circuit = Game.make({ name: "Circuit", scenes: [Sprint], initial: Sprint }).pipe(
-  Game.withPreparation(Scene.prepare(Sprint, Effect.gen(function*() {
+const Circuit = Simulation.make({ name: "Circuit", scenes: [Sprint], initial: Sprint }).pipe(
+  Simulation.withPreparation(Scene.prepare(Sprint, Effect.gen(function*() {
     const course = yield* Asset.acquire(Art.course)
     return { course }
   })))
 )
 ```
 
-A scene with `prepared` needs one data preparation. Its callback can read validated `props`. The engine checks the result against the type side of the schema, freezes it and passes it to `init`, ticks and views. Checkpoints encode that data so restore works offline. Keep it small and JSON-compatible. For a story or a standalone scene, supply a fixture with `Sprint.initial({}, { prepared: { course: { start: 0, speed: 2 } } })`. `Story.start`, `Story.make`, `Game.fromScene` and `Canvas.scene` accept the same options.
+A scene with `prepared` needs one data preparation. Its callback can read validated `props`. The engine checks the result against the type side of the schema, freezes it and passes it to `init`, ticks and views. Checkpoints encode that data so restore works offline. Keep it small and JSON-compatible. For a story or a standalone scene, supply a fixture with `Sprint.initial({}, { prepared: { course: { start: 0, speed: 2 } } })`. `Story.start`, `Story.make`, `Simulation.fromScene` and `Canvas.scene` accept the same options.
 
 ## Give each view its own assets
 

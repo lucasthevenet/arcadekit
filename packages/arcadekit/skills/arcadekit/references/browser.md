@@ -1,5 +1,7 @@
 # Browser input, drawing and cleanup
 
+For a replaceable foreground, use `BrowserHost.view(canvas, options)` with `Game.viewport`. Mount the renderer in `options.mount` and draw the published session on each frame. Input switches at a repaint and clears old edges. `Session.start` and `ClientHost.join` each own their clock. Keep tick calls out of this rendering loop.
+
 ## Connect the scene to a screen
 
 Import `BrowserHost` and `Canvas` from `arcadekit/browser`. The scene owns the rules. The screen defines logical size, input bindings and a view of committed state.
@@ -23,7 +25,7 @@ Use `Input.strongest` to combine keyboard, gamepad and touch axes. Wrap `Input.g
 
 Keyboard codes are physical. A combined button fires when its overall value changes. Avoid registering the same press in both `onPress` and `triggers`. Click or tab into the canvas for keyboard and gamepad input. Blur clears held values and queued commands. Gamepads are polled once per tick. After refocus, release held buttons and center the stick before the next press or movement.
 
-For a UI button that needs the exact refusal, send the action once from its handler. In the campaign, use `const ticket = yield* handle.send(Run, new LightBeacon())` and inspect `yield* ticket.awaitConfirmed`. The host advances the tick. Keep this work outside the view.
+For a UI button that needs the exact refusal, send the action once from its handler. In the campaign, use `const ticket = yield* handle.player(Run).send(new LightBeacon())` and inspect `yield* ticket.awaitConfirmed`. The host advances the tick. Keep this work outside the view.
 
 For a single scene, use `yield* handle.input.rebind(patch)`. For a composition, select the scene with `yield* handle.input(Run).rebind(patch)`. A rebind merges named bindings and replaces any supplied trigger lists or shortcut tables.
 

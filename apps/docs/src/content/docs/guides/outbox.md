@@ -5,7 +5,7 @@ topics: [outbox]
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Game, Policy } from "arcadekit"
+import { Simulation, Session, Policy } from "arcadekit"
 import { Outbox, IndexedDB } from "arcadekit/outbox"
 import { Race, Finished } from "./examples/race.ts"
 
@@ -19,7 +19,7 @@ const start = Effect.gen(function*() {
     key: props.runId, result: event.ticks,
     message: { run: props.runId, ticks: event.ticks }
   }))
-  const session = yield* Game.open(Game.fromScene(Race).pipe(Game.withPolicy(award)), { runId: "cup/42" })
+  const session = yield* Session.open(Simulation.fromScene(Race).pipe(Simulation.withPolicy(award)), { runId: "cup/42" })
   return { session, box }
 })
 ```

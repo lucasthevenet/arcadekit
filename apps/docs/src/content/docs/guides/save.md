@@ -3,15 +3,15 @@ title: "Save and resume a match"
 topics: [save]
 ---
 
-Both single-scene sessions and composed matches expose `checkpoint`. The result is a JSON string. `Game.restore` takes the original game definition and that string. It returns a fresh scoped session or match, ready for the next tick.
+Both single-scene sessions and composed matches expose `checkpoint`. The result is a JSON string. `Session.restore` takes the original game definition and that string. It returns a fresh scoped session or match, ready for the next tick.
 
 ```ts
 import { Effect } from "effect"
-import { Game, Scene } from "arcadekit"
+import { Session, Scene } from "arcadekit"
 import { Continue, Pause, Relay } from "./examples/relay.ts"
 
 const saved = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const match = yield* Game.open(Relay, {}, { seed: 123 })
+  const match = yield* Session.open(Relay, {}, { seed: 123 })
   const menu = yield* match.transition(Scene.push(Pause, {}))
   yield* menu.awaitReady
   yield* match.step()
@@ -19,7 +19,7 @@ const saved = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
 })))
 
 const resume = Effect.gen(function*() {
-  const match = yield* Game.restore(Relay, saved)
+  const match = yield* Session.restore(Relay, saved)
   yield* match.send(Pause, new Continue())
   return (yield* match.step()).state.current.name // Lobby
 })
@@ -30,7 +30,7 @@ In a browser, use `yield* handle.checkpoint` and `yield* BrowserHost.restore(scr
 - A composed checkpoint keeps layer order, parallel ownership, local activity, cover rules, the match tick, the seed for future scenes and the instance and transition counters. Each scene keeps its own tick, random state, props, prepared data, model and optional world, including Rapier snapshots.
 - Capture reads the last committed stack. A pending transition, queued action, ticket, transition notification or outstanding policy stays with its original runtime. Wait for any required confirmations before saving. Restore starts with clean queues and emits no past events.
 - Restore validates the whole stack before running resource hooks. It skips `init` and prepared data loaders. It reacquires `Scene.resources`, resource-only `Scene.prepare` hooks and view assets in scene order. Failure or interruption releases everything acquired for that attempt.
-- Treat checkpoints as trusted data for a compatible game build. `Game.InvalidCheckpoint` covers incompatible or malformed data. The game name, initial scene, registered names and versions must match. Set `version` in `Game.make` (default 1) and bump it when changing the meaning of routes or other game rules. Scene versions cover individual models and worlds.
+- Treat checkpoints as trusted data for a compatible game build. `Session.InvalidCheckpoint` covers incompatible or malformed data. The game name, initial scene, registered names and versions must match. Set `version` in `Simulation.make` (default 1) and bump it when changing the meaning of routes or other game rules. Scene versions cover individual models and worlds.
 
 ## Store progress across releases
 
