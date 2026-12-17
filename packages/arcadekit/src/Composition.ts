@@ -7,7 +7,7 @@ import type { Ticket } from "./Action.js"
 import type * as Player from "./Player.js"
 import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
 import type * as Route from "./Route.js"
-import type * as Scene from "./Scene.js"
+import * as Scene from "./Scene.js"
 import type { Confirmation } from "./Policy.js"
 import type { Source } from "./internal/trace.js"
 
@@ -41,6 +41,20 @@ export class Composition<S extends Scene.Any, I extends S, E = never, R = never,
   }
 }
 
+export function compose<T extends Scene.Tree>(root: T): Composition<Scene.Members<T>, T> {
+  const scenes = new Set<Scene.Any>()
+  function register(scene: Scene.Any) {
+    if (scenes.has(scene)) return
+    scenes.add(scene)
+    if (Scene.isTree(scene)) scene.tree.children.forEach(register)
+  }
+  register(root)
+  return make<Scene.Members<T>, T>({
+    name: root.spec.name, version: root.spec.version ?? 1,
+    initial: root, scenes: [...scenes] as Scene.Members<T>[]
+  })
+}
+
 /** Build a closed set of scenes, all sharing one fixed tick boundary. */
 export function make<const S extends Scene.Any, I extends S>(definition: Definition<S, I>): Composition<S, I> {
   const { name, version = 1, scenes, initial, routes = [] } = definition
@@ -50,7 +64,7 @@ export function make<const S extends Scene.Any, I extends S>(definition: Definit
   for (const scene of scenes) {
     if (names.has(scene.spec.name)) throw new TypeError(`Duplicate scene ${scene.spec.name}`)
     names.add(scene.spec.name)
-    if (scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Scenes must use the same fixed tick rate")
+    if (!scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Scenes must use the same fixed tick rate")
   }
   const seen = new Map<Scene.Any, Set<string>>()
   for (const route of routes) {
@@ -89,6 +103,7 @@ export interface TransitionTicket<P> {
 
 export type Instance<S extends Scene.Any> = S extends Scene.Any ? {
   readonly id: number
+  readonly parentId?: number
   readonly scene: S
   readonly name: S["spec"]["name"]
   readonly status: Scene.Status

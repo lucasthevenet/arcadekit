@@ -1,5 +1,6 @@
 import type * as Scope from "effect/Scope"
 import type { Definition, Instance } from "../Composition.js"
+import type { Reaction } from "./simulation.js"
 import type * as Scene from "../Scene.js"
 import type { inbox } from "./runtime.js"
 import { measured, type Probe } from "./trace.js"
@@ -11,6 +12,7 @@ export interface State {
 }
 
 export interface Frame {
+  readonly commands?: readonly Scene.Move[]
   readonly state: State
   readonly input: Readonly<Record<string, number | boolean>>
   readonly events: readonly { readonly _tag: string }[]
@@ -22,9 +24,13 @@ export interface Participant<S extends Scene.Any> {
   readonly id: number
   readonly scene: S
   state: State
+  readonly binding?: Scene.Mount
+  readonly parentId?: number
+  children?: Layers<Participant<S>>
 }
 
 export interface Slot<S extends Scene.Any> extends Participant<S> {
+  children?: Stack<S>
   readonly scope: Scope.Closeable
   readonly input: ReturnType<typeof inbox<unknown, unknown>>
 }
@@ -37,9 +43,10 @@ export function initialize<S extends Scene.Any>(
   return { id, scene, state: initial(props, options) }
 }
 
-export function simulate(slot: Participant<Scene.Any>, actions: readonly unknown[], input: unknown, probe?: Probe): Frame {
+export function simulate(slot: Participant<Scene.Any>, actions: readonly unknown[], input: unknown, probe?: Probe, reactions?: readonly Reaction[]): Frame {
   const step = slot.scene.step as unknown as (previous: State, batch: { actions: readonly unknown[]; input: unknown }) => Frame
-  return probe ? measured(probe, step, slot.state, { actions, input }) : step(slot.state, { actions, input })
+  const batch = { actions, input, reactions }
+  return probe ? measured(probe, step, slot.state, batch) : step(slot.state, batch)
 }
 
 interface Member<T> {
@@ -74,10 +81,39 @@ export function members<T>(stack: Layers<T>): Member<T>[] {
   return result.reverse().flat()
 }
 
+/** Render parents before their children. For updates, visit children first so a
+ * parent can consume outputs in the same transaction. */
+export function walk<T extends Participant<Scene.Any>>(stack: Layers<T>, postorder = false): Member<T>[] {
+  const result: Member<T>[] = []
+  function visit(layers: Layers<T>, parent: Scene.Status) {
+    for (const { slot, status } of members(layers)) {
+      const effective = parent === "sleeping" || (parent === "paused" && status === "active") ? parent : status
+      if (!postorder) result.push({ slot, status: effective })
+      if (slot.children) visit(slot.children as Layers<T>, effective)
+      if (postorder) result.push({ slot, status: effective })
+    }
+  }
+  visit(stack, "active")
+  return result
+}
+
+export function bubble(slot: Participant<Scene.Any>, frame: Frame, pending: Map<number, Reaction[]>) {
+  const bindings = slot.binding?.onEmit
+  if (!bindings || slot.parentId === undefined) return
+  for (const fact of frame.events) {
+    const handle = Object.hasOwn(bindings, fact._tag) && bindings[fact._tag]
+    if (!handle) continue
+    const reactions = pending.get(slot.parentId) ?? []
+    reactions.push(ctx => handle(ctx as never, fact as never))
+    pending.set(slot.parentId, reactions)
+  }
+}
+
 export function inspect<S extends Scene.Any>(stack: Layers<Participant<S>>) {
-  const current = stack.at(-1)!.members[0]!.slot
-  const scenes = members(stack).map(({ slot, status }) =>
-    Object.freeze({ id: slot.id, scene: slot.scene, name: slot.scene.spec.name, state: slot.state, status }) as Instance<S>
+  let current = stack.at(-1)!.members[0]!.slot
+  while (current.children?.length) current = current.children.at(-1)!.members[0]!.slot
+  const scenes = walk(stack).map(({ slot, status }) =>
+    Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene, name: slot.scene.spec.name, state: slot.state, status }) as Instance<S>
   )
   return { current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes) }
 }

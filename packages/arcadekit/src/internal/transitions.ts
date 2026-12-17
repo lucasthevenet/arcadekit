@@ -6,10 +6,10 @@ import * as Scope from "effect/Scope"
 import {
   type Composition, type Snapshot, Superseded, TransitionFailed, type TransitionTicket
 } from "../Composition.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 import { checkpoint, type Start } from "./checkpoint.js"
 import { Closed } from "./errors.js"
-import { initialize, layer, members, plan, type Slot, type Stack } from "./layers.js"
+import { initialize, layer, walk, plan, type Slot, type Stack } from "./layers.js"
 import { inbox } from "./runtime.js"
 import { freeze } from "./data.js"
 import { propCodec } from "./simulation.js"
@@ -40,7 +40,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     const { seed } = start
     let lastId = "layers" in start ? start.lastId : 0
     let lastKey = "layers" in start ? start.lastKey : 0
-    let pending: Loading<S, P> | undefined
+    const loads = new Map<Slot<S> | undefined, Loading<S, P>>()
     let applied: Scene.Transition<S> | undefined
     let last: Snapshot<S, P>["lastTransition"]
 
@@ -53,7 +53,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       })
     }
 
-    function enter(scene: S, rawProps: unknown, scope: Scope.Closeable) {
+    function enter(scene: S, rawProps: unknown, scope: Scope.Closeable, parentId?: number, binding?: Scene.Mount): Effect.Effect<Slot<S>, P> {
       return Effect.gen(function*() {
         const id = ++lastId
         let props = rawProps
@@ -64,7 +64,15 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
           props = freeze(propCodec(scene.spec).check(rawProps))
           prepared = yield* data[0]!.run({ props } as never, id)
         }
-        return yield* acquire({ ...initialize(scene, props, id, { seed, prepared }), scope, input: inbox(inputLimit) })
+        if (!scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Conflicting child clock")
+        const { state } = initialize(scene, props, id, { seed, prepared })
+        const slot = yield* acquire({ scene, id, state, scope, input: inbox(inputLimit),
+          ...(parentId !== undefined && { parentId }), ...(binding && { binding }) })
+        if (Scene.isTree(scene)) {
+          const first = scene.tree.initial
+          slot.children = [layer(yield* enter(first.scene as S, first.props, yield* Scope.fork(scope), id, first))]
+        }
+        return slot
       }).pipe(Scope.provide(scope), Effect.provideContext(context))
     }
 
@@ -90,32 +98,39 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       })
     }
 
-    function request(move: Scene.Transition<S>): Effect.Effect<TransitionTicket<P>> {
-      return Effect.gen(function*() {
-        if (pending) {
-          const old = pending
-          pending = undefined
-          const reason = new Superseded({ key: old.key })
-          reject(old, reason)
-          old.fiber.interruptUnsafe()
-          yield* retire(old.scope, Exit.fail(reason), old.fiber)
-        }
+    function cancel(parent?: Slot<S>) {
+      const old = loads.get(parent)
+      if (!old) return Effect.void
+      loads.delete(parent)
+      const reason = new Superseded({ key: old.key })
+      reject(old, reason)
+      old.fiber.interruptUnsafe()
+      return Effect.asVoid(retire(old.scope, Exit.fail(reason), old.fiber))
+    }
 
+    function request(move: Scene.Transition<S>, parent?: Slot<S>): Effect.Effect<TransitionTicket<P>> {
+      return Effect.gen(function*() {
+        yield* cancel(parent)
         const key = ++lastKey
-        const scope = yield* Scope.fork(owner)
+        const scope = yield* Scope.fork(parent?.scope ?? owner)
         const ready = Deferred.makeUnsafe<void, Failure<P>>()
         const committed = Deferred.makeUnsafe<void, Failure<P>>()
         const load = Effect.gen(function*() {
-          if (move._tag !== "Pop" && !scenes.includes(move.scene as S)) {
+          if (!parent && move._tag !== "Pop" && !scenes.includes(move.scene as S)) {
             throw new TypeError("Transition target is not registered in this game")
           }
-          const next = plan<S, Slot<S>>(stack, move)
+          const base = parent ? parent.children : stack
+          if (!base) throw new TypeError("The scene has no child stack")
+          const next = plan<S, Slot<S>>(base, move)
           if (!("install" in next)) return next
-          return next.install(yield* enter(next.scene, next.props, scope))
+          const binding = "binding" in move ? move.binding as Scene.Mount :
+            parent && Scene.isTree(parent.scene) && parent.scene.tree.initial.scene === next.scene
+              ? parent.scene.tree.initial : undefined
+          return next.install(yield* enter(next.scene, next.props, scope, parent?.id, binding))
         }).pipe(Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
 
         const fiber = yield* Effect.forkIn(load, owner, { startImmediately: true })
-        pending = { key, move, scope, fiber, ready, committed }
+        loads.set(parent, { key, move, scope, fiber, ready, committed })
         fiber.addObserver(result => {
           if (Exit.isSuccess(result)) Deferred.doneUnsafe(ready, Effect.void)
           else Deferred.doneUnsafe(ready, Effect.fail(new TransitionFailed({ key, cause: result.cause })))
@@ -128,35 +143,41 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     // before executing the returned effect, which resolves the ticket and retires owners.
     function commit(): Effect.Effect<void> {
       applied = undefined
-      const candidate = pending
-      const result = candidate?.fiber.pollUnsafe()
-      if (!candidate || !result) return Effect.void
-      pending = undefined
-      if (Exit.isFailure(result)) {
-        const failure = new TransitionFailed({ key: candidate.key, cause: result.cause })
-        last = failure
-        return Effect.sync(() => reject(candidate, failure))
-      }
-      const previous = stack
-      applied = candidate.move
-      stack = result.value
-      const retained = new Set(members(stack).map(m => m.slot.scope))
-      last = Object.freeze({ _tag: "Applied", key: candidate.key })
-      return Effect.gen(function*() {
-        Deferred.doneUnsafe(candidate.committed, Effect.void)
-        if (!retained.has(candidate.scope)) yield* retire(candidate.scope, Exit.void)
-        for (const { slot } of members(previous).reverse()) {
-          if (!retained.has(slot.scope)) {
+      const work: Effect.Effect<void>[] = []
+      for (const [parent, candidate] of [...loads]) {
+        const result = candidate.fiber.pollUnsafe()
+        if (!result || !loads.has(parent)) continue
+        loads.delete(parent)
+        if (Exit.isFailure(result)) {
+          const failure = new TransitionFailed({ key: candidate.key, cause: result.cause })
+          last = failure
+          work.push(Effect.sync(() => reject(candidate, failure)))
+          continue
+        }
+        const previous = parent?.children ?? stack
+        applied = candidate.move
+        if (parent) parent.children = result.value
+        else stack = result.value
+        const retained = new Set(walk(result.value).map(m => m.slot.scope))
+        last = Object.freeze({ _tag: "Applied", key: candidate.key })
+        const removed = walk(previous).filter(m => !retained.has(m.slot.scope)).reverse()
+        for (const { slot } of removed) work.push(cancel(slot))
+        work.push(Effect.gen(function*() {
+          Deferred.doneUnsafe(candidate.committed, Effect.void)
+          if (!retained.has(candidate.scope)) yield* retire(candidate.scope, Exit.void)
+          for (const { slot } of removed) {
             slot.input.close()
             yield* retire(slot.scope, Exit.void)
           }
-        }
-      })
+        }))
+      }
+      return Effect.forEach(work, task => task, { discard: true })
     }
 
     return {
       get stack() { return stack },
-      get pending() { return pending?.key },
+      get pending() { return loads.values().next().value?.key },
+      cancel,
       get last() { return last },
       get applied() { return applied },
       checkpoint: (tick: number) => checkpoint(game.definition, stack, { tick, seed, lastId, lastKey }),
@@ -172,9 +193,9 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       request,
       commit,
       close() {
-        if (pending) reject(pending, new Closed())
-        pending = undefined
-        for (const { slot } of members(stack)) slot.input.close()
+        for (const pending of loads.values()) reject(pending, new Closed())
+        loads.clear()
+        for (const { slot } of walk(stack)) slot.input.close()
       }
     }
   })

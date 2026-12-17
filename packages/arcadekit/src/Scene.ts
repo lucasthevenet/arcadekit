@@ -17,6 +17,7 @@ import { compile } from "./internal/simulation.js"
  */
 export interface Spec {
   readonly name: string
+  readonly inherited?: true
   readonly version?: number
   readonly clock: Tick.Fixed
   readonly props?: Schema.ConstraintCodec<unknown, unknown>
@@ -122,6 +123,7 @@ export type Resolved<D extends Definition> = D &
 export interface Result<D extends Spec, F extends Fact<D> = Fact<D>> {
   readonly set: (model: Next<D>) => Result<D, F>
   readonly evolve: (patch: Patch<Model<D>>) => Result<D, F>
+  readonly run: (...requests: readonly Move[]) => Result<D, F>
   readonly emit: (...facts: readonly F[]) => Result<D, F>
   readonly write: (change: (world: World.Write<D>) => undefined) => Result<D, F>
 }
@@ -251,12 +253,24 @@ export function define<const S extends Definition>(spec: S) {
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
   }) as D
+  function make<I extends Any, const C extends readonly Any[] = []>(
+    program: Program<D> & { readonly initial: Mount<I>; readonly children?: C }
+  ): Scene<D> & Tree<I | C[number]>
+  function make(program: Program<D>): Scene<D>
+  function make(input: Program<D>): unknown {
+    const program = input as Program<D> & Partial<Layout>
+    if (spec.model && !program.init) throw new TypeError("A model requires init")
+    if (!spec.clock && (program.step || spec.world)) throw new TypeError("A fixed clock is required for step or world")
+    const rules = { ...program, init: program.init ?? (() => ({})) }
+    const initial = program.initial
+    const resolved = !spec.clock && initial ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
+    const scene = compile<D>(resolved as D, rules as unknown as Rules<D>, program)
+    if (!initial) return Object.freeze(scene)
+    const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
+    return Object.freeze({ ...scene, tree: Object.freeze({ initial, children }) })
+  }
   return {
-    make(program: Program<D>): Scene<D> {
-      if (spec.model && !program.init) throw new TypeError("A model requires init")
-      const rules = { ...program, init: program.init ?? (() => ({})) }
-      return Object.freeze(compile<D>(definition, rules as unknown as Rules<D>, program))
-    },
+    make,
     logic(rules: Rules<D>): Scene<D> {
       return Object.freeze(compile<D>(definition, rules))
     }
@@ -272,6 +286,45 @@ export interface Any {
   readonly checkpoint: (state: never) => string
   readonly restore: (checkpoint: string) => Effect.Effect<{ readonly tick: number }, InvalidCheckpoint>
 }
+
+/** The parent supplies bindings. Reusing a child never shares its running instance. */
+export interface Mount<S extends Any = Any> {
+  readonly scene: S
+  readonly props: unknown
+  readonly onEmit?: Readonly<Record<string, (context: never, event: never) => unknown>>
+}
+
+export type Move = Transition<Any>
+  | { readonly _tag: "Replace" | "Parallel"; readonly scene: Any; readonly props: unknown }
+  | { readonly _tag: "Push"; readonly scene: Any; readonly props: unknown; readonly below: Below }
+  | { readonly _tag: "CancelPending" }
+export const cancelPending = () => ({ _tag: "CancelPending" } as const)
+
+export function child<S extends Any, D extends Spec = Spec>(scene: S, options: {
+  readonly props: Props<S["spec"]>
+  readonly onEmit?: { readonly [K in Fact<S["spec"]>["_tag"]]?:
+    ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>) => Result<D> | Next<D> | Move }
+}): Mount<S> {
+  return Object.freeze({ scene, ...options }) as Mount<S>
+}
+
+export interface Tree<S extends Any = Any> extends Any {
+  readonly tree: { readonly initial: Mount<S>; readonly children: readonly S[] }
+}
+
+export function isTree(scene: Any): scene is Tree {
+  return "tree" in scene
+}
+
+type Descendants<S> = S extends Tree<infer N> ? S | Descendants<N> : S
+export type Members<T extends Tree> = T | Descendants<T["tree"]["children"][number]>
+
+export interface Layout {
+  readonly initial: Mount
+  /** Additional definitions reached through dynamic transitions, for restore and typed session access. */
+  readonly children?: readonly Any[]
+}
+
 
 export type Below = "pause" | "sleep" | "continue"
 export type Status = "active" | "paused" | "sleeping"
@@ -296,8 +349,12 @@ export type Transition<S extends Any> =
  * @category Transitions
  * @since 1.0.0-alpha.0
  */
-export const replace = <S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>) =>
-  ({ _tag: "Replace", scene, props } as const)
+export function replace<S extends Any>(child: Mount<S>): { readonly _tag: "Replace"; readonly scene: S; readonly props: Props<S["spec"]>; readonly binding: Mount<S> }
+export function replace<S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>): { readonly _tag: "Replace"; readonly scene: S; readonly props: Props<S["spec"]> }
+export function replace(target: Any | Mount, props?: unknown) {
+  return "props" in target ? { _tag: "Replace" as const, ...target, binding: target }
+    : { _tag: "Replace" as const, scene: target, props }
+}
 
 /**
  * Place a new scene on top of the foreground layer. The layer underneath pauses by default. Pass `{ below: "sleep" }` to hide it, or `{ below: "continue" }` to keep it running.

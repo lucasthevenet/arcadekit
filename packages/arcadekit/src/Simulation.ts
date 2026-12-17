@@ -1,7 +1,7 @@
 import * as Pipeable from "effect/Pipeable"
-import { Composition } from "./Composition.js"
+import { compose, Composition } from "./Composition.js"
 import type * as Policy from "./Policy.js"
-import type * as Scene from "./Scene.js"
+import * as Scene from "./Scene.js"
 
 export { Composition, make, withPreparation, type Definition } from "./Composition.js"
 export { TickFailed } from "./internal/errors.js"
@@ -26,7 +26,10 @@ export class Simulation<D extends Scene.Spec, E = never, R = never> extends Pipe
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): Simulation<D> {
+export function fromScene<T extends Scene.Tree>(scene: T): Composition<Scene.Members<T>, T>
+export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): Simulation<D>
+export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): unknown {
+  if (Scene.isTree(scene)) return compose(scene)
   return new Simulation(scene, [], ...options)
 }
 

@@ -11,6 +11,9 @@ import type * as World from "./world.js"
 import type { Timer } from "./trace.js"
 import type { Named } from "./protocol.js"
 
+export type Reaction = (context: unknown) => unknown
+interface ReactionBatch { readonly reactions?: readonly Reaction[] }
+
 const strict = { onExcessProperty: "error" } as const
 const uint32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff
 
@@ -200,6 +203,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>, pr
       const tick = previous.tick + 1
       const sampled = Input.sample(input, batch.input) as Scene.Controls<D>
       const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyAction)
+      const commands: Scene.Move[] = []
       const facts: Scene.Fact<D>[] = []
       const receipts: Scene.Receipt<Scene.Actions<D>>[] = []
       const scheduled: Array<Scene.Frame<D>["scheduled"][number]> = []
@@ -220,6 +224,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>, pr
           if (!allowed.get(tagOf(fact))?.check(fact)) throw new TypeError("Undeclared outcome or invalid event " + tagOf(fact))
           facts.push(freeze(fact) as Scene.Fact<D>)
         }
+        commands.push(...plan.commands)
         model = Update.apply<D>(plan, writer)
         return plan.events
       }
@@ -317,8 +322,15 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>, pr
           decide()
           gameplay()
         }
+        for (const react of (batch as ReactionBatch).reactions ?? []) {
+          const result = react(context())
+          if (result && typeof result === "object" && "_tag" in result &&
+            ["Push", "Pop", "Replace", "Parallel", "Stop", "Pause", "Resume", "Sleep", "CancelPending"].includes(String(result._tag))) {
+            commands.push(result as Scene.Move)
+          } else accept(result)
+        }
         const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish())
-        return Object.freeze({ state, input: sampled, events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts) })
+        return Object.freeze({ state, ...(commands.length && { commands: Object.freeze(commands) }), input: sampled, events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts) })
       } finally {
         timing.close()
         tx?.revoke()
