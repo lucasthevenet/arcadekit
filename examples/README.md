@@ -2,6 +2,18 @@
 
 Run these checks from the [workspace root](../README.md) after installing dependencies. Choose the script for the example you want to check. Browser builds write to the root `dist/` directory. For network testing, see the service commands for Rally Bay, Windward Cup and Lantern Reef below.
 
+## Pair a renderer with HTML controls
+
+Start with [Domino Run](dominoes-view.ts) for a Three.js board or [Orbit Survey](spatial-canvas.ts) for Canvas. Both mount the renderer once and attach a `Browser.scene` to that running game. The HTML view reads the model and sends actions. The renderer keeps its own canvas and advances the game clock.
+
+| Task | Example |
+| --- | --- |
+| Keep a display setting out of the replay | [Camera zoom in Alpine Post](level-canvas.ts) |
+| Use the same actions for clicks and keyboard shortcuts | [Spells in Skybloom](abilities-canvas.ts) |
+| Rebind controls during a game | [Keyboard picker in Gate Rush](input-canvas.ts) |
+| Read a live score from a transport | [Scoreboard in Peg Drop](profiling-view.ts) |
+| Operate a test server independently of the game | [Server panel in Rally](rally-view.ts) |
+
 ## `pnpm run example`
 
 [The console example](play.ts) queues boosts at ticks 1, 2 and 31. The middle boost is refused. The runner finishes at tick 76, and a score service prints the result. No graphics or external services are required.

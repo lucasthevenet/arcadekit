@@ -3,27 +3,14 @@ import { standalone } from "./standalone.mjs"
 await standalone("profiling", "Peg Drop", `
 <main>
   <article>
-    <header>
-      <div>
-        <div class="label"><i></i> ARCADEKIT <b>/</b> PROFILING</div>
-        <h1>Peg <em>Drop</em></h1>
-      </div>
-      <div class="score"><span>LIVE SCORE</span><output id="score">000000</output></div>
-    </header>
+    <div id="ui"></div>
     <div class="board"><canvas tabindex="0" aria-label="Pegboard. Tap to drop a marble or press space for a burst."></canvas></div>
-    <section>
-      <div><strong>Tap the board to drop a marble.</strong>
-        <p id="hint">Aim for the gold slot. Press <kbd>Space</kbd> for a burst.</p>
-      </div>
-      <button id="burst" disabled><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-       <circle cx="6" cy="8" r="4"/><circle cx="17" cy="6" r="4"/><circle cx="13" cy="17" r="4"/></svg>Burst ×20</button>
-    </section>
     <footer>Open <b>Profile</b> and select a bar to pause on that tick. Toggle <b>Collisions</b> to see the solver outlines.</footer>
   </article>
 </main>`, `
 body{background:radial-gradient(ellipse at 22% 30%,#1c2b40,#0f1624 75%);color:#eff4ff;font:15px/1.5 system-ui,sans-serif}
 main{min-height:100dvh;display:grid;place-items:center;padding:24px;margin-right:490px}
-article{width:min(100%,620px,calc((100dvh - 260px)*1.333 + 16px));min-width:min(100%,410px)}
+article{display:grid;grid-template-columns:minmax(0,1fr);width:min(100%,620px,calc((100dvh - 260px)*1.333 + 16px));min-width:min(100%,410px)}
 header,section{display:flex;align-items:center;justify-content:space-between;gap:12px}
 header{margin-bottom:20px}
 .label,.score{font:bold 11px monospace;letter-spacing:1.5px;color:#a5b4ca}
@@ -34,7 +21,8 @@ h1{font:italic 950 clamp(38px,5vw,56px)/1.1 system-ui;letter-spacing:-.06em;marg
 em,output{color:#ffc15b}
 .score{text-align:right;align-self:end}
 output{display:block;font:bold 30px/1.4 monospace;letter-spacing:2px}
-.board{padding:7px;border-radius:18px;background:linear-gradient(#526785,#26364f);box-shadow:0 5px 0 #0a1120,0 14px 30px #080f1f66}
+#ui,.hud{display:contents}
+.board{grid-row:2;padding:7px;border-radius:18px;background:linear-gradient(#526785,#26364f);box-shadow:0 5px 0 #0a1120,0 14px 30px #080f1f66}
 canvas{display:block;width:100%;aspect-ratio:4/3;border-radius:12px;cursor:crosshair;touch-action:none}
 canvas:focus{outline:none}canvas:focus-visible{outline:2px solid #ffdc9d;outline-offset:4px}
 section{margin:23px 0 18px}

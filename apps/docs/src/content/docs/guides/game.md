@@ -79,6 +79,28 @@ const play = BrowserHost.run(WebRally, {}, element).pipe(Effect.provide(services
 
 Use `Session.open(RallyLogic, {})` with the same services to drive the complete tree headlessly. `Game.play` and `Game.viewport` are lower-level tools for custom hosts.
 
+## Share one game between a renderer and HTML
+
+When Three.js or Canvas owns the drawing surface, give the board and the HTML controls the same scene logic. [Domino Run](../../../../../../examples/dominoes-view.ts) mounts its [Three.js board](../../../../../../examples/dominoes-three.ts) once. The controls read the latest committed model and send the same actions as the keyboard.
+
+```ts
+const Controls = Browser.scene(scene).make({
+  view: (h, model) => h.section(
+    h.button.disabled(model.running).on("click", new Push()).children("Push first tile"),
+    h.output(String(model.fallen))
+  )
+})
+
+// Inside a scoped Effect, with Board built from the same scene.
+const game = yield* BrowserHost.mountEffect(Board, {}, canvas)
+yield* BrowserHost.attach(Controls, game, panel)
+yield* game.awaitExit
+```
+
+The board advances the clock. Attaching the controls starts no additional simulation. Put the attachment in a shorter scope to remove the controls while the board keeps running.
+
+An ordinary Effect UI component can hold a local preference such as camera angle. [Skybloom](../../../../../../examples/abilities-canvas.ts) keeps the selected island in the UI and includes its value in the recorded cast. [Lantern Hill](../../../../../../examples/lighting-view.ts) only needs display preferences, so its HTML component sends those straight to the renderer.
+
 ## Drive a session manually
 
 `Simulation.fromScene(Race)` describes a single simulation. Attach an Effect with `Simulation.withPolicy`, as in [the score policy](../../../../../../examples/ranked.ts). Its service requirements follow the game into `Session.open` and `Canvas.game`. Supply services with `Effect.provideService` or an Effect Layer.
