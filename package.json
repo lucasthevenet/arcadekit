@@ -41,6 +41,8 @@
     "example:plugins": "pnpm run build:core && node examples/play-plugins.mjs",
     "example:worker": "pnpm run build:core && node examples/play-worker.mjs",
     "example:outbox": "pnpm run build:core && node examples/play-outbox.mjs",
+    "example:pong": "pnpm run build:core && node examples/play-pong.mjs",
+    "example:rally": "pnpm run build:core && node examples/play-rally.mjs",
     "example:server": "pnpm run build:core && node examples/play-server.mjs",
     "serve:server": "pnpm run example:server && node examples/serve-server.ts",
     "example:rooms": "pnpm run build:core && node examples/play-rooms.mjs",

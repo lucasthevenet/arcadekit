@@ -1,5 +1,7 @@
 // IDs match examples/play-<id>.mjs. Only the standalone clients are published.
 export const games = [
+  ["pong", "Lumen Court", "Reverse your paddle to return the ball.", "game"],
+  ["rally", "Slipstream", "Practice while searching, then race a second client.", "game"],
   ["sprites", "Cloud Cart", "Switch rails to collect stars on a mountain route.", "sprites"],
   ["dominoes", "Domino Run", "Tip the first tile and follow the chain in 3D.", "physics3d"],
   ["ai", "Pollen Patrol", "Send the bee out for nectar and change the weather.", "ai"],
