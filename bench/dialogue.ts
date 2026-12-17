@@ -21,7 +21,7 @@ function step(states: readonly State[], turn: number) {
   let claimed = 0
   const next = states.map((state, i) => {
     const route = routes[i % routes.length]!
-    const frame = Ferry.step(state, { actions: [route[(turn + i) % route.length]!] })
+    const frame = Ferry.step(state, { actions: [route[(turn + i) % route.length]!].map(Ferry.local) })
     if (frame.receipts[0]!._tag !== "Accepted") throw new Error("Unexpected refusal")
     if (frame.events.some(e => e._tag === "Claimed")) claimed++
     return frame.state
@@ -32,7 +32,7 @@ const length = routes[0]!.length
 let states = Array.from({ length: 64 }, (_, i) => {
   const route = routes[i % routes.length]!
   let s = Ferry.initial({})
-  for (const action of route.slice(0, i % length)) s = Ferry.step(s, { actions: [action] }).state
+  for (const action of route.slice(0, i % length)) s = Ferry.step(s, { actions: [action].map(Ferry.local) }).state
   return s
 })
 for (let i = 0; i < length * 4; i++) states = step(states, i).next

@@ -28,7 +28,7 @@ export function batch<D extends Scene.Spec>(
     [name, control._tag === "Axis" ? axis : button]))) as Arbitrary.Arbitrary<Scene.Controls<D>>
   if (!max || !actions?.length) return Arbitrary.map(controls, input => ({ input }))
   const action = options.action ?? Arbitrary.schema(Schema.Union(actions)) as Arbitrary.Arbitrary<Scene.Intent<D>>
-  return Arbitrary.all({ input: controls, actions: Arbitrary.array(action, { maxLength: max }) })
+  return Arbitrary.all({ input: controls, actions: Arbitrary.array(Arbitrary.map(action, scene.local), { maxLength: max }) })
 }
 
 export interface Scenario<D extends Scene.Spec> {

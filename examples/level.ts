@@ -45,7 +45,7 @@ export function request(m: Model) {
 }
 
 class Announced extends Event.make("Announced", { change: Region.changeSchema(Stops.schema) }) {}
-export class Ready extends Action.make("Ready", {
+export class Ready extends Action.player("Ready", {
   input: { chunks: Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema })) }, events: [Announced]
 }) {}
 class Departed extends Event.make("Departed", { direction }) {}

@@ -3,12 +3,12 @@ import { Game, Input, type Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
-import { Boost, type CoolingDown, type Empty, type RaceOver } from "../examples/race.ts"
+import { Boost } from "../examples/race.ts"
+import { Race, Dash, type Tired } from "../examples/multiplayer.ts"
 
 const net = Multiplayer.define(Ranked, {
   players: ["blue", "gold"],
   input: { turbo: Input.button(), axis: Input.axis() },
-  command: Schema.Struct({ amount: Schema.NumberFromString }),
   predict: ({ previous }) => ({ axis: previous.axis }),
   controls: ({ players }) => {
     // @ts-expect-error only registered players have input
@@ -16,20 +16,16 @@ const net = Multiplayer.define(Ranked, {
     // @ts-expect-error samples cannot be changed by the game
     players.blue.turbo = true
     return {}
-  },
-  intent: ({ player, command }) => {
-    // @ts-expect-error commands arrive decoded
-    command.amount.length
-    // @ts-expect-error only registered players send commands
-    player === "red"
-    return new Boost()
   }
 })
 const open = Multiplayer.host(net, { runId: "r1" }, { match: "match" })
 const join = Multiplayer.client(net, "blue", "snapshot")
 declare const host: Effect.Success<typeof open>
 declare const client: Effect.Success<typeof join>
-declare const ticket: Effect.Success<ReturnType<typeof client.send>>
+const openRace = Multiplayer.client(Race, "mint", "snapshot")
+declare const racer: Effect.Success<typeof openRace>
+const submitted = racer.player.send(new Dash(), { within: 4 })
+declare const ticket: Effect.Success<typeof submitted>
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Receipt = Effect.Success<typeof ticket.awaitConfirmed>
@@ -38,12 +34,13 @@ export type Checks = [
   Check<Equal<Effect.Services<typeof join>, Scope.Scope>>,
   Check<Equal<Effect.Error<Effect.Success<typeof open>["awaitExit"]>, Unavailable | Game.TickFailed>>,
   Check<Equal<Effect.Error<Effect.Success<typeof join>["awaitExit"]>, Game.TickFailed>>,
-  Check<Equal<Receipt, Scene.Receipt<typeof Boost>>>,
-  Check<Equal<Extract<Receipt, { _tag: "Rejected" }>["reason"], CoolingDown | Empty | RaceOver>>,
+  Check<Equal<Receipt, Scene.Receipt<typeof Dash>>>,
+  Check<Equal<Extract<Receipt, { _tag: "Rejected" }>["reason"], Tired>>,
   Check<Equal<Effect.Error<typeof ticket.awaitConfirmed>, Game.Closed | Multiplayer.Expired>>
 ]
 client.step({ axis: 1 })
-client.send({ amount: 3 }, { within: 4 })
+// @ts-expect-error trusted actions are not player requests
+client.player.send(new Boost())
 client.read(s => s.predicted.model.distance - s.confirmed.model.distance)
 Replay.record(host)
 Replay.record(client)
@@ -54,7 +51,7 @@ client.confirm()
 // @ts-expect-error only players in the roster may submit packets
 host.receive("red", "packet")
 // @ts-expect-error commands use decoded types
-client.send({ amount: "4" })
+client.player.send({ _tag: "Unregistered" })
 // @ts-expect-error commands do not ride the control sample
 client.step({ commands: [{ amount: 3 }] })
 // @ts-expect-error player buttons are boolean

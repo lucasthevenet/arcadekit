@@ -80,8 +80,8 @@ interface Peer<D extends Scene.Spec> {
   sent: number
 }
 
-function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<D>, options: Options<D, P>,
+function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<D>, options: Options<D, P>,
   driver?: Tick.Options
 ) {
   return Effect.gen(function*() {
@@ -258,15 +258,15 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
 }
 
 /** Open a manually driven authority for deterministic tests or a shared server clock. */
-export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
+export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
 ): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options), ({ handle, advance }) => ({ ...handle, advance }))
 }
 
 /** Run the authority at the scene's fixed rate until stopped or its scope closes. */
-export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
+export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
 ): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options, options), ({ handle }) => handle)
 }

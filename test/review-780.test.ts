@@ -1,7 +1,4 @@
-// Regression cases for PR #780 at 8b5d655. Each asserts the intended behavior.
-// Place in test/review-780.test.ts in a built checkout and run
-// pnpm exec vitest run --project unit test/review-780.test.ts
-
+// Delivery regressions from the review of #780.
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Fiber, Schema } from "effect"
@@ -11,12 +8,12 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
-import { human, Rally } from "../examples/server.ts"
+import { human, Rally, Serve } from "../examples/server.ts"
 
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
-class Pause extends Action.make("Pause", { events: [Paused] }) {}
-class Resume extends Action.make("Resume", { events: [Resumed] }) {}
+class Pause extends Action.player("Pause", { events: [Paused] }) {}
+class Resume extends Action.player("Resume", { events: [Resumed] }) {}
 const Field = Scene.define({
   name: "Field", clock: Tick.fixed(20), model: Schema.Boolean, actions: [Pause, Resume]
 }).logic({
@@ -25,8 +22,7 @@ const Field = Scene.define({
   evolve: { Paused: () => true, Resumed: () => false }
 })
 const Match = Multiplayer.define(Game.fromScene(Field), {
-  players: ["a"], input: {}, command: Schema.Literals(["pause", "resume"]),
-  intent: ({ command }) => command === "pause" ? new Pause() : new Resume()
+  players: ["a"], input: {}
 })
 const setup = Effect.gen(function*() {
   const host = yield* Multiplayer.host(Match, {}, { match: "m" })
@@ -37,7 +33,7 @@ const setup = Effect.gen(function*() {
 it.effect("an overtaking retry must not invalidate a packet delivered before its deadline", () =>
   Effect.gen(function*() {
     const { host, client } = yield* setup
-    const ticket = yield* client.send("pause", { within: 1 })
+    const ticket = yield* client.player.send(new Pause(), { within: 1 })
     const one = yield* client.step()
     const two = yield* client.step()
     yield* host.receive("a", two.packet)
@@ -51,11 +47,11 @@ it.effect("an overtaking retry must not invalidate a packet delivered before its
 it.effect("an in-flight command from the previous join cannot settle a different ticket", () =>
   Effect.gen(function*() {
     const { host, client } = yield* setup
-    yield* client.send("pause")
+    yield* client.player.send(new Pause())
     const delayed = yield* client.step()
     yield* client.stop
     const next = yield* Multiplayer.client(Match, "a", yield* host.snapshot("a"))
-    const resume = yield* next.send("resume")
+    const resume = yield* next.player.send(new Resume())
     const fresh = yield* next.step()
     yield* host.receive("a", delayed.packet)
     yield* host.receive("a", fresh.packet)
@@ -89,21 +85,17 @@ it.effect("a single Serve press at join survives the server example's network wa
       { startImmediately: true })
     yield* Effect.forkScoped(server.serve("coral", link.server), { startImmediately: true })
     // Mirror examples/server-view.ts and press Serve once immediately after join.
-    let serve = false
     const join = yield* Effect.forkChild(Effect.gen(function*() {
-      yield* ClientHost.start(Rally, "coral", link.client, {
-        input: Effect.sync(() => {
-          const input = { active: true, aim: 0, start: serve }
-          serve = false
-          return input
-        })
+      const client = yield* ClientHost.start(Rally, "coral", link.client, {
+        input: Effect.succeed({ active: true, aim: 0 })
       })
-      serve = true
+      const ticket = yield* client.player.send(new Serve())
+      return yield* ticket.awaitConfirmed
     }), { startImmediately: true })
     yield* TestClock.adjust(1000)
-    yield* Fiber.join(join)
+    const receipt = yield* Fiber.join(join)
+    assert.ok(receipt._tag === "Accepted" && receipt.events.length === 1)
     const confirmed = yield* server.read(s => s.confirmed)
-    assert.equal(serve, false, "the sampler saw the press")
     assert.equal(human(confirmed.tick, confirmed.model.coral.last), true, "the player is active")
     assert.equal(confirmed.model.playing, true)
   }))
@@ -122,13 +114,13 @@ it.effect("a fresh ClientHost may not execute a resume ahead of an accepted paus
     })
     const first = yield* join
     yield* first.handle.advance
-    const pause = yield* first.handle.send("pause")
+    const pause = yield* first.handle.player.send(new Pause())
     yield* first.handle.advance
     yield* waitFor(2)
     yield* first.handle.stop
     yield* Fiber.await(first.serving)
     const next = yield* join
-    const resume = yield* next.handle.send("resume")
+    const resume = yield* next.handle.player.send(new Resume())
     assert.equal(resume.id, pause.id + 1)
     yield* next.handle.advance
     yield* waitFor(1)

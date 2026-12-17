@@ -52,7 +52,7 @@ export class Move extends Action.make("Move", {
 export class ReturnItem extends Action.make("ReturnItem", {
   input: { slot: Satchel.slot }, events: [BagChanged], rejects: [Blocked, KeepPotion]
 }) {}
-export class Brew extends Action.make("Brew", {
+export class Brew extends Action.player("Brew", {
   input: { recipe: Book.recipe }, events: [Brewed], rejects: [Blocked, AlreadyBrewed]
 }) {}
 export class Deliver extends Action.make("Deliver", {

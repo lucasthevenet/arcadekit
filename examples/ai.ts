@@ -16,7 +16,7 @@ const clock = Tick.fixed(hz)
 
 class Shower extends Event.make("Shower") {}
 class Sunshine extends Event.make("Sunshine") {}
-export class Weather extends Action.make("Weather", { events: [Shower, Sunshine] }) {}
+export class Weather extends Action.player("Weather", { events: [Shower, Sunshine] }) {}
 
 export const Sky = Statechart.make({
   name: "Sky", initial: "Sunny", events: [Shower, Sunshine],

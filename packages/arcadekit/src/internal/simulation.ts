@@ -1,3 +1,4 @@
+import { local } from "./dispatch.js"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Input from "../Input.js"
@@ -72,6 +73,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
   for (const tag of eventTypes.keys()) handler(folds, tag)
 
   const routes = new Map(actions.map(a => [a.tag, {
+    player: a.source === "player",
     decide: handler(decisions, a.tag),
     decode: Schema.decodeUnknownSync(a, strict),
     encode: Schema.encodeUnknownSync(a, strict),
@@ -80,6 +82,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
   }]))
   function verifyAction(action: unknown) {
     const tag = tagOf(action)
+    if (routes.get(tag)?.player) throw new TypeError("A timer cannot impersonate a player")
     if (!actionTypes.get(tag)?.check(action)) throw new TypeError("Invalid action " + tag)
   }
   function decodeAction(value: unknown) {
@@ -124,8 +127,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
     if (!owned.has(state)) throw new TypeError("Expected state from this scene. Use restore for saved state.")
   }
 
+  const bind = local({ spec })
   return {
     spec,
+    local: action => bind(action),
     initial(rawProps, ...options) {
       const seed = options[0]?.seed ?? 0
       if (!uint32(seed)) throw new RangeError("Seed must be an unsigned 32-bit integer")
@@ -174,7 +179,11 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
           const data = decode(JSON.parse(json))
           return commit(
             freeze(data.props) as Scene.Props<D>, freeze(data.prepared) as Scene.Prepared<D>,
-            data.model, data.tick, Timing.restore(data, decodeAction), world?.decode(data.world)
+            data.model, data.tick, Timing.restore(data, value => {
+              const action = decodeAction(value)
+              verifyAction(action)
+              return action
+            }), world?.decode(data.world)
           )
         },
         catch: cause => new InvalidCheckpoint({ cause })
@@ -207,28 +216,35 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
         return model as Scene.Next<D>
       }
 
-      function dispatch(action: Scene.Intent<D>) {
+      function dispatch(action: Scene.Intent<D>, sender?: { readonly slot: number }) {
         const tag = tagOf(action)
         const route = routes.get(tag)
         if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
-        const result = route.decide({ props, prepared, model, tick, input: sampled, dt: clock.dt, world: reader }, freeze(action))
+        if (route.player !== (sender !== undefined) ||
+            (sender !== undefined && (!Number.isSafeInteger(sender?.slot) || sender.slot < 0))) {
+          throw new TypeError(`Invalid sender for ${tag}`)
+        }
+        const origin = sender ? { player: Object.freeze({ slot: sender.slot }) } : {}
+        const result = route.decide({ props, prepared, model, tick, input: sampled, dt: clock.dt, world: reader, ...origin }, freeze(action))
         sync(result)
         if (Array.isArray(result)) {
           for (const event of result) {
             if (!route.events.has(tagOf(event))) throw new TypeError(`Undeclared outcome for ${tag}`)
             record(event)
           }
-          const accepted = { _tag: "Accepted", tick, action, events: result.slice() }
+          const accepted = { _tag: "Accepted", tick, action, ...origin, events: result.slice() }
           return freeze(accepted) as unknown as Scene.Receipt<Scene.Actions<D>>
         } else {
           if (!route.rejects.get(tagOf(result))?.check(result)) throw new TypeError(`Undeclared refusal for ${tag}`)
-          return freeze({ _tag: "Rejected", tick, action, reason: result }) as Scene.Receipt<Scene.Actions<D>>
+          return freeze({ _tag: "Rejected", tick, action, ...origin, reason: result }) as Scene.Receipt<Scene.Actions<D>>
         }
       }
 
       function decide() {
         for (const { key, action } of timing.due) scheduled.push(Object.freeze({ key, receipt: dispatch(action) }))
-        for (const action of batch.actions ?? []) receipts.push(dispatch(action))
+        for (const item of batch.actions ?? []) {
+          receipts.push("_tag" in item ? dispatch(item) : dispatch(item.action, item.player))
+        }
       }
 
       function gameplay() {

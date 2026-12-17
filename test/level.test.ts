@@ -163,7 +163,7 @@ it("Alpine Post waits at inactive boundaries, ignores stale loads and clears a s
   const east = new Drive({ direction: 1 }), west = new Drive({ direction: -1 })
   let state = Alpine.initial({})
   const advance = (n: number, ...actions: (Drive | Ready | Reset)[]) => {
-    for (let i = 0; i < n; i++) state = Alpine.step(state, i ? {} : { actions }).state
+    for (let i = 0; i < n; i++) state = Alpine.step(state, i ? {} : { actions: actions.map(Alpine.local) }).state
   }
   advance(60, east)
   assert.equal(state.model.x, 190)
@@ -190,15 +190,13 @@ it.effect("a late authority frame rolls back across region activation and matche
   Effect.gen(function*() {
     // The host owns the dispatcher seat and announces each loaded chunk.
     const rules = Multiplayer.define(Game.fromScene(Alpine), {
-      players: ["dispatcher", "driver"], input: {}, hashInterval: 1,
-      command: Schema.Struct({ id: Schema.String, value: Stops.schema }),
-      intent: ({ command }) => new Ready({ chunks: [command] })
+      players: ["dispatcher", "driver"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "alpine" })
     const snapshot = yield* host.snapshot("dispatcher")
     const dispatcher = yield* Multiplayer.client(rules, "dispatcher", snapshot)
     const driver = yield* Multiplayer.client(rules, "driver", yield* host.snapshot("driver"), { maxPrediction: 32 })
-    yield* dispatcher.send(section("1"))
+    yield* dispatcher.player.send(new Ready({ chunks: [section("1")] }))
     yield* host.receive("dispatcher", (yield* dispatcher.step()).packet)
     const frames: string[] = []
     let joining = ""

@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Race } from "./multiplayer.ts"
+import { Dash, Race } from "./multiplayer.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const host = yield* Multiplayer.host(Race, {}, { match: "practice", seed: 17 })
@@ -11,7 +11,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   // Delay Mint's first input by three ticks. Both players can keep moving.
   let delayed = ""
   for (let tick = 1; tick <= 4; tick++) {
-    if (tick === 1) yield* mint.send("dash")
+    if (tick === 1) yield* mint.player.send(new Dash())
     const a = yield* coral.step({ move: 1 })
     const b = yield* mint.step({ move: 1 })
     yield* host.receive("coral", a.packet)

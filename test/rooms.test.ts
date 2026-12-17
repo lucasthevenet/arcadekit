@@ -7,7 +7,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Rooms, SessionAuth } from "arcadekit/rooms"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dashed, Race, Track } from "../examples/multiplayer.ts"
+import { Dash, Dashed, Race, Track } from "../examples/multiplayer.ts"
 
 const teams = { coral: "sun", mint: "sea" } as const
 const setup = Effect.gen(function*() {
@@ -197,7 +197,7 @@ it.effect("rejoining during play waits out buffered commands and resumes on the 
     assert.equal((yield* Effect.flip(owner.serve(duplicate)))._tag, "RoomFailure")
     assert.equal((yield* Effect.flip(ignored.receive)).reason, "closed")
     yield* first.send((yield* client.step()).packet)
-    yield* client.send("dash")
+    yield* client.player.send(new Dash())
     yield* first.send((yield* client.step()).packet)
     yield* TestClock.adjust(17)
     yield* owner.disconnect
@@ -239,7 +239,7 @@ it.effect("host policy failure closes the room, releases the roster and reaches 
     const [link, remote] = yield* Transport.pair()
     yield* Effect.forkScoped(owner.serve(remote))
     const client = yield* Multiplayer.client(rules, "coral", yield* link.receive)
-    yield* client.send("dash")
+    yield* client.player.send(new Dash())
     yield* link.send((yield* client.step()).packet)
     yield* TestClock.adjust(20)
     assert.equal(yield* Effect.flip(other.awaitEnd), "service down")

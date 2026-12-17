@@ -70,7 +70,7 @@ function render(note?: string) {
 
 function play(action: Scene.Intent<typeof ReefRunner.spec>) {
   const before = state.model
-  const frame = ReefRunner.step(state, { actions: [action] })
+  const frame = ReefRunner.step(state, { actions: [action].map(ReefRunner.local) })
   state = frame.state
   const receipt = frame.receipts[0]!
   if (receipt._tag === "Rejected") {

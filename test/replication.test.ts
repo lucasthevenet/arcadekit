@@ -6,7 +6,7 @@ import { Replica, Interest } from "arcadekit/replication"
 import { Rooms, SessionAuth } from "arcadekit/rooms"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Race, Track } from "../examples/multiplayer.ts"
+import { Dash, Race, Track } from "../examples/multiplayer.ts"
 
 const match = "final"
 const contract = Replica.define({
@@ -200,7 +200,7 @@ it.effect("only confirmed views cross the wire and spectators can acknowledge bu
     const watch = yield* Replica.spectator(contract, observer, { match })
     assert.equal(player.latest.tick, 0)
     yield* server.advance
-    yield* player.send(1, { move: 1 }, ["dash"])
+    yield* player.send(1, { move: 1 }, [new Dash()])
     while ((yield* server.stats).peers[0]!.received === 0) yield* Effect.yieldNow
     assert.equal(yield* server.read(s => s.rollbacks), 1)
     assert.equal(packets.length, 1)
@@ -228,9 +228,9 @@ it.effect("the scoped client recovers an evicted baseline and sends input using 
   Effect.gen(function*() {
     const [client, remote] = yield* Transport.pair()
     const pub = setup().open(match, "coral")
-    const { input, players, command, hashInterval, signature } = Race
+    const { input, players, actions, hashInterval, signature } = Race
     yield* remote.send(pub.snapshot(initial)!)
-    const reader = yield* Replica.player(contract, { input, players, command: command!, hashInterval, signature },
+    const reader = yield* Replica.player(contract, { input, players, actions, hashInterval, signature },
       "coral", client, { history: 1 })
     pub.control(yield* remote.receive)
     yield* remote.send(pub.snapshot(state(1))!)
@@ -247,11 +247,11 @@ it.effect("the scoped client recovers an evicted baseline and sends input using 
     pub.control(yield* remote.receive)
     assert.equal(reader.stats.resync, 1)
     assert.equal(reader.stats.full, 2)
-    yield* reader.send(5, { move: 1 }, ["dash"])
+    yield* reader.send(5, { move: 1 }, [new Dash()])
     const submitted = JSON.parse(yield* remote.receive)
     assert.equal(submitted.player, "coral")
     assert.equal(submitted.match, match)
-    assert.deepEqual([submitted.input, submitted.commands], [{ move: 1 }, [{ id: 1, value: "dash" }]])
+    assert.deepEqual([submitted.input, submitted.commands], [{ move: 1 }, [{ id: 1, value: { _tag: "Dash" } }]])
     assert.equal((yield* Effect.flip(reader.send(6, { move: 2 })))._tag, "ReplicationFailure")
   }), 5000)
 
@@ -367,7 +367,7 @@ it.effect("a replicated player's late command applies once and a reconnect numbe
     })
     const first = yield* connect
     for (let i = 0; i < 3; i++) yield* server.advance
-    yield* first.player.send(1, {}, ["dash"])
+    yield* first.player.send(1, {}, [new Dash()])
     const late = first.sent.find(packet => JSON.parse(packet)._tag === "Input")!
     yield* first.client.send(late)
     yield* received(2)
@@ -378,9 +378,9 @@ it.effect("a replicated player's late command applies once and a reconnect numbe
     yield* first.player.close
     assert.equal((yield* Effect.flip(Fiber.join(first.serving)))._tag, "TransportFailure")
     const second = yield* connect
-    yield* second.player.send(6, {}, ["dash"])
+    yield* second.player.send(6, {}, [new Dash()])
     const resent = second.sent.find(packet => JSON.parse(packet)._tag === "Input")!
-    assert.deepEqual(JSON.parse(resent).commands, [{ id: 2, value: "dash" }])
+    assert.deepEqual(JSON.parse(resent).commands, [{ id: 2, value: { _tag: "Dash" } }])
     yield* received(1)
     yield* server.advance
     yield* server.stop

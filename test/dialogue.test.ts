@@ -178,7 +178,7 @@ const answer = (reply: typeof Radio.reply.Type) => new Answer({ reply })
 
 it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated actions", () => Effect.gen(function*() {
   const [a, b, c] = lamps.map(lamp => new Signal({ lamp }))
-  const begin = Ferry.step(Ferry.initial({}), { actions: [answer(help), a!, a!, answer(bell)] })
+  const begin = Ferry.step(Ferry.initial({}), { actions: [answer(help), a!, a!, answer(bell)].map(Ferry.local) })
   assert.deepEqual(begin.receipts.map(r => r._tag === "Rejected" ? r.reason._tag : r._tag),
     ["Accepted", "Accepted", "QuestBlocked", "RadioBlocked"])
   const saved = begin.state.model
@@ -191,7 +191,7 @@ it.effect("a mid-quest save resumes at the same prompt, including rejected and r
   }).pipe(Effect.provide(Save.memory))
   const resume = yield* Ferry.restore(Ferry.checkpoint(begin.state))
   assert.deepEqual(resume.model, model)
-  const batch = { actions: [b!, c!, answer(bell), answer(bell)] }
+  const batch = { actions: [b!, c!, answer(bell), answer(bell)].map(Ferry.local) }
   const frame = Ferry.step(resume, batch)
   assert.deepEqual(frame.receipts.map(r => r._tag), ["Accepted", "Accepted", "Accepted", "Rejected"])
   assert.equal(frame.state.model.badges, 1)
@@ -208,17 +208,15 @@ it.effect("a late question retracts a predicted quest reward before the confirme
       yield* Deferred.succeed(paid, undefined)
     }))
     const rules = Multiplayer.define(Game.fromScene(Ferry).pipe(Game.withPolicy(policy)), {
-      players: ["first", "second"], input: {}, hashInterval: 1,
-      command: Schema.Union([Radio.reply, Schema.Literals(lamps)]),
-      intent: ({ command }) => typeof command === "string" ? new Signal({ lamp: command }) : answer(command)
+      players: ["first", "second"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "pier" })
     const snapshot = yield* host.snapshot("first")
     const first = yield* Multiplayer.client(rules, "first", snapshot)
     const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
-    yield* first.send({ node: "welcome", turn: 0, choice: "ask" })
+    yield* first.player.send(answer({ node: "welcome", turn: 0, choice: "ask" }))
     const ask = yield* first.step()
-    for (const command of [help, ...lamps, bell]) yield* second.send(command)
+    for (const command of [help, ...lamps, bell]) yield* second.player.send(typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
     const light = yield* second.step()
     yield* host.receive("second", light.packet)
     yield* host.step()
@@ -234,7 +232,7 @@ it.effect("a late question retracts a predicted quest reward before the confirme
     const answers = [
       { node: "passengers", turn: 1, choice: null }, { ...help, turn: 2 }, ...lamps, { ...bell, turn: 3 }
     ] as const
-    for (const command of answers) yield* second.send(command)
+    for (const command of answers) yield* second.player.send(typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
     const retry = yield* second.step()
     yield* host.receive("second", retry.packet)
     yield* host.step()

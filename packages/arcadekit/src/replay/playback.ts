@@ -32,7 +32,7 @@ function mismatch(tick: number, expected: Values.Json | undefined, actual: Value
 }
 
 function anchorAt(tape: Recording, target: number, seek: boolean, options: Compatibility): Recording["initial"] {
-  if (tape.format !== 1 || tape.random !== "lcg32/1" || tape.build !== options.build) {
+  if (tape.format !== 2 || tape.random !== "lcg32/1" || tape.build !== options.build) {
     throw new TypeError("Incompatible recording format, random algorithm or game build")
   }
   if (tape.endTick !== tape.initial.tick + tape.ticks.length || !Number.isSafeInteger(target) ||
@@ -139,7 +139,8 @@ export function play<G extends Program>(
           const { scene, id } = slot
           const { name } = scene.spec
           if (id !== expected.id || name !== expected.name) throw new TypeError("Wrong scene instance or order")
-          const actions = yield* Effect.forEach(expected.receipts, r => scene.decodeAction(r.action)).pipe(Effect.mapError(invalid))
+          const actions = yield* Effect.forEach(expected.receipts, r =>
+            Effect.map(scene.decodeAction(r.action), action => r.player ? { player: r.player, action } : action)).pipe(Effect.mapError(invalid))
           const input = Input.sample(scene.spec.input ?? {}, expected.input)
           let frame: Frame
           try {

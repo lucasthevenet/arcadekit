@@ -6,7 +6,7 @@ let state = Ferry.initial({})
 const el = (id: string) => document.getElementById(id)!
 const button = (id: string) => el(id) as HTMLButtonElement
 const play = (action: Scene.Intent<typeof Ferry.spec>) => {
-  const frame = Ferry.step(state, { actions: [action] })
+  const frame = Ferry.step(state, { actions: [action].map(Ferry.local) })
   state = frame.state
   const receipt = frame.receipts[0]!
   if (receipt._tag === "Rejected") {

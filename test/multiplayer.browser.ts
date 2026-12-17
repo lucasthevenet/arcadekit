@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { Race } from "../examples/multiplayer.ts"
+import { Dash, Race } from "../examples/multiplayer.ts"
 
 export function play(player: "coral" | "mint") {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
@@ -14,7 +14,7 @@ export function play(player: "coral" | "mint") {
     for (let round = 0; round < 15; round++) {
       const packets: string[] = []
       for (let i = 0; i < 4; i++) {
-        if (i === 0) yield* client.send("dash")
+        if (i === 0) yield* client.player.send(new Dash())
         const step = yield* client.step({ move: (round + i) % 2 === 0 ? 1 : -1 })
         packets.push(step.packet)
       }

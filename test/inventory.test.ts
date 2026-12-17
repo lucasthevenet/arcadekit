@@ -6,7 +6,7 @@ import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Save } from "arcadekit/save"
-import { Book as Orders, Brew, coins, Deliver, Moonbrew, Satchel } from "../examples/inventory.ts"
+import { Brew, coins, Deliver, Moonbrew, Satchel } from "../examples/inventory.ts"
 
 const items = { Clay: { stack: 4 }, Cup: { stack: 2 }, Mold: { stack: 1 }, Glass: { stack: 3 } }
 const Bag = Inventory.define({ name: "Bag", slots: 4, items })
@@ -210,7 +210,7 @@ it("random transfers and rearrangements conserve every item and agree with the c
 
 it("the same order cannot consume or pay twice, including multiple actions in one tick", () => {
   const brew = new Brew({ recipe: "Rose" }), deliver = new Deliver({ recipe: "Rose" })
-  const frame = Moonbrew.step(Moonbrew.initial({}), { actions: [brew, brew, deliver, deliver, brew] })
+  const frame = Moonbrew.step(Moonbrew.initial({}), { actions: [brew, brew, deliver, deliver, brew].map(Moonbrew.local) })
   assert.deepEqual(frame.receipts.map(r => r._tag === "Accepted" ? r.events[0]!._tag : r.reason._tag),
     ["Brewed", "AlreadyBrewed", "Delivered", "Blocked", "AlreadyBrewed"])
   assert.equal(coins(frame.state.model), 15)
@@ -221,25 +221,26 @@ it("the same order cannot consume or pay twice, including multiple actions in on
 it.effect("late multiplayer crafting rolls back a competing brew without spending the shared stock twice", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Moonbrew), {
-      players: ["first", "second"], input: {}, command: Orders.recipe, hashInterval: 1,
-      intent: ({ command }) => new Brew({ recipe: command })
+      players: ["first", "second"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "shop" })
     const snapshot = yield* host.snapshot("first")
     const first = yield* Multiplayer.client(rules, "first", snapshot)
     const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
-    yield* second.send("Dew")
+    yield* second.player.send(new Brew({ recipe: "Dew" }))
     const early = yield* second.step()
     yield* host.receive("second", early.packet)
     yield* host.step()
     assert.equal(yield* host.read(s => Satchel.count(s.predicted.model.bag, "Dew")), 1)
-    yield* first.send("Rose")
+    yield* first.player.send(new Brew({ recipe: "Rose" }))
     const late = yield* host.receive("first", (yield* first.step()).packet)
     assert.deepEqual(late.rollback, { from: 1, through: 1 })
     const packet = yield* host.confirm()
     yield* first.receive(packet)
     yield* second.receive(packet)
-    const expected = Moonbrew.step(Moonbrew.initial({}), { actions: [new Brew({ recipe: "Rose" }), new Brew({ recipe: "Dew" })] })
+    const expected = Moonbrew.step(Moonbrew.initial({}), { actions: [
+      Moonbrew.local(new Brew({ recipe: "Rose" })), { player: { slot: 1 }, action: new Brew({ recipe: "Dew" }) }
+    ] })
     assert.equal(expected.receipts[1]!._tag, "Rejected")
     assert.equal(Satchel.count(expected.state.model.bag, "Moonleaf"), 1)
     assert.equal(Satchel.count(expected.state.model.bag, "Dew"), 0)

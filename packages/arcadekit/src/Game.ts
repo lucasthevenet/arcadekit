@@ -1,3 +1,6 @@
+import type { Ticket } from "./Action.js"
+import type * as Player from "./Player.js"
+import { local } from "./internal/dispatch.js"
 import * as Effect from "effect/Effect"
 import * as Pipeable from "effect/Pipeable"
 import type * as Scope from "effect/Scope"
@@ -70,13 +73,9 @@ type Outcome<D extends Scene.Spec> = Scene.Receipt<Scene.Actions<D>>
 type For<D extends Scene.Spec, A extends Scene.Intent<D>> =
   Scene.Receipt<Extract<Scene.Actions<D>, { readonly tag: A["_tag"] }>>
 
-/** Resolves once with the confirmed outcome of one request, or fails when the session closes first. */
-export interface Ticket<A, E = never> {
-  readonly awaitConfirmed: Effect.Effect<A, Closed | E>
-}
-
 export interface Session<D extends Scene.Spec, E = never> extends Source {
   readonly scene: Scene.Scene<D>
+  readonly player: Player.Player<D>
   readonly send: <A extends Scene.Intent<D>>(action: A) => Effect.Effect<Ticket<For<D, A>>, Closed | InputFull>
   readonly step: (input?: Partial<Scene.Controls<D>>) => Effect.Effect<Scene.Frame<D>, Closed | PolicyBusy | TickFailed>
   readonly read: <A>(select: (state: Scene.State<D>) => A) => Effect.Effect<A, Closed>
@@ -150,15 +149,16 @@ function openScene<D extends Scene.Spec, E, R>(
     const initial = [...game.initialization] as Scene.InitialArgs<D>
     initial[0] = { ...initial[0], ...options }
     const state = "state" in start ? start.state : scene.initial(start.props, ...initial)
-    const input = inbox<Scene.Intent<D>, Outcome<D>>(capacity(options.inputCapacity ?? 256))
+    const bind = local(scene)
+    const input = inbox<Scene.Dispatch<D>, Outcome<D>>(capacity(options.inputCapacity ?? 256))
     const confirmed = yield* confirmation(scene, policies, state, options, input.close)
     const { match, observers, commits } = confirmed
 
-    function send<A extends Scene.Intent<D>>(action: A) {
+    function send<A extends Scene.Intent<D>>(action: A, playerOnly = false) {
       return Effect.suspend<Ticket<For<D, A>>, Closed | InputFull, never>(() => {
         if (match.closed) return Effect.fail(new Closed())
         // A committed frame has exactly one receipt per intent, in enqueue order.
-        return input.enqueue(action) as Effect.Effect<Ticket<For<D, A>>, InputFull>
+        return input.enqueue(bind(action, playerOnly)) as Effect.Effect<Ticket<For<D, A>>, InputFull>
       })
     }
 
@@ -180,7 +180,8 @@ function openScene<D extends Scene.Spec, E, R>(
 
     return {
       scene,
-      send,
+      player: { slot: 0, send: action => send(action, true) },
+      send: action => send(action),
       step,
       changes: observers.changes,
       events: observers.events,

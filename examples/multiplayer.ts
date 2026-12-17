@@ -6,7 +6,7 @@ const Player = Schema.Literals(["coral", "mint"])
 const cooldown = 30
 export class Dashed extends Event.make("Dashed", { player: Player }) {}
 export class Tired extends Rejection.make("Tired") {}
-export class Dash extends Action.make("Dash", { input: { player: Player }, events: [Dashed], rejects: [Tired] }) {}
+export class Dash extends Action.player("Dash", { events: [Dashed], rejects: [Tired] }) {}
 
 export const Track = Scene.define({
   name: "Track", clock: Tick.fixed(60),
@@ -19,7 +19,10 @@ export const Track = Scene.define({
 }).logic({
   init: () => ({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }),
   decide: {
-    Dash: ({ model, tick }, { player }) => model.ready[player] > tick ? new Tired() : [new Dashed({ player })]
+    Dash: ({ model, tick, player: { slot } }) => {
+      const player = slot === 0 ? "coral" : "mint"
+      return model.ready[player] > tick ? new Tired() : [new Dashed({ player })]
+    }
   },
   evolve: {
     Dashed: (model, { player }, { tick }) => ({
@@ -37,7 +40,5 @@ export const Track = Scene.define({
 export const Race = Multiplayer.define(Game.fromScene(Track), {
   players: ["coral", "mint"],
   input: { move: Input.axis() },
-  controls: ({ players }) => ({ coral: players.coral.move, mint: players.mint.move }),
-  command: Schema.Literal("dash"),
-  intent: ({ player }) => new Dash({ player })
+  controls: ({ players }) => ({ coral: players.coral.move, mint: players.mint.move })
 })

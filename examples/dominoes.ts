@@ -42,7 +42,7 @@ export const count = start.length
 const ready = { running: false, elapsed: 0, fallen: 0, impacts: 0 }
 class Started extends Event.make("Started") {}
 class Reset extends Event.make("Reset") {}
-export class Push extends Action.make("Push", { events: [Started] }) {}
+export class Push extends Action.player("Push", { events: [Started] }) {}
 export class Restart extends Action.make("Restart", { events: [Reset] }) {}
 
 export const dominoes = Effect.gen(function*() {

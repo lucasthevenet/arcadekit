@@ -5,7 +5,7 @@ import { Game, Policy } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
-import { air, canExtend, Diver, LeveledUp, Move, ReefRunner, Respec, Train, won } from "../examples/progression.ts"
+import { air, canExtend, LeveledUp, Move, ReefRunner, Respec, Train, won } from "../examples/progression.ts"
 
 const Track = Progression.define({
   name: "Pilot",
@@ -194,16 +194,16 @@ const magnet = new Train({ skill: "Magnet" })
 
 it.effect("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", () => Effect.gen(function*() {
   const start = ReefRunner.initial({})
-  const first = ReefRunner.step(start, { actions: [move(1), tank, fins, move(9)] })
+  const first = ReefRunner.step(start, { actions: [move(1), tank, fins, move(9)].map(ReefRunner.local) })
   assert.deepEqual(first.receipts.map(r => r._tag === "Rejected" ? r.reason._tag : r._tag),
     ["Accepted", "Accepted", "Blocked", "NeedFins"])
-  const surface = ReefRunner.step(first.state, { actions: [new Respec(), tank, new Respec(), tank] })
+  const surface = ReefRunner.step(first.state, { actions: [new Respec(), tank, new Respec(), tank].map(ReefRunner.local) })
   assert.equal(air(surface.state.model), 15)
-  const catchUp = ReefRunner.step(surface.state, { actions: [2, 9, 10, 9, 16].map(move) })
+  const catchUp = ReefRunner.step(surface.state, { actions: [2, 9, 10, 9, 16].map(move).map(ReefRunner.local) })
   assert.deepEqual(catchUp.events.flatMap(e => e._tag === "LeveledUp" ? [e.level] : []), [3, 4])
   assert.equal(catchUp.state.model.diver.xp, 50)
   const resume = yield* ReefRunner.restore(ReefRunner.checkpoint(catchUp.state))
-  const finish = { actions: [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)] }
+  const finish = { actions: [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)].map(ReefRunner.local) }
   const arrived = ReefRunner.step(resume, finish)
   assert.ok(won(arrived.state.model))
   assert.equal(arrived.state.model.diver.xp, 80)
@@ -215,18 +215,18 @@ it.effect("one catch can cross two levels, and backtracking or changing upgrades
 
 it("a magnet picks up neighbors, and an empty tank stops movement until capacity increases", () => {
   const start = ReefRunner.initial({})
-  const quick = ReefRunner.step(start, { actions: [move(1), fins, move(9), move(16), magnet, move(23)] })
+  const quick = ReefRunner.step(start, { actions: [move(1), fins, move(9), move(16), magnet, move(23)].map(ReefRunner.local) })
   assert.equal(quick.state.model.diver.xp, 50)
   assert.equal(quick.state.model.remaining.includes(22), false)
-  const tired = ReefRunner.step(start, { actions: Array.from({ length: 13 }, (_, i) => move(1 - i % 2)) })
+  const tired = ReefRunner.step(start, { actions: Array.from({ length: 13 }, (_, i) => move(1 - i % 2)).map(ReefRunner.local) })
   assert.equal(air(tired.state.model), 0)
   assert.ok(canExtend(tired.state.model))
   assert.equal(tired.receipts[12]!._tag, "Rejected")
   assert.equal(tired.state.model.diver.xp, 10)
-  const extended = ReefRunner.step(tired.state, { actions: [tank, move(1), new Respec(), tank] })
+  const extended = ReefRunner.step(tired.state, { actions: [tank, move(1), new Respec(), tank].map(ReefRunner.local) })
   assert.equal(air(extended.state.model), 3)
   assert.equal(extended.state.model.diver.xp, 10)
-  const exhausted = ReefRunner.step(extended.state, { actions: [move(0), move(1), move(0), new Respec()] })
+  const exhausted = ReefRunner.step(extended.state, { actions: [move(0), move(1), move(0), new Respec()].map(ReefRunner.local) })
   assert.equal(canExtend(exhausted.state.model), false)
 })
 
@@ -239,26 +239,25 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       if (paid.length === 2) yield* Deferred.succeed(done, undefined)
     }))
     const rules = Multiplayer.define(Game.fromScene(ReefRunner).pipe(Game.withPolicy(rewards)), {
-      players: ["first", "second"], input: {}, hashInterval: 1, command: Schema.Union([Diver.skill, Schema.Int]),
-      intent: ({ command }) => typeof command === "number" ? move(command) : new Train({ skill: command })
+      players: ["first", "second"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "reef" })
     const snapshot = yield* host.snapshot("first")
     const first = yield* Multiplayer.client(rules, "first", snapshot)
     const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
-    yield* second.send(1)
+    yield* second.player.send(move(1))
     yield* host.receive("second", (yield* second.step()).packet)
     yield* host.step()
     const point = yield* host.confirm()
     yield* first.receive(point)
     yield* second.receive(point)
-    yield* first.send("Tank")
+    yield* first.player.send(new Train({ skill: "Tank" }))
     const late = yield* first.step()
-    yield* second.send("Fins")
-    yield* second.send(9)
+    yield* second.player.send(new Train({ skill: "Fins" }))
+    yield* second.player.send(move(9))
     yield* host.receive("second", (yield* second.step()).packet)
     yield* host.step()
-    yield* second.send(16)
+    yield* second.player.send(move(16))
     yield* host.receive("second", (yield* second.step()).packet)
     yield* host.step()
     assert.equal(yield* host.read(s => s.predicted.model.diver.xp), 40)
@@ -275,7 +274,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       yield* second.receive(packet)
     }
     assert.equal(paid.includes(3), false)
-    for (const stop of [2, 9, 16]) yield* second.send(stop)
+    for (const stop of [2, 9, 16]) yield* second.player.send(move(stop))
     const route = yield* second.step()
     yield* host.receive("second", route.packet)
     yield* host.step()

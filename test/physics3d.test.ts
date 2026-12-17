@@ -320,17 +320,17 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
   Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* dominoes
     const rules = Multiplayer.define(Game.fromScene(scene), {
-      players: ["red", "blue"], input: {}, hashInterval: 1, command: Schema.Literal("push"), intent: () => new Push()
+      players: ["red", "blue"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "domino", seed: 41, maxPrediction: 40 })
     const snapshot = yield* host.snapshot("red")
     const red = yield* Multiplayer.client(rules, "red", snapshot, { maxPrediction: 40 })
     const blue = yield* Multiplayer.client(rules, "blue", yield* host.snapshot("blue"), { maxPrediction: 40 })
-    yield* red.send("push")
+    yield* red.player.send(new Push())
     const { packet } = yield* red.step()
     let reference = scene.initial({}, { seed: 41 })
     for (let i = 0; i < 36; i++) {
-      reference = scene.step(reference, { actions: i === 0 ? [new Push()] : [] }).state
+      reference = scene.step(reference, { actions: i === 0 ? [scene.local(new Push())] : [] }).state
       yield* host.step()
       yield* blue.step()
     }
@@ -346,7 +346,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
 it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh engine and resets", () => Effect.gen(function*() {
   const run = (saved?: string) => Effect.gen(function*() {
     const { scene } = yield* dominoes
-    let state = saved ? yield* scene.restore(saved) : scene.step(scene.initial({}), { actions: [new Push()] }).state
+    let state = saved ? yield* scene.restore(saved) : scene.step(scene.initial({}), { actions: [scene.local(new Push())] }).state
     if (!saved) assert.equal(state.model.impacts, 0, "standing tiles should be outside the contact prediction distance")
     // The first bend starts after the opening row of 15 tiles.
     while (state.tick < 120 && state.model.fallen < 18) state = scene.step(state).state

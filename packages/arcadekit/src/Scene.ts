@@ -1,5 +1,6 @@
 import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
+import type * as Player from "./Player.js"
 import type * as Action from "./Action.js"
 import type * as Event from "./Event.js"
 import type * as Input from "./Input.js"
@@ -41,6 +42,11 @@ export type Events<D extends Spec> =
   | Actions<D>["events"][number]
   | (D extends { events: readonly Event.Any[] } ? D["events"][number] : never)
 export type Intent<D extends Spec> = Actions<D>["Type"]
+export type SystemIntent<D extends Spec> = Exclude<Actions<D>, { readonly source: "player" }>["Type"]
+export type Dispatch<D extends Spec> =
+  | SystemIntent<D>
+  | { readonly player: Player.Seat; readonly action: Player.Intent<D> }
+
 export type Fact<D extends Spec> = Events<D>["Type"]
 export type Refusal<D extends Spec> = Actions<D>["rejects"][number]["Type"]
 
@@ -73,8 +79,8 @@ export interface Timer<A> {
 
 export interface Scheduler<D extends Spec> {
   readonly random: Random
-  readonly after: (key: string, ticks: number, action: Intent<D>) => void
-  readonly every: (key: string, ticks: number, action: Intent<D>) => void
+  readonly after: (key: string, ticks: number, action: SystemIntent<D>) => void
+  readonly every: (key: string, ticks: number, action: SystemIntent<D>) => void
   readonly cancel: (key: string) => boolean
 }
 
@@ -103,7 +109,7 @@ export type Rules<D extends Spec> = {
   readonly step?: (ctx: Step<D>) => Next<D>
   readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
 } & ([Actions<D>] extends [never] ? { readonly decide?: never } : {
-  readonly decide: { readonly [A in Actions<D> as A["tag"]]: (ctx: Read<D>, action: A["Type"]) => Decision<A> }
+  readonly decide: { readonly [A in Actions<D> as A["tag"]]: (ctx: Read<D> & (A extends { readonly source: "player" } ? { readonly player: Player.Seat } : {}), action: A["Type"]) => Decision<A> }
 }) & ([Events<D>] extends [never] ? { readonly evolve?: never } : {
   readonly evolve: { readonly [E in Events<D> as E["tag"]]: (model: Model<D>, event: E["Type"], ctx: Write<D>) => Next<D> }
 })
@@ -127,14 +133,14 @@ export interface State<D extends Spec> {
 }
 
 export interface Batch<D extends Spec> {
-  readonly actions?: ReadonlyArray<Intent<D>>
+  readonly actions?: ReadonlyArray<Dispatch<D>>
   readonly input?: Partial<Controls<D>>
 }
 
 export type Receipt<A extends Action.Any> = A extends Action.Any ? {
   readonly tick: number
   readonly action: A["Type"]
-} & (
+} & (A extends { readonly source: "player" } ? { readonly player: Player.Seat } : {}) & (
   | { readonly _tag: "Accepted"; readonly events: ReadonlyArray<A["events"][number]["Type"]> }
   | { readonly _tag: "Rejected"; readonly reason: A["rejects"][number]["Type"] }
 ) : never
@@ -157,6 +163,8 @@ export interface Frame<D extends Spec> {
 export interface Scene<D extends Spec> {
   readonly spec: D
   readonly initial: (props: Props<D>, ...options: InitialArgs<D>) => State<D>
+  /** Bind a local intent to slot zero for direct simulation and test batches. */
+  readonly local: (action: Intent<D>) => Dispatch<D>
   readonly step: (previous: State<D>, batch?: Batch<D>) => Frame<D>
   readonly decodeAction: (input: unknown) => Effect.Effect<Intent<D>, InvalidAction>
   readonly checkpoint: (state: State<D>) => string

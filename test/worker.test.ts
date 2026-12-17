@@ -40,7 +40,7 @@ it.live("checkpoint handoff preserves timers and random streams", () =>
     for (let i = 0; i < 35; i++) state = Starfall.step(state).state
     const host = yield* WorkerHost.open(Starfall, port2, { checkpoint: Starfall.checkpoint(state) })
     assert.equal(host.initial.tick, 35)
-    const actions = [new Paint()]
+    const actions = [Starfall.local(new Paint())]
     const frame = yield* host.step({ actions })
     assert.equal(frame.events.length, 2)
     assert.equal(yield* host.checkpoint, Starfall.checkpoint(Starfall.step(state, { actions }).state))

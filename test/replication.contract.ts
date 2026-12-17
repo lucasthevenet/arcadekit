@@ -2,7 +2,7 @@ import { Schema, type Effect, type Scope } from "effect"
 import { Replica } from "arcadekit/replication"
 import { ServerHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
-import { Race } from "../examples/multiplayer.ts"
+import { Dash, Race } from "../examples/multiplayer.ts"
 import { Rally } from "../examples/server.ts"
 
 const contract = Replica.define({
@@ -20,7 +20,7 @@ const opening = Replica.player(contract, Race, "mint", link)
 declare const player: Effect.Success<typeof opening>
 const watch = Replica.spectator(contract, link)
 declare const spectator: Effect.Success<typeof watch>
-player.send(12, { move: 1 }, ["dash"])
+player.send(12, { move: 1 }, [new Dash()])
 ServerHost.open(Race, {}, { match: "test", replication: plan })
 type Equal<A, B> = [A, B] extends [B, A] ? true : false
 type Check<A extends true> = A

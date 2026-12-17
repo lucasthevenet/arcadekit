@@ -87,7 +87,7 @@ function render(note?: string) {
 }
 
 function play(action: Scene.Intent<typeof Moonbrew.spec>) {
-  const frame = Moonbrew.step(state, { actions: [action] })
+  const frame = Moonbrew.step(state, { actions: [action].map(Moonbrew.local) })
   state = frame.state
   const receipt = frame.receipts[0]!
   if (receipt._tag === "Rejected") {

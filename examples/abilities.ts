@@ -34,10 +34,10 @@ class Restarted extends Event.make("Restarted") {}
 class Pulsed extends Event.make("Pulsed", { pulse: Spells.pulse }) {}
 class Blocked extends Rejection.make("Blocked", { reason: Spells.failure }) {}
 class InvalidTarget extends Rejection.make("InvalidTarget") {}
-export class Cast extends Action.make("Cast", {
+export class Cast extends Action.player("Cast", {
   input: request, events: [Started], rejects: [Blocked, InvalidTarget]
 }) {}
-export class Cancel extends Action.make("Cancel", { events: [Interrupted], rejects: [Blocked] }) {}
+export class Cancel extends Action.player("Cancel", { events: [Interrupted], rejects: [Blocked] }) {}
 export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
 
 // Target selection belongs to the view. The exact island is part of the recorded intent.

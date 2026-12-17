@@ -1,8 +1,8 @@
-import { Effect, Stream } from "effect"
+import { Effect, Queue, Stream } from "effect"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Court, human, Rally, type Player } from "./server.ts"
+import { Court, human, Rally, Serve, type Player } from "./server.ts"
 import { court } from "./server-court.ts"
 
 const canvas = document.querySelector("canvas")!
@@ -29,9 +29,9 @@ const connect = Effect.gen(function*() {
   return { link, player: "coral" } as const
 })
 
-function controls(signal: AbortSignal) {
-  let aim = 0, up = false, down = false, serve = false
-  start.onclick = () => { serve = true }
+function controls(signal: AbortSignal, serve: () => void) {
+  let aim = 0, up = false, down = false
+  start.onclick = serve
   for (const id of ["up", "down"]) {
     const button = el(id)
     button.addEventListener("pointerdown", event => {
@@ -55,7 +55,7 @@ function controls(signal: AbortSignal) {
       if (event.code === "ArrowUp" || event.code === "KeyW") up = pressed
       else if (event.code === "ArrowDown" || event.code === "KeyS") down = pressed
       else if (event.code === "Space") {
-        if (!event.repeat && pressed && !start.disabled) serve = true
+        if (!event.repeat && pressed && !start.disabled) serve()
       } else return
       event.preventDefault()
     }, { signal })
@@ -73,9 +73,7 @@ function controls(signal: AbortSignal) {
   }, { signal })
   return () => {
     aim = Math.max(-1, Math.min(1, aim + (Number(down) - Number(up)) * .12))
-    const input = { active: true, aim, start: serve }
-    serve = false
-    return input
+    return { active: true, aim }
   }
 }
 
@@ -87,7 +85,9 @@ const play = Effect.scoped(Effect.gen(function*() {
     start.onclick = null
     start.disabled = true
   }))
-  const client = yield* ClientHost.start(Rally, player, link, { input: Effect.sync(controls(listeners.signal)) })
+  const presses = yield* Queue.dropping<Serve>(1)
+  const input = Effect.sync(controls(listeners.signal, () => Queue.offerUnsafe(presses, new Serve())))
+  const client = yield* ClientHost.start(Rally, player, link, { input })
   el("link").textContent = endpoint ? "WebSocket" : "In memory"
   el("link").dataset.ready = "true"
   if (endpoint) el("tip").textContent = "Open a second tab for two players."
@@ -112,7 +112,9 @@ const play = Effect.scoped(Effect.gen(function*() {
     start.textContent = local.playing ? "Rally · " + local.rally : won ? "Play again" : "Serve"
     output.value = "30 Hz · Tick " + confirmed.tick
   })))
-  yield* client.awaitExit
+  yield* Effect.raceFirst(client.awaitExit, Effect.forever(
+    Queue.take(presses).pipe(Effect.flatMap(action => client.player.send(action)))
+  ))
 }))
 
 const fiber = Effect.runFork(play.pipe(Effect.catch(error => Effect.sync(() => {

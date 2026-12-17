@@ -1,10 +1,9 @@
 import * as Schema from "effect/Schema"
 import * as Input from "../Input.js"
-import type * as Scene from "../Scene.js"
 import { freeze } from "../internal/data.js"
 import { sync } from "../internal/simulation.js"
 import { hash, diff } from "../replay/values.js"
-import type { Definition } from "./definition.js"
+import type { Protocol } from "./definition.js"
 
 const strict = { onExcessProperty: "error" } as const
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
@@ -79,10 +78,8 @@ function bounded(text: string, limit: number) {
   return text
 }
 
-export function protocol<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  rules: Pick<Definition<D, P, L, C, E, R>, "input" | "command" | "players" | "hashInterval" | "signature" | "predict">
-) {
-  const { command, signature, players } = rules
+export function protocol<P extends string, L extends Input.Layout, C>(rules: Protocol<P, L, C>) {
+  const { actions: command, signature, players } = rules
   const encode = command && Schema.encodeUnknownSync(command, strict)
   const decode = command && Schema.decodeUnknownSync(command, strict)
   const keys = Object.keys(rules.input)

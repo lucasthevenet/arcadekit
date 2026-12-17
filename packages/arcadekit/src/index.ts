@@ -1,5 +1,7 @@
 /** Describe the inputs to a decision and the events or rejections it can produce. */
 export * as Action from "./Action.js"
+/** Submit player-authorized requests to a local or remote session. */
+export * as Player from "./Player.js"
 /** Declare a fact that scene rules can emit and policies can act on after confirmation. */
 export * as Event from "./Event.js"
 /** Describe the controls a scene reads each tick and bind them to physical devices at the host boundary. */

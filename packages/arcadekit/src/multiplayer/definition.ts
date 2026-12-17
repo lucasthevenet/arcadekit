@@ -1,4 +1,5 @@
-import type * as Schema from "effect/Schema"
+import type * as Player from "../Player.js"
+import * as Schema from "effect/Schema"
 import type * as Game from "../Game.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
@@ -27,23 +28,20 @@ interface Sampling<D extends Scene.Spec, P extends string, L extends Input.Layou
   }) => Partial<Scene.Controls<D>>
 }
 
-interface Commands<D extends Scene.Spec, P extends string, C> {
-  /** A player's discrete intent, delivered reliably and at most once. */
-  readonly command: Schema.ConstraintCodec<C, unknown>
-  /** The scene action one command stands for. The player is the authenticated sender. Pure. */
-  readonly intent: (context: {
-    readonly tick: number
-    readonly state: Scene.State<D>
-    readonly player: NoInfer<P>
-    readonly command: NoInfer<C>
-  }) => Scene.Intent<D>
+/** Public input metadata also used by projection-only clients. */
+export interface Protocol<P extends string, L extends Input.Layout, A> {
+  readonly players: readonly P[]
+  readonly input: L
+  readonly actions: Schema.ConstraintCodec<A, unknown> | undefined
+  readonly signature: string
+  readonly hashInterval: number
+  readonly predict?: Sampling<Scene.Spec, P, L>["predict"]
 }
 
-/** Sampled controls on every tick, and optionally a command channel with the action each command stands for. */
-export type Rules<D extends Scene.Spec, P extends string, L extends Input.Layout, C> = Sampling<D, P, L> &
-  (Commands<D, P, C> | { readonly command?: undefined; readonly intent?: undefined })
+export type Rules<D extends Scene.Spec, P extends string, L extends Input.Layout> = Sampling<D, P, L>
 
-export type Definition<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R> = Rules<D, P, L, C> & {
+export type Definition<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R> = Rules<D, P, L> &
+  Protocol<P, L, Player.Intent<D>> & {
   readonly game: Game.Game<D, E, R>
   readonly signature: string
   readonly hashInterval: number
@@ -53,21 +51,24 @@ export type Definition<D extends Scene.Spec, P extends string, L extends Input.L
 const still = () => ({})
 
 /** Bind a single deterministic scene to a fixed roster. Only the host acquires policy services. */
-export function define<D extends Scene.Spec, E, R, const P extends string, const L extends Input.Layout, C = never>(
-  game: Game.Game<D, E, R>, rules: Rules<D, P, L, C>
-): Definition<D, P, L, C, E, R> {
+export function define<D extends Scene.Spec, E, R, const P extends string, const L extends Input.Layout>(
+  game: Game.Game<D, E, R>, rules: Rules<D, P, L>
+): Definition<D, P, L, E, R> {
   const { name, version = 1, clock } = game.scene.spec
   const players = Object.freeze([...rules.players])
   if (!players.length || players.some(p => !p.trim()) || new Set(players).size !== players.length) {
     throw new TypeError("Expected a nonempty roster of unique players")
   }
-  if (!rules.command !== !rules.intent) throw new TypeError("Expected a command schema together with its intent")
+  const exposed = game.scene.spec.actions?.filter(a => a.source === "player") ?? []
+  const actions = exposed.length
+    ? Schema.Union(exposed) as Schema.ConstraintCodec<Player.Intent<D>, unknown>
+    : undefined
   const hashInterval = rules.hashInterval ?? 30
   if (!Number.isSafeInteger(hashInterval) || hashInterval < 1) throw new RangeError("Expected a positive hash interval")
   const input = Object.freeze({ ...rules.input })
   const signature = hash({
     name, version, hz: clock.hz, players, hashInterval, build: rules.build ?? "",
-    command: !!rules.command, input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, value._tag]))
+    actions: exposed.map(a => a.tag), input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, value._tag]))
   })
-  return Object.freeze({ ...rules, controls: rules.controls ?? still, game, input, players, signature, hashInterval })
+  return Object.freeze({ ...rules, actions, controls: rules.controls ?? still, game, input, players, signature, hashInterval })
 }
