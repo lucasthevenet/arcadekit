@@ -5,6 +5,9 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as Simulation from "../Simulation.js"
 import * as Session from "../Session.js"
+import type * as Game from "../Game.js"
+import type * as Input from "../Input.js"
+import { attach } from "./devices.js"
 import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import { CanvasUnavailable } from "./Canvas.js"
@@ -20,7 +23,7 @@ export type RestoreOptions = Tick.Options & Session.RestoreOptions
 export type RuntimeError = Simulation.TickFailed | Session.InputFull | Session.PolicyBusy | Session.Closed | Session.Inactive
 
 export type Handle<D extends Scene.Spec, E> =
-  Pick<Session.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {
+  Pick<Session.Session<D, E>, "scene" | "player" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {
     readonly input: Settings<Scene.InputLayout<D>, Scene.Intent<D>>
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
@@ -210,4 +213,52 @@ export function mount<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any =
     const handle = yield* mountEffect(screen, props, canvas, options)
     yield* Effect.forkScoped(Effect.catchCause(handle.awaitExit, cause => Effect.logError(cause)))
   }))
+}
+
+export interface ViewFrame<L extends Input.Layout, A> extends Input.Frame<L, A> {
+  readonly time: number
+}
+
+export interface ViewOptions<S, L extends Input.Layout, A, E, R> extends Input.Profile<L, A> {
+  readonly layout: L
+  readonly inputCapacity?: number
+  readonly onOverflow?: (error: Session.InputFull) => Effect.Effect<void>
+  /** Acquire a renderer once. Handle input and render the published session on each visible frame. */
+  readonly mount: Effect.Effect<
+    (session: S, frame: ViewFrame<L, A>) => Effect.Effect<void, Session.Closed, R>,
+    E, Scope.Scope | R
+  >
+}
+
+/**
+ * Mount devices and a frame loop independently of the session. Leave ticking to Session.start or
+ * ClientHost.join. Use mountEffect for a screen that owns and steps its manual session.
+ */
+export function view<S, const L extends Input.Layout, const A = never, E = never, R = never>(
+  canvas: HTMLCanvasElement, options: ViewOptions<S, L, A, E, R>
+): Game.View<S, E | CanvasUnavailable, R> {
+  return current => Effect.gen(function*() {
+    const win = canvas.ownerDocument.defaultView
+    if (!win) return yield* Effect.fail(new CanvasUnavailable())
+    const draw = yield* options.mount
+    const controls = yield* attach(canvas, options.layout, options, options.inputCapacity ?? 256, () => {})
+    const next = animationFrame(win)
+    let owner: S | undefined
+    const frame = Effect.gen(function*() {
+      const time = yield* next
+      const session = current()
+      if (session !== owner) {
+        // Edges received between publication and this repaint belong to the previous frame.
+        controls.clear()
+        owner = session
+      }
+      if (session === undefined || canvas.ownerDocument.hidden) return
+      const sample = yield* controls.sample
+      if (current() === session) yield* draw(session, { time, ...sample })
+    }).pipe(
+      Effect.catchTag("Closed", () => Effect.void),
+      Effect.catchTag("InputFull", error => options.onOverflow?.(error) ?? Effect.logWarning(error))
+    )
+    yield* Effect.forkScoped(Effect.forever(frame), { startImmediately: true })
+  })
 }

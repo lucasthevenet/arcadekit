@@ -11,6 +11,7 @@ export function attach<L extends Input.Layout, C>(
     const surface = devices(canvas, mapping.controller, reset)
     return {
       input: mapping.settings,
+      clear: surface.clear,
       suspend: surface.suspend,
       sample: surface.sample,
       dispose() {
@@ -129,6 +130,7 @@ export function devices<L extends Input.Layout, C>(
   doc.addEventListener("visibilitychange", pause, { signal })
 
   return {
+    clear,
     bind(next: Input.Controller<L, C>) {
       clear()
       current = next
