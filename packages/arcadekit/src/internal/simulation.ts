@@ -210,7 +210,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       let model = previous.model
 
       function context(world: World.Read<D> = writer as World.Read<D>) {
-        return { ...Update.result(model), ...timing.api, props, prepared, tick, input: sampled, dt: clock.dt, world }
+        return Object.assign(Update.result(model), timing.api, { props, prepared, tick, input: sampled, dt: clock.dt, world })
       }
 
       function accept(value: unknown, allowed = eventTypes) {
