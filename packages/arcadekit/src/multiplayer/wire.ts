@@ -9,11 +9,11 @@ import type { Definition } from "./definition.js"
 const strict = { onExcessProperty: "error" } as const
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
 const count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
-const header = { version: Schema.Literal(2), match: Schema.String, signature: Schema.String }
+const header = { version: Schema.Literal(3), match: Schema.String, signature: Schema.String }
 const controls = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean]))
-const applied = Schema.Struct({ id: tick, value: Schema.Json })
+const applied = Schema.Struct({ id: tick, generation: tick, value: Schema.Json })
 const input = Schema.TaggedStruct("Input", {
-  ...header, tick, player: Schema.String, input: controls,
+  ...header, tick, player: Schema.String, generation: tick, input: controls,
   commands: Schema.Array(Schema.Struct({ id: tick, until: Schema.optionalKey(tick), value: Schema.Json }))
 })
 const frame = Schema.TaggedStruct("Frame", {
@@ -21,7 +21,7 @@ const frame = Schema.TaggedStruct("Frame", {
   heard: Schema.Array(count), hash: Schema.optionalKey(Schema.String)
 })
 const snapshot = Schema.TaggedStruct("Snapshot", {
-  ...header, checkpoint: Schema.String, previous: Schema.Array(controls), accepted: Schema.Array(count),
+  ...header, checkpoint: Schema.String, previous: Schema.Array(controls), accepted: count, player: Schema.NullOr(Schema.String), generation: count,
   hash: Schema.String
 })
 const readInput = Schema.decodeUnknownSync(input, strict)
@@ -30,6 +30,7 @@ const readSnapshot = Schema.decodeUnknownSync(snapshot, strict)
 
 /** A command as every peer applies it. `value` is decoded from `wire`, the JSON that crossed the network. */
 export interface Command<C> {
+  readonly generation: number
   readonly id: number
   readonly value: C
   readonly wire: Schema.Json
@@ -58,9 +59,13 @@ export function sameInput<L extends Input.Layout>(a: Input.State<L>, b: Input.St
   return a === b || !diff(a, b)
 }
 
+export function sameCommand<C>(a: Command<C>, b: Command<C>) {
+  return a.id === b.id && a.generation === b.generation && !diff(a.wire, b.wire)
+}
+
 export function same<L extends Input.Layout, C>(a: Choice<L, C>, b: Choice<L, C>) {
   return a === b || sameInput(a.input, b.input) && a.commands.length === b.commands.length &&
-    a.commands.every((command, i) => command.id === b.commands[i]!.id && !diff(command.wire, b.commands[i]!.wire))
+    a.commands.every((command, i) => sameCommand(command, b.commands[i]!))
 }
 
 export function checkMatch(match: string) {
@@ -97,11 +102,11 @@ export function protocol<D extends Scene.Spec, P extends string, L extends Input
     return normalized(values as Partial<Input.State<L>>)
   }
 
-  function readCommands(data: readonly (typeof applied.Type)[]): Command<C>[] {
+  function readCommands(data: readonly { id: number; value: Schema.Json; generation?: number }[], generation?: number): Command<C>[] {
     if (data.length && !decode) throw new TypeError("Unexpected commands")
     return data.map(({ id, value }, i) => {
       if (i && id <= data[i - 1]!.id) throw new TypeError("Expected increasing command ids")
-      return freeze({ id, value: decode!(value), wire: value })
+      return freeze({ id, generation: generation ?? data[i]!.generation!, value: decode!(value), wire: value })
     })
   }
 
@@ -109,10 +114,10 @@ export function protocol<D extends Scene.Spec, P extends string, L extends Input
     if (data.signature !== signature || data.match !== match) throw new TypeError("Wrong protocol or match")
   }
 
-  const written = (commands: readonly Command<C>[]) => commands.map(({ id, wire }) => ({ id, value: wire }))
-  function encodeInput(match: string, player: P, tick: number, input: object, commands: readonly Queued<C>[]) {
+  const written = (commands: readonly Command<C>[]) => commands.map(({ id, generation, wire }) => ({ id, generation, value: wire }))
+  function encodeInput(match: string, player: P, generation: number, tick: number, input: object, commands: readonly Queued<C>[]) {
     return JSON.stringify({
-      _tag: "Input", version: 2, match, signature, player, tick, input,
+      _tag: "Input", version: 3, match, signature, player, generation, tick, input,
       commands: commands.map(({ id, until, wire }) => ({ id, until, value: wire }))
     })
   }
@@ -125,24 +130,24 @@ export function protocol<D extends Scene.Spec, P extends string, L extends Input
       sync(values)
       return normalized(values)
     },
-    command(id: number, value: C): Command<C> {
+    command(generation: number, id: number, value: C): Command<C> {
       if (!encode) throw new TypeError("Commands need a schema")
       // Round trip through JSON now so the sender predicts with the value the authority decodes.
       const wire = JSON.parse(JSON.stringify(encode(value))) as Schema.Json
-      return freeze({ id, value: decode!(wire), wire })
+      return freeze({ id, generation, value: decode!(wire), wire })
     },
     /** Every queued command rides each packet until confirmed, so the queue must fit beside the widest values. */
     fits(match: string, player: P, commands: readonly Command<C>[]) {
       const queue = commands.map(command => ({ ...command, until: Number.MAX_SAFE_INTEGER }))
-      return encodeInput(match, player, Number.MAX_SAFE_INTEGER, widest, queue).length <= maxInput
+      return encodeInput(match, player, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, widest, queue).length <= maxInput
     },
     /** One player's commands in one tick never outgrow what a single packet could carry. */
     admit(commands: readonly Command<C>[]) {
       bounded(JSON.stringify(written(commands)), maxInput)
       return commands
     },
-    submit(match: string, player: P, tick: number, values: Partial<Input.State<L>>, commands: readonly Queued<C>[]) {
-      const packet = bounded(encodeInput(match, player, tick, Input.sample(rules.input, values), commands), maxInput)
+    submit(match: string, player: P, generation: number, tick: number, values: Partial<Input.State<L>>, commands: readonly Queued<C>[]) {
+      const packet = bounded(encodeInput(match, player, generation, tick, Input.sample(rules.input, values), commands), maxInput)
       // Predict with the same decoded controls the authority will use.
       return { packet, input: readControls(readInput(JSON.parse(packet)).input) }
     },
@@ -150,13 +155,13 @@ export function protocol<D extends Scene.Spec, P extends string, L extends Input
       const data = readInput(JSON.parse(bounded(packet, maxInput)))
       guard(data, match)
       if (data.player !== player || !players.includes(player)) throw new TypeError("Wrong player")
-      const commands = readCommands(data.commands).map((command, i): Queued<C> =>
+      const commands = readCommands(data.commands, data.generation).map((command, i): Queued<C> =>
         ({ ...command, until: data.commands[i]!.until }))
-      return { tick: data.tick, input: readControls(data.input), commands }
+      return { tick: data.tick, generation: data.generation, input: readControls(data.input), commands }
     },
     frame(match: string, tick: number, choices: readonly Choice<L, C>[], heard: readonly number[], hash?: string) {
       return bounded(JSON.stringify({
-        _tag: "Frame", version: 2, match, signature, tick,
+        _tag: "Frame", version: 3, match, signature, tick,
         players: choices.map(({ input, commands }) => ({ input, commands: written(commands) })), heard, hash
       }), maxFrame)
     },
@@ -170,19 +175,19 @@ export function protocol<D extends Scene.Spec, P extends string, L extends Input
       const choices = data.players.map(p => ({ input: readControls(p.input), commands: readCommands(p.commands) }))
       return { tick: data.tick, players: choices, heard: data.heard, hash: data.hash }
     },
-    snapshot(match: string, checkpoint: string, previous: readonly Choice<L, C>[], accepted: readonly number[]) {
-      const payload = { match, signature, checkpoint, previous: previous.map(c => c.input), accepted }
-      return JSON.stringify({ _tag: "Snapshot", version: 2, ...payload, hash: hash(payload) })
+    snapshot(match: string, checkpoint: string, previous: readonly Choice<L, C>[], player: P | null, generation: number, accepted: number) {
+      const payload = { match, signature, checkpoint, previous: previous.map(c => c.input), player, generation, accepted }
+      return JSON.stringify({ _tag: "Snapshot", version: 3, ...payload, hash: hash(payload) })
     },
-    join(player: P, packet: string) {
+    join(player: P | null, packet: string) {
       const { _tag, version, hash: expected, ...data } = readSnapshot(JSON.parse(packet))
       checkMatch(data.match)
       if (data.signature !== signature || data.previous.length !== players.length ||
-          data.accepted.length !== players.length || !players.includes(player) || expected !== hash(data)) {
+          data.player !== player || (player !== null && (!players.includes(player) || !data.generation)) || expected !== hash(data)) {
         throw new TypeError("Incompatible snapshot or player")
       }
       return {
-        match: data.match, checkpoint: data.checkpoint, accepted: data.accepted[players.indexOf(player)]!,
+        match: data.match, checkpoint: data.checkpoint, accepted: data.accepted, generation: data.generation,
         previous: data.previous.map((input): Choice<L, C> => ({ input: readControls(input), commands: [] }))
       }
     }

@@ -4,9 +4,9 @@ import { Race } from "./multiplayer.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const host = yield* Multiplayer.host(Race, {}, { match: "practice", seed: 17 })
-  const snapshot = yield* host.snapshot
+  const snapshot = yield* host.snapshot("coral")
   const coral = yield* Multiplayer.client(Race, "coral", snapshot)
-  const mint = yield* Multiplayer.client(Race, "mint", snapshot)
+  const mint = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"))
 
   // Delay Mint's first input by three ticks. Both players can keep moving.
   let delayed = ""

@@ -268,9 +268,9 @@ it.effect("a late cancellation rolls back predicted growth and light for the hos
       intent: ({ command }) => command._tag === "Cancel" ? new Cancel() : new Cast({ request: command })
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "garden" })
-    const snapshot = yield* host.snapshot
+    const snapshot = yield* host.snapshot("keeper")
     const keeper = yield* Multiplayer.client(rules, "keeper", snapshot)
-    const wind = yield* Multiplayer.client(rules, "wind", snapshot)
+    const wind = yield* Multiplayer.client(rules, "wind", yield* host.snapshot("wind"))
     let reference = Skybloom.initial({})
     for (let tick = 1; tick <= 60; tick++) {
       const commands: Array<typeof Spells.request.Type> = tick === 1 ? [{ _tag: "Rain", target: 0 }] :

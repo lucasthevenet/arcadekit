@@ -6,7 +6,7 @@ import { Race } from "../examples/multiplayer.ts"
 
 export function play(player: "coral" | "mint") {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const snapshot = yield* Effect.promise(() => fetch("/join", { signal: AbortSignal.timeout(10_000) }).then(r => r.text()))
+    const snapshot = yield* Effect.promise(() => fetch("/join/" + player, { signal: AbortSignal.timeout(10_000) }).then(r => r.text()))
     const client = yield* Multiplayer.client(Race, player, snapshot)
     const recorder = yield* Replay.record(client)
     const inspector = yield* Inspector.mount(client, { open: true, maxTicks: 60 })

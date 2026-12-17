@@ -20,7 +20,7 @@ test("two clients reconcile out-of-order input with the authority and replay", a
   const server = createServer(async (req, res) => {
     try {
       if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end("<!doctype html><body></body>")
-      if (req.url === "/join") return res.end(Effect.runSync(host.snapshot))
+      if (req.url.startsWith("/join/")) return res.end(Effect.runSync(host.snapshot(req.url.slice(6))))
       const player = req.url.slice(1)
       if (!Race.players.includes(player) || req.method !== "POST") return res.writeHead(404).end()
       let text = ""

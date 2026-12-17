@@ -243,9 +243,9 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       intent: ({ command }) => typeof command === "number" ? move(command) : new Train({ skill: command })
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "reef" })
-    const snapshot = yield* host.snapshot
+    const snapshot = yield* host.snapshot("first")
     const first = yield* Multiplayer.client(rules, "first", snapshot)
-    const second = yield* Multiplayer.client(rules, "second", snapshot)
+    const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
     yield* second.send(1)
     yield* host.receive("second", (yield* second.step()).packet)
     yield* host.step()

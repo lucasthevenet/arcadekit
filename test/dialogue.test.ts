@@ -213,9 +213,9 @@ it.effect("a late question retracts a predicted quest reward before the confirme
       intent: ({ command }) => typeof command === "string" ? new Signal({ lamp: command }) : answer(command)
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "pier" })
-    const snapshot = yield* host.snapshot
+    const snapshot = yield* host.snapshot("first")
     const first = yield* Multiplayer.client(rules, "first", snapshot)
-    const second = yield* Multiplayer.client(rules, "second", snapshot)
+    const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
     yield* first.send({ node: "welcome", turn: 0, choice: "ask" })
     const ask = yield* first.step()
     for (const command of [help, ...lamps, bell]) yield* second.send(command)

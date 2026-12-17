@@ -82,7 +82,7 @@ function connect<S, V, O>(contract: Contract<S, V, O>, link: Transport.Connectio
       get stats() { return { full, delta, resync, bytes } },
       next, sample: tick => decoder.sample(tick)!, close: link.close
     }
-    return { client, send, accepted: decoder.accepted }
+    return { client, send, accepted: decoder.accepted, generation: decoder.generation }
   })
 }
 
@@ -109,8 +109,8 @@ export function player<S, V, O, P extends string, L extends Input.Layout, C = ne
     let cursor = opened.accepted
     const encode = (tick: number, input: Partial<Input.State<L>>, commands: readonly C[]) => Effect.try({
       try() {
-        const queue = commands.map((value, i) => ({ ...wire.command(cursor + i + 1, value), until: undefined }))
-        const { packet } = wire.submit(client.latest.match, player, tick, input, queue)
+        const queue = commands.map((value, i) => ({ ...wire.command(opened.generation, cursor + i + 1, value), until: undefined }))
+        const { packet } = wire.submit(client.latest.match, player, opened.generation, tick, input, queue)
         cursor += queue.length
         return packet
       },

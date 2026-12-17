@@ -132,10 +132,11 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       if (replication) {
         const state = yield* host.read(s => s.confirmed)
         const seat = typeof player === "symbol" ? null : player
+        const generation = seat === null ? 0 : yield* host.admit(seat)
         const accepted = seat === null ? 0 : yield* host.accepted(seat)
         publisher = yield* Effect.try({
           try() {
-            const encoder = replication.open(host.match, seat, accepted)
+            const encoder = replication.open(host.match, seat, accepted, generation)
             const snapshot = encoder.snapshot(state)
             if (snapshot === undefined) throw new ReplicationFailure({ reason: "projection" })
             Queue.offerUnsafe(outgoing, snapshot)
@@ -143,7 +144,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
           },
           catch: failed
         })
-      } else Queue.offerUnsafe(outgoing, yield* host.snapshot)
+      } else Queue.offerUnsafe(outgoing, yield* host.snapshot(typeof player === "symbol" ? undefined : player))
       const peer: Peer<D> = {
         outgoing, publisher, inputs: 0, controls: 0, received: 0, sent: 0,
         stop: Deferred.makeUnsafe(), done: Deferred.makeUnsafe()

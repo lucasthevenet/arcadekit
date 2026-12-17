@@ -152,7 +152,7 @@ it.effect("a late multiplayer action replays the same scheduled star and stream 
       intent: () => new Paint()
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "sky" })
-    const client = yield* Multiplayer.client(rules, "P", yield* host.snapshot)
+    const client = yield* Multiplayer.client(rules, "P", yield* host.snapshot("P"))
     for (let i = 1; i < period - 1; i++) {
       yield* host.receive("P", (yield* client.step()).packet)
       yield* host.step()

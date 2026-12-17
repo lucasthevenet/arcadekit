@@ -139,7 +139,7 @@ it("local seats sample separate keyboards, analog triggers and pad slots into on
 it.effect("sampled input and one-shot commands can feed a predicting client and replay headlessly", () =>
   Effect.gen(function*() {
     const host = yield* Multiplayer.host(Race, {}, { match: "controllers" })
-    const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot)
+    const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"))
     const recorder = yield* Replay.record(host)
     const reader = Input.controller(Race.input, {
       bindings: { move: Input.gamepadAxis(0) },

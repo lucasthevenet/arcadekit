@@ -225,9 +225,9 @@ it.effect("late multiplayer crafting rolls back a competing brew without spendin
       intent: ({ command }) => new Brew({ recipe: command })
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "shop" })
-    const snapshot = yield* host.snapshot
+    const snapshot = yield* host.snapshot("first")
     const first = yield* Multiplayer.client(rules, "first", snapshot)
-    const second = yield* Multiplayer.client(rules, "second", snapshot)
+    const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
     yield* second.send("Dew")
     const early = yield* second.step()
     yield* host.receive("second", early.packet)

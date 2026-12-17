@@ -19,9 +19,10 @@ export function lead(hz: number, maxPrediction: number) {
     heard(tick: number, heard: number) {
       if (heard <= horizon) return
       horizon = heard
-      const oldest = sent[0]
-      if (oldest && oldest.tick <= heard) {
-        const trip = tick - oldest.confirmed
+      // A lost packet predating a renderer stall cannot measure the acknowledged trip.
+      const sample = sent.find(record => record.tick === heard)
+      if (sample) {
+        const trip = tick - sample.confirmed
         while (trips.length && trips.at(-1)!.trip <= trip) trips.pop()
         trips.push({ tick, trip })
         while (trips[0]!.tick <= tick - 2 * hz) trips.shift()

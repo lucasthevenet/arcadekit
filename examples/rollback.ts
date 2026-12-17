@@ -14,9 +14,9 @@ const nextFrame = Effect.callback<number>(resume => {
 export const play = Effect.scoped(Effect.gen(function*() {
   const options = { maxPrediction: 24 }
   const host = yield* Multiplayer.host(Race, {}, { ...options, match: "demo", seed: 17 })
-  const start = yield* host.snapshot
+  const start = yield* host.snapshot("coral")
   const coral = yield* Multiplayer.client(Race, "coral", start, options)
-  const mint = yield* Multiplayer.client(Race, "mint", start, options)
+  const mint = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"), options)
   const clock = Tick.driver(Track.spec.clock)
   const queue: Array<{ coral: string; mint: string; sentAt: number }> = []
   const traffic = Profiler.traffic()

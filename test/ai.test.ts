@@ -283,7 +283,7 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
       intent: () => new Weather()
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "pollination" })
-    const client = yield* Multiplayer.client(rules, "keeper", yield* host.snapshot)
+    const client = yield* Multiplayer.client(rules, "keeper", yield* host.snapshot("keeper"))
     let expected = Meadow.initial({})
     for (let i = 0; i < 104; i++) {
       yield* host.receive("keeper", (yield* client.step()).packet)

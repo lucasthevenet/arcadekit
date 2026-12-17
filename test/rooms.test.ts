@@ -168,8 +168,8 @@ it.effect("spectators receive exactly the committed timeline and cannot inject p
       yield* viewer.receive(yield* link.receive)
     }
     assert.equal(yield* viewer.checkpoint, yield* server.checkpoint)
-    const fake = yield* Multiplayer.client(Race, "coral", start)
-    yield* link.send((yield* fake.step({ move: 1 })).packet)
+    assert.ok((yield* Effect.flip(Multiplayer.client(Race, "coral", start))) instanceof Multiplayer.InvalidPacket)
+    yield* link.send("unauthorized input")
     const rejected = yield* Effect.flip(Fiber.join(task))
     assert.ok(rejected instanceof ServerHost.SpectatorRejected && rejected.reason === "input")
     assert.equal((yield* server.stats).spectators, 0)

@@ -12,9 +12,9 @@ import { Dash, Dashed, Race, Tired, Track } from "../examples/multiplayer.ts"
 const options = { match: "one", seed: 17 }
 const pair = Effect.gen(function*() {
   const host = yield* Multiplayer.host(Race, {}, options)
-  const snapshot = yield* host.snapshot
+  const snapshot = yield* host.snapshot("coral")
   const coral = yield* Multiplayer.client(Race, "coral", snapshot)
-  const mint = yield* Multiplayer.client(Race, "mint", snapshot)
+  const mint = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"))
   return { host, coral, mint }
 })
 
@@ -74,7 +74,7 @@ it.effect("matching inputs reuse predictions, commands apply once and reordering
     yield* mint.receive(first)
     assert.equal(yield* mint.checkpoint, yield* host.checkpoint)
     assert.equal(yield* mint.read(s => s.rollbacks), 0)
-    const late = yield* Multiplayer.client(Race, "mint", yield* host.snapshot)
+    const late = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"))
     const forecast = yield* late.step()
     assert.equal(forecast.frame.input.coral, 1)
     assert.equal(forecast.frame.receipts.length, 0)
@@ -134,9 +134,9 @@ it.effect("only confirmed events reach streams and only the host runs policies, 
     }))
     const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
     const host = yield* Multiplayer.host(rules, {}, options)
-    const snapshot = yield* host.snapshot
+    const snapshot = yield* host.snapshot("mint")
     const mint = yield* Multiplayer.client(rules, "mint", snapshot)
-    const coral = yield* Multiplayer.client(rules, "coral", snapshot)
+    const coral = yield* Multiplayer.client(rules, "coral", yield* host.snapshot("coral"))
     const events = yield* Effect.forkScoped(Stream.runCollect(mint.events), { startImmediately: true })
     const frames = yield* Effect.forkScoped(Stream.runCollect(mint.frames), { startImmediately: true })
     const tape = yield* Replay.record(host)
@@ -176,7 +176,7 @@ it.effect("only confirmed events reach streams and only the host runs policies, 
 it.effect("window limits, invalid wire values, spoofed senders, stale sessions and conflicting resends", () =>
   Effect.gen(function*() {
     const host = yield* Multiplayer.host(Race, {}, { ...options, maxPrediction: 2 })
-    const snapshot = yield* host.snapshot
+    const snapshot = yield* host.snapshot("mint")
     const client = yield* Multiplayer.client(Race, "mint", snapshot, { maxPrediction: 2 })
     const bad = (s: string) => Effect.flip(Multiplayer.client(Race, "mint", s))
     assert.ok((yield* bad("invalid")) instanceof Multiplayer.InvalidPacket)
@@ -217,14 +217,14 @@ it.effect("window limits, invalid wire values, spoofed senders, stale sessions a
     yield* host.awaitExit
     assert.ok((yield* Effect.flip(host.receive("mint", packet))) instanceof Game.Closed)
     assert.ok((yield* Effect.flip(host.confirm())) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(host.snapshot)) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(host.snapshot())) instanceof Game.Closed)
   }), 10000)
 
 it.effect("a bad hash in a buffered frame cannot partially confirm a prefix or poison a retransmission", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, { ...Race, hashInterval: 2 })
     const host = yield* Multiplayer.host(rules, {}, options)
-    const client = yield* Multiplayer.client(rules, "coral", yield* host.snapshot)
+    const client = yield* Multiplayer.client(rules, "coral", yield* host.snapshot("coral"))
     const tape = yield* Replay.record(client)
     yield* client.send("dash")
     yield* client.step()
@@ -278,9 +278,9 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
       controls: ({ players }) => ({ thrust: players.right.power })
     })
     const host = yield* Multiplayer.host(rules, {}, options)
-    const first = yield* host.snapshot
+    const first = yield* host.snapshot("left")
     const left = yield* Multiplayer.client(rules, "left", first)
-    const right = yield* Multiplayer.client(rules, "right", first)
+    const right = yield* Multiplayer.client(rules, "right", yield* host.snapshot("right"))
     const send = yield* right.step({ power: 1 })
     const replay = yield* Replay.record(left)
     let target = scene.initial({}, { seed: options.seed })
@@ -309,7 +309,7 @@ it.effect("a failed resimulation publishes no partial prediction and leaves the 
       }
     })
     const host = yield* Multiplayer.host(rules, {}, options)
-    const data = yield* host.snapshot
+    const data = yield* host.snapshot("mint")
     const bad = yield* Multiplayer.client(rules, "mint", data)
     const good = yield* Multiplayer.client(rules, "mint", data)
     yield* host.step()
@@ -333,9 +333,9 @@ it.effect("policy backpressure refuses confirmation without losing the frame", (
       : Effect.asVoid(Deferred.succeed(finished, undefined)))
     const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
     const host = yield* Multiplayer.host(rules, {}, { ...options, policyCapacity: 1 })
-    const start = yield* host.snapshot
+    const start = yield* host.snapshot("coral")
     const coral = yield* Multiplayer.client(rules, "coral", start)
-    const mint = yield* Multiplayer.client(rules, "mint", start)
+    const mint = yield* Multiplayer.client(rules, "mint", yield* host.snapshot("mint"))
     yield* coral.send("dash")
     yield* host.receive("coral", (yield* coral.step()).packet)
     yield* host.step()
@@ -374,7 +374,7 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
       intent: ({ command }) => new Add({ amount: command })
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "count" })
-    const client = yield* Multiplayer.client(rules, "one", yield* host.snapshot)
+    const client = yield* Multiplayer.client(rules, "one", yield* host.snapshot("one"))
     yield* client.send(3)
     const input = yield* client.step({ held: true })
     assert.deepEqual(JSON.parse(input.packet).commands, [{ id: 1, value: "3" }])
@@ -382,7 +382,7 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
     yield* host.receive("one", input.packet)
     yield* host.step()
     yield* host.confirm()
-    const late = yield* Multiplayer.client(rules, "two", yield* host.snapshot)
+    const late = yield* Multiplayer.client(rules, "two", yield* host.snapshot("two"))
     assert.equal((yield* late.step()).frame.state.model, 14)
     assert.equal((yield* host.step()).frame.state.model, 14)
     assert.equal(yield* host.read(s => s.confirmed.randomState), 7)
@@ -393,14 +393,14 @@ it.effect("a client with divergent rules detects drift and can rejoin from a fre
     const rules = Multiplayer.define(Race.game, { ...Race, hashInterval: 1 })
     const drift = Multiplayer.define(Race.game, { ...rules, controls: () => ({ coral: -1 }) })
     const host = yield* Multiplayer.host(rules, {}, options)
-    const client = yield* Multiplayer.client(drift, "mint", yield* host.snapshot)
+    const client = yield* Multiplayer.client(drift, "mint", yield* host.snapshot("mint"))
     yield* host.step()
     const error = yield* Effect.flip(client.receive(yield* host.confirm()))
     assert.ok(error instanceof Multiplayer.Desync)
     assert.equal(error.tick, 1)
     assert.equal(yield* client.read(s => s.confirmed.tick), 0)
     yield* client.stop
-    const replacement = yield* Multiplayer.client(rules, "mint", yield* host.snapshot)
+    const replacement = yield* Multiplayer.client(rules, "mint", yield* host.snapshot("mint"))
     yield* host.step()
     yield* replacement.receive(yield* host.confirm())
     assert.equal(yield* replacement.checkpoint, yield* host.checkpoint)
@@ -532,7 +532,7 @@ it.effect("a client rejoining from a snapshot numbers above the host's cursor an
     const old = yield* coral.send("dash")
     yield* host.receive("coral", (yield* coral.step()).packet)
     assert.equal(yield* host.accepted("coral"), 1)
-    const snapshot = yield* host.snapshot
+    const snapshot = yield* host.snapshot("coral")
     yield* coral.stop
     assert.ok((yield* Effect.flip(old.awaitConfirmed)) instanceof Game.Closed)
     const fresh = yield* Multiplayer.client(Race, "coral", snapshot)
@@ -550,7 +550,7 @@ it.effect("a client rejoining from a snapshot numbers above the host's cursor an
 it.effect("stopping a client fails pending tickets with Closed and a full command queue refuses more", () =>
   Effect.gen(function*() {
     const host = yield* Multiplayer.host(Race, {}, options)
-    const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot, { commandCapacity: 2 })
+    const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"), { commandCapacity: 2 })
     const tickets = [yield* client.send("dash"), yield* client.send("dash")]
     assert.ok((yield* Effect.flip(client.send("dash"))) instanceof Game.InputFull)
     yield* client.step()
