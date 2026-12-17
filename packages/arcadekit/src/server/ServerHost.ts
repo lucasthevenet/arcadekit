@@ -131,9 +131,11 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       let publisher: Publisher<D> | undefined
       if (replication) {
         const state = yield* host.read(s => s.confirmed)
+        const seat = typeof player === "symbol" ? null : player
+        const accepted = seat === null ? 0 : yield* host.accepted(seat)
         publisher = yield* Effect.try({
           try() {
-            const encoder = replication.open(host.match, typeof player === "symbol" ? null : player)
+            const encoder = replication.open(host.match, seat, accepted)
             const snapshot = encoder.snapshot(state)
             if (snapshot === undefined) throw new ReplicationFailure({ reason: "projection" })
             Queue.offerUnsafe(outgoing, snapshot)

@@ -58,7 +58,8 @@ export interface Publisher<D extends Scene.Spec> {
 
 export interface Plan<D extends Scene.Spec, P extends string> {
   readonly signature: string
-  readonly open: (match: string, player: P | null) => Publisher<D>
+  /** `accepted` is the player's last command id the host accepted, so a reconnecting player numbers above it. */
+  readonly open: (match: string, player: P | null, accepted?: number) => Publisher<D>
 }
 
 export interface Update {

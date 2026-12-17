@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
@@ -6,23 +7,26 @@ import type * as Input from "../Input.js"
 import type * as Policy from "../Policy.js"
 import type * as Scene from "../Scene.js"
 import { confirmation } from "../internal/confirmation.js"
-import { Closed, PolicyBusy, TickFailed } from "../internal/errors.js"
+import { Closed, InputFull, PolicyBusy, TickFailed } from "../internal/errors.js"
 import { observations } from "../internal/observations.js"
 import { capacity } from "../internal/runtime.js"
 import { Trace, type Probe, type Source } from "../internal/trace.js"
-import type { Definition, Submission } from "./definition.js"
-import { Conflict, Desync, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
+import type { Definition } from "./definition.js"
+import { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
+import { lead } from "./lead.js"
 import { timeline, type Prediction, type State, type Update } from "./timeline.js"
-import { checkMatch, protocol, same, type Authority, type Choice } from "./wire.js"
+import { checkMatch, protocol, same, type Authority, type Choice, type Command } from "./wire.js"
 
-export { define, type Definition, type Rules, type Sample, type Submission } from "./definition.js"
-export { Conflict, Desync, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
+export { define, type Definition, type Rules } from "./definition.js"
+export { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 export type { Prediction, Rollback, State, Update } from "./timeline.js"
 
 export interface Options {
   /** Maximum unconfirmed lead and future packet distance from the confirmed tick. Defaults to 12. */
   readonly maxPrediction?: number
   readonly eventCapacity?: number
+  /** Unconfirmed commands a client holds before `send` fails with InputFull. Defaults to 32. */
+  readonly commandCapacity?: number
 }
 
 export interface HostOptions extends Options {
@@ -58,10 +62,12 @@ export interface Host<D extends Scene.Spec, P extends string, E = never> extends
   readonly step: () => Effect.Effect<Prediction<D, P>, StepError>
   /** Commit the oldest prediction and return the frame to broadcast to every client. */
   readonly confirm: () => Effect.Effect<string, ConfirmError>
-  /** Join or reconnect from the latest confirmation, including the last controls for each player. */
+  /** Join or reconnect from the latest confirmation, including the last controls and command ids of each player. */
   readonly snapshot: Effect.Effect<string, Closed | InvalidPacket>
-  /** Wait until all inputs already accepted for this player have been confirmed. */
+  /** Wait until all inputs and commands already accepted for this player have been confirmed. */
   readonly awaitInputs: (player: P) => Effect.Effect<void, Closed>
+  /** The highest command id accepted from this player, including commands that are not confirmed yet. */
+  readonly accepted: (player: P) => Effect.Effect<number, Closed>
 }
 
 export interface Spectator<D extends Scene.Spec, P extends string> extends Session<D, P> {
@@ -69,10 +75,21 @@ export interface Spectator<D extends Scene.Spec, P extends string> extends Sessi
   readonly receive: (packet: string) => Effect.Effect<Update, InputError | Desync>
 }
 
+export interface Ticket<D extends Scene.Spec> extends Game.Ticket<Scene.Receipt<Scene.Actions<D>>, Expired> {
+  /** Stable for the match. The authority applies each id at most once. */
+  readonly id: number
+}
+
 export interface Client<D extends Scene.Spec, P extends string, L extends Input.Layout, C> extends Spectator<D, P> {
   readonly player: P
-  readonly step: (data?: Submission<L, C>) =>
+  /** Queue a command. It rides every input packet until a confirmed frame contains it. `within` counts ticks. */
+  readonly send: (command: C, options?: { readonly within?: number }) =>
+    Effect.Effect<Ticket<D>, Closed | InputFull | InvalidPacket>
+  /** Predict one tick with this control sample. Send the packet to the host. */
+  readonly step: (input?: Partial<Input.State<L>>) =>
     Effect.Effect<Prediction<D, P> & { readonly packet: string }, StepError | InvalidPacket>
+  /** Ticks to keep between `predicted` and `confirmed` so input arrives before its tick is confirmed. */
+  readonly lead: Effect.Effect<number, Closed>
 }
 
 const invalid = (cause: unknown) => new InvalidPacket({ cause })
@@ -100,13 +117,15 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C
       }
     )
     commits.network.prediction = history.prediction
+    const open = <A>(read: () => A) =>
+      Effect.suspend(() => runtime.closed ? Effect.fail(new Closed()) : Effect.succeed(read()))
     const session: Session<D, P, E0> = {
       match,
       [Trace]: commits,
       events: observers.events,
       frames: Stream.map(views.events, item => item.frame),
       changes: views.changes,
-      read: select => Effect.suspend(() => runtime.closed ? Effect.fail(new Closed()) : Effect.succeed(select(history.state()))),
+      read: select => open(() => select(history.state())),
       checkpoint: Effect.sync(commits.checkpoint),
       stop: runtime.stop,
       awaitExit: runtime.awaitExit
@@ -122,7 +141,7 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C
       })
     }
     return {
-      session, history, publish, operation,
+      session, history, publish, operation, open,
       refresh: (frames: readonly Scene.Frame<D>[] = []) => views.publish(history.state(), () =>
         frames.map(frame => ({ tick: frame.state.tick, index: 0, frame }))),
       get busy() { return runtime.busy },
@@ -148,15 +167,18 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
       },
       catch: cause => new TickFailed({ tick: 0, cause })
     })
-    const queued = new Map<number, Map<P, Choice<L, C>>>()
-    const live = yield* start(rules, wire, initial, wire.neutral(), match, policies, options, () => queued.clear())
-    const { session, history, operation, publish, refresh } = live
+    const live = yield* start(rules, wire, initial, wire.neutral(), match, policies, options, () => {})
+    const { session, history, operation, publish, refresh, open } = live
+    const order = rules.players
+    // Per roster seat: the last command id accepted, and the newest input tick heard, stale packets included.
+    const accepted = order.map(() => 0)
+    const heard = order.map(() => 0)
 
     return {
       ...session,
+      accepted: (player: P) => open(() => accepted[order.indexOf(player)]!),
       awaitInputs: (player: P) => Effect.suspend(() => {
-        let through = history.pendingThrough(player)
-        for (const [tick, batch] of queued) if (tick > through && batch.has(player)) through = tick
+        const through = history.pendingThrough(player)
         if (live.closed) return Effect.fail(new Closed())
         if (through === history.base.state.tick) return Effect.void
         return session.changes(s => s.confirmed.tick).pipe(
@@ -165,27 +187,24 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
         )
       }),
       receive: (player: P, packet: string) => operation(() => {
-        const { tick, choice } = wire.receiveInput(match, player, packet)
-        if (tick <= history.base.state.tick) return history.update("Stale")
+        const { tick, input, commands } = wire.receiveInput(match, player, packet)
         history.check(tick)
-        if (tick < history.next()) {
-          const update = history.correct(tick, player, choice)
-          if (update._tag === "Applied") refresh()
-          return update
-        }
-        const batch = queued.get(tick) ?? new Map<P, Choice<L, C>>()
-        const previous = batch.get(player)
-        if (previous) {
-          if (!same(previous, choice)) throw new Conflict({ tick, player })
-          return history.update("Duplicate")
-        }
-        queued.set(tick, batch.set(player, choice))
-        return history.update("Buffered")
+        const seat = order.indexOf(player)
+        const confirmed = history.base.state.tick
+        // A late command applies at the earliest open tick. Its deadline only gets further out of reach.
+        const stale = tick <= confirmed
+        const at = stale ? confirmed + 1 : tick
+        const fresh = commands.filter(c => c.id > accepted[seat]! && (c.until === undefined || at <= c.until))
+        const result = stale && !fresh.length
+          ? history.update("Stale")
+          : history.contribute(at, player, stale ? undefined : input, fresh)
+        accepted[seat] = Math.max(accepted[seat]!, commands.at(-1)?.id ?? 0)
+        heard[seat] = Math.max(heard[seat]!, tick)
+        if (result._tag === "Applied") refresh()
+        return result
       }, inputError),
       step: () => operation(() => {
-        const tick = history.next()
-        const result = history.append(queued.get(tick) ?? new Map())
-        queued.delete(tick)
+        const result = history.append()
         refresh()
         return result
       }, cause => {
@@ -194,7 +213,7 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
       }),
       confirm: () => operation(() => {
         if (live.busy) throw new PolicyBusy()
-        const { packet, frame } = history.confirm(match)
+        const { packet, frame } = history.confirm(match, heard)
         publish(frame)
         refresh([frame])
         return packet
@@ -203,12 +222,22 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
         try: () => {
           if (live.closed) throw new Closed()
           const { state, choices } = history.base
-          return wire.snapshot(match, scene.checkpoint(state), choices)
+          return wire.snapshot(match, scene.checkpoint(state), choices, accepted)
         },
         catch: cause => cause instanceof Closed ? cause : invalid(cause)
       })
     }
   })
+}
+
+interface Entry<D extends Scene.Spec, C> {
+  readonly command: Command<C>
+  readonly within: number | undefined
+  readonly ticket: Deferred.Deferred<Scene.Receipt<Scene.Actions<D>>, Closed | Expired>
+  /** The last tick the authority may apply it at, fixed when the command is first predicted. */
+  until: number | undefined
+  /** The tick it is predicted at, or undefined until the next step places it. */
+  at: number | undefined
 }
 
 /** Join a trusted host snapshot. Client simulation never acquires or runs authority policies. */
@@ -217,21 +246,88 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
 ): Effect.Effect<Client<D, P, L, C>, InvalidPacket | Game.InvalidCheckpoint, Scope.Scope> {
   return Effect.gen(function*() {
     const wire = protocol(rules)
-    const { match, checkpoint, previous } = yield* Effect.try({ try: () => wire.join(player, snapshot), catch: invalid })
-    const initial = yield* rules.game.scene.restore(checkpoint)
+    const joined = yield* Effect.try({ try: () => wire.join(player, snapshot), catch: invalid })
+    const { match } = joined
+    const initial = yield* rules.game.scene.restore(joined.checkpoint)
+    const room = capacity(options.commandCapacity ?? 32)
+    const measure = lead(rules.game.scene.spec.clock.hz, capacity(options.maxPrediction ?? 12))
+    const seat = rules.players.indexOf(player)
     const buffered = new Map<number, Authority<L, C>>()
-    const { session, history, operation, publish, refresh } = yield* start(
-      rules, wire, initial, previous, match, [], options, () => buffered.clear()
-    )
+    // Commands not confirmed yet, in id order. The authority hands out the floor so ids never repeat a match.
+    const outbox = new Map<number, Entry<D, C>>()
+    let cursor = joined.accepted
+    const live = yield* start(rules, wire, initial, joined.previous, match, [], options, () => {
+      buffered.clear()
+      const entries = Array.from(outbox.values())
+      outbox.clear()
+      for (const entry of entries) Deferred.doneUnsafe(entry.ticket, Effect.fail(new Closed()))
+    })
+    const { session, history, operation, publish, refresh, open } = live
+
+    function settle(run: readonly Authority<L, C>[]) {
+      const through = run.at(-1)!.tick
+      // The receipt for a command sits at its index among every command of its tick.
+      const resolved: { readonly entry: Entry<D, C>; readonly frame: number; readonly index: number }[] = []
+      for (const [frame, data] of run.entries()) {
+        let index = 0
+        for (const [j, choice] of data.players.entries()) {
+          for (const { id } of choice.commands) {
+            const entry = j === seat ? outbox.get(id) : undefined
+            if (entry) resolved.push({ entry, frame, index })
+            index++
+          }
+        }
+      }
+      const waiting = Array.from(outbox.values()).filter(entry => !resolved.some(r => r.entry === entry))
+      const expired = waiting.filter(entry => entry.until !== undefined && entry.until <= through)
+      const missed = waiting.filter(entry => !expired.includes(entry) && entry.at !== undefined && entry.at <= through)
+      return { resolved, expired, missed }
+    }
+
+    function send(value: C, { within }: { readonly within?: number } = {}) {
+      return Effect.suspend((): Effect.Effect<Ticket<D>, Closed | InputFull | InvalidPacket> => {
+        if (within !== undefined && (!Number.isSafeInteger(within) || within < 1)) {
+          throw new RangeError("Expected a deadline of at least one tick")
+        }
+        if (live.closed) return Effect.fail(new Closed())
+        if (outbox.size >= room) return Effect.fail(new InputFull())
+        let command: Command<C>
+        try {
+          command = wire.command(cursor + 1, value)
+          const queue = [...Array.from(outbox.values(), entry => entry.command), command]
+          if (!wire.fits(match, player, queue)) throw new RangeError("Unconfirmed commands exceed one packet")
+        } catch (cause) {
+          return Effect.fail(invalid(cause))
+        }
+        cursor = command.id
+        const ticket = Deferred.makeUnsafe<Scene.Receipt<Scene.Actions<D>>, Closed | Expired>()
+        outbox.set(command.id, { command, within, ticket, until: undefined, at: undefined })
+        return Effect.succeed({ id: command.id, awaitConfirmed: Deferred.await(ticket) })
+      })
+    }
+
     return {
       ...session, player,
-      step: (data: Submission<L, C> = {}) => operation(() => {
+      lead: open(() => measure.value),
+      send,
+      step: (input: Partial<Input.State<L>> = {}) => operation(() => {
         const tick = history.next()
         history.check(tick)
-        const { packet, choice } = wire.submit(match, player, tick, data)
-        const prediction = history.append(new Map([[player, choice]]))
+        const entries = Array.from(outbox.values())
+        const deadline = (entry: Entry<D, C>) =>
+          entry.until ?? (entry.within === undefined ? undefined : tick + entry.within - 1)
+        const sent = wire.submit(match, player, tick, input, entries.map(entry =>
+          ({ ...entry.command, until: deadline(entry) })))
+        const placed = entries.filter(entry => entry.at === undefined)
+        const local = { input: sent.input, commands: placed.map(entry => entry.command) }
+        const prediction = history.append(new Map([[player, local]]))
+        for (const entry of placed) {
+          entry.until = deadline(entry)
+          entry.at = tick
+        }
+        measure.stepped(tick, history.base.state.tick)
         refresh()
-        return Object.freeze({ ...prediction, packet })
+        return Object.freeze({ ...prediction, packet: sent.packet })
       }, clientStepError),
       receive: (packet: string) => operation(() => {
         const frame = wire.receiveFrame(match, packet)
@@ -252,9 +348,11 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
         }
         const run = [frame]
         for (let i = first + 1; buffered.has(i); i++) run.push(buffered.get(i)!)
+        // Plan against the outbox, then change it only once the run has verified.
+        const { resolved, expired, missed } = settle(run)
         let staged: ReturnType<typeof history.reconcile>
         try {
-          staged = history.reconcile(run)
+          staged = history.reconcile(run, player, missed.map(entry => entry.command))
         } catch (cause) {
           // A bad future packet must not poison the gap forever. The sender can retransmit the run.
           for (const item of run) buffered.delete(item.tick)
@@ -263,6 +361,18 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
         for (const item of staged.confirmed) {
           buffered.delete(item.state.tick)
           publish(item)
+        }
+        for (const data of run) measure.heard(data.tick, data.heard[seat]!)
+        const through = history.base.state.tick
+        const landing = history.next() > through + 1 ? through + 1 : undefined
+        for (const entry of missed) entry.at = landing
+        for (const { entry, frame, index } of resolved) {
+          outbox.delete(entry.command.id)
+          Deferred.doneUnsafe(entry.ticket, Effect.succeed(staged.confirmed[frame]!.receipts[index]!))
+        }
+        for (const entry of expired) {
+          outbox.delete(entry.command.id)
+          Deferred.doneUnsafe(entry.ticket, Effect.fail(new Expired({ id: entry.command.id, tick: entry.until! })))
         }
         refresh(staged.confirmed)
         return staged.result
@@ -276,5 +386,6 @@ export function spectator<D extends Scene.Spec, P extends string, L extends Inpu
   rules: Definition<D, P, L, C, E, R>, snapshot: string, options: Options = {}
 ): Effect.Effect<Spectator<D, P>, InvalidPacket | Game.InvalidCheckpoint, Scope.Scope> {
   // The local player is only used when predicting inputs. Drop that capability entirely.
-  return Effect.map(client(rules, rules.players[0]!, snapshot, options), ({ player: _, step: __, ...viewer }) => viewer)
+  return Effect.map(client(rules, rules.players[0]!, snapshot, options),
+    ({ player: _, step: __, send: ___, lead: ____, ...viewer }) => viewer)
 }

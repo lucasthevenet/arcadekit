@@ -15,8 +15,9 @@ const join = (server: ServerHost.Handle<typeof Track.spec, "mint" | "coral", unk
     const [link, remote] = yield* Transport.pair()
     const task = yield* Effect.forkScoped(server.serve(player, remote))
     const client = yield* Multiplayer.client(Race, player, yield* link.receive)
-    const send = (data: Parameters<typeof client.step>[0]) => Effect.gen(function*() {
-      const { packet } = yield* client.step(data)
+    const send = (input?: { readonly move?: number }, commands: readonly "dash"[] = []) => Effect.gen(function*() {
+      for (const command of commands) yield* client.send(command)
+      const { packet } = yield* client.step(input)
       yield* link.send(packet)
     })
     return { task, client, link, send, read: Effect.flatMap(link.receive, client.receive) }
@@ -36,7 +37,7 @@ it.live("the host snapshots joins, corrects late inputs and broadcasts contiguou
     const copy = yield* Replay.record(a.client)
     yield* server.advance
     yield* server.advance
-    yield* a.send({ input: { move: 1 }, commands: ["dash"] })
+    yield* a.send({ move: 1 }, ["dash"])
     yield* received(server.stats, 1)
     assert.equal(yield* server.read(s => s.rollbacks), 1)
     assert.equal(yield* server.read(s => s.confirmed.tick), 0)
@@ -44,7 +45,7 @@ it.live("the host snapshots joins, corrects late inputs and broadcasts contiguou
     assert.equal((yield* a.read).confirmed, 1)
     const b = yield* join(server, "mint")
     assert.equal(yield* b.client.checkpoint, yield* server.checkpoint)
-    yield* b.send({ commands: ["dash"] })
+    yield* b.send({}, ["dash"])
     yield* received(server.stats, 2)
     for (let i = 2; i <= 35; i++) {
       yield* server.advance
@@ -116,7 +117,8 @@ it.live("duplicate assignments and spoofed input are rejected without touching t
     assert.equal(duplicate.reason, "connected")
     assert.equal((yield* Effect.flip(other.receive)).reason, "closed")
     const b = yield* join(server, "mint")
-    const forged = yield* a.client.step({ commands: ["dash"] })
+    yield* a.client.send("dash")
+    const forged = yield* a.client.step()
     yield* b.link.send(forged.packet)
     assert.equal((yield* Effect.flip(Fiber.join(b.task)))._tag, "InvalidPacket")
     yield* server.advance
@@ -132,7 +134,7 @@ it.live("input budgets count duplicates, reset per tick and bound work from one 
     yield* a.send({})
     yield* received(server.stats, 1)
     yield* server.advance
-    const second = yield* a.client.step({ input: { move: 1 } })
+    const second = yield* a.client.step({ move: 1 })
     yield* a.link.send(second.packet)
     yield* a.link.send(second.packet)
     const failure = yield* Effect.flip(Fiber.join(a.task))
@@ -152,12 +154,12 @@ it.live("policy backpressure retries exactly the pending confirmation", () =>
     const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
     const server = yield* ServerHost.open(rules, {}, { ...options, policyCapacity: 1 })
     const a = yield* join(server, "coral")
-    yield* a.send({ commands: ["dash"] })
+    yield* a.send({}, ["dash"])
     yield* received(server.stats, 1)
     yield* server.advance
     yield* entered.await
     const b = yield* join(server, "mint")
-    yield* b.send({ commands: ["dash"] })
+    yield* b.send({}, ["dash"])
     yield* received(server.stats, 2)
     yield* server.advance
     for (let i = 0; i < 2; i++) assert.ok((yield* Effect.flip(server.advance)) instanceof Game.PolicyBusy)
@@ -178,7 +180,7 @@ it.live("a failed host policy terminates connections and preserves the typed exi
     const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
     const server = yield* ServerHost.open(rules, {}, options)
     const a = yield* join(server, "coral")
-    yield* a.send({ commands: ["dash"] })
+    yield* a.send({}, ["dash"])
     yield* received(server.stats, 1)
     yield* server.advance
     assert.equal(yield* Effect.flip(server.awaitExit), "unavailable")

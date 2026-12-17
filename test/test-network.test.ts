@@ -153,7 +153,7 @@ it.effect("a server, replica and player input use the link through the public tr
     while (!link.downstream.inFlight) yield* Effect.yieldNow
     link.advance(2)
     const client = yield* Fiber.join(opening)
-    yield* client.send(1, { input: { x: 1 } })
+    yield* client.send(1, { x: 1 })
     assert.equal(link.upstream.inFlight, 2)
     link.advance(2)
     while ((yield* server.stats).peers[0]?.received !== 1) yield* Effect.yieldNow

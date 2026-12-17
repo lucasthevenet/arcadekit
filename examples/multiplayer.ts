@@ -37,9 +37,7 @@ export const Track = Scene.define({
 export const Race = Multiplayer.define(Game.fromScene(Track), {
   players: ["coral", "mint"],
   input: { move: Input.axis() },
+  controls: ({ players }) => ({ coral: players.coral.move, mint: players.mint.move }),
   command: Schema.Literal("dash"),
-  batch: ({ order, players }) => ({
-    input: { coral: players.coral.input.move, mint: players.mint.input.move },
-    actions: order.flatMap(player => players[player].commands.map(() => new Dash({ player })))
-  })
+  intent: ({ player }) => new Dash({ player })
 })

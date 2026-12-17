@@ -11,6 +11,8 @@ export interface ReceiverOptions extends Limits {
 
 export interface Receiver<S, V, O> {
   readonly latest: View<S, V, O> | undefined
+  /** For a player: the last command id the host had accepted from them when this stream opened. */
+  readonly accepted: number
   readonly receive: (packet: string) => Update
   readonly sample: (tick: number) => View<S, V, O> | undefined
 }
@@ -26,7 +28,7 @@ export function receiver<S, V, O>(
   const points = new Map<number, Point>()
   const entered = new Map<string, number>()
   let current: Point | undefined, stream: string | undefined
-  let match = options.match, signature = options.signature
+  let match = options.match, signature = options.signature, accepted = 0
 
   function reply(_tag: Update["_tag"], tick: number): Update {
     return { _tag, tick, reply: JSON.stringify({ _tag: _tag === "Resync" ? "Resync" : "Ack", stream, tick }) }
@@ -38,6 +40,7 @@ export function receiver<S, V, O>(
     if (stream !== undefined && stream !== frame.stream) throw new Failure({ reason: "protocol" })
     if (frame._tag === "Full") {
       if (frame.name !== contract.name || frame.version !== contract.version || frame.player !== player ||
+          (frame.accepted === undefined) !== (player === null) ||
           match !== undefined && frame.match !== match || signature !== undefined && frame.game !== signature) {
         throw new Failure({ reason: "protocol" })
       }
@@ -78,6 +81,7 @@ export function receiver<S, V, O>(
       match = frame.match
       stream = frame.stream
       signature = frame.game
+      accepted = frame.accepted ?? 0
     }
     for (const id of entered.keys()) if (!rows.has(id)) entered.delete(id)
     for (const id of rows.keys()) if (!entered.has(id)) entered.set(id, tick)
@@ -111,6 +115,7 @@ export function receiver<S, V, O>(
 
   return {
     get latest() { return current?.view },
+    get accepted() { return accepted },
     receive: packet => attempt("malformed", () => receive(packet)),
     sample
   }

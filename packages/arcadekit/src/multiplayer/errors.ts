@@ -16,3 +16,8 @@ export class Desync extends Data.TaggedError("Desync")<{
   readonly actual: string
 }> {}
 export class NothingToConfirm extends Data.TaggedError("NothingToConfirm") {}
+/** A command's deadline passed before the authority could apply it. `tick` is the last tick it could have used. */
+export class Expired extends Data.TaggedError("Expired")<{
+  readonly id: number
+  readonly tick: number
+}> {}
