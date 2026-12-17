@@ -3,7 +3,7 @@ import { standalone } from "./standalone.mjs"
 await standalone("lighting", "Lantern Hill", `<main>
 <h1>Lantern Hill</h1>
 <canvas width="768" height="432" aria-label="Windmill on a floating island"></canvas>
-<nav><button>Sunset</button><label>Distance <input type="range" min="7" max="14" step=".1" value="8"></label><output>Loading…</output></nav>
+<div id="ui">Loading…</div>
 <p>Turn on the lights at sunset. Pull the camera back to simplify the island.</p></main>`, `
 body{background:#181e32;color:#ffe8cd;font:16px system-ui}main{width:min(94%,830px);margin:6vh auto}
 h1{font:italic bold clamp(38px,6vw,58px) Georgia;letter-spacing:-1px}

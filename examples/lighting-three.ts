@@ -1,0 +1,71 @@
+import { RenderGraph, Three } from "@arcadekit/three"
+import { Mill } from "./lighting.ts"
+
+export const glow = RenderGraph.define({
+  display: { kind: "shader", inputs: { picture: "world", halo: "blur" },
+    fragment: `vec4 shade(vec2 uv) {
+      vec3 c = texture2D(picture,uv).rgb + 0.72 * texture2D(halo,uv).rgb;
+      return vec4(c * (1.1 - 0.7 * dot(uv-0.5,uv-0.5)), 1.);
+    }` },
+  blur: { kind: "shader", scale: .25, inputs: { sourceMap: "world" },
+    fragment: `vec4 shade(vec2 uv) {
+      vec3 light = vec3(0.);
+      for(int i=-2;i<=2;i++) for(int j=-2;j<=2;j++){
+        vec3 c = texture2D(sourceMap, uv + vec2(float(i), float(j))*1.3/resolution).rgb;
+        light += max(c-0.55,vec3(0.));
+      }
+      return vec4(light/25.,1.);
+    }` },
+  world: { kind: "scene" }
+}, "display")
+
+export const detail = (distance: number) => Three.lod(distance, [[0, "Full"], [10, "Low"]] as const)
+export function hill(h: Three.Draw, angle: number, night: boolean, distance: number): Three.Node[] {
+  const full = detail(distance) === "Full"
+  const light = night ? 0xffbb42 : 0x9ad5cc
+  const roof = 0xc54e3b
+  const box = (key: string, position: Three.Vec3, scale: Three.Vec3, color: number) =>
+    h.box(key, { position, scale, lit: true, color, castShadow: true, receiveShadow: true })
+  return [
+    h.camera("eye", { fov: 54, position: [distance * .36, distance * .43, distance * .78], lookAt: [0, 1.03, 0] }),
+    h.ambientLight("sky", { color: night ? 0x91aeff : 0xfff5dd, intensity: night ? .95 : 1.7 }),
+    h.directionalLight("sun", { position: [-3, 5, 2], color: night ? 0x6fa8fd : 0xffe0a6,
+      intensity: night ? 1.2 : 3, castShadow: true, shadowBias: -.0006, shadowSize: 512 }),
+    h.pointLight("lamp", { color: 0xff963b, position: [0, .9, 1.2], intensity: night ? 5 : 0 }),
+    box("soil", [0, -.47, 0], [5.6, .8, 3.7], 0x924d3d),
+    box("grass", [0, -.06, 0], [5.8, .24, 3.9], 0x66a576),
+    box("tower", [0, 1.17, 0], [1.4, 2.3, 1.35], 0xffebca),
+    box("roof", [0, 2.38, 0], [1.64, .34, 1.6], roof),
+    box("ridge", [0, 2.65, 0], [1.1, .27, 1.1], roof),
+    box("door", [0, .46, .69], [.55, .84, .07], 0x713e43),
+    h.box("window", { position: [0, .58, .74], scale: [.31, .31, .04], color: light }),
+    h.group("rotor", { position: [0, 2.1, .94], rotation: [0, 0, angle] },
+      h.sphere("hub", { scale: .32, color: light }),
+      ...Array.from({ length: 4 }, (_, i) => h.group("arm" + i, { rotation: [0, 0, i * Math.PI / 2] },
+        box("shaft", [0, .77, 0], [.085, 1.54, .085], 0x633136),
+        box("sail", [.155, 1.04, 0], [.26, 1.05, .07], 0xffedd1)))),
+    ...[-2.25, -1.42, 1.5, 2.26].map((x, i) => h.group("pine" + i,
+      { position: [x, .05, i % 2 ? -.9 : .15], scale: i % 2 ? 1.1 : .78 },
+      box("bark", [0, .33, 0], [.18, .7, .18], 0x774138),
+      box("leaves", [0, .9, 0], [.78, .88, .78], 0x197666),
+      ...(full ? [box("tip", [0, 1.48, 0], [.55, .48, .55], 0x4ea960)] : []))),
+    ...(full ? Array.from({ length: 17 }, (_, i) => h.box("flower" + i, {
+      position: [Math.sin(i * 8) * 2.48, .13, 1.38 + Math.cos(i * 11) * .36], scale: .12, color: i % 2 ? 0xffdb82 : 0xff8164
+    })) : [])
+  ]
+}
+
+export function island(read: () => { readonly night: boolean; readonly distance: number }) {
+  return Three.configure({
+    graph: glow, shadows: true, preserveDrawingBuffer: true,
+    beforeRender(_scene, _camera, renderer) {
+      renderer.setClearColor(read().night ? 0x111834 : 0x87c4d9)
+    }
+  }).scene(Mill).make({
+    size: [768, 432],
+    view(h, frame) {
+      const { night, distance } = read()
+      return hill(h, frame.lerp(m => m.angle), night, distance)
+    }
+  })
+}
