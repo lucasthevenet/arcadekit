@@ -3,53 +3,81 @@ title: "Run a match"
 topics: [core]
 ---
 
-Use a root scene for the application. Its scope can span a party, a search and several matches. A `Simulation` describes reusable rules. A `Session` owns one execution and its clock, queues and resources. `Game` connects a view to that execution.
+A root scene can own a party, a search and several matches. Define its contract with `Scene.define`, write behavior with `.logic` and pass that logic to a session or a presentation. The rules run headlessly. A browser view uses Effect UI for layout and controls and a viewport for drawing the world.
 
 ## Play one session
 
-[Play Lumen Court](/play/pong/) or read its [scene](../../../../../../examples/pong.ts) and [view](../../../../../../examples/pong-view.ts). A solo application only needs a view and a local session.
+[Play Lumen Court](/play/pong/). The [Pong module](../../../../../../examples/pong.ts) exports the contract and the compiled `PongLogic`. Its [browser view](../../../../../../examples/pong-court.ts) adds the court, input and score. The [entry point](../../../../../../examples/pong-view.ts) owns both lifetimes.
 
 ```ts
-import { Game, Session } from "arcadekit"
-import { Pong, type Court } from "./examples/pong.ts"
+import { Effect } from "effect"
+import { BrowserHost } from "arcadekit/browser"
+import { WebPong } from "./examples/pong-court.ts"
 
-export const solo = <E, R>(view: Game.View<Court, E, R>) =>
-  Game.play(view, Session.start(Pong, {}))
+const game = document.getElementById("game")!
+const running = Effect.runFork(BrowserHost.run(WebPong, {}, game))
 ```
 
-`Game.play` mounts the view, opens the session, waits for `awaitExit` and releases both. Its Effect preserves the exit value, failures and service requirements. `Session.start` samples `options.input` at the fixed tick rate. A slow policy retains the pending sample. Sampling, simulation and policy failures reach `awaitExit`. This handle has no `step`.
+Interrupt the fiber to release the session and remove the UI. If the game must keep running between displays, start it in an outer scope with `Session.start(PongLogic, {})`. Call `yield* BrowserHost.attach(WebPong, session, game)` in the display scope. Closing that scope releases the canvas and input listeners. The session keeps its clock and progress.
 
 ## Keep practice playable while joining
 
-[Play Slipstream](/play/rally/) and try canceling a search, selecting a bad snapshot, leaving a match and disconnecting. The [application](../../../../../../examples/rally.ts) gets its party, lobby and matchmaking services from [the browser layer](../../../../../../examples/rally-view.ts). Its practice run keeps accepting boosts until the client validates its first snapshot.
+[Play Slipstream](/play/rally/). Boost during matchmaking, cancel while connecting, try a bad snapshot and leave a race. The [application](../../../../../../examples/rally.ts) binds a local arena once. The party, lobby and matchmaking services come from [the browser layer](../../../../../../examples/rally-view.ts).
 
 ```ts
-const practice = Scene.child(Arena, { props: { map: "training" } })
-const race = (playlist: Playlist) => Scene.child(Arena, {
-  session: joinRace(playlist),
-  onExit: () => Scene.replace(practice)
+const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
+
+const Rally = Scene.define({
+  name: "Rally", clock: Tick.fixed(30),
+  actions: [Play, CancelSearch, Leave],
+  children: () => ({ arena })
 })
 
-const Rally = Scene.define({ name: "Rally", actions: [Play, CancelSearch, Leave] }).logic({
-  initial: practice,
-  restoreChild: { Slipstream: ({ map }: Scene.Props<typeof Arena.spec>) =>
-    map === "training" ? practice : race("race") },
+const RallyLogic = Rally.logic({
   update: {
-    Play: ($, { playlist }) => $.run(Scene.replace(race(playlist))),
-    CancelSearch: $ => $.run(Scene.cancelPending()),
-    Leave: $ => $.run(Scene.replace(practice))
-  },
-  view: track
+    Play: ($, { playlist }) => $.run(arena.join(matchmake(playlist))),
+    CancelSearch: $ => $.run(arena.cancelJoin()),
+    Leave: $ => $.run(arena.leave())
+  }
 })
-
-const play = BrowserHost.run(Rally, {}, canvas)
 ```
 
-The browser mounts the view once. The child owns the scoped `joinRace` Effect. It finishes and releases the matchmaking search before acquiring the client with `ClientHost.join`. A failed or cancelled load leaves the practice instance intact. A successful join publishes the validated child on a tick boundary. The client drives its own clock and the parent reads confirmed state.
+Each running parent owns its arena and pending join. The scoped `matchmake` Effect releases the search before acquiring a client with `ClientHost.join`. A failed or cancelled join leaves the same practice instance playable. Once the client validates its first snapshot, the parent installs it at a tick boundary. Only the client advances its online clock. Leaving or disconnecting starts fresh practice. Restoring a save never starts a search or reconnects.
 
-An independent disconnect runs `onExit` once. Leaving explicitly replaces the online child and releases its scope. Live restore resolves the saved binding and takes its local fallback without reconnecting. Replay verifies the local tree offline. Record the authoritative simulation separately for detailed match playback.
+## Place the arena in a view
 
-For custom hosts, `Game.viewport(view)` mounts a view once and lets an Effect replace the session with `screen.show(acquire)`.
+The [browser presentation](../../../../../../examples/rally-track.ts) completes each scene separately. The parent places the existing child and chooses the next action from its session state.
+
+```ts
+import { Browser, BrowserHost } from "arcadekit/browser"
+
+const WebArena = Browser.scene(ArenaLogic).make({
+  view: (h, model) => h.section(
+    h.viewport(draw, { onPress: { Space: new Boost() } }),
+    h.button.on("click", new Boost()).children(`Boost · ${model.boosts}`)
+  )
+})
+
+const WebRally = Browser.scene(RallyLogic).make({
+  view: h => {
+    const { arena } = h.children
+    return h.main(
+      arena(WebArena),
+      arena.pending
+        ? h.button.on("click", new CancelSearch()).children("Cancel search")
+        : arena.hosted
+        ? h.button.on("click", new Leave()).children("Leave match")
+        : h.button.on("click", new Play({ playlist: "race" })).children("Find match")
+    )
+  }
+})
+
+const play = BrowserHost.run(WebRally, {}, element).pipe(Effect.provide(services))
+```
+
+`draw` gets a 2D canvas context and the latest committed scene state. A click inside the arena goes to the instance that rendered the button. Removing the arena from the view leaves it alive. To end its lifetime, change the parent's [child binding](/guides/composition/).
+
+Use `Session.open(RallyLogic, {})` with the same services to drive the complete tree headlessly. `Game.play` and `Game.viewport` are lower-level tools for custom hosts.
 
 ## Drive a session manually
 
@@ -84,6 +112,8 @@ The caller drives a headless session. `BrowserHost.mountEffect` drives a manual 
 One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the action. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](/guides/outbox/).
 
 ## Migrate the alpha API
+
+Change `Scene.define(spec).make(program)` to `Scene.define(spec).logic(program)`. Move the inline view to `Browser.scene(logic).make({ view })` and pass the completed screen and a container element to `BrowserHost.run`.
 
 Move definition constructors and modifiers to `Simulation`, including `fromScene`, `withPolicy` and `withPreparation`. Move `open`, `restore`, runtime handles and lifecycle errors to `Session`. Use `Simulation.TickFailed` for tick errors and `Action.Ticket` for confirmation. Direct scene shorthand works for scenes without required prepared data. Use `Simulation.fromScene(scene, { prepared })` when initialization needs it.
 

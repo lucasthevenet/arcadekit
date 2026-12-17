@@ -117,9 +117,11 @@ Open **Profile** to select a slow tick and inspect its ECS systems, display fram
 
 A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A navigation action can just return `$.run(Scene.replace(child))`.
 
-Use `initial: Scene.child(scene, { props })` to start a local child. Bind its observable outcomes with `onEmit`. A hosted child supplies a scoped `session` Effect. A failed join leaves the current child playable. See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) and [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts).
+Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) for manual push and pop layers.
 
-`Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. `Simulation.fromScene` builds a reusable definition for policies and preparation. `BrowserHost.run(root, props, canvas)` mounts a root with a declared view. `Game.play` and `Game.viewport` support custom hosts.
+`Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. `Simulation.fromScene` builds a reusable definition for policies and preparation.
+
+Import `Browser` and `BrowserHost` from `arcadekit/browser`. Complete a view with `Browser.scene(logic).make({ view })`. Use Effect UI elements alongside `h.viewport(draw)` and `h.children.arena(WebArena)`. `BrowserHost.run(screen, props, element)` owns the session and view together. Use `BrowserHost.attach(screen, session, element)` for a display with a shorter lifetime. See [the Rally views](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally-track.ts).
 
 Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`, sampled `input` and `controls`. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Action.player`. The update receives `player.slot`. `session.player.send(action)` returns a typed ticket for the confirmed acceptance or rejection. Expiration and closure fail the wait. Only the authority runs policies.
 

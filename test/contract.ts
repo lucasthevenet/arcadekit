@@ -5,9 +5,11 @@ import { Story } from "arcadekit/testing"
 import { Boost, Finished, Race } from "../examples/race.ts"
 import { Ranked, Scores, type Unavailable } from "../examples/ranked.ts"
 
-import { Arena, Rally, type Lobby, type Matchmaking, type Party } from "../examples/rally.ts"
-import { Pong } from "../examples/pong.ts"
-import { BrowserHost, type Canvas } from "arcadekit/browser"
+import { ArenaLogic as Arena, RallyLogic as Rally, type Lobby, type Matchmaking, type Party } from "../examples/rally.ts"
+import { WebPong } from "../examples/pong-court.ts"
+import { WebRally } from "../examples/rally-track.ts"
+import { PongLogic as Pong } from "../examples/pong.ts"
+import { BrowserHost } from "arcadekit/browser"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
@@ -107,14 +109,14 @@ counter.spec.model && Scene.define({ name: "Missing", model: Schema.Int }).logic
 
 declare const surface: HTMLCanvasElement
 const rally = Session.open(Rally, {})
-const hosted = BrowserHost.run(Rally, {}, surface)
-const local = BrowserHost.run(Pong, {}, surface)
+const hosted = BrowserHost.run(WebRally, {}, surface)
+const local = BrowserHost.run(WebPong, {}, surface)
 export type RootServices = [
   Check<Equal<Effect.Services<typeof rally>, Scope.Scope | Party | Lobby | Matchmaking>>,
   Check<Equal<Effect.Services<typeof hosted>, Party | Lobby | Matchmaking>>,
-  Check<Equal<Effect.Error<typeof hosted>, Simulation.TickFailed | Canvas.CanvasUnavailable>>,
+  Check<Equal<Effect.Error<typeof hosted>, Simulation.TickFailed | Session.Closed>>,
   Check<Equal<Effect.Services<typeof local>, never>>,
-  Check<Equal<Effect.Error<typeof local>, Simulation.TickFailed | Canvas.CanvasUnavailable>>
+  Check<Equal<Effect.Error<typeof local>, Simulation.TickFailed | Session.Closed>>
 ]
 // @ts-expect-error local props and an independent session are mutually exclusive
 Scene.child(Arena, { props: { map: "training" }, session: Effect.never })
@@ -126,3 +128,16 @@ const training = Scene.child(Arena, { props: { map: "training" } })
 training.join(Session.open(Race, { runId: "wrong" }))
 // @ts-expect-error A child requires the declared map
 Scene.child(Arena, { props: { map: "missing" } })
+
+// @ts-expect-error The host supplies the view after the game logic is complete.
+Scene.define({ name: "Pure" }).logic({ view: () => 0 })
+// @ts-expect-error A raw simulation has no HTML view.
+BrowserHost.run(Pong, {}, surface)
+
+const bound = Scene.define({ name: "Bound", children: () => ({ training }) })
+// @ts-expect-error A bound scene owns its declared children without a manual stack.
+bound.logic({ initial: training })
+// @ts-expect-error Bindings belong to the definition.
+bound.logic({ children: () => ({ training }) })
+// @ts-expect-error Recovery is derived from the definition.
+bound.logic({ restoreChild: {} })

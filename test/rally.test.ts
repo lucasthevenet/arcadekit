@@ -6,7 +6,7 @@ import { Replay } from "arcadekit/replay"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Game, Session, Scene, Simulation } from "arcadekit"
-import { Arena, Play, CancelSearch, Leave, Boost, type RallySession, Lobby, Matchmaking, OnlineArena, Party, Rally } from "../examples/rally.ts"
+import { ArenaLogic as Arena, Play, CancelSearch, Leave, Boost, type RallySession, Lobby, Matchmaking, OnlineArena, Party, RallyLogic as Rally } from "../examples/rally.ts"
 
 it.effect("the public Rally program releases searches before connecting and owns one view and party", () =>
   Effect.gen(function*() {

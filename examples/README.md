@@ -120,11 +120,11 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 
 ## `pnpm run example:pong`
 
-[Lumen Court](pong.ts) builds `dist/pong.html`. Turn the paddle with a click, tap or Space. Turn updates the model directly.
+[Lumen Court](pong.ts) builds `dist/pong.html`. Turn the paddle with a click, tap or Space. The [browser view](pong-court.ts) draws the court and displays the score. The Turn action updates the model directly.
 
 ## `pnpm run example:rally`
 
-[Slipstream](rally.ts) builds `dist/rally.html`. Boost during matchmaking, cancel a search or connection, then join, leave and reconnect. The root owns one party and view while the track switches between local practice and a hosted match.
+[Slipstream](rally.ts) builds `dist/rally.html`. Boost during matchmaking, cancel a search or connection, then join, leave and reconnect. The root binds one arena. Its [browser view](rally-track.ts) places that child as it switches between local practice and a hosted match. The [entry point](rally-view.ts) provides the party, matchmaking and a local test server.
 
 ## `pnpm run example:server`
 

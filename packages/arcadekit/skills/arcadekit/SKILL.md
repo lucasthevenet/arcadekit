@@ -9,7 +9,7 @@ A scene advances one fixed tick at a time. It consumes the previous state, sampl
 
 Start with the player's goal and one interaction they can perform. In an existing game, trace that interaction through the current scene, host and tests. Keep the project's conventions and the requested game design.
 
-For a new game, start with one `Scene.define(...).logic(...)` and a `Story` that exercises the interaction. For a playable Canvas prototype, bind controls and draw it with `Canvas.scene(scene)` and `BrowserHost`. Add a scene stack, an entity world or persistence when the game needs them.
+For a new game, start with one `Scene.define(...).logic(...)` and a `Story` that exercises the interaction. Complete a browser game with `Browser.scene(logic).make({ view })` and `BrowserHost.run`. Declare persistent children on `Scene.define` and place them through `h.children` in the view. Add a scene stack, an entity world or persistence when the game needs them.
 
 ## Workflow
 
@@ -44,7 +44,7 @@ For more specific requirements, see the following references.
 
 - Keep simulation handlers synchronous. Use tick time and the scene's random streams. Keep wall time, device state, I/O, Promises and running Effects outside the simulation.
 - Describe state with synchronous Effect schemas and JSON-compatible encodings. Treat committed snapshots as immutable. Pass `frame.state` into the next step.
-- Give each session one clock. `BrowserHost` samples input and steps the game. A manual session needs a step before a queued action can be confirmed.
+- Give each session one clock. For Effect UI screens, the session advances and the browser draws committed frames. A manual session needs a step before a queued action can be confirmed.
 - Keep drawing independent of decisions. Display frames can be skipped or repeated. Trigger external work from confirmed facts and release resources with their owning scope.
 
 ## Review a change

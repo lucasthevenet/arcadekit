@@ -3,8 +3,9 @@ title: "Save and resume a match"
 topics: [save]
 ---
 
-Stack checkpoint format 2 stores instance IDs, parent relationships, layer status and the event tags handled by each parent. When restoring a dynamic child, the resolver must supply the same handlers. Bump the parent version when their meaning changes. A hosted child is marked disconnected. Give the parent a `restoreChild` resolver for dynamic bindings and return a local replacement from `onExit`. A missing recovery binding fails with `Session.InvalidCheckpoint`. Loading never starts matchmaking. Replay format 3 records committed tree edits and confirmed inputs. Create new saves and recordings for this alpha.
+Stack checkpoint format 2 stores instance IDs, parent relationships, layer status and the event tags handled by each parent. For [bound children](/guides/composition/), it also saves the binding name and key. The runtime resolves these against the restored parent. A pending search is abandoned and practice keeps its progress. A hosted child recovers into a fresh local session, even if both sessions used the same props. Loading never starts matchmaking.
 
+For manual stacks, give the parent a `restoreChild` resolver for dynamic bindings and return a local replacement from a hosted child's `onExit`. Supply the same handlers and bump the parent version when their meaning changes. Missing recovery bindings fail with `Session.InvalidCheckpoint`. Replay format 3 records committed tree edits and confirmed inputs. Create new saves and recordings for this alpha.
 
 Both single-scene sessions and composed matches expose `checkpoint`. The result is a JSON string. `Session.restore` takes the original game definition and that string. It returns a fresh scoped session or match, ready for the next tick.
 

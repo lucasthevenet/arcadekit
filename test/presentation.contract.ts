@@ -1,7 +1,7 @@
 import type { TypeLambda } from "effect/HKT"
 import { Html } from "effect/ui/html"
 import { Presentation } from "arcadekit/ui"
-import { Arena, Boost, Play, Rally } from "../examples/rally.ts"
+import { ArenaLogic as Arena, Boost, Play, RallyLogic as Rally } from "../examples/rally.ts"
 
 interface NoWorld extends TypeLambda { readonly type: never }
 const screen = Presentation.host<NoWorld>()("screen", Html.component, () => undefined)

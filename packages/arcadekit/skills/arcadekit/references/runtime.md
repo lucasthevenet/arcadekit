@@ -9,15 +9,16 @@ Import `Game`, `Session`, `Simulation`, `Scene` and `Policy` from `arcadekit`. C
 | Pure simulation, preview or unit test | `scene.initial(props)` and `scene.step(state, batch)` | The caller passes the last committed state. |
 | Automatically driven local play | `Session.start(scene, props)` | The session owns its fixed clock and reports failures through `awaitExit`. |
 | A session with policies, streams or recording | `yield* Session.open(game, props)` in an Effect scope | The caller invokes `session.step(input)`. |
-| Local browser play | `BrowserHost.run` or `BrowserHost.mountEffect` from `arcadekit/browser` | The browser host owns animation frames, input and stepping. |
+| Effect UI scene | `BrowserHost.run(screen, props, element)` | The session owns its fixed clock. The browser draws committed frames. |
+| Renderer with sampled controls | `BrowserHost.mountEffect(screen, props, canvas)` | The browser host owns animation frames, input and stepping. |
 | Dedicated worker | `WorkerHost.open` paired with `WorkerHost.serve` from `arcadekit/worker` | The main thread requests steps and owns DOM input. |
 | Network play | [Multiplayer](./multiplayer.md), or `ClientHost.join` from `arcadekit/client` with `ServerHost.start` | Each client predicts ahead of the authority by a measured lead. The authority confirms. |
 
 ## Keep the application running
 
-Use a root scene for the application. A local child uses `Scene.child(Arena, { props })`. A hosted child uses `Scene.child(Arena, { session: joinRace(playlist), onExit: () => Scene.replace(practice) })`. Return `$.run(Scene.replace(child))` or `$.run(Scene.cancelPending())` from the parent's update. The existing child stays live while a candidate loads. Keep the party and view in the root scope. Acquire a matchmaking assignment in a shorter scope before calling `ClientHost.join`. Only the client drives its online clock.
+Use one root scene for the application. Bind a child with `const arena = Scene.child(ArenaLogic, { props })` and `children: () => ({ arena })` on `Scene.define`. Return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())` from the parent's update. Keep the party in the root scope. Acquire the assignment in a shorter scope before calling `ClientHost.join`. Practice stays playable until a validated snapshot is ready. Only the client drives its online clock. Bound children recover locally on restore.
 
-Run a tree with `Session.start(root, props)` or mount a declared view with `BrowserHost.run(root, props, canvas)`. `Game.play` and `Game.viewport` are also available for custom hosts.
+Run the tree with `Session.start(rootLogic, props)` or complete a presentation with `Browser.scene(rootLogic).make({ view })`. Place a child with `h.children.arena(WebArena)`. Read `arena.pending`, `arena.hosted` and `arena.active` from the view's `h.children`. Use `BrowserHost.attach(screen, session, element)` to mount a scoped view on a longer-lived session.
 
 ## Drive a manual session
 
@@ -50,7 +51,7 @@ export const firstTick = Effect.scoped(Effect.gen(function*() {
 
 Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](https://arcadekit.dev/guides/worker/).
 
-## Compose scenes when lifetimes differ
+## Use a manual stack for push and pop
 
 The parent handles navigation actions directly. Bind reusable child outputs in `onEmit` when the same fact has another purpose, such as score submission. Register additional children and restore dynamic bindings from props. Keep state in a parent that must outlive its children.
 

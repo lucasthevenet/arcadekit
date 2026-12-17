@@ -1,5 +1,19 @@
 import assert from "node:assert/strict"
-import { browserTest } from "./example-browser.mjs"
+import { build } from "esbuild"
+import { browserTest, test } from "./example-browser.mjs"
+
+test("Rally and Pong only include presentation code in the browser entry points", async () => {
+  const { metafile } = await build({
+    entryPoints: ["examples/rally.ts", "examples/pong.ts", "examples/rally-track.ts", "examples/pong-court.ts"],
+    platform: "neutral", format: "esm", bundle: true, metafile: true, outdir: "dist", write: false
+  })
+  for (const output of Object.values(metafile.outputs)) {
+    const fromView = output.entryPoint.endsWith("-track.ts") || output.entryPoint.endsWith("-court.ts")
+    const ui = Object.keys(output.inputs).filter(file => /\/(?:dist|src)\/(?:ui|browser)\//.test(file))
+    if (fromView) assert.ok(ui.length > 0, output.entryPoint)
+    else assert.deepEqual(ui, [], output.entryPoint)
+  }
+})
 
 browserTest("pong", async open => {
   const page = await open(430, true)
@@ -62,8 +76,6 @@ browserTest("rally", async open => {
   await page.click("#end")
   await stage("ended")
   assert.equal(await page.getAttribute("body", "data-party"), null)
-  assert.equal(await page.getAttribute("canvas", "tabindex"), null)
-  const tick = await page.getAttribute("canvas", "data-tick")
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  assert.equal(await page.getAttribute("canvas", "data-tick"), tick)
+  assert.equal(await page.locator("canvas").count(), 0)
+  assert.equal(await page.locator("#game button").count(), 0)
 })
