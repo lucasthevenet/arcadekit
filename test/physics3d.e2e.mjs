@@ -51,6 +51,14 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
   await page.setContent(await buildExample("dominoes"))
   page.setDefaultTimeout(10000)
   const button = name => page.getByRole("button", { name })
+  const checkLayout = async () => {
+    const header = await page.locator("header").boundingBox()
+    const board = await page.locator("canvas").boundingBox()
+    assert.ok(header.y + header.height <= board.y, "the controls belong above the board")
+    assert.doesNotMatch(await page.locator("#ui").textContent(), /Loading/)
+  }
+  await button("Push first tile").waitFor()
+  await checkLayout()
   await button("Push first tile").click()
   await page.waitForFunction(() => Number(document.querySelector("#fallen").textContent) > 0)
   assert.ok(Number(await page.locator("#hits").textContent()) > 0)
@@ -71,6 +79,7 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
   await page.keyboard.press("Space")
   await button("Running…").waitFor()
   await page.setViewportSize({ width: 390, height: 700 })
+  await checkLayout()
   assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true)
   await button("Reset").click()
   await button("Push first tile").waitFor()
