@@ -513,3 +513,41 @@ it.live("a viewport owns one animation loop, clears old edges and leaves the ses
     assert.deepEqual(calls, ["one", "two", "two boost"])
     assert.deepEqual([mounts, releases, steps], [1, 1, 0])
   }))
+
+it.live("opening a viewport borrows a frame and scopes device and assets without starting another game", () =>
+  Effect.scoped(Effect.gen(function*() {
+    let starts = 0
+    let disposed = 0
+    const orders: string[] = []
+    const track = Scene.define({ name: "Track" }).logic({ init: () => { starts++; return {} } })
+    const frame = track.initial({})
+    const screen = Renderer.define<null, string, never>({
+      draw: null,
+      open: () => Effect.acquireRelease(Effect.succeed({
+        resize() {},
+        present: (batches, id, time) => { orders.push([id, time, batches[0]!.id, batches[0]!.nodes[0]].join(":")) }
+      }), () => Effect.sync(() => { disposed++ }))
+    }).scene(track).withAssets({ title: Asset.text("title") }).make({
+      size: [100, 40],
+      view: (_, f) => f.assets.title + f.tick
+    })
+    const store = yield* Asset.make({ maxEntries: 0, fetch: async () => new Response("Borrowed") })
+    yield* Effect.scoped(Effect.gen(function*() {
+      const viewport = yield* screen.open(surface().canvas).pipe(Effect.provideService(Asset.Store, store))
+      viewport.draw(42, { ...frame, size: screen.size, lerp: f => f(frame.model), alpha: 1, dropped: 0, backlog: 0 }, 17)
+      assert.equal(disposed, 0)
+    }))
+    assert.equal(disposed, 1)
+    assert.equal(starts, 1)
+    assert.deepEqual(orders, ["42:17:42:Borrowed0"])
+  })))
+
+it("isolates immediate paint operations, including failed draws", () => {
+  let depth = 0
+  const ctx = { save: () => depth++, restore: () => depth-- } as unknown as CanvasRenderingContext2D
+  assert.throws(() => Canvas.drawNodes(ctx, [
+    Canvas.draw.paint("water", () => assert.equal(depth, 1)),
+    Canvas.draw.paint("sky", () => { throw new Error("paint failed") })
+  ]), /paint failed/)
+  assert.equal(depth, 0)
+})
