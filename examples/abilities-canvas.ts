@@ -1,11 +1,10 @@
 import { Effect, Schema } from "effect"
 import { Html, HtmlSubscription } from "effect/ui/html"
-import { Browser, BrowserHost, Canvas, Renderer } from "arcadekit/browser"
+import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { Cancel, Cast, islands, Reset, Skybloom, Spells, validTarget, type Island, type Model } from "./abilities.ts"
 import { garden, height, width } from "./skybloom-art.ts"
 
 type Spell = typeof Spells.id.Type
-type Frame = Renderer.Frame<typeof Skybloom.spec>
 const names = ["left", "middle", "right"]
 const spells = ["Rain", "Sunbeam", "Bloom"] as const
 const hz = Skybloom.spec.clock.hz
@@ -142,42 +141,24 @@ const Garden = Html.component({
 })
 
 export const play = Effect.scoped(Effect.gen(function*() {
-  const canvas = document.querySelector("canvas")!
   const reduced = matchMedia("(prefers-reduced-motion: reduce)")
   const paint = garden()
   let selected: Island = 0
+  const screen = Canvas.configure({ pixelRatio: 2 }).scene(Skybloom).make({
+    size: [width, height],
+    view: (h, frame) => h.paint("islands", ctx => paint(ctx, frame, selected, reduced.matches))
+  })
   const Controls = Browser.scene(Skybloom).make({
-    view: (h, m) => Garden(h, {
-      props: m,
-      onEmit: event => {
-        if (typeof event !== "number") return event
-        selected = event
-      }
-    })
-  })
-  const renderer = Renderer.define<null, Frame, Canvas.CanvasUnavailable>({
-    draw: null,
-    open: (surface, size) => Effect.gen(function*() {
-      const c = surface.getContext("2d")
-      if (!c) return yield* Effect.fail(new Canvas.CanvasUnavailable())
-      const resize = ([w, h]: Renderer.Size) => {
-        surface.width = w
-        surface.height = h
-        c.setTransform(w / width, 0, 0, h / height, 0, 0)
-      }
-      resize(size)
-      return {
-        resize,
-        present(batches) {
-          for (const batch of batches) for (const frame of batch.nodes) {
-            paint(c, frame, selected, reduced.matches)
-          }
+    view: (h, m) => h.div.class("hud").children(
+      h.viewport(screen, { label: "Three floating islands. Select an island and cast a spell." }),
+      Garden(h, {
+        props: m,
+        onEmit: event => {
+          if (typeof event !== "number") return event
+          selected = event
         }
-      }
-    })
+      })
+    )
   })
-  const screen = renderer.scene(Skybloom).make({ size: [width * 2, height * 2], view: (_, frame) => frame })
-  const host = yield* BrowserHost.mountEffect(screen, {}, canvas)
-  yield* BrowserHost.attach(Controls, host, document.getElementById("ui")!)
-  yield* host.awaitExit
+  yield* BrowserHost.run(Controls, {}, document.getElementById("ui")!)
 }))

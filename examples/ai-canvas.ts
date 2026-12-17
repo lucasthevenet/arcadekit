@@ -7,7 +7,6 @@ import { bee, meadow, paint } from "./meadow-art.ts"
 const atHome = (m: Model) => Vec2.distance(m.bee.board.position, home) === 0
 
 export const play = Effect.scoped(Effect.gen(function*() {
-  const canvas = document.querySelector("canvas")!
   const day = paint(width, height, c => meadow(c, false))
   const shower = paint(width, height, c => meadow(c, true))
   const wings = Array.from({ length: 16 }, (_, i) =>
@@ -64,17 +63,18 @@ export const play = Effect.scoped(Effect.gen(function*() {
       return nodes
     }
   })
-  const host = yield* BrowserHost.mountEffect(screen, {}, canvas)
-  const listeners = new AbortController()
-  const { signal } = listeners
-  yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
-  canvas.addEventListener("click", e => {
-    const rect = canvas.getBoundingClientRect()
-    const point = Vec2.make((e.clientX - rect.left) * width / rect.width, (e.clientY - rect.top) * height / rect.height)
-    const choice = choices[flowers.findIndex(f => Vec2.distance(f, point) < 100)]
-    if (choice) Effect.runSync(host.send(choice))
-  }, { signal })
-
+  // Picking follows the canvas lifetime, even if the game keeps running.
+  const pick = ({ canvas, send }: Browser.Surface<typeof Meadow.spec>) => Effect.gen(function*() {
+    const listeners = new AbortController()
+    const { signal } = listeners
+    yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
+    canvas.addEventListener("click", e => {
+      const rect = canvas.getBoundingClientRect()
+      const point = Vec2.make((e.clientX - rect.left) * width / rect.width, (e.clientY - rect.top) * height / rect.height)
+      const choice = choices[flowers.findIndex(f => Vec2.distance(f, point) < 100)]
+      if (choice) send(choice)
+    }, { signal })
+  })
   const Controls = Browser.scene(Meadow).make({
     view: (h, m) => {
       const { active, board } = m.bee
@@ -109,6 +109,10 @@ export const play = Effect.scoped(Effect.gen(function*() {
               .on("click", new Reset()).children(icon("M3 4v6h6 M3 10a9 9 0 1 1 2 8"))
           )
         ),
+        h.viewport(screen, {
+          label: "Choose a flower with 1, 2 or 3. R changes the weather. Space pauses and N advances one tick.",
+          onMount: pick
+        }),
         h.div.class("field").children(
           h.div.class("pill").attr("id", "skyBadge").children(wet ? rain() : sun(), h.span.attr("id", "sky").children(m.sky.value)),
           h.div.class("pill").attr("id", "jar").children(
@@ -143,6 +147,5 @@ export const play = Effect.scoped(Effect.gen(function*() {
       )
     }
   })
-  yield* BrowserHost.attach(Controls, host, document.getElementById("ui")!)
-  yield* host.awaitExit
+  yield* BrowserHost.run(Controls, {}, document.getElementById("ui")!)
 }))

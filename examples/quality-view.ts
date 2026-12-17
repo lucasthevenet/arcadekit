@@ -1,12 +1,11 @@
 import { Cause, Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
-import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
-import { Canvas, BrowserHost } from "arcadekit/browser"
+import { Html } from "effect/ui/html"
+import { Browser, Canvas, BrowserHost } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
 import { Survey, survey, stars } from "./quality.ts"
 
 const Settings = Schema.Struct({ position: Schema.Int, mode: Schema.String, heavy: Schema.Boolean })
-const Stats = Schema.Struct({ resolution: Schema.Finite, count: Schema.Int })
 const Message = UiSchema.TaggedEnum({ Pan: { position: Schema.Int }, Mode: { mode: Schema.String }, Simulate: {} })
 const panel = document.getElementById("ui")!
 const play = Effect.scoped(Effect.gen(function*() {
@@ -19,9 +18,9 @@ const play = Effect.scoped(Effect.gen(function*() {
   let settings = Settings.make({ position: 640, mode: "auto", heavy: false })
   const auto = Quality.adaptive({ window: 8 })
   const scale = () => settings.mode === "auto" ? auto.resolution() : Number(settings.mode)
-  let stats = { resolution: scale(), count: survey(settings.position).visible.length }
+  let area = survey(settings.position)
   const Controls = Html.component({
-    name: "Display", props: Stats, model: Settings, message: Message, events: Settings
+    name: "Display", model: Settings, message: Message, events: Settings
   }).make({
     init: () => settings,
     update: ($, message) => {
@@ -31,36 +30,25 @@ const play = Effect.scoped(Effect.gen(function*() {
       return $.set(next).emit(next)
     },
     view: (h, m) => {
-      const { resolution, count } = h.props
       const option = (value: string, label: string) => h.option.attr("value", value).selected(m.mode === value).children(label)
-      return h.div.class("hud").children(
-        h.header(h.h1("Star Census"),
-          h.output(`${Math.round(800 * resolution)} × ${Math.round(400 * resolution)} · ${count}/${stars.length} stars`)),
-        h.nav(
-          h.label("Pan ", h.input.attrs({ type: "range", min: "400", max: "3200" }).value(String(m.position))
-            .on("input", ({ value }) => Message.Pan({ position: Number(value) }))),
-          h.select.attr("aria-label", "Resolution").on("change", ({ value }) => Message.Mode({ mode: value })).children(
-            option("auto", "Adaptive"), option("1", "High"), option(".75", "Medium"), option(".5", "Low")
-          ),
-          h.button.on("click", Message.Simulate()).children(m.heavy ? "Simulate 9 ms" : "Simulate 28 ms")
+      return h.nav(
+        h.label("Pan ", h.input.attrs({ type: "range", min: "400", max: "3200" }).value(String(m.position))
+          .on("input", ({ value }) => Message.Pan({ position: Number(value) }))),
+        h.select.attr("aria-label", "Resolution").on("change", ({ value }) => Message.Mode({ mode: value })).children(
+          option("auto", "Adaptive"), option("1", "High"), option(".75", "Medium"), option(".5", "Low")
         ),
-        h.aside(support)
+        h.button.on("click", Message.Simulate()).children(m.heavy ? "Simulate 9 ms" : "Simulate 28 ms")
       )
     }
   })
-  const ui = yield* HtmlHost.mountEffect(Controls, stats, panel, { head: false, onEmit: next => { settings = next } })
 
   const planets = [640, 1400, 1920, 2560, 3120]
-  const screen = Canvas.configure({ resolution: scale }).scene(Survey).make({
+  const colors = ["#ffa778", "#66e1cd", "#c492f2"]
+  const sky = Canvas.configure({ resolution: scale }).scene(Survey).make({
     size: [800, 400],
     view(h, f) {
       if (settings.mode === "auto") auto.sample(settings.heavy ? 28 : 9)
-      const { camera, visible } = survey(settings.position)
-      const resolution = scale()
-      if (resolution !== stats.resolution || visible.length !== stats.count) {
-        stats = { resolution, count: visible.length }
-        ui.setProps(stats)
-      }
+      const { camera, visible } = area
       return [h.rect("space", { x: 0, y: 0, width: 800, height: 400, fill: "#13183b" }),
         h.camera("sky", camera,
           ...visible.map(({ x, y, radius }, i) => h.circle("s" + i, {
@@ -71,7 +59,7 @@ const play = Effect.scoped(Effect.gen(function*() {
             const path = new Path2D()
             path.arc(x, y, r, 0, 2 * Math.PI)
             return h.group("planet" + i, {},
-              h.path("globe", { path, fill: ["#ffa778", "#66e1cd", "#c492f2"][i % 3]! }),
+              h.path("globe", { path, fill: colors[i % 3]! }),
               h.group("surface", { mask: path },
                 ...Array.from({ length: 9 }, (_, j) => h.rect("band" + j, {
                   x: x - r, y: y - r + j * r / 4.5, width: r * 2, height: 4 + (j % 3) * 2, fill: "#ffffff39"
@@ -81,8 +69,42 @@ const play = Effect.scoped(Effect.gen(function*() {
           }))]
     }
   })
-  const game = yield* BrowserHost.mountEffect(screen, {}, document.querySelector("canvas")!)
-  yield* game.awaitExit
+  // The overview stays sharp when adaptive quality reduces the main view's resolution.
+  const overview = Canvas.scene(Survey).make({
+    size: [900, 64],
+    view: (h, { model }) => [
+      h.rect("space", { x: 0, y: 0, width: 900, height: 64, fill: "#13183b" }),
+      h.rect("track", { x: 0, y: 31, width: 900, height: 2, fill: "#424770" }),
+      ...planets.map((x, i) => h.group("planet" + i, {},
+        h.circle("globe", { x: x / 4, y: 32, radius: 10 + i % 3, fill: colors[i % 3]! }),
+        h.circle("moon", {
+          x: x / 4 + 24 * Math.cos(model.phase), y: 32 - 18 * Math.sin(model.phase), radius: 3, fill: "#fff1c2"
+        })
+      )),
+      h.paint("window", ctx => {
+        ctx.strokeStyle = "#a4f2cb"
+        ctx.lineWidth = 3
+        ctx.strokeRect((settings.position - 400) / 4 + 2, 2, 196, 60)
+      })
+    ]
+  })
+  const StarCensus = Browser.scene(Survey).make({
+    view: h => {
+      const resolution = scale()
+      return h.div(
+        h.header(h.h1("Star Census"),
+          h.output(`${Math.round(800 * resolution)} × ${Math.round(400 * resolution)} · ${area.visible.length}/${stars.length} stars`)),
+        h.viewport(sky, { label: "A sky of stars with striped planets" }),
+        h.viewport(overview, { label: "Planet overview and visible window", input: false }),
+        Controls(h, { onEmit: next => {
+          if (next.position !== settings.position) area = survey(next.position)
+          settings = next
+        } }),
+        h.aside(support)
+      )
+    }
+  })
+  yield* BrowserHost.run(StarCensus, {}, panel)
 }))
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

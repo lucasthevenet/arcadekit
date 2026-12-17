@@ -54,15 +54,10 @@ await writeFile("dist/spatial.html", `<!doctype html>
     strong { font-size: 20px }
     label { flex-basis: 100% }
   }
-  main { display: grid; grid-template-columns: minmax(0,1fr) }
-  #ui, .hud { display: contents }
-  canvas { grid-area: 3 / 1 }
-  section { grid-row: 4 }
 </style>
 <main>
   <div class="brand">Arcadekit &nbsp;/&nbsp; Spatial queries</div>
   <div id="ui"></div>
-  <canvas aria-label="Five planets, each with eight satellites and four moons"></canvas>
   <aside>Click or drag to scan. Gold marks the nearest object in range. Pause the orbits and switch indexes to compare results.</aside>
 </main>
 <script>${bundle.outputFiles[0].text}</script>

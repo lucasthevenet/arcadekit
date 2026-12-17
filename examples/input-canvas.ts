@@ -85,9 +85,12 @@ const Keyboard = Html.component({
 })
 
 export const play = Effect.scoped(Effect.gen(function*() {
-  const canvas = document.querySelector("canvas")!
-  const focus = () => canvas.focus({ preventScroll: true })
-  const host = yield* BrowserHost.mountEffect(screen, {}, canvas)
+  let surface: Browser.Surface<typeof Rush.spec> | undefined
+  const focus = () => surface?.canvas.focus({ preventScroll: true })
+  const connect = (mounted: Browser.Surface<typeof Rush.spec>) => Effect.acquireRelease(
+    Effect.sync(() => { surface = mounted; focus() }),
+    () => Effect.sync(() => { surface = undefined })
+  )
   const Controls = Browser.scene(Rush).make({
     view: (h, m) => {
       const toggle = m.running ? "Pause" : m.time === finish ? "Play again" : m.time ? "Resume" : "Start run"
@@ -96,7 +99,7 @@ export const play = Effect.scoped(Effect.gen(function*() {
         : m.running ? "Gate " + (1 + Math.floor(m.time / period)) + " / " + gates.length : m.time ? "Paused" : gates.length + " gates"
       const score = (id: typeof seats.players[number], name: string) =>
         h.article(h.strong.attr("id", id).children(String(m[id].score).padStart(2, "0")), " " + name)
-      return h.div.class("hud").children(
+      return h.div(
         h.header(
           h.h1("Gate ", h.em("Rush")),
           h.button.attr("id", "toggle").on("click", () => {
@@ -106,14 +109,16 @@ export const play = Effect.scoped(Effect.gen(function*() {
         ),
         h.section(score("coral", "Coral"), h.div.attrs({ id: "status", "aria-live": "polite" }).children(status), score("mint", "Mint")),
         h.div.class("track").children(h.div.attr("id", "progress").style({ width: (100 * m.time / finish) + "%" })),
+        h.viewport(screen, {
+          label: "Gate Rush. Coral on the left, Mint on the right. Steer through the glowing gaps.",
+          onMount: connect
+        }),
         Keyboard(h, { onEmit: swapped => {
-          Effect.runSync(host.input.rebind({ bindings: bindings(swapped) }))
+          if (surface?.input) Effect.runSync(surface.input.rebind({ bindings: bindings(swapped) }))
           focus()
         } })
       )
     }
   })
-  yield* BrowserHost.attach(Controls, host, document.getElementById("ui")!)
-  focus()
-  yield* host.awaitExit
+  yield* BrowserHost.run(Controls, {}, document.getElementById("ui")!)
 }))

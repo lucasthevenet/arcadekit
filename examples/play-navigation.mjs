@@ -75,10 +75,6 @@ await writeFile("dist/navigation.html", `<!doctype html>
     input { width: 100% }
     #hint { flex-basis: 100% }
   }
-  main { display: grid; grid-template-columns: minmax(0,1fr) }
-  #ui, .hud { display: contents }
-  canvas { grid-area: 3 / 1 }
-  section { grid-row: 4 }
 </style>
 <main>
   <div class="brand">
@@ -86,7 +82,6 @@ await writeFile("dist/navigation.html", `<!doctype html>
     Arcadekit &nbsp;/&nbsp; Navigation
   </div>
   <div id="ui"></div>
-  <canvas width="2000" height="1000" aria-label="Harbor map. Use the arrow keys and Enter to edit. Space toggles sailing and R resets."></canvas>
   <footer><span id="hint"><span>Tap water to add or remove a buoy.</span><span>Tap open water to move the finish flag.</span></span>
     <svg viewBox="0 0 24 20" aria-hidden="true"><path d="M1 6q3-4 6 0t6 0t6 0t4 0M1 13q3-4 6 0t6 0t6 0t4 0"/></svg>Reefs cost 4× to cross
   </footer>
