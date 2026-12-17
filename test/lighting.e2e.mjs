@@ -14,6 +14,7 @@ browserTest("lighting", async open => {
     gl.readPixels(8, 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
     return [pixel[2], gl.getError()]
   })
+  const board = await page.locator("#ui canvas").elementHandle()
   const [day, error] = await read()
   assert.equal(error, 0)
   await page.click("button")
@@ -22,5 +23,8 @@ browserTest("lighting", async open => {
   const [night, error2] = await read()
   assert.equal(error2, 0)
   assert.ok(day > night + 50, [day, night])
+  assert.ok(await board.evaluate(canvas => canvas === document.querySelector("canvas")))
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")))
+  await page.locator("canvas").waitFor({ state: "detached" })
   assert.deepEqual(errors, [])
 })

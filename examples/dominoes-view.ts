@@ -17,20 +17,19 @@ const Angle = Html.component({
     .children(overhead ? "Side view" : "Top view")
 })
 
-const canvas = document.querySelector("canvas")!
 const panel = document.getElementById("ui")!
 const play = Effect.scoped(Effect.gen(function*() {
   const { scene } = yield* dominoes
   let overhead = false
   const Board = yield* boardView(scene, () => overhead)
-  const focus = () => canvas.focus({ preventScroll: true })
+  const focus = () => panel.querySelector("canvas")?.focus({ preventScroll: true })
   const aim = (next: boolean) => {
     overhead = next
     focus()
     return undefined
   }
-  const Controls = Browser.scene(scene).make({
-    view: (h, model) => h.div.class("controls").children(
+  const DominoRun = Browser.scene(scene).make({
+    view: (h, model) => h.div(
       h.header(
         h.h1("Domino Run"),
         h.nav.attr("aria-label", "Playback controls").children(
@@ -45,6 +44,12 @@ const play = Effect.scoped(Effect.gen(function*() {
           }).children(model.fallen === count ? "Complete" : model.running ? "Running…" : "Push first tile")
         )
       ),
+      h.div.class("table").children(
+        h.viewport(Board, { label: "A winding row of colored dominoes. Press Space to start and R to reset." }),
+        h.div.class("timer").children(
+          h.span.attr("id", "time").children((model.elapsed / scene.spec.clock.hz).toFixed(2)), " s"
+        )
+      ),
       h.section(
         h.div(
           h.small("Tiles down"),
@@ -56,15 +61,12 @@ const play = Effect.scoped(Effect.gen(function*() {
             )
           )
         ),
-        h.div(h.small("Impacts"), h.strong.attr("id", "hits").children(String(model.impacts))),
-        h.div(h.small("Time (s)"), h.strong.attr("id", "time").children((model.elapsed / scene.spec.clock.hz).toFixed(2)))
+        h.div(h.small("Impacts"), h.strong.attr("id", "hits").children(String(model.impacts)))
       )
     )
   })
 
-  const game = yield* BrowserHost.mountEffect(Board, {}, canvas)
-  yield* BrowserHost.attach(Controls, game, panel)
-  yield* game.awaitExit
+  yield* BrowserHost.run(DominoRun, {}, panel)
 })).pipe(Effect.provide(Rapier3D.layer(settings)))
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

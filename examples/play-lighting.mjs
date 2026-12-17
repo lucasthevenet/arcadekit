@@ -1,8 +1,6 @@
 import { standalone } from "./standalone.mjs"
 
 await standalone("lighting", "Lantern Hill", `<main>
-<h1>Lantern Hill</h1>
-<canvas width="768" height="432" aria-label="Windmill on a floating island"></canvas>
 <div id="ui"></div>
 <p>Turn on the lights at sunset. Pull the camera back to simplify the island.</p></main>`, `
 body{background:#181e32;color:#ffe8cd;font:16px system-ui}main{width:min(94%,830px);margin:6vh auto}

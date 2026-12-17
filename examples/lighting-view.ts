@@ -1,13 +1,13 @@
 import { Cause, Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
-import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
-import { BrowserHost } from "arcadekit/browser"
+import { Html } from "effect/ui/html"
+import { Browser, BrowserHost } from "arcadekit/browser"
+import { Mill } from "./lighting.ts"
 import { detail, island } from "./lighting-three.ts"
 
 // These controls only change the renderer. The mill can keep turning without them.
 const Settings = Schema.Struct({ night: Schema.Boolean, distance: Schema.Finite })
 const Message = UiSchema.TaggedEnum({ Toggle: {}, Zoom: { distance: Schema.Finite } })
-const canvas = document.querySelector("canvas")!
 const panel = document.getElementById("ui")!
 const play = Effect.scoped(Effect.gen(function*() {
   let settings = Settings.make({ night: false, distance: 8 })
@@ -29,9 +29,14 @@ const play = Effect.scoped(Effect.gen(function*() {
       h.output((night ? "Night" : "Day") + " · " + detail(distance) + " detail")
     )
   })
-  const game = yield* BrowserHost.mountEffect(Island, {}, canvas)
-  yield* HtmlHost.mountEffect(Controls, {}, panel, { head: false, onEmit: next => { settings = next } })
-  yield* game.awaitExit
+  const LanternHill = Browser.scene(Mill).make({
+    view: h => h.div(
+      h.h1("Lantern Hill"),
+      h.viewport(Island, { label: "Windmill on a floating island" }),
+      Controls(h, { onEmit: next => { settings = next } })
+    )
+  })
+  yield* BrowserHost.run(LanternHill, {}, panel)
 }))
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {
